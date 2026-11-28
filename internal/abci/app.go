@@ -5821,7 +5821,7 @@ func (app *SageApp) processMemorySubmit(parsedTx *tx.ParsedTx, height int64, blo
 	// app-v7 fork height) AND a compiled-in registry — no runtime enable flag —
 	// so it is replay-safe and cannot be toggled per-node out of band. Placed
 	// BEFORE SetMemoryHash so a rejected record never mutates Badger / the AppHash.
-	if app.postAppV7Fork(height) && app.contentValidators != nil {
+	if app.contentValidators != nil && app.contentValidationActive(submit.DomainTag, height) {
 		recView := &memory.MemoryRecord{
 			MemoryID:        memoryID,
 			SubmittingAgent: agentID,
@@ -5832,7 +5832,7 @@ func (app *SageApp) processMemorySubmit(parsedTx *tx.ParsedTx, height int64, blo
 			ConfidenceScore: submit.ConfidenceScore,
 		}
 		outcomeClass := parseOutcomeClass(submit.Content)
-		if rejected, reason := app.contentValidators.Validate(submit.DomainTag, outcomeClass, recView); rejected {
+		if rejected, reason := app.validateContentInvocation(submit.DomainTag, outcomeClass, recView, credentialID, authorityID, height, blockTime); rejected {
 			return &abcitypes.ExecTxResult{
 				Code: 18,
 				Log:  fmt.Sprintf("content schema rejected for (%s,%s): %s", submit.DomainTag, outcomeClass, reason),
