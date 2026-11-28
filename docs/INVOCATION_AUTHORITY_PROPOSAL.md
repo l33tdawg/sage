@@ -1,6 +1,6 @@
 # Concrete owner change request: invocation authority and BLUE producer designation
 
-Current verified core: `3167b816444b10d19328063e2925d34699ea3441` (v11.25.13). Product remains pinned to core62723cc. Product issue2240 remains open; corePR525 remains closed, with no new owner reply after our focused11/28 request. This proposal follows the closure's request for a minimal provider extension, not the abandoned Tx41/state design.
+Implementation base core: `3167b816444b10d19328063e2925d34699ea3441` (v11.25.13). Its auto-vote ceiling is29 and compiled execution ceiling30. Product remains pinned to core62723cc. Product issue2240 remains open; corePR525 remains closed, with no new owner reply after our focused11/28 request. This proposal follows the closure's request for a minimal provider extension, not the abandoned Tx41/state design.
 
 ## Recommended approval wording
 
@@ -35,3 +35,14 @@ The proposed DTO explicitly separates target `Domain` and `RequestedDesignationD
 Validation: `GOCACHE=/private/tmp/sage-provider-contract-gocache GOPROXY=off go test ./internal/contentvalidator -run TestProposal -count=1` PASS. Includes cross chain/height/time/subject/principal/target/designation, unavailable evidence, copy isolation, exact malformed grant, ordinary-write-only refusal, Root owner/granter, level1-only, expiry and historical/future boundary negatives.
 
 This is reviewable executable contract qualification, NOT implemented production authority. No real store adapter, registry dispatch, fork wiring, producer designation, deployment or chain mutation has occurred. Those owner-approved implementation steps and real scoped-store/replay tests remain necessary; the fact DTO alone does not close issue2240 or prove fullSOC readiness.
+
+
+## Approved optional implementation (still no activation)
+
+The subsequent user approval authorizes the generic implementation now on this branch. Existing `ContentValidatorRegistry.Validate`, Provider, ProviderWithContext and RoleResolver remain unchanged. `RegisterInvocationValidator(domain,class,designationDomain,requiredVersion,validator)` requires a matching legacy validator and explicit version above the existing compiled-rule floor30. No version is allocated by this API.
+
+`SageApp` now independently routes future invocation validation alongside its existing v7/v14 legacy window. All current builds remain on their old path: the production resolver requires a requested version above30 AND at or below the binary's actual `maxCompiledAppVersion` (currently30). `maxSupportedAppVersion`29 is only auto-vote readiness and is not used for authority. A future separately reviewed compiled fork allocation is still required. The resolver uses authenticated fresh-genesis baseline or exact canonical applied-upgrade audit record, with strict height greater than AppliedHeight (H+1). It does not use a deployment callback, boolean flag, environment setting or arbitrary height.
+
+Facts are extracted by the executing app from its scoped Badger store after the full official write authorization succeeds. Same-block exact grant/revoke changes are visible to that clone and invisible to the original app until commit. The registry receives copied scalar evidence, never an app/store callback. Missing/unreadable context is a deterministic rejection after activation; unsupported future versions leave legacy behavior untouched. Future domain activation includes unknown/empty classes so existing closed-domain rejection cannot be bypassed on fresh or post-v14 chains.
+
+Focused tests cover real scoped-store grant/revoke/expiry and clone isolation, actual existing upgrade receipt storage with a simulated future compiled ceiling, strict activation H/H+1, fresh lower-height activation, current inactive dispatch, and future closed-domain unknown/empty classes. The BLUE-specific membership policy remains test-only in core and is implemented separately in the product overlay. No new transaction, consensus storage schema, fork allocation, producer grant, deployment or activation is included.

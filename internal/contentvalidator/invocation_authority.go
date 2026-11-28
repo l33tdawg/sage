@@ -1,8 +1,8 @@
 package contentvalidator
 
-// PROPOSAL ONLY: additive contract qualification, not registered or invoked by
-// SageApp. No existing validator/provider/consensus decision uses this API.
-// The executing scoped app must construct it per invocation if owner-approved.
+// Invocation authority is copied from the executing scoped app per submission.
+// Registration is optional and remains dormant until a future supported governed
+// app version activates it; legacy providers and RoleResolver are unchanged.
 
 import "errors"
 
