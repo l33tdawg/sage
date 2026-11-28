@@ -5821,7 +5821,7 @@ func (app *SageApp) processMemorySubmit(parsedTx *tx.ParsedTx, height int64, blo
 	// app-v7 fork height) AND a compiled-in registry — no runtime enable flag —
 	// so it is replay-safe and cannot be toggled per-node out of band. Placed
 	// BEFORE SetMemoryHash so a rejected record never mutates Badger / the AppHash.
-	if app.contentValidators != nil && app.contentValidationActive(submit.DomainTag, parseOutcomeClass(submit.Content), height) {
+	if app.contentValidators != nil && app.contentValidationActive(submit.DomainTag, height) {
 		recView := &memory.MemoryRecord{
 			MemoryID:        memoryID,
 			SubmittingAgent: agentID,

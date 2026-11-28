@@ -90,7 +90,7 @@ func TestInvocationCurrentDispatchRemainsLegacy(t *testing.T) {
 	require.Equal(t, "historical Code18 reason", reason)
 	require.Zero(t, calls)
 	app.freshGenesisAppVersion = 29
-	require.False(t, app.contentValidationActive(rec.DomainTag, "event", 11), "fresh current chain never activates future registration")
+	require.False(t, app.contentValidationActive(rec.DomainTag, 11), "fresh current chain never activates future registration")
 }
 
 func TestInvocationFutureClosedDomainRejectsUnknownClassOutsideLegacyWindow(t *testing.T) {

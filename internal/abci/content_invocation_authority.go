@@ -93,7 +93,7 @@ func (app *SageApp) validateContentInvocation(domain, class string, rec *memory.
 // the separately gated future invocation path on fresh and post-v14 chains.
 // A supported gate's unreadable audit record enters dispatch to reject rather
 // than silently skipping enforcement. Unsupported future versions remain inert.
-func (app *SageApp) contentValidationActive(domain, class string, height int64) bool {
+func (app *SageApp) contentValidationActive(domain string, height int64) bool {
 	return app.contentValidationActiveAtCapability(domain, height, maxCompiledAppVersion)
 }
 
