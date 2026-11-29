@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,8 +33,8 @@ func upgradeStatusServer(t *testing.T, status sageabci.UpgradeGovernanceStatus) 
 }
 
 // The dashboard reads the same authoritative status the CLI does, and reports
-// the two ceilings. Compiled app-v30 remains above the app-v29 auto-vote
-// ceiling, so a v29 ballot uses the auto-voter and v30 requires explicit votes.
+// the two ceilings. Compiled app-v31 remains above the app-v29 auto-vote
+// ceiling, so a v29 ballot uses the auto-voter and v30/v31 require explicit votes.
 func TestDashboardUpgradeStatusReportsCeilingsAndExplicitVoteRequirement(t *testing.T) {
 	target := uint64(29)
 	server := upgradeStatusServer(t, sageabci.UpgradeGovernanceStatus{
@@ -54,31 +55,32 @@ func TestDashboardUpgradeStatusReportsCeilingsAndExplicitVoteRequirement(t *test
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
 	require.Equal(t, float64(29), body["next_target_app_version"], "next rung is current+1")
 	require.Equal(t, float64(29), body["auto_vote_ceiling"])
-	require.Equal(t, float64(30), body["compiled_app_version"])
+	require.Equal(t, float64(31), body["compiled_app_version"])
 	require.Equal(t, false, body["explicit_vote_required_now"],
 		"app-v29 is within the auto-vote ceiling")
 	require.Equal(t, true, body["dormant_below_ceiling_gap"])
-	require.Contains(t, body["dormant_note"], "app-v30 is compiled but dormant")
+	require.Contains(t, body["dormant_note"], "app-v31 is compiled but dormant")
 	require.Contains(t, body["dormant_note"], "readiness ceiling (app-v29)")
 
-	aboveCeiling := uint64(30)
-	server = upgradeStatusServer(t, sageabci.UpgradeGovernanceStatus{
-		Schema:            upgradeGovernanceStatusSchema,
-		CurrentAppVersion: 29,
-		ActiveProposal: &sageabci.UpgradeGovernanceActiveProposal{
-			ProposalID: "proposal-30", Operation: "upgrade", TargetID: "app-v30",
-			Status: "voting", TargetAppVersion: &aboveCeiling,
-		},
-	})
-	handler = &DashboardHandler{CometBFTRPC: server.URL}
-	recorder = httptest.NewRecorder()
-	handler.handleUpgradeStatus(recorder, httptest.NewRequest(http.MethodGet, "/v1/dashboard/governance/upgrade-status", nil))
-	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-	require.Equal(t, true, body["explicit_vote_required_now"],
-		"a ballot above the auto-vote ceiling can only move on explicit votes")
-	require.Equal(t, true, body["dormant_below_ceiling_gap"],
-		"app-v30 is compiled above the app-v29 auto-vote ceiling")
+	for _, aboveCeiling := range []uint64{30, 31} {
+		server = upgradeStatusServer(t, sageabci.UpgradeGovernanceStatus{
+			Schema:            upgradeGovernanceStatusSchema,
+			CurrentAppVersion: aboveCeiling - 1,
+			ActiveProposal: &sageabci.UpgradeGovernanceActiveProposal{
+				ProposalID: "explicit-proposal", Operation: "upgrade", TargetID: fmt.Sprintf("app-v%d", aboveCeiling),
+				Status: "voting", TargetAppVersion: &aboveCeiling,
+			},
+		})
+		handler = &DashboardHandler{CometBFTRPC: server.URL}
+		recorder = httptest.NewRecorder()
+		handler.handleUpgradeStatus(recorder, httptest.NewRequest(http.MethodGet, "/v1/dashboard/governance/upgrade-status", nil))
+		require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+		require.Equal(t, true, body["explicit_vote_required_now"],
+			"a ballot above the auto-vote ceiling can only move on explicit votes")
+		require.Equal(t, true, body["dormant_below_ceiling_gap"],
+			"the compiled target is above the app-v29 auto-vote ceiling")
+	}
 }
 
 // A chain with no ballot still reports the rung it is on and what comes next,

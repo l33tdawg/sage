@@ -112,7 +112,8 @@ func TestInvocationFutureClosedDomainRejectsUnknownClassOutsideLegacyWindow(t *t
 			require.NoError(t, app.badgerStore.MarkUpgradeApplied("app-v31", 31, 100))
 			require.True(t, app.contentValidationActiveAtCapability("blue-observation", 101, 31))
 			require.False(t, app.contentValidationActiveAtCapability("blue-observation", 100, 31))
-			require.False(t, app.contentValidationActiveAtCapability("blue-observation", 101, maxCompiledAppVersion))
+			require.True(t, app.contentValidationActiveAtCapability("blue-observation", 101, maxCompiledAppVersion))
+			require.False(t, app.contentValidationActiveAtCapability("blue-observation", 101, 30), "pre-v31 capability remains inactive")
 			for _, class := range []string{"unknown", ""} {
 				rec := &memory.MemoryRecord{SubmittingAgent: member.id, DomainTag: "blue-observation"}
 				rejected, reason := app.validateContentInvocation(rec.DomainTag, class, rec, member.id, member.id, 101, time.Unix(1700000000, 0))
@@ -125,4 +126,28 @@ func TestInvocationFutureClosedDomainRejectsUnknownClassOutsideLegacyWindow(t *t
 			require.False(t, rejected)
 		})
 	}
+}
+
+func TestInvocationV31GovernedBoundarySelectsScopedValidator(t *testing.T) {
+	app, _, member := invocationFixture(t)
+	reg := contentvalidator.NewContentValidatorRegistry()
+	calls := 0
+	reg.RegisterContentValidator("blue-observation", "event", func(*memory.MemoryRecord) error { return errors.New("historical Code18 reason") })
+	require.NoError(t, reg.RegisterInvocationValidator("blue-observation", "event", "blue-observation-producer", 31, func(_ *memory.MemoryRecord, e contentvalidator.InvocationAuthorityEvidence) error {
+		calls++
+		require.True(t, e.OrdinaryWriteAllowed)
+		require.Equal(t, member.id, e.Invocation.Subject)
+		require.Equal(t, int64(11), e.Invocation.Height)
+		return nil
+	}))
+	app.contentValidators = reg
+	require.NoError(t, app.badgerStore.MarkUpgradeApplied(appV31UpgradeName, 31, 10))
+	rec := &memory.MemoryRecord{SubmittingAgent: member.id, DomainTag: "blue-observation"}
+	rejected, reason := app.validateContentInvocation(rec.DomainTag, "event", rec, member.id, member.id, 10, time.Unix(1700000000, 0))
+	require.True(t, rejected)
+	require.Equal(t, "historical Code18 reason", reason)
+	require.Zero(t, calls)
+	rejected, reason = app.validateContentInvocation(rec.DomainTag, "event", rec, member.id, member.id, 11, time.Unix(1700000000, 0))
+	require.False(t, rejected, reason)
+	require.Equal(t, 1, calls)
 }

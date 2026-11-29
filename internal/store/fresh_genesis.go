@@ -17,7 +17,7 @@ import (
 const (
 	FreshGenesisVersion       uint8  = 1
 	FreshGenesisMinAppVersion uint64 = 24
-	FreshGenesisMaxAppVersion uint64 = 30
+	FreshGenesisMaxAppVersion uint64 = 31
 	FreshGenesisMaxValidators        = 256
 )
 
