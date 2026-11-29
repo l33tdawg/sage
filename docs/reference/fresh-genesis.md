@@ -1,6 +1,6 @@
 # Fresh chains at the latest supported app version
 
-This is the fresh-genesis implementation in the app-v30 stack. A new, empty
+This is the fresh-genesis implementation in the app-v31 stack. A new, empty
 SAGE chain starts with the selected app rules from block 1. It does not create
 an older chain and walk through historical upgrade proposals. Personal
 initialization selects the supported ceiling through
@@ -24,13 +24,14 @@ keys and history and use normal startup or recovery.
 |-----------|---------------------------|---------|
 | Omitted or `--app-version latest` | 29 | The supported, unattended ceiling. |
 | `--app-version 30` | 30 | Explicit use of the compiled app-v30 rules. App-v30 remains dormant for automatic upgrades. |
-| Another explicit integer | 24–30 | A compiled fresh-genesis version; values outside this range are rejected. |
+| `--app-version 31` | 31 | Explicit use of the compiled app-v31 rules. App-v31 remains dormant for automatic upgrades. |
+| Another explicit integer | 24–31 | A compiled fresh-genesis version; values outside this range are rejected. |
 
 `freshGenesisVersion` (`cmd/sage-gui/fresh_genesis.go:27`) resolves `latest`
 through `MaxSupportedAppVersion` (`internal/abci/app.go:2871`). The separate
-`MaxCompiledAppVersion` (`internal/abci/app.go:2878`) is 30. Creating an explicit
-app-v30 genesis does not raise the automatic upgrade ceiling or activate
-app-v30 on any existing chain.
+`MaxCompiledAppVersion` (`internal/abci/app.go:2878`) is 31. Creating an explicit
+app-v30 or app-v31 genesis does not raise the automatic upgrade ceiling or activate
+either version on any existing chain.
 
 ## Create one artifact for the complete validator set
 
@@ -134,8 +135,8 @@ the platform's sync semantics. Windows initialization is explicitly unsupported;
 a receipt copied there is refused rather than validated with weaker checks.
 
 `latest` continues to select the release-supported app version (currently 29).
-An explicit compiled target 30 is a separate input; this initialization route
-does not establish app-30 shipping or activation acceptance.
+An explicit compiled target 30 or 31 is a separate input; this initialization route
+does not establish shipping or activation acceptance for either version.
 
 ## What consensus verifies
 
