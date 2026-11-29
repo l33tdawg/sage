@@ -27,8 +27,8 @@ keys and history and use normal startup or recovery.
 | Another explicit integer | 24–30 | A compiled fresh-genesis version; values outside this range are rejected. |
 
 `freshGenesisVersion` (`cmd/sage-gui/fresh_genesis.go:27`) resolves `latest`
-through `MaxSupportedAppVersion` (`internal/abci/app.go:2849`). The separate
-`MaxCompiledAppVersion` (`internal/abci/app.go:2856`) is 30. Creating an explicit
+through `MaxSupportedAppVersion` (`internal/abci/app.go:2871`). The separate
+`MaxCompiledAppVersion` (`internal/abci/app.go:2878`) is 30. Creating an explicit
 app-v30 genesis does not raise the automatic upgrade ceiling or activate
 app-v30 on any existing chain.
 
