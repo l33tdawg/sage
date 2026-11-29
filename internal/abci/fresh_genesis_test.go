@@ -63,7 +63,7 @@ func freshGenesisRequest(t *testing.T, chain string, manifest FreshGenesisManife
 }
 
 func TestFreshGenesisRulesHashAndRecovery(t *testing.T) {
-	for _, version := range []uint64{24, 25, 26, 27, 28, 29, 30} {
+	for _, version := range []uint64{24, 25, 26, 27, 28, 29, 30, 31} {
 		for _, profile := range []struct {
 			count     int
 			companion bool
@@ -134,6 +134,7 @@ func TestFreshGenesisRulesHashAndRecovery(t *testing.T) {
 				app.memoryTaintMirrorWorker = recovered.memoryTaintMirrorWorker
 				require.Equal(t, version, recovered.currentAppVersion())
 				require.Equal(t, version >= 30, recovered.IsAppV30ActiveForNextTx())
+				require.Equal(t, version >= 31, recovered.IsAppV31ActiveForNextTx())
 				_, err = recovered.InitChain(context.Background(), req)
 				require.Error(t, err, "committed chain cannot be initialized again")
 			})
@@ -335,6 +336,47 @@ func TestFreshGenesisImmediateSuccessorRetainsGovernedBoundary(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestFreshGenesisV31ToV31RetainsGovernedBoundary(t *testing.T) {
+	app := setupTestApp(t)
+	manifest, root, agent := freshGenesisFixture(t, 30, 4, false)
+	_, err := app.InitChain(context.Background(), freshGenesisRequest(t, "fresh-successor", manifest, root, agent))
+	require.NoError(t, err)
+	require.NoError(t, app.badgerStore.SetUpgradePlan(&store.UpgradePlanRecord{Name: appV31UpgradeName, TargetAppVersion: 31, ActivationHeight: 1, ProposedAt: 0}))
+	finalized, err := app.FinalizeBlock(context.Background(), &abcitypes.RequestFinalizeBlock{Height: 1, Time: time.Unix(1, 0).UTC()})
+	require.NoError(t, err)
+	require.Equal(t, uint64(31), finalized.ConsensusParamUpdates.Version.App)
+	_, err = app.Commit(context.Background(), &abcitypes.RequestCommit{})
+	require.NoError(t, err)
+	require.True(t, app.IsAppV31ActiveForNextTx())
+	require.False(t, app.postAppV31Fork(1))
+	require.True(t, app.postAppV31Fork(2))
+	origin, err := app.badgerStore.GetFreshGenesisActivation()
+	require.NoError(t, err)
+	require.Equal(t, uint64(30), origin.AppVersion)
+	predecessor, err := app.badgerStore.GetAppliedUpgrade(appV30UpgradeName)
+	require.NoError(t, err)
+	require.Nil(t, predecessor)
+	applied, err := app.badgerStore.GetAppliedUpgrade(appV31UpgradeName)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), applied.AppliedHeight)
+	_, err = app.FinalizeBlock(context.Background(), &abcitypes.RequestFinalizeBlock{Height: 2, Time: time.Unix(2, 0).UTC()})
+	require.NoError(t, err)
+	_, err = app.Commit(context.Background(), &abcitypes.RequestCommit{})
+	require.NoError(t, err)
+	require.NoError(t, app.stopMemoryTaintMirrorWorker())
+	recovered, err := NewSageAppWithStores(app.badgerStore, app.offchainStore, zerolog.Nop())
+	require.NoError(t, err)
+	app.memoryTaintMirrorWorker = recovered.memoryTaintMirrorWorker
+	require.Equal(t, uint64(31), recovered.currentAppVersion())
+	require.True(t, recovered.IsAppV31ActiveForNextTx())
+	_, _, err = inspectAppV20StateSyncStore(context.Background(), app.badgerStore, "successor")
+	require.NoError(t, err)
+	require.NoError(t, app.badgerStore.MarkUpgradeApplied(appV30UpgradeName, 30, 1))
+	require.Error(t, app.badgerStore.ValidateFreshGenesisLineage())
+	_, _, err = inspectAppV20StateSyncStore(context.Background(), app.badgerStore, "synthetic predecessor")
+	require.Error(t, err)
+}
+
 func TestFreshGenesisMemoryTaintApplyAndClearRequireExplicitVotes(t *testing.T) {
 	for _, version := range []uint64{29, 30} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
@@ -435,7 +477,7 @@ func TestFreshGenesisSignaturesBindAllInitialAuthority(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
-	for _, version := range []uint64{0, 23, 31} {
+	for _, version := range []uint64{0, 23, 32} {
 		m := manifest
 		m.AppVersion = version
 		app := setupTestApp(t)

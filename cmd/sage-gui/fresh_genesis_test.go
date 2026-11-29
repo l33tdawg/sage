@@ -69,7 +69,7 @@ func TestFreshPersonalProductionGenesisStartsAtLatest(t *testing.T) {
 }
 
 func TestInitGenesisProducesSignedMultiValidatorArtifact(t *testing.T) {
-	for _, target := range []string{"latest", "28", "29", "30"} {
+	for _, target := range []string{"latest", "28", "29", "30", "31"} {
 		t.Run(target, func(t *testing.T) {
 			dir := t.TempDir()
 			rootPath := filepath.Join(dir, "root.key")
@@ -123,7 +123,7 @@ func TestInitGenesisProducesSignedMultiValidatorArtifact(t *testing.T) {
 }
 
 func TestFreshGenesisVersionAndInputsFailClosed(t *testing.T) {
-	for _, invalid := range []string{"", "023", "23", "031", "31", "latest ", "-1"} {
+	for _, invalid := range []string{"", "023", "23", "031", "32", "latest ", "-1"} {
 		_, err := freshGenesisVersion(invalid)
 		require.Error(t, err, invalid)
 	}
@@ -222,7 +222,7 @@ func TestFreshGenesisRedeployCannotRewriteSignedOrigin(t *testing.T) {
 }
 
 func TestFreshGenesisRealCometFirstWriteAndRestart(t *testing.T) {
-	for _, target := range []uint64{sageabci.MaxSupportedAppVersion(), 30} {
+	for _, target := range []uint64{sageabci.MaxSupportedAppVersion(), 30, 31} {
 		t.Run(strconv.FormatUint(target, 10), func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("SAGE_HOME", home)
