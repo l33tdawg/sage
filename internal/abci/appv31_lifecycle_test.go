@@ -123,3 +123,32 @@ func TestAppV31AppliedV30PredecessorSequentialActivation(t *testing.T) {
 		finalizeAndCommit(t, app, &abcitypes.RequestFinalizeBlock{Height: h + 1, Time: appV23BlockTime()})
 	}
 }
+
+func TestAppV31FreshStateSyncRejectsInvalidGovernedSuccessor(t *testing.T) {
+	for _, row := range []struct {
+		name           string
+		origin, target uint64
+		height         int64
+		predecessor    bool
+		want           string
+	}{
+		{"malformed", 30, 30, 1, false, "invalid applied app-v31 record"},
+		{"ahead", 30, 31, 4, false, "ahead of persisted"},
+		{"missing-predecessor", 29, 31, 1, false, "missing active app-v30 predecessor"},
+		{"unordered", 29, 31, 1, true, "must be after"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			app := setupTestApp(t)
+			manifest, root, agent := freshGenesisFixture(t, row.origin, 4, false)
+			_, err := app.InitChain(context.Background(), freshGenesisRequest(t, "v31-statesync", manifest, root, agent))
+			require.NoError(t, err)
+			finalizeAndCommit(t, app, &abcitypes.RequestFinalizeBlock{Height: 1, Time: time.Unix(1, 0).UTC()})
+			if row.predecessor {
+				require.NoError(t, app.badgerStore.MarkUpgradeApplied(appV30UpgradeName, 30, 1))
+			}
+			require.NoError(t, app.badgerStore.MarkUpgradeApplied(appV31UpgradeName, row.target, row.height))
+			_, _, err = inspectAppV20StateSyncStore(context.Background(), app.badgerStore, "v31 invalid successor")
+			require.ErrorContains(t, err, row.want)
+		})
+	}
+}

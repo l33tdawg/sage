@@ -539,6 +539,7 @@ func (app *SageApp) validateFreshGenesisStateSync() error {
 		{app.refreshAppV28Fork, app.validateAppV28Prerequisite},
 		{app.refreshAppV29Fork, app.validateAppV29Prerequisite},
 		{app.refreshAppV30Fork, app.validateAppV30Prerequisite},
+		{app.refreshAppV31Fork, app.validateAppV31Prerequisite},
 	} {
 		if err := fork.refresh(); err != nil {
 			return err
