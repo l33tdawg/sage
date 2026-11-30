@@ -36,9 +36,17 @@ func ensureSQLiteMemoryTaintMirrorSchema(ctx context.Context, s *SQLiteStore) er
 	return nil
 }
 
+// Serialize DDL across quorum processes sharing PostgreSQL, just like the
+// other constructor migrations. IF NOT EXISTS alone does not serialize the
+// concurrent creation of a table's PostgreSQL catalog type.
+const memoryTaintSchemaLockKey int64 = 0x5341_4745_5441_494e // "SAGETAIN"
+
 func ensurePostgresMemoryTaintMirrorSchema(ctx context.Context, s *PostgresStore) error {
 	return s.RunInTx(ctx, func(tx OffchainStore) error {
 		ps := tx.(*PostgresStore)
+		if _, err := ps.db.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, memoryTaintSchemaLockKey); err != nil {
+			return fmt.Errorf("acquire memory taint mirror schema lock: %w", err)
+		}
 		for _, statement := range []string{
 			`CREATE TABLE IF NOT EXISTS memory_taint_mirror (
 				memory_id TEXT PRIMARY KEY
