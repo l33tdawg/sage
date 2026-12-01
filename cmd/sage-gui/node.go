@@ -1465,6 +1465,9 @@ func runServe(startupProof string) (rerr error) {
 			})
 		}
 	}
+	if memoryGate != nil {
+		memoryGate.RetryUnavailableAfter = gateRetryUnavailableFromEnv(logger)
+	}
 	dashboard.SetMemoryGate(memoryGate)
 	dashboard.NodeOperatorAgentID = operatorAgentID
 	dashboard.RunBackground = func(fn func(context.Context)) {

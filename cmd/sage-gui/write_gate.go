@@ -134,3 +134,21 @@ func canonicalJudgeURL(raw string) string {
 // displayJudgeURL is the judge URL as it may be logged or shown: without
 // userinfo, query or fragment.
 func displayJudgeURL(raw string) string { return canonicalJudgeURL(raw) }
+
+// gateRetryUnavailableFromEnv reads SAGE_MEMORY_GATE_RETRY_UNAVAILABLE, a
+// duration such as "15m". When set, a memory held only because the judge could
+// not answer (endpoint down, deadline exceeded) is judged again at most that
+// often, for either gate (judge service or local judge). Unset or invalid
+// keeps such holds until an operator review or a judge-version change.
+func gateRetryUnavailableFromEnv(logger zerolog.Logger) time.Duration {
+	raw := strings.TrimSpace(os.Getenv("SAGE_MEMORY_GATE_RETRY_UNAVAILABLE"))
+	if raw == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		logger.Warn().Str("SAGE_MEMORY_GATE_RETRY_UNAVAILABLE", raw).Msg("invalid memory-gate unavailable retry interval — unavailable holds are not retried")
+		return 0
+	}
+	return d
+}
