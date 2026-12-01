@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.25.13`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.25.14`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,35 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.25.13 and earlier)</summary>
+<summary>Recent release notes (v11.25.14 and earlier)</summary>
+
+## What's New in v11.25.14
+
+**Recall spends authorization work only on records it can return.** SQLite
+vector recall now applies live app-v23 admission checks in similarity order and
+stops after the response page is filled; query, text and hybrid handlers also
+stop rechecking candidates once their result page is complete. The returned
+pages are unchanged. On the contributor's production-scale copy, hybrid recall
+median latency fell from roughly 410–475 ms to 85–94 ms; the regression suite
+verifies equivalence to filtering every candidate and then trimming.
+
+**PostgreSQL cluster startup no longer races its taint mirror schema.** Four
+validators cold-starting against a shared database serialize the migration with
+a transaction-scoped advisory lock, preserving existing rows and revision state.
+
+The patch also moves Pion DTLS to v3.1.13 in both Go modules, clearing
+CVE-2026-135388 / GHSA-7c2r-jhm9-43vf.
+
+**App-v31 invocation authority now has a separately governed lifecycle.**
+Existing chains require the exact app-v30 predecessor and an explicit
+quorum-approved plan; invocation decisions begin strictly at H+1. Signed fresh
+origins may explicitly select app31. Core does not install a provider, issue
+grants, change product release pins or activate a live chain. Automatic voting
+and `init-genesis --app-version latest` remain at app29; app30 and app31 remain
+explicit. No consensus behavior changes without an approved plan, and there is
+no chain reset or data migration.
+
+Container: `ghcr.io/l33tdawg/sage:11.25.14`. SDK 11.25.14.
 
 ## What's New in v11.25.13
 
