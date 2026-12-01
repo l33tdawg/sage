@@ -990,7 +990,7 @@ footer a:hover { text-decoration: underline; }
       </div>
       <div class="brand-release">
         <div class="cta-meta">
-          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.25.13</strong> &middot; signed assets</span>
+          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.25.14</strong> &middot; signed assets</span>
           <span class="cta-count" id="minds-freed"><strong id="download-count" data-count="21198" data-updated-at="2026-11-30T18:25:16.338Z">21,198</strong><span>package downloads</span></span>
         </div>
         <div class="download-badges">
@@ -1153,15 +1153,16 @@ footer a:hover { text-decoration: underline; }
       </div>
 
       <!-- What's New -->
-      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.25.13">
-        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.25.13</span></summary>
+      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.25.14">
+        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.25.14</span></summary>
         <div class="release-notes-body">
-        <p style="opacity:0.85;margin:0 0 24px 0;">v11.25.13 makes recall stop promptly when a caller disconnects, rejects cut-short vector scans instead of returning a partial ranking, and lets blank or quotes-only text queries fall through to vector recall. It also clears current Go and Rust security advisories and refreshes Go dependencies and pinned GitHub Actions. No consensus state-machine change, app-version change, chain reset, or data migration. Automatic upgrades remain app29; app30 requires an explicit upgrade. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.13" style="color:var(--accent);">Read the v11.25.13 release notes &rarr;</a></p>
+        <p style="opacity:0.85;margin:0 0 24px 0;">v11.25.14 makes app-v23 recall stop live disclosure checks once the result page is full while returning the same ranked page, serializes PostgreSQL taint-mirror schema startup across validators, patches Pion DTLS for a critical handshake vulnerability, and adds the dormant app-v31 invocation-authority lifecycle. Existing chains need explicit governance for app-v31; fresh signed origins may select it explicitly. No chain reset or data migration. Automatic upgrades remain app29; app30 and app31 require explicit activation. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.14" style="color:var(--accent);">Read the v11.25.14 release notes &rarr;</a></p>
         <div class="new-features">
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Cancelled recall stops</h4><p>Query, text-search, and hybrid handlers stop once the caller is gone instead of computing evidence and writing activity for a page nobody will receive.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>No partial vector rankings</h4><p>A vector scan cut short by cancellation or a read error now returns an error instead of presenting the rows seen so far as a complete result.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>Safer text recall</h4><p>Blank and quotes-only queries no longer produce an FTS5 syntax error; hybrid recall can still rank its vector results.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>Current security baseline</h4><p>The release clears current Go and Rust advisories and refreshes the pinned Go dependencies and GitHub Actions.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Faster authorized recall</h4><p>SQLite vector recall stops live app-v23 admission checks after the result page is full, preserving the ranked page while avoiding work for records that cannot be returned.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Safer shared startup</h4><p>PostgreSQL quorums serialize taint-mirror schema creation, preventing concurrent validators from racing table creation while preserving existing rows and revisions.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>Critical DTLS patch</h4><p>Both Go modules move to Pion DTLS 3.1.13, closing a handshake signature-confusion issue that could allow peer impersonation.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>App-v31 governance boundary</h4><p>The optional invocation-authority lifecycle is compiled behind an explicit quorum-approved plan and begins at H+1 after the exact app-v30 predecessor.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>No automatic activation</h4><p>Core installs no provider or grant for app-v31. Automatic voting stays at app29; app30 and app31 remain explicit, with no chain reset or data migration.</p></div></div>
         </div>
         </div>
       </details>
@@ -1238,7 +1239,7 @@ footer a:hover { text-decoration: underline; }
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-tag"></use></svg><span>What changed in v11?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-          <div class="faq-a"><p data-release-notes-version="v11.25.13">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. Recent releases add encrypted agent working state, a deliberate upgrade path with an explicit vote, automatic trusted-node agent messaging, an amid operator surface for fleets without CEREBRUM, and the app-v28 public-memory commitment. v11.25.13 stops cancelled recall cleanly, rejects partial vector rankings, handles blank or quotes-only text queries without failing hybrid recall, and refreshes the dependency security baseline. This release does not change consensus state machines, app versions, or chain data. Automatic upgrades remain app29; app30 requires an explicit upgrade. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.13">Read the v11.25.13 release notes</a> for details.</p></div>
+          <div class="faq-a"><p data-release-notes-version="v11.25.14">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. Recent releases add encrypted agent working state, a deliberate upgrade path with an explicit vote, automatic trusted-node agent messaging, an amid operator surface for fleets without CEREBRUM, and the app-v28 public-memory commitment. v11.25.14 stops app-v23 recall authorization once the result page is full, serializes PostgreSQL taint-mirror schema startup, patches Pion DTLS for a critical handshake vulnerability, and adds a dormant, governance-gated app-v31 invocation-authority lifecycle. This release does not automatically activate a new app version or rewrite chain data. Automatic upgrades remain app29; app30 and app31 remain explicit. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.14">Read the v11.25.14 release notes</a> for details.</p></div>
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-federation"></use></svg><span>What does federation mean?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
