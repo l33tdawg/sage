@@ -173,6 +173,7 @@ explicit, reviewed operator ceremony rather than a silent mutation.
 - Apply app-v23 recall admission in similarity order and stop once the store has filled `top_k`, preserving the filter-then-trim page while avoiding live disclosure reads for candidates that cannot be returned.
 - Stop query, text-search and hybrid final authorization rechecks once the response page is complete, while still evaluating every candidate that can affect the result.
 - Serialize the PostgreSQL memory-taint mirror schema migration with a transaction-scoped advisory lock so concurrent validators do not race table creation.
+- Move Pion DTLS to v3.1.13 in both Go modules, clearing CVE-2026-135388 / GHSA-7c2r-jhm9-43vf.
 - Add the dormant app-v31 invocation-authority lifecycle: existing chains require the exact app-v30 predecessor and an explicit quorum-approved plan, with invocation decisions beginning at H+1; signed fresh origins may explicitly select app31.
 - Keep core provider installation, grants, product pins and live-chain activation out of this release. Automatic voting and `init-genesis --app-version latest` remain at app29; app30 and app31 are explicit.
 - No chain reset or data migration.

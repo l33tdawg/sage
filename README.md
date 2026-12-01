@@ -333,6 +333,9 @@ verifies equivalence to filtering every candidate and then trimming.
 validators cold-starting against a shared database serialize the migration with
 a transaction-scoped advisory lock, preserving existing rows and revision state.
 
+The patch also moves Pion DTLS to v3.1.13 in both Go modules, clearing
+CVE-2026-135388 / GHSA-7c2r-jhm9-43vf.
+
 **App-v31 invocation authority now has a separately governed lifecycle.**
 Existing chains require the exact app-v30 predecessor and an explicit
 quorum-approved plan; invocation decisions begin strictly at H+1. Signed fresh
