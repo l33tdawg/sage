@@ -2261,6 +2261,11 @@ func (s *Server) handleQueryMemory(w http.ResponseWriter, r *http.Request) {
 	results := make([]*MemoryResult, 0, len(records))
 	hiddenByClassification := 0
 	for _, rec := range records {
+		// The page is trimmed to the requested size below; once it is full,
+		// later candidates cannot reach the response, so skip their checks.
+		if len(results) >= requestedRecallTopK(req.TopK) {
+			break
+		}
 		var memClass uint8
 		if s.isPostV23ForNextTx() {
 			disclosure, disclosureErr := s.evaluateAppV23RecordDisclosureScoped(
@@ -3079,6 +3084,11 @@ func (s *Server) handleSearchMemory(w http.ResponseWriter, r *http.Request) {
 	results := make([]*MemoryResult, 0, len(records))
 	hiddenByClassification := 0
 	for _, rec := range records {
+		// The page is trimmed to the requested size below; once it is full,
+		// later candidates cannot reach the response, so skip their checks.
+		if len(results) >= requestedRecallTopK(req.TopK) {
+			break
+		}
 		// Per-record domain-read filter — parity with list/tasks/pending (see
 		// handleQueryMemory). Drops cross-domain content the caller has no read
 		// grant on, on the no-domain path; skips own records and concrete-domain
@@ -3427,6 +3437,11 @@ func (s *Server) handleHybridSearchMemory(w http.ResponseWriter, r *http.Request
 	results := make([]*MemoryResult, 0, len(records))
 	hiddenByClassification := 0
 	for _, rec := range records {
+		// The page is trimmed to the requested size below; once it is full,
+		// later candidates cannot reach the response, so skip their checks.
+		if len(results) >= requestedRecallTopK(req.TopK) {
+			break
+		}
 		// Per-record domain-read filter — parity with list/tasks/pending (see
 		// handleQueryMemory). Drops cross-domain content the caller has no read
 		// grant on, on the no-domain path; skips own records and concrete-domain

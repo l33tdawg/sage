@@ -2316,13 +2316,6 @@ func (s *SQLiteStore) QuerySimilar(ctx context.Context, embedding []float32, opt
 			*opts.DecayFloorDropped += dropped
 		}
 	}
-	ordered, err = applyCandidateFilters(
-		ordered, opts.CandidateBatchFilter, opts.CandidateFilter,
-	)
-	if err != nil {
-		return nil, err
-	}
-
 	// opts.TopK was capped to [1, 100] at function entry, but make an explicit
 	// local guard so CodeQL sees the bound at the allocation site — defence-in-depth
 	// against future refactors that might bypass the entry-time clamp.
@@ -2330,6 +2323,14 @@ func (s *SQLiteStore) QuerySimilar(ctx context.Context, embedding []float32, opt
 	const maxLimit = 1000
 	if limit < 0 || limit > maxLimit {
 		limit = maxLimit
+	}
+	// Admission runs in similarity order and stops at limit: same result as
+	// filtering every scanned row, without a live disclosure check per row.
+	ordered, err = applyCandidateFiltersUpTo(
+		ordered, opts.CandidateBatchFilter, opts.CandidateFilter, limit,
+	)
+	if err != nil {
+		return nil, err
 	}
 	if limit > len(ordered) {
 		limit = len(ordered)

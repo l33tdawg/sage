@@ -202,6 +202,45 @@ func applyCandidateFilters(
 	return applyCandidateFilter(recs, filter)
 }
 
+// applyCandidateFiltersUpTo is applyCandidateFilters for a fully ranked
+// candidate list the caller then trims to limit. The per-record hook runs in
+// rank order and stops once limit records are admitted. The hook decides each
+// record on its own, so the first limit admitted records are exactly what
+// filtering every candidate and trimming would return. The hook's cost (live
+// app-v23 disclosure, several Badger reads per record) is then paid for the
+// head of the ranking instead of the whole candidate set.
+func applyCandidateFiltersUpTo(
+	recs []*memory.MemoryRecord,
+	batchFilter func([]*memory.MemoryRecord) ([]*memory.MemoryRecord, error),
+	filter func(*memory.MemoryRecord) (bool, error),
+	limit int,
+) ([]*memory.MemoryRecord, error) {
+	var err error
+	if batchFilter != nil {
+		recs, err = batchFilter(recs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if filter == nil {
+		return recs, nil
+	}
+	out := recs[:0]
+	for _, rec := range recs {
+		if len(out) >= limit {
+			break
+		}
+		allowed, err := filter(rec)
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
 // recordIDs extracts the memory IDs from a record slice, order-preserving.
 func recordIDs(recs []*memory.MemoryRecord) []string {
 	ids := make([]string, len(recs))
