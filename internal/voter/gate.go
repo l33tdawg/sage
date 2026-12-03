@@ -80,6 +80,13 @@ type Gate struct {
 	// RetryAfterFailure bounds repeated failed evaluations when a hold could
 	// not be persisted (default 10m). The memory remains held during backoff.
 	RetryAfterFailure time.Duration
+	// RetryUnavailableAfter, when positive, asks the judges again about a
+	// memory held only because they could not answer (ReasonJudgeUnavailable:
+	// endpoint down, deadline exceeded), at most once per interval per memory.
+	// The memory stays held, and reviewable, until a real verdict replaces the
+	// hold. Zero (the default) keeps that hold until an operator review or a
+	// judge-version change, as before.
+	RetryUnavailableAfter time.Duration
 
 	once     sync.Once
 	queue    chan string
@@ -256,6 +263,22 @@ func (g *Gate) recentlyFailed(memoryID string) bool {
 	return true
 }
 
+// ReasonJudgeUnavailable is the reason stored with the hold recorded when the
+// judges could not answer for a memory, as opposed to answering uncertainly.
+const ReasonJudgeUnavailable = "held for review: judge unavailable"
+
+// unavailableRetryDue reports whether a stored verdict is an unavailable hold
+// that RetryUnavailableAfter says should be re-judged now.
+func (g *Gate) unavailableRetryDue(memoryID string, v memory.SemanticVerdict) bool {
+	if g.RetryUnavailableAfter <= 0 || v.Verdict != memory.VerdictAbstain || v.Reason != ReasonJudgeUnavailable {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	at, ok := g.failed[memoryID]
+	return !ok || time.Since(at) >= g.RetryUnavailableAfter
+}
+
 // evaluate judges one memory and stores a verdict or an unavailable hold.
 func (g *Gate) evaluate(ctx context.Context, gs GateStore, memoryID string, logger zerolog.Logger) {
 	defer func() {
@@ -270,7 +293,7 @@ func (g *Gate) evaluate(ctx context.Context, gs GateStore, memoryID string, logg
 		logger.Warn().Err(err).Str("memory_id", memoryID).
 			Msg("memory gate could not judge this memory — held for review")
 		if ctx.Err() == nil {
-			v := memory.SemanticVerdict{Verdict: memory.VerdictAbstain, Reason: "held for review: judge unavailable"}
+			v := memory.SemanticVerdict{Verdict: memory.VerdictAbstain, Reason: ReasonJudgeUnavailable}
 			if rerr := gs.RecordSemanticVerdict(ctx, memoryID, g.Version, v); rerr != nil {
 				logger.Warn().Err(rerr).Str("memory_id", memoryID).Msg("memory gate could not persist unavailable hold")
 			}
@@ -340,7 +363,11 @@ func (g *Gate) evaluate(ctx context.Context, gs GateStore, memoryID string, logg
 	}
 	if err := gs.RecordSemanticVerdict(ctx, memoryID, g.Version, v); err != nil {
 		fail(err)
+		return
 	}
+	g.mu.Lock()
+	delete(g.failed, memoryID)
+	g.mu.Unlock()
 }
 
 // combine applies the policy to the judges' probabilities.
@@ -450,6 +477,9 @@ func (g *Gate) Apply(ctx context.Context, gs GateStore, mem *memory.MemoryRecord
 	case memory.VerdictReject:
 		return gateOverride, Decision{Accept: false, Reason: v.Reason}
 	default:
+		if g.unavailableRetryDue(mem.MemoryID, v) {
+			g.enqueue(mem.MemoryID)
+		}
 		return gateHold, Decision{}
 	}
 }

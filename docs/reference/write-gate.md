@@ -56,6 +56,13 @@ fresh**, and the gate can only narrow their outcome:
 | accept | held (in between) | nothing, until the operator decides in the review queue |
 | accept | judge failed | nothing; held for operator review |
 
+A "judge failed" hold (the judge was unreachable or ran out of time) is stored
+like any other verdict, so by default it stays until an operator decides or the
+judge version changes. Set `SAGE_MEMORY_GATE_RETRY_UNAVAILABLE` to a positive
+duration (e.g. `15m`) to have the node ask the judge again, at most once per
+interval per memory. Only that hold is retried: a judge that answered with an
+in-between score, and operator decisions, are left alone.
+
 Verdicts are cached **per judge version**: check wording, policy, configured
 models, the judge **service** (a credential-free hash of its scheme, host and
 path — with no models configured the service's default model decides) and an
@@ -214,6 +221,7 @@ behavior have not been independently remeasured for v16.
 | `SAGE_LOCAL_JUDGE_DEBIAS` | Exactly `1` asks both answer orders and averages probabilities (twice the calls). |
 | `SAGE_LOCAL_JUDGE_TIMEOUT` | Managed judge budget per memory (default `60s`). |
 | `SAGE_LOCAL_JUDGE_REVISION` | Operator tag that invalidates managed-judge cached verdicts. |
+| `SAGE_MEMORY_GATE_RETRY_UNAVAILABLE` | Retry interval for memories held only because the judge could not answer (positive duration, e.g. `15m`). Unset (default) keeps them held for operator review. |
 | `SAGE_HUNCH_EVIDENCE` | `off` disables Hunch support checks; otherwise evidence is checked when supplied. Does not affect the managed adapter. |
 | `SAGE_HUNCH_URL` | Loopback Hunch service URL; takes precedence over the managed local judge. Both judge settings unset = gate off. A refused URL holds memories without sending content. |
 | `SAGE_HUNCH_API_KEY` | bearer key, if the service needs one |
