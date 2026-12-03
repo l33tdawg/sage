@@ -27,7 +27,7 @@ COUNT=${TEST_ROOT}/count
 ARGS=${TEST_ROOT}/curl-args
 printf 'verified helper bytes\n' > "${SOURCE}"
 EXPECTED=$(sha256sum "${SOURCE}" | awk '{print $1}')
-printf '%s|helper.AppImage|https://example.invalid/helper.AppImage\n' "${EXPECTED}" > "${MANIFEST}"
+printf '%s|helper.AppImage|https://api.github.com/repos/example/releases/assets/123\n' "${EXPECTED}" > "${MANIFEST}"
 
 printf '%s\n' '#!/usr/bin/env bash' \
   'set -euo pipefail' \
@@ -48,6 +48,7 @@ run_prepare() {
     SAGE_TAURI_APPIMAGE_CACHE="${CACHE}" \
     SAGE_TAURI_CURL_BIN="${FAKE_CURL}" \
     SAGE_TAURI_RETRY_DELAY_SECONDS=0 \
+    GITHUB_TOKEN=dummy-token \
     FAKE_COUNT="${COUNT}" \
     FAKE_ARGS="${ARGS}" \
     FAKE_SOURCE="${SOURCE}" \
@@ -58,6 +59,7 @@ run_prepare() {
 run_prepare FAKE_FAIL_FIRST=1 > "${TEST_ROOT}/transient.log" 2>&1
 test "$(cat "${COUNT}")" = 2
 grep -Fx 'Accept: application/octet-stream' "${ARGS}" >/dev/null
+grep -Fx 'Authorization: Bearer dummy-token' "${ARGS}" >/dev/null
 grep -F 'attempt=2/3 verified' "${TEST_ROOT}/transient.log" >/dev/null
 test "$(sha256sum "${CACHE}/helper.AppImage" | awk '{print $1}')" = "${EXPECTED}"
 

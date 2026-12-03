@@ -134,6 +134,8 @@ test('Linux native packaging preloads a bounded verified AppImage helper cache',
     'helper test changes must trigger the Native Shell workflow');
   assert.match(nativeShellWorkflow, /scripts\/tauri-appimage-tools\.sha256/,
     'helper pin changes must trigger the Native Shell workflow');
+  assert.match(nativeShellWorkflow, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/,
+    'the helper downloader must authenticate public API asset downloads');
   const prepare = nativeShellWorkflow.indexOf('Prepare verified AppImage helper cache');
   const build = nativeShellWorkflow.indexOf('Build unsigned installable package smoke');
   assert.ok(prepare >= 0 && build >= 0 && prepare < build,

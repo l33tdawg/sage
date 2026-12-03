@@ -135,6 +135,8 @@ jobs:
       - name: Prepare verified AppImage helper cache
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: scripts/prepare-tauri-appimage-tools.sh
       - name: Build unsigned installable package smoke
         shell: bash
