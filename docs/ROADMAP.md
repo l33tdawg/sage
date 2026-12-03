@@ -177,6 +177,7 @@ explicit, reviewed operator ceremony rather than a silent mutation.
 - Distinguish operator stops from crashes, extend failed-start backoff, and bound graceful shutdown with a SIGKILL fallback.
 - Recover an unresponsive daemon that owns the instance lock after verifying the exact installed `sage-gui serve` process; refuse automatically if the lock owner cannot be validated safely.
 - Refresh the pinned CodeQL action.
+- Move Pion DTLS to v3.1.16 in both Go modules, clearing CVE-2026-135389 / GHSA-hhpj-h56m-9f2p and CVE-2026-135390 / GHSA-cqhp-ggp7-58qj.
 - Keep app29 as the automatic ceiling and app30/app31 explicit; no consensus state-machine change, chain reset, or data migration.
 
 ## v11.25.14 release

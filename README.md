@@ -337,9 +337,11 @@ backoff. If the daemon becomes unresponsive while holding the instance lock,
 the tray verifies the exact installed `sage-gui serve` process before applying
 SIGTERM then SIGKILL and starting a fresh daemon.
 
-Dependency automation also refreshes the pinned CodeQL action. No consensus
-state-machine change, app-version change or chain reset. App-v29 remains
-active; app30 and app31 remain explicit. Container:
+Dependency automation refreshes the pinned CodeQL action, and Pion DTLS moves
+to v3.1.16 in both Go modules, clearing CVE-2026-135389,
+CVE-2026-135390 and the related critical/high client-authentication bypasses.
+No consensus state-machine change, app-version change or chain reset. App-v29
+remains active; app30 and app31 remain explicit. Container:
 `ghcr.io/l33tdawg/sage:11.25.15`. SDK 11.25.15.
 
 ## What's New in v11.25.14
