@@ -12,6 +12,9 @@ while IFS='|' read -r allowed_hashes helper_name helper_url; do
   [[ ${allowed_hashes} =~ ^[a-f0-9]{64}(,[a-f0-9]{64})*$ ]]
   [[ ${helper_name} =~ ^[A-Za-z0-9._-]+$ ]]
   [[ ${helper_url} =~ ^https:// ]]
+  if [ "${helper_name}" = "linuxdeploy-plugin-appimage.AppImage" ]; then
+    [[ ${helper_url} =~ ^https://api\.github\.com/repos/linuxdeploy/linuxdeploy-plugin-appimage/releases/assets/[0-9]+$ ]]
+  fi
   manifest_entries=$((manifest_entries + 1))
 done < "${REPO_ROOT}/scripts/tauri-appimage-tools.sha256"
 test "${manifest_entries}" = 5
@@ -21,12 +24,14 @@ MANIFEST=${TEST_ROOT}/manifest
 CACHE=${TEST_ROOT}/cache
 FAKE_CURL=${TEST_ROOT}/curl
 COUNT=${TEST_ROOT}/count
+ARGS=${TEST_ROOT}/curl-args
 printf 'verified helper bytes\n' > "${SOURCE}"
 EXPECTED=$(sha256sum "${SOURCE}" | awk '{print $1}')
 printf '%s|helper.AppImage|https://example.invalid/helper.AppImage\n' "${EXPECTED}" > "${MANIFEST}"
 
 printf '%s\n' '#!/usr/bin/env bash' \
   'set -euo pipefail' \
+  'printf "%s\n" "$@" > "${FAKE_ARGS}"' \
   'out=' \
   'while [ "$#" -gt 0 ]; do' \
   '  case "$1" in --output) out=$2; shift 2 ;; *) shift ;; esac' \
@@ -44,6 +49,7 @@ run_prepare() {
     SAGE_TAURI_CURL_BIN="${FAKE_CURL}" \
     SAGE_TAURI_RETRY_DELAY_SECONDS=0 \
     FAKE_COUNT="${COUNT}" \
+    FAKE_ARGS="${ARGS}" \
     FAKE_SOURCE="${SOURCE}" \
     "$@" \
     "${REPO_ROOT}/scripts/prepare-tauri-appimage-tools.sh"
@@ -51,6 +57,7 @@ run_prepare() {
 
 run_prepare FAKE_FAIL_FIRST=1 > "${TEST_ROOT}/transient.log" 2>&1
 test "$(cat "${COUNT}")" = 2
+grep -Fx 'Accept: application/octet-stream' "${ARGS}" >/dev/null
 grep -F 'attempt=2/3 verified' "${TEST_ROOT}/transient.log" >/dev/null
 test "$(sha256sum "${CACHE}/helper.AppImage" | awk '{print $1}')" = "${EXPECTED}"
 

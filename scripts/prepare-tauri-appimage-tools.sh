@@ -91,6 +91,7 @@ while IFS='|' read -r allowed_hashes helper_name helper_url; do
     TEMP_FILES+=("${temp_file}")
     echo "tauri-appimage-tools: helper=${helper_name} attempt=${attempt}/${MAX_ATTEMPTS} downloading"
     if "${CURL_BIN}" --location --fail --silent --show-error \
+        --header "Accept: application/octet-stream" \
         --connect-timeout 20 --max-time 180 \
         --output "${temp_file}" "${helper_url}"; then
       actual_hash=$(hash_file "${temp_file}")
