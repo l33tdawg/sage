@@ -990,15 +990,15 @@ footer a:hover { text-decoration: underline; }
       </div>
       <div class="brand-release">
         <div class="cta-meta">
-          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.25.14</strong> &middot; signed assets</span>
-          <span class="cta-count" id="minds-freed"><strong id="download-count" data-count="21242" data-updated-at="2026-12-03T12:34:57.913Z">21,242</strong><span>package downloads</span></span>
+          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.25.15</strong> &middot; signed assets</span>
+          <span class="cta-count" id="minds-freed"><strong id="download-count" data-count="21243" data-updated-at="2026-12-03T15:42:09.111Z">21,243</strong><span>package downloads</span></span>
         </div>
         <div class="download-badges">
           <a href="https://github.com/l33tdawg/sage/releases/latest/download/SAGE-macOS-arm64.dmg" class="badge-link">macOS</a>
           <a href="https://github.com/l33tdawg/sage/releases/latest/download/SAGE-Windows-Setup.exe" class="badge-link">Windows</a>
           <a href="https://github.com/l33tdawg/sage/releases/latest/download/sage-gui-linux-amd64.tar.gz" class="badge-link">Linux</a>
         </div>
-        <p class="cta-fineprint"><span id="download-status" aria-live="polite">Last known count &middot; Dec 3, 2026, 12:34 UTC</span><span class="cta-fineprint-sep" aria-hidden="true">&middot;</span><span>Includes repeats, prereleases and automated downloads. Not unique installs.</span></p>
+        <p class="cta-fineprint"><span id="download-status" aria-live="polite">Last known count &middot; Dec 3, 2026, 15:42 UTC</span><span class="cta-fineprint-sep" aria-hidden="true">&middot;</span><span>Includes repeats, prereleases and automated downloads. Not unique installs.</span></p>
       </div>
     </div>
   </section>
@@ -1153,16 +1153,16 @@ footer a:hover { text-decoration: underline; }
       </div>
 
       <!-- What's New -->
-      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.25.14">
-        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.25.14</span></summary>
+      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.25.15">
+        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.25.15</span></summary>
         <div class="release-notes-body">
-        <p style="opacity:0.85;margin:0 0 24px 0;">v11.25.14 makes app-v23 recall stop live disclosure checks once the result page is full while returning the same ranked page, serializes PostgreSQL taint-mirror schema startup across validators, patches Pion DTLS for a critical handshake vulnerability, and adds the dormant app-v31 invocation-authority lifecycle. Existing chains need explicit governance for app-v31; fresh signed origins may select it explicitly. No chain reset or data migration. Automatic upgrades remain app29; app30 and app31 require explicit activation. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.14" style="color:var(--accent);">Read the v11.25.14 release notes &rarr;</a></p>
+        <p style="opacity:0.85;margin:0 0 24px 0;">v11.25.15 hardens Linux packaging and the macOS desktop supervisor. Native AppImage builds now fetch the linuxdeploy helper through an immutable release-asset ID, authenticate the API download, and rerun packaging when the pin changes. The macOS tray bounds snapshot compression, reports CPU and memory pressure, and safely recovers an unresponsive daemon that owns the instance lock. Pion DTLS moves to 3.1.16 to close new critical- and high-severity client-authentication bypasses. No consensus change, chain reset, or data migration. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.15" style="color:var(--accent);">Read the v11.25.15 release notes &rarr;</a></p>
         <div class="new-features">
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Faster authorized recall</h4><p>SQLite vector recall stops live app-v23 admission checks after the result page is full, preserving the ranked page while avoiding work for records that cannot be returned.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Safer shared startup</h4><p>PostgreSQL quorums serialize taint-mirror schema creation, preventing concurrent validators from racing table creation while preserving existing rows and revisions.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>Critical DTLS patch</h4><p>Both Go modules move to Pion DTLS 3.1.13, closing a handshake signature-confusion issue that could allow peer impersonation.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>App-v31 governance boundary</h4><p>The optional invocation-authority lifecycle is compiled behind an explicit quorum-approved plan and begins at H+1 after the exact app-v30 predecessor.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>No automatic activation</h4><p>Core installs no provider or grant for app-v31. Automatic voting stays at app29; app30 and app31 remain explicit, with no chain reset or data migration.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Immutable Linux packaging pin</h4><p>The AppImage helper is downloaded by GitHub release-asset ID, verified by SHA-256, and authenticated in CI, ending failures from the mutable upstream tag.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Bounded snapshot CPU</h4><p>Periodic snapshot compression uses one encoder thread so background snapshots leave CPU available for consensus, HTTP serving, and the desktop UI.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>Critical DTLS patch</h4><p>Both Go modules move to Pion DTLS 3.1.16, closing new critical- and high-severity session-caching authentication bypasses.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>Automatic stale-lock recovery</h4><p>The macOS tray verifies the installed daemon, then applies bounded SIGTERM/SIGKILL recovery when an unresponsive process owns the instance lock.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>Clear daemon supervision</h4><p>CPU/RSS diagnostics cover spawned and adopted daemons, operator stops no longer become crash loops, and the tray exposes explicit Start, Stop, and Restart controls.</p></div></div>
         </div>
         </div>
       </details>
@@ -1239,7 +1239,7 @@ footer a:hover { text-decoration: underline; }
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-tag"></use></svg><span>What changed in v11?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-          <div class="faq-a"><p data-release-notes-version="v11.25.14">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. Recent releases add encrypted agent working state, a deliberate upgrade path with an explicit vote, automatic trusted-node agent messaging, an amid operator surface for fleets without CEREBRUM, and the app-v28 public-memory commitment. v11.25.14 stops app-v23 recall authorization once the result page is full, serializes PostgreSQL taint-mirror schema startup, patches Pion DTLS for a critical handshake vulnerability, and adds a dormant, governance-gated app-v31 invocation-authority lifecycle. This release does not automatically activate a new app version or rewrite chain data. Automatic upgrades remain app29; app30 and app31 remain explicit. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.14">Read the v11.25.14 release notes</a> for details.</p></div>
+          <div class="faq-a"><p data-release-notes-version="v11.25.15">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. Recent releases add encrypted agent working state, a deliberate upgrade path with an explicit vote, automatic trusted-node agent messaging, an amid operator surface for fleets without CEREBRUM, and the app-v28 public-memory commitment. v11.25.15 pins the Linux AppImage helper by immutable release-asset ID, bounds snapshot compression and daemon CPU use, recovers stale macOS instance locks automatically, and moves Pion DTLS to v3.1.16 for new critical- and high-severity authentication fixes. This release does not change the consensus state machine, reset a chain, migrate data, or activate a new app version. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.25.15">Read the v11.25.15 release notes</a> for details.</p></div>
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-federation"></use></svg><span>What does federation mean?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
