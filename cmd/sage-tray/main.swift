@@ -37,6 +37,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private var stableServerReset: DispatchWorkItem?
     private var consecutiveServerFailures = 0
     private var adoptedExternalServer = false
+    private var adoptedExternalServerPID: Int32?
     private var awaitingExternalServer = false
     private var recoveringInstanceLock = false
     private var conflictAlertShown = false
@@ -218,6 +219,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         stableServerReset?.cancel()
         stableServerReset = nil
         adoptedExternalServer = false
+        adoptedExternalServerPID = nil
         awaitingExternalServer = false
         conflictAlertShown = false
         serverStopIntent = .none
@@ -378,12 +380,24 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private func adoptExternalServer() {
         awaitingExternalServer = false
         adoptedExternalServer = true
+        adoptedExternalServerPID = nil
         serverProcess = nil
         serverStartedAt = Date()
         unhealthySince = nil
         resetCPUTracking()
         conflictAlertShown = false
         appendServerLog("adopted healthy existing SAGE daemon after startup lock arbitration")
+        findInstanceLockOwner { [weak self] ownerPID in
+            DispatchQueue.main.async {
+                guard let self, self.adoptedExternalServer else { return }
+                self.adoptedExternalServerPID = ownerPID
+                if let ownerPID {
+                    self.appendServerLog("adopted daemon pid \(ownerPID) for CPU and health supervision")
+                } else {
+                    self.appendServerLog("could not identify adopted daemon PID; health supervision remains active")
+                }
+            }
+        }
         unlockAdoptedServerIfNeeded()
     }
 
@@ -583,13 +597,19 @@ class SAGEApp: NSObject, NSApplicationDelegate {
 
     private func sampleServerCPU() {
         guard !isTerminating,
-              !cpuProbeInFlight,
-              !adoptedExternalServer,
-              let process = serverProcess,
-              process.isRunning else {
+              !cpuProbeInFlight else {
             return
         }
-        let pid = process.processIdentifier
+        let process = serverProcess
+        let adopted = adoptedExternalServer
+        let pid: Int32
+        if adopted {
+            guard let adoptedPID = adoptedExternalServerPID else { return }
+            pid = adoptedPID
+        } else {
+            guard let process, process.isRunning else { return }
+            pid = process.processIdentifier
+        }
         cpuProbeInFlight = true
 
         let probe = Process()
@@ -609,15 +629,16 @@ class SAGEApp: NSObject, NSApplicationDelegate {
                       fields.count >= 2,
                       let cpuTimeSeconds = self.parseCPUTime(fields[0]),
                       let rssKB = Int(fields[1]),
-                      let process,
-                      self.serverProcess === process,
-                      process.isRunning,
+                      (adopted
+                        ? self.adoptedExternalServer && self.adoptedExternalServerPID == pid
+                        : process != nil && self.serverProcess === process && process?.isRunning == true),
                       !self.isTerminating else {
                     return
                 }
                 self.recordCPUSample(
                     cpuTimeSeconds: cpuTimeSeconds,
                     rssKB: rssKB,
+                    pid: pid,
                     process: process,
                     sampledAt: Date()
                 )
@@ -633,7 +654,8 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private func recordCPUSample(
         cpuTimeSeconds: Double,
         rssKB: Int,
-        process: Process,
+        pid: Int32,
+        process: Process?,
         sampledAt: Date
     ) {
         defer {
@@ -667,7 +689,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
                     appendServerLog(
                         String(
                             format: "daemon pid %d CPU spike %.1f%% (rss %.0f MiB); monitoring for sustained load",
-                            process.processIdentifier, cpuPercent, rssMiB
+                            pid, cpuPercent, rssMiB
                         )
                     )
                 }
@@ -679,7 +701,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
                 appendServerLog(
                     String(
                         format: "daemon pid %d stayed above %.0f%% CPU for %.0fs (peak %.1f%%, rss %.0f MiB); restarting",
-                        process.processIdentifier,
+                        pid,
                         cpuSustainedPercent,
                         duration,
                         cpuPeakPercent,
@@ -688,8 +710,12 @@ class SAGEApp: NSObject, NSApplicationDelegate {
                 )
                 cpuHighSince = nil
                 cpuPeakPercent = 0
-                serverStopIntent = .supervisedRestart
-                requestTermination(of: process, reason: "sustained CPU")
+                if adoptedExternalServer {
+                    recoverUnresponsiveInstanceLock(reason: "sustained CPU on adopted daemon")
+                } else if let process, serverProcess === process, process.isRunning {
+                    serverStopIntent = .supervisedRestart
+                    requestTermination(of: process, reason: "sustained CPU")
+                }
             }
             return
         }
@@ -699,7 +725,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
             appendServerLog(
                 String(
                     format: "daemon pid %d CPU recovered below %.0f%% after %.0fs (peak %.1f%%); no restart",
-                    process.processIdentifier,
+                    pid,
                     cpuSustainedPercent,
                     duration,
                     cpuPeakPercent
@@ -784,6 +810,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
                     "daemon pid \(ownerPID) owns the instance lock; stopping it for \(reason)"
                 )
                 self.adoptedExternalServer = false
+                self.adoptedExternalServerPID = nil
                 self.serverStartedAt = nil
                 self.unhealthySince = nil
                 self.resetCPUTracking()

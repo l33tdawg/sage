@@ -1805,6 +1805,10 @@ test('macOS tray bounds CPU spikes and distinguishes an operator stop from a cra
     assert.match(traySource, /CPU spike[\s\S]*monitoring for sustained load/);
     assert.match(traySource, /stayed above[\s\S]*restarting/,
         'only sustained CPU usage may trigger an automatic restart');
+    assert.match(traySource, /private var adoptedExternalServerPID: Int32\?/,
+        'the CPU watchdog must identify and supervise a daemon that was adopted through the lock file');
+    assert.match(traySource, /recoverUnresponsiveInstanceLock\(reason: "sustained CPU on adopted daemon"\)/,
+        'sustained CPU on an adopted daemon must enter the bounded lock-owner recovery path');
     assert.match(traySource, /received an external stop signal; leaving it stopped instead of respawning/,
         'an explicit SIGTERM to the daemon must not be rewritten into a crash loop');
     assert.match(traySource, /Stop SAGE/);
