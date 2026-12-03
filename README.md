@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.25.14`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.25.15`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,30 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.25.14 and earlier)</summary>
+<summary>Recent release notes (v11.25.15 and earlier)</summary>
+
+## What's New in v11.25.15
+
+**Linux AppImage builds pin immutable helper bytes again.** The native-shell
+packager now fetches the linuxdeploy AppImage helper through a specific GitHub
+release-asset ID instead of the mutable `continuous` tag, authenticates that API
+download in CI, and reruns packaging whenever the helper script, test or digest
+manifest changes. The pinned bytes were independently downloaded and verified
+against GitHub's published SHA-256.
+
+**The macOS tray now recovers a wedged daemon instead of asking for Activity
+Monitor.** Periodic snapshot compression is bounded to one encoder thread so a
+snapshot cannot consume every CPU core. The tray logs CPU spikes and memory,
+monitors both tray-owned and adopted daemons, restarts only sustained load,
+distinguishes an operator stop from a crash, and applies bounded restart
+backoff. If the daemon becomes unresponsive while holding the instance lock,
+the tray verifies the exact installed `sage-gui serve` process before applying
+SIGTERM then SIGKILL and starting a fresh daemon.
+
+Dependency automation also refreshes the pinned CodeQL action. No consensus
+state-machine change, app-version change or chain reset. App-v29 remains
+active; app30 and app31 remain explicit. Container:
+`ghcr.io/l33tdawg/sage:11.25.15`. SDK 11.25.15.
 
 ## What's New in v11.25.14
 
