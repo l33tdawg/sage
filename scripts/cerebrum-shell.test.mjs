@@ -1834,6 +1834,24 @@ test('macOS tray adopts and unlocks an existing daemon after an instance-lock ra
         'an already-running node must not wait through cold-start health grace');
 });
 
+test('macOS tray recovers an unresponsive daemon that owns the instance lock', () => {
+    assert.match(traySource, /recoverUnresponsiveInstanceLock\(reason: "startup lock arbitration timed out"\)/,
+        'startup lock arbitration must not leave an unresponsive lock owner untouched');
+    assert.match(traySource, /recoverUnresponsiveInstanceLock\(reason: "adopted daemon health timeout"\)/,
+        'an adopted daemon that stops answering health checks must enter the same bounded recovery path');
+    assert.match(traySource, /probe\.executableURL = URL\(fileURLWithPath: "\/usr\/sbin\/lsof"\)/);
+    assert.match(traySource, /probe\.arguments = \["-t", "--", sageHome \+ "\/sage\.instance\.lock"\]/);
+    assert.match(traySource, /command == self\.sageBinary \|\| command\.hasPrefix\(self\.sageBinary \+ " "\)/,
+        'lock recovery must verify that the PID is the installed SAGE daemon before signaling it');
+    assert.match(traySource, /arguments\.first == "serve"/,
+        'lock recovery must only stop a SAGE process in serve mode');
+    assert.match(traySource, /ofPID: ownerPID,[\s\S]*reason: reason/,
+        'lock recovery must use the bounded SIGTERM then SIGKILL path');
+    assert.match(traySource, /instance lock released; starting a fresh SAGE daemon/);
+    assert.doesNotMatch(traySource, /leaving its process untouched/,
+        'the tray must not require Activity Monitor to clear an unresponsive installed daemon');
+});
+
 test('CEREBRUM waits beyond the daemon signing-drain budget before reporting restart failure', () => {
     assert.match(appSource, /const restartDeadline = Date\.now\(\) \+ RESTART_WAIT_MS/,
         'the browser deadline must outlast the three-minute signing drain plus teardown and startup');

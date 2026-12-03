@@ -38,6 +38,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private var consecutiveServerFailures = 0
     private var adoptedExternalServer = false
     private var awaitingExternalServer = false
+    private var recoveringInstanceLock = false
     private var conflictAlertShown = false
     private var isTerminating = false
 
@@ -83,7 +84,9 @@ class SAGEApp: NSObject, NSApplicationDelegate {
 
     // Clicking dock icon when app is already running → open dashboard
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if operatorStoppedServer || (serverProcess == nil && !adoptedExternalServer) {
+        if operatorStoppedServer ||
+            (serverProcess == nil && !adoptedExternalServer &&
+             !awaitingExternalServer && !recoveringInstanceLock) {
             consecutiveServerFailures = 0
             startOrAdoptServer()
             return false
@@ -354,7 +357,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
             appendServerLog(
                 "existing SAGE daemon still owns the instance lock but did not become healthy within \(Int(externalServerAdoptionGrace))s"
             )
-            showLockConflictAlert()
+            recoverUnresponsiveInstanceLock(reason: "startup lock arbitration timed out")
             return
         }
 
@@ -458,20 +461,6 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         URLSession.shared.dataTask(with: request) { _, response, _ in
             completion((response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false)
         }.resume()
-    }
-
-    private func showLockConflictAlert() {
-        guard !conflictAlertShown else { return }
-        conflictAlertShown = true
-        let alert = NSAlert()
-        alert.messageText = "SAGE is already starting"
-        alert.informativeText = """
-        Another SAGE process owns the local data lock, but it did not become ready.
-        Quit the other SAGE process, then reopen SAGE. See the log for details.
-        """
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
     }
 
     private func showAdoptedUnlockFailureAlert() {
@@ -770,12 +759,179 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     }
 
     private func reportUnresponsiveAdoptedServer() {
+        appendServerLog("adopted SAGE daemon did not recover; attempting automatic lock-owner recovery")
+        adoptedExternalServer = false
+        unhealthySince = nil
+        recoverUnresponsiveInstanceLock(reason: "adopted daemon health timeout")
+    }
+
+    private func recoverUnresponsiveInstanceLock(reason: String) {
+        guard !isTerminating, !recoveringInstanceLock else { return }
+        recoveringInstanceLock = true
+        awaitingExternalServer = false
+        appendServerLog("looking up the SAGE daemon that owns \(sageHome)/sage.instance.lock")
+
+        findInstanceLockOwner { [weak self] ownerPID in
+            DispatchQueue.main.async {
+                guard let self, !self.isTerminating else { return }
+                guard let ownerPID else {
+                    self.recoveringInstanceLock = false
+                    self.showLockRecoveryFailureAlert()
+                    return
+                }
+
+                self.appendServerLog(
+                    "daemon pid \(ownerPID) owns the instance lock; stopping it for \(reason)"
+                )
+                self.adoptedExternalServer = false
+                self.serverStartedAt = nil
+                self.unhealthySince = nil
+                self.resetCPUTracking()
+                self.requestTermination(
+                    ofPID: ownerPID,
+                    reason: reason
+                ) { [weak self] stopped in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.recoveringInstanceLock = false
+                        guard stopped else {
+                            self.showLockRecoveryFailureAlert()
+                            return
+                        }
+                        self.consecutiveServerFailures = 0
+                        self.operatorStoppedServer = false
+                        self.appendServerLog("instance lock released; starting a fresh SAGE daemon")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                            guard let self, !self.isTerminating else { return }
+                            self.startServer()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func findInstanceLockOwner(completion: @escaping (Int32?) -> Void) {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        probe.arguments = ["-t", "--", sageHome + "/sage.instance.lock"]
+        let output = Pipe()
+        probe.standardOutput = output
+        probe.standardError = FileHandle.nullDevice
+        probe.terminationHandler = { [weak self] probe in
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            guard probe.terminationStatus == 0,
+                  let text = String(data: data, encoding: .utf8) else {
+                completion(nil)
+                return
+            }
+            let pids = Set(
+                text.split(whereSeparator: { $0.isWhitespace })
+                    .compactMap { Int32($0) }
+            )
+            guard pids.count == 1, let pid = pids.first else {
+                completion(nil)
+                return
+            }
+            self?.validateInstanceLockOwner(pid: pid, completion: completion) ?? completion(nil)
+        }
+        do {
+            try probe.run()
+        } catch {
+            completion(nil)
+        }
+    }
+
+    private func validateInstanceLockOwner(
+        pid: Int32,
+        completion: @escaping (Int32?) -> Void
+    ) {
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/bin/ps")
+        probe.arguments = ["-p", "\(pid)", "-o", "command="]
+        let output = Pipe()
+        probe.standardOutput = output
+        probe.standardError = FileHandle.nullDevice
+        probe.terminationHandler = { [weak self] probe in
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            guard probe.terminationStatus == 0,
+                  let command = String(data: data, encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                  let self,
+                  command == self.sageBinary || command.hasPrefix(self.sageBinary + " ") else {
+                completion(nil)
+                return
+            }
+            let arguments = command.dropFirst(self.sageBinary.count)
+                .split(whereSeparator: { $0.isWhitespace })
+            guard arguments.first == "serve" else {
+                completion(nil)
+                return
+            }
+            completion(pid)
+        }
+        do {
+            try probe.run()
+        } catch {
+            completion(nil)
+        }
+    }
+
+    private func requestTermination(
+        ofPID pid: Int32,
+        reason: String,
+        completion: @escaping (Bool) -> Void
+    ) {
+        guard pid > 0, pid != getpid(), terminationRequestedPID != pid else {
+            completion(false)
+            return
+        }
+        terminationRequestedPID = pid
+        appendServerLog("asking daemon pid \(pid) to stop (\(reason))")
+        if kill(pid, SIGTERM) != 0 && errno == ESRCH {
+            terminationRequestedPID = nil
+            completion(true)
+            return
+        }
+
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let gracefulDeadline = Date().addingTimeInterval(self?.forcedTerminationGrace ?? 15)
+            while self?.processExists(pid: pid) == true && Date() < gracefulDeadline {
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+            if self?.processExists(pid: pid) == true {
+                self?.appendServerLog(
+                    "daemon pid \(pid) ignored SIGTERM for \(Int(self?.forcedTerminationGrace ?? 0))s; sending SIGKILL"
+                )
+                kill(pid, SIGKILL)
+                let forcedDeadline = Date().addingTimeInterval(5)
+                while self?.processExists(pid: pid) == true && Date() < forcedDeadline {
+                    Thread.sleep(forTimeInterval: 0.2)
+                }
+            }
+            DispatchQueue.main.async {
+                self?.terminationRequestedPID = nil
+                completion(self?.processExists(pid: pid) != true)
+            }
+        }
+    }
+
+    private func processExists(pid: Int32) -> Bool {
+        if kill(pid, 0) == 0 {
+            return true
+        }
+        return errno == EPERM
+    }
+
+    private func showLockRecoveryFailureAlert() {
         guard !conflictAlertShown else { return }
         conflictAlertShown = true
-        appendServerLog("adopted SAGE daemon did not recover; leaving its process untouched")
         let alert = NSAlert()
-        alert.messageText = "SAGE stopped responding"
-        alert.informativeText = "Quit the existing SAGE process, then reopen SAGE or use Activity Monitor."
+        alert.messageText = "SAGE could not recover the local data lock"
+        alert.informativeText = """
+        The lock owner is not the installed SAGE daemon or could not be stopped safely.
+        Open the log for details, then quit that process and reopen SAGE.
+        """
         alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")
         alert.runModal()
