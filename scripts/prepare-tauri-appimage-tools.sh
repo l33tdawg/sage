@@ -90,7 +90,16 @@ while IFS='|' read -r allowed_hashes helper_name helper_url; do
     temp_file=$(mktemp "${TOOLS_CACHE}/.${helper_name}.download.XXXXXX")
     TEMP_FILES+=("${temp_file}")
     echo "tauri-appimage-tools: helper=${helper_name} attempt=${attempt}/${MAX_ATTEMPTS} downloading"
+    curl_headers=(--header "Accept: application/octet-stream")
+    case ${helper_url} in
+      https://api.github.com/*)
+        if [ -n "${GITHUB_TOKEN:-}" ]; then
+          curl_headers+=(--header "Authorization: Bearer ${GITHUB_TOKEN}")
+        fi
+        ;;
+    esac
     if "${CURL_BIN}" --location --fail --silent --show-error \
+        "${curl_headers[@]}" \
         --connect-timeout 20 --max-time 180 \
         --output "${temp_file}" "${helper_url}"; then
       actual_hash=$(hash_file "${temp_file}")

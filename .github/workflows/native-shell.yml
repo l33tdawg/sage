@@ -12,7 +12,10 @@ on:
       - "go.mod"
       - "go.sum"
       - "scripts/native-shell-quality.sh"
+      - "scripts/prepare-tauri-appimage-tools.sh"
+      - "scripts/prepare-tauri-appimage-tools.test.sh"
       - "scripts/stage-native-shell-daemon.sh"
+      - "scripts/tauri-appimage-tools.sha256"
       - "scripts/verify-native-shell-bundle.sh"
       - "scripts/verify-native-shell-bundle.test.sh"
       - "scripts/native-shell-linux-runtime-smoke.sh"
@@ -41,7 +44,10 @@ on:
       - "go.mod"
       - "go.sum"
       - "scripts/native-shell-quality.sh"
+      - "scripts/prepare-tauri-appimage-tools.sh"
+      - "scripts/prepare-tauri-appimage-tools.test.sh"
       - "scripts/stage-native-shell-daemon.sh"
+      - "scripts/tauri-appimage-tools.sha256"
       - "scripts/verify-native-shell-bundle.sh"
       - "scripts/verify-native-shell-bundle.test.sh"
       - "scripts/native-shell-linux-runtime-smoke.sh"
@@ -129,6 +135,8 @@ jobs:
       - name: Prepare verified AppImage helper cache
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: scripts/prepare-tauri-appimage-tools.sh
       - name: Build unsigned installable package smoke
         shell: bash

@@ -14,6 +14,7 @@ const federationRouteSource = await readFile(new URL('../web/static/js/federatio
 const federationPeerCapabilitiesSource = await readFile(new URL('../web/static/js/federation-peer-capabilities.js', import.meta.url), 'utf8');
 const bulkSequenceSource = await readFile(new URL('../web/static/js/bulk-sequence.js', import.meta.url), 'utf8');
 const traySource = await readFile(new URL('../cmd/sage-tray/main.swift', import.meta.url), 'utf8');
+const snapshotSource = await readFile(new URL('../internal/snapshot/snapshot.go', import.meta.url), 'utf8');
 const nativeShellWorkflowSource = await readFile(new URL('../.github/workflows/native-shell.yml', import.meta.url), 'utf8');
 const { MRI_LAYOUT, mriBrainstemBias, mriDepthForAge, mriVerticalPosition } = await import('../web/static/js/mri-layout.js');
 
@@ -1793,6 +1794,39 @@ test('macOS tray supervises daemon exits and preserves restart diagnostics', () 
         'macOS CI must compile the tray source that supervises the daemon');
 });
 
+test('macOS tray bounds CPU spikes and distinguishes an operator stop from a crash', () => {
+    assert.match(traySource, /private let cpuSpikePercent = 200\.0/);
+    assert.match(traySource, /private let cpuSustainedPercent = 150\.0/);
+    assert.match(traySource, /private let cpuSustainedGrace: TimeInterval = 60/);
+    assert.match(traySource, /probe\.arguments = \["-o", "time=,rss=", "-p", "\\\(pid\)"\]/,
+        'the tray must sample cumulative CPU and RSS without instrumenting the daemon');
+    assert.match(traySource, /\(cpuTimeSeconds - previousCPU\) \/ wallSeconds \* 100/,
+        'CPU percentages must be computed from cumulative CPU-time deltas');
+    assert.match(traySource, /CPU spike[\s\S]*monitoring for sustained load/);
+    assert.match(traySource, /stayed above[\s\S]*restarting/,
+        'only sustained CPU usage may trigger an automatic restart');
+    assert.match(traySource, /private var adoptedExternalServerPID: Int32\?/,
+        'the CPU watchdog must identify and supervise a daemon that was adopted through the lock file');
+    assert.match(traySource, /recoverUnresponsiveInstanceLock\(reason: "sustained CPU on adopted daemon"\)/,
+        'sustained CPU on an adopted daemon must enter the bounded lock-owner recovery path');
+    assert.match(traySource, /received an external stop signal; leaving it stopped instead of respawning/,
+        'an explicit SIGTERM to the daemon must not be rewritten into a crash loop');
+    assert.match(traySource, /Stop SAGE/);
+    assert.match(traySource, /Restart SAGE/);
+    assert.match(traySource, /Quit SAGE/);
+    assert.match(traySource, /private let stableServerResetGrace: TimeInterval = 300/,
+        'restart failures must remain in the backoff budget for longer than one minute');
+});
+
+test('periodic snapshot compression leaves CPU available for live serving', () => {
+    assert.match(snapshotSource, /const snapshotZstdEncoderConcurrency = 1/);
+    assert.equal(
+        (snapshotSource.match(/zstd\.WithEncoderConcurrency\(snapshotZstdEncoderConcurrency\)/g) || []).length,
+        2,
+        'both CometBFT and config snapshot writers must use the bounded encoder'
+    );
+});
+
 test('macOS tray adopts and unlocks an existing daemon after an instance-lock race', () => {
     assert.match(traySource, /startOrAdoptServer\(\)/,
         'startup must probe for an existing node before spawning a second daemon');
@@ -1802,6 +1836,24 @@ test('macOS tray adopts and unlocks an existing daemon after an instance-lock ra
         'the tray must deliver the startup passphrase to the adopted node');
     assert.match(traySource, /adoptedExternalServer \? 0 : serverStartupGrace/,
         'an already-running node must not wait through cold-start health grace');
+});
+
+test('macOS tray recovers an unresponsive daemon that owns the instance lock', () => {
+    assert.match(traySource, /recoverUnresponsiveInstanceLock\(reason: "startup lock arbitration timed out"\)/,
+        'startup lock arbitration must not leave an unresponsive lock owner untouched');
+    assert.match(traySource, /recoverUnresponsiveInstanceLock\(reason: "adopted daemon health timeout"\)/,
+        'an adopted daemon that stops answering health checks must enter the same bounded recovery path');
+    assert.match(traySource, /probe\.executableURL = URL\(fileURLWithPath: "\/usr\/sbin\/lsof"\)/);
+    assert.match(traySource, /probe\.arguments = \["-t", "--", sageHome \+ "\/sage\.instance\.lock"\]/);
+    assert.match(traySource, /command == self\.sageBinary \|\| command\.hasPrefix\(self\.sageBinary \+ " "\)/,
+        'lock recovery must verify that the PID is the installed SAGE daemon before signaling it');
+    assert.match(traySource, /arguments\.first == "serve"/,
+        'lock recovery must only stop a SAGE process in serve mode');
+    assert.match(traySource, /ofPID: ownerPID,[\s\S]*reason: reason/,
+        'lock recovery must use the bounded SIGTERM then SIGKILL path');
+    assert.match(traySource, /instance lock released; starting a fresh SAGE daemon/);
+    assert.doesNotMatch(traySource, /leaving its process untouched/,
+        'the tray must not require Activity Monitor to clear an unresponsive installed daemon');
 });
 
 test('CEREBRUM waits beyond the daemon signing-drain budget before reporting restart failure', () => {
