@@ -128,6 +128,12 @@ test('release actions stay pinned to immutable commits', () => {
 });
 
 test('Linux native packaging preloads a bounded verified AppImage helper cache', () => {
+  assert.match(nativeShellWorkflow, /scripts\/prepare-tauri-appimage-tools\.sh/,
+    'helper preparation changes must trigger the Native Shell workflow');
+  assert.match(nativeShellWorkflow, /scripts\/prepare-tauri-appimage-tools\.test\.sh/,
+    'helper test changes must trigger the Native Shell workflow');
+  assert.match(nativeShellWorkflow, /scripts\/tauri-appimage-tools\.sha256/,
+    'helper pin changes must trigger the Native Shell workflow');
   const prepare = nativeShellWorkflow.indexOf('Prepare verified AppImage helper cache');
   const build = nativeShellWorkflow.indexOf('Build unsigned installable package smoke');
   assert.ok(prepare >= 0 && build >= 0 && prepare < build,
