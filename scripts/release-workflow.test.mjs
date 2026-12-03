@@ -128,11 +128,15 @@ test('release actions stay pinned to immutable commits', () => {
 });
 
 test('Linux native packaging preloads a bounded verified AppImage helper cache', () => {
-  assert.match(nativeShellWorkflow, /scripts\/prepare-tauri-appimage-tools\.sh/,
+  const workflowTriggers = nativeShellWorkflow.slice(
+    nativeShellWorkflow.indexOf('on:'),
+    nativeShellWorkflow.indexOf('\npermissions:')
+  );
+  assert.match(workflowTriggers, /scripts\/prepare-tauri-appimage-tools\.sh/,
     'helper preparation changes must trigger the Native Shell workflow');
-  assert.match(nativeShellWorkflow, /scripts\/prepare-tauri-appimage-tools\.test\.sh/,
+  assert.match(workflowTriggers, /scripts\/prepare-tauri-appimage-tools\.test\.sh/,
     'helper test changes must trigger the Native Shell workflow');
-  assert.match(nativeShellWorkflow, /scripts\/tauri-appimage-tools\.sha256/,
+  assert.match(workflowTriggers, /scripts\/tauri-appimage-tools\.sha256/,
     'helper pin changes must trigger the Native Shell workflow');
   assert.match(nativeShellWorkflow, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/,
     'the helper downloader must authenticate public API asset downloads');
