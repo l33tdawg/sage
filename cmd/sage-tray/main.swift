@@ -1,9 +1,16 @@
 import Cocoa
 import Darwin
 
+private enum ServerStopIntent {
+    case none
+    case supervisedRestart
+    case operatorRestart
+    case operatorStop
+}
+
 // SAGE Dock App — launches the SAGE server and manages it from the dock.
 // Double-click: starts SAGE, opens CEREBRUM dashboard
-// Right-click dock icon: Open CEREBRUM, Show Log, Quit
+// Right-click dock icon: Start/Stop or restart SAGE, Open CEREBRUM, Show Log, Quit
 
 class SAGEApp: NSObject, NSApplicationDelegate {
     var serverProcess: Process?
@@ -15,6 +22,17 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private var healthTimer: Timer?
     private var healthProbeInFlight = false
     private var unhealthySince: Date?
+    private var cpuTimer: Timer?
+    private var cpuProbeInFlight = false
+    private var cpuHighSince: Date?
+    private var cpuPeakPercent = 0.0
+    private var cpuLastSpikeLogAt: Date?
+    private var cpuIncidentLogged = false
+    private var lastCPUTimeSeconds: Double?
+    private var lastCPUWallSample: Date?
+    private var serverStopIntent: ServerStopIntent = .none
+    private var operatorStoppedServer = false
+    private var terminationRequestedPID: Int32?
     private var pendingServerRestart: DispatchWorkItem?
     private var stableServerReset: DispatchWorkItem?
     private var consecutiveServerFailures = 0
@@ -28,8 +46,15 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private let externalServerAdoptionGrace: TimeInterval = 60
     private let unhealthyRestartGrace: TimeInterval = 90
     private let terminationGrace: TimeInterval = 45
+    private let forcedTerminationGrace: TimeInterval = 15
+    private let cpuCheckInterval: TimeInterval = 10
+    private let cpuSpikePercent = 200.0
+    private let cpuSustainedPercent = 150.0
+    private let cpuSustainedGrace: TimeInterval = 60
+    private let cpuSpikeLogCooldown: TimeInterval = 300
     private let maximumAutomaticRestarts = 5
-    private let restartDelays: [TimeInterval] = [1, 2, 4, 8, 16, 30]
+    private let restartDelays: [TimeInterval] = [2, 5, 15, 30, 60]
+    private let stableServerResetGrace: TimeInterval = 300
 
     let sageHome: String = {
         ProcessInfo.processInfo.environment["SAGE_HOME"] ?? NSHomeDirectory() + "/.sage"
@@ -46,6 +71,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         startOrAdoptServer()
         startHealthMonitor()
+        startCPUMonitor()
 
         // Open dashboard after server has a moment to start
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -57,6 +83,11 @@ class SAGEApp: NSObject, NSApplicationDelegate {
 
     // Clicking dock icon when app is already running → open dashboard
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if operatorStoppedServer || (serverProcess == nil && !adoptedExternalServer) {
+            consecutiveServerFailures = 0
+            startOrAdoptServer()
+            return false
+        }
         openDashboard()
         return false
     }
@@ -69,11 +100,35 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         dashItem.target = self
         menu.addItem(dashItem)
 
+        let running = serverProcess?.isRunning == true
+        let serverItem = NSMenuItem(
+            title: running ? "Stop SAGE" : "Start SAGE",
+            action: #selector(toggleServerFromMenu),
+            keyEquivalent: ""
+        )
+        serverItem.target = self
+        serverItem.isEnabled = !adoptedExternalServer
+        menu.addItem(serverItem)
+
+        if running && !adoptedExternalServer {
+            let restartItem = NSMenuItem(
+                title: "Restart SAGE",
+                action: #selector(restartServerFromMenu),
+                keyEquivalent: ""
+            )
+            restartItem.target = self
+            menu.addItem(restartItem)
+        }
+
         menu.addItem(NSMenuItem.separator())
 
         let logItem = NSMenuItem(title: "Show Log", action: #selector(showLog), keyEquivalent: "")
         logItem.target = self
         menu.addItem(logItem)
+
+        let quitItem = NSMenuItem(title: "Quit SAGE", action: #selector(quitFromMenu), keyEquivalent: "")
+        quitItem.target = self
+        menu.addItem(quitItem)
 
         return menu
     }
@@ -86,6 +141,8 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         stableServerReset = nil
         healthTimer?.invalidate()
         healthTimer = nil
+        cpuTimer?.invalidate()
+        cpuTimer = nil
         vaultPassphrase = nil
         serverProcess?.terminate()
     }
@@ -160,6 +217,10 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         adoptedExternalServer = false
         awaitingExternalServer = false
         conflictAlertShown = false
+        serverStopIntent = .none
+        operatorStoppedServer = false
+        terminationRequestedPID = nil
+        resetCPUTracking()
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: sageBinary)
@@ -204,6 +265,8 @@ class SAGEApp: NSObject, NSApplicationDelegate {
 
     private func serverDidExit(_ process: Process) {
         guard serverProcess === process else { return }
+        let exitIntent = serverStopIntent
+        serverStopIntent = .none
         let reason = process.terminationReason == .uncaughtSignal ? "signal" : "exit"
         appendServerLog(
             "daemon pid \(process.processIdentifier) ended (\(reason) \(process.terminationStatus))"
@@ -213,16 +276,69 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         serverProcess = nil
         serverStartedAt = nil
         unhealthySince = nil
+        terminationRequestedPID = nil
+        resetCPUTracking()
         stableServerReset?.cancel()
         stableServerReset = nil
 
         guard !isTerminating else { return }
+        if exitIntent == .operatorStop {
+            operatorStoppedServer = true
+            appendServerLog("daemon stopped by operator; automatic restart is disabled")
+            return
+        }
+        if exitIntent == .none &&
+            process.terminationReason == .uncaughtSignal &&
+            (process.terminationStatus == SIGTERM || process.terminationStatus == SIGINT) {
+            operatorStoppedServer = true
+            appendServerLog(
+                "daemon received an external stop signal; leaving it stopped instead of respawning"
+            )
+            return
+        }
+        operatorStoppedServer = false
         if process.terminationStatus == 73 {
             appendServerLog("another SAGE daemon already owns the instance lock; checking whether it can be adopted")
             beginAdoptionPolling()
             return
         }
-        scheduleServerRestart(afterFailure: true)
+        scheduleServerRestart(afterFailure: exitIntent != .operatorRestart)
+    }
+
+    @objc private func toggleServerFromMenu() {
+        if let process = serverProcess, process.isRunning {
+            operatorStoppedServer = true
+            serverStopIntent = .operatorStop
+            requestTermination(of: process, reason: "operator stop")
+            return
+        }
+        if adoptedExternalServer {
+            let alert = NSAlert()
+            alert.messageText = "SAGE was started outside the tray"
+            alert.informativeText = "Stop it from the process that launched it, then reopen SAGE."
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
+        consecutiveServerFailures = 0
+        startOrAdoptServer()
+    }
+
+    @objc private func restartServerFromMenu() {
+        guard let process = serverProcess, process.isRunning else {
+            consecutiveServerFailures = 0
+            startOrAdoptServer()
+            return
+        }
+        guard !adoptedExternalServer else { return }
+        operatorStoppedServer = false
+        serverStopIntent = .operatorRestart
+        requestTermination(of: process, reason: "operator restart")
+    }
+
+    @objc private func quitFromMenu() {
+        NSApp.terminate(nil)
     }
 
     private func beginAdoptionPolling() {
@@ -262,6 +378,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         serverProcess = nil
         serverStartedAt = Date()
         unhealthySince = nil
+        resetCPUTracking()
         conflictAlertShown = false
         appendServerLog("adopted healthy existing SAGE daemon after startup lock arbitration")
         unlockAdoptedServerIfNeeded()
@@ -373,6 +490,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
             consecutiveServerFailures += 1
         }
         guard consecutiveServerFailures <= maximumAutomaticRestarts else {
+            operatorStoppedServer = true
             appendServerLog(
                 "daemon restart budget exhausted after \(maximumAutomaticRestarts) attempts; leaving SAGE stopped"
             )
@@ -394,10 +512,12 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         let work = DispatchWorkItem { [weak self, weak process] in
             guard let self, let process, self.serverProcess === process else { return }
             self.consecutiveServerFailures = 0
-            self.appendServerLog("daemon remained running for 60s; automatic restart budget reset")
+            self.appendServerLog(
+                "daemon remained running for \(Int(self.stableServerResetGrace))s; automatic restart budget reset"
+            )
         }
         stableServerReset = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + stableServerResetGrace, execute: work)
     }
 
     private func startHealthMonitor() {
@@ -460,6 +580,195 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         }.resume()
     }
 
+    private func startCPUMonitor() {
+        cpuTimer?.invalidate()
+        let timer = Timer(timeInterval: cpuCheckInterval, repeats: true) { [weak self] _ in
+            self?.sampleServerCPU()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        cpuTimer = timer
+        appendServerLog(
+            "CPU watchdog armed: sample=\(Int(cpuCheckInterval))s spike=\(Int(cpuSpikePercent))% sustained=\(Int(cpuSustainedPercent))% for \(Int(cpuSustainedGrace))s"
+        )
+    }
+
+    private func sampleServerCPU() {
+        guard !isTerminating,
+              !cpuProbeInFlight,
+              !adoptedExternalServer,
+              let process = serverProcess,
+              process.isRunning else {
+            return
+        }
+        let pid = process.processIdentifier
+        cpuProbeInFlight = true
+
+        let probe = Process()
+        probe.executableURL = URL(fileURLWithPath: "/bin/ps")
+        probe.arguments = ["-o", "time=,rss=", "-p", "\(pid)"]
+        let output = Pipe()
+        probe.standardOutput = output
+        probe.standardError = FileHandle.nullDevice
+        probe.terminationHandler = { [weak self, weak process] probe in
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let fields = String(data: data, encoding: .utf8)?
+                .split(whereSeparator: { $0.isWhitespace }) ?? []
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.cpuProbeInFlight = false
+                guard probe.terminationStatus == 0,
+                      fields.count >= 2,
+                      let cpuTimeSeconds = self.parseCPUTime(fields[0]),
+                      let rssKB = Int(fields[1]),
+                      let process,
+                      self.serverProcess === process,
+                      process.isRunning,
+                      !self.isTerminating else {
+                    return
+                }
+                self.recordCPUSample(
+                    cpuTimeSeconds: cpuTimeSeconds,
+                    rssKB: rssKB,
+                    process: process,
+                    sampledAt: Date()
+                )
+            }
+        }
+        do {
+            try probe.run()
+        } catch {
+            cpuProbeInFlight = false
+        }
+    }
+
+    private func recordCPUSample(
+        cpuTimeSeconds: Double,
+        rssKB: Int,
+        process: Process,
+        sampledAt: Date
+    ) {
+        defer {
+            lastCPUTimeSeconds = cpuTimeSeconds
+            lastCPUWallSample = sampledAt
+        }
+        guard let previousCPU = lastCPUTimeSeconds,
+              let previousWall = lastCPUWallSample else {
+            return
+        }
+        let wallSeconds = sampledAt.timeIntervalSince(previousWall)
+        guard wallSeconds > 0, cpuTimeSeconds >= previousCPU else {
+            return
+        }
+        let cpuPercent = (cpuTimeSeconds - previousCPU) / wallSeconds * 100
+        let rssMiB = Double(rssKB) / 1024
+        if cpuPercent >= cpuSustainedPercent {
+            if cpuHighSince == nil {
+                cpuHighSince = sampledAt
+                cpuPeakPercent = cpuPercent
+            } else {
+                cpuPeakPercent = max(cpuPeakPercent, cpuPercent)
+            }
+
+            if cpuPercent >= cpuSpikePercent {
+                let now = sampledAt
+                if cpuLastSpikeLogAt == nil ||
+                    now.timeIntervalSince(cpuLastSpikeLogAt!) >= cpuSpikeLogCooldown {
+                    cpuLastSpikeLogAt = now
+                    cpuIncidentLogged = true
+                    appendServerLog(
+                        String(
+                            format: "daemon pid %d CPU spike %.1f%% (rss %.0f MiB); monitoring for sustained load",
+                            process.processIdentifier, cpuPercent, rssMiB
+                        )
+                    )
+                }
+            }
+
+            guard let highSince = cpuHighSince else { return }
+            let duration = sampledAt.timeIntervalSince(highSince)
+            if duration >= cpuSustainedGrace {
+                appendServerLog(
+                    String(
+                        format: "daemon pid %d stayed above %.0f%% CPU for %.0fs (peak %.1f%%, rss %.0f MiB); restarting",
+                        process.processIdentifier,
+                        cpuSustainedPercent,
+                        duration,
+                        cpuPeakPercent,
+                        rssMiB
+                    )
+                )
+                cpuHighSince = nil
+                cpuPeakPercent = 0
+                serverStopIntent = .supervisedRestart
+                requestTermination(of: process, reason: "sustained CPU")
+            }
+            return
+        }
+
+        if let highSince = cpuHighSince, cpuIncidentLogged {
+            let duration = sampledAt.timeIntervalSince(highSince)
+            appendServerLog(
+                String(
+                    format: "daemon pid %d CPU recovered below %.0f%% after %.0fs (peak %.1f%%); no restart",
+                    process.processIdentifier,
+                    cpuSustainedPercent,
+                    duration,
+                    cpuPeakPercent
+                )
+            )
+        }
+        cpuHighSince = nil
+        cpuPeakPercent = 0
+        cpuIncidentLogged = false
+    }
+
+    private func parseCPUTime<S: StringProtocol>(_ value: S) -> Double? {
+        var text = String(value)
+        var days = 0.0
+        if let separator = text.firstIndex(of: "-") {
+            guard let parsedDays = Double(text[..<separator]) else { return nil }
+            days = parsedDays
+            text = String(text[text.index(after: separator)...])
+        }
+        let parts = text.split(separator: ":")
+        guard let seconds = parts.last.flatMap({ Double($0) }) else { return nil }
+        switch parts.count {
+        case 2:
+            guard let minutes = Double(parts[0]) else { return nil }
+            return days * 86_400 + minutes * 60 + seconds
+        case 3:
+            guard let hours = Double(parts[0]),
+                  let minutes = Double(parts[1]) else { return nil }
+            return days * 86_400 + hours * 3_600 + minutes * 60 + seconds
+        default:
+            return nil
+        }
+    }
+
+    private func resetCPUTracking() {
+        cpuHighSince = nil
+        cpuPeakPercent = 0
+        cpuIncidentLogged = false
+        lastCPUTimeSeconds = nil
+        lastCPUWallSample = nil
+    }
+
+    private func requestTermination(of process: Process, reason: String) {
+        guard serverProcess === process, process.isRunning, !isTerminating else { return }
+        let pid = process.processIdentifier
+        guard terminationRequestedPID != pid else { return }
+        terminationRequestedPID = pid
+        unhealthySince = nil
+        appendServerLog("asking daemon pid \(pid) to stop (\(reason))")
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + forcedTerminationGrace) {
+            [weak self, weak process] in
+            guard let process, process.isRunning else { return }
+            self?.appendServerLog("daemon pid \(pid) ignored SIGTERM for \(Int(self?.forcedTerminationGrace ?? 0))s; sending SIGKILL")
+            kill(pid, SIGKILL)
+        }
+    }
+
     private func reportUnresponsiveAdoptedServer() {
         guard !conflictAlertShown else { return }
         conflictAlertShown = true
@@ -475,16 +784,11 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private func recoverUnresponsiveServer(_ process: Process) {
         guard serverProcess === process, process.isRunning, !isTerminating else { return }
         unhealthySince = nil
-        let pid = process.processIdentifier
         appendServerLog(
-            "daemon pid \(pid) did not recover after \(Int(unhealthyRestartGrace))s; terminating it so the supervisor can restart"
+            "daemon pid \(process.processIdentifier) did not recover after \(Int(unhealthyRestartGrace))s; terminating it so the supervisor can restart"
         )
-        process.terminate()
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15) { [weak self] in
-            guard process.isRunning else { return }
-            self?.appendServerLog("unresponsive daemon pid \(pid) ignored SIGTERM; sending SIGKILL")
-            kill(pid, SIGKILL)
-        }
+        serverStopIntent = .supervisedRestart
+        requestTermination(of: process, reason: "unresponsive health probe")
     }
 
     private func appendServerLog(_ message: String) {

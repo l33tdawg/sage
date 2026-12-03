@@ -14,6 +14,7 @@ const federationRouteSource = await readFile(new URL('../web/static/js/federatio
 const federationPeerCapabilitiesSource = await readFile(new URL('../web/static/js/federation-peer-capabilities.js', import.meta.url), 'utf8');
 const bulkSequenceSource = await readFile(new URL('../web/static/js/bulk-sequence.js', import.meta.url), 'utf8');
 const traySource = await readFile(new URL('../cmd/sage-tray/main.swift', import.meta.url), 'utf8');
+const snapshotSource = await readFile(new URL('../internal/snapshot/snapshot.go', import.meta.url), 'utf8');
 const nativeShellWorkflowSource = await readFile(new URL('../.github/workflows/native-shell.yml', import.meta.url), 'utf8');
 const { MRI_LAYOUT, mriBrainstemBias, mriDepthForAge, mriVerticalPosition } = await import('../web/static/js/mri-layout.js');
 
@@ -1791,6 +1792,35 @@ test('macOS tray supervises daemon exits and preserves restart diagnostics', () 
         'the tray must not recreate or truncate the daemon log on every launch');
     assert.match(nativeShellWorkflowSource, /swiftc -typecheck -framework Cocoa cmd\/sage-tray\/main\.swift/,
         'macOS CI must compile the tray source that supervises the daemon');
+});
+
+test('macOS tray bounds CPU spikes and distinguishes an operator stop from a crash', () => {
+    assert.match(traySource, /private let cpuSpikePercent = 200\.0/);
+    assert.match(traySource, /private let cpuSustainedPercent = 150\.0/);
+    assert.match(traySource, /private let cpuSustainedGrace: TimeInterval = 60/);
+    assert.match(traySource, /probe\.arguments = \["-o", "time=,rss=", "-p", "\\\(pid\)"\]/,
+        'the tray must sample cumulative CPU and RSS without instrumenting the daemon');
+    assert.match(traySource, /\(cpuTimeSeconds - previousCPU\) \/ wallSeconds \* 100/,
+        'CPU percentages must be computed from cumulative CPU-time deltas');
+    assert.match(traySource, /CPU spike[\s\S]*monitoring for sustained load/);
+    assert.match(traySource, /stayed above[\s\S]*restarting/,
+        'only sustained CPU usage may trigger an automatic restart');
+    assert.match(traySource, /received an external stop signal; leaving it stopped instead of respawning/,
+        'an explicit SIGTERM to the daemon must not be rewritten into a crash loop');
+    assert.match(traySource, /Stop SAGE/);
+    assert.match(traySource, /Restart SAGE/);
+    assert.match(traySource, /Quit SAGE/);
+    assert.match(traySource, /private let stableServerResetGrace: TimeInterval = 300/,
+        'restart failures must remain in the backoff budget for longer than one minute');
+});
+
+test('periodic snapshot compression leaves CPU available for live serving', () => {
+    assert.match(snapshotSource, /const snapshotZstdEncoderConcurrency = 1/);
+    assert.equal(
+        (snapshotSource.match(/zstd\.WithEncoderConcurrency\(snapshotZstdEncoderConcurrency\)/g) || []).length,
+        2,
+        'both CometBFT and config snapshot writers must use the bounded encoder'
+    );
 });
 
 test('macOS tray adopts and unlocks an existing daemon after an instance-lock race', () => {

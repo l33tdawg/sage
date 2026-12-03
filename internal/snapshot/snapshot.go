@@ -40,6 +40,12 @@ import (
 // layout (file set, manifest fields, encryption envelope) changes.
 const SchemaVersion uint64 = 2
 
+// Snapshot compression runs in the live daemon and can otherwise consume every
+// available CPU during the periodic snapshot. Keep it single-threaded: the
+// snapshot is already asynchronous and the extra wall time is preferable to
+// starving consensus, HTTP, or the desktop UI.
+const snapshotZstdEncoderConcurrency = 1
+
 // OKSentinel is the zero-byte file written last that marks a snapshot
 // as fully durable. Readers MUST ignore any snapshot directory that
 // lacks this file — partial writes leave staging dirs behind that
@@ -783,7 +789,10 @@ func tarZstdSubset(ctx context.Context, root string, names []string, outPath str
 		sink = ew
 	}
 
-	zw, err := zstd.NewWriter(sink)
+	zw, err := zstd.NewWriter(
+		sink,
+		zstd.WithEncoderConcurrency(snapshotZstdEncoderConcurrency),
+	)
 	if err != nil {
 		if opts.VaultEncrypted {
 			_ = sink.Close()
@@ -840,7 +849,10 @@ func tarZstdMap(ctx context.Context, srcs []tarSource, outPath string, opts Opti
 		sink = ew
 	}
 
-	zw, err := zstd.NewWriter(sink)
+	zw, err := zstd.NewWriter(
+		sink,
+		zstd.WithEncoderConcurrency(snapshotZstdEncoderConcurrency),
+	)
 	if err != nil {
 		if opts.VaultEncrypted {
 			_ = sink.Close()
