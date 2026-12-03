@@ -111,6 +111,7 @@ current managed local adapter judges every domain (`cmd/sage-gui/node.go`,
 | `SAGE_LOCAL_JUDGE_DEBIAS` | Exactly `1` asks both answer orders and averages their probabilities; changes the cache version. | disabled | sage-gui | `localJudgeFromEnv` — `cmd/sage-gui/local_judge.go` |
 | `SAGE_LOCAL_JUDGE_TIMEOUT` | Per-memory judge budget as a positive Go duration; invalid values use the default. | `60s` | sage-gui | `localJudgeFromEnv` — `cmd/sage-gui/local_judge.go` |
 | `SAGE_LOCAL_JUDGE_REVISION` | Operator tag in the cache version; change it when weights change behind the configured model name. | unset | sage-gui | `localJudgeVersion` — `cmd/sage-gui/local_judge.go` |
+| `SAGE_MEMORY_GATE_RETRY_UNAVAILABLE` | Positive Go duration (e.g. `15m`): a memory held only because the judge could not answer (endpoint down, deadline exceeded) is judged again at most once per interval. Applies to either judge. Model abstains and operator review decisions are never retried. Unset, zero, negative or invalid keeps those holds until an operator review or a judge-version change; invalid values log a warning. | unset (off) | sage-gui | `gateRetryUnavailableFromEnv` — `cmd/sage-gui/write_gate.go:143` |
 
 ### External Comet settings for app-v20
 
