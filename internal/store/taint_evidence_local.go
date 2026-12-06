@@ -57,8 +57,8 @@ func loadOrCreateLocalTaintEvidenceKey(path string) (string, error) {
 	}
 
 	raw := make([]byte, localTaintEvidenceKeyBytes)
-	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
-		return "", fmt.Errorf("generate local taint-evidence key: %w", err)
+	if _, readErr := io.ReadFull(rand.Reader, raw); readErr != nil {
+		return "", fmt.Errorf("generate local taint-evidence key: %w", readErr)
 	}
 	encoded := base64.StdEncoding.EncodeToString(raw)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

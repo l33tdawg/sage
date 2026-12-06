@@ -71,8 +71,8 @@ func runOrgPolicyStatus(args []string) error {
 		return fmt.Errorf("org policy status failed (HTTP %d): %s", resp.StatusCode, string(body))
 	}
 	var payload any
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return fmt.Errorf("parse org policy status: %w", err)
+	if unmarshalErr := json.Unmarshal(body, &payload); unmarshalErr != nil {
+		return fmt.Errorf("parse org policy status: %w", unmarshalErr)
 	}
 	formatted, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

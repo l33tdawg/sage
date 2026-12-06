@@ -295,6 +295,7 @@ func (h *DashboardHandler) handleGetTaintEvidence(w http.ResponseWriter, r *http
 	w.Header().Set("X-SAGE-Evidence-Digest", digest)
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+	//nolint:gosec // G705: exact operator-requested encrypted evidence bytes, not HTML.
 	_, _ = w.Write(evidence)
 }
 

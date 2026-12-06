@@ -90,8 +90,8 @@ func (s *Store) AcknowledgeEquivocation(
 		return nil, false, ErrEquivocationNotFound
 	}
 	var notice EquivocationNotice
-	if err := json.Unmarshal(noticeRaw, &notice); err != nil {
-		return nil, false, fmt.Errorf("orgpolicy store: decode equivocation notice: %w", err)
+	if decodeErr := json.Unmarshal(noticeRaw, &notice); decodeErr != nil {
+		return nil, false, fmt.Errorf("orgpolicy store: decode equivocation notice: %w", decodeErr)
 	}
 	if notice.ConflictDigest != conflictDigest {
 		return nil, false, ErrEquivocationStale
@@ -104,8 +104,8 @@ func (s *Store) AcknowledgeEquivocation(
 	var existing EquivocationAcknowledgement
 	currentRevision := uint64(0)
 	if ackRaw != nil {
-		if err := json.Unmarshal(ackRaw, &existing); err != nil {
-			return nil, false, fmt.Errorf("orgpolicy store: decode equivocation acknowledgement: %w", err)
+		if decodeErr := json.Unmarshal(ackRaw, &existing); decodeErr != nil {
+			return nil, false, fmt.Errorf("orgpolicy store: decode equivocation acknowledgement: %w", decodeErr)
 		}
 		currentRevision = existing.RevisionID
 	}
