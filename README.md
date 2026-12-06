@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.25.15`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.25.16`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,35 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.25.15 and earlier)</summary>
+<summary>Recent release notes (v11.25.16 and earlier)</summary>
+
+## What's New in v11.25.16
+
+**Transient judge outages no longer strand memories permanently.** The optional
+`SAGE_MEMORY_GATE_RETRY_UNAVAILABLE` setting, such as `15m`, re-asks the judge
+about a memory held only because the judge was unavailable. The memory remains
+held and reviewable until a real verdict replaces the hold. Retries are bounded
+per memory, survive node restarts, never retry a model's real abstain, and never
+override an operator decision. The setting is off by default.
+
+**App-v30 taint and org-policy consumers now have their complete production
+path.** REST, MCP, CEREBRUM, and the sync/async Python SDK preserve taint
+coverage and typed pending/tainted errors instead of presenting an incomplete
+page as exact. Current Root or the exact domain owner can configure, upload,
+read, and delete encrypted evidence for one domain. Accepted taint decisions
+pin the evidence digest, cleanup releases the exact reference only after its
+consensus decision commits, and missing evidence never proves independence or
+clears taint. PostgreSQL-primary nodes retain evidence in a dedicated encrypted
+local SQLite store with owner-only key and database permissions.
+
+Accepted org-policy judge pins now gate the local voter and retention cleanup.
+Policy status exposes the accepted body and operation gates, and CAS-bound
+equivocation acknowledgement or dismissal is available through REST, the
+Python SDK, and `sage-gui org-policy`.
+
+No consensus state-machine change, app-version change, chain reset, or data
+migration. App-v29 remains active; app30 and app31 remain explicit. Container:
+`ghcr.io/l33tdawg/sage:11.25.16`. SDK 11.25.16.
 
 ## What's New in v11.25.15
 
