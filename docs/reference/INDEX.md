@@ -1,4 +1,4 @@
-<!-- Reference index reconciled for SAGE v11.25.15. Core REST, MCP, concepts, Python SDK, federation/brain graph, reranker, and environment references are current-facing for v11. -->
+<!-- Reference index reconciled for SAGE v11.25.16. Core REST, MCP, concepts, Python SDK, federation/brain graph, reranker, and environment references are current-facing for v11. -->
 
 
 # SAGE Reference — Agent Integration Index
@@ -34,7 +34,7 @@ or `api/openapi.yaml`, **trust this reference** — those two have known drift (
 | [`concepts/app-v28-lifecycle.md`](concepts/app-v28-lifecycle.md) | The app-v28 design contract, **activated in v11.23.0**: the public-memory Merkle commitment and the consensus-side co-commit tombstone rule both land in one fork, the ceiling bump is what activates them, and the evidence that landed with it. |
 | [`concepts/app-v29-poe-determinism.md`](concepts/app-v29-poe-determinism.md) | The app-v29 contract for architecture-independent PoE arithmetic: deterministic EWMA updates, portable explicitly-rounded log/exp, native cross-architecture golden vectors, mixed-architecture activation evidence, and the strict H+1 replay boundary. |
 | [`concepts/app-v30-taint-payloads.md`](concepts/app-v30-taint-payloads.md) | Dormant app-v30 taint payload categories: opaque `reason_category` bytes, identity binding, and the defined version/action/scope discriminants. |
-| [`concepts/app-v30-taint-client-parity.md`](concepts/app-v30-taint-client-parity.md) | Code-verified serving, count, MCP, SDK, dashboard, and evidence-operator parity for app-v30 taint, including the remaining PostgreSQL-primary evidence-store seam. |
+| [`concepts/app-v30-taint-client-parity.md`](concepts/app-v30-taint-client-parity.md) | Code-verified serving, count, MCP, SDK, dashboard, and evidence-operator parity for app-v30 taint, including dedicated encrypted evidence storage on PostgreSQL-primary deployments. |
 | [`app-v23-access-control-design.md`](app-v23-access-control-design.md) | The v11.16.0 contract for Root, Member/Manager/Admin roles, named security profiles, Access Groups, atomic enrollment, linked federated readers, app-v24 readiness and memory integrity, migration, replay, and state sync. |
 | [`app-v25-upgrade-recovery.md`](app-v25-upgrade-recovery.md) | The v11.16.2 strict App-v25 upgrade: immutable new-memory envelopes, automatic historical repair, local writer continuity, record-local quarantine, Root retry/deprecation controls, and readiness semantics. |
 | [`concepts/consensus-confidence-decay.md`](concepts/consensus-confidence-decay.md) | CometBFT BFT path, "CometBFT-committed" vs "SAGE-committed", quorum, PoE weights, epochs. |
@@ -221,7 +221,7 @@ are recorded here because agents may have cached them.
   `sage_message_replies`, or `sage_message_history(folder="outbox")` for the
   untruncated text.
 
-## Related docs (reconciled through v11.25.15)
+## Related docs (reconciled through v11.25.16)
 
 These were stale earlier in v8 and have now been reconciled against the code. Where any of them still disagrees with this reference, this reference wins.
 
