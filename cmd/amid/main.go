@@ -245,16 +245,19 @@ func wireAmidOperatorRoutes(
 	r chi.Router,
 	pgStore store.OffchainStore,
 	badgerStore *store.BadgerStore,
+	taintEvidenceStore store.TaintEvidenceStore,
 	cometRPC, version string,
 	appV23Active func() bool,
 	resolveAgentKey func(string) (ed25519.PrivateKey, bool),
 ) {
 	operator := web.NewDashboardHandler(pgStore, version)
 	operator.BadgerStore = badgerStore
+	operator.TaintEvidenceStore = taintEvidenceStore
 	operator.CometBFTRPC = cometRPC
 	operator.AppV23ActiveFn = appV23Active
 	operator.ResolveAgentKeyFn = resolveAgentKey
 	operator.RegisterAmidOperatorRoutes(r)
+	operator.RegisterAmidTaintEvidenceRoutes(r)
 }
 
 const (
@@ -578,7 +581,8 @@ func startServices(ctx context.Context, app *sageabci.SageApp, restAddr, metrics
 	// routes fail closed with root_key_unavailable. The separate opt-in target
 	// directory supplies approval consent; it never expands the REST Root broker.
 	wireAmidOperatorRoutes(
-		restServer.Router(), pgStore, badgerStore, cometRPC, version,
+		restServer.Router(), pgStore, badgerStore, app.GetTaintEvidenceStore(),
+		cometRPC, version,
 		app.IsAppV23ActiveForNextTx, amidLocalAgentKeyResolver(resolveCEREBRUMRootKey, localAgentKeyDir),
 	)
 	restServer.StartEmbeddingRepair(ctx)

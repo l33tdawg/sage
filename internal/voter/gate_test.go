@@ -217,6 +217,42 @@ func TestGate_JudgeFailureHoldsForReview(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond, "the unavailable hold is visible in the review queue")
 }
 
+func TestGate_JudgePinMismatchHoldsWithoutCachingVerdict(t *testing.T) {
+	m := gateRec("pin", "The depot opens at 07:00 on weekdays.", "notes")
+	gs := newFakeGateStore(m)
+	g := &Gate{
+		Judges:  []LastingJudge{&fakeJudge{p: 0.99}},
+		Version: "policy-pin",
+		JudgePinVerifier: func() (bool, error) {
+			return true, errors.New("local judge does not match signed fleet pin")
+		},
+	}
+	g.init()
+	out, decision := g.Apply(context.Background(), gs, m, accept, zerolog.Nop())
+	require.Equal(t, gateHold, out)
+	require.False(t, decision.Accept)
+	g.evaluate(context.Background(), gs, m.MemoryID, zerolog.Nop())
+	_, ok, err := gs.SemanticVerdict(context.Background(), m.MemoryID, g.Version)
+	require.NoError(t, err)
+	require.False(t, ok, "a configuration mismatch must not become a permanent cached abstain")
+}
+
+func TestGate_NonFleetJudgePinPreservesBaseline(t *testing.T) {
+	m := gateRec("non-fleet", "The depot opens at 07:00 on weekdays.", "notes")
+	gs := newFakeGateStore(m)
+	g := &Gate{
+		Judges:  []LastingJudge{&fakeJudge{p: 0.99}},
+		Version: "policy-pin",
+		JudgePinVerifier: func() (bool, error) {
+			return false, nil
+		},
+	}
+	g.init()
+	out, decision := g.Apply(context.Background(), gs, m, accept, zerolog.Nop())
+	require.Equal(t, gateUseBaseline, out)
+	require.True(t, decision.Accept)
+}
+
 func TestGate_UnreadableContentIsNeverSent(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

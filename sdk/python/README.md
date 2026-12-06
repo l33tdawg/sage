@@ -191,7 +191,9 @@ results = client.query(
     status_filter="committed",   # Optional: filter by status
     cursor="abc123",             # Optional: pagination cursor
 )
-# Returns: MemoryQueryResponse(results, next_cursor, total_count)
+# Returns: MemoryQueryResponse(results, next_cursor, total_count, index_status,
+# taint_coverage, filtered). Partial taint coverage is content-free, and an
+# affected empty recall reports index_status="unavailable" rather than absence.
 # App-v23 examines at most 8,192 raw authorization candidates per node request;
 # HTTP 422 means narrow domain/provider/tag/status filters.
 
@@ -222,10 +224,11 @@ memories = client.list_memories(
     agent="a1b2c3...",           # Optional: filter by agent
 )
 # Returns: MemoryListResponse(memories, total, limit, offset, has_more,
-# total_exact, filtered). Under app-v23 total is a visible lower bound while
-# has_more is true; denied/raw counts are never exposed. Visible offset is
-# capped at 7,900 and one request examines at most 8,192 raw authorization
-# candidates; HTTP 422 means narrow filters or page sequentially.
+# total_exact, taint_coverage, filtered). Under app-v23 total is a visible
+# lower bound while has_more is true; denied/raw counts are never exposed.
+# Incomplete taint coverage keeps total_exact=false. Visible offset is capped
+# at 7,900 and one request examines at most 8,192 raw authorization candidates;
+# HTTP 422 means narrow filters or page sequentially.
 
 # Get memory timeline (time-bucketed counts)
 timeline = client.timeline(
@@ -1106,6 +1109,8 @@ def hash_embed(text: str, dim: int = 768) -> list[float]:
 | `POST` | `/v1/org/{org_id}/member` | `add_org_member()` |
 | `DELETE` | `/v1/org/{org_id}/member/{agent_id}` | `remove_org_member()` |
 | `POST` | `/v1/org/{org_id}/clearance` | `set_org_clearance()` |
+| `GET` | `/v1/org/{org_id}/policy` | `org_policy_status()` |
+| `POST` | `/v1/org/{org_id}/policy/equivocation/ack` | `acknowledge_org_policy_equivocation()` |
 | `GET` | `/v1/org/{org_id}/members` | `list_org_members()` |
 
 ### Department

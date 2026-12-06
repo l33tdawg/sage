@@ -1273,8 +1273,18 @@ Pre-app-v23 nodes retain their legacy projection behavior.
 | `GET /v1/dashboard/memory/adoption-progress` | Root/operator aggregate App-v25 historical-recovery progress. It returns counts and state only—never the hidden records' content, domains, authors, or reasons. |
 | `POST /v1/dashboard/memory/adoption-retry` | Current-Root-only request for a fresh scan of the exact unresolved App-v25 snapshot. Requires the `projection_revision` field (zero is valid for a first upgraded snapshot) and a positive `expected_count`; it never deletes rows or clears earlier dispositions. |
 | `POST /v1/dashboard/memory/adoption-deprecate` | Current-Root-only retirement of the exact unresolved snapshot. Requires the `projection_revision` field (including valid zero), positive `expected_count`, and typed `DEPRECATE <count>` confirmation. Records remain preserved for audit and are skipped by future automatic repair. |
+| `GET /v1/dashboard/memory/taint/evidence/config?domain=...` | Read one exact domain's node-local taint-evidence retention and usage. Requires current Root or that exact domain's owner. Counts distinguish stored objects, bytes, decision references, and pinned digests. |
+| `PUT /v1/dashboard/memory/taint/evidence/config` | Enable one exact domain with `enabled`, `max_bytes`, `max_items`, and `max_age_seconds`, or disable new retention with `enabled:false`. Caps may only be lowered from the app-v30 maxima. Disabling retention does not delete pinned evidence. |
+| `POST /v1/dashboard/memory/taint/evidence` | Upload encrypted-at-rest evidence for one exact domain and decision using standard base64. Returns the SHA-256 digest and current usage. The SQL store is node-local and is never an input to consensus. |
+| `GET /v1/dashboard/memory/taint/evidence?domain=...&digest=...` | Read one exact retained object as `application/octet-stream`. The response is `no-store`, carries `X-SAGE-Evidence-Digest`, and requires current Root or the exact domain owner. |
+| `DELETE /v1/dashboard/memory/taint/evidence?domain=...&digest=...` | Explicit owner deletion escape hatch. It removes the object and every local decision reference, but never changes governance taint state. |
 | `GET /v1/dashboard/network/synapses` | Operator-only Connectome snapshot: current active ordinary app-v23 agent neurons plus directed retained-message traffic, filtered so both edge endpoints are visible to the caller. Pending, removed, and Root identities are not rendered. Pre-app-v23 nodes retain the legacy registered-agent roster. |
 | `GET /v1/dashboard/memory/engrams?agent={id}` | Operator-only, projection-gated top committed memories authored by one visible neuron, with bounded corroborator bridge identities. |
+
+On PostgreSQL-primary nodes, the taint-evidence routes use a dedicated
+encrypted local SQLite evidence store rather than the PostgreSQL projection.
+Its owner-only 32-byte recovery key and evidence database are node-local and
+survive restart; the projection and consensus AppHash never depend on them.
 
 The engram response is capped at 24 memories in descending confidence order.
 Each item contains the true distinct `corroboration_count`, while
@@ -1722,7 +1732,42 @@ The policy scope is immutable after enrollment. The accepted state persists the 
 
 ### `GET /v1/org/{org_id}/policy`
 
-Return the accepted high-water mark, whether it is currently valid, the per-operation gate verdicts, and any durable equivocation notice. This state is node-local and never enters the consensus AppHash.
+Return the accepted high-water mark and verified policy body, whether it is
+currently valid, the per-operation gate verdicts, and any durable equivocation
+notice. The body exposes the pinned judge model/GGUF/blob digests,
+`checks_version`, peer eligibility list, and retention values. This state is
+node-local and never enters the consensus AppHash.
+
+---
+
+### `POST /v1/org/{org_id}/policy/equivocation/ack`
+
+Node operator only (after app-v23, current Root or a current local Admin).
+Durably acknowledge or dismiss one exact currently visible policy
+equivocation. Body:
+
+```json
+{
+  "conflict_digest": "<64 lowercase hex>",
+  "resolution": "acknowledged",
+  "note": "reviewed against the signed revision",
+  "expected_revision": 0
+}
+```
+
+`resolution` is `acknowledged` or `dismissed`; dismissal requires a note.
+`expected_revision` is the acknowledgement `revision_id` previously observed
+(zero when none). The write is compare-and-set against both the exact notice
+digest and acknowledgement revision, so a newer conflict or concurrent operator
+decision returns 409. An identical retry is idempotent and returns HTTP 200;
+a first acknowledgement returns HTTP 201. The conflicting policy is never
+accepted, and the accepted policy high-water mark is never changed.
+
+`GET /v1/org/{org_id}/policy` retains the notice and adds
+`equivocation_acknowledgement` with the exact disposition, operator identity,
+note, timestamp, conflict digest, and monotonically increasing `revision_id`.
+`equivocation_acknowledged` is true only when that acknowledgement names the
+currently visible conflict digest.
 
 ---
 

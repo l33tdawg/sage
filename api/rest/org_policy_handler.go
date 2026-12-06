@@ -23,6 +23,7 @@ package rest
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,6 +32,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/l33tdawg/sage/api/rest/middleware"
 	"github.com/l33tdawg/sage/internal/auth"
 	"github.com/l33tdawg/sage/internal/orgpolicy"
 )
@@ -52,10 +55,28 @@ type OrgPolicyUpdateResponse struct {
 
 // OrgPolicyStatusResponse is the operator view of an org's policy on this node.
 type OrgPolicyStatusResponse struct {
-	Accepted     orgpolicy.AcceptedState       `json:"accepted"`
-	Current      bool                          `json:"current"`    // within its validity window now
-	Operations   []orgpolicy.GateResult        `json:"operations"` // what may proceed now (RFC #443 point 4)
-	Equivocation *orgpolicy.EquivocationNotice `json:"equivocation,omitempty"`
+	Accepted                    orgpolicy.AcceptedState                `json:"accepted"`
+	Policy                      *orgpolicy.Policy                      `json:"policy,omitempty"`
+	Current                     bool                                   `json:"current"`    // within its validity window now
+	Operations                  []orgpolicy.GateResult                 `json:"operations"` // what may proceed now (RFC #443 point 4)
+	Equivocation                *orgpolicy.EquivocationNotice          `json:"equivocation,omitempty"`
+	EquivocationAcknowledgement *orgpolicy.EquivocationAcknowledgement `json:"equivocation_acknowledgement,omitempty"`
+	EquivocationAcknowledged    bool                                   `json:"equivocation_acknowledged"`
+}
+
+// OrgEquivocationAckRequest records one durable operator disposition for the
+// exact currently visible conflict. It never accepts the conflicting policy.
+type OrgEquivocationAckRequest struct {
+	ConflictDigest   string                           `json:"conflict_digest"`
+	Resolution       orgpolicy.EquivocationResolution `json:"resolution"`
+	Note             string                           `json:"note,omitempty"`
+	ExpectedRevision uint64                           `json:"expected_revision"`
+}
+
+type OrgEquivocationAckResponse struct {
+	Accepted        orgpolicy.AcceptedState                `json:"accepted"`
+	Equivocation    *orgpolicy.EquivocationNotice          `json:"equivocation"`
+	Acknowledgement *orgpolicy.EquivocationAcknowledgement `json:"acknowledgement"`
 }
 
 // orgPolicyNow is the clock for org-policy freshness; a variable so tests can
@@ -268,7 +289,7 @@ func (s *Server) handleOrgPolicyStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "org_id is required")
 		return
 	}
-	accepted, err := ps.LoadAccepted(orgID)
+	accepted, policy, err := ps.LoadAcceptedPolicy(orgID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "org policy state unavailable")
 		return
@@ -283,12 +304,112 @@ func (s *Server) handleOrgPolicyStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := orgPolicyNow()
-	resp := OrgPolicyStatusResponse{Accepted: accepted, Current: accepted.CurrentAt(now)}
+	resp := OrgPolicyStatusResponse{Accepted: accepted, Policy: policy, Current: accepted.CurrentAt(now)}
 	for _, op := range orgpolicy.Operations {
 		resp.Operations = append(resp.Operations, orgpolicy.Gate(accepted, op, now, false))
 	}
 	if ok {
 		resp.Equivocation = notice
 	}
+	acknowledgement, ackOK, err := ps.LoadEquivocationAcknowledgement(orgID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "org policy state unavailable")
+		return
+	}
+	if ackOK {
+		resp.EquivocationAcknowledgement = acknowledgement
+		resp.EquivocationAcknowledged = notice != nil &&
+			acknowledgement.ConflictDigest == notice.ConflictDigest
+	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// handleOrgEquivocationAck durably acknowledges or dismisses one exact
+// equivocation notice. Dismissal suppresses the persistent alarm state for that
+// digest only; it cannot alter the accepted high-water mark or authorize the
+// conflicting policy.
+func (s *Server) handleOrgEquivocationAck(w http.ResponseWriter, r *http.Request) {
+	if !s.requireNodeOperator(w, r) {
+		return
+	}
+	ps := s.orgPolicyStore(r.Context())
+	if ps == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "org policy state is not configured on this node")
+		return
+	}
+	orgID := strings.TrimSpace(chi.URLParam(r, "org_id"))
+	if orgID == "" {
+		writeJSONError(w, http.StatusBadRequest, "org_id is required")
+		return
+	}
+	var req OrgEquivocationAckRequest
+	if !decodeCappedJSON(w, r, 8<<10, &req) {
+		return
+	}
+	req.ConflictDigest = strings.TrimSpace(req.ConflictDigest)
+	digestBytes, digestErr := hex.DecodeString(req.ConflictDigest)
+	if digestErr != nil || len(digestBytes) != 32 ||
+		hex.EncodeToString(digestBytes) != req.ConflictDigest {
+		writeJSONError(w, http.StatusBadRequest, "conflict_digest must be a canonical SHA-256 digest")
+		return
+	}
+	callerID := middleware.ContextAgentID(r.Context())
+	acknowledgement, changed, err := ps.AcknowledgeEquivocation(
+		orgID,
+		req.ConflictDigest,
+		req.Resolution,
+		strings.TrimSpace(req.Note),
+		callerID,
+		orgPolicyNow(),
+		req.ExpectedRevision,
+	)
+	switch {
+	case errors.Is(err, orgpolicy.ErrEquivocationNotFound):
+		writeJSONError(w, http.StatusNotFound, "no equivocation notice is present")
+		return
+	case errors.Is(err, orgpolicy.ErrEquivocationStale):
+		writeJSONError(w, http.StatusConflict, "the equivocation notice changed; reload before acknowledging")
+		return
+	case errors.Is(err, orgpolicy.ErrEquivocationConflict):
+		writeJSONError(w, http.StatusConflict, "the acknowledgement changed concurrently; reload and retry")
+		return
+	case err != nil:
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	accepted, err := ps.LoadAccepted(orgID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "org policy state unavailable")
+		return
+	}
+	notice, _, err := ps.LoadEquivocation(orgID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "org policy state unavailable")
+		return
+	}
+	if changed && s.OnEvent != nil {
+		s.OnEvent(
+			"governance", "", "",
+			"Org policy equivocation "+string(req.Resolution)+" by operator",
+			map[string]any{
+				"action":          "org_policy_equivocation_" + string(req.Resolution),
+				"org_id":          orgID,
+				"revision":        acknowledgement.Revision,
+				"conflict_digest": acknowledgement.ConflictDigest,
+				"resolution":      acknowledgement.Resolution,
+				"note":            acknowledgement.Note,
+				"acknowledged_by": acknowledgement.AcknowledgedBy,
+				"revision_id":     acknowledgement.RevisionID,
+			},
+		)
+	}
+	status := http.StatusOK
+	if changed {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, OrgEquivocationAckResponse{
+		Accepted:        accepted,
+		Equivocation:    notice,
+		Acknowledgement: acknowledgement,
+	})
 }

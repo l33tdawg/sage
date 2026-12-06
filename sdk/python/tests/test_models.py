@@ -158,6 +158,42 @@ def test_query_response(sample_query_response):
     assert response.total_count == 1
 
 
+def test_query_response_preserves_taint_coverage_and_index_status():
+    from sage_sdk.models import MemoryQueryResponse
+
+    response = MemoryQueryResponse.model_validate(
+        {
+            "results": [],
+            "total_count": 0,
+            "index_status": "unavailable",
+            "taint_coverage": {
+                "complete": False,
+                "truncated": True,
+                "reason": "ancestor_walk_budget",
+            },
+        }
+    )
+    assert response.index_status == "unavailable"
+    assert response.taint_coverage is not None
+    assert response.taint_coverage.complete is False
+    assert response.taint_coverage.truncated is True
+    assert response.taint_coverage.reason == "ancestor_walk_budget"
+
+
+def test_taint_coverage_rejects_record_metadata():
+    from sage_sdk.models import TaintCoverage
+
+    with pytest.raises(Exception):
+        TaintCoverage.model_validate(
+            {
+                "complete": False,
+                "truncated": True,
+                "reason": "ancestor_walk_budget",
+                "memory_id": "must-not-cross-the-content-free-coverage-boundary",
+            }
+        )
+
+
 def test_submit_request_valid():
     from sage_sdk.models import MemorySubmitRequest
     req = MemorySubmitRequest(
@@ -298,11 +334,18 @@ def test_list_response_preserves_authorization_safe_pagination(sample_memory):
             "offset": 0,
             "has_more": True,
             "total_exact": False,
+            "taint_coverage": {
+                "complete": False,
+                "truncated": True,
+                "reason": "ancestor_walk_budget",
+            },
             "filtered": {"by": ["rbac_submitting_agents"]},
         }
     )
     assert response.has_more is True
     assert response.total_exact is False
+    assert response.taint_coverage is not None
+    assert response.taint_coverage.reason == "ancestor_walk_budget"
     assert response.filtered is not None
     assert response.filtered.hidden_count is None
 

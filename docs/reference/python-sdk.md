@@ -267,11 +267,20 @@ Vector cosine similarity search.
 - `not_tags`: drops memories tagged with any of the listed tags; combine with `tags` for "a and not b". Local recall only. `hybrid()` takes the same argument. A node without `not_tags` support ignores the field, so check the node version first.
 - `cursor`: opaque pagination token from `next_cursor`.
 
-Returns `MemoryQueryResponse(results: list[MemoryRecord], next_cursor: str | None, total_count: int)`.
+Returns
+`MemoryQueryResponse(results, next_cursor, total_count, index_status,
+taint_coverage, filtered)`.
 Under app-v23, query/search/hybrid authorization examines at most 8,192 raw
 candidates per node request. A broader result raises `SageValidationError`
 (HTTP `422`); narrow domain/provider/tag/status filters instead of retrying the
 same request.
+
+When a bounded taint ancestor walk cannot decide every authorized candidate,
+the response preserves `taint_coverage.complete=False`,
+`taint_coverage.truncated=True`, and its fixed reason. An empty affected recall
+also returns `index_status="unavailable"`; it is not proof of absence. The
+coverage object is content-free and never contains memory IDs, decision IDs,
+domains, paths, or withheld counts.
 
 ---
 
@@ -342,13 +351,16 @@ list_memories(
 All params are query-string filters. `sort` accepted values: `"newest"`, `"oldest"`, `"confidence"`.
 
 Returns `MemoryListResponse(memories, total, limit, offset, has_more,
-total_exact, filtered)`. Under app-v23 authorization runs before visible
+total_exact, taint_coverage, filtered)`. Under app-v23 authorization runs before visible
 offset/limit. While `has_more=True`, `total` is an authorization-safe visible
 lower bound and `total_exact=False`; it becomes exact only when the visible
 stream is exhausted. Denied/raw counts are never exposed. App-v23 caps visible
 `offset` at 7,900 and every authorization candidate walk at 8,192 raw records.
 A broader request raises `SageValidationError` for HTTP `422`; narrow the
 domain/provider/tag/status/agent filters or page sequentially.
+
+If taint coverage is incomplete, the same `taint_coverage` object is preserved
+and `total_exact` remains `False`, even when the readable stream is exhausted.
 
 ---
 
@@ -1558,6 +1570,42 @@ set_org_clearance(org_id: str, agent_id: str, clearance: int) -> dict
 
 ---
 
+#### `org_policy_status()`
+
+```python
+org_policy_status(org_id: str) -> dict
+```
+
+`GET /v1/org/{org_id}/policy`
+
+Returns the accepted policy high-water mark, current validity, per-operation
+gate verdicts, and any durable equivocation notice plus the last exact
+acknowledgement, if one exists.
+
+---
+
+#### `acknowledge_org_policy_equivocation()`
+
+```python
+acknowledge_org_policy_equivocation(
+    org_id: str,
+    conflict_digest: str,
+    resolution: Literal["acknowledged", "dismissed"] = "acknowledged",
+    note: str = "",
+    expected_revision: int = 0,
+) -> dict
+```
+
+`POST /v1/org/{org_id}/policy/equivocation/ack`
+
+Node operator only. The request is compare-and-set bound to the exact conflict
+digest and acknowledgement `revision_id`. Dismissal requires a note. An
+identical retry is idempotent; a changed notice or concurrent acknowledgement
+raises the mapped conflict error. Acknowledgement never accepts the conflicting
+policy or changes the accepted high-water mark.
+
+---
+
 ### Departments
 
 #### `register_dept()`
@@ -1957,10 +2005,13 @@ compatibility with pre-app-v23 nodes; app-v23 omits denied/raw inventory
 counts.
 
 `MemoryListResponse` adds `has_more: bool | None`,
-`total_exact: bool | None`, and `filtered: FilterInfo | None`. A current
-app-v23 response always supplies the first two fields. `MemoryQueryResponse`
-also preserves `filtered`; its `total_count` is the visible result count in that
-response.
+`total_exact: bool | None`, `taint_coverage: TaintCoverage | None`, and
+`filtered: FilterInfo | None`. A current app-v23 response always supplies the
+first two fields. `MemoryQueryResponse` also preserves `index_status`,
+`taint_coverage`, and `filtered`; its `total_count` is the visible result count
+in that response. `TaintCoverage` has only `complete`, `truncated`, and
+`reason`; extra wire fields are rejected so protected record metadata cannot be
+silently accepted through this content-free surface.
 
 ---
 

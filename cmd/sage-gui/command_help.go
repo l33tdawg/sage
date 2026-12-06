@@ -30,6 +30,8 @@ func handleCommandHelp(args []string) bool {
 		printMCPTokenUsage()
 	case "org-token":
 		printOrgTokenUsage()
+	case "org-policy":
+		printOrgPolicyUsage()
 	case "nevercompact":
 		printNeverCompactUsage()
 	case "upgrade":

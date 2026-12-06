@@ -78,6 +78,10 @@ func TestOrgPolicyStatus_ReportsPerOperationGate(t *testing.T) {
 	setOrgPolicyClock(t, policyValidAt)
 	_, st := n.status(t)
 	assert.True(t, st.Current)
+	require.NotNil(t, st.Policy)
+	assert.Equal(t, "sage-memory-judge:v16", st.Policy.Payload.Judge.ModelTag)
+	assert.Equal(t, "sage-lasting/1+supported/1", st.Policy.Payload.ChecksVersion)
+	assert.Equal(t, int64(90), st.Policy.Payload.Retention.MaxAgeDays)
 	require.Len(t, st.Operations, len(orgpolicy.Operations))
 	for _, g := range st.Operations {
 		assert.True(t, g.Allowed, "everything proceeds on a current policy: %+v", g)
@@ -95,6 +99,105 @@ func TestOrgPolicyStatus_ReportsPerOperationGate(t *testing.T) {
 	assert.False(t, ops[orgpolicy.OpNewPeering].Allowed)
 	assert.False(t, ops[orgpolicy.OpEnrollment].Allowed)
 	assert.False(t, ops[orgpolicy.OpRetentionPurge].Allowed)
+}
+
+func TestOrgEquivocationAcknowledgementIsCASBoundAndOperatorOnly(t *testing.T) {
+	n := newPolicyNode(t)
+	rr, delivered := n.deliver(t, policyOrgID, conflicting(t, n.orgPriv, 1), nil)
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	require.NotNil(t, delivered.Equivocation)
+
+	operatorID := strings.Repeat("c", 64)
+	n.s.nodeOperatorID = operatorID
+	router := func(callerID string) http.Handler {
+		r := chi.NewRouter()
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				next.ServeHTTP(w, req.WithContext(middleware.WithAgentID(req.Context(), callerID)))
+			})
+		})
+		r.Post("/v1/org/{org_id}/policy/equivocation/ack", n.s.handleOrgEquivocationAck)
+		r.Get("/v1/org/{org_id}/policy", n.s.handleOrgPolicyStatus)
+		return r
+	}
+	body, err := json.Marshal(OrgEquivocationAckRequest{
+		ConflictDigest:   delivered.Equivocation.ConflictDigest,
+		Resolution:       orgpolicy.EquivocationAcknowledged,
+		Note:             "verified against the signed revision",
+		ExpectedRevision: 0,
+	})
+	require.NoError(t, err)
+	serve := func(handler http.Handler, method, path string, body []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		if len(body) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	denied := serve(
+		router(strings.Repeat("d", 64)),
+		http.MethodPost,
+		"/v1/org/"+policyOrgID+"/policy/equivocation/ack",
+		body,
+	)
+	require.Equal(t, http.StatusForbidden, denied.Code, denied.Body.String())
+
+	created := serve(
+		router(operatorID),
+		http.MethodPost,
+		"/v1/org/"+policyOrgID+"/policy/equivocation/ack",
+		body,
+	)
+	require.Equal(t, http.StatusCreated, created.Code, created.Body.String())
+	var ackResp OrgEquivocationAckResponse
+	require.NoError(t, json.Unmarshal(created.Body.Bytes(), &ackResp))
+	require.NotNil(t, ackResp.Acknowledgement)
+	require.Equal(t, uint64(1), ackResp.Acknowledgement.RevisionID)
+	require.Equal(t, orgpolicy.EquivocationAcknowledged, ackResp.Acknowledgement.Resolution)
+	require.Equal(t, delivered.Equivocation.ConflictDigest, ackResp.Acknowledgement.ConflictDigest)
+
+	replayed := serve(
+		router(operatorID),
+		http.MethodPost,
+		"/v1/org/"+policyOrgID+"/policy/equivocation/ack",
+		body,
+	)
+	require.Equal(t, http.StatusOK, replayed.Code, replayed.Body.String())
+
+	staleBody, err := json.Marshal(OrgEquivocationAckRequest{
+		ConflictDigest:   strings.Repeat("0", 64),
+		Resolution:       orgpolicy.EquivocationAcknowledged,
+		ExpectedRevision: 1,
+	})
+	require.NoError(t, err)
+	stale := serve(
+		router(operatorID),
+		http.MethodPost,
+		"/v1/org/"+policyOrgID+"/policy/equivocation/ack",
+		staleBody,
+	)
+	require.Equal(t, http.StatusConflict, stale.Code, stale.Body.String())
+
+	status := serve(
+		router(operatorID),
+		http.MethodGet,
+		"/v1/org/"+policyOrgID+"/policy",
+		nil,
+	)
+	require.Equal(t, http.StatusOK, status.Code, status.Body.String())
+	var statusResp OrgPolicyStatusResponse
+	require.NoError(t, json.Unmarshal(status.Body.Bytes(), &statusResp))
+	require.NotNil(t, statusResp.Equivocation)
+	require.NotNil(t, statusResp.EquivocationAcknowledgement)
+	require.True(t, statusResp.EquivocationAcknowledged)
+	require.Equal(t, delivered.Equivocation.ConflictDigest, statusResp.Equivocation.ConflictDigest)
+	require.Equal(t, uint64(1), statusResp.EquivocationAcknowledgement.RevisionID)
+	accepted, err := n.s.orgPolicyStore(context.Background()).LoadAccepted(policyOrgID)
+	require.NoError(t, err)
+	require.NotZero(t, accepted.Revision, "acknowledgement must not erase the accepted policy")
 }
 
 // federationProposeAs posts a federation proposal from callerID.

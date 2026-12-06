@@ -100,6 +100,7 @@ func (app *SageApp) processMemoryTaintWork(
 
 	case tx.MemoryTaintWorkCleanup:
 		if header.Status == taint.StatusClean {
+			app.queueAppV30TaintEvidenceRelease(work.DecisionID)
 			return &abcitypes.ExecTxResult{
 				Code: 0,
 				Log:  fmt.Sprintf("taint decision %s is clean", work.DecisionID),
@@ -127,6 +128,9 @@ func (app *SageApp) processMemoryTaintWork(
 			return &abcitypes.ExecTxResult{Code: 12, Log: "taint cleanup failed: " + err.Error()}
 		}
 		app.appV30WorkTxCount++
+		if result.Status == taint.StatusClean {
+			app.queueAppV30TaintEvidenceRelease(work.DecisionID)
+		}
 		return &abcitypes.ExecTxResult{
 			Code: 0,
 			Log: fmt.Sprintf(

@@ -400,17 +400,23 @@ type appV20AtomicFinalize struct {
 
 // SageApp implements the CometBFT ABCI 2.0 Application interface.
 type SageApp struct {
-	badgerStore   *store.BadgerStore
-	offchainStore store.OffchainStore
-	validators    *validator.ValidatorSet
-	phiTracker    *poe.PhiTracker
-	govEngine     *governance.Engine
-	state         *AppState
-	logger        zerolog.Logger
-	Version       string
+	badgerStore        *store.BadgerStore
+	offchainStore      store.OffchainStore
+	taintEvidenceStore store.TaintEvidenceStore
+	validators         *validator.ValidatorSet
+	phiTracker         *poe.PhiTracker
+	govEngine          *governance.Engine
+	state              *AppState
+	logger             zerolog.Logger
+	Version            string
 
 	// Process-owned advisory worker; never copied to speculative app clones.
 	memoryTaintMirrorWorker *memoryTaintMirrorWorker
+
+	// Cleanup release references are queued during FinalizeBlock and applied
+	// only after Commit makes the matching taint cleanup durable.
+	taintEvidenceReleaseMu sync.Mutex
+	taintEvidenceRelease   map[string]struct{}
 
 	// runtimeViewMu publishes the committed in-memory application view as one
 	// coherent unit to off-consensus readers. CometBFT may run CheckTx, Query,
@@ -2572,6 +2578,12 @@ func NewSageApp(badgerPath string, postgresURL string, logger zerolog.Logger) (*
 	}
 	app.refreshPoEWeights()
 
+	taintEvidenceStore, evidenceErr := store.OpenLocalTaintEvidenceStore(ctx, badgerPath)
+	if evidenceErr != nil {
+		app.logger.Warn().Err(evidenceErr).Msg("node-local taint evidence retention is unavailable")
+	} else {
+		app.taintEvidenceStore = taintEvidenceStore
+	}
 	app.armContentValidatorsFromProvider()
 	app.startMemoryTaintMirrorWorker()
 
@@ -2587,17 +2599,19 @@ func NewSageAppWithStores(bs *store.BadgerStore, offchain store.OffchainStore, l
 	}
 
 	valSet := validator.NewValidatorSet()
+	evidenceStore, _ := offchain.(store.TaintEvidenceStore)
 
 	app := &SageApp{
-		badgerStore:     bs,
-		offchainStore:   offchain,
-		validators:      valSet,
-		phiTracker:      poe.NewPhiTracker(50),
-		govEngine:       governance.NewEngine(bs, &validatorSetAdapter{vs: valSet}),
-		state:           state,
-		logger:          logger.With().Str("component", "abci").Logger(),
-		SuppCache:       NewSupplementaryCache(),
-		flushMaxRetries: defaultFlushMaxRetries,
+		badgerStore:        bs,
+		offchainStore:      offchain,
+		taintEvidenceStore: evidenceStore,
+		validators:         valSet,
+		phiTracker:         poe.NewPhiTracker(50),
+		govEngine:          governance.NewEngine(bs, &validatorSetAdapter{vs: valSet}),
+		state:              state,
+		logger:             logger.With().Str("component", "abci").Logger(),
+		SuppCache:          NewSupplementaryCache(),
+		flushMaxRetries:    defaultFlushMaxRetries,
 	}
 	app.refreshV8Fork()
 	app.refreshV8_2Fork()
@@ -3995,6 +4009,14 @@ func (app *SageApp) cloneForAppV20Finalize(scopedStore *store.BadgerStore) *Sage
 		expectedGovernanceDomain: app.expectedGovernanceDelegationDomain(),
 		expectedConsensusChainID: app.expectedConsensusChainIDValue(),
 	}
+	clone.taintEvidenceReleaseMu.Lock()
+	if len(app.taintEvidenceRelease) > 0 {
+		clone.taintEvidenceRelease = make(map[string]struct{}, len(app.taintEvidenceRelease))
+		for decisionID := range app.taintEvidenceRelease {
+			clone.taintEvidenceRelease[decisionID] = struct{}{}
+		}
+	}
+	clone.taintEvidenceReleaseMu.Unlock()
 	if notifier := app.syncNotifier.Load(); notifier != nil {
 		clone.syncNotifier.Store(notifier)
 	}
@@ -4008,6 +4030,18 @@ func (app *SageApp) cloneForAppV20Finalize(scopedStore *store.BadgerStore) *Sage
 // keeps it through this in-memory swap, so off-consensus readers can never
 // combine the new durable graph with the previous height/fork view.
 func (app *SageApp) publishAppV20FinalizeLocked(clone *SageApp) {
+	clone.taintEvidenceReleaseMu.Lock()
+	if len(clone.taintEvidenceRelease) > 0 {
+		app.taintEvidenceReleaseMu.Lock()
+		if app.taintEvidenceRelease == nil {
+			app.taintEvidenceRelease = make(map[string]struct{}, len(clone.taintEvidenceRelease))
+		}
+		for decisionID := range clone.taintEvidenceRelease {
+			app.taintEvidenceRelease[decisionID] = struct{}{}
+		}
+		app.taintEvidenceReleaseMu.Unlock()
+	}
+	clone.taintEvidenceReleaseMu.Unlock()
 	app.validators = clone.validators
 	app.phiTracker = clone.phiTracker
 	app.govEngine = governance.NewEngine(app.badgerStore, &validatorSetAdapter{vs: app.validators})
@@ -10781,6 +10815,7 @@ func (app *SageApp) Commit(_ context.Context, req *abcitypes.RequestCommit) (*ab
 		}
 	}
 	app.requestMemoryTaintMirrorRefresh()
+	app.flushAppV30TaintEvidenceReleases()
 
 	// v7.5 snapshot scheduler: post-SaveState is the only point where
 	// BadgerDB + SQLite + CometBFT-state-as-of-this-height are mutually
@@ -11571,7 +11606,18 @@ func (app *SageApp) Close() error {
 	if err := app.CloseConsensusState(); err != nil {
 		return err
 	}
-	return app.offchainStore.Close()
+	offchainErr := app.offchainStore.Close()
+	if app.taintEvidenceStore != nil {
+		if _, sameAsOffchain := app.offchainStore.(store.TaintEvidenceStore); !sameAsOffchain {
+			closer, ok := app.taintEvidenceStore.(interface{ Close() error })
+			if ok {
+				if evidenceErr := closer.Close(); evidenceErr != nil {
+					return errors.Join(offchainErr, evidenceErr)
+				}
+			}
+		}
+	}
+	return offchainErr
 }
 
 // CloseConsensusState closes only bundle-owned consensus storage. Boot state
@@ -11591,6 +11637,13 @@ func (app *SageApp) CloseConsensusState() error {
 // GetOffchainStore returns the off-chain store for REST handlers.
 func (app *SageApp) GetOffchainStore() store.OffchainStore {
 	return app.offchainStore
+}
+
+// GetTaintEvidenceStore returns the node-local encrypted evidence store. It is
+// independent of the consensus projection and may be SQLite even when the
+// projection is PostgreSQL.
+func (app *SageApp) GetTaintEvidenceStore() store.TaintEvidenceStore {
+	return app.taintEvidenceStore
 }
 
 // GetPostgresStore returns the postgres store for backward compatibility.

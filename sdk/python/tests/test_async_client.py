@@ -205,6 +205,105 @@ async def test_query_memories(async_client, mock_api, sample_query_response):
 
 
 @pytest.mark.asyncio
+async def test_query_memories_preserves_taint_coverage(async_client, mock_api):
+    mock_api.post("/v1/memory/query").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "results": [],
+                "total_count": 0,
+                "index_status": "unavailable",
+                "taint_coverage": {
+                    "complete": False,
+                    "truncated": True,
+                    "reason": "ancestor_walk_budget",
+                },
+            },
+        )
+    )
+    result = await async_client.query(
+        embedding=[0.1] * 768, domain_tag="crypto"
+    )
+    assert result.index_status == "unavailable"
+    assert result.taint_coverage is not None
+    assert result.taint_coverage.reason == "ancestor_walk_budget"
+
+
+@pytest.mark.asyncio
+async def test_list_memories_preserves_taint_coverage(
+    async_client, mock_api, sample_memory
+):
+    mock_api.get("/v1/memory/list").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "memories": [sample_memory],
+                "total": 2,
+                "limit": 1,
+                "offset": 0,
+                "has_more": True,
+                "total_exact": False,
+                "taint_coverage": {
+                    "complete": False,
+                    "truncated": True,
+                    "reason": "ancestor_walk_budget",
+                },
+            },
+        )
+    )
+    result = await async_client.list_memories(limit=1, domain="crypto")
+    assert result.total_exact is False
+    assert result.taint_coverage is not None
+    assert result.taint_coverage.reason == "ancestor_walk_budget"
+
+
+@pytest.mark.asyncio
+async def test_org_policy_status_and_equivocation_ack(async_client, mock_api):
+    digest = "a" * 64
+    mock_api.get("/v1/org/org-a/policy").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "accepted": {"revision": 4, "digest": "b" * 64},
+                "current": True,
+                "operations": [],
+                "equivocation": {"conflict_digest": digest},
+            },
+        )
+    )
+    ack_route = mock_api.post(
+        "/v1/org/org-a/policy/equivocation/ack"
+    ).mock(
+        return_value=httpx.Response(
+            201,
+            json={
+                "acknowledgement": {
+                    "conflict_digest": digest,
+                    "resolution": "acknowledged",
+                    "revision_id": 1,
+                }
+            },
+        )
+    )
+
+    status = await async_client.org_policy_status("org-a")
+    assert status["accepted"]["revision"] == 4
+    acknowledged = await async_client.acknowledge_org_policy_equivocation(
+        "org-a",
+        digest,
+        note="reviewed",
+        expected_revision=0,
+    )
+    assert acknowledged["acknowledgement"]["revision_id"] == 1
+    assert json.loads(ack_route.calls.last.request.content) == {
+        "conflict_digest": digest,
+        "resolution": "acknowledged",
+        "expected_revision": 0,
+        "note": "reviewed",
+    }
+
+
+@pytest.mark.asyncio
 async def test_concurrent_queries(async_client, mock_api, sample_query_response):
     import asyncio
     mock_api.post("/v1/memory/query").mock(

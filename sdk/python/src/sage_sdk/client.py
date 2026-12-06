@@ -1596,6 +1596,39 @@ class SageClient:
         resp = self._request("POST", f"/v1/org/{org_id}/clearance", json=body)
         return resp.json()
 
+    def org_policy_status(self, org_id: str) -> dict:
+        """Read the accepted org policy, per-operation gates, and notices."""
+        resp = self._request("GET", f"/v1/org/{quote(org_id, safe='')}/policy")
+        return resp.json()
+
+    def acknowledge_org_policy_equivocation(
+        self,
+        org_id: str,
+        conflict_digest: str,
+        resolution: Literal["acknowledged", "dismissed"] = "acknowledged",
+        note: str = "",
+        expected_revision: int = 0,
+    ) -> dict:
+        """Durably acknowledge or dismiss one exact policy equivocation notice.
+
+        ``expected_revision`` is the acknowledgement revision previously read,
+        or zero when none. The node rechecks the conflict digest and returns a
+        typed conflict error when the notice or acknowledgement changed.
+        """
+        body: dict[str, Any] = {
+            "conflict_digest": conflict_digest,
+            "resolution": resolution,
+            "expected_revision": expected_revision,
+        }
+        if note:
+            body["note"] = note
+        resp = self._request(
+            "POST",
+            f"/v1/org/{quote(org_id, safe='')}/policy/equivocation/ack",
+            json=body,
+        )
+        return resp.json()
+
     # --- Access policy (app-v23+) -----------------------------------------------
 
     def get_access_state(self) -> dict:

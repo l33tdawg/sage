@@ -28,8 +28,8 @@ keys and history and use normal startup or recovery.
 | Another explicit integer | 24–31 | A compiled fresh-genesis version; values outside this range are rejected. |
 
 `freshGenesisVersion` (`cmd/sage-gui/fresh_genesis.go:27`) resolves `latest`
-through `MaxSupportedAppVersion` (`internal/abci/app.go:2871`). The separate
-`MaxCompiledAppVersion` (`internal/abci/app.go:2878`) is 31. Creating an explicit
+through `MaxSupportedAppVersion` (`internal/abci/app.go:2885`). The separate
+`MaxCompiledAppVersion` (`internal/abci/app.go:2892`) is 31. Creating an explicit
 app-v30 or app-v31 genesis does not raise the automatic upgrade ceiling or activate
 either version on any existing chain.
 
@@ -160,7 +160,7 @@ and recovery; it is not a substitute upgrade ledger.
 
 Keep an existing chain's genesis and history. Existing initialization returns
 without replacing its genesis in `initCometBFTConfigWithGenesisVersion`
-(`cmd/sage-gui/node.go:3709`). Its later app-version changes use the normal
+(`cmd/sage-gui/node.go:3711`). Its later app-version changes use the normal
 governed upgrade path described in [Upgrading SAGE](../UPGRADING.md).
 
 The older [direct-v23 bootstrap contract](app-v23-access-control-design.md)

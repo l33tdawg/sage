@@ -1468,6 +1468,8 @@ func runServe(startupProof string) (rerr error) {
 	if memoryGate != nil {
 		memoryGate.RetryUnavailableAfter = gateRetryUnavailableFromEnv(logger)
 	}
+	memoryGate = attachOrgPolicyJudgePin(memoryGate, sqliteStore)
+	attachOrgPolicyRetention(dashboard, sqliteStore)
 	dashboard.SetMemoryGate(memoryGate)
 	dashboard.NodeOperatorAgentID = operatorAgentID
 	dashboard.RunBackground = func(fn func(context.Context)) {
