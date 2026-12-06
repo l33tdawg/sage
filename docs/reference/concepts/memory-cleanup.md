@@ -3,7 +3,7 @@
 CEREBRUM cleanup is a local, explicitly authorized operator policy. It uses the
 existing consensus memory-challenge transaction; it does not change consensus
 rules or directly deprecate SQLite rows. The node supervises the worker for its
-own lifetime (`RunCanonicalCleanupWorker`, `web/cleanup.go:271`).
+own lifetime (`RunCanonicalCleanupWorker`, `web/cleanup.go:280`).
 
 ## Consent and scope
 
@@ -23,7 +23,7 @@ Eligible records must be canonically verified, committed user memories:
   records do not qualify.
 - Unverifiable rows are skipped and reported, never locally repaired by cleanup.
 
-See `cleanupEligible` (`web/cleanup.go:188`). Every planned target is rechecked
+See `cleanupEligible` (`web/cleanup.go:195`). Every planned target is rechecked
 immediately before signing; eligibility can change after a preview.
 
 On a fleet-managed node, the accepted signed org policy is also a destructive
@@ -73,7 +73,7 @@ Preview returns HTTP 200 only after a full scan. Execution returns HTTP 202 when
 queued, not when finished; poll settings for progress. A concurrent run returns
 409. Invalid settings return 400; unavailable consensus/worker/storage returns
 503. Clients must check HTTP status, not interpret an error JSON body as success.
-See `canonicalRunCleanup` (`web/cleanup.go:208`).
+See `canonicalRunCleanup` (`web/cleanup.go:215`).
 
 Settings ranges: observation lifetime 1–90 days, session lifetime 1–30 days,
 confidence threshold 0.01–0.50, interval 1–168 hours.
