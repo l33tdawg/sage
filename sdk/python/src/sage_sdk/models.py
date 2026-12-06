@@ -242,10 +242,25 @@ class FilterInfo(BaseModel):
     hidden_count: int | None = None
 
 
+class TaintCoverage(BaseModel):
+    """Content-free uncertainty from SAGE's bounded app-v30 taint read."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    complete: bool
+    truncated: bool
+    reason: str = Field(min_length=1)
+
+
+IndexStatus = Literal["complete", "incomplete", "unavailable"]
+
+
 class MemoryQueryResponse(BaseModel):
     results: list[MemoryRecord]
     next_cursor: str | None = None
     total_count: int
+    index_status: IndexStatus | None = None
+    taint_coverage: TaintCoverage | None = None
     filtered: FilterInfo | None = None
 
 
@@ -256,6 +271,7 @@ class MemoryListResponse(BaseModel):
     offset: int
     has_more: bool | None = None
     total_exact: bool | None = None
+    taint_coverage: TaintCoverage | None = None
     filtered: FilterInfo | None = None
 
 

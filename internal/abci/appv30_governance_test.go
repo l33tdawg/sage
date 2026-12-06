@@ -163,6 +163,77 @@ func TestAppV30MemoryTaintApplyAndClearExecuteAtProposalBoundary(t *testing.T) {
 	require.Empty(t, decisions)
 }
 
+func TestAppV30TaintExecutionPinsAndReleasesNodeLocalEvidence(t *testing.T) {
+	app, root, target, _ := setupAppV30TaintGovernance(t)
+	evidenceStore, ok := app.offchainStore.(*store.SQLiteStore)
+	require.True(t, ok)
+
+	apply := appV30ApplyPayload(target)
+	applyPayload, err := tx.EncodeTaintApplyPayload(apply)
+	require.NoError(t, err)
+	decisionID, err := tx.TaintApplyDecisionID(applyPayload)
+	require.NoError(t, err)
+	require.NoError(t, app.applyAppV30TaintProposal(&governance.ProposalState{
+		Operation: governance.OpMemoryTaint,
+		TargetID:  decisionID,
+		Payload:   applyPayload,
+	}, 20))
+	usage, err := evidenceStore.TaintEvidenceUsage(t.Context(), "general")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), usage.References)
+	require.Zero(t, usage.Pinned, "the evidence object may be uploaded later")
+
+	decisionBytes, err := hex.DecodeString(decisionID)
+	require.NoError(t, err)
+	clearEvidence := sha256.Sum256([]byte("clear evidence"))
+	clearPayload, err := tx.EncodeTaintClearPayload(tx.TaintClearPayload{
+		Version:        tx.TaintClearPayloadVersion,
+		Action:         tx.TaintActionClear,
+		DecisionID:     decisionBytes,
+		ReasonCategory: 2,
+		EvidenceDigest: clearEvidence[:],
+	})
+	require.NoError(t, err)
+	clearTargetID, err := tx.TaintClearTargetID(clearPayload)
+	require.NoError(t, err)
+	require.NoError(t, app.applyAppV30TaintProposal(&governance.ProposalState{
+		Operation: governance.OpMemoryTaint,
+		TargetID:  clearTargetID,
+		Payload:   clearPayload,
+	}, 21))
+	for nonce := uint64(1); ; nonce++ {
+		require.LessOrEqual(t, nonce, uint64(maxAppV30TaintWorkPerBlock))
+		header, found, headerErr := app.badgerStore.GetTaintDecision(decisionID)
+		require.NoError(t, headerErr)
+		require.True(t, found)
+		if header.Status == taint.StatusClean {
+			break
+		}
+		require.Equal(t, taint.StatusCleaning, header.Status)
+		result := app.processMemoryTaintWork(makeMemoryTaintWorkTx(
+			t,
+			root,
+			&tx.MemoryTaintWork{
+				Version:      tx.MemoryTaintWorkVersion,
+				Kind:         tx.MemoryTaintWorkCleanup,
+				DecisionID:   decisionID,
+				Generation:   header.Generation,
+				CleanupPhase: uint8(header.CleanupPhase),
+				Cursor:       header.LastEdge,
+			},
+			nonce,
+		), 21)
+		require.Equal(t, uint32(0), result.Code, result.Log)
+	}
+	usage, err = evidenceStore.TaintEvidenceUsage(t.Context(), "general")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), usage.References, "cleanup release waits for Commit")
+	app.flushAppV30TaintEvidenceReleases()
+	usage, err = evidenceStore.TaintEvidenceUsage(t.Context(), "general")
+	require.NoError(t, err)
+	require.Zero(t, usage.References)
+}
+
 func TestAppV30MemoryTaintPersistsCredentialScope(t *testing.T) {
 	app, _, target, _ := setupAppV30TaintGovernance(t)
 	rootState, err := app.badgerStore.GetAppV23Root()

@@ -99,7 +99,7 @@ func TestAMIDOperatorApprovalWithProvisionedTargetConsent(t *testing.T) {
 			rpc := amidOperatorRPCStub(t, &captured)
 			defer rpc.Close()
 			router := chi.NewRouter()
-			wireAmidOperatorRoutes(router, fixture.agents, fixture.badger, rpc.URL, "test", func() bool { return true }, amidLocalAgentKeyResolver(resolveRoot, dir))
+			wireAmidOperatorRoutes(router, fixture.agents, fixture.badger, nil, rpc.URL, "test", func() bool { return true }, amidLocalAgentKeyResolver(resolveRoot, dir))
 			body := amidOperatorPolicyBody(1)
 			body["home_domain"] = "pending-consent-home"
 			req, encoded := amidOperatorRequest(t, http.MethodPut, "/v1/dashboard/network/access/agents/"+id+"/policy", body)

@@ -474,10 +474,15 @@ func TestAmidOperatorRoutesServeTheAppV23AccessPair(t *testing.T) {
 	var captured *tx.ParsedTx
 	rpc := amidOperatorRPCStub(t, &captured)
 	defer rpc.Close()
+	evidenceStore, err := store.OpenLocalTaintEvidenceStore(
+		context.Background(), filepath.Join(t.TempDir(), "taint-evidence"),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, evidenceStore.Close()) })
 
 	router := chi.NewRouter()
 	wireAmidOperatorRoutes(
-		router, fixture.agents, fixture.badger, rpc.URL, "amid-test",
+		router, fixture.agents, fixture.badger, evidenceStore, rpc.URL, "amid-test",
 		func() bool { return true },
 		func(id string) (ed25519.PrivateKey, bool) {
 			return fixture.rootKey, id == fixture.rootID
@@ -492,6 +497,17 @@ func TestAmidOperatorRoutesServeTheAppV23AccessPair(t *testing.T) {
 	router.ServeHTTP(readRec, readReq)
 	require.Equal(t, http.StatusOK, readRec.Code, readRec.Body.String())
 	require.Contains(t, readRec.Body.String(), fixture.agentID)
+
+	evidenceReq, _ := amidOperatorRequest(
+		t, http.MethodGet,
+		"/v1/dashboard/memory/taint/evidence/config?domain=fleet.evidence",
+		nil,
+	)
+	signAmidOperatorRequest(t, evidenceReq, fixture.rootKey, nil)
+	evidenceRec := httptest.NewRecorder()
+	router.ServeHTTP(evidenceRec, evidenceReq)
+	require.Equal(t, http.StatusOK, evidenceRec.Code, evidenceRec.Body.String())
+	require.Contains(t, evidenceRec.Body.String(), `"enabled":false`)
 
 	// The write surface: a Root-signed policy update reaches consensus as the
 	// same TxTypeAgentRoleChange CEREBRUM emits, with the reserved clearance.

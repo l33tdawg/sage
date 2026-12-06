@@ -138,6 +138,10 @@ type DashboardHandler struct {
 	// production node cancels and joins these before closing stores; nil keeps
 	// the lightweight test/embed behavior.
 	RunBackground func(func(context.Context))
+	// RetentionPolicyGate rechecks accepted signed fleet policy before a
+	// destructive memory cleanup. ownerPresent is true only for the explicit
+	// local Root request, never for a background/resumed worker pass.
+	RetentionPolicyGate func(context.Context, bool) error
 	// ScopedProjectionRebuildFn replays AppHash-covered v11.9 content into the
 	// local serving projection after a locked vault becomes writable. nil keeps
 	// pre-v11.9 embeddings/tests unchanged.
@@ -228,6 +232,9 @@ type DashboardHandler struct {
 	// BadgerStore — when set, on-chain RBAC is enforced on dashboard endpoints
 	// when requests include X-Agent-ID headers (i.e. MCP agent requests).
 	BadgerStore *store.BadgerStore
+	// TaintEvidenceStore is node-local encrypted evidence. It may be separate
+	// from the consensus projection on PostgreSQL-primary deployments.
+	TaintEvidenceStore store.TaintEvidenceStore
 
 	// Federation — the v11 JOIN ceremony driver (off-consensus). When set, the
 	// cookie-authed /v1/dashboard/federation/* proxy drives the guided guest/host
@@ -1381,6 +1388,16 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 				Get("/v1/dashboard/memory/review-queue", h.handleReviewQueue)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/memory/{id}/judgements", h.handleMemoryJudgements)
 			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/memory/{id}/review", h.handleReviewDecision)
+			r.With(h.cerebrumOperatorGate).
+				Get("/v1/dashboard/memory/taint/evidence/config", h.handleGetTaintEvidenceConfig)
+			r.With(h.cerebrumOperatorGate).
+				Put("/v1/dashboard/memory/taint/evidence/config", h.handlePutTaintEvidenceConfig)
+			r.With(h.cerebrumOperatorGate).
+				Post("/v1/dashboard/memory/taint/evidence", h.handleUploadTaintEvidence)
+			r.With(h.cerebrumOperatorGate).
+				Get("/v1/dashboard/memory/taint/evidence", h.handleGetTaintEvidence)
+			r.With(h.cerebrumOperatorGate).
+				Delete("/v1/dashboard/memory/taint/evidence", h.handleDeleteTaintEvidence)
 			r.With(h.cerebrumOperatorGate, h.appV23ProjectionBroadReadGate).
 				Get("/v1/dashboard/memory/timeline", h.handleTimeline)
 			r.With(h.cerebrumOperatorGate, h.appV23ProjectionBroadReadGate).

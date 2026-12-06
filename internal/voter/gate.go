@@ -87,6 +87,12 @@ type Gate struct {
 	// hold. Zero (the default) keeps that hold until an operator review or a
 	// judge-version change, as before.
 	RetryUnavailableAfter time.Duration
+	// JudgePinVerifier rechecks the signed fleet policy's judge model,
+	// GGUF/blob digests, and checks version before evaluating or voting. A
+	// mismatch holds the memory without caching a verdict, so correcting the
+	// local judge or accepting a matching policy can recover without review.
+	// The bool reports whether this node is fleet-managed.
+	JudgePinVerifier func() (bool, error)
 
 	once     sync.Once
 	queue    chan string
@@ -299,6 +305,17 @@ func (g *Gate) evaluate(ctx context.Context, gs GateStore, memoryID string, logg
 			}
 		}
 	}
+	if g.JudgePinVerifier != nil {
+		managed, err := g.JudgePinVerifier()
+		if err != nil {
+			logger.Warn().Err(err).Str("memory_id", memoryID).
+				Msg("memory gate judge pin does not match signed fleet policy — held for review")
+			return
+		}
+		if !managed {
+			return
+		}
+	}
 	content, err := gs.JudgeableContent(ctx, memoryID)
 	if err != nil {
 		fail(err)
@@ -449,6 +466,17 @@ func (g *Gate) Apply(ctx context.Context, gs GateStore, mem *memory.MemoryRecord
 	g.init()
 	if !baseline.Accept || !g.InScope(mem.DomainTag) {
 		return gateUseBaseline, baseline
+	}
+	if g.JudgePinVerifier != nil {
+		managed, err := g.JudgePinVerifier()
+		if err != nil {
+			logger.Warn().Err(err).Str("memory_id", mem.MemoryID).
+				Msg("memory gate judge pin does not match signed fleet policy — held for review")
+			return gateHold, Decision{}
+		}
+		if !managed {
+			return gateUseBaseline, baseline
+		}
 	}
 	if decision, ok, err := gs.ReviewDecision(ctx, mem.MemoryID); err != nil {
 		logger.Warn().Err(err).Str("memory_id", mem.MemoryID).Msg("memory gate review lookup failed — held for review")

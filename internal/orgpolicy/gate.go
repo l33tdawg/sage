@@ -1,5 +1,7 @@
 package orgpolicy
 
+import "fmt"
+
 // Per-operation offline/expiry behavior (RFC #443 point 4).
 //
 // Losing the management service must never implicitly lock or purge an
@@ -134,4 +136,28 @@ func PeerEligible(st AcceptedState, accepted *Policy, agentPubHex string, now in
 		return false, "policy body does not match the accepted org policy"
 	}
 	return accepted.AllowsPeer(agentPubHex)
+}
+
+// VerifyRetentionPurge requires every accepted fleet policy to permit a
+// destructive local retention action at now. Manual Root-initiated cleanup may
+// pass ownerPresent=true; automatic or resumed worker cleanup must pass false,
+// so a stale policy holds until the owner delivers a current one.
+func (s *Store) VerifyRetentionPurge(now int64, ownerPresent bool) error {
+	orgs, err := s.FleetOrgs()
+	if err != nil {
+		return fmt.Errorf("orgpolicy: list fleet orgs: %w", err)
+	}
+	for _, orgID := range orgs {
+		accepted, err := s.LoadAccepted(orgID)
+		if err != nil {
+			return fmt.Errorf("orgpolicy: load accepted policy for %s: %w", orgID, err)
+		}
+		if accepted.Revision == 0 {
+			continue
+		}
+		if result := Gate(accepted, OpRetentionPurge, now, ownerPresent); !result.Allowed {
+			return fmt.Errorf("orgpolicy: retention purge held for %s: %s", orgID, result.Reason)
+		}
+	}
+	return nil
 }

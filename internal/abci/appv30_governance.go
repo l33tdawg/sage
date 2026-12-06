@@ -234,16 +234,31 @@ func (app *SageApp) applyAppV30TaintProposal(
 			parsed.DecisionID,
 			taint.PerExecutionUnitBudget,
 		)
-		return err
+		if err != nil {
+			return err
+		}
+		app.pinAppV30TaintEvidence(
+			parsed.DecisionID,
+			parsed.Target.MemoryID,
+			parsed.Apply.EvidenceDigest,
+			height,
+		)
+		return nil
 	case tx.TaintActionClear:
 		if _, err := app.badgerStore.ClearTaintDecision(parsed.DecisionID); err != nil {
 			return err
 		}
-		_, err := app.badgerStore.CleanupTaintDecision(
+		cleaned, err := app.badgerStore.CleanupTaintDecision(
 			parsed.DecisionID,
 			taint.PerExecutionUnitBudget,
 		)
-		return err
+		if err != nil {
+			return err
+		}
+		if cleaned.Status == taint.StatusClean {
+			app.queueAppV30TaintEvidenceRelease(parsed.DecisionID)
+		}
+		return nil
 	default:
 		return fmt.Errorf("unsupported taint action")
 	}

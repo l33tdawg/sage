@@ -205,6 +205,8 @@ func main() {
 		err = runMCPToken()
 	case "org-token":
 		err = runOrgToken()
+	case "org-policy":
+		err = runOrgPolicy()
 	case "fence":
 		err = runFence()
 	case "version":
@@ -316,6 +318,7 @@ Commands:
   cert-status   Show TLS certificate status and expiry
   mcp-token     Manage HTTP MCP bearer tokens (create | list | revoke)
   org-token     Manage org fleet-enrollment tokens (create | list | revoke)
+  org-policy    Inspect accepted org policy and acknowledge persistent equivocation
   fence     Inspect or settle a held signer fence (list | abandon)
   status    Show node status
   init-fresh-node  Initialize a pristine node from one shared signed genesis

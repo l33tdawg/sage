@@ -43,6 +43,23 @@ type TaintEvidenceUsage struct {
 	Pinned     int64
 }
 
+// TaintEvidenceStore is the node-local evidence-retention contract. It is
+// deliberately separate from the consensus/off-chain projection interfaces:
+// none of these operations may affect AppHash, consensus replay, or taint
+// classification.
+type TaintEvidenceStore interface {
+	GetTaintEvidenceRetention(context.Context, string) (TaintEvidenceRetention, bool, error)
+	ConfigureTaintEvidenceDomain(context.Context, string, TaintEvidenceRetention, time.Time) error
+	DisableTaintEvidenceDomain(context.Context, string, time.Time) error
+	PutTaintEvidence(context.Context, string, string, []byte, time.Time) (string, error)
+	PinTaintEvidence(context.Context, string, string, string, time.Time) error
+	GetTaintEvidence(context.Context, string, string, time.Time) ([]byte, error)
+	ReleaseTaintEvidence(context.Context, string) (bool, error)
+	DeleteTaintEvidence(context.Context, string, string) (bool, error)
+	PruneExpiredTaintEvidence(context.Context, time.Time) (int64, error)
+	TaintEvidenceUsage(context.Context, string) (TaintEvidenceUsage, error)
+}
+
 const taintEvidenceSchema = `
 	CREATE TABLE IF NOT EXISTS taint_evidence_domains (
 		domain          TEXT PRIMARY KEY,
@@ -78,6 +95,23 @@ func DefaultTaintEvidenceRetention() TaintEvidenceRetention {
 		MaxItems: MaxTaintEvidenceItems,
 		MaxAge:   MaxTaintEvidenceAge,
 	}
+}
+
+func (s *SQLiteStore) GetTaintEvidenceRetention(
+	ctx context.Context,
+	domain string,
+) (TaintEvidenceRetention, bool, error) {
+	if err := validateTaintEvidenceDomain(domain); err != nil {
+		return TaintEvidenceRetention{}, false, err
+	}
+	retention, enabled, err := readTaintEvidenceRetention(ctx, s.conn, domain)
+	if errors.Is(err, ErrTaintEvidenceDisabled) {
+		return TaintEvidenceRetention{}, false, nil
+	}
+	if err != nil {
+		return TaintEvidenceRetention{}, false, err
+	}
+	return retention, enabled, nil
 }
 
 func (s *SQLiteStore) migrateTaintEvidence(ctx context.Context) error {
@@ -180,6 +214,7 @@ func (s *SQLiteStore) PutTaintEvidence(
 	}
 
 	var existingDomain, existingDigest string
+	referenceExists := false
 	err = transaction.QueryRowContext(ctx,
 		`SELECT domain, digest FROM taint_evidence_references WHERE decision_id = ?`,
 		decisionID,
@@ -189,13 +224,18 @@ func (s *SQLiteStore) PutTaintEvidence(
 		if existingDomain != domain || existingDigest != digest {
 			return "", ErrTaintEvidenceConflict
 		}
-		if itemErr := s.requireTaintEvidenceItem(ctx, transaction, domain, digest); itemErr != nil {
+		referenceExists = true
+		if itemErr := s.requireTaintEvidenceItem(ctx, transaction, domain, digest); errors.Is(itemErr, ErrTaintEvidenceNotFound) {
+			// A consensus-side pin may have recorded this reference before the
+			// encrypted bytes were uploaded. Continue with the object write.
+		} else if itemErr != nil {
 			return "", itemErr
+		} else {
+			if commitErr := transaction.Commit(); commitErr != nil {
+				return "", fmt.Errorf("finish idempotent taint evidence write: %w", commitErr)
+			}
+			return digest, nil
 		}
-		if commitErr := transaction.Commit(); commitErr != nil {
-			return "", fmt.Errorf("finish idempotent taint evidence write: %w", commitErr)
-		}
-		return digest, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", fmt.Errorf("read taint evidence reference: %w", err)
 	}
@@ -242,17 +282,76 @@ func (s *SQLiteStore) PutTaintEvidence(
 	); err != nil {
 		return "", fmt.Errorf("refresh taint evidence retention: %w", err)
 	}
-	if _, err := transaction.ExecContext(ctx,
-		`INSERT INTO taint_evidence_references(decision_id, domain, digest, created_at)
-		 VALUES (?, ?, ?, ?)`,
-		decisionID, domain, digest, now.UTC().UnixNano(),
-	); err != nil {
-		return "", fmt.Errorf("pin taint evidence: %w", err)
+	if !referenceExists {
+		if _, err := transaction.ExecContext(ctx,
+			`INSERT INTO taint_evidence_references(decision_id, domain, digest, created_at)
+			 VALUES (?, ?, ?, ?)`,
+			decisionID, domain, digest, now.UTC().UnixNano(),
+		); err != nil {
+			return "", fmt.Errorf("pin taint evidence: %w", err)
+		}
 	}
 	if err := transaction.Commit(); err != nil {
 		return "", fmt.Errorf("commit taint evidence: %w", err)
 	}
 	return digest, nil
+}
+
+// PinTaintEvidence records the decision-to-digest reference without accepting
+// evidence bytes. Consensus execution can therefore pin a committed digest
+// without making the node-local SQL store an input to consensus. The reference
+// may precede the encrypted object; reads still fail closed until an operator
+// uploads matching bytes.
+func (s *SQLiteStore) PinTaintEvidence(
+	ctx context.Context,
+	domain, decisionID, digest string,
+	now time.Time,
+) error {
+	if err := validateTaintEvidenceDomain(domain); err != nil {
+		return err
+	}
+	if err := validateTaintEvidenceDecisionID(decisionID); err != nil {
+		return err
+	}
+	if err := validateTaintEvidenceDigest(digest); err != nil {
+		return err
+	}
+	transaction, unlock, err := s.beginTxLocked(ctx)
+	if err != nil {
+		return fmt.Errorf("begin taint evidence pin: %w", err)
+	}
+	defer unlock()
+	defer transaction.Rollback() //nolint:errcheck
+
+	var existingDomain, existingDigest string
+	err = transaction.QueryRowContext(ctx,
+		`SELECT domain, digest FROM taint_evidence_references WHERE decision_id = ?`,
+		decisionID,
+	).Scan(&existingDomain, &existingDigest)
+	switch {
+	case err == nil:
+		if existingDomain != domain || existingDigest != digest {
+			return ErrTaintEvidenceConflict
+		}
+		if commitErr := transaction.Commit(); commitErr != nil {
+			return fmt.Errorf("finish idempotent taint evidence pin: %w", commitErr)
+		}
+		return nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("read taint evidence pin: %w", err)
+	}
+
+	if _, err := transaction.ExecContext(ctx,
+		`INSERT INTO taint_evidence_references(decision_id, domain, digest, created_at)
+		 VALUES (?, ?, ?, ?)`,
+		decisionID, domain, digest, now.UTC().UnixNano(),
+	); err != nil {
+		return fmt.Errorf("pin taint evidence: %w", err)
+	}
+	if err := transaction.Commit(); err != nil {
+		return fmt.Errorf("commit taint evidence pin: %w", err)
+	}
+	return nil
 }
 
 func (s *SQLiteStore) GetTaintEvidence(
@@ -549,3 +648,5 @@ func validateTaintEvidenceDecisionID(decisionID string) error {
 	}
 	return nil
 }
+
+var _ TaintEvidenceStore = (*SQLiteStore)(nil)

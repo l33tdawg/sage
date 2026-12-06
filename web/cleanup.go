@@ -139,8 +139,15 @@ func (h *DashboardHandler) canonicalSaveCleanup(w http.ResponseWriter, r *http.R
 
 // Pages through the full inventory. A page size is never a total cap. Count
 // only canonical committed user memories, with the same rules used at execution.
-func (h *DashboardHandler) cleanupPlan(ctx context.Context, p cleanupPolicy) (cleanupRun, error) {
+func (h *DashboardHandler) cleanupPlan(ctx context.Context, p cleanupPolicy, ownerPresent bool) (cleanupRun, error) {
 	run := cleanupRun{State: "preview", DryRun: true, Policy: p, Started: time.Now().UTC().Format(time.RFC3339Nano)}
+	if h.RetentionPolicyGate != nil {
+		if err := h.RetentionPolicyGate(ctx, ownerPresent); err != nil {
+			run.State = "failed"
+			run.Error = err.Error()
+			return run, err
+		}
+	}
 	at := time.Now()
 	err := h.walkAppV23DashboardProjectionPages(ctx, store.ListOptions{Sort: "oldest"}, func(records []*memory.MemoryRecord) error {
 		if err := ctx.Err(); err != nil {
@@ -236,7 +243,7 @@ func (h *DashboardHandler) canonicalRunCleanup(w http.ResponseWriter, r *http.Re
 	}
 	if *body.DryRun {
 		h.cleanupMu.Unlock()
-		run, err := h.cleanupPlan(r.Context(), p)
+		run, err := h.cleanupPlan(r.Context(), p, true)
 		h.cleanupMu.Lock()
 		if err != nil {
 			writeJSONResp(w, 503, run.public())
@@ -345,7 +352,7 @@ func (h *DashboardHandler) cleanupTick(ctx context.Context) {
 		// Keep status reads and disabling automation responsive during a full
 		// inventory scan. The durable scanning state fences concurrent runs.
 		h.cleanupMu.Unlock()
-		plan, err := h.cleanupPlan(ctx, run.Policy)
+		plan, err := h.cleanupPlan(ctx, run.Policy, false)
 		h.cleanupMu.Lock()
 		plan.Automatic = run.Automatic
 		plan.DryRun = false

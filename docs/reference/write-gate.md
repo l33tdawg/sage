@@ -15,6 +15,14 @@ one constrained token's logprobs from a model you run.
 It is **off by default** and changes nothing in consensus, the transaction
 format or recall.
 
+On an enrolled fleet node, every accepted signed org policy also pins the judge
+model tag, GGUF digest, registered-blob digest, and checks version. The local
+voter rechecks those pins before judging or voting. A mismatch holds proposed
+memories without writing a permanent semantic verdict, so correcting the local
+judge or delivering a matching policy recovers automatically. Conflicting pins
+across multiple enrolled orgs fail closed. Nodes with no accepted fleet policy
+are unchanged.
+
 On a personal node, the single validator supplies the quorum itself. With this
 gate off, admission still relies on the built-in duplicate, quality and
 confidence-consistency checks; the quorum adds no independent assessment.

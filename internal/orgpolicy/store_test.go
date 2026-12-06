@@ -289,6 +289,66 @@ func TestApplyPolicyEquivocationPersistsNoticeNotAccepted(t *testing.T) {
 	}
 }
 
+func TestEquivocationAcknowledgementIsExactCASBoundAndDurable(t *testing.T) {
+	kv := newFakeKV()
+	st := NewStore(kv)
+	key := fixedKey(t, 1)
+	p0 := signed(t, key, nil)
+	if _, d, _, err := st.ApplyPolicy(p0, pub(key)); err != nil || d != DecisionApplied {
+		t.Fatalf("seed: d=%q err=%v", d, err)
+	}
+	p1 := signed(t, key, func(p *Policy) { p.Payload.ChecksVersion = "sage-lasting/2+supported/1" })
+	_, d, notice, err := st.ApplyPolicy(p1, pub(key))
+	if err != nil || d != DecisionRejectedEquivocation || notice == nil {
+		t.Fatalf("equivocation: d=%q notice=%+v err=%v", d, notice, err)
+	}
+
+	ack, changed, err := st.AcknowledgeEquivocation(
+		p0.OrgID, notice.ConflictDigest, EquivocationAcknowledged,
+		"reviewed against the signed revision", "operator-a", 1_800_000_000, 0,
+	)
+	if err != nil || !changed || ack == nil || ack.RevisionID != 1 {
+		t.Fatalf("ack: changed=%v ack=%+v err=%v", changed, ack, err)
+	}
+	replayed, changed, err := st.AcknowledgeEquivocation(
+		p0.OrgID, notice.ConflictDigest, EquivocationAcknowledged,
+		"reviewed against the signed revision", "operator-a", 1_800_000_000, 0,
+	)
+	if err != nil || changed || replayed == nil || replayed.RevisionID != 1 {
+		t.Fatalf("replay: changed=%v ack=%+v err=%v", changed, replayed, err)
+	}
+	if _, _, err := st.AcknowledgeEquivocation(
+		p0.OrgID, notice.ConflictDigest, EquivocationDismissed,
+		"", "operator-a", 1_800_000_000, 1,
+	); err == nil {
+		t.Fatal("dismissal without a note was accepted")
+	}
+	if _, _, err := st.AcknowledgeEquivocation(
+		p0.OrgID, strings.Repeat("0", 64), EquivocationAcknowledged,
+		"", "operator-a", 1_800_000_000, 1,
+	); !errors.Is(err, ErrEquivocationStale) {
+		t.Fatalf("stale digest: %v", err)
+	}
+	if _, _, err := st.AcknowledgeEquivocation(
+		p0.OrgID, notice.ConflictDigest, EquivocationDismissed,
+		"superseded after review", "operator-a", 1_800_000_001, 0,
+	); !errors.Is(err, ErrEquivocationConflict) {
+		t.Fatalf("stale ack revision: %v", err)
+	}
+
+	restarted := NewStore(kv)
+	stored, ok, err := restarted.LoadEquivocationAcknowledgement(p0.OrgID)
+	if err != nil || !ok || stored.RevisionID != 1 ||
+		stored.ConflictDigest != notice.ConflictDigest ||
+		stored.Resolution != EquivocationAcknowledged {
+		t.Fatalf("restart ack: ok=%v stored=%+v err=%v", ok, stored, err)
+	}
+	accepted, err := restarted.LoadAccepted(p0.OrgID)
+	if err != nil || accepted.Digest != p0.Digest() {
+		t.Fatalf("ack changed accepted policy: accepted=%+v err=%v", accepted, err)
+	}
+}
+
 func TestAcceptedChainSurvivesRestart(t *testing.T) {
 	kv := newFakeKV()
 	key := fixedKey(t, 1)

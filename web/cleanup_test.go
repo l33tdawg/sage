@@ -42,7 +42,7 @@ func TestCanonicalCleanupPlanHasNo500Cap(t *testing.T) {
 	for i := 0; i < 2051; i++ {
 		cleanupTestRecord(t, f, fmt.Sprintf("cleanup-%04d", i))
 	}
-	run, err := f.handler.cleanupPlan(context.Background(), cleanupPolicy{Config: memory.DefaultCleanupConfig()})
+	run, err := f.handler.cleanupPlan(context.Background(), cleanupPolicy{Config: memory.DefaultCleanupConfig()}, false)
 	require.NoError(t, err)
 	require.True(t, run.Complete)
 	require.Equal(t, 2051, run.Checked)
@@ -53,6 +53,27 @@ func TestCanonicalCleanupPlanHasNo500Cap(t *testing.T) {
 	r, err := f.sql.GetMemory(context.Background(), "cleanup-1000")
 	require.NoError(t, err)
 	require.Equal(t, memory.StatusCommitted, r.Status)
+}
+
+func TestCanonicalCleanupChecksSignedOrgRetentionGate(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	cleanupTestRecord(t, f, "retention-held")
+	for _, ownerPresent := range []bool{true, false} {
+		var gotOwnerPresent bool
+		f.handler.RetentionPolicyGate = func(_ context.Context, present bool) error {
+			gotOwnerPresent = present
+			return errors.New("accepted org policy requires a current signed revision")
+		}
+		run, err := f.handler.cleanupPlan(
+			context.Background(),
+			cleanupPolicy{Config: memory.DefaultCleanupConfig()},
+			ownerPresent,
+		)
+		require.ErrorContains(t, err, "current signed revision")
+		require.Equal(t, ownerPresent, gotOwnerPresent)
+		require.Equal(t, "failed", run.State)
+		require.Zero(t, run.Checked)
+	}
 }
 
 func TestCanonicalCleanupExecutesBeyond500(t *testing.T) {

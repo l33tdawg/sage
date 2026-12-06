@@ -26,6 +26,12 @@ Eligible records must be canonically verified, committed user memories:
 See `cleanupEligible` (`web/cleanup.go:188`). Every planned target is rechecked
 immediately before signing; eligibility can change after a preview.
 
+On a fleet-managed node, the accepted signed org policy is also a destructive
+retention gate. `OpRetentionPurge` allows cleanup on a current policy. A stale
+policy allows the initial explicit local-Root request (`owner_present`), while
+automatic and resumed worker passes fail closed until a current policy is
+delivered. A node that was never enrolled in an org is unchanged.
+
 ## Counts, execution, and recovery
 
 The planner walks the full inventory using stable pages, with **no 500-record
