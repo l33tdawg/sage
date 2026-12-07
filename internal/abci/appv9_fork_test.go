@@ -442,7 +442,8 @@ func TestAppV9_ActiveUpgradeVote_UnsupportedTarget(t *testing.T) {
 	// auto-voter abstains — the liveness-layer guard against the
 	// maxSupportedAppVersion halt footgun (no consensus reject, no divergence).
 	// The target deliberately sits above the compiled and auto-vote ceilings.
-	// app-v29 is the current ceiling, so this exercises the liveness guard for
+	// app-v31 is above the current app-v30 readiness ceiling, so this exercises
+	// the liveness guard for
 	// a target the binary cannot execute at all.
 	unsupported := maxCompiledAppVersion + 1
 	propose := encodeSignedUpgradePropose(t, admin, tx.CanonicalUpgradeName(unsupported), unsupported, "", 200)

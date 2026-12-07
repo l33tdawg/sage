@@ -12,7 +12,7 @@
 # governed upgrade-delay floor is three blocks instead of 200, and the proposer
 # cooldown is one block instead of 50. It also recognizes a test-only dormant
 # pre-publication pause hook used to place the exact crash below. A fresh
-# default provider uses supported app-v29 rules. V119_STATE_SYNC_MODE=fresh-v30
+# default provider uses supported app-v30 rules. V119_STATE_SYNC_MODE=fresh-v30
 # explicitly signs an app30 origin and admits parent/child lineage, provenance,
 # and active/cleared taint through production transaction paths before transfer.
 # Authorization, quorum, identity, state-sync, P2P, receiver-session,
@@ -22,13 +22,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-MODE=${V119_STATE_SYNC_MODE:-app-v29}
-TARGET_APP_VERSION=29
+MODE=${V119_STATE_SYNC_MODE:-app-v30}
+TARGET_APP_VERSION=30
 EXPECTED_SCOPED_RECORDS=1
 case "${MODE}" in
-  app-v29) PROJECT=sage-v119-ss; AUTO_UPGRADE_DISABLED=false; DEFAULT_ABCI_IMAGE=sage-v119-chaos-abci:local; DEFAULT_NODE_IMAGE=sage-v119-chaos-node:local ;;
+  app-v30) PROJECT=sage-v119-ss; AUTO_UPGRADE_DISABLED=false; DEFAULT_ABCI_IMAGE=sage-v119-chaos-abci:local; DEFAULT_NODE_IMAGE=sage-v119-chaos-node:local ;;
   fresh-v30) TARGET_APP_VERSION=30; EXPECTED_SCOPED_RECORDS=5; PROJECT=sage-fresh-v30-sync; AUTO_UPGRADE_DISABLED=true; DEFAULT_ABCI_IMAGE=sage-fresh-v30-sync-abci:local; DEFAULT_NODE_IMAGE=sage-fresh-v30-sync-node:local ;;
-  *) echo "ERROR: V119_STATE_SYNC_MODE must be app-v29 or fresh-v30" >&2; exit 1 ;;
+  *) echo "ERROR: V119_STATE_SYNC_MODE must be app-v30 or fresh-v30" >&2; exit 1 ;;
 esac
 ABCI_IMAGE=${V119_STATE_SYNC_ABCI_IMAGE:-${DEFAULT_ABCI_IMAGE}}
 NODE_IMAGE=${V119_STATE_SYNC_NODE_IMAGE:-${DEFAULT_NODE_IMAGE}}
@@ -1179,7 +1179,7 @@ if [ "${MODE}" = fresh-v30 ]; then
     -v "${PROVIDER_HOME}:/sage" "${ABCI_IMAGE}" \
     ./sage-gui-v119-fixture v119-state-sync-fixture init-fresh-v30
 fi
-cat >"${PROVIDER_HOME}/post-v29.txt" <<'EOF'
+cat >"${PROVIDER_HOME}/post-v30.txt" <<'EOF'
 This committed fixture record proves the provider snapshot contains admitted memory beyond genesis.
 EOF
 cat >"${PROVIDER_HOME}/advance.txt" <<'EOF'
@@ -1187,7 +1187,7 @@ This first state-sync eligibility record advances the provider beyond the export
 
 This second state-sync eligibility record supplies additional committed blocks for the H plus two light-client window.
 EOF
-chmod 0644 "${PROVIDER_HOME}/post-v29.txt" "${PROVIDER_HOME}/advance.txt"
+chmod 0644 "${PROVIDER_HOME}/post-v30.txt" "${PROVIDER_HOME}/advance.txt"
 
 start_sage "${PROVIDER}" "${PROVIDER_HOME}" provider-rpc
 docker network connect --alias provider-p2p "${P2P_NETWORK}" "${PROVIDER}"
@@ -1195,7 +1195,7 @@ wait_rpc "${PROVIDER}"
 wait_rest "${PROVIDER}"
 wait_app_version "${PROVIDER}" "${TARGET_APP_VERSION}"
 pre_seed_height=$(rpc_height "${PROVIDER}")
-seed_memories "${PROVIDER}" /sage/post-v29.txt 1
+seed_memories "${PROVIDER}" /sage/post-v30.txt 1
 wait_height_at_least "${PROVIDER}" "$((pre_seed_height + 1))"
 scoped_memory_id=$(docker exec "${PROVIDER}" ./sage-gui-v119-fixture \
   v119-state-sync-fixture install-scoped-proof)

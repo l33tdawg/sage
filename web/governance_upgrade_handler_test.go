@@ -33,15 +33,15 @@ func upgradeStatusServer(t *testing.T, status sageabci.UpgradeGovernanceStatus) 
 }
 
 // The dashboard reads the same authoritative status the CLI does, and reports
-// the two ceilings. Compiled app-v31 remains above the app-v29 auto-vote
-// ceiling, so a v29 ballot uses the auto-voter and v30/v31 require explicit votes.
+// the two ceilings. Compiled app-v31 remains above the app-v30 auto-vote
+// ceiling, so a v30 ballot uses the auto-voter and v31 requires explicit votes.
 func TestDashboardUpgradeStatusReportsCeilingsAndExplicitVoteRequirement(t *testing.T) {
-	target := uint64(29)
+	target := uint64(30)
 	server := upgradeStatusServer(t, sageabci.UpgradeGovernanceStatus{
 		Schema:            upgradeGovernanceStatusSchema,
-		CurrentAppVersion: 28,
+		CurrentAppVersion: 29,
 		ActiveProposal: &sageabci.UpgradeGovernanceActiveProposal{
-			ProposalID: "proposal-29", Operation: "upgrade", TargetID: "app-v29",
+			ProposalID: "proposal-30", Operation: "upgrade", TargetID: "app-v30",
 			Status: "voting", TargetAppVersion: &target,
 		},
 	})
@@ -53,16 +53,16 @@ func TestDashboardUpgradeStatusReportsCeilingsAndExplicitVoteRequirement(t *test
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
-	require.Equal(t, float64(29), body["next_target_app_version"], "next rung is current+1")
-	require.Equal(t, float64(29), body["auto_vote_ceiling"])
+	require.Equal(t, float64(30), body["next_target_app_version"], "next rung is current+1")
+	require.Equal(t, float64(30), body["auto_vote_ceiling"])
 	require.Equal(t, float64(31), body["compiled_app_version"])
 	require.Equal(t, false, body["explicit_vote_required_now"],
-		"app-v29 is within the auto-vote ceiling")
+		"app-v30 is within the auto-vote ceiling")
 	require.Equal(t, true, body["dormant_below_ceiling_gap"])
 	require.Contains(t, body["dormant_note"], "app-v31 is compiled but dormant")
-	require.Contains(t, body["dormant_note"], "readiness ceiling (app-v29)")
+	require.Contains(t, body["dormant_note"], "readiness ceiling (app-v30)")
 
-	for _, aboveCeiling := range []uint64{30, 31} {
+	for _, aboveCeiling := range []uint64{31} {
 		server = upgradeStatusServer(t, sageabci.UpgradeGovernanceStatus{
 			Schema:            upgradeGovernanceStatusSchema,
 			CurrentAppVersion: aboveCeiling - 1,
@@ -79,7 +79,7 @@ func TestDashboardUpgradeStatusReportsCeilingsAndExplicitVoteRequirement(t *test
 		require.Equal(t, true, body["explicit_vote_required_now"],
 			"a ballot above the auto-vote ceiling can only move on explicit votes")
 		require.Equal(t, true, body["dormant_below_ceiling_gap"],
-			"the compiled target is above the app-v29 auto-vote ceiling")
+			"the compiled target is above the app-v30 auto-vote ceiling")
 	}
 }
 

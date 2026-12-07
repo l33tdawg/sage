@@ -13,7 +13,7 @@ import (
 func TestAppV29AutoVoteCeilingAndStrictBoundary(t *testing.T) {
 	require.Equal(t, tx.CanonicalUpgradeName(29), appV29UpgradeName)
 	require.Equal(t, uint64(31), MaxCompiledAppVersion())
-	require.Equal(t, uint64(29), MaxSupportedAppVersion())
+	require.Equal(t, uint64(30), MaxSupportedAppVersion())
 
 	app := setupTestApp(t)
 	app.state.Height = 101

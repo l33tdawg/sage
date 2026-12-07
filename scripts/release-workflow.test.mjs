@@ -305,7 +305,7 @@ test('CI runs only the tagged canonical ladder helpers alongside the ordinary su
   assert.match(suite, /go test \.\/\.\.\. -v -count=1 -timeout 30m/);
   assert.match(suite, /timeout-minutes: 45/);
   assert.ok(suite.includes("go test -race -tags=integration -count=1 -timeout 60s -run '^TestLadderCanonicalPlan(DelayedQuorum|RejectsInconsistentOrMissedEvidence|QueryFailsClosed|LegacyAndDomain)$' ./test/integration"));
-  assert.doesNotMatch(suite, /-run ['"]?\^?TestAppHashDeterminism_AppV29Activation/);
+  assert.doesNotMatch(suite, /-run ['"]?\^?TestAppHashDeterminism_AppV30Activation/);
 });
 
 test('native shell evidence is version-locked, private, and cannot promote an unsigned standalone release', () => {
@@ -621,18 +621,18 @@ test('the Linux cold gate proves the closed placeholder through the real Comet d
   assert.doesNotMatch(v119StateSync, /busybox nslookup provider-p2p/);
 });
 
-test('the mandatory cold gate transfers one exact app-v29 session', () => {
+test('the mandatory cold gate transfers one exact app-v30 session', () => {
   const realCometChaos = faultJob('real-comet-chaos');
   assert.match(
     realCometChaos,
-    /name: App-v29 real Comet\/ABCI crash, partition, and state-sync gate/,
+    /name: App-v30 real Comet\/ABCI crash, partition, and state-sync gate/,
   );
   assert.equal(
     (realCometChaos.match(/^    timeout-minutes: 40$/gm) || []).length,
     1,
     'the bounded job ceiling must cover pinned image builds, the real-process gate, and cleanup',
   );
-  assert.match(v119StateSync, /^TARGET_APP_VERSION=29$/m);
+  assert.match(v119StateSync, /^TARGET_APP_VERSION=30$/m);
   assert.match(v119StateSync, /"app_version": \$\{TARGET_APP_VERSION\}/);
   assert.doesNotMatch(v119StateSync, /"app_version": (?:20|21|22|23)/);
   assert.match(
@@ -673,11 +673,11 @@ test('the mandatory cold gate transfers one exact app-v29 session', () => {
   );
 });
 
-test('the app-v29 evidence harness can run a genuinely mixed architecture quorum', () => {
+test('the app-v30 evidence harness can run a genuinely mixed architecture quorum', () => {
   assert.match(determinismHarness, /DET_MIXED_ARCH/);
   assert.match(
     determinismHarness,
-    /DET_TEST=TestAppHashDeterminism_AppV29Activation/,
+    /DET_TEST=TestAppHashDeterminism_AppV30Activation/,
   );
   assert.match(determinismHarness, /docker build --platform "\$\{platform\}"/);
   assert.match(determinismHarness, /"abci0 aarch64" "abci1 x86_64"/);
@@ -699,11 +699,21 @@ test('the app-v29 evidence harness can run a genuinely mixed architecture quorum
   }
 });
 
-test('CI and release require the app-v29 mixed-architecture quorum gate', () => {
-  const mixed = faultJob('app-v29-mixed-architecture');
+test('CI and release require native app-v30 activation on arm64 and amd64', () => {
+  const native = faultJob('app-v30-native-architecture');
+  assert.match(native, /arch: amd64/);
+  assert.match(native, /runner: ubuntu-24\.04$/m);
+  assert.match(native, /arch: arm64/);
+  assert.match(native, /runner: ubuntu-24\.04-arm$/m);
+  assert.match(native, /DET_TEST: TestAppHashDeterminism_AppV30Activation/);
+  assert.match(native, /bash deploy\/scripts\/run-determinism\.sh/);
+});
+
+test('CI and release require the app-v30 mixed-architecture quorum gate', () => {
+  const mixed = faultJob('app-v30-mixed-architecture');
   assert.match(mixed, /docker\/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1/);
   assert.match(mixed, /DET_MIXED_ARCH: '1'/);
-  assert.match(mixed, /DET_TEST: TestAppHashDeterminism_AppV29Activation/);
+  assert.match(mixed, /DET_TEST: TestAppHashDeterminism_AppV30Activation/);
   assert.match(mixed, /bash deploy\/scripts\/run-determinism\.sh/);
 });
 
@@ -830,12 +840,12 @@ test('the mandatory cold gate fails closed unless every seed reports its exact s
   assert.match(seedMemories, /lines\[-1\] != summary/);
   assert.match(seedMemories, /matches\[0\] != summary/);
   assert.doesNotMatch(seedMemories, />\/dev\/null/);
-  assert.match(v119StateSync, /seed_memories "\$\{PROVIDER\}" \/sage\/post-v29\.txt 1/);
+  assert.match(v119StateSync, /seed_memories "\$\{PROVIDER\}" \/sage\/post-v30\.txt 1/);
   assert.match(v119StateSync, /seed_memories "\$\{PROVIDER\}" \/sage\/advance\.txt 2/);
   assert.match(v119StateSync, /seed_memories "\$\{PROVIDER\}" \/sage\/restart\.txt 1/);
   assert.match(
     v119StateSync,
-    /seed_memories "\$\{PROVIDER\}" \/sage\/post-v29\.txt 1\nwait_height_at_least/,
+    /seed_memories "\$\{PROVIDER\}" \/sage\/post-v30\.txt 1\nwait_height_at_least/,
   );
   assert.match(
     v119StateSync,

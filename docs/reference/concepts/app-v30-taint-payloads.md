@@ -1,7 +1,7 @@
 # App-v30 taint payload categories
 
-This describes the dormant app-v30 payload contract. It does not enable
-app-v30 or change the automatic upgrade ceiling.
+This describes the active app-v30 payload contract. App-v30 is the automatic
+upgrade ceiling from v11.26.0; strict payload rules begin at H+1.
 
 `reason_category` is an **opaque, author-selected byte**, not a SAGE enum.
 Every value from 0 through 255 is valid for apply and clear. SAGE assigns no

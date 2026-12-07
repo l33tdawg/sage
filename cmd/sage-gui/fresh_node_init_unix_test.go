@@ -123,10 +123,10 @@ func TestFreshNodeInitializationBindsSharedArtifactAndKeepsPerNodeIdentity(t *te
 		count            int
 		companion, local bool
 	}{
-		{"supported-latest-root-only", 29, 1, false, false},
-		{"compiled-app30-root-only", 30, 1, false, false},
+		{"supported-latest-root-only", 30, 1, false, false},
+		{"compiled-app31-root-only", 31, 1, false, false},
 		{"quorum-remote-companion", 30, 4, true, false},
-		{"personal-local-companion", 29, 1, true, true},
+		{"personal-local-companion", 30, 1, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPreparedFreshNodeFixture(t, tc.target, tc.count, tc.companion, tc.local)
@@ -152,11 +152,11 @@ func TestFreshNodeInitializationBindsSharedArtifactAndKeepsPerNodeIdentity(t *te
 	}
 	latest, err := freshGenesisVersion("latest")
 	require.NoError(t, err)
-	require.Equal(t, uint64(29), latest, "compiled dormant30 must not change release-supported latest")
+	require.Equal(t, uint64(30), latest, "compiled dormant31 must not change release-supported latest")
 }
 
 func TestFreshNodeInitializationPreservesExistingTransportAndPeerKey(t *testing.T) {
-	f := newPreparedFreshNodeFixture(t, 29, 1, false, false)
+	f := newPreparedFreshNodeFixture(t, 30, 1, false, false)
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.cfg.AgentKey, key.Seed(), 0600))
@@ -233,7 +233,7 @@ func TestFreshNodeInitializationRejectsUsedRecoveryAndMismatchedInputs(t *testin
 }
 
 func TestFreshNodeCompletedStartupAllowsRuntimeUseButInitializerRetryRefuses(t *testing.T) {
-	f := newPreparedFreshNodeFixture(t, 29, 1, false, false)
+	f := newPreparedFreshNodeFixture(t, 30, 1, false, false)
 	require.NoError(t, initializeFreshNode(f.home, f.digest))
 	vote := &cmtproto.Vote{Type: cmtproto.PrevoteType, Height: 1, Round: 0, Timestamp: time.Unix(1700000001, 0).UTC()}
 	require.NoError(t, f.validator.SignVote(f.cfg.ChainID, vote))
@@ -249,7 +249,7 @@ func TestFreshNodeCompletedStartupAllowsRuntimeUseButInitializerRetryRefuses(t *
 func TestFreshNodeStartupRefusesUnfinishedAndCorruptCompletion(t *testing.T) {
 	for _, name := range []string{"claim-only", "marker-before-ready", "corrupt-ready", "missing-claim", "changed-genesis", "changed-transport", "missing-marker"} {
 		t.Run(name, func(t *testing.T) {
-			f := newPreparedFreshNodeFixture(t, 29, 1, false, false)
+			f := newPreparedFreshNodeFixture(t, 30, 1, false, false)
 			if name == "claim-only" || name == "marker-before-ready" {
 				require.NoError(t, os.WriteFile(filepath.Join(f.home, freshNodeClaim), []byte("{}"), 0600))
 				if name == "marker-before-ready" {
@@ -278,7 +278,7 @@ func TestFreshNodeStartupRefusesUnfinishedAndCorruptCompletion(t *testing.T) {
 }
 
 func TestFreshNodeCompletedStartupRecoversChainIDCacheWithoutWritingConfig(t *testing.T) {
-	f := newPreparedFreshNodeFixture(t, 29, 1, false, false)
+	f := newPreparedFreshNodeFixture(t, 30, 1, false, false)
 	f.cfg.ChainID = ""
 	f.saveConfig(t)
 	require.NoError(t, initializeFreshNode(f.home, f.digest))
@@ -292,7 +292,7 @@ func TestFreshNodeCompletedStartupRecoversChainIDCacheWithoutWritingConfig(t *te
 }
 
 func TestFreshNodeInitializerSharesServeLock(t *testing.T) {
-	f := newPreparedFreshNodeFixture(t, 29, 1, false, false)
+	f := newPreparedFreshNodeFixture(t, 30, 1, false, false)
 	lock, err := acquireInstanceLock(f.home)
 	require.NoError(t, err)
 	defer lock.Close()
@@ -316,7 +316,7 @@ func p2pNodeKeyForFreshNodeTest(t *testing.T, f preparedFreshNodeFixture) []byte
 func TestFreshNodeCompletedStartupValidatesSigningStateBytes(t *testing.T) {
 	for _, name := range []string{"invalid-json", "missing-fields", "negative-height", "invalid-step", "missing-signbytes", "bad-signature", "wrong-chain", "mismatched-height"} {
 		t.Run(name, func(t *testing.T) {
-			f := newPreparedFreshNodeFixture(t, 29, 1, false, false)
+			f := newPreparedFreshNodeFixture(t, 30, 1, false, false)
 			require.NoError(t, initializeFreshNode(f.home, f.digest))
 			chainID := f.cfg.ChainID
 			if name == "wrong-chain" {
@@ -362,7 +362,7 @@ func TestFreshNodeCompletedStartupValidatesSigningStateBytes(t *testing.T) {
 func TestFreshNodeInitializationMatchesInitChainManifestEnvelope(t *testing.T) {
 	for _, name := range []string{"unknown-manifest-field", "coexisting-old-bootstrap", "oversized-app-state"} {
 		t.Run(name, func(t *testing.T) {
-			f := newPreparedFreshNodeFixture(t, 29, 1, false, false)
+			f := newPreparedFreshNodeFixture(t, 30, 1, false, false)
 			var state map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(f.genesis.AppState, &state))
 			var sage map[string]json.RawMessage

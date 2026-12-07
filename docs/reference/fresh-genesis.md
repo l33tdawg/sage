@@ -22,16 +22,16 @@ keys and history and use normal startup or recovery.
 
 | Selection | App version in this stack | Meaning |
 |-----------|---------------------------|---------|
-| Omitted or `--app-version latest` | 29 | The supported, unattended ceiling. |
-| `--app-version 30` | 30 | Explicit use of the compiled app-v30 rules. App-v30 remains dormant for automatic upgrades. |
+| Omitted or `--app-version latest` | 30 | The supported, unattended ceiling. |
+| `--app-version 30` | 30 | The same active app-v30 rules selected explicitly. |
 | `--app-version 31` | 31 | Explicit use of the compiled app-v31 rules. App-v31 remains dormant for automatic upgrades. |
 | Another explicit integer | 24–31 | A compiled fresh-genesis version; values outside this range are rejected. |
 
 `freshGenesisVersion` (`cmd/sage-gui/fresh_genesis.go:27`) resolves `latest`
 through `MaxSupportedAppVersion` (`internal/abci/app.go:2885`). The separate
-`MaxCompiledAppVersion` (`internal/abci/app.go:2892`) is 31. Creating an explicit
-app-v30 or app-v31 genesis does not raise the automatic upgrade ceiling or activate
-either version on any existing chain.
+`MaxCompiledAppVersion` (`internal/abci/app.go:2892`) is 31. App-v30 is the
+automatic ceiling; creating an explicit app-v31 genesis does not raise that
+ceiling or activate app-v31 on any existing chain.
 
 ## Create one artifact for the complete validator set
 
