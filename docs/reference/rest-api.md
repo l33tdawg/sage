@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.25.16. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.0. Cite file:line when behavior is non-obvious. -->
 
 # SAGE REST API Reference
 

@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.25.16`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.0`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,24 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.25.16 and earlier)</summary>
+<summary>Recent release notes (v11.26.0 and earlier)</summary>
+
+## What's New in v11.26.0
+
+**App-v30 is now the automatic consensus ceiling.** The native arm64, native
+amd64, and mixed-architecture ladders cross H-1/H/H+1 with identical AppHash;
+the real Comet/ABCI crash, partition, restart, replay, and authorized
+state-sync gates pass at exact app-v30 state. The activation block retains
+app-v29 behavior. Authenticated derived-parent lineage, app-v30 provenance,
+taint apply/clear governance, four-transaction expand/cleanup limits, 4 MiB
+generated-write reservations, canonical raw identities, and startup
+lineage/taint recovery begin at H+1. App-v31 remains compiled, explicit, and
+dormant. Existing chains still upgrade through their configured governance
+path; no chain reset or data migration is required.
+
+**Native Shell accepts v11.26 daemons, and the current JSON dependency floor
+moves to `serde_json` 1.0.157.** This clears RUSTSEC-2026-0649 and
+RUSTSEC-2026-0650. Container: `ghcr.io/l33tdawg/sage:11.26.0`. SDK 11.26.0.
 
 ## What's New in v11.25.16
 

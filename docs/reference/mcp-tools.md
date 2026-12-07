@@ -1,4 +1,4 @@
-Reconciled against internal/mcp for SAGE v11.25.16, with the unified agent lookup contract verified against current source.
+Reconciled against internal/mcp for SAGE v11.26.0, with the unified agent lookup contract verified against current source.
 
 # SAGE MCP Tools Reference
 
