@@ -189,7 +189,7 @@ fn supported_daemon_version(value: &str) -> bool {
     }
     let major = parts[0].parse::<u64>().ok();
     let minor = parts[1].parse::<u64>().ok();
-    major == Some(11) && matches!(minor, Some(10..=25))
+    major == Some(11) && matches!(minor, Some(10..=26))
 }
 
 fn valid_semver_number(value: &str) -> bool {
@@ -664,7 +664,8 @@ mod tests {
         assert!(supported_daemon_version("11.24.5"));
         assert!(supported_daemon_version("11.25.0"));
         assert!(supported_daemon_version("v11.25.1-rc.1+build.7"));
-        assert!(!supported_daemon_version("11.26.0"));
+        assert!(supported_daemon_version("11.26.0"));
+        assert!(!supported_daemon_version("11.27.0"));
         assert!(!supported_daemon_version("eleven"));
         assert!(valid_generation(&"A".repeat(43)));
         assert!(!valid_generation(&"B".repeat(43)));
@@ -672,10 +673,10 @@ mod tests {
     }
 
     #[test]
-    fn release_11_25_preserves_protocol_validation() {
+    fn release_11_26_preserves_protocol_validation() {
         let status = || Status {
             control_protocol: 1,
-            daemon_version: "11.25.0".into(),
+            daemon_version: "11.26.0".into(),
             api_schema: 1,
             min_shell_protocol: 1,
             max_shell_protocol: 1,
@@ -704,7 +705,7 @@ mod tests {
                 ..status()
             },
             Status {
-                daemon_version: "11.26.0".into(),
+                daemon_version: "11.27.0".into(),
                 ..status()
             },
         ] {
