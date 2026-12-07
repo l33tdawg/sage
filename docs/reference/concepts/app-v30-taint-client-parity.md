@@ -1,7 +1,7 @@
 # App-v30 taint client and count parity
 
-This matrix records the code-verified serving behavior for governance taint. It
-does not activate app-v30 or claim that an unavailable result proves absence.
+This matrix records the active app-v30 serving behavior for governance taint.
+An unavailable result never proves absence.
 
 | Surface | Contract | Verification |
 |---|---|---|

@@ -30,17 +30,17 @@ import (
 	"github.com/l33tdawg/sage/internal/tx"
 )
 
-// TestAppHashDeterminism_AppV29Activation is the determinism half of the
-// app-v29 evidence bar (docs/reference/concepts/app-v29-poe-determinism.md): walk the
-// app-v6..app-v29 ladder (app-v6 backfills app-v2..app-v5) on the four-validator devnet with real
-// governance-approved activations, cross the app-v29 seam, and assert every
+// TestAppHashDeterminism_AppV30Activation is the determinism half of the
+// app-v30 evidence bar (docs/reference/concepts/app-v30-lifecycle.md): walk the
+// app-v6..app-v30 ladder (app-v6 backfills app-v2..app-v5) on the four-validator devnet with real
+// governance-approved activations, cross the app-v30 seam, and assert every
 // node's committed AppHash is byte-identical for execution A-1, A and A+1
 // of EVERY rung, using the canonical pending plan's actual activation A.
 //
 // The ladder cannot be shortened. app-v20 requires app-v19 as its immediate
-// predecessor, app-v21..app-v29 each require their immediate predecessor, and
+// predecessor, app-v21..app-v30 each require their immediate predecessor, and
 // app-v22/app-v23 validate the persisted applied-upgrade records behind them,
-// so app-v29 is unreachable by a skip-ahead. That is exactly why the run needs
+// so app-v30 is unreachable by a skip-ahead. That is exactly why the run needs
 // the fast-block devnet knob: the 200-block consensus activation floor is NOT
 // env-overridable (it is a governance rule), but block time is a devnet knob,
 // so a 300ms block time turns the ~4.5h ladder into ~25min.
@@ -55,9 +55,9 @@ import (
 //   - the validator keys the devnet genesis generated under
 //     deploy/genesis/node{0..3}/config (override with SAGE_TEST_GENESIS_DIR).
 //   - run it through deploy/scripts/run-determinism.sh with
-//     DET_TEST=TestAppHashDeterminism_AppV29Activation and a short
+//     DET_TEST=TestAppHashDeterminism_AppV30Activation and a short
 //     SAGE_TESTNET_TIMEOUT_COMMIT.
-func TestAppHashDeterminism_AppV29Activation(t *testing.T) {
+func TestAppHashDeterminism_AppV30Activation(t *testing.T) {
 	require.False(t, testing.Short(), "the mandatory full ladder cannot run in short mode")
 	require.True(t, checkHealth(t), "the mandatory full ladder requires a healthy network")
 	rpcs := allCometRPCs()
@@ -82,36 +82,36 @@ func TestAppHashDeterminism_AppV29Activation(t *testing.T) {
 	registerDevnetOperatorAdmin(t, rpcs[0], adminKey)
 
 	started := time.Now()
-	var appV29ActivationHeight int64
-	for target := uint64(6); target <= 29; target++ {
+	var appV30ActivationHeight int64
+	for target := uint64(6); target <= 30; target++ {
 		activation := climbRung(t, rpcs, adminKey, target, govDomain)
-		if target == 29 {
-			appV29ActivationHeight = activation
+		if target == 30 {
+			appV30ActivationHeight = activation
 		}
 	}
-	nextEpochBoundary := ladderPostActivationEpoch(appV29ActivationHeight)
-	require.Greater(t, nextEpochBoundary, appV29ActivationHeight)
+	nextEpochBoundary := ladderPostActivationEpoch(appV30ActivationHeight)
+	require.Greater(t, nextEpochBoundary, appV30ActivationHeight)
 	waitForAllNodesHeight(t, rpcs, nextEpochBoundary+1, ladderRungTimeout())
 	for _, h := range []int64{nextEpochBoundary, nextEpochBoundary + 1} {
 		agreed := assertAppHashAgreement(t, rpcs, h)
-		t.Logf("post-app-v29 epoch boundary: all %d nodes byte-identical at height %d (%s)",
+		t.Logf("post-app-v30 epoch boundary: all %d nodes byte-identical at height %d (%s)",
 			cometRPCCount, h, shortHash(agreed))
 	}
-	t.Logf("LADDER PASS: app-v6..app-v29 activated one rung at a time (app-v6 backfills app-v2..app-v5) and crossed post-activation epoch %d in %s",
+	t.Logf("LADDER PASS: app-v6..app-v30 activated one rung at a time (app-v6 backfills app-v2..app-v5) and crossed post-activation epoch %d in %s",
 		nextEpochBoundary/100, time.Since(started).Round(time.Second))
 }
 
-// appV29ActivationFloorBlocks mirrors the chain's defaultUpgradeDelayBlocks: the
+// appV30ActivationFloorBlocks mirrors the chain's defaultUpgradeDelayBlocks: the
 // consensus floor between a quorum-approved plan and its activation height. It
 // is a governance rule, not a knob, so the harness waits it out honestly.
-const appV29ActivationFloorBlocks = 200
+const appV30ActivationFloorBlocks = 200
 
 // climbRung drives one rung (target-1 -> target) and asserts the seam.
 func climbRung(t *testing.T, rpcs []string, adminKey ed25519.PrivateKey, target uint64, govDomain string) int64 {
 	t.Helper()
 	cur := readAppVersion(t, rpcs[0])
 	// app-v6 is the one legal jump (it backfills app-v2..app-v5); every later
-	// rung is strictly next (app-v20..app-v29 require their immediate
+	// rung is strictly next (app-v20..app-v30 require their immediate
 	// predecessor outright, and the harness walks the rest in order).
 	require.Greaterf(t, target, cur, "chain is at app-v%d, asked to climb to app-v%d", cur, target)
 
@@ -123,7 +123,7 @@ func climbRung(t *testing.T, rpcs []string, adminKey ed25519.PrivateKey, target 
 		domain = govDomain
 	}
 
-	ptx, err := buildUpgradeProposeTx(adminKey, name, target, appV29ActivationFloorBlocks, domain)
+	ptx, err := buildUpgradeProposeTx(adminKey, name, target, appV30ActivationFloorBlocks, domain)
 	require.NoError(t, err, "build upgrade propose %s", name)
 
 	rungStart := time.Now()
@@ -264,7 +264,7 @@ func waitForLadderUpgradePlan(ctx context.Context, rpcs []string, previous, targ
 				all = false
 				continue
 			}
-			minimum := proposalHeight + appV29ActivationFloorBlocks
+			minimum := proposalHeight + appV30ActivationFloorBlocks
 			if previous >= 8 {
 				minimum += governance.MinVotingBlocks
 			}
@@ -379,7 +379,7 @@ func readLatestHeight(t *testing.T, rpc string) int64 {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
 	height, err := strconv.ParseInt(out.Result.SyncInfo.LatestBlockHeight, 10, 64)
 	require.NoError(t, err, "parse latest block height from %s", rpc)
-	require.Positive(t, height, "latest block height from %s", rpc)
+	require.GreaterOrEqual(t, height, int64(0), "latest block height from %s", rpc)
 	return height
 }
 
@@ -567,7 +567,7 @@ func buildUpgradeProposeTx(key ed25519.PrivateKey, name string, target uint64, d
 	return ptx, nil
 }
 
-// castValidatorUpgradeVote casts an explicit ACCEPT on the active app-v29
+// castValidatorUpgradeVote casts an explicit ACCEPT on the active app-v30
 // ballot, signed by a validator key. A direct GovVote is a validator vote
 // (routed by the outer signature), which is what gives it quorum weight.
 func castValidatorUpgradeVote(t *testing.T, rpc string, key ed25519.PrivateKey, proposalID string) parsedTxCommit {

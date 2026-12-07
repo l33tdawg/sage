@@ -2790,9 +2790,9 @@ func (app *SageApp) currentAppVersion() uint64 {
 	case app.appV31AppliedHeight > 0 || app.freshGenesisAppVersion >= 31:
 		return 31 // app-v31 (invocation-scoped content authority)
 	case app.appV30AppliedHeight > 0 || app.freshGenesisAppVersion >= 30:
-		return 30 // app-v30 (authenticated lineage and taint) — highest gate
+		return 30 // app-v30 (authenticated lineage and taint) — highest auto-vote gate
 	case app.appV29AppliedHeight > 0 || app.freshGenesisAppVersion >= 29:
-		return 29 // app-v29 (architecture-independent PoE math) — highest gate
+		return 29 // app-v29 (architecture-independent PoE math)
 	case app.appV28AppliedHeight > 0 || app.freshGenesisAppVersion >= 28:
 		return 28 // app-v28 (public-memory commitment + consensus co-commit rule) — highest gate
 	case app.appV27AppliedHeight > 0 || app.freshGenesisAppVersion >= 27:
@@ -2855,7 +2855,7 @@ func (app *SageApp) currentAppVersion() uint64 {
 }
 
 // maxSupportedAppVersion is the readiness ceiling for upgrade auto-voting
-// (currently app-v29): a validator must never vote to activate an upgrade it
+// (currently app-v30): a validator must never vote to activate an upgrade it
 // cannot execute — doing so would commit consensus version.app=N while the
 // binary still runs at N-1, halting the chain on the next CometBFT handshake
 // (the maxSupportedAppVersion footgun). Bump this in lockstep with every new
@@ -2863,13 +2863,13 @@ func (app *SageApp) currentAppVersion() uint64 {
 // dormant: a gate may be compiled ahead of its activation evidence, in which
 // case the auto-voter must abstain on it and only the quorum-approved explicit
 // path can activate it, until this ceiling is raised in the change that carries
-// the evidence (app-v29 travelled exactly that path; see
-// docs/reference/concepts/app-v29-poe-determinism.md).
-const maxSupportedAppVersion uint64 = 29
+// the evidence (app-v29 and app-v30 travelled exactly that path; see
+// docs/reference/concepts/app-v30-lifecycle.md).
+const maxSupportedAppVersion uint64 = 30
 
 // maxCompiledAppVersion is the highest app version this binary has a compiled
-// fork gate for. app-v30 and app-v31 remain outside the auto-vote ceiling;
-// explicit quorum-approved governance is required to activate them.
+// fork gate for. app-v31 remains outside the auto-vote ceiling; explicit
+// quorum-approved governance is required to activate it.
 const maxCompiledAppVersion uint64 = 31
 
 // MaxSupportedAppVersion returns the auto-vote readiness ceiling, which is the

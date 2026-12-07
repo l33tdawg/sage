@@ -25,7 +25,7 @@ const (
 	// LatestSupportedAppVersion is the highest app protocol version this binary
 	// can serve or restore in a state-sync ceremony. It tracks the highest
 	// COMPILED fork gate, not the default latest version or auto-vote readiness
-	// ceiling, which remain app-v29. An exact-version join authorization asks
+	// ceiling, which remain app-v30. An exact-version join authorization asks
 	// only whether this binary can execute the restored version; the receiver
 	// still verifies the served bundle at that exact version.
 	LatestSupportedAppVersion uint64 = 31

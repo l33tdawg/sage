@@ -131,9 +131,9 @@ func TestStoppedUpgradeGovernanceGuardUsesCompatibilityInsteadOfPresence(t *test
 		{
 			name: "unsupported pending plan",
 			status: &sageabci.UpgradeGovernanceStatus{
-				CurrentAppVersion: 27,
+				CurrentAppVersion: 30,
 				PendingPlan: &sageabci.UpgradeGovernancePendingPlan{
-					Name: "app-v30", TargetAppVersion: 30, ActivationHeight: 900,
+					Name: "app-v31", TargetAppVersion: 31, ActivationHeight: 900,
 				},
 			},
 			wantError: true,

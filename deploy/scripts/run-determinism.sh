@@ -19,15 +19,15 @@
 #
 # Set DET_SHORT=1 to skip the slow fork-activation phase (epoch-boundary phase only).
 #
-# For the app-v29 ladder run (DET_TEST=TestAppHashDeterminism_AppV29Activation):
+# For the app-v30 ladder run (DET_TEST=TestAppHashDeterminism_AppV30Activation):
 #   DET_BLOCK_TIME=300ms  devnet block time (default 3s). The 200-block
 #     consensus activation floor is NOT overridable — it is a governance rule —
-#     but block time is a devnet knob, and the ladder walks app-v2..app-v28 one
+#     but block time is a devnet knob, and the ladder walks app-v2..app-v30 one
 #     rung at a time, so at the default 3s the run is ~4.5h and at 300ms ~45min.
 #     Every validator carries the same value, so AppHash agreement is unaffected.
 #   DET_TIMEOUT=5400s     go test ceiling (default 1800s); the ladder needs more.
 #   DET_MIXED_ARCH=1      run validators 0/2 as linux/arm64 and 1/3 as
-#     linux/amd64. This is the mixed-architecture quorum rehearsal app-v29
+#     linux/amd64. This is the mixed-architecture quorum rehearsal app-v30
 #     requires; Docker must support both through native execution or emulation.
 
 set -euo pipefail

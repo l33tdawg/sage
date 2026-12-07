@@ -15,7 +15,7 @@ import (
 func TestAppV31StrictBoundaryAndDormantAutoVote(t *testing.T) {
 	require.Equal(t, tx.CanonicalUpgradeName(31), appV31UpgradeName)
 	require.Equal(t, uint64(31), MaxCompiledAppVersion())
-	require.Equal(t, uint64(29), MaxSupportedAppVersion())
+	require.Equal(t, uint64(30), MaxSupportedAppVersion())
 	app := setupTestApp(t)
 	app.state.Height = 101
 	require.NoError(t, app.refreshAppV31Fork())

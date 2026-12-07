@@ -84,9 +84,9 @@ byzantine: ## Run Byzantine fault tolerance tests (requires running network)
 determinism: ## Stand up an isolated 4-node devnet and assert byte-identical AppHash across nodes (audit residual #6; ~15-20 min, cold build)
 	bash deploy/scripts/run-determinism.sh
 
-determinism-mixed: ## Rehearse app-v29 across two arm64 and two amd64 validators (~25-45 min)
+determinism-mixed: ## Rehearse app-v30 across two arm64 and two amd64 validators (~25-45 min)
 	DET_MIXED_ARCH=1 DET_REBUILD=1 DET_BLOCK_TIME=300ms DET_TIMEOUT=7200s \
-		DET_TEST=TestAppHashDeterminism_AppV29Activation \
+		DET_TEST=TestAppHashDeterminism_AppV30Activation \
 		bash deploy/scripts/run-determinism.sh
 
 v119-chaos: ## Run isolated real Comet/ABCI SIGKILL and P2P-firewall fault gates

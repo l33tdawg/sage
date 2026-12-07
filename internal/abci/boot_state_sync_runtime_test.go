@@ -257,7 +257,7 @@ func TestBootStateSyncRuntimeHoldsPendingBlockExecutionUntilSeal(t *testing.T) {
 
 func TestBootStateSyncRuntimeSupportsV20ThroughV31WithExactSessionVersion(t *testing.T) {
 	// The allowlist follows the highest COMPILED fork gate, app-v31. Default
-	// latest and auto-vote readiness remain app-v29; a state-sync session still
+	// latest and auto-vote readiness remain app-v30; a state-sync session still
 	// pins the exact authorized version for the replacement application.
 	for _, version := range []uint64{20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31} {
 		t.Run(fmt.Sprintf("app-v%d", version), func(t *testing.T) {

@@ -127,13 +127,12 @@ every earlier rung.
 
 ## Evidence that landed with the ceiling bump
 
-- `TestAppHashDeterminism_AppV29Activation`
-  (`test/integration/apphash_determinism_appv29_test.go`), run through
-  `deploy/scripts/run-determinism.sh`: a fresh four-validator devnet walks
-  app-v2 → app-v28 one rung at a time, asserting byte-identical AppHash at
-  H-1/H/H+1 of every seam. The final rung casts explicit validator votes only
-  while the target sits above the auto-vote ceiling, so the same test covers the
-  dormant build and this converged one.
+- The original app-v28 evidence ran through the then-current full-ladder test,
+  now `TestAppHashDeterminism_AppV30Activation`
+  (`test/integration/apphash_determinism_appv30_test.go`) via
+  `deploy/scripts/run-determinism.sh`. The harness walked the complete
+  governance ladder and asserted byte-identical AppHash at H-1/H/H+1 of every
+  seam, including the app-v28 transition.
 - Both Consensus Fault Gates on the change that carries the bump.
 - A promoted node surviving state-sync and restore: the real-process state-sync
   gate now drives its provider through app-v28

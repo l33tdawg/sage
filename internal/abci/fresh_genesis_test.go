@@ -485,5 +485,5 @@ func TestFreshGenesisSignaturesBindAllInitialAuthority(t *testing.T) {
 		require.Error(t, err)
 		require.Empty(t, app.ValidatorIDs())
 	}
-	require.Equal(t, uint64(29), MaxSupportedAppVersion(), "new genesis support does not authorize app-v30 auto-vote activation")
+	require.Equal(t, uint64(30), MaxSupportedAppVersion(), "new genesis support does not authorize app-v31 auto-vote activation")
 }

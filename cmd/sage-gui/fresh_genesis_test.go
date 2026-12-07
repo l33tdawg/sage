@@ -222,7 +222,7 @@ func TestFreshGenesisRedeployCannotRewriteSignedOrigin(t *testing.T) {
 }
 
 func TestFreshGenesisRealCometFirstWriteAndRestart(t *testing.T) {
-	for _, target := range []uint64{sageabci.MaxSupportedAppVersion(), 30, 31} {
+	for _, target := range []uint64{sageabci.MaxSupportedAppVersion(), 31} {
 		t.Run(strconv.FormatUint(target, 10), func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("SAGE_HOME", home)

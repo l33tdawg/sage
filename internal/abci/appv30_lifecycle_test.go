@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAppV30StrictBoundaryAndDormantAutoVote(t *testing.T) {
+func TestAppV30StrictBoundaryAndActiveAutoVote(t *testing.T) {
 	require.Equal(t, tx.CanonicalUpgradeName(30), appV30UpgradeName)
 	require.Equal(t, uint64(31), MaxCompiledAppVersion())
-	require.Equal(t, uint64(29), MaxSupportedAppVersion())
+	require.Equal(t, uint64(30), MaxSupportedAppVersion())
 
 	app := setupTestApp(t)
 	app.state.Height = 101
