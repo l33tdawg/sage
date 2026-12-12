@@ -15967,7 +15967,9 @@ function App() {
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
     const [sseConnected, setSseConnected] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
-    const [showOnboarding, setShowOnboarding] = useState(false);
+    // null while checking first run: don't start a WebGL scene behind setup
+    // or briefly mount Home before a direct Explorer route takes effect.
+    const [showOnboarding, setShowOnboarding] = useState(null);
     const [settingsTabRequest, setSettingsTabRequest] = useState({ tab: null, nonce: 0 });
     // Header badge version: prefer the running node's build version (from health)
     // over the hardcoded product constant, trimmed to base semver, so it never
@@ -16085,6 +16087,10 @@ function App() {
     // browser (the 'sage-help-dismissed' localStorage flag).
     useEffect(() => {
         if (authState !== 'ready') return;
+        // A slow or unavailable setup endpoint must not block Home. A late
+        // response can still open setup; never close an already-open wizard.
+        const releaseHome = () => setShowOnboarding(current => current ?? false);
+        const deadline = setTimeout(releaseHome, 500);
         (async () => {
             try {
                 const ob = await fetchOnboarding();
@@ -16118,7 +16124,11 @@ function App() {
             if (dismissed) return;
             try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
             openHelp('getting-started');
-        })();
+        })().finally(() => {
+            clearTimeout(deadline);
+            releaseHome();
+        });
+        return () => clearTimeout(deadline);
     }, [authState]);
 
     // Auto-lock after 30 minutes of inactivity when encrypted.
@@ -16354,7 +16364,7 @@ function App() {
                 ${explorerPanel === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showPanel('readings')} />`}
                 ${explorerPanel === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showPanel('readings')} />`}
             `}
-            ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
+            ${page === 'brain' && showOnboarding === false && html`<${MriView} sse=${sseRef.current} />`}
             ${page === 'search' && html`<${SearchPage} sse=${sseRef.current} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
             ${page === 'import' && html`<${ImportPage} sse=${sseRef.current} />`}

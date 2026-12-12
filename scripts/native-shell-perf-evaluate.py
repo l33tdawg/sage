@@ -43,6 +43,9 @@ with open(samples_path) as handle:
 if not by_stamp:
     print("no process samples were collected; the shell was never observed", file=sys.stderr)
     raise SystemExit(1)
+if any(not b["shell_pids"] for b in by_stamp.values()):
+    print("missing shell in process sample; daemon alone is not idle", file=sys.stderr)
+    raise SystemExit(1)
 
 
 def pct(values, p):
@@ -61,6 +64,14 @@ process_counts = [len(b["shell_pids"]) for b in by_stamp.values()]
 rss_p50, rss_p95 = pct(shell_rss, 50), pct(shell_rss, 95)
 cpu_p50, cpu_p95 = pct(shell_cpu, 50), pct(shell_cpu, 95)
 
+# Renderable daemon status can precede WebKit startup. Preserve every sample
+# in the existing metrics and show where bursts occur in the 12 s run.
+first = min(map(float, by_stamp))
+windows = defaultdict(list)
+for stamp, bucket in by_stamp.items():
+    start = int((float(stamp) - first) // 3) * 3
+    windows[start].append(bucket["shell_cpu"])
+
 record = {
     "schema": "dev.sage.native-shell.macos-performance/v1",
     "os_version": os_version,
@@ -71,6 +82,11 @@ record = {
     "shell_process_count_max": max(process_counts),
     "shell_rss_kib": {"p50": rss_p50, "p95": rss_p95, "max": max(shell_rss)},
     "shell_idle_cpu_percent": {"p50": round(cpu_p50, 2), "p95": round(cpu_p95, 2)},
+    "shell_cpu_windows": [
+        {"start_seconds": start, "samples": len(values),
+         "p95_percent": round(pct(values, 95), 2)}
+        for start, values in sorted(windows.items())
+    ],
     "daemon_rss_kib_excluded_from_budget": {"p50": pct(daemon_rss, 50), "p95": pct(daemon_rss, 95)},
     "budgets": {
         "shell_rss_kib_ceiling": ceiling_kib,

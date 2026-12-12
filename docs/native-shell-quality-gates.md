@@ -267,8 +267,11 @@ instrumentation. `native-shell-macos-perf-smoke.sh` launches the staged app
 against an isolated `SAGE_HOME`, waits for a renderable SSCP state, then samples
 every process running the exact shell executable — the daemon is identified
 separately and excluded from the budget, but recorded for context. Sampling
-starts only after the app is renderable, because these are settled-state budgets
-rather than startup peaks.
+starts when the daemon reports ready. WebKit can still be loading then.
+`shell_cpu_windows` reports p95 and sample count in consecutive three-second
+intervals from the first observation to distinguish startup from ongoing work.
+The full-window CPU and RSS percentiles still include every sample. A sample
+with only the daemon is a measurement failure, not an idle shell.
 
 **Incremental shell RSS is enforced from v11.11**; settled idle CPU is recorded
 only. The threshold logic lives in `native-shell-perf-evaluate.py` so its

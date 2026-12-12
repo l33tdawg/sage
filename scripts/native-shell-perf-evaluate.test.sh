@@ -79,4 +79,26 @@ if python3 "${EVAL}" "${WORK}/multi.txt" 204800 "${WORK}/multi.json" 14.8 23J ar
   exit 1
 fi
 
+# Keep startup in the full-run metric and distinguish later idle samples.
+{
+  printf '7.200\tshell\t100\t1\t120000\t19.0\n'
+  printf '10.300\tshell\t100\t1\t120000\t0.2\n'
+  printf '10.300\tshell\t101\t100\t10000\t0.1\n'
+} > "${WORK}/startup.txt"
+python3 "${EVAL}" "${WORK}/startup.txt" 204800 "${WORK}/startup.json" 14.8 23J arm64 11.11.0 >/dev/null
+python3 - "${WORK}/startup.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["shell_idle_cpu_percent"]["p95"] == 19
+assert r["shell_cpu_windows"] == [
+    {"start_seconds": 0, "samples": 1, "p95_percent": 19},
+    {"start_seconds": 3, "samples": 1, "p95_percent": 0.3},
+]
+PY
+printf '11.500\tdaemon\t200\t100\t70000\t1.1\n' >> "${WORK}/startup.txt"
+if python3 "${EVAL}" "${WORK}/startup.txt" 204800 "${WORK}/lost.json" 14.8 23J arm64 11.11.0 >/dev/null 2>&1; then
+  echo "lost shell was counted as idle" >&2
+  exit 1
+fi
+
 echo "native-shell performance evaluator tests passed"

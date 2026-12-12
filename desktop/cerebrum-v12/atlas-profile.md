@@ -41,6 +41,23 @@ the bundled dashboard, without the synthetic workload. Shell RSS p95 was
 ≤1%). The second run followed trace completion. Investigate idle work on the
 release baseline; these measurements do not isolate the Explorer's cost.
 
+### First-run CPU follow-up
+
+On the same machine, a static control initially reported 23.4%, 9.9% and
+2.1% CPU before dropping to 0.0%. A temporary page probe counted 120 animation
+callbacks over two seconds with Home visible behind setup. Direct Explorer
+navigation settled to zero callbacks. The former Home renderer now waits
+for the setup decision, with a 500 ms fallback if the check stalls.
+
+With the updated checkout UI in the profiling shell, all five two-second
+observations showed a visible setup wizard and no Home renderer. After six
+initial callbacks, the next four observations counted none. Shell CPU p95
+was 16.1%, 0.0%, 0.0% and 0.0% in successive three-second windows at the
+sampler's precision. Full-run p95 was **3.2%** across 38 samples. This is
+startup evidence, not a pass for the 1% gate or a populated workspace.
+The [Chromium checks](../../e2e/dashboard-startup.spec.js) cover opening
+Home after setup, direct Explorer navigation, and a late setup response.
+
 ## Matched WebKit and Chromium runs
 
 Run these separately from the checkout on an idle Mac with the console unlocked, Swift available and Playwright Chromium installed:
