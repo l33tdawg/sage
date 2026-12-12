@@ -3,10 +3,14 @@
 const API_BASE = '';
 
 // Auth check — returns { auth_required, authenticated }
-export async function checkAuth() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/auth/check`);
+export async function checkAuth(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/auth/check`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error('dashboard authentication check failed');
-    return res.json();
+    const status = await res.json();
+    if (typeof status?.auth_required !== 'boolean' || typeof status.authenticated !== 'boolean') {
+        throw new Error('Incomplete dashboard status');
+    }
+    return status;
 }
 
 // Lock — invalidates session, returns to lock screen

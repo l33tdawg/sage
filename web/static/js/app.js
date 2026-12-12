@@ -15903,8 +15903,30 @@ function UpdateBanner({ onOpenUpdates }) {
     `;
 }
 
+function StartupStatus({ failed, retry }) {
+    const retryButton = useRef(null);
+    useLayoutEffect(() => {
+        if (failed) retryButton.current?.focus();
+    }, [failed]);
+    return html`<main class="startup-status" aria-labelledby="startup-heading">
+        <section>
+            <div class="startup-brand">SAGE / CEREBRUM</div>
+            <div role=${failed ? 'alert' : 'status'}>
+                <h1 id="startup-heading">${failed ? 'Couldn’t open CEREBRUM' : 'Connecting to SAGE…'}</h1>
+                <p id="startup-detail">${failed
+                    ? 'We couldn’t verify your session. Check that SAGE is running. If it’s restarting, wait a moment and try again.'
+                    : 'Checking your session before opening the dashboard.'}</p>
+            </div>
+            ${failed && html`<div class="startup-actions">
+                <button ref=${retryButton} aria-describedby="startup-detail" onClick=${retry}>Try again</button>
+                <button onClick=${() => window.location.reload()}>Reload CEREBRUM</button>
+            </div>`}
+        </section>
+    </main>`;
+}
+
 function App() {
-    const [authState, setAuthState] = useState('loading'); // loading | login | ready
+    const [authState, setAuthState] = useState('loading'); // loading | error | login | ready
     const [isEncrypted, setIsEncrypted] = useState(false);
     const [page, setPage] = useState('brain');
     const menuRef = useRef(null);
@@ -16022,9 +16044,17 @@ function App() {
         return raw;
     }
 
-    // Check auth on mount
+    // A restart can leave the page intact but the initial request hanging.
+    // Retry only this read, keeping the current page and destination intact.
     useEffect(() => {
-        checkAuth().then(res => {
+        if (authState !== 'loading') return;
+        const request = new AbortController();
+        const deadline = setTimeout(() => {
+            request.abort();
+            setAuthState('error');
+        }, 10000);
+        checkAuth(request.signal).then(res => {
+            if (request.signal.aborted) return;
             setIsEncrypted(!!res.auth_required);
             // OAuth wizard hop: if ?next=<safe-path> is present, the user came
             // through the /oauth/authorize → /ui/?next=… redirect. Once we know
@@ -16042,8 +16072,14 @@ function App() {
             } else {
                 setAuthState('login');
             }
-        }).catch(() => setAuthState('error'));
-    }, []);
+        }).catch(() => {
+            if (!request.signal.aborted) setAuthState('error');
+        }).finally(() => clearTimeout(deadline));
+        return () => {
+            clearTimeout(deadline);
+            request.abort();
+        };
+    }, [authState]);
 
     // First-run onboarding. A FRESH node (empty brain, onboarding not marked
     // done server-side) gets the real setup wizard; a lived-in node upgrading
@@ -16173,17 +16209,8 @@ function App() {
         };
     }, [authState]);
 
-    // Show loading spinner
-    if (authState === 'loading') {
-        return html`<div class="login-screen"><div class="login-card" style="text-align:center;"><p style="color:var(--text-muted, #6b7280);">Loading...</p></div></div>`;
-    }
-
-    if (authState === 'error') {
-        return html`<div class="login-screen"><div class="login-card" role="alert">
-            <h2>CEREBRUM could not verify this session</h2>
-            <p>Your SAGE node and memories were not changed. Reload once; if this continues, install the latest SAGE update.</p>
-            <button class="btn btn-primary" onClick=${() => window.location.reload()}>Reload CEREBRUM</button>
-        </div></div>`;
+    if (authState === 'loading' || authState === 'error') {
+        return html`<${StartupStatus} failed=${authState === 'error'} retry=${() => setAuthState('loading')} />`;
     }
 
     // Show login screen. If ?next=<path> is set in the URL, redirect to that

@@ -2627,6 +2627,61 @@ body {
 }
 
 /* ─── Login Screen ─── */
+.startup-status {
+    display: flex;
+    flex: 1;
+    overflow: auto;
+    padding: 16px;
+    background: var(--bg-deep);
+}
+.startup-status section {
+    width: min(100%, 440px);
+    margin: auto;
+    padding: clamp(20px, 5vw, 32px);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+}
+.startup-brand {
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+}
+.startup-status h1 {
+    font-size: 22px;
+    margin: 14px 0 8px;
+}
+.startup-status p {
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--text-dim);
+}
+.startup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 24px;
+}
+.startup-actions button {
+    background: var(--bg-elevated);
+    color: var(--text);
+    border: 1px solid var(--border-light);
+    border-radius: 9px;
+    padding: 10px 15px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.startup-actions button:first-child {
+    background: #155cb5;
+    color: white;
+    border-color: transparent;
+}
+.startup-actions button:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+}
 .login-screen {
     display: flex;
     align-items: center;

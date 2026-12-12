@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { graph } from "../web/testdata/explorer-scene.mjs";
 
-async function open(page, hash, onboarding) {
+async function open(page, hash, onboarding, check) {
   await page.addInitScript(() => {
     localStorage.setItem("sage-help-dismissed", "1");
     window.homeMounts = 0;
@@ -20,7 +20,9 @@ async function open(page, hash, onboarding) {
     const json = (value) => route.fulfill({ json: value });
     switch (pathname) {
       case "/v1/dashboard/auth/check":
-        return json({ auth_required: false });
+        return check
+          ? check(route)
+          : json({ auth_required: false, authenticated: true });
       case "/v1/dashboard/settings/onboarding":
         return route.request().method() === "GET"
           ? onboarding(route)
@@ -294,4 +296,84 @@ test("question mark help and the Settings switch work by keyboard across reload"
   await toggle.press("Space");
   await expect(toggle).toBeChecked();
   await expect(trigger).toBeVisible();
+});
+
+test("offline startup retries in place and opens the requested Explorer route", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 300 });
+  let attempts = 0,
+    documents = 0,
+    graphs = 0;
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents++;
+    if (r.url().includes("/memory/graph")) graphs++;
+  });
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (route) => {
+      attempts++;
+      if (attempts === 1) return route.abort("connectionrefused");
+      if (attempts === 2) return route.fulfill({ status: 503 });
+      return route.fulfill({
+        json: { auth_required: false, authenticated: true },
+      });
+    },
+  );
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText(
+    "Check that SAGE is running",
+  );
+  expect(
+    await page
+      .getByRole("main")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await retry.press("Enter");
+  await expect.poll(() => attempts).toBe(2);
+  await expect(retry).toBeFocused();
+  await expect(page.locator(".memory-explorer")).toHaveCount(0);
+  expect(graphs).toBe(0);
+  await retry.press("Space");
+  await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
+  await expect(page).toHaveURL(/#\/explore$/);
+  expect(documents).toBe(1);
+  expect(attempts).toBe(3);
+  expect(await page.evaluate(() => window.homeMounts)).toBe(0);
+});
+
+test("stalled startup times out and retry respects the locked node", async ({
+  page,
+}) => {
+  const pending = Promise.withResolvers();
+  let attempts = 0;
+  const before = Date.now();
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (route) => {
+      if (++attempts === 1) return pending.resolve(route);
+      return route.fulfill({
+        json: { auth_required: true, authenticated: false },
+      });
+    },
+  );
+  const stalled = await pending.promise;
+  await expect(page.getByRole("status")).toContainText("Connecting to SAGE");
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeFocused({ timeout: 15000 });
+  expect(Date.now() - before).toBeGreaterThanOrEqual(9500);
+  await retry.press("Enter");
+  const locked = page.getByRole("heading", { name: "SAGE is Encrypted" });
+  await expect(locked).toBeVisible();
+  await stalled.fulfill({
+    json: { auth_required: false, authenticated: true },
+  });
+  await expect(locked).toBeVisible();
+  await expect(page.locator(".memory-explorer")).toHaveCount(0);
+  expect(attempts).toBe(2);
 });

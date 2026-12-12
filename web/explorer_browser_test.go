@@ -160,6 +160,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	citations := testRouter(cf.handler)
 	ui := testRouter(h)
 	var inspections atomic.Int32
+	var startupChecks atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upload := r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/import/preview" || r.URL.Path == "/v1/dashboard/import/confirm")
 		order := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/order"
@@ -184,6 +185,13 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/dashboard/auth/check":
+			// Simulate a node restarting just as the saved Explorer page reopens.
+			if startupChecks.Add(1) == 2 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]bool{"auth_required": true, "authenticated": true})
 		case "/v1/dashboard/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, ": connected\n\n")

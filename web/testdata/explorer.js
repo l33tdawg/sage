@@ -44,7 +44,14 @@
       return;
     }
     if (stage === "1") {
+      const retry = await until("node unavailable on reload", () =>
+        button("Try again"),
+      );
+      if (document.activeElement !== retry || find(".memory-explorer"))
+        throw Error("Startup did not offer focused recovery before Explorer");
+      retry.click();
       await until("reopened Explorer", () => find(".mx-list button"));
+      if (location.hash !== "#/explore") throw Error("Lost Explorer on retry");
       if (
         document.documentElement.dataset.theme !== "light" ||
         !find('.zoom-large [aria-label="Large text"][aria-pressed="true"]') ||
