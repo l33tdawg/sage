@@ -3,8 +3,11 @@
 package federation_test
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -68,14 +71,19 @@ func TestExplorerPairing(t *testing.T) {
 	args := []string{"../../web/testdata/explorer-pairing.mjs"}
 	chains := []string{"explorer-host", "explorer-guest"}
 	var registries []*store.BadgerStore
+	var managers []*federation.Manager
 	for _, id := range chains {
-		mgr, db, registry, endpoint := federation.ExplorerJoinNode(t, id)
+		mgr, db, registry, endpoint, operator := federation.ExplorerJoinNode(t, id)
 		registries = append(registries, registry)
+		managers = append(managers, mgr)
 		h := web.NewDashboardHandler(db, "test")
 		h.BadgerStore = registry
 		h.FederationEnabled = true
 		h.NodeOperatorAgentID = mgr.TransportAgentPub()
-		require.NoError(t, registry.RegisterAgent(h.NodeOperatorAgentID, "Operator", "member", "", "test", "", 1))
+		h.AppV23ActiveFn = func() bool { return true }
+		h.AppV30ActiveFn = func() bool { return true }
+		h.LineageChainID = id
+		h.AdminSigningKey = operator
 		if id == chains[0] {
 			for _, domain := range []string{"research", "reports"} {
 				require.NoError(t, registry.RegisterDomain(domain, h.NodeOperatorAgentID, "", 2))
@@ -99,7 +107,7 @@ func TestExplorerPairing(t *testing.T) {
 				_, _ = w.Write([]byte(`{"ready":true}`))
 			case p == "/v1/dashboard/federation/join/routes":
 				_, _ = w.Write([]byte(`{"state":"ready","candidates":[{"kind":"direct","ready":true}]}`))
-			case strings.HasPrefix(p, "/v1/dashboard/federation/") || strings.HasPrefix(p, "/ui/") || p == "/v1/dashboard/settings/federation" || p == "/v1/dashboard/auth/check" || p == "/v1/dashboard/memory/graph":
+			case strings.HasPrefix(p, "/v1/dashboard/federation/") || strings.HasPrefix(p, "/ui/") || p == "/v1/dashboard/settings/federation" || p == "/v1/dashboard/auth/check" || p == "/v1/dashboard/memory/graph" || strings.HasSuffix(p, "/lineage"):
 				r.ServeHTTP(w, req)
 			default:
 				_, _ = w.Write([]byte(`{}`))
@@ -108,9 +116,37 @@ func TestExplorerPairing(t *testing.T) {
 		t.Cleanup(server.Close)
 		args = append(args, server.URL+"/ui/#/explore")
 	}
-	out, err := exec.CommandContext(ctx, "node", args...).CombinedOutput()
-	require.NoError(t, err, "%s", out)
-	require.Contains(t, string(out), "PASS: pairing")
+	records := federation.NewExplorerRecords(t, managers[0], managers[1])
+	cmd := exec.CommandContext(ctx, "node", args...)
+	var log bytes.Buffer
+	cmd.Stderr = &log
+	in, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	out, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() {
+		_ = in.Close()
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	}()
+	lines := bufio.NewScanner(out)
+	for _, stage := range []string{"paired", "read", "paused", "offered", "subscribed", "withdrawn", "revoked"} {
+		if !lines.Scan() {
+			_ = cmd.Wait()
+			t.Fatalf("Browser stopped before %s: %s", stage, log.String())
+		}
+		require.Equal(t, stage, lines.Text())
+		records.Check(t, ctx, stage)
+		_, err = fmt.Fprintln(in, "continue")
+		require.NoError(t, err)
+	}
+	require.NoError(t, in.Close())
+	passed := lines.Scan() && lines.Text() == "PASS: pairing"
+	require.NoError(t, cmd.Wait(), "%s", log.String())
+	require.True(t, passed)
 	for i, registry := range registries {
 		_, _, _, _, domains, _, status, err := registry.GetCrossFed(chains[1-i])
 		require.NoError(t, err)

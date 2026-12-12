@@ -32,6 +32,17 @@ export function checkTrail(data, target) {
     )
   )
     throw Error("Source trail unavailable");
+  const origin = data.copy_origin;
+  if (
+    origin !== undefined &&
+    (!origin ||
+      (origin.unavailable !== true &&
+        (origin.chain_id === data.chain_id ||
+          ![origin.chain_id, origin.memory_id].every(
+            (v) => typeof v === "string" && v.trim(),
+          ))))
+  )
+    throw Error("Invalid copy origin");
   const c = data.message_citation;
   if (
     c !== undefined &&
@@ -256,11 +267,33 @@ function TrailBody({ data, follow, search, trigger, unavailable }) {
         ${n.content || "Only the content hash is recorded."}
       </p>
       <dl>
-        <dt>Filed by</dt>
+        <dt>
+          ${data.copy_origin && !data.copy_origin.unavailable ? "Filed locally by" : "Filed by"}
+        </dt>
         <dd>${n.author || "Not recorded"}</dd>
         <dt>Created</dt>
         <dd>${new Date(n.created_at).toLocaleString()}</dd>
       </dl>
+      ${
+        data.copy_origin &&
+        (data.copy_origin.unavailable
+          ? html`<p role="status">
+              Couldn’t verify whether this record came from another network.
+            </p>`
+          : html`<section aria-label="Copy origin">
+              <h3>Copy from another network</h3>
+              <dl>
+                <dt>Source chain</dt>
+                <dd>${data.copy_origin.chain_id}</dd>
+                <dt>Original memory ID</dt>
+                <dd>${data.copy_origin.memory_id}</dd>
+              </dl>
+              <small
+                >This node retained a copy. Its status and signing identities
+                are local. The source may have changed or disconnected.</small
+              >
+            </section>`)
+      }
       ${data.message_citation && html`<${Citation} data=${data} unavailable=${unavailable} />`}
       <button ref=${trigger} onClick=${search}>
         Search messages for this record

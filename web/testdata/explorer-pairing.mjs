@@ -1,5 +1,13 @@
 import { chromium, expect } from "@playwright/test";
 
+import { createInterface } from "node:readline";
+const control = createInterface({ input: process.stdin });
+const steps = control[Symbol.asyncIterator]();
+async function checkpoint(stage) {
+  console.log(stage);
+  if ((await steps.next()).value !== "continue")
+    throw Error("Record check stopped");
+}
 const browser = await chromium.launch();
 const errors = [];
 async function open(url) {
@@ -75,6 +83,7 @@ async function checkSharing(host, guest) {
   await expect(
     incoming.getByRole("checkbox", { name: /of research / }),
   ).toBeDisabled();
+  await checkpoint("read");
   await button(host, /Pause sharing with/).click();
   await button(host.getByRole("alertdialog"), "Pause sharing").click();
   await expect(button(host, /Resume sharing with/)).toBeVisible();
@@ -88,12 +97,14 @@ async function checkSharing(host, guest) {
   await refresh();
   await expect(incoming).toContainText("paused sharing");
   await expect(incoming.getByText("reports", { exact: true })).toHaveCount(0);
+  await checkpoint("paused");
   await button(host, /Resume sharing with/).click();
   await expect(button(host, /Pause sharing with/)).toBeVisible();
   await refresh();
   const keep = incoming.getByRole("checkbox", { name: /of reports / });
   await expect(keep).toBeEnabled();
   await expect(keep).not.toBeChecked();
+  await checkpoint("offered");
   await keep.check();
   const subscribe = button(incoming, "Save copy choices").first();
   await subscribe.click();
@@ -102,6 +113,7 @@ async function checkSharing(host, guest) {
   await expect(keep).toBeChecked();
   await expect(read).toBeChecked();
   await expect(copy).toBeChecked();
+  await checkpoint("subscribed");
   await host.getByRole("checkbox", { name: /to read reports$/ }).uncheck();
   await expect(copy).not.toBeChecked();
   await expect(preview).toContainText("Read + Copy → Off");
@@ -109,6 +121,7 @@ async function checkSharing(host, guest) {
   await expect(preview).toHaveCount(0);
   await refresh();
   await expect(incoming).toContainText("copy no longer offered");
+  await checkpoint("withdrawn");
   await expect(keep).toBeChecked();
   await keep.uncheck();
   await expect(incoming).toContainText("Save here → Off");
@@ -139,6 +152,7 @@ try {
     await expect(page.locator(".fed-conn-expand")).toHaveCount(1);
   }
   await host.locator(".fed-conn-expand").click();
+  await checkpoint("paired");
   await checkSharing(host, guest);
   const revoke = button(host, "Revoke trust…");
   await revoke.click();
@@ -165,8 +179,20 @@ try {
     await button(page, "Return to map").click();
     await expect(button(page, "Connect agent")).toBeFocused();
   }
+  await checkpoint("revoked");
+  await guest.reload({ waitUntil: "domcontentloaded" });
+  await guest
+    .locator(".mx-list")
+    .getByText("Orchid findings for reports")
+    .click();
+  await button(guest, "View source trail").click();
+  const origin = guest.getByRole("region", { name: "Copy origin" });
+  await expect(origin).toContainText("explorer-host");
+  await expect(origin).toContainText("reports-first");
+  await expect(guest.locator(".mx-trail")).toContainText("Filed locally by");
   expect(errors).toEqual([]);
   console.log("PASS: pairing");
 } finally {
+  control.close();
   await browser.close();
 }

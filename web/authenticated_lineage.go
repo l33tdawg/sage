@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
 	"github.com/l33tdawg/sage/internal/tx"
@@ -58,7 +60,34 @@ type messageCitationReader interface {
 	ReadMessageCitation(context.Context, string, string, []byte, func(string, string) bool) (*store.MessageCitation, error)
 }
 
+type lineageOriginReader interface {
+	GetSyncOriginByLocalMemoryID(context.Context, string) (*store.SyncOrigin, error)
+	IsSyncedCopy(context.Context, string) (bool, error)
+}
+
+type lineageOrigin struct {
+	Chain       string `json:"chain_id,omitempty"`
+	ID          string `json:"memory_id,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+}
+
+// A pending admission or an unreadable ledger cannot establish native origin.
+// Never forward the remote signer, transport metadata or an unbound identifier.
+func copyOrigin(ctx context.Context, reader lineageOriginReader, chain string, anchor lineageRecord) *lineageOrigin {
+	origin, err := reader.GetSyncOriginByLocalMemoryID(ctx, anchor.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		if copied, checkErr := reader.IsSyncedCopy(ctx, anchor.ID); checkErr == nil && !copied {
+			return nil
+		}
+	}
+	if err != nil || !federation.MatchesSyncOrigin(origin, anchor.ID, anchor.Domain, anchor.Hash) || origin.OriginChainID == chain {
+		return &lineageOrigin{Unavailable: true}
+	}
+	return &lineageOrigin{Chain: origin.OriginChainID, ID: origin.OriginMemoryID}
+}
+
 type lineageView struct {
+	CopyOrigin      *lineageOrigin         `json:"copy_origin,omitempty"`
 	MessageCitation *store.MessageCitation `json:"message_citation,omitempty"`
 	ChainID         string                 `json:"chain_id"`
 	Record          lineageRecord          `json:"record"`
@@ -220,6 +249,9 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 			label = "CEREBRUM Root"
 		}
 		view.Signers = append(view.Signers, label)
+	}
+	if reader, ok := h.store.(lineageOriginReader); ok {
+		view.CopyOrigin = copyOrigin(ctx, reader, chain, view.Record)
 	}
 	// Both this route and message history require the operator gate. Never
 	// use a reference to bypass the current history visibility rules.

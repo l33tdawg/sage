@@ -58,6 +58,8 @@ func TestDashboardMemoryLineage(t *testing.T) {
 		router.ServeHTTP(w, req)
 		require.Equal(t, code, w.Code, w.Body.String())
 		require.NotContains(t, w.Body.String(), f.ids["current-root"])
+		require.NotContains(t, w.Body.String(), "private-chain")
+		require.NotContains(t, w.Body.String(), "private-record")
 		var result lineageView
 		if code == 200 {
 			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
@@ -102,6 +104,11 @@ func TestDashboardMemoryLineage(t *testing.T) {
 	require.ElementsMatch(t, []string{"source", "withheld"}, []string{v.Sources[0].ID, v.Sources[1].ID})
 	require.ElementsMatch(t, []string{f.ids["member"], "CEREBRUM Root"}, v.Signers)
 	back := get("source", "current-root", 200)
+	require.Nil(t, back.CopyOrigin)
+	// Even matching content cannot bind a foreign ID to an arbitrary local record.
+	require.NoError(t, f.sql.RecordSyncOrigin(ctx, store.SyncOrigin{LocalMemoryID: "source", OriginChainID: "private-chain", OriginMemoryID: "private-record", Outcome: store.SyncOutcomeAdmitted, DomainTag: back.Record.Domain, ContentHash: back.Record.Hash}))
+	require.Equal(t, &lineageOrigin{Unavailable: true}, get("source", "current-root", 200).CopyOrigin)
+	get("source", "member", 403)
 	require.Len(t, back.Derivatives, 1)
 	require.Equal(t, "decision", back.Derivatives[0].ID)
 	require.Empty(t, get("wrong-hash", "current-root", 200).Derivatives)
