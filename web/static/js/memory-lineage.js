@@ -32,6 +32,18 @@ export function checkTrail(data, target) {
     )
   )
     throw Error("Source trail unavailable");
+  const c = data.message_citation;
+  if (
+    c !== undefined &&
+    (!c ||
+      !["request", "reply"].includes(c.part) ||
+      ![c.from, c.to, c.message_id, c.sent_at].every(
+        (v) => typeof v === "string" && v.trim(),
+      ) ||
+      c.from === c.to ||
+      !Number.isFinite(Date.parse(c.sent_at)))
+  )
+    throw Error("Invalid message citation");
   const records = [data.record, ...data.sources, ...data.derivatives];
   if (new Set(records.map((n) => n.id)).size !== records.length)
     throw Error("Ambiguous source trail");
@@ -133,7 +145,72 @@ function Connections({
     }
   </section>`;
 }
-function TrailBody({ data, follow, search, trigger }) {
+function Citation({ data, unavailable }) {
+  const c = data.message_citation;
+  const [open, toggle] = useState(false);
+  const [text, show] = useState(null);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const n = data.record;
+    fetchLineage(n.id, signal, true)
+      .then((body) => {
+        const fresh = checkTrail(body, {
+          id: n.id,
+          hash: n.content_hash,
+          chain: data.chain_id,
+        });
+        const link = fresh.message_citation;
+        if (
+          !link ||
+          typeof link.text !== "string" ||
+          !link.text ||
+          ["message_id", "part", "from", "to", "sent_at"].some(
+            (k) => link[k] !== c[k],
+          ) ||
+          ["status", "author", "domain", "content", "created_at"].some(
+            (k) => fresh.record[k] !== n[k],
+          )
+        )
+          throw Error("Citation changed");
+        if (!signal.aborted) show(link.text);
+      })
+      .catch(() => {
+        if (!signal.aborted) unavailable();
+      });
+    return () => controller.abort();
+  }, [open, data]);
+  const label = c.part === "reply" ? "reply" : "request";
+  return html`<section class="mx-citation">
+    <h3>Cited ${label}</h3>
+    <dl>
+      <dt>From</dt>
+      <dd>${c.from}</dd>
+      <dt>To</dt>
+      <dd>${c.to}</dd>
+      <dt>Sent</dt>
+      <dd>${new Date(c.sent_at).toLocaleString()}</dd>
+      <dt>Message ID</dt>
+      <dd>${c.message_id}</dd>
+    </dl>
+    <small
+      >The filer cited this message on this node. Consensus does not verify that
+      it supports the claim.</small
+    >
+    <button
+      aria-expanded=${open}
+      onClick=${() => {
+        show(null);
+        toggle(!open);
+      }}
+    >
+      ${open ? "Hide" : "Read"} cited ${label}
+    </button>
+    ${open && (text ? html`<blockquote>${text}</blockquote>` : html`<p role="status">Checking message access…</p>`)}
+  </section>`;
+}
+function TrailBody({ data, follow, search, trigger, unavailable }) {
   const { record: n, signers, sources, derivatives } = data;
   const [sourceStart, setSource] = useState(0),
     [derivedStart, setDerived] = useState(0),
@@ -184,6 +261,7 @@ function TrailBody({ data, follow, search, trigger }) {
         <dt>Created</dt>
         <dd>${new Date(n.created_at).toLocaleString()}</dd>
       </dl>
+      ${data.message_citation && html`<${Citation} data=${data} unavailable=${unavailable} />`}
       <button ref=${trigger} onClick=${search}>
         Search messages for this record
       </button>
@@ -341,7 +419,25 @@ function SourceTrail({ record, close }) {
               >Each step checks the local ledger. A declared source records what
               was cited, not whether the conclusion is correct.</small
             >
-            ${state.loading ? html`<p role="status">Checking source records…</p>` : state.error ? html`<p role="alert">Couldn’t verify this source trail. Check dashboard access and whether this node supports source records.</p>` : html`<${TrailBody} data=${state.data} follow=${follow} search=${openMessages} trigger=${trigger} />`}`
+            ${
+              state.loading
+                ? html`<p role="status">Checking source records…</p>`
+                : state.error
+                  ? html`<p role="alert">
+                      Couldn’t verify this source trail. Check dashboard access
+                      and whether this node supports source records.
+                    </p>`
+                  : html`<${TrailBody}
+                      data=${state.data}
+                      follow=${follow}
+                      search=${openMessages}
+                      trigger=${trigger}
+                      unavailable=${() => {
+                        setState({ error: true });
+                        focus();
+                      }}
+                    />`
+            }`
     }
   </dialog>`;
 }

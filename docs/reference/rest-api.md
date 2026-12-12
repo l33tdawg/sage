@@ -48,6 +48,20 @@ The optional tail is emitted only after the app-v17 activation block commits. Be
 
 ## 1. Memory
 
+### `POST /v1/memory/message-citation`
+
+Sign `{"message_id":"pipe-…","part":"reply"}` separately from the memory.
+SQLite returns `201` with `citation_id` and `expires_in_seconds: 3600`.
+Use an active ordinary agent. Either direct local participant may cite the
+`request`; only its sender can cite a completed `reply`. Provider broadcasts,
+federated messages and unavailable parts are refused. Unsupported stores
+return `501` (see `api/rest/message_citation.go`, `handleMessageCitation`).
+
+Only the opaque reference enters the signed filing. The node checks the
+retained part and its digest again at submission and operator inspection.
+Deleting history severs the link. A local citation is neither a consensus
+attestation nor a substitute for evidence uploaded to the gate.
+
 ### `POST /v1/memory/evidence`
 
 Upload source text for the optional memory gate before submitting a non-task
@@ -95,6 +109,7 @@ Submit a memory for BFT consensus. Blocks until `broadcast_tx_commit` returns (F
 | `linked_memories` | []string | no | Related memory IDs for legacy/non-idempotent submission paths. App-v23 task creation rejects this field because links are not part of the canonical task transaction; create links separately after the task is confirmed. |
 | `tags` | []string | no | Up to 32 labels of 128 UTF-8 bytes each. Above app-v20 they are sorted/deduplicated into the signed tx; scoped-domain tags are also AppHash-covered and projection-recoverable. Ordinary-domain tags remain node-local. OR-filter on query/search. |
 | `provider` | string | no | Stored off-chain only; not on-chain |
+| `message_citation_id` | string | no | Single-use reference returned to this agent by `POST /v1/memory/message-citation`. Non-task memories only. |
 | `evidence_id` | string | no | Random ID from `POST /v1/memory/evidence`, claimed once by the same signed agent. Not accepted for tasks. Only the ID enters the signed submission; source text stays node-local. |
 | `idempotency_key` | string | no | App-v23 tasks only; 1–128 visible ASCII bytes without spaces. If omitted, REST derives the same permanent semantic key as MCP from the exact signed agent ID, resolved domain, and task content. Repeating that semantic task returns the original receipt at its current status. Supply a fresh explicit key only to intentionally create another occurrence with identical content/domain. |
 
@@ -520,7 +535,7 @@ canonical-disclosure backend failures, and ancestor-traversal uncertainty remain
 can fail before policy evaluation.
 
 Sources: `appV30TaintProjectionProblem` (`api/rest/appv30_taint_problem.go:19`),
-`handleGetMemory` (`api/rest/memory_handler.go:3681`), and
+`handleGetMemory` (`api/rest/memory_handler.go:3704`), and
 `ClassifyMemoryProjectionForRead` (`internal/store/memory_disclosure.go:148`).
 
 ---
@@ -3142,7 +3157,7 @@ outlive that window (`api/rest/pipe_handler.go`; `internal/store/sqlite.go`).
 
 `GET /v1/dashboard/tasks?all=true&limit=N` is the local-human CEREBRUM Kanban feed. Ordinary signed Member/Manager agents receive `403` and use the scoped backlog instead; a current Root or eligible current Admin signature may use the CEREBRUM board only through localhost. A current local Admin that is also the exact assignee may separately use the ordinary task feed/status route, while Root never may. The board returns explicit `memory_type=task` records across `planned`, `in_progress`, `done`, and `dropped` on both SQLite and PostgreSQL; ordinary agent conversations/observations are not inferred as tasks. Historical task rows whose older writer did not persist `task_status` are returned with an empty status so CEREBRUM can ask the operator to classify each one—SAGE does not guess that unknown work is Planned or Done. New PostgreSQL inserts persist `TaskStatus`, matching SQLite. Each task also returns `task_status_updated_at`; CEREBRUM uses that lifecycle timestamp—not the task's original `created_at`—to keep Done/Dropped cards visible for seven days after their terminal transition. Manual Clear remains available before that window expires, while older cards can still be revealed with Show all (`web/handler.go:4097`, `web/static/js/app.js:3521`).
 
-The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:5946`; `GetAllTasks`, `internal/store/postgres.go:3002`; `web/static/js/task-board.js`).
+The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:5949`; `GetAllTasks`, `internal/store/postgres.go:3002`; `web/static/js/task-board.js`).
 
 **Dashboard operator authority and localhost boundary (v11.15.0+):** CEREBRUM
 is a same-machine human control plane, not a network administration service.

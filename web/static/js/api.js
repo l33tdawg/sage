@@ -53,8 +53,8 @@ export async function fetchMemories(params = {}) {
     return res.json();
 }
 
-export async function fetchLineage(id, signal) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/lineage`, {cache: 'no-store', signal});
+export async function fetchLineage(id, signal, message = false) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/lineage${message ? '?message=1' : ''}`, {cache: 'no-store', signal});
     if (!res.ok) throw new Error('Source trail unavailable');
     return res.json();
 }

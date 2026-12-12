@@ -613,6 +613,23 @@
   font-size: 17px;
   line-height: 1.55;
 }
+.mx-citation {
+  border-block: 1px solid var(--line);
+  margin-block: 16px;
+  padding-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.mx-citation small {
+  display: block;
+  margin-bottom: 10px;
+}
+.mx-citation blockquote {
+  margin: 12px 0 0;
+  padding-inline-start: 14px;
+  border-inline-start: 3px solid currentColor;
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
 .mx-trail-grid ul {
   padding-left: 18px;
   margin-bottom: 18px;

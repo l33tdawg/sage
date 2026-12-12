@@ -995,6 +995,9 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 
 	// Migration: add pipeline_messages table.
 	s.migratePipeline(ctx)
+	if _, err := s.writeExecContext(ctx, sqliteMessageCitations); err != nil {
+		return fmt.Errorf("message citations: %w", err)
+	}
 	if _, err := s.writeExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_pipeline_history ON pipeline_messages(`+pipelineHistoryTime+` DESC,pipe_id DESC)`); err != nil {
 		return fmt.Errorf("index message history: %w", err)
 	}

@@ -6759,6 +6759,14 @@ func TestSageRememberEvidenceTravelsSeparatelyFromTheSignedSubmission(t *testing
 	mux.HandleFunc("/v1/embed", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": []float32{0.1, 0.2}})
 	})
+	const token = "mc-0123456789abcdef0123456789abcdef"
+	mux.HandleFunc("/v1/memory/message-citation", func(w http.ResponseWriter, r *http.Request) {
+		ordered = append(ordered, "citation")
+		var source map[string]string
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&source))
+		assert.Equal(t, map[string]string{"message_id": "pipe-private", "part": "reply"}, source)
+		_ = json.NewEncoder(w).Encode(map[string]string{"citation_id": token})
+	})
 	mux.HandleFunc("/v1/memory/evidence", func(w http.ResponseWriter, r *http.Request) {
 		ordered = append(ordered, "evidence")
 		var body map[string]any
@@ -6774,6 +6782,8 @@ func TestSageRememberEvidenceTravelsSeparatelyFromTheSignedSubmission(t *testing
 		var body map[string]any
 		assert.NoError(t, json.Unmarshal(raw, &body))
 		assert.Equal(t, "ev-42", body["evidence_id"])
+		assert.Equal(t, token, body["message_citation_id"])
+		assert.NotContains(t, string(raw), "pipe-private")
 		_ = json.NewEncoder(w).Encode(map[string]any{"memory_id": "m-1", "status": "committed", "tx_hash": "tx-1"})
 	})
 	ts := httptest.NewServer(mux)
@@ -6782,10 +6792,11 @@ func TestSageRememberEvidenceTravelsSeparatelyFromTheSignedSubmission(t *testing
 	_, priv, _ := ed25519.GenerateKey(nil)
 	s := NewServer(ts.URL, priv)
 	_, err := s.toolRemember(context.Background(), map[string]any{
-		"content":  "The north gate alarm was disabled under work order 118.",
-		"type":     "fact",
-		"evidence": evidence,
+		"content":        "The north gate alarm was disabled under work order 118.",
+		"type":           "fact",
+		"evidence":       evidence,
+		"message_source": map[string]any{"message_id": "pipe-private", "part": "reply"},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"evidence", "submit"}, ordered)
+	assert.Equal(t, []string{"citation", "evidence", "submit"}, ordered)
 }

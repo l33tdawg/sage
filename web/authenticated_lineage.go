@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -54,12 +55,13 @@ type lineageRecord struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 type lineageView struct {
-	ChainID     string          `json:"chain_id"`
-	Record      lineageRecord   `json:"record"`
-	Sources     []lineageRecord `json:"sources"`
-	Derivatives []lineageRecord `json:"derivatives"`
-	Signers     []string        `json:"signers"`
-	ChildWindow int             `json:"child_window"`
+	MessageCitation *store.MessageCitation `json:"message_citation,omitempty"`
+	ChainID         string                 `json:"chain_id"`
+	Record          lineageRecord          `json:"record"`
+	Sources         []lineageRecord        `json:"sources"`
+	Derivatives     []lineageRecord        `json:"derivatives"`
+	Signers         []string               `json:"signers"`
+	ChildWindow     int                    `json:"child_window"`
 }
 
 func makeLineageRecord(m *memory.MemoryRecord, author string, full bool) lineageRecord {
@@ -227,6 +229,18 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 			label = "CEREBRUM Root"
 		}
 		view.Signers = append(view.Signers, label)
+	}
+	// Both this route and message history require the operator gate. Never
+	// use a reference to bypass the current history visibility rules.
+	if reader, ok := h.store.(interface {
+		ReadMessageCitation(context.Context, string, string, []byte, func(string, string) bool) (*store.MessageCitation, error)
+	}); ok {
+		if c, err := reader.ReadMessageCitation(r.Context(), id, anchor.SubmittingAgent, anchor.ContentHash, h.pipelineVisibility()); err == nil && c != nil {
+			if r.URL.Query().Get("message") != "1" {
+				c.Text = ""
+			}
+			view.MessageCitation = c
+		}
 	}
 	writeJSONResp(w, http.StatusOK, view)
 }

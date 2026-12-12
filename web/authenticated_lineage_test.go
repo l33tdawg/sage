@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -42,9 +43,16 @@ func TestDashboardMemoryLineage(t *testing.T) {
 		{CredentialID: f.ids["member"], PrincipalID: f.ids["member"], Exact: true},
 		{CredentialID: f.ids["current-root"], PrincipalID: f.ids["current-root"], RootGeneration: 2, Exact: true},
 	}))
+	m, err := f.sql.GetMemory(ctx, "decision")
+	require.NoError(t, err)
+	msg := &store.PipelineMessage{PipeID: "local-source", FromAgent: f.ids["member"], ToAgent: m.SubmittingAgent, Payload: "retained text", Status: "pending", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+	require.NoError(t, f.sql.InsertPipeline(ctx, msg))
+	token, err := f.sql.StageMessageCitation(ctx, m.SubmittingAgent, msg.PipeID, "request", f.handler.pipelineVisibility())
+	require.NoError(t, err)
+	require.NoError(t, f.sql.ClaimMessageCitation(ctx, token, m.SubmittingAgent, m.MemoryID, m.ContentHash, f.handler.pipelineVisibility()))
 	router := testRouter(f.handler)
-	get := func(id, actor string, code int) lineageView {
-		req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/memory/"+id+"/lineage", nil)
+	get := func(id, actor string, code int, query ...string) lineageView {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/memory/"+id+"/lineage"+strings.Join(query, ""), nil)
 		signAgentGET(t, req, f.keys[actor])
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
@@ -60,7 +68,13 @@ func TestDashboardMemoryLineage(t *testing.T) {
 		return result
 	}
 	get("decision", "member", 403)
+	get("decision", "member", 403, "?message=1")
 	v := get("decision", "current-root", 200)
+	require.NotNil(t, v.MessageCitation)
+	require.Empty(t, v.MessageCitation.Text)
+	full := get("decision", "current-root", 200, "?message=1")
+	require.NotNil(t, full.MessageCitation)
+	require.Equal(t, msg.Payload, full.MessageCitation.Text)
 	require.Len(t, v.Sources, 2)
 	require.ElementsMatch(t, []string{"source", "withheld"}, []string{v.Sources[0].ID, v.Sources[1].ID})
 	require.ElementsMatch(t, []string{f.ids["member"], "CEREBRUM Root"}, v.Signers)
@@ -74,7 +88,7 @@ func TestDashboardMemoryLineage(t *testing.T) {
 	after := get("decision", "current-root", 200)
 	require.Len(t, after.Sources, 1)
 	require.Equal(t, source.MemoryID, after.Sources[0].ID)
-	_, err := f.badger.ApplyTaintDecision("sage", strings.Repeat("b", taint.DecisionIDBytes), decision, sha256.Sum256([]byte("lineage test")))
+	_, err = f.badger.ApplyTaintDecision("sage", strings.Repeat("b", taint.DecisionIDBytes), decision, sha256.Sum256([]byte("lineage test")))
 	require.NoError(t, err)
 	require.Empty(t, get("source", "current-root", 200).Derivatives)
 	get("decision", "current-root", 404)

@@ -51,7 +51,10 @@ func (s *Server) registerTools() map[string]Tool {
 					"tags":               map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "User-defined labels for this memory (e.g. 'important', 'project-x')"},
 					"replaces_memory_id": map[string]any{"type": "string", "description": "Optional committed memory ID this content corrects. The replacement is committed first; only then is the old memory challenged."},
 					"replacement_reason": map[string]any{"type": "string", "description": "Optional audit reason recorded when the replaced memory is challenged."},
-					"evidence":           map[string]any{"type": "string", "description": "Optional source text this memory is based on (a quote, log line or document excerpt, up to 32 KiB). It stays on this node and never enters the chain; a node running the memory gate checks that it supports the memory as stated. Not for tasks."},
+					"message_source": map[string]any{"type": "object", "description": "Cite one retained local direct message in a non-task memory. Only the original sender can cite a reply. This is a local reference, not consensus evidence.", "additionalProperties": false, "required": []string{"message_id", "part"}, "properties": map[string]any{
+						"message_id": map[string]any{"type": "string", "minLength": 1}, "part": map[string]any{"type": "string", "enum": []string{"request", "reply"}},
+					}},
+					"evidence": map[string]any{"type": "string", "description": "Optional source text this memory is based on (a quote, log line or document excerpt, up to 32 KiB). It stays on this node and never enters the chain; a node running the memory gate checks that it supports the memory as stated. Not for tasks."},
 					"derived_from": map[string]any{
 						"type":        "array",
 						"minItems":    1,
@@ -1033,6 +1036,29 @@ func (s *Server) toolRemember(ctx context.Context, params map[string]any) (any, 
 		// broadly readable than its source.
 		submitBody["parent_hash"] = correctionSource.ContentHash
 		submitBody["classification"] = correctionSource.Classification
+	}
+	if source, present := params["message_source"]; present {
+		m, ok := source.(map[string]any)
+		id, _ := m["message_id"].(string)
+		part, _ := m["part"].(string)
+		if !ok || len(m) != 2 || strings.TrimSpace(id) == "" || (part != "request" && part != "reply") || memType == "task" {
+			return nil, fmt.Errorf("message_source requires a non-task memory, message_id and part (request or reply)")
+		}
+		raw, _ := json.Marshal(m)
+		var resp struct {
+			ID string `json:"citation_id"`
+		}
+		if err := s.doSignedJSON(ctx, "POST", "/v1/memory/message-citation", raw, &resp); err != nil {
+			return nil, fmt.Errorf("cite message: %w", err)
+		}
+		// Never echo arbitrary response text into the signed filing.
+		if len(resp.ID) != 35 || !strings.HasPrefix(resp.ID, "mc-") {
+			return nil, fmt.Errorf("invalid message citation id")
+		}
+		if _, err := hex.DecodeString(resp.ID[3:]); err != nil {
+			return nil, fmt.Errorf("invalid message citation id")
+		}
+		submitBody["message_citation_id"] = resp.ID
 	}
 	if evidence := stringParam(params, "evidence", ""); evidence != "" {
 		if memType == "task" {

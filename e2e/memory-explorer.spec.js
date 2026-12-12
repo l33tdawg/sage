@@ -5773,3 +5773,54 @@ test("access withdrawal during an older source message search removes the entire
   await expect(page.locator(".mx-list button")).toHaveCount(4);
   await expect(page.locator("body")).not.toContainText("Stale result");
 });
+
+test("source trail separates a cited reply from mentions and clears it if direction changes", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  let reads = 0;
+  await page.route("**/dashboard/memory/*/lineage*", (r) => {
+    const reveal = new URL(r.request().url()).searchParams.has("message");
+    if (reveal) reads++;
+    return r.fulfill({
+      json: {
+        chain_id: "local",
+        record: {
+          id: taskId,
+          domain: "Design",
+          author: "Lin",
+          status: "committed",
+          content: "Record without an ID mention",
+          content_hash: "a".repeat(64),
+        },
+        sources: [],
+        derivatives: [],
+        signers: [],
+        message_citation: {
+          message_id: pipeId,
+          part: "reply",
+          from: reads > 1 ? "Other" : "Ari",
+          to: "Lin",
+          sent_at: "2026-11-01T12:00:00Z",
+          ...(reveal
+            ? { text: reads > 1 ? "Do not render" : "Review complete." }
+            : {}),
+        },
+      },
+    });
+  });
+  await page.getByText("View source trail").click();
+  const d = page.getByRole("dialog");
+  const read = d.getByRole("button", { name: "Read cited reply" });
+  await expect(read).toBeVisible();
+  expect(reads).toBe(0);
+  await expect(d).toContainText("Ari");
+  await read.click();
+  await expect(d.locator("blockquote")).toHaveText("Review complete.");
+  await d.getByText("Hide cited reply").click();
+  await expect(d).not.toContainText("Review complete.");
+  await read.click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Do not render");
+  await expect(d).not.toContainText("Ari");
+});
