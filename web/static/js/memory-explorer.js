@@ -321,8 +321,10 @@ function Workspace({
   }
   const { entries, loadedAt, partial, more } = snapshot;
   const domainButton = useRef();
+  const libraryButton = useRef();
   useLayoutEffect(() => {
-    if (view) domainButton.current?.focus();
+    if (view?.fromLibrary) libraryButton.current?.focus();
+    else if (view) domainButton.current?.focus();
   }, []);
   function openLibrary(status) {
     library({
@@ -330,9 +332,19 @@ function Workspace({
       domain: drill || domain,
       id: active?.id,
       status,
-      mapRoute: drill
-        ? { drill, saved, view: { query, hours, cut, anchor, id: active?.id } }
-        : undefined,
+      mapRoute: {
+        drill,
+        saved,
+        view: {
+          query,
+          domain,
+          hours,
+          cut,
+          anchor,
+          id: active?.id,
+          fromLibrary: true,
+        },
+      },
     });
   }
   const origin = view || initial;
@@ -576,7 +588,7 @@ function Workspace({
               </button>`
       }
       ${(domain || query || anchor || hours.size > 0 || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
-      ${library && html`<button onClick=${() => openLibrary("committed")}>Search library</button>`}
+      ${library && html`<button ref=${libraryButton} onClick=${() => openLibrary("committed")}>Search library</button>`}
     </div>
     ${drill && html`<p class="mx-domain-scope"><strong>${snapshot.domains.rows.some((r) => r.name === drill) ? drill : "Selected domain"}</strong> · ${records.length} of ${entries.length} loaded committed records in view. The map requests up to 250 records for this domain.</p>`}
     ${missingStart && html`<p role="alert">The starting memory is no longer in this view. Exit the thread to return to the map.</p>`}

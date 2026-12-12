@@ -7030,8 +7030,12 @@ test("library keeps every filter across ranked pages and resets the cursor for a
     from: expect.any(String),
   });
   const first = params;
-  await page.getByText("Load more matches").click();
+  await page.getByText("Load more matches").press("Enter");
   await expect(page.locator(".memory-card")).toHaveCount(2);
+  await expect(page.locator(".library-inspect").nth(1)).toBeFocused();
+  await expect(page.locator(".library-count")).toHaveText(
+    "2 loaded · No more pages",
+  );
   expect(params).toEqual({ ...first, cursor: "ranked-next" });
   await agent.selectOption("Mira");
   await expect(page.locator(".memory-card")).toContainText("Mira first");
@@ -7040,4 +7044,75 @@ test("library keeps every filter across ranked pages and resets the cursor for a
   await expect(sort).toBeEnabled();
   await expect(sort).toHaveValue("oldest");
   expect(errors).toEqual([]);
+});
+
+test("library on a narrow screen exposes scope, clears filters independently and restores a rewound thread", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 770 });
+  await libraryShell(page);
+  let last;
+  await page.route("**/memory/list?**", (r) => {
+    last = Object.fromEntries(new URL(r.request().url()).searchParams);
+    return r.fulfill({
+      json: { memories: [libraryTask], projection: { partial: true } },
+    });
+  });
+  await page.goto("http://explorer.test/ui/#/explore");
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.getByLabel("Domain", { exact: true }).selectOption("Design");
+  await button("Follow thread").click();
+  await page.getByRole("slider").fill("0");
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "First observation",
+  );
+  await button("Search library").press("Enter");
+  const input = page.getByLabel("Search memory library");
+  const filters = page.locator(".library-toggle");
+  await expect(input).toBeFocused();
+  await expect(filters).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".library-count")).toHaveText(
+    "1 loaded · Partial results",
+  );
+  await expect(page.locator(".memory-card")).toBeInViewport();
+  await button("Clear domain filter: Design").press("Enter");
+  await expect(filters).toBeFocused();
+  await expect(page.locator(".memory-card")).toBeVisible();
+  expect(last).not.toHaveProperty("domain");
+  expect(last.status).toBe("committed");
+  await filters.press("Space");
+  await page
+    .getByLabel("Filter by when the memory was created")
+    .selectOption("custom");
+  await page.getByLabel("Created on or after").fill("2025-03-01");
+  await page.getByLabel("Created on or before").fill("2025-05-01");
+  await expect(page.locator(".memory-card")).toBeVisible();
+  expect(last.from).toBeTruthy();
+  expect(last.to).toBeTruthy();
+  expect(
+    await page
+      .locator(".search-page")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBeTruthy();
+  await filters.click();
+  await button("Clear created filter: 2025-03-01 – 2025-05-01").click();
+  await expect(page.locator(".memory-card")).toBeVisible();
+  expect(last).not.toHaveProperty("from");
+  expect(last).not.toHaveProperty("to");
+  await input.fill("review");
+  await button("Clear all filters").press("Enter");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  await expect(page.locator(".memory-card")).toBeVisible();
+  expect(last).toEqual({ limit: "100", sort: "newest", status: "active" });
+  await button("Back to map").press("Enter");
+  await expect(button("Search library")).toBeFocused();
+  await expect(page.getByLabel("Domain", { exact: true })).toHaveValue(
+    "Design",
+  );
+  await expect(page.getByRole("slider")).toHaveValue("0");
+  await expect(button("Exit thread")).toBeVisible();
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "First observation",
+  );
 });

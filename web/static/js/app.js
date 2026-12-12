@@ -3967,6 +3967,51 @@ function SearchPage({ initial, back, forget, sse }) {
     const [loadingOlderSearch, setLoadingOlderSearch] = useState(false);
     const searchTimer = useRef(null);
     const reqSeq = useRef(0); // last-issued-wins guard for out-of-order loadMemories responses
+    const [filtersOpen, showFilters] = useState(() => !matchMedia('(max-width: 800px), (max-height: 630px)').matches);
+    const searchInput = useRef(null);
+    const filterToggle = useRef(null);
+    const listRef = useRef(null);
+    const moreButton = useRef(null);
+    const focusNext = useRef(null);
+    useLayoutEffect(() => {
+        if (focusNext.current == null) return;
+        const next = listRef.current?.querySelectorAll('.library-inspect')[focusNext.current];
+        focusNext.current = null;
+        (next || moreButton.current || listRef.current)?.focus();
+    }, [results]);
+    const agent = agents.find(a => a.agent_id === agentFilter);
+    const statuses = { committed: 'Committed', proposed: 'Proposed', challenged: 'Challenged', deprecated: 'Deprecated (audit)' };
+    const dates = { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days',
+        custom: customFrom && customTo ? customFrom + ' – ' + customTo : customFrom ? 'From ' + customFrom : customTo ? 'Through ' + customTo : '' };
+    const active = {
+        Domain: domainFilter, Status: statuses[statusFilter], Tag: tagFilter,
+        Agent: agent ? agentDisplayName(agent) : agentFilter, Created: dates[datePreset],
+    };
+    const applied = Object.keys(active).filter(key => active[key]);
+    function clearFilter(name) {
+        const clears = key => name === key || name === 'all';
+        const text = clears('Search') ? '' : query;
+        const author = clears('Agent') ? '' : agentFilter;
+        const domain = clears('Domain') ? '' : domainFilter;
+        const tag = clears('Tag') ? '' : tagFilter;
+        const status = clears('Status') ? 'active' : statusFilter;
+        const range = clears('Created') ? {from: '', to: ''} : dateRange;
+        if (clears('Created')) {
+            setDatePreset(''); setCustomFrom(''); setCustomTo(''); setDateRange(range);
+        }
+        setQuery(text); setAgentFilter(author); setDomainFilter(domain); setTagFilter(tag); setStatusFilter(status);
+        loadMemories(text, author, domain, tag, status, range.from, range.to);
+        const target = name === 'Search' || name === 'all' ? searchInput : filterToggle;
+        target.current?.focus();
+    }
+    const remove = (name, compact) => html`<button type="button" class="library-remove" key=${name}
+        aria-label=${'Clear ' + name.toLowerCase() + ' filter: ' + active[name]} onClick=${() => clearFilter(name)}>
+        ${compact && html`<span>${name}: ${active[name]}</span>`}<span aria-hidden="true">×</span>
+    </button>`;
+    const field = (name, control) => html`<div key=${name} class="library-field" data-active=${!!active[name]}>
+        <div>${name}${active[name] && remove(name, false)}</div>${control}
+    </div>`;
+
 
     const toggleSelect = (id, e) => {
         if (e) e.stopPropagation();
@@ -4091,6 +4136,7 @@ function SearchPage({ initial, back, forget, sse }) {
 
     // Start the initial request before a fast filter change can be overwritten by it.
     useLayoutEffect(() => {
+        if (back) searchInput.current?.focus({ preventScroll: true });
         // Deep link: #/search?agent=<id> pre-filters to a single agent's memories
         // (the "View memories" button on the Agents page links here).
         const qs = window.location.hash.split('?')[1];
@@ -4163,10 +4209,12 @@ function SearchPage({ initial, back, forget, sse }) {
                 setSelected(prev => new Set([...prev].filter(id => merged.get(id)?.status !== 'challenged')));
                 if (merged.get(expandedId)?.status !== results.find(m => m.memory_id === expandedId)?.status) setExpandedId(null);
             }
+            // Don't steal focus when someone moved on while the page loaded.
+            if (cursor && document.activeElement === moreButton.current) focusNext.current = results.length;
             setResults([...merged.values()]);
             setSearchCursor(data.next_cursor || '');
             setPartial(!!(data.projection?.partial || data.continuation_required || data.next_cursor ||
-                data.total > merged.size || (text && data.memories?.length === limit)));
+                data.total > merged.size || (text && !data.projection && data.memories?.length >= 100)));
         } catch (err) {
             if (myReq !== reqSeq.current) return;
             // Continuation may fail after access changes. Drop prior evidence
@@ -4181,7 +4229,9 @@ function SearchPage({ initial, back, forget, sse }) {
     }
 
     function resetResults() {
-        if (forget) setDomXfer(null);
+        focusNext.current = null;
+        if (listRef.current) listRef.current.scrollTop = 0;
+        setDomXfer(null);
         setTagResult(null);
         setReviewBatch(null);
         setSearchCursor('');
@@ -4243,7 +4293,7 @@ function SearchPage({ initial, back, forget, sse }) {
         const sourceName = src ? agentDisplayName(src) : agentId.slice(0, 16);
         try {
             const data = await fetchAgentDomains(agentId);
-            if (forget && seq !== reqSeq.current) return;
+            if (seq !== reqSeq.current) return;
             setDomXfer({
                 sourceAgentId: agentId,
                 sourceName,
@@ -4367,79 +4417,76 @@ function SearchPage({ initial, back, forget, sse }) {
                         forget.sendBatch(items);
                     }} />`}
             </div>`}
-            ${back && html`<p class="library-scope">Search beyond the map by content or domain. The map’s timeline and thread filters don’t apply here.</p>`}
-            ${statusFilter === 'challenged' && html`<p class="library-scope">Challenged memories are disputed. Inspect a record to review its source trail. This view is read-only.</p>`}
-            <input class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search by content or domain"
-                   value=${query} onInput=${handleSearch} />
-            <div class="search-filters">
-                <select key="domain" class="filter-select" aria-label="Filter memories by domain" value=${domainFilter} onChange=${handleDomainFilter}>
+            ${back && html`<p class="library-scope">Search beyond the map. Time and thread selections stay on the map.</p>`}
+            <div class="library-tools">
+                <div class="library-query">
+                    ${icons.search}
+                    <input ref=${searchInput} class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search content or domain" value=${query} onInput=${handleSearch} />
+                    ${query && html`<button aria-label="Clear search text" onClick=${() => clearFilter('Search')}>×</button>`}
+                </div>
+                <button ref=${filterToggle} class="btn library-toggle" aria-expanded=${filtersOpen} aria-controls="library-filters" onClick=${() => showFilters(!filtersOpen)}>
+                    Filters${applied.length ? ' · ' + applied.length : ''}<span aria-hidden="true">${filtersOpen ? '▴' : '▾'}</span>
+                </button>
+            </div>
+            <div class="search-filters" role="group" aria-label="Library filters" id="library-filters" hidden=${!filtersOpen}>
+                ${field('Domain', html`<select key="domain" class="filter-select" aria-label="Filter memories by domain" value=${domainFilter} onChange=${handleDomainFilter}>
                     <option value="">All domains</option>
                     ${[...new Set([...domains, domainFilter].filter(Boolean))].map(d => html`<option value=${d}>${d}</option>`)}
-                </select>
-                <select key="lifecycle" class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
+                </select>`)}
+                ${field('Status', html`<select key="lifecycle" class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
                     <option value="active">All (active)</option>
                     <option value="committed">Committed</option>
                     <option value="challenged">Challenged</option>
                     <option value="proposed">Proposed</option>
                     <option value="deprecated">Deprecated (audit)</option>
-                </select>
-                ${(allTags.length > 0 || tagFilter) && html`
-                    <select key="tag" class="filter-select" aria-label="Filter memories by tag" value=${tagFilter} onChange=${handleTagFilter}>
+                </select>`)}
+                ${(allTags.length > 0 || tagFilter) && field('Tag', html`<select key="tag" class="filter-select" aria-label="Filter memories by tag" value=${tagFilter} onChange=${handleTagFilter}>
                         <option value="">All tags</option>
                         ${tagFilter && !allTags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>${tagFilter}</option>`}
                         ${allTags.map(t => html`<option value=${t.tag}>${t.tag} (${t.count})</option>`)}
-                    </select>
-                `}
-                ${agents.length > 0 && html`
-                    <select key="agent" class="filter-select" aria-label="Filter memories by agent" value=${agentFilter} onChange=${handleAgentFilter}>
+                    </select>`)}
+                ${(agents.length > 0 || agentFilter) && field('Agent', html`<select key="agent" class="filter-select" aria-label="Filter memories by agent" value=${agentFilter} onChange=${handleAgentFilter}>
                         <option value="">All agents</option>
-                        ${agents.map(a => html`<option value=${a.agent_id}>${a.name} (${a.agent_id.slice(0, 8)}...)</option>`)}
-                    </select>
-                `}
-                ${agents.length > 0 && statusFilter !== 'challenged' && html`
-                    <button key="transfer" class="btn" style="align-self:center;"
-                        disabled=${!agentFilter}
-                        title=${agentFilter ? 'Review current ownership of a domain where this agent filed memories' : 'Pick an agent first'}
-                        onClick=${() => loadSourceDomains(agentFilter)}>
-                        Transfer domain ownership
-                    </button>
-                `}
-                <select key="created" class="filter-select" aria-label="Filter by when the memory was created" value=${datePreset} onChange=${handleDatePreset} title="Filter by when the memory was created">
+                        ${agentFilter && !agent && html`<option value=${agentFilter}>${agentFilter}</option>`}
+                        ${agents.map(a => html`<option value=${a.agent_id}>${agentDisplayName(a)}${a.agent_id === agentDisplayName(a) ? '' : ' · ' + a.agent_id.slice(0, 8)}</option>`)}
+                    </select>`)}
+                ${field('Created', html`<select key="created" class="filter-select" aria-label="Filter by when the memory was created" value=${datePreset} onChange=${handleDatePreset} title="Filter by when the memory was created">
                     <option value="">Any time</option>
                     <option value="1h">Last hour</option>
                     <option value="24h">Last 24 hours</option>
                     <option value="7d">Last 7 days</option>
                     <option value="30d">Last 30 days</option>
                     <option value="custom">Custom range...</option>
-                </select>
-                ${datePreset === 'custom' && html`
-                    <input type="date" class="filter-select" aria-label="Created on or after" style="min-width:140px;" value=${customFrom} title="From date"
-                        onChange=${e => { setCustomFrom(e.target.value); applyCustomRange(e.target.value, customTo); }} />
-                    <span style="align-self:center;color:var(--text-muted);font-size:12px;">to</span>
-                    <input type="date" class="filter-select" aria-label="Created on or before" style="min-width:140px;" value=${customTo} title="To date"
-                        onChange=${e => { setCustomTo(e.target.value); applyCustomRange(customFrom, e.target.value); }} />
-                `}
-                <select key="sort" class="filter-select" aria-label="Sort memories" disabled=${!!query.trim()} value=${query.trim() ? 'search' : sortOrder} onChange=${handleSort} title="Clear the search text to sort memories">
+                </select>`)}
+                ${field('Sort', html`<select key="sort" class="filter-select" aria-label="Sort memories" disabled=${!!query.trim()} value=${query.trim() ? 'search' : sortOrder} onChange=${handleSort} title="Clear the search text to sort memories">
                     ${query.trim() && html`<option value="search">Search order</option>`}
                     <option value="newest">Newest first</option>
                     <option value="oldest">Oldest first</option>
                     <option value="confidence">Highest confidence</option>
-                </select>
-                <span role="status" class="library-count">${loading ? 'Searching…' : error ? 'Search unavailable' : results.length + ' loaded' + (partial ? ' · Partial results' : '')}</span>
+                </select>`)}
+                ${datePreset === 'custom' && html`<div class="library-range">
+                    <label>From<input type="date" class="filter-select" aria-label="Created on or after" value=${customFrom}
+                        onChange=${e => { setCustomFrom(e.target.value); applyCustomRange(e.target.value, customTo); }} /></label>
+                    <label>Through<input type="date" class="filter-select" aria-label="Created on or before" value=${customTo}
+                        onChange=${e => { setCustomTo(e.target.value); applyCustomRange(customFrom, e.target.value); }} /></label>
+                </div>`}
             </div>
-            <div class="memory-list">
+            ${!filtersOpen && applied.length > 0 && html`<div class="library-applied" role="group" aria-label="Applied filters">
+                ${applied.map(name => remove(name, true))}
+            </div>`}
+            ${statusFilter === 'challenged' && html`<p class="library-scope">Disputed records are read-only. Inspect a memory to review its sources.</p>`}
+            <div class="library-summary">
+                <span role="status" class="library-count">${loading ? 'Searching…' : error ? 'Search unavailable' :
+                    results.length + ' loaded' + (searchCursor ? ' · More to check' : partial ? ' · Partial results' : ' · No more pages')}</span>
+                ${(applied.length || query || datePreset) ? html`<button onClick=${() => clearFilter('all')}>Clear all filters</button>` : null}
+                ${agentFilter && agent && statusFilter !== 'challenged' && html`<button class="library-transfer"
+                    title="Review whole domains where this agent filed memories" onClick=${() => loadSourceDomains(agentFilter)}>Transfer domain ownership</button>`}
+            </div>
+            <div ref=${listRef} class="memory-list" role="region" aria-label="Library results" tabindex="-1">
                 ${error && html`
                     <div style="background:var(--danger-tint);border:1px solid rgba(239,68,68,0.4);color:var(--danger);padding:12px 16px;border-radius:8px;margin-bottom:12px;display:flex;align-items:center;gap:12px;font-size:13px;">
                         <span role="alert" style="flex:1;">Couldn't load memories: ${error}</span>
                         <button class="btn" onClick=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}>Retry</button>
-                    </div>
-                `}
-                ${searchCursor && html`
-                    <div class="info-banner" style="margin-bottom:12px;display:flex;align-items:center;gap:12px;">
-                        <span style="flex:1;">More records are available to check.</span>
-                        <button class="btn" disabled=${loadingOlderSearch} onClick=${loadOlderSearch}>
-                            ${loadingOlderSearch ? 'Searching…' : query.trim() ? 'Load more matches' : 'Load more memories'}
-                        </button>
                     </div>
                 `}
                 ${selected.size > 0 && forget && html`
@@ -4537,17 +4584,24 @@ function SearchPage({ initial, back, forget, sse }) {
                 `; })}
                 ${results.length === 0 && !loading && !error && partial && html`<p>No matches in the records checked so far.</p>`}
                 ${results.length === 0 && !loading && !error && !partial && html`
-                    ${statusFilter === 'challenged' ? html`<p>No challenged memories match these filters.</p>` : (query || agentFilter || domainFilter || tagFilter || datePreset)
+                    ${statusFilter === 'challenged' ? html`<p>No challenged memories match these filters.</p>` : (query || applied.length || datePreset)
                         ? html`<${EmptyState} icon="search"
                             headline="No memories match"
                             hint="Try a shorter term, or clear the filters."
                             actionLabel="Clear search"
-                            onAction=${() => { setQuery(''); setAgentFilter(''); setDomainFilter(''); setTagFilter(''); setStatusFilter('active'); setDatePreset(''); setCustomFrom(''); setCustomTo(''); setDateRange({ from: '', to: '' }); clearSelection(); loadMemories('', '', '', '', 'active', '', ''); }} />`
+                            onAction=${() => clearFilter('all')} />`
                         : html`<${EmptyState} icon="brain"
-                            headline="No memories yet"
-                            hint="Your brain is empty. Import an existing memory export or connect an agent over MCP, and committed memories will show up here to search."
+                            headline="No active memories found"
+                            hint="No active memories are visible. Check the status filter for retired records or import a memory export."
                             actionLabel="Import memories"
                             onAction=${() => { window.location.hash = '#/import'; }} />`}
+                `}
+                ${searchCursor && html`
+                    <div class="library-more">
+                        <button class="btn" ref=${moreButton} aria-disabled=${loadingOlderSearch} onClick=${loadOlderSearch}>
+                            ${loadingOlderSearch ? 'Searching…' : query.trim() ? 'Load more matches' : 'Load more memories'}
+                        </button>
+                    </div>
                 `}
             </div>
             ${domXfer && forget && html`<div class="memory-explorer mx-board-overlay">

@@ -459,6 +459,13 @@
       throw Error("Stale evidence after access denial");
     trail.close();
     await until("closed trail", () => !find(".mx-trail"));
+    const filters = find(".library-toggle");
+    if (filters.getAttribute("aria-expanded") === "true") filters.click();
+    await until("library filter summary", () =>
+      find(".library-applied")?.textContent.includes("Committed"),
+    );
+    filters.click();
+    await until("library controls", () => !find("#library-filters").hidden);
     const lifecycle = find('[aria-label="Filter by memory lifecycle status"]');
     lifecycle.value = "challenged";
     lifecycle.dispatchEvent(new Event("change", { bubbles: true }));
