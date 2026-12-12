@@ -338,11 +338,16 @@ func exercisePipeDisconnectRestart(t *testing.T, source, destination *testChain,
 }
 
 func TestFederatedPipelineDirectMTLSDisconnectRestartExactlyOnce(t *testing.T) {
+	runDirectPipeRestart(t)
+}
+
+func runDirectPipeRestart(t *testing.T) (*testChain, *testChain) {
+	t.Helper()
 	source := newTestChain(t, "pipe-direct-source")
 	destination := newTestChain(t, "pipe-direct-destination")
 	sourceServer := startRestartablePipeServer(t, source, "")
 	destinationServer := startRestartablePipeServer(t, destination, "")
-	defer func() { sourceServer.stop(t); destinationServer.stop(t) }()
+	t.Cleanup(func() { sourceServer.stop(t); destinationServer.stop(t) })
 	federate(t, source, destination, "https://"+destinationServer.address, nil, 4, 0)
 	federate(t, destination, source, "https://"+sourceServer.address, nil, 4, 0)
 	activatePipePeer(t, source, destination, "host")
@@ -359,6 +364,7 @@ func TestFederatedPipelineDirectMTLSDisconnectRestartExactlyOnce(t *testing.T) {
 		destinationServer = startRestartablePipeServer(t, destination, destinationServer.address)
 	}
 	exercisePipeDisconnectRestart(t, source, destination, stopSource, restartSource, stopDestination, restartDestination)
+	return source, destination
 }
 
 func TestFederatedPipelineExactTargetQueuesFromAuthenticatedCacheWhileOffline(t *testing.T) {

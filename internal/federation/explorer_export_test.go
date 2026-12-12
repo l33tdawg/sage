@@ -1,0 +1,56 @@
+//go:build explorerchromium
+
+package federation
+
+import (
+	"crypto/ed25519"
+	"testing"
+	"time"
+
+	"github.com/l33tdawg/sage/internal/store"
+	"github.com/stretchr/testify/require"
+)
+
+// Expose the test stores to the external browser test without importing web
+// into federation. Both operators and both peers exist only in t.TempDir.
+type ExplorerPeer struct {
+	DB                              *store.SQLiteStore
+	Registry                        *store.BadgerStore
+	Operator                        ed25519.PrivateKey
+	Agent, RemoteAgent, RemoteChain string
+	Withdraw                        func()
+}
+
+func ExplorerRestartPair(t *testing.T) []ExplorerPeer {
+	t.Helper()
+	source, destination := runDirectPipeRestart(t)
+	ctx := t.Context()
+	waitPipePeerStatus(t, source, destination)
+	waitPipePeerStatus(t, destination, source)
+	messages, err := pipeSQLite(t, source).ListPipelines(ctx, "", 10)
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	m := messages[0]
+	peer := func(local, remote *testChain, agent, other string) ExplorerPeer {
+		db := pipeSQLite(t, local)
+		// A real local counterpart with an identical ID must not lend its name
+		// to the remote row or pull it into an exact local conversation.
+		seedPipeContactOrdinaryAgent(t, local.mgr, db, local.badger, other, "local namesake", "active", 0, 45)
+		now := time.Now().UTC()
+		require.NoError(t, db.InsertPipeline(ctx, &store.PipelineMessage{
+			PipeID: "local-only", FromAgent: m.FromAgent, ToAgent: m.ToAgent,
+			Payload: "local discussion", Status: "pending", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		}))
+		return ExplorerPeer{DB: db, Registry: local.badger, Operator: local.agentKey,
+			Agent: agent, RemoteAgent: other, RemoteChain: remote.chainID, Withdraw: func() {
+				_, err := local.mgr.ActiveAgreement(remote.chainID)
+				require.NoError(t, err)
+				require.NoError(t, local.badger.UpdateCrossFedStatus(remote.chainID, "revoked"))
+				_, err = local.mgr.ActiveAgreement(remote.chainID)
+				require.Error(t, err)
+				_, err = local.mgr.PeerStatus(ctx, remote.chainID)
+				require.Error(t, err)
+			}}
+	}
+	return []ExplorerPeer{peer(source, destination, m.FromAgent, m.ToAgent), peer(destination, source, m.ToAgent, m.FromAgent)}
+}
