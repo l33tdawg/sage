@@ -9,7 +9,8 @@ import { denseScene, fixture } from "./explorer-scene.mjs";
 import { observeReady, probe } from "./atlas-startup.mjs";
 
 const [, , bundle, count] = process.argv;
-const returning = count === "returning";
+const populated = count === "populated";
+const returning = count === "returning" || populated;
 const startup = count === "startup" || returning;
 const size = Number(count);
 const controller = new AbortController();
@@ -26,7 +27,7 @@ if (
   (!startup && ![250, 500].includes(size))
 )
   throw Error(
-    "Expected profiling .app path and startup, returning, 250 or 500 on macOS",
+    "Expected profiling .app path and startup, returning, populated, 250 or 500 on macOS",
   );
 const contents = resolve(bundle, "Contents");
 const field = (key) =>
@@ -80,6 +81,16 @@ try {
       if (startup) {
         const { stage, ms, id } = JSON.parse(body);
         if (
+          populated &&
+          !expectedID &&
+          stage === "committed" &&
+          Number.isInteger(ms)
+        ) {
+          progress = "verified tasks: " + ms;
+          console.log(progress);
+          return;
+        }
+        if (
           returning &&
           !expectedID &&
           stage === "seeded" &&
@@ -117,7 +128,7 @@ try {
       source.replace(
         "</body>",
         () =>
-          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)})</script></body>`,
+          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2})</script></body>`,
       ),
     );
   }
@@ -171,16 +182,19 @@ try {
   }
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  timer = setTimeout(
-    () => done.reject(Error("Native profile timeout: " + progress)),
-    45000,
-  );
+  const timeout = () => done.reject(Error("Native profile timeout: " + progress));
+  timer = setTimeout(timeout, populated ? 900000 : 45000);
   if (returning) {
     openShell();
     expectedID = await Promise.race([seeded.promise, done.promise]);
     child.off("exit", unexpectedExit);
     await stopShell();
     await installProbe(expectedID);
+    // Ledger commits can take minutes. Do not extend the measured launch.
+    if (populated) {
+      clearTimeout(timer);
+      timer = setTimeout(timeout, 45000);
+    }
   }
   const launch = performance.now();
   openShell();

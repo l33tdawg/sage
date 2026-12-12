@@ -155,6 +155,46 @@ without a report. The runner now records the last observed phase, page
 visibility and draw count for this timeout. The final 500-memory run passed
 including picking after motion. Neither timeout has a confirmed cause.
 
+### Installed profiling build with 250 committed tasks
+
+Pass the path to a disposable copy of the dedicated profiling build. Allow
+several minutes for consensus; the measured relaunch starts after the last
+commit and shutdown.
+
+```sh
+node web/testdata/atlas-native.mjs "/path/to/Applications/SAGE Native Preview.app" populated
+```
+
+This extends the two-task check to a full Explorer window. The probe files
+the target first, then up to five submissions at a time across four more
+domains. It checks each exact card and rejects duplicate IDs. It never
+resubmits on a lost receipt. On relaunch, all 250 rows, an attached canvas
+that drew the brain, and the oldest task must be present before inspection.
+Only the population phase gets the longer timeout.
+
+**December 13, 2026 · Apple M5 Max, macOS 27.2.1 · 5ead85ec**. A local
+unsigned UDZO image was mounted read-only, the profiling app copied with
+`ditto` to a temporary Applications directory and the image ejected.
+The shell and daemon ran from that copy. The checkout UI with the probe
+was served through `SAGE_UI_DIR`; this does not qualify embedded release
+assets, a signed installation or a mixed production workload.
+
+| Committed tasks | Launch to observed ready | Poll width | Ready to map upper bound | Try v12 to map | Source to ownership | Back |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 250 | 367 ms | 11 ms | 450 ms | 92 ms | 48 ms | 32 ms |
+
+The inspector showed the original ID and Planned status; Back restored
+focus. This is a single functional observation. Five separate synthetic
+500-record runs on the earlier staged shell with the same checkout UI
+did not reproduce the previous stalls. A sixth synthetic run from the
+installed profile with UI at `5e48bc3c` also passed: median 17 ms, maximum
+19 ms between draws, correct pick after simulated Reduce Motion. Draw gaps
+do not measure presentation. The cause of the earlier timeouts remains open.
+
+SHA-256: DMG `ab46fbb74f05d283acccf7bd6fdeb249c4d61af645331f553ff8f2d2a91b407f`;
+shell `b0c1d4860d40b6ad0755344a506e50eb40f901e0caaf98d3e3b1b527b72e5a97`;
+daemon `09264bae10add001a42c273d5e84623727e67762770b52c6eae1f770bf0e9813`.
+
 ## Matched WebKit and Chromium runs
 
 Run these separately from the checkout on an idle Mac with the console unlocked, Swift available and Playwright Chromium installed:

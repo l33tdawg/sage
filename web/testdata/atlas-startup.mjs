@@ -64,7 +64,7 @@ export async function observeReady(home, origin, start, signal) {
 // Serialized into a temporary dashboard entry page. The returning-user
 // fixture uses the app's own submission and receipt checks in the first
 // launch. No endpoint overrides or production timing hooks.
-export async function probe(report, mode) {
+export async function probe(report, mode, count) {
   const post = (stage, ms, id) =>
     fetch(report, {
       method: "POST",
@@ -107,10 +107,10 @@ export async function probe(report, mode) {
     await wait(() => find('[aria-label="Close setup"]')).then((b) => b.click());
     await wait(() => find(".mx-switch"));
     if (!(await fetchOnboarding()).done) throw Error("setup");
-    let id;
-    for (const content of [title, "Review the January forecast"]) {
+    const ids = new Set();
+    async function create(content, domain) {
       stage = "create";
-      const result = await submitTask(content, "general");
+      const result = await submitTask(content, domain);
       if (result.step !== "checking") {
         stage = result.step;
         throw Error(stage);
@@ -125,7 +125,26 @@ export async function probe(report, mode) {
           await new Promise((r) => setTimeout(r, 250));
         }
       }
-      id ??= result.record.id;
+      if (ids.has(result.record.id)) throw Error("Duplicate commitment");
+      ids.add(result.record.id);
+      return result.record.id;
+    }
+    // Commit the target first so that a lookup cannot pass by defaulting
+    // to the latest task. Never retry a submission on an ambiguous result.
+    const id = await create(title, "general");
+    const domains = ["operations", "support", "inventory", "planning"];
+    for (let i = 1; i < count; i += 5) {
+      await Promise.all(
+        Array.from({ length: Math.min(5, count - i) }, (_, j) => {
+          const n = i + j;
+          return create(
+            "Review the January forecast for location " + n,
+            count === 2 ? "general" : domains[n % domains.length],
+          );
+        }),
+      );
+      if (count > 2 && (ids.size % 25 === 1 || ids.size === count))
+        await post("committed", ids.size);
     }
     await post("seeded", 0, id);
   }
@@ -158,7 +177,7 @@ export async function probe(report, mode) {
           alert: !!find("[role=alert]"),
           modal: !!find("[aria-modal=true]"),
         });
-      if (!drawn?.isConnected || !row) return;
+      if (!drawn?.isConnected || !row || rows.length !== count) return;
       row.scrollIntoView({ block: "nearest" });
       return row;
     });
