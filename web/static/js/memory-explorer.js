@@ -13,6 +13,7 @@ import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
 import {
   useMapDisplay,
+  PanelDivider,
   swatch,
   backingLabel,
   recordAge,
@@ -766,6 +767,7 @@ function Workspace({
           ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
         </div>
       </section>
+      <${PanelDivider} display=${display} details=${true} />
       <${Inspector}
         disputes=${library && (() => openLibrary("challenged"))}
         loadedAt=${loadedAt}

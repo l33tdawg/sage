@@ -1,4 +1,4 @@
-const { useState, useRef, useMemo } = preactHooks;
+const { useState, useRef, useMemo, useLayoutEffect } = preactHooks;
 const html = window.html;
 
 // Persist display choices only. In particular no domain labels, selected IDs,
@@ -14,6 +14,8 @@ function displayOptions(value) {
       ? value.signal
       : "none",
     legend: value?.legend !== false,
+    detailsWidth: validSize(value?.detailsWidth, 310, 640),
+    legendHeight: validSize(value?.legendHeight, 80, 480),
     opacity:
       Number.isInteger(value?.opacity) &&
       value.opacity >= 0 &&
@@ -23,6 +25,9 @@ function displayOptions(value) {
     text: ["compact", "large"].includes(value?.text) ? value.text : "standard",
     flowOff: value?.flowOff === true,
   };
+}
+function validSize(n, min, max) {
+  return Number.isInteger(n) && n >= min && n <= max ? n : undefined;
 }
 function read() {
   try {
@@ -145,6 +150,136 @@ export function swatch(name) {
   ></i>`;
 }
 
+// The divider controls its parent layout. Keep drag previews local to the
+// layout so a pointer move never re-renders the graph or writes storage.
+export function PanelDivider({ display, details = false, rows }) {
+  const handle = useRef(),
+    drag = useRef();
+  const key = details ? "detailsWidth" : "legendHeight";
+  const prop = details ? "--mx-details-width" : "--mx-legend-height";
+  const saved = display.value[key];
+  const min = details ? 310 : 80;
+  const label = details ? "Memory details width" : "Domain legend height";
+  const [limits, setLimits] = useState({ max: min, value: min });
+  const { max, value } = limits;
+  const clamp = (n) => Math.max(min, Math.min(max, Math.round(n)));
+  useLayoutEffect(() => {
+    const el = handle.current,
+      parent = el.parentElement;
+    const target = details ? el.nextElementSibling : el.previousElementSibling;
+    function measure() {
+      const available = details
+        ? Math.min(640, parent.clientWidth - 424)
+        : Math.min(480, Math.floor(innerHeight * 0.6), target.scrollHeight);
+      const max = Math.max(min, available);
+      const normal = details
+        ? Math.min(420, Math.round(parent.clientWidth * 0.3))
+        : 144;
+      const value = Math.min(max, Math.max(min, saved ?? normal));
+      if (!drag.current) parent.style.setProperty(prop, value + "px");
+      setLimits((old) =>
+        old.max === max && old.value === value ? old : { max, value },
+      );
+    }
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(parent);
+    if (!details) ro.observe(target);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+      parent.style.removeProperty(prop);
+    };
+  }, [saved, details, rows]);
+  function save(n) {
+    display.change({ [key]: n });
+  }
+  function move(e) {
+    const start = drag.current;
+    if (!start || start.id !== e.pointerId) return;
+    const delta = details ? start.x - e.clientX : e.clientY - start.y;
+    if (!start.moved && Math.abs(delta) < 3) return;
+    start.moved = true;
+    start.preview = clamp(start.size + delta / start.scale);
+    handle.current.parentElement.style.setProperty(prop, start.preview + "px");
+    handle.current.setAttribute("aria-valuenow", start.preview);
+  }
+  function finish(e, commit) {
+    const start = drag.current;
+    if (!start || (e && start.id !== e.pointerId)) return;
+    drag.current = null;
+    const el = handle.current;
+    if (el.hasPointerCapture(start.id)) el.releasePointerCapture(start.id);
+    const next = commit ? clamp(start.preview) : value;
+    el.parentElement.style.setProperty(prop, next + "px");
+    el.setAttribute("aria-valuenow", next);
+    if (!commit) return;
+    if (!start.moved) toggle();
+    else if (next !== value) save(next);
+  }
+  function toggle() {
+    // A tap provides the same expand/reset shortcut without a drag.
+    save(saved == null ? (value === max ? min : max) : undefined);
+  }
+  function keyboard(e) {
+    if (e.key === "Escape" && drag.current) {
+      e.preventDefault();
+      finish(null, false);
+      return;
+    }
+    if (drag.current) return;
+    const step = e.shiftKey ? 64 : 16;
+    const smaller = details ? "ArrowRight" : "ArrowUp";
+    const larger = details ? "ArrowLeft" : "ArrowDown";
+    if (![smaller, larger, "Home", "End", "Enter", " "].includes(e.key)) return;
+    e.preventDefault();
+    if (e.key === " ") toggle();
+    else if (e.key === "Enter") save(undefined);
+    else
+      save(
+        e.key === "Home"
+          ? min
+          : e.key === "End"
+            ? max
+            : clamp(value + (e.key === larger ? step : -step)),
+      );
+  }
+  return html`<div
+    ref=${handle}
+    class=${details ? "mx-divider mx-column-divider" : "mx-divider mx-legend-divider"}
+    role="separator"
+    tabindex="0"
+    aria-orientation=${details ? "vertical" : "horizontal"}
+    aria-label=${label}
+    aria-valuemin=${min}
+    aria-valuemax=${max}
+    aria-valuenow=${value}
+    aria-description="Drag or use arrow keys. Space switches size. Enter restores the default size."
+    title=${label + " · Drag or use arrow keys. Click to " + (saved != null ? "reset." : value === max ? "shrink." : "expand.")}
+    data-fixed=${max === min ? "yes" : "no"}
+    onKeyDown=${keyboard}
+    onPointerDown=${(e) => {
+      if (e.button !== 0 || !e.isPrimary || drag.current) return;
+      const el = e.currentTarget;
+      el.focus({ preventScroll: true });
+      el.setPointerCapture(e.pointerId);
+      drag.current = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        size: value,
+        preview: value,
+        scale: el.getBoundingClientRect().width / el.offsetWidth,
+      };
+    }}
+    onPointerMove=${move}
+    onPointerUp=${(e) => finish(e, true)}
+    onPointerCancel=${(e) => finish(e, false)}
+    onLostPointerCapture=${(e) => finish(e, false)}
+  />`;
+}
+
 export function DomainLegend({ records, focus, scope, display }) {
   const { flat, legend } = display.value;
   const rows = useMemo(() => {
@@ -176,6 +311,7 @@ export function DomainLegend({ records, focus, scope, display }) {
       html`<ul aria-label="Visible memories by domain" tabindex="0">
           ${rows.map(([name, total]) => html`<li key=${name}>${swatch(name)}<span>${name || "No domain"}</span><b>${total.toLocaleString()}</b></li>`)}
         </ul>
+        <${PanelDivider} display=${display} rows=${rows} />
         <small
           >Colors can repeat. Use domain names to identify records. Lines show
           recorded relationships.</small

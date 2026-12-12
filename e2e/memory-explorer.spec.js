@@ -6982,6 +6982,97 @@ function coloredGraph() {
   copy.edges.push({ source: "1", target: "0", type: "refines" });
   return copy;
 }
+test("panel sizing supports pointer cancellation, keyboard, persistence and responsive reset", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1420, height: 960 });
+  const data = denseScene(90);
+  data.nodes.forEach((n, i) => (n.domain = "Project " + i));
+  await open(page, data);
+  const width = page.getByRole("separator", { name: "Memory details width" });
+  const height = page.getByRole("separator", { name: "Domain legend height" });
+  const details = page.locator("aside");
+  const legend = page.getByRole("list", { name: "Visible memories by domain" });
+  const size = async (el) => Math.round((await el.boundingBox()).width);
+  const defaultWidth = await size(details);
+  const selected = await details.locator("blockquote").textContent();
+  const canvas = await page.locator(".mx-map canvas").elementHandle();
+  const stored = () =>
+    page.evaluate((key) => JSON.parse(localStorage.getItem(key)), displayKey);
+  async function drag(el, dx, dy, cancel = false) {
+    await el.scrollIntoViewIfNeeded();
+    const b = await el.boundingBox(),
+      x = b.x + b.width / 2,
+      y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 4 });
+    if (cancel) await page.keyboard.press("Escape");
+    await page.mouse.up();
+  }
+  await width.click();
+  expect(await size(details)).toBe(640);
+  await width.click();
+  expect(await size(details)).toBe(defaultWidth);
+  await page.locator(".mx-options-toggle").click();
+  await page.getByText("Reset display").click();
+  await page.locator(".mx-options-toggle").click();
+  await drag(width, -72, 0, true);
+  expect(await size(details)).toBe(defaultWidth);
+  expect(await stored()).toBeNull();
+  await drag(width, -72, 0);
+  expect(await size(details)).toBe(defaultWidth + 72);
+  await width.press("ArrowRight");
+  expect(await size(details)).toBe(defaultWidth + 56);
+  expect((await stored()).detailsWidth).toBe(defaultWidth + 56);
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Memory colors").selectOption("domain");
+  await expect(height).toBeVisible();
+  await height.press("Space");
+  expect((await legend.boundingBox()).height).toBe(480);
+  await height.press("Space");
+  await height.press("ArrowDown");
+  expect((await legend.boundingBox()).height).toBe(160);
+  await drag(height, 0, 90);
+  expect((await legend.boundingBox()).height).toBe(250);
+  expect(await stored()).toMatchObject({
+    detailsWidth: defaultWidth + 56,
+    legendHeight: 250,
+  });
+  await page.getByLabel("Search loaded memories").fill("Finding 89");
+  await expect(height).toHaveCount(0);
+  await page.getByLabel("Search loaded memories").fill("");
+  await expect(height).toHaveAttribute("aria-valuenow", "250");
+  await expect(details.locator("blockquote")).toHaveText(selected);
+  expect(await canvas.evaluate((c) => c.isConnected)).toBe(true);
+  await page.reload();
+  await expect(width).toHaveAttribute(
+    "aria-valuenow",
+    String(defaultWidth + 56),
+  );
+  await expect(height).toHaveAttribute("aria-valuenow", "250");
+  await width.press("End");
+  expect(await size(details)).toBe(640);
+  await page.setViewportSize({ width: 960, height: 600 });
+  await expect.poll(() => size(details)).toBeLessThan(540);
+  await page.setViewportSize({ width: 350, height: 650 });
+  await expect(width).toHaveCount(0);
+  await expect(height).toBeVisible();
+  await height.press("Home");
+  expect((await legend.boundingBox()).height).toBe(80);
+  await height.press("Enter");
+  expect((await legend.boundingBox()).height).toBe(144);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(350);
+  await page.setViewportSize({ width: 1420, height: 960 });
+  await expect(width).toHaveAttribute("aria-valuenow", "640");
+  await page.locator(".mx-options-toggle").click();
+  await page.getByText("Reset display").click();
+  expect(await size(details)).toBe(defaultWidth);
+  expect(await stored()).toBeNull();
+});
+
 test("domain colors count distinct visible records, restore preferences and reset without losing evidence", async ({
   page,
 }) => {
@@ -7141,6 +7232,8 @@ test("map preferences reject unsupported values and never start motion from stor
         key,
         JSON.stringify({
           opacity: 300,
+          detailsWidth: 999999,
+          legendHeight: "400",
           flat: "yes",
           typed: 1,
           colors: "true",

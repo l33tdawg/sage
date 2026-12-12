@@ -126,6 +126,31 @@
     await wait(250);
     if (!frame().every((value, i) => value === settled[i]))
       throw Error("Brain still moving after keyboard rotation");
+    const divider = find(".mx-column-divider");
+    if (matchMedia("(max-width: 940px)").matches) {
+      if (
+        divider.offsetWidth ||
+        find(".mx-layout").scrollWidth > find(".mx-layout").clientWidth + 1
+      )
+        throw Error("Zoomed inspector did not stack");
+    } else {
+      const details = find(".mx-layout aside");
+      const before = details.offsetWidth;
+      const resize = (key) =>
+        divider.dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true }),
+        );
+      resize("ArrowLeft");
+      await until(
+        "wider inspection panel",
+        () => details.offsetWidth === before + 16,
+      );
+      resize("Enter");
+      await until(
+        "restored inspection panel",
+        () => details.offsetWidth === before,
+      );
+    }
     find(".mx-options-toggle").click();
     const surface = await until("brain options", () =>
       find(".mx-options input"),
