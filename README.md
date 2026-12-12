@@ -324,7 +324,8 @@ uses re-enrollment; historical memory authorship is preserved.
 [SAGE Secrets](docs/reference/secrets.md) stores single-line secrets locally
 under an independent passphrase. Share only the opaque reference. MCP write
 tools and REST memory submission reject common credential patterns without
-echoing the matched text. No consensus change. Container:
+echoing the matched text. Updates SQLite to 1.64.0, Go crypto and sys,
+Playwright to 1.65.2 and setup-node to 7.2.0. No consensus change. Container:
 `ghcr.io/l33tdawg/sage:11.26.1`. SDK 11.26.1.
 
 ## What's New in v11.26.0

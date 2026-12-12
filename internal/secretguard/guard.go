@@ -7,7 +7,7 @@ import "regexp"
 const Guidance = "Never put passwords, tokens or private keys in SAGE tools, memories or messages. Ask the operator to store them locally with sage-gui secrets put. Share only the returned sage://secrets/ reference; it grants no access."
 const Rejection = "Possible credential detected. " + Guidance
 
-var credential = regexp.MustCompile("(?i)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\\bBearer\\s+[a-z0-9._~+/=-]{12,}|\\b(?:gh[pousr]_[a-z0-9]{30,}|github_pat_[a-z0-9_]{30,}|sk-[a-z0-9_-]{24,})")
+var credential = regexp.MustCompile(`(?i)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\bBearer\s+[a-z0-9._~+/=-]{12,}|\b(?:gh[pousr]_[a-z0-9]{30,}|github_pat_[a-z0-9_]{30,}|sk-[a-z0-9_-]{24,})`)
 
 const field = "(?:password|passwd|passphrase|api[ _-]?key|access[ _-]?token|client[ _-]?secret|token)"
 

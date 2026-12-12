@@ -17,10 +17,10 @@ import (
 )
 
 const secretUsage = "secrets init | put | show <reference> | delete <reference>"
-const secretPrefix = "sage://secrets/"
+const referenceScheme = "sage://secrets/"
 
 func secretID(ref string) (string, error) {
-	id, ok := strings.CutPrefix(ref, secretPrefix)
+	id, ok := strings.CutPrefix(ref, referenceScheme)
 	if ok && len(id) == 32 && strings.ToLower(id) == id {
 		if _, err := hex.DecodeString(id); err == nil {
 			return id, nil
@@ -117,13 +117,18 @@ func runSecrets(args []string) error {
 		_, e = fmt.Println(ref)
 		return e
 	}
-	value, err := loadSecret(dir, v, id)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	value, err := loadSecret(root, v, id)
 	if err != nil {
 		return err
 	}
 	defer clear(value)
 	if args[0] == "delete" {
-		return os.Remove(filepath.Join(dir, id))
+		return root.Remove(id)
 	}
 	_, err = fmt.Fprintf(os.Stdout, "%s\n", value)
 	return err
@@ -161,11 +166,11 @@ func putSecret(dir string, v *vault.Vault, value []byte) (string, error) {
 		_ = os.Remove(path)
 		return "", err
 	}
-	return secretPrefix + id, nil
+	return referenceScheme + id, nil
 }
 
-func loadSecret(dir string, v *vault.Vault, id string) ([]byte, error) {
-	data, err := os.ReadFile(filepath.Join(dir, id))
+func loadSecret(root *os.Root, v *vault.Vault, id string) ([]byte, error) {
+	data, err := root.ReadFile(id)
 	if err != nil {
 		return nil, err
 	}
