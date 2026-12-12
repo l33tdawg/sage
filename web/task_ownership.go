@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/l33tdawg/sage/internal/memory"
@@ -36,6 +37,17 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 	}
 	if err != nil || snapshot == nil {
 		writeError(w, http.StatusServiceUnavailable, "Cannot load task")
+		return
+	}
+	// The exact card can be older than the bounded board. ReadTaskOwnership
+	// ties its mutable workflow fields to this verified record's identity.
+	if r.URL.Query().Get("card") == "true" {
+		writeJSONResp(w, http.StatusOK, struct {
+			*store.TaskOwnership
+			Content   string    `json:"content"`
+			Provider  string    `json:"provider"`
+			CreatedAt time.Time `json:"created_at"`
+		}{snapshot, task.Content, task.Provider, task.CreatedAt})
 		return
 	}
 	writeJSONResp(w, http.StatusOK, snapshot)

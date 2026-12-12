@@ -80,14 +80,21 @@ func TestTaskOwnershipCanonicalVisibility(t *testing.T) {
 	task := seedAppV30NoticeTask(t, f, "ownership", uint8(store.ClearancePublic))
 	r := testRouter(f.handler)
 	get := func(actor string, status int) {
-		req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/tasks/ownership/ownership", nil)
-		signAgentGET(t, req, f.keys[actor])
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		require.Equal(t, status, w.Code, w.Body.String())
-		if status != 200 {
-			require.NotContains(t, w.Body.String(), f.ids["member"])
-			require.NotContains(t, w.Body.String(), "notices")
+		for _, suffix := range []string{"", "?card=true"} {
+			req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/tasks/ownership/ownership"+suffix, nil)
+			signAgentGET(t, req, f.keys[actor])
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			require.Equal(t, status, w.Code, w.Body.String())
+			if status != 200 {
+				require.NotContains(t, w.Body.String(), task.Content)
+				require.NotContains(t, w.Body.String(), f.ids["member"])
+				require.NotContains(t, w.Body.String(), "notices")
+			} else if suffix != "" {
+				require.Contains(t, w.Body.String(), task.Content)
+			} else {
+				require.NotContains(t, w.Body.String(), `"content":`)
+			}
 		}
 	}
 	get("member", 403)

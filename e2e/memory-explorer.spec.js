@@ -794,7 +794,7 @@ test("library inspects exact off-map evidence and restores a fresh map", async (
       },
     }),
   );
-  await page.route(`**/tasks/${taskId}/ownership`, (route) =>
+  await page.route(`**/tasks/${taskId}/ownership*`, (route) =>
     route.fulfill({ json: { ...libraryTask, assignee: "Mira", notices: [] } }),
   );
   await page.route("**/dashboard/pipeline?**", (route) =>
@@ -834,6 +834,23 @@ test("library inspects exact off-map evidence and restores a fresh map", async (
     await page.keyboard.press("Escape");
     await expect(button(action)).toBeFocused();
   }
+  await page.route(`**/tasks/${taskId}/ownership?card=true`, (route) =>
+    route.fulfill({
+      json: {
+        ...libraryTask,
+        assignee: "Mira",
+        notices: [],
+        task_status: "in_progress",
+      },
+    }),
+  );
+  await button("Task ownership").click();
+  await button("Open board card").click();
+  await expect(dialog.locator(".kanban-card")).toContainText(
+    libraryTask.content,
+  );
+  await button("Close").click();
+  await expect(button("Collapse details")).toBeVisible();
   await button("Back to map").click();
   await expect(page.getByRole("searchbox")).toHaveValue("Archived");
   await expect(page.getByRole("combobox", { name: "Domain" })).toHaveValue(
@@ -2252,3 +2269,86 @@ for (const mode of ["changed", "ok", "access", "unknown"]) {
     ]);
   });
 }
+
+test("exact board card reopens old work without guessing by title and returns to fresh history", async ({
+  page,
+}) => {
+  const tasks = structuredClone(evidenceGraph);
+  tasks.nodes[3].content = "Same title";
+  tasks.nodes[0] = {
+    ...tasks.nodes[3],
+    id: "other",
+    created_at: "2024-01-01T01:00:00Z",
+  };
+  const send = await liveShell(page, (r) => r.fulfill({ json: tasks }));
+  let state = "done",
+    mode = "ok",
+    reads = 0;
+  const writes = [];
+  await page.route(`**/tasks/${taskId}/ownership*`, (r) => {
+    const card = r.request().url().endsWith("?card=true");
+    if (!card) reads++;
+    if (mode === "missing") return r.fulfill({ status: 404 });
+    return r.fulfill({
+      json: {
+        memory_id: mode === "wrong" ? "other" : taskId,
+        submitting_agent: "Lin",
+        domain_tag: "Design",
+        task_status: state,
+        assignee: "Mira",
+        notices: [],
+        ...(card
+          ? {
+              content: "[TASK] Same title · original details",
+              provider: "codex",
+              created_at: "2020-01-01T00:00:00Z",
+            }
+          : {}),
+      },
+    });
+  });
+  await page.route("**/tasks/*/status", (r) => {
+    writes.push(new URL(r.request().url()).pathname);
+    state = r.request().postDataJSON().task_status;
+    return r.fulfill({ json: { task_status: state } });
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.getByRole("searchbox").fill("Same title");
+  await button("Task ownership").click();
+  await button("Open board card").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".kanban-card.status-done")).toContainText(
+    "original details",
+  );
+  await expect(dialog).toContainText(taskId);
+  await expect(dialog.getByText("Attributed to Mira").first()).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 820 });
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await dialog.getByLabel(/Change status for/).selectOption("planned");
+  await expect(dialog).toContainText("Board updated.");
+  await expect(dialog.locator(".kanban-card.status-planned")).toBeVisible();
+  expect(writes).toEqual([`/v1/dashboard/tasks/${taskId}/status`]);
+  await button("Back to ownership").click();
+  await expect(dialog.locator("dd").first()).toHaveText("Planned");
+  expect(reads).toBe(2);
+  await button("Open board card").click();
+  await expect(dialog).toContainText("original details");
+  mode = "wrong";
+  await button("Refresh card").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("original details");
+  mode = "missing";
+  await button("Refresh card").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.locator(".kanban-card")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("searchbox")).toHaveValue("Same title");
+  mode = "ok";
+  await button("Task ownership").click();
+  await button("Open board card").click();
+  await expect(dialog.locator(".kanban-card")).toBeVisible();
+  await send("access");
+  await expect(dialog).toHaveCount(0);
+});

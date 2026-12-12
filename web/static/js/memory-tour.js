@@ -52,7 +52,7 @@ function buildSteps(root, { empty, partial, historical }) {
     add(
       "ownership",
       "Trace responsibility",
-      "Review changes recorded on this node, including who picked up work and who closed it when known. Assignment notices and acknowledgments are listed separately.",
+      "Review who picked up work and who closed it when known. Open board card shows the current task by ID, even for older completed work. Back to ownership refreshes its history.",
       "Inspect ownership",
     );
     add(

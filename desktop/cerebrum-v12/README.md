@@ -46,6 +46,8 @@ At **Latest**, choose **View source trail** to inspect the full record, creation
 
 The source map centers the current record. Arrows point from **S** (declared source) toward the center and from the center toward **D** (derived record). A **!** marks a challenged neighbor. Focus a numbered point to highlight its list entry, then press Enter to follow it. Each side shows up to four records at once; page through larger sets beside each heading. Drag or use the arrow keys to rotate. Reduce Motion keeps the arrows without the moving pulse. Close or press Escape to return to the same explorer selection and filters.
 
+Choose **Open board card** in the explorer’s ownership history to inspect or update that exact task. This works from the map and library, even for completed work outside the board’s recent window. **Back to ownership** requests fresh history. **Close** returns to the original view. Unavailable or mismatched records never fall back to a title search.
+
 At **Latest**, select a task → **Task ownership**, or choose **Ownership** on the task board. The latest 100 local changes show assignments, pickup, completion, dropping and reopening in reverse event order. Agent actions identify the acting agent. Board actions don’t identify an individual operator. History starts with changes recorded by this build on this node. These are local records, not consensus proofs.
 
 Up to 100 retained assignment notices appear separately in descending version order. Notice creation can occur after assignment. Acknowledgment is separate from pickup, and terminal attribution does not prove who closed a task. A gap may reflect an unassignment or other transition; it is not evidence of another owner.

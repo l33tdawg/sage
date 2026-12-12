@@ -2,6 +2,7 @@ import { fetchTaskOwnership, fetchPipeline } from "./api.js?v=1";
 
 const { useEffect, useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
+export const TaskCardContext = preact.createContext(null);
 const labels = new Map([
   ["planned", "Planned"],
   ["in_progress", "In progress"],
@@ -16,12 +17,13 @@ const time = (value) =>
 // Never merge a response with a different graph record. An assignment, an
 // acknowledgment and a pickup are distinct; only an agent status event
 // can identify an agent who closed the work.
-async function taskSnapshot(record) {
-  const t = await fetchTaskOwnership(record.id);
+export async function taskSnapshot(record, card = false, signal) {
+  const t = await fetchTaskOwnership(record.id, card, signal);
   if (
     t.memory_id !== record.id ||
     t.domain_tag !== record.domain ||
     t.submitting_agent !== record.agent ||
+    (card && (typeof t.content !== "string" || !labels.has(t.task_status))) ||
     typeof t.assignee !== "string" ||
     (t.changes !== undefined &&
       (!Array.isArray(t.changes) ||
@@ -375,6 +377,8 @@ function MessageSearch({
 
 function Evidence({ request, records, close, select }) {
   const dialog = useRef();
+  const renderCard = preactHooks.useContext(TaskCardContext);
+  const [card, showCard] = useState(false);
   const [state, setState] = useState({ loading: true });
   const { kind, record, pair } = request;
   const [query, setQuery] = useState("");
@@ -392,11 +396,12 @@ function Evidence({ request, records, close, select }) {
     return () => el.close();
   }, []);
   useEffect(() => {
+    if (card) return;
     let live = true;
     const controller = new AbortController();
     const pending =
       kind === "task"
-        ? taskSnapshot(record)
+        ? taskSnapshot(record, false, controller.signal)
         : messagePage(records, record, attempt, controller.signal, pair);
     pending
       .then((data) => {
@@ -409,7 +414,13 @@ function Evidence({ request, records, close, select }) {
       live = false;
       controller.abort();
     };
-  }, [attempt, kind, record, pair]);
+  }, [attempt, kind, record, pair, card]);
+  function switchView(next) {
+    setState({ loading: true });
+    showCard(next);
+    dialog.current.scrollTop = 0;
+    dialog.current.querySelector("h2").focus({ preventScroll: true });
+  }
   function go(id) {
     dialog.current.close();
     select(id);
@@ -422,7 +433,7 @@ function Evidence({ request, records, close, select }) {
   >
     <div class="mx-row">
       <h2 id="mx-evidence-title" tabindex="-1">
-        ${kind === "task" ? "Task ownership" : "Agent messages"}
+        ${card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
@@ -433,6 +444,7 @@ function Evidence({ request, records, close, select }) {
     }
     ${
       record &&
+      !card &&
       !state.failed &&
       html`<p>${record.content}</p>
         <small
@@ -441,12 +453,17 @@ function Evidence({ request, records, close, select }) {
         >`
     }
     ${
-      state.loading
-        ? html`<p role="status">Loading…</p>`
-        : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" ? html`<${TaskDetails} task=${state.data} />` : html`<${MessageSearch} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
-            <button onClick=${() => load()}>
-              ${state.failed ? "Try again" : "Refresh records"}
-            </button>`
+      card
+        ? html`<button onClick=${() => switchView(false)}>
+              Back to ownership</button
+            >${renderCard(record)}`
+        : state.loading
+          ? html`<p role="status">Loading…</p>`
+          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" ? html`<${TaskDetails} task=${state.data} />` : html`<${MessageSearch} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+              ${kind === "task" && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
+              <button onClick=${() => load()}>
+                ${state.failed ? "Try again" : "Refresh records"}
+              </button>`
     }
   </dialog>`;
 }

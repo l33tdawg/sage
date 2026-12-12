@@ -176,7 +176,19 @@
       !entries[2].textContent.includes("Completed by Aster")
     )
       throw Error("Task closer or subsequent handoff missing");
-    changes.closest("dialog").close();
+    button("Open board card").click();
+    const card = await until("exact task card", () =>
+      find(".mx-board-card .kanban-card"),
+    );
+    if (
+      !card.textContent.includes("handoff") ||
+      !find(".mx-board-card").textContent.includes("Birch")
+    )
+      throw Error("Expected the reopened task and current assignee");
+    button("Back to ownership").click();
+    (await until("revalidated history", () => find(".mx-changes")))
+      .closest("dialog")
+      .close();
     await until("closed history", () => !find(".mx-changes"));
     button("Search messages").click();
     const lookup = await until("message lookup", () =>

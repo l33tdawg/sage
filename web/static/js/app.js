@@ -1,5 +1,5 @@
 import { MemoryExplorer } from './memory-explorer.js?v=2';
-import { Evidence } from './memory-evidence.js?v=1';
+import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
@@ -3158,7 +3158,7 @@ const TASK_COLUMNS = [
     { key: 'dropped', label: 'Dropped', color: 'var(--danger)', icon: '✕' },
 ];
 
-function TasksPage({ sse }) {
+function TasksPage({ sse, focusRecord }) {
     const [tasks, setTasks] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -3174,7 +3174,7 @@ function TasksPage({ sse }) {
     const [showOldDone, setShowOldDone] = useState(false);
     const [agentList, setAgentList] = useState([]);
     const [clearingColumn, setClearingColumn] = useState('');
-    const [expandedTasks, setExpandedTasks] = useState(new Set());
+    const [expandedTasks, setExpandedTasks] = useState(new Set(focusRecord ? [focusRecord.id] : []));
     const [editingTask, setEditingTask] = useState('');
     const [editContent, setEditContent] = useState('');
     const [savingTask, setSavingTask] = useState('');
@@ -3247,6 +3247,7 @@ function TasksPage({ sse }) {
     const [pipePending, setPipePending] = useState(0);
     const [ownership, setOwnership] = useState(null);
     useEffect(() => {
+        if (focusRecord) return;
         const onHash = () => setTab(isMessagesHash() ? 'messages' : 'board');
         window.addEventListener('hashchange', onHash);
         return () => window.removeEventListener('hashchange', onHash);
@@ -3254,6 +3255,7 @@ function TasksPage({ sse }) {
     // Keep the Messages badge live while the user is on the Board; on the
     // Messages tab PipelineView's own 10s refresh reports counts via onStats.
     useEffect(() => {
+        if (focusRecord) return;
         const poll = () => fetchPipelineStats().then(d => setPipePending((d.stats && d.stats.pending) || 0)).catch(() => {});
         poll();
         if (tab === 'messages') return;
@@ -3275,7 +3277,25 @@ function TasksPage({ sse }) {
         return () => clearInterval(id);
     }, [tab]);
 
+    const [cardBusy, setCardBusy] = useState(false);
+    const [cardNote, setCardNote] = useState('');
+    async function updateFocusedCard(write, matches) {
+        if (cardBusy) return;
+        setCardBusy(true);
+        setCardNote('Saving…');
+        try {
+            const result = await write();
+            const latest = await loadTasks();
+            setCardNote(!result?.error && latest?.length === 1 && matches(latest[0])
+                ? 'Board updated.' : 'Change not confirmed. Check the current card.');
+        } catch {
+            setCardNote('Change not confirmed. Check the current card.');
+            await loadTasks();
+        } finally { setCardBusy(false); }
+    }
+
     async function doAssign(taskId, assignee) {
+        if (focusRecord) return updateFocusedCard(() => assignTask(taskId, assignee), t => t.assignee === assignee);
         setTasks(prev => prev.map(t => t.memory_id === taskId
             ? { ...t, assignee, task_status: assignee ? 'in_progress' : t.task_status, task_picked_up_by: '', task_picked_up_at: '' }
             : t)); // optimistic
@@ -3324,7 +3344,7 @@ function TasksPage({ sse }) {
         }
         try {
             return await refreshTaskSnapshot({
-                fetcher: fetchTasks,
+                fetcher: focusRecord ? async () => ({ tasks: [await taskSnapshot(focusRecord, true)] }) : fetchTasks,
                 settlingIDs: settlingClears.current,
                 silent,
 				isCurrent: () => generation === taskLoadGeneration.current,
@@ -3334,6 +3354,10 @@ function TasksPage({ sse }) {
             });
         } catch (e) {
 			console.error('Task board load failed:', e);
+            if (focusRecord && generation === taskLoadGeneration.current) {
+                setTasks([]);
+                setError('This task is unavailable. Check access or return to ownership.');
+            }
 			if (silent) throw e;
 		} finally {
 			if (!silent) setLoading(false);
@@ -3378,6 +3402,7 @@ function TasksPage({ sse }) {
     }
 
     async function moveTask(taskId, newStatus) {
+        if (focusRecord) return updateFocusedCard(() => updateTaskStatus(taskId, newStatus), t => t.task_status === newStatus);
         if (newStatus === 'done' || newStatus === 'dropped') movedThisSession.current.add(taskId);
         // Optimistic update
         setTasks(prev => prev.map(t => t.memory_id === taskId ? { ...t, task_status: newStatus } : t));
@@ -3543,6 +3568,115 @@ function TasksPage({ sse }) {
         return { tone: 'cold', label: `${name} picked up this task - offline since ${timeAgo(agent.last_seen)}` };
     }
 
+    function renderCard(task, taskIndex, colTasks) {
+        const workState = taskWorkState(task);
+        return html`
+            <div class="kanban-card status-${task.task_status} ${workState ? 'has-work-state' : ''} ${dragging === task.memory_id ? 'dragging' : ''} ${expandedTasks.has(task.memory_id) ? 'expanded' : ''} ${editingTask === task.memory_id ? 'editing' : ''}"
+                 draggable=${!focusRecord && editingTask !== task.memory_id}
+                 onDragStart=${e => handleDragStart(e, task)}
+                 onDragEnd=${() => { draggingRef.current = false; scheduleReload(); }}>
+                ${workState && html`
+                    <span class="kanban-work-led ${workState.tone}" title=${workState.label} aria-label=${workState.label}></span>
+                `}
+                ${editingTask === task.memory_id ? html`
+                    <div class="kanban-card-editor" onClick=${e => e.stopPropagation()}>
+                        <textarea value=${editContent}
+                            aria-label=${`Edit ${taskSummary(task)}`}
+                            disabled=${savingTask === task.memory_id}
+                            onInput=${e => setEditContent(e.target.value)}
+                            onKeyDown=${e => {
+                                if (e.key === 'Escape') { setEditingTask(''); setEditContent(''); }
+                                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') saveTaskEdit(task);
+                            }}></textarea>
+                        <div class="kanban-card-edit-actions">
+                            <button class="btn btn-sm" disabled=${savingTask === task.memory_id}
+                                onClick=${() => { setEditingTask(''); setEditContent(''); }}>Cancel</button>
+                            <button class="btn btn-primary btn-sm" disabled=${savingTask === task.memory_id || !editContent.trim()}
+                                onClick=${() => saveTaskEdit(task)}>${savingTask === task.memory_id ? 'Saving…' : 'Save'}</button>
+                        </div>
+                    </div>
+                ` : html`
+                    <div class="kanban-card-content">${taskContent(task)}</div>
+                    <div class="kanban-card-content-actions">
+                        <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); toggleTaskExpanded(task.memory_id); }}>
+                            ${expandedTasks.has(task.memory_id) ? 'Collapse' : 'Expand'}
+                        </button>
+                        ${!focusRecord && task.task_status === 'planned' && html`
+                            <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); startTaskEdit(task); }}>Edit</button>
+                        `}
+                    </div>
+                `}
+                <div class="kanban-card-meta">
+                    <span class="domain-badge" style="background:${getDomainColor(task.domain_tag)}20;color:${getDomainColor(task.domain_tag)};font-size:10px;padding:2px 6px;">
+                        ${task.domain_tag}
+                    </span>
+                    ${task.provider
+                        ? html`<span title="Created by an agent" style="font-size:10px;color:var(--text-dim);">${focusRecord ? 'Provider: ' : '🤖 '}${task.provider}</span>`
+                        : html`<span title="Created from the dashboard" style="font-size:10px;color:var(--primary);">You</span>`}
+                    ${!focusRecord && html`<button class="mx-ownership" aria-label=${`Inspect ownership of ${taskSummary(task)}`}
+                        onClick=${() => setOwnership({ kind: 'task', record: {
+                            id: task.memory_id, agent: task.submitting_agent, domain: task.domain_tag,
+                            content: task.content, agent_label: agentList.find(a => a.agent_id === task.submitting_agent)?.name,
+                        } })}>Ownership</button>`}
+                    <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${timeAgo(task.created_at)}</span>
+                </div>
+                ${(task.task_status === 'done' || task.task_status === 'dropped') ? html`
+                    <div class="kanban-card-attribution ${task.assignee || task.task_picked_up_by ? '' : 'unknown'}">
+                        <span aria-hidden="true">${task.task_status === 'done' ? '✓' : '✕'}</span>
+                        <span>${task.assignee || task.task_picked_up_by
+                            ? `Attributed to ${focusRecord ? task.assignee || task.task_picked_up_by : agentName(task.assignee || task.task_picked_up_by)}`
+                            : 'No assignee was recorded'}</span>
+                    </div>
+                ` : agentList.length > 0 && html`
+                    <div class="kanban-card-assign" style="margin-top:6px;display:flex;align-items:center;gap:4px;">
+                        <span style="font-size:10px;color:var(--text-muted);">${task.assignee ? '👤' : 'Assign:'}</span>
+                        <select style="flex:1;font-size:10px;padding:2px 4px;background:var(--bg-secondary);color:var(--text);border:1px solid var(--border);border-radius:4px;"
+                            value=${task.assignee || ''}
+                            aria-label=${`Assign ${taskSummary(task)} to an agent`}
+                            onClick=${e => e.stopPropagation()}
+                            onChange=${e => { e.stopPropagation(); doAssign(task.memory_id, e.target.value); }}
+                            title=${task.assignee ? 'Assigned to ' + agentName(task.assignee) : 'Assign this task to an agent'}>
+                            <option value="">Unassigned</option>
+                            ${agentList.map(a => html`<option value=${a.agent_id}>${a.name}</option>`)}
+                        </select>
+                    </div>
+                `}
+                <div class="kanban-card-actions">
+                    ${!focusRecord && html`<button class="kanban-action kanban-order-action" title="Move task up" aria-label=${`Move ${taskSummary(task)} up`}
+                        disabled=${taskIndex === 0 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, -1, colTasks); }}>↑</button>
+                    <button class="kanban-action kanban-order-action" title="Move task down" aria-label=${`Move ${taskSummary(task)} down`}
+                        disabled=${taskIndex === colTasks.length - 1 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, 1, colTasks); }}>↓</button>`}
+                    <span style="font-size:10px;color:var(--text-muted);">Status:</span>
+                    <select class="kanban-status-select"
+                        value=${task.task_status}
+                        aria-label=${`Change status for ${taskSummary(task)}`}
+                        onClick=${e => e.stopPropagation()}
+                        onChange=${e => { e.stopPropagation(); moveTask(task.memory_id, e.target.value); }}>
+                        ${TASK_COLUMNS.map(status => html`<option value=${status.key}>${status.label}</option>`)}
+                    </select>
+                </div>
+            </div>
+                `;
+    }
+
+    if (focusRecord) {
+        const task = tasks[0];
+        return html`<section class="mx-board-card">
+            ${error ? html`<p role="alert">${error}</p>`
+                : loading || !task ? html`<p role="status">Loading board card…</p>`
+                : html`
+                    <h3>${TASK_COLUMNS.find(c => c.key === task.task_status)?.label}</h3>
+                    <small>Memory ID: ${task.memory_id}</small>
+                    <small>Filed by ${task.submitting_agent}</small>
+                    ${!['done','dropped'].includes(task.task_status) && html`<small>${task.assignee ? 'Assigned to ' + task.assignee : 'Unassigned'}</small>`}
+                    <fieldset disabled=${cardBusy}>${renderCard(task, 0, tasks)}</fieldset>
+                    ${['done','dropped'].includes(task.task_status) && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
+                `}
+            <span role="status">${cardNote}</span>
+            <button disabled=${loading || cardBusy} onClick=${() => { setCardNote(''); loadTasks(); }}>Refresh card</button>
+        </section>`;
+    }
+
     const taskAuthors = [...new Set(tasks.map(t => t.provider).filter(Boolean))].sort();
     const filtered = tasks
         .filter(t => !domainFilter || t.domain_tag === domainFilter)
@@ -3679,98 +3813,7 @@ function TasksPage({ sse }) {
                                 `}
                             </div>
                             <div class="kanban-cards">
-                                ${colTasks.map((task, taskIndex) => html`
-                                    ${(() => {
-                                        const workState = taskWorkState(task);
-                                        return html`
-                                    <div class="kanban-card status-${task.task_status} ${workState ? 'has-work-state' : ''} ${dragging === task.memory_id ? 'dragging' : ''} ${expandedTasks.has(task.memory_id) ? 'expanded' : ''} ${editingTask === task.memory_id ? 'editing' : ''}"
-                                         draggable=${editingTask !== task.memory_id}
-                                         onDragStart=${e => handleDragStart(e, task)}
-                                         onDragEnd=${() => { draggingRef.current = false; scheduleReload(); }}>
-                                        ${workState && html`
-                                            <span class="kanban-work-led ${workState.tone}" title=${workState.label} aria-label=${workState.label}></span>
-                                        `}
-                                        ${editingTask === task.memory_id ? html`
-                                            <div class="kanban-card-editor" onClick=${e => e.stopPropagation()}>
-                                                <textarea value=${editContent}
-                                                    aria-label=${`Edit ${taskSummary(task)}`}
-                                                    disabled=${savingTask === task.memory_id}
-                                                    onInput=${e => setEditContent(e.target.value)}
-                                                    onKeyDown=${e => {
-                                                        if (e.key === 'Escape') { setEditingTask(''); setEditContent(''); }
-                                                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') saveTaskEdit(task);
-                                                    }}></textarea>
-                                                <div class="kanban-card-edit-actions">
-                                                    <button class="btn btn-sm" disabled=${savingTask === task.memory_id}
-                                                        onClick=${() => { setEditingTask(''); setEditContent(''); }}>Cancel</button>
-                                                    <button class="btn btn-primary btn-sm" disabled=${savingTask === task.memory_id || !editContent.trim()}
-                                                        onClick=${() => saveTaskEdit(task)}>${savingTask === task.memory_id ? 'Saving…' : 'Save'}</button>
-                                                </div>
-                                            </div>
-                                        ` : html`
-                                            <div class="kanban-card-content">${taskContent(task)}</div>
-                                            <div class="kanban-card-content-actions">
-                                                <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); toggleTaskExpanded(task.memory_id); }}>
-                                                    ${expandedTasks.has(task.memory_id) ? 'Collapse' : 'Expand'}
-                                                </button>
-                                                ${task.task_status === 'planned' && html`
-                                                    <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); startTaskEdit(task); }}>Edit</button>
-                                                `}
-                                            </div>
-                                        `}
-                                        <div class="kanban-card-meta">
-                                            <span class="domain-badge" style="background:${getDomainColor(task.domain_tag)}20;color:${getDomainColor(task.domain_tag)};font-size:10px;padding:2px 6px;">
-                                                ${task.domain_tag}
-                                            </span>
-                                            ${task.provider
-                                                ? html`<span title="Created by an agent" style="font-size:10px;color:var(--text-dim);">🤖 ${task.provider}</span>`
-                                                : html`<span title="Created from the dashboard" style="font-size:10px;color:var(--primary);">You</span>`}
-                                            <button class="mx-ownership" aria-label=${`Inspect ownership of ${taskSummary(task)}`}
-                                                onClick=${() => setOwnership({ kind: 'task', record: {
-                                                    id: task.memory_id, agent: task.submitting_agent, domain: task.domain_tag,
-                                                    content: task.content, agent_label: agentList.find(a => a.agent_id === task.submitting_agent)?.name,
-                                                } })}>Ownership</button>
-                                            <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${timeAgo(task.created_at)}</span>
-                                        </div>
-										${(task.task_status === 'done' || task.task_status === 'dropped') ? html`
-											<div class="kanban-card-attribution ${task.assignee || task.task_picked_up_by ? '' : 'unknown'}">
-												<span aria-hidden="true">${task.task_status === 'done' ? '✓' : '✕'}</span>
-												<span>${task.assignee || task.task_picked_up_by
-													? `Attributed to ${agentName(task.assignee || task.task_picked_up_by)}`
-													: 'No assignee was recorded'}</span>
-											</div>
-										` : agentList.length > 0 && html`
-                                            <div class="kanban-card-assign" style="margin-top:6px;display:flex;align-items:center;gap:4px;">
-                                                <span style="font-size:10px;color:var(--text-muted);">${task.assignee ? '👤' : 'Assign:'}</span>
-                                                <select style="flex:1;font-size:10px;padding:2px 4px;background:var(--bg-secondary);color:var(--text);border:1px solid var(--border);border-radius:4px;"
-                                                    value=${task.assignee || ''}
-											aria-label=${`Assign ${taskSummary(task)} to an agent`}
-                                                    onClick=${e => e.stopPropagation()}
-                                                    onChange=${e => { e.stopPropagation(); doAssign(task.memory_id, e.target.value); }}
-                                                    title=${task.assignee ? 'Assigned to ' + agentName(task.assignee) : 'Assign this task to an agent'}>
-                                                    <option value="">Unassigned</option>
-                                                    ${agentList.map(a => html`<option value=${a.agent_id}>${a.name}</option>`)}
-                                                </select>
-                                            </div>
-                                        `}
-						<div class="kanban-card-actions">
-							<button class="kanban-action kanban-order-action" title="Move task up" aria-label=${`Move ${taskSummary(task)} up`}
-								disabled=${taskIndex === 0 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, -1, colTasks); }}>↑</button>
-							<button class="kanban-action kanban-order-action" title="Move task down" aria-label=${`Move ${taskSummary(task)} down`}
-								disabled=${taskIndex === colTasks.length - 1 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, 1, colTasks); }}>↓</button>
-							<span style="font-size:10px;color:var(--text-muted);">Status:</span>
-							<select class="kanban-status-select"
-								value=${task.task_status}
-								aria-label=${`Change status for ${taskSummary(task)}`}
-								onClick=${e => e.stopPropagation()}
-								onChange=${e => { e.stopPropagation(); moveTask(task.memory_id, e.target.value); }}>
-								${TASK_COLUMNS.map(status => html`<option value=${status.key}>${status.label}</option>`)}
-							</select>
-						</div>
-                                    </div>
-                                        `;
-                                    })()}
-                                `)}
+                                ${colTasks.map((task, index) => renderCard(task, index, colTasks))}
                                 ${colTasks.length === 0 && html`
                                     <div class="kanban-empty">No tasks</div>
                                 `}
@@ -14320,9 +14363,11 @@ function ExplorerPage({ sse }) {
     const [initial, setInitial] = useState(null);
     const close = () => setSetup(null);
     return html`
+        <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
         <${MemoryExplorer} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
+        </${TaskCardContext.Provider}>
         ${setup === 'choose' && html`<${ConnectToolModal}
             onOpenChatGPT=${() => setSetup('chatgpt')} onClose=${close} />`}
         ${setup === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}

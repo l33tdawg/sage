@@ -44,10 +44,6 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	require.NoError(t, db.UpdateTaskStatus(taskCtx, "handoff", memory.TaskStatusPlanned))
 	_, err = db.AssignTaskAndNotify(taskCtx, "handoff", "Birch")
 	require.NoError(t, err)
-	task, err := db.GetMemory(taskCtx, "handoff")
-	require.NoError(t, err)
-	history, err := db.ReadTaskOwnership(taskCtx, task)
-	require.NoError(t, err)
 	stamp := time.Now().UTC()
 	for i := 0; i <= 100; i++ {
 		payload := "Project update"
@@ -109,7 +105,10 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			}
 			_, _ = w.Write(graph)
 		case "/v1/dashboard/tasks/handoff/ownership":
-			_ = json.NewEncoder(w).Encode(history)
+			r.Host = "localhost:8080"
+			r.Header.Set("Origin", "http://localhost:8080")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			ui.ServeHTTP(w, r)
 		case "/v1/dashboard/memory/list":
 			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{record}, "total": 1})
 		case "/v1/dashboard/memory/one/lineage":
