@@ -59,9 +59,9 @@ export async function fetchLineage(id, signal) {
     return res.json();
 }
 
-export async function fetchGraph(limit = 500, status = '') {
+export async function fetchGraph(limit = 500, status = '', signal) {
     const q = status ? `?limit=${limit}&status=${encodeURIComponent(status)}` : `?limit=${limit}`;
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/graph${q}`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/graph${q}`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error('memory graph is temporarily unavailable');
     return res.json();
 }

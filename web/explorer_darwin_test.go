@@ -58,6 +58,11 @@ func TestExplorerMacWebKit(t *testing.T) {
 	}
 	graph, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
 	require.NoError(t, err)
+	insertLineageMemory(t, db, "live", "Cedar", "Live review arrived", "review", "")
+	updated, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
+	require.NoError(t, err)
+	publish := make(chan struct{})
+	var published atomic.Bool
 	ui := testRouter(h)
 	var inspections atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,9 +77,29 @@ func TestExplorerMacWebKit(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/v1/dashboard/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, ": connected\n\n")
+			w.(http.Flusher).Flush()
+			select {
+			case <-publish:
+				fmt.Fprint(w, "event: remember\ndata: {}\n\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			case <-r.Context().Done():
+			}
+		case "/fixture/publish":
+			if published.CompareAndSwap(false, true) {
+				close(publish)
+			}
+			w.WriteHeader(http.StatusNoContent)
 		case "/v1/dashboard/pipeline":
 			h.handlePipelineList(w, r)
 		case "/v1/dashboard/memory/graph":
+			if published.Load() {
+				_, _ = w.Write(updated)
+				return
+			}
 			_, _ = w.Write(graph)
 		case "/v1/dashboard/tasks/handoff/ownership":
 			_ = json.NewEncoder(w).Encode(history)

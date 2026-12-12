@@ -725,6 +725,8 @@ test("Home to guided setup keeps the filtered explorer mounted through cancellat
     .locator(".memory-explorer")
     .getByText("Refresh", { exact: true })
     .click();
+  await expect(search).toHaveValue("Atlas");
+  await search.clear();
   await page.locator(".mx-list").getByText("Project review complete").click();
   await expect(page.locator("aside dl")).toContainText("Cedar");
   expect(errors).toEqual([]);
@@ -1197,4 +1199,129 @@ test("hour filters count tied times, exclude undated records and reset on search
     "Creation times unavailable",
   );
   await expect(page.locator("blockquote")).toHaveText("Unrelated note");
+});
+
+async function liveShell(page, read) {
+  await libraryShell(page);
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.feed = this;
+      }
+      close() {}
+    };
+  });
+  // The legacy brain also loads status=all while the hash router starts.
+  await page.route("**/memory/graph?limit=250&status=committed", read);
+  await page.goto("http://explorer.test/ui/#/explore");
+  await expect(page.locator(".mx-list button")).toHaveCount(4);
+  return (...names) =>
+    page.evaluate((types) => {
+      for (const type of types)
+        window.feed.dispatchEvent(
+          new MessageEvent(type, {
+            data: JSON.stringify({ content: "Event payload is not evidence" }),
+          }),
+        );
+    }, names);
+}
+test("live graph coalesces events, respects rewound threads and catches up after reconnect", async ({
+  page,
+}) => {
+  let loads = 0;
+  const next = structuredClone(graph);
+  next.nodes[0].content = "Revised observation";
+  next.nodes.push({
+    ...graph.nodes[0],
+    id: "added",
+    content: "Additional review",
+    created_at: "2026-01-09T00:00:00Z",
+  });
+  next.edges.push({ source: "added", target: "1", type: "supports" });
+  const send = await liveShell(page, (r) =>
+    r.fulfill({ json: ++loads === 1 ? graph : next }),
+  );
+  await page.getByText("2D links", { exact: true }).click();
+  await page.getByText("Follow thread").click();
+  await page.getByRole("slider").fill("0");
+  await send("remember", "task", "consensus", "import");
+  await expect(page.locator(".mx-hub")).toContainText("Revised observation");
+  expect(loads).toBe(2);
+  await expect(page.locator(".mx-list button")).toHaveCount(1);
+  await expect(page.locator(".memory-explorer")).not.toContainText(
+    "Event payload",
+  );
+  await page.getByText("Latest", { exact: true }).click();
+  await expect(page.locator(".mx-strip")).toContainText("Additional review");
+  await page.getByText("Exit thread").click();
+  await expect(page.locator(".mx-hub")).toContainText("Decision");
+  next.nodes[3].content = "Reviewed decision";
+  await page.evaluate(() => window.feed.onopen());
+  await expect(page.locator(".mx-hub")).toContainText("Reviewed decision");
+  await expect(page.locator('[data-tour="scope"]')).toContainText(
+    "Live updates on",
+  );
+});
+
+test("access changes hide open evidence, fence an older graph load and recover only from a fresh read", async ({
+  page,
+}) => {
+  let loads = 0,
+    old,
+    check;
+  const send = await liveShell(page, (r) => {
+    loads++;
+    if (loads === 2) {
+      old = r;
+      return;
+    }
+    if (loads === 3) {
+      check = r;
+      return;
+    }
+    return r.fulfill({
+      json: loads === 1 ? graph : { nodes: [graph.nodes[1]], edges: [] },
+    });
+  });
+  await page.getByText("View source trail", { exact: true }).click();
+  await expect(page.locator(".mx-trail")).toBeVisible();
+  await send("remember");
+  await expect.poll(() => !!old).toBe(true);
+  await send("access");
+  await expect.poll(() => !!check).toBe(true);
+  await expect(
+    page.locator(".memory-explorer .mx-list,.mx-trail,.memory-explorer canvas"),
+  ).toHaveCount(0);
+  await check.fulfill({ status: 403 });
+  await expect(page.locator(".memory-explorer [role=alert]")).toBeVisible();
+  await old.fulfill({ json: graph });
+  await page.getByText("Try again", { exact: true }).click();
+  await expect(page.locator(".mx-list button")).toHaveCount(1);
+  await expect(page.locator(".memory-explorer")).not.toContainText("Decision");
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "Independent review",
+  );
+});
+
+test("a live projection cannot silently widen an empty hour or a missing thread", async ({
+  page,
+}) => {
+  const next = structuredClone(graph);
+  const send = await liveShell(page, (r) => r.fulfill({ json: next }));
+  await page.locator(".mx-hours summary").click();
+  await page.locator(".mx-bins button:enabled").click();
+  next.nodes.pop();
+  await send("update");
+  await expect(page.getByText("Show all hours")).toBeVisible();
+  await expect(page.locator(".mx-list button")).toHaveCount(0);
+  await page.getByText("Show all hours").click();
+  await page.locator(".mx-list").getByText("Independent review").click();
+  await page.getByText("Follow thread").click();
+  next.nodes.splice(1, 1);
+  await send("remember");
+  await expect(page.getByText(/starting memory is no longer/)).toBeVisible();
+  await expect(page.locator(".mx-list button")).toHaveCount(0);
+  await page.getByText("Exit thread").click();
+  await expect(page.locator(".mx-list button")).toHaveCount(2);
 });

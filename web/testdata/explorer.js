@@ -242,6 +242,21 @@
       throw Error("Hour count and visible records differ");
     button("Clear hours").click();
     await until("hour filter removed", () => !find(".mx-hour-picks"));
+    await until("live stream", () =>
+      find('[data-tour="scope"]').textContent.includes("Live updates on"),
+    );
+    [...document.querySelectorAll(".mx-list button")]
+      .find((b) => b.textContent.includes("Second review"))
+      .click();
+    await fetch("/fixture/publish");
+    await until("live projection", () =>
+      find(".mx-list").textContent.includes("Live review arrived"),
+    );
+    if (
+      !currentCanvas.isConnected ||
+      !find("aside blockquote").textContent.includes("Second review")
+    )
+      throw Error("Live update reset selection or camera");
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);

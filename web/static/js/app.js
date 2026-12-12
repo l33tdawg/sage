@@ -14198,14 +14198,14 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
 }
 
 // Keep filters, camera and selection mounted beneath the existing setup dialogs.
-function ExplorerPage() {
+function ExplorerPage({ sse }) {
     const [setup, setSetup] = useState(null);
     const [library, setLibrary] = useState(false);
     const [initial, setInitial] = useState(null);
     if (library) return html`<${SearchPage} initial=${initial} back=${() => setLibrary(false)} />`;
     const close = () => setSetup(null);
     return html`
-        <${MemoryExplorer} connect=${() => setSetup('choose')} initial=${initial}
+        <${MemoryExplorer} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         ${setup === 'choose' && html`<${ConnectToolModal}
             onOpenChatGPT=${() => setSetup('chatgpt')} onClose=${close} />`}
@@ -15976,7 +15976,7 @@ function App() {
             <${ChainActivityLog} sse=${sseRef.current} />
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
-            ${page === 'explore' && html`<${ExplorerPage} />`}
+            ${page === 'explore' && html`<${ExplorerPage} sse=${sseRef.current} />`}
             ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
             ${page === 'search' && html`<${SearchPage} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}

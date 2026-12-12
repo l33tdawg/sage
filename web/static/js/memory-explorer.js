@@ -5,7 +5,7 @@ import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
 import { MemoryMap } from "./memory-map.js?v=1";
-const { useEffect, useMemo, useState } = preactHooks;
+const { useRef, useLayoutEffect, useEffect, useMemo, useState } = preactHooks;
 const html = window.html;
 
 // The dashboard graph is an authorized, bounded projection, not an event log.
@@ -193,7 +193,15 @@ function Inspector({
   </aside>`;
 }
 
-function Workspace({ snapshot, connect, reload, library, initial }) {
+function Workspace({
+  busy,
+  connection,
+  snapshot,
+  connect,
+  reload,
+  library,
+  initial,
+}) {
   const [tour, setTour] = useState(false);
   const [request, setRequest] = useState(null);
   function inspect(kind, record) {
@@ -293,6 +301,24 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
   const active =
     records.find((n) => n.id === chosen) ||
     (anchor ? records.at(-1) : records[0]);
+  // Preserve an explicit selection on updates. If a focused thread drops
+  // out of the bounded graph, don't silently widen to unrelated records.
+  const missingStart = anchor && !matches.some((n) => n.id === anchor.id);
+  const previous = useRef(snapshot);
+  useLayoutEffect(() => {
+    if (previous.current === snapshot) return;
+    previous.current = snapshot;
+    if (request?.record) {
+      const next = scope.get(request.record.id);
+      if (!next || JSON.stringify(next) !== JSON.stringify(request.record))
+        setRequest(null);
+    }
+    if (tour && (missingStart || !active)) setTour(false);
+    if (missingStart) setPlay(false);
+    // Keep empty hours selected: dropping the final hour would silently
+    // switch the investigator to all dates when a record leaves the window.
+    if (hours.size && !thread.length) setPlay(false);
+  }, [snapshot]);
   const select = (id) => {
     setPlay(false);
     setChosen(id);
@@ -302,11 +328,13 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
         <h2>Explore memories</h2>
         <small data-tour="scope" role="status"
           >${records.length} of ${entries.length} loaded · Committed records
-          ${" · Retrieved " + loadedAt.toLocaleTimeString()}${partial || more ? " · Partial results" : ""}</small
+          ${" · Retrieved " + loadedAt.toLocaleTimeString()}${partial || more ? " · Partial results" : ""}${busy ? " · Updating…" : connection === null ? "" : connection ? " · Live updates on" : " · Live updates disconnected"}</small
         >
       </div>
       <div class="mx-row">
-        <button data-tour="refresh" onClick=${reload}>Refresh</button>
+        <button data-tour="refresh" disabled=${busy} onClick=${reload}>
+          Refresh
+        </button>
         <button
           data-tour="messages"
           disabled=${cut !== null}
@@ -361,6 +389,8 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
       ${(domain || query || anchor || hours.size > 0 || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
       ${library && html`<button onClick=${() => library({ query, domain, id: active?.id })}>Search library</button>`}
     </div>
+    ${missingStart && html`<p role="alert">The starting memory is no longer in this view. Exit the thread to return to the map.</p>`}
+    ${!missingStart && hours.size > 0 && !thread.length && html`<p role="alert">No loaded records remain in the selected hours. <button onClick=${() => chooseHours(new Set())}>Show all hours</button></p>`}
     <div class="mx-layout">
       <section>
         <div class="mx-panel">
@@ -478,27 +508,94 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
     }`;
 }
 
-function MemoryExplorer({ connect, library, initial }) {
-  const [snapshot, set] = useState(null),
-    [version, bump] = useState(0);
-  function reload() {
-    set(null);
-    bump((v) => v + 1);
-  }
+// The event stream signals changes; it is never a source of records. Only
+// the dashboard graph can supply the current permitted projection.
+function useGraph(sse) {
+  const [snapshot, set] = useState(null);
+  const [connected, online] = useState(!!sse?.connected);
+  const [busy, loading] = useState(false);
+  const refresh = useRef();
   useEffect(() => {
-    let live = true;
-    fetchGraph(250, "committed")
-      .then(graphSnapshot)
-      .then((result) => {
-        if (live) set(result);
-      })
-      .catch(() => {
-        if (live) set(false);
-      });
+    let disposed = false,
+      pending,
+      timer,
+      dirty = false;
+    function schedule() {
+      dirty = true;
+      // A fixed window also gives continuous writers a bounded refresh delay.
+      if (!timer && !pending && !document.hidden)
+        timer = setTimeout(() => load(), 1500);
+    }
+    async function load(invalidate = false) {
+      clearTimeout(timer);
+      timer = null;
+      dirty = false;
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      const timeout = setTimeout(() => controller.abort(), 20000);
+      if (invalidate) set(null);
+      loading(true);
+      try {
+        const graph = graphSnapshot(
+          await fetchGraph(250, "committed", controller.signal),
+        );
+        if (!disposed && pending === controller) set(graph);
+      } catch {
+        if (!disposed && pending === controller) set(false);
+      } finally {
+        clearTimeout(timeout);
+        if (!disposed && pending === controller) {
+          pending = null;
+          loading(false);
+          if (dirty) schedule();
+        }
+      }
+    }
+    refresh.current = () => load();
+    const subscriptions = [];
+    if (sse) {
+      online(sse.connected);
+      for (const name of [
+        "remember",
+        "reinstate",
+        "cocommit",
+        "import",
+        "update",
+        "consensus",
+        "task",
+        "agent",
+      ]) {
+        subscriptions.push(sse.on(name, schedule));
+      }
+      for (const name of ["access", "forget", "recovery"]) {
+        subscriptions.push(sse.on(name, () => load(true)));
+      }
+      subscriptions.push(
+        sse.on("connection", ({ connected }) => {
+          online(connected);
+          if (connected) schedule();
+        }),
+      );
+    }
+    function resume() {
+      if (!document.hidden && sse) schedule();
+    }
+    document.addEventListener("visibilitychange", resume);
+    load();
     return () => {
-      live = false;
+      disposed = true;
+      clearTimeout(timer);
+      pending?.abort();
+      document.removeEventListener("visibilitychange", resume);
+      for (const unsubscribe of subscriptions) unsubscribe();
     };
-  }, [version]);
+  }, [sse]);
+  return { snapshot, connected, busy, reload: () => refresh.current?.() };
+}
+
+function MemoryExplorer({ connect, library, initial, sse }) {
+  const { snapshot, connected, busy, reload } = useGraph(sse);
   return html`<div class="memory-explorer">
     ${
       snapshot === null
@@ -513,7 +610,9 @@ function MemoryExplorer({ connect, library, initial }) {
               snapshot=${snapshot}
               connect=${connect}
               library=${library}
-              initial=${version === 0 ? initial : null}
+              initial=${initial}
+              busy=${busy}
+              connection=${sse ? connected : null}
               reload=${reload}
             />`
     }
