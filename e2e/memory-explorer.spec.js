@@ -6667,6 +6667,21 @@ test("domain browser omits operator totals when absent and rejects cross-domain 
   );
 });
 
+test("cached map refreshes domain counts without a second memory event", async ({
+  page,
+}) => {
+  await open(page, { ...byDomain, stale_cache: true });
+  await expect(page.getByRole("status")).toContainText("Cached map");
+  await page.route("**/memory/graph?*", (route) =>
+    route.fulfill({
+      json: { ...byDomain, domain_counts: { Design: 88 } },
+    }),
+  );
+  await expect(page.getByRole("status")).not.toContainText("Cached map");
+  await page.getByText("Browse domains").click();
+  await expect(page.locator(".mx-domain-list")).toContainText("88 on node");
+});
+
 test("domain browser separates copy origins, live grants and last-known routes, then drops withdrawn peers", async ({
   page,
 }) => {

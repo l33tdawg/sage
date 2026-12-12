@@ -97,6 +97,7 @@ export function buildBrainDomainInventory({
   const states = peerStates && typeof peerStates === 'object' ? peerStates : {};
   const sharedByDomain = new Map();
   const unavailablePeers = [];
+  const inactiveSubscriptions = [];
 
   for (const connection of activeConnections(connections)) {
     const chainID = text(connection.remote_chain_id);
@@ -124,6 +125,17 @@ export function buildBrainDomainInventory({
       // that the current remote RBAC grant is still active, so label it stale.
       for (const domain of stringList(sync.remote_publish_domains)) {
         grants.push({ domain, read: false, copy: true, lastKnown: true });
+      }
+    }
+
+    // A saved local choice is not a grant. During a pause the peer hides
+    // its offers, so only describe domains the receiver already selected.
+    if (remoteKnown) {
+      const offers = grants.filter(g => g.copy).map(g => g.domain);
+      for (const domain of subscribed) {
+        if (remotePaused || !domainCoveredBy(offers, domain)) {
+          inactiveSubscriptions.push({ domain, chainID, peerName, paused: remotePaused });
+        }
       }
     }
 
@@ -180,6 +192,7 @@ export function buildBrainDomainInventory({
       : localDomains.reduce((sum, domain) => sum + domain.memoryCount, 0),
     localDomains,
     sharedDomains,
+    inactiveSubscriptions,
     unavailablePeers: unavailablePeers.sort((a, b) => a.peerName.localeCompare(b.peerName)),
     activePeerCount: activeConnections(connections).length,
   };

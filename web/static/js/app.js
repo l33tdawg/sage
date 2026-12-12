@@ -5,7 +5,7 @@ import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
-import { MemoryExplorer } from './memory-explorer.js?v=8';
+import { MemoryExplorer } from './memory-explorer.js?v=9';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';

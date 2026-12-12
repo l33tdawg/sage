@@ -157,6 +157,51 @@ async function openMap(n) {
   await n.page.reload({ waitUntil: "domcontentloaded" });
 }
 const button = (scope, name) => scope.getByRole("button", { name });
+async function domains(n, domain, count, state) {
+  await openMap(n);
+  const page = n.page;
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Memory colors").selectOption("domain");
+  await page.locator(".mx-options-toggle").click();
+  const key = page.locator(".mx-domain-key");
+  const toggle = key.getByRole("button");
+  if ((await toggle.getAttribute("aria-expanded")) === "false")
+    await toggle.click();
+  await expect(
+    key.locator("li").filter({ hasText: domain }).locator("b"),
+  ).toHaveText(String(count), { timeout: 20000 });
+  await expect(page.locator('[data-tour="scope"]')).not.toContainText(
+    "Cached map",
+    { timeout: 20000 },
+  );
+  await button(page, "Browse domains").click();
+  const dialog = page.locator(".mx-domains");
+  await dialog.getByLabel("Filter domains").fill(domain);
+  await button(dialog, "Check sharing").click();
+  await expect(button(dialog, "Refresh sharing")).toBeEnabled();
+  const row = dialog
+    .locator(".mx-domain-list button")
+    .filter({ hasText: domain });
+  await expect(row).toContainText(count + " on node");
+  await expect(row).toContainText(count + " loaded");
+  await expect(row).toContainText("Includes copies from explorer-a · " + count);
+  const shared = dialog.locator(".mx-domain-peer");
+  if (state === "active" || state === "resumed") {
+    await expect(shared).toContainText("Read and copy · Subscribed");
+  } else if (state === "paused" || state === "withdrawn") {
+    await expect(shared).toContainText(
+      state === "paused"
+        ? "Sharing paused · Subscription saved"
+        : "Copy no longer offered · Subscription saved",
+    );
+    await expect(shared).not.toContainText("Read and copy");
+  } else {
+    await expect(shared).toHaveCount(0);
+    await expect(dialog).toContainText("No matching shared domains.");
+  }
+  console.log("Verified domain counts and sources:", state);
+  await button(dialog, "Close").click();
+}
 export async function exercise(a, b, binary, signal) {
   signal.addEventListener(
     "abort",
@@ -176,6 +221,7 @@ export async function exercise(a, b, binary, signal) {
   await api(a, "fedPermissionsSet", a.peer, grant);
   await api(b, "fedSyncSet", b.peer, [a.domain]);
   await verifyCopy(b, record);
+  await domains(b, a.domain, 1, "active");
   await openMap(a);
   await button(a.page, "Connect agent").click({ timeout: 10000 });
   await button(a.page, /Pair independent SAGE networks/).click();
@@ -193,11 +239,13 @@ export async function exercise(a, b, binary, signal) {
   await button(dialog, "Keep paused").click();
   await expect(resume).toBeFocused();
   console.log("Checking paused delivery");
+  await domains(b, a.domain, 1, "paused");
   await checkAbsent(b, held);
   await resume.click();
   await button(dialog, "Resume sharing").click();
   await expect(button(a.page, /Pause sharing with/)).toBeVisible();
   await verifyCopy(b, held);
+  await domains(b, a.domain, 2, "resumed");
   await api(a, "fedPermissionsSet", a.peer, []);
   const withheld = await file(
     binary,
@@ -206,6 +254,7 @@ export async function exercise(a, b, binary, signal) {
   );
   console.log("Checking withdrawn delivery");
   await checkAbsent(b, withheld);
+  await domains(b, a.domain, 2, "withdrawn");
   await api(a, "fedRevoke", a.peer);
   for (const n of [a, b]) {
     await expect
@@ -225,6 +274,7 @@ export async function exercise(a, b, binary, signal) {
   await expect(origin).toContainText(held.chain_id);
   await expect(origin).toContainText(held.record.id);
   console.log("Retained trail verified after revocation");
+  await domains(b, a.domain, 2, "revoked");
   await pair(a, b);
   for (const node of [a, b]) {
     const p = await api(node, "fedPermissionsGet", node.peer, false);
@@ -237,6 +287,7 @@ export async function exercise(a, b, binary, signal) {
     assert.deepEqual(controls.publish_domains, []);
   }
   await verifyCopy(b, held);
+  await domains(b, a.domain, 2, "re-paired");
   await checkAbsent(b, withheld);
   console.log("PASS: native Explorer delivery and fresh consent");
 }

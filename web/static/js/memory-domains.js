@@ -1,5 +1,5 @@
 import { swatch } from "./map-display.js?v=1";
-import { buildBrainDomainInventory } from "./domain-inventory.js?v=1";
+import { buildBrainDomainInventory } from "./domain-inventory.js?v=2";
 import {
   fedConnections,
   fedShareableDomains,
@@ -75,7 +75,8 @@ async function sharing(signal) {
   );
   const inventory = buildBrainDomainInventory({
     localCatalogue: catalogue.value,
-    connections: active,
+    // Only active peers were queried. Historical names also label retained copies.
+    connections: peers,
     peerStates: Object.fromEntries(states),
   });
   return {
@@ -145,6 +146,10 @@ function DomainBrowser({ colors, snapshot, choose, close }) {
     return () => clearTimeout(timer);
   }, [remote]);
   const needle = query.trim().toLowerCase();
+  const inactive =
+    remote?.inactiveSubscriptions?.filter((row) =>
+      row.domain.toLowerCase().includes(needle),
+    ) || [];
   const matches = useMemo(
     () => rows.filter((row) => row.name.toLowerCase().includes(needle)),
     [rows, needle],
@@ -169,6 +174,7 @@ function DomainBrowser({ colors, snapshot, choose, close }) {
     <p>
       ${aggregate ? "Node counts include visible, non-deprecated records. Loaded counts include only committed memories in the current map before filters." : "Only domains in the loaded map are available. Node totals aren’t available."}
     </p>
+    ${snapshot.stale && html`<p role="status">Cached map. New copies may not appear in these counts yet.</p>`}
     ${snapshot.partial && html`<p role="status">The node has only verified part of its history. Counts may be incomplete.</p>`}
     <input
       ref=${search}
@@ -232,7 +238,8 @@ function DomainBrowser({ colors, snapshot, choose, close }) {
           ${
             remote.peerError
               ? html`<p>Shared domains unavailable.</p>`
-              : html` ${!shared.length && !remote.unavailablePeers.length && html`<p>No matching shared domains.</p>`}
+              : html` ${inactive.map((s) => html`<div class="mx-domain-peer"><strong>${s.domain}</strong><small>${s.peerName} · ${s.paused ? "Sharing paused · Subscription saved" : "Copy no longer offered · Subscription saved"}</small></div>`)}
+                ${!shared.length && !inactive.length && !remote.unavailablePeers.length && html`<p>No matching shared domains.</p>`}
                 ${shared.map(
                   (row) =>
                     html`<div class="mx-domain-peer">

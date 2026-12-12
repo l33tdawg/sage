@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -114,44 +115,11 @@ func (s *SQLiteStore) ListMemoryProjectionPage(
 	records := make([]*memory.MemoryRecord, 0, limit)
 	next := MemoryProjectionPageCursor{}
 	for rows.Next() {
-		var (
-			record                            memory.MemoryRecord
-			memoryType, status, createdAt     string
-			taskStatus                        string
-			parentHash, committed, deprecated *string
-		)
-		if err := rows.Scan(
-			&record.MemoryID,
-			&record.SubmittingAgent,
-			&record.Content,
-			&record.ContentHash,
-			&memoryType,
-			&record.DomainTag,
-			&record.Provider,
-			&record.ConfidenceScore,
-			&status,
-			&parentHash,
-			&createdAt,
-			&committed,
-			&deprecated,
-			&taskStatus,
-		); err != nil {
-			return nil, MemoryProjectionPageCursor{},
-				fmt.Errorf("scan memory projection page: %w", err)
+		record, createdAt, err := s.scanProjection(rows)
+		if err != nil {
+			return nil, MemoryProjectionPageCursor{}, err
 		}
-		record.MemoryType = memory.MemoryType(memoryType)
-		record.Status = memory.MemoryStatus(status)
-		record.TaskStatus = memory.TaskStatus(taskStatus)
-		record.CreatedAt = parseTime(createdAt)
-		record.CommittedAt = parseTimePtr(committed)
-		record.DeprecatedAt = parseTimePtr(deprecated)
-		if parentHash != nil {
-			record.ParentHash = *parentHash
-		}
-		if plaintext, decryptErr := s.decryptContent(record.Content); decryptErr == nil {
-			record.Content = plaintext
-		}
-		records = append(records, &record)
+		records = append(records, record)
 		next = MemoryProjectionPageCursor{
 			CreatedAt: createdAt,
 			MemoryID:  record.MemoryID,
@@ -162,6 +130,80 @@ func (s *SQLiteStore) ListMemoryProjectionPage(
 			fmt.Errorf("walk memory projection page: %w", err)
 	}
 	return records, next, nil
+}
+
+func (s *SQLiteStore) scanProjection(rows *sql.Rows, extra ...any) (*memory.MemoryRecord, string, error) {
+	var (
+		record                            memory.MemoryRecord
+		memoryType, status, createdAt     string
+		taskStatus                        string
+		parentHash, committed, deprecated *string
+	)
+	columns := []any{
+		&record.MemoryID,
+		&record.SubmittingAgent,
+		&record.Content,
+		&record.ContentHash,
+		&memoryType,
+		&record.DomainTag,
+		&record.Provider,
+		&record.ConfidenceScore,
+		&status,
+		&parentHash,
+		&createdAt,
+		&committed,
+		&deprecated,
+		&taskStatus,
+	}
+	if err := rows.Scan(append(columns, extra...)...); err != nil {
+		return nil, "",
+			fmt.Errorf("scan memory projection page: %w", err)
+	}
+	record.MemoryType = memory.MemoryType(memoryType)
+	record.Status = memory.MemoryStatus(status)
+	record.TaskStatus = memory.TaskStatus(taskStatus)
+	record.CreatedAt = parseTime(createdAt)
+	record.CommittedAt = parseTimePtr(committed)
+	record.DeprecatedAt = parseTimePtr(deprecated)
+	if parentHash != nil {
+		record.ParentHash = *parentHash
+	}
+	if plaintext, decryptErr := s.decryptContent(record.Content); decryptErr == nil {
+		record.Content = plaintext
+	}
+
+	return &record, createdAt, nil
+}
+
+// ListSyncCopyProjectionPage pairs local projections with admitted origins.
+// The caller must check canonical visibility and the deterministic binding
+// before attributing a copy. Page by the immutable origin primary key.
+func (s *SQLiteStore) ListSyncCopyProjectionPage(ctx context.Context, afterChain, afterID string) ([]*memory.MemoryRecord, []SyncOrigin, error) {
+	rows, err := s.conn.QueryContext(ctx, `SELECT m.memory_id,m.submitting_agent,m.content,m.content_hash,
+ m.memory_type,m.domain_tag,m.provider,m.confidence_score,m.status,m.parent_hash,m.created_at,
+ m.committed_at,m.deprecated_at,COALESCE(m.task_status,''),
+ o.origin_chain_id,o.origin_memory_id,o.domain_tag,o.content_hash,o.outcome
+ FROM sync_origin o JOIN memories m ON m.memory_id=o.local_memory_id
+ WHERE o.outcome='admitted' AND (o.origin_chain_id,o.origin_memory_id)>(?,?)
+ AND m.status IN ('committed','challenged')
+ ORDER BY o.origin_chain_id,o.origin_memory_id LIMIT ?`, afterChain, afterID, defaultMemoryProjectionPageSize)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var records []*memory.MemoryRecord
+	var origins []SyncOrigin
+	for rows.Next() {
+		var o SyncOrigin
+		record, _, err := s.scanProjection(rows, &o.OriginChainID, &o.OriginMemoryID, &o.DomainTag, &o.ContentHash, &o.Outcome)
+		if err != nil {
+			return nil, nil, err
+		}
+		o.LocalMemoryID = record.MemoryID
+		records = append(records, record)
+		origins = append(origins, o)
+	}
+	return records, origins, rows.Err()
 }
 
 func appendPostgresMemoryProjectionFilters(

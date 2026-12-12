@@ -545,9 +545,9 @@ existing domains with live Read/Copy capabilities and one reserved field:
 `Copy` implies `Read`; the stored policy canonicalizes that invariant and rejects
 `Write` (`internal/store/peer_rbac_policy.go:26-41`, `113-142`). The dashboard lists the
 local node's already registered/observed domains and refuses a grant for a
-domain the operator does not control (`web/federation_permissions.go:30-111`,
-`292-305`). It shows the local snapshot as editable and the authenticated
-peer's snapshot as read-only (`web/federation_permissions.go:161-220`). The
+domain the operator does not control (`web/federation_permissions.go:47-161`,
+`459-473`). It shows the local snapshot as editable and the authenticated
+peer's snapshot as read-only (`web/federation_permissions.go:262-345`). The
 peer performs the same operation on its side for the reverse direction. Either
 side may replace its snapshot as domains or working relationships change; no
 new JOIN is involved (`internal/federation/peer_rbac.go:193-229`,
@@ -567,7 +567,7 @@ requested domain and every returned record at the peer boundary
 peer endpoint returns authenticated `501`, `WritePeer` returns a typed error
 before lookup or dial, status omits `write-v1`, and the permissions PUT rejects
 `write:true` (`internal/federation/remote_write.go:9-52`;
-`internal/federation/server.go:282-315`; `web/federation_permissions.go:223-258`).
+`internal/federation/server.go:282-315`; `web/federation_permissions.go:390-420`).
 Copy egress is the intersection of the source's published domains, the
 receiver's subscription, and the source's current `Copy` grant;
 ingress independently rechecks remote Publish ∩ local Subscribe

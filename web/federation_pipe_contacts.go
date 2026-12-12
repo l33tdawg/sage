@@ -121,7 +121,7 @@ func (h *DashboardHandler) federatedAgentOwnedShareableDomains(ctx context.Conte
 	if h.BadgerStore == nil {
 		return nil, errors.New("on-chain domain RBAC is unavailable")
 	}
-	catalog, err := h.federationShareableDomains(ctx)
+	catalog, err := h.federationDomainCatalogue(ctx, false)
 	if err != nil {
 		return nil, err
 	}

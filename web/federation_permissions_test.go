@@ -3,6 +3,8 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -140,6 +142,45 @@ func TestClonePeerPermissionsSanitizesStaleWriteAndCanonicalizesCopy(t *testing.
 	require.Equal(t, []store.PeerRBACDomainPermission{{
 		Domain: "tii", Read: true, Write: false, Copy: true,
 	}}, permissions)
+}
+
+func TestShareableDomainCatalogueCountsOnlyVerifiedVisibleCopies(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	ctx := t.Context()
+	f.handler.LineageChainID = "local"
+	const domain = "copy-test"
+	for _, origin := range []string{"first", "second", "invalid", "hidden", "missing"} {
+		digest := sha256.Sum256([]byte("sync1|peer|" + origin))
+		id := hex.EncodeToString(digest[:])
+		binding := store.SyncOrigin{LocalMemoryID: id, DomainTag: domain, OriginChainID: "peer", OriginMemoryID: origin, Outcome: store.SyncOutcomeAdmitted}
+		if origin != "missing" {
+			insertTestTask(t, f.sql, id, domain, "codex")
+			publishAppV23DashboardRecord(t, f.sql, f.badger, id, uint8(store.ClearancePublic), true)
+			m, err := f.sql.GetMemory(ctx, id)
+			require.NoError(t, err)
+			binding.ContentHash = hex.EncodeToString(m.ContentHash)
+			if origin == "invalid" {
+				binding.OriginMemoryID = "wrong-id"
+			}
+			if origin == "hidden" {
+				require.NoError(t, f.badger.SetMemoryDomain(id, "different"))
+			}
+		}
+		require.NoError(t, f.sql.RecordSyncOrigin(ctx, binding))
+	}
+	// Cold dashboard reads intentionally omit aggregates during the audit.
+	_, err := f.handler.appV23ProjectionAudit(ctx, false)
+	require.NoError(t, err)
+	domains, err := f.handler.federationShareableDomains(ctx)
+	require.NoError(t, err)
+	for _, row := range domains {
+		if row.Domain == domain {
+			require.Equal(t, 3, row.MemoryCount)
+			require.Equal(t, []federationDomainCopySource{{ChainID: "peer", MemoryCount: 2}}, row.CopySources)
+			return
+		}
+	}
+	t.Fatal("missing test domain")
 }
 
 func TestShareableDomainCatalogueKeepsCopiedFromAfterConnectionRemoval(t *testing.T) {

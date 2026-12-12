@@ -2,7 +2,7 @@ import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=7";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
-import { DomainBrowser, domainIndex } from "./memory-domains.js?v=1";
+import { DomainBrowser, domainIndex } from "./memory-domains.js?v=2";
 import { ExplorerTour } from "./memory-tour.js?v=2";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
@@ -93,6 +93,8 @@ function graphSnapshot(payload, drill) {
     entries,
     domains: domainIndex(payload, entries),
     partial: !!payload.projection?.partial,
+    stale:
+      payload.stale_cache === true || payload.projection?.refreshing === true,
     more: !!payload.continuation_required,
     loadedAt: new Date(),
   };
@@ -540,7 +542,7 @@ function Workspace({
       </div>
       <small data-tour="scope" role="status"
         >${records.length} of ${entries.length} loaded · Committed records
-        ${" · Retrieved " + loadedAt.toLocaleTimeString()}${partial || more ? " · Partial results" : ""}${busy ? " · Updating…" : connection === null ? "" : connection ? " · Live updates on" : " · Live updates disconnected"}</small
+        ${" · Retrieved " + loadedAt.toLocaleTimeString()}${partial || more ? " · Partial results" : ""}${snapshot.stale ? " · Cached map" : ""}${busy ? " · Updating…" : connection === null ? "" : connection ? " · Live updates on" : " · Live updates disconnected"}</small
       >
     </div>
     <div class="mx-row mx-search">
@@ -804,6 +806,8 @@ function useGraph(sse, initial) {
     let disposed = false,
       pending,
       timer,
+      retryTimer,
+      retry = 0,
       dirty = false;
     function schedule() {
       dirty = true;
@@ -813,13 +817,17 @@ function useGraph(sse, initial) {
     }
     async function load(invalidate = false) {
       clearTimeout(timer);
+      clearTimeout(retryTimer);
       timer = null;
       dirty = false;
       pending?.abort();
       const controller = new AbortController();
       pending = controller;
       const timeout = setTimeout(() => controller.abort(), 20000);
-      if (invalidate) set(null);
+      if (invalidate) {
+        retry = 0;
+        set(null);
+      }
       loading(true);
       try {
         const scope = route.current.drill;
@@ -827,7 +835,15 @@ function useGraph(sse, initial) {
           await fetchGraph(250, "committed", controller.signal, scope),
           scope,
         );
-        if (!disposed && pending === controller) set(graph);
+        if (!disposed && pending === controller) {
+          set(graph);
+          // A validated subset may precede the refreshed map. The server
+          // rebuilds it in the background without a second memory event.
+          if (!graph.stale) retry = 0;
+          else if (!dirty && !document.hidden && retry < 6) {
+            retryTimer = setTimeout(() => load(), 1000 * 2 ** retry++);
+          }
+        }
       } catch {
         if (!disposed && pending === controller) set(false);
       } finally {
@@ -839,7 +855,10 @@ function useGraph(sse, initial) {
         }
       }
     }
-    refresh.current = load;
+    refresh.current = (invalidate) => {
+      retry = 0;
+      return load(invalidate);
+    };
     const subscriptions = [];
     if (sse) {
       online(sse.connected);
@@ -871,13 +890,14 @@ function useGraph(sse, initial) {
       );
     }
     function resume() {
-      if (!document.hidden && sse) schedule();
+      if (!document.hidden && (sse || dirty || retry)) schedule();
     }
     document.addEventListener("visibilitychange", resume);
     load();
     return () => {
       disposed = true;
       clearTimeout(timer);
+      clearTimeout(retryTimer);
       pending?.abort();
       document.removeEventListener("visibilitychange", resume);
       for (const unsubscribe of subscriptions) unsubscribe();

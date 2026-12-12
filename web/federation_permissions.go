@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/l33tdawg/sage/internal/federation"
+	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
 )
 
@@ -61,6 +63,11 @@ func (h *DashboardHandler) handleFedShareableDomains(w http.ResponseWriter, r *h
 }
 
 func (h *DashboardHandler) federationShareableDomains(ctx context.Context) ([]federationShareableDomain, error) {
+	return h.federationDomainCatalogue(ctx, true)
+}
+
+// Permission changes need domain authority, not the history of every copy.
+func (h *DashboardHandler) federationDomainCatalogue(ctx context.Context, includeSources bool) ([]federationShareableDomain, error) {
 	counts := map[string]int{}
 	copySources := map[string][]federationDomainCopySource{}
 	if h.store != nil {
@@ -75,7 +82,11 @@ func (h *DashboardHandler) federationShareableDomains(ctx context.Context) ([]fe
 				}
 			}
 		}
-		if lister, ok := h.store.(syncCopySourceLister); ok {
+		if includeSources && h.appV23IsActive() {
+			if err := h.visibleCopySources(ctx, copySources); err != nil {
+				return nil, err
+			}
+		} else if lister, ok := h.store.(syncCopySourceLister); includeSources && ok {
 			sources, sourceErr := lister.ListAdmittedSyncCopySources(ctx)
 			if sourceErr != nil {
 				return nil, sourceErr
@@ -176,6 +187,45 @@ func legacyDomainPermissions(domains []string) []store.PeerRBACDomainPermission 
 		}
 	}
 	return out
+}
+
+// An admission can outlive a visible record. Match Source trail's binding
+// and classification checks in batches without querying a peer.
+func (h *DashboardHandler) visibleCopySources(ctx context.Context, out map[string][]federationDomainCopySource) error {
+	pager, ok := h.store.(interface {
+		ListSyncCopyProjectionPage(context.Context, string, string) ([]*memory.MemoryRecord, []store.SyncOrigin, error)
+	})
+	if !ok {
+		return nil
+	}
+	var chain, id string
+	for {
+		records, origins, err := pager.ListSyncCopyProjectionPage(ctx, chain, id)
+		if err != nil {
+			return err
+		}
+		if len(records) == 0 {
+			return nil
+		}
+		checks, err := h.BadgerStore.ClassifyMemoryProjections(records)
+		if err != nil {
+			return err
+		}
+		for i, r := range records {
+			o := &origins[i]
+			chain, id = o.OriginChainID, o.OriginMemoryID
+			if checks[i].Err != nil || chain == h.LineageChainID || isCerebrumInternalMemoryDomain(r.DomainTag) ||
+				!federation.MatchesSyncOrigin(o, r.MemoryID, r.DomainTag, hex.EncodeToString(r.ContentHash)) {
+				continue
+			}
+			rows := out[r.DomainTag]
+			if len(rows) == 0 || rows[len(rows)-1].ChainID != chain {
+				rows = append(rows, federationDomainCopySource{ChainID: chain})
+			}
+			rows[len(rows)-1].MemoryCount++
+			out[r.DomainTag] = rows
+		}
+	}
 }
 
 func clonePeerPermissions(in []store.PeerRBACDomainPermission) []store.PeerRBACDomainPermission {
@@ -406,7 +456,7 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		return
 	}
 
-	catalog, err := h.federationShareableDomains(r.Context())
+	catalog, err := h.federationDomainCatalogue(r.Context(), false)
 	if err != nil {
 		fedWriteErr(w, http.StatusInternalServerError, "Failed to verify the local domain catalogue.")
 		return
