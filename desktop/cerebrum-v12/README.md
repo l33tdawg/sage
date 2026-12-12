@@ -6,6 +6,8 @@ In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`.
 
 Choose **Quick tour** to highlight the controls available in your current view. Use the left and right arrows or **Back** and **Next**. Playback pauses during the tour. **Esc** returns to your workspace with the filters intact. Opening evidence, looking up messages or starting agent setup takes a separate action.
 
+**Search library** sends your search text and domain to the dashboard’s content and domain search, starting with committed records. The map’s time and thread filters do not apply. Use the agent and tag filters for metadata. Choose **Inspect** for full text, editing and evidence, including records outside the map. If more results are available, continue with **Load more memories** or **Search older memories**. **Back to map** requests a fresh graph with the original text and domain, selecting the original record if still visible.
+
 **Connect agent** opens over your current workspace. Closing setup keeps your selection and search. For a local tool, saving configuration does not confirm a connection. Restart the tool and start a new session. After it files a memory and the ledger accepts it, choose **Refresh** to load a new snapshot, then inspect **Filed by** on the record.
 
 Select a point or list item, then **Follow thread**. The map draws only recorded links involving the selection. Position is for orientation; proximity and same-domain layout edges are not evidence. Playback filters by creation time within the current snapshot. It does not reconstruct historical link or permission changes. **Filed by** identifies the submitting agent, not a task owner.

@@ -564,9 +564,10 @@ test("tour respects a filtered historical selection", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Find a record");
   await page.keyboard.press("Escape");
+  await expect(page.locator(".mx-tour")).toHaveCount(0);
   await search.fill("Atlas");
   await page.getByRole("slider").fill("0");
-  await page.getByText("Quick tour").click();
+  await page.getByRole("button", { name: "Quick tour" }).click();
   await expect(dialog).toContainText("Choose a memory");
   await dialog.getByText("Next").click();
   await expect(dialog).toContainText("Check who filed it");
@@ -723,4 +724,161 @@ test("Home to guided setup keeps the filtered explorer mounted through cancellat
   await page.locator(".mx-list").getByText("Project review complete").click();
   await expect(page.locator("aside dl")).toContainText("Cedar");
   expect(errors).toEqual([]);
+});
+
+const libraryTask = {
+  memory_id: taskId,
+  domain_tag: "Design",
+  content: "Archived project review",
+  status: "committed",
+  memory_type: "task",
+  submitting_agent: "Atlas",
+  confidence_score: 0.82,
+  created_at: "2025-04-01T00:00:00Z",
+};
+async function libraryShell(page) {
+  await page.addInitScript(() =>
+    localStorage.setItem("sage-help-dismissed", "1"),
+  );
+  await page.route("**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.startsWith("/ui/"))
+      return route.fulfill({
+        path: "web/static/" + (pathname.slice(4) || "index.html"),
+      });
+    if (pathname.endsWith("/memory/graph"))
+      return route.fulfill({ json: graph });
+    return route.fulfill({
+      json: {
+        authenticated: true,
+        auth_required: true,
+        completed: true,
+        done: true,
+        agents: [],
+        tags: [],
+      },
+    });
+  });
+}
+test("library inspects exact off-map evidence and restores a fresh map", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  let query;
+  await page.route("**/memory/list?**", (route) => {
+    query = Object.fromEntries(new URL(route.request().url()).searchParams);
+    return route.fulfill({ json: { memories: [libraryTask] } });
+  });
+  await page.route(`**/memory/${taskId}/lineage`, (route) =>
+    route.fulfill({
+      json: {
+        record: {
+          id: taskId,
+          author: "Atlas",
+          domain: "Design",
+          content: libraryTask.content,
+          status: "committed",
+          content_hash: "a".repeat(64),
+        },
+        chain_id: "local",
+        signers: ["Reviewer"],
+        sources: [],
+        derivatives: [],
+        child_window: 32,
+      },
+    }),
+  );
+  await page.route(`**/tasks/${taskId}/ownership`, (route) =>
+    route.fulfill({ json: { ...libraryTask, assignee: "Mira", notices: [] } }),
+  );
+  await page.route("**/dashboard/pipeline?**", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: pipeId,
+            payload: `Please check ${taskId}`,
+            from_agent: "Lin",
+            to_agent: "Atlas",
+          },
+        ],
+      },
+    }),
+  );
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.goto("http://explorer.test/ui/#/explore");
+  await page.getByRole("searchbox").fill("Archived");
+  await page.getByRole("combobox", { name: "Domain" }).selectOption("Design");
+  await button("Search library").click();
+  await expect(page.locator(".memory-card")).toContainText("Filed by Atlas");
+  expect(query).toMatchObject({
+    q: "Archived",
+    domain: "Design",
+    status: "committed",
+  });
+  await button("Inspect details").click();
+  const dialog = page.getByRole("dialog");
+  for (const [action, value] of [
+    ["View source trail", "Reviewer"],
+    ["Task ownership", "Mira"],
+    ["Find message references", "Lin"],
+  ]) {
+    await button(action).click();
+    await expect(dialog).toContainText(value);
+    await page.keyboard.press("Escape");
+    await expect(button(action)).toBeFocused();
+  }
+  await button("Back to map").click();
+  await expect(page.getByRole("searchbox")).toHaveValue("Archived");
+  await expect(page.getByRole("combobox", { name: "Domain" })).toHaveValue(
+    "Design",
+  );
+  await expect(page.locator("aside")).toContainText("No matching memories");
+});
+test("library discards late pages and clears selections after denial", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  await page.route("**/memory/list?**", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("cursor") === "first") {
+      await gate;
+      return route.fulfill({
+        json: {
+          memories: [
+            { ...libraryTask, memory_id: "old", content: "Obsolete result" },
+          ],
+        },
+      });
+    }
+    if (params.has("cursor"))
+      return route.fulfill({ status: 403, json: { error: "Access changed" } });
+    const q = params.get("q");
+    return route.fulfill({
+      json: {
+        memories: [{ ...libraryTask, content: q || "First batch" }],
+        next_cursor: q ? "second" : "first",
+      },
+    });
+  });
+  await page.goto("http://explorer.test/ui/#/search");
+  const pending = page.waitForRequest(/cursor=first/);
+  await page.getByText("Load more memories").click();
+  await pending;
+  await page.getByLabel("Search memory library").fill("New topic");
+  const card = page.locator(".memory-card");
+  await expect(card).toContainText("New topic");
+  const late = page.waitForResponse(/cursor=first/);
+  release();
+  await late;
+  await page.getByLabel("Select all loaded results").check();
+  await expect(page.getByText("1 selected")).toBeVisible();
+  await expect(card).toHaveCount(1);
+  await page.getByText("Search older memories").click();
+  await expect(page.getByRole("alert")).toContainText("Access changed");
+  await expect(card).toHaveCount(0);
+  await expect(page.getByText("1 selected")).toHaveCount(0);
+  await expect(page.getByText("Search older memories")).toHaveCount(0);
 });

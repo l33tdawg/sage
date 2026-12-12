@@ -305,7 +305,7 @@ test('preserved historical records have one explicit repair-resolution flow', ()
 
 test('Search page renders projection failures as errors, never empty search results', () => {
     const searchPage = appSource.slice(
-        appSource.indexOf('function SearchPage()'),
+        appSource.indexOf('function SearchPage('),
         appSource.indexOf('function SynapticLedger()'),
     );
     assert.match(searchPage, /const data = await fetchMemories\(params\)/);

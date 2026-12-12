@@ -1,5 +1,6 @@
 import { MemoryExplorer } from './memory-explorer.js?v=2';
 import { Evidence } from './memory-evidence.js?v=1';
+import { SourceTrail } from './memory-lineage.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
@@ -3017,13 +3018,13 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
     const color = getDomainColor(m.domain);
 
     const bodyContent = html`
-                <div class="detail-section">
+                ${!inline && html`<div class="detail-section">
                     <label>Content</label>
                     <div class="detail-content">${m.content || 'No content available'}</div>
-                </div>
+                </div>`}
 
                 <div class="detail-section">
-                    <label>Confidence</label>
+                    <label>Reported confidence</label>
                     <div class="confidence-bar-container">
                         <div class="confidence-bar">
                             <div class="confidence-bar-fill" style="width: ${conf * 100}%; background: ${confidenceColor(conf)};"></div>
@@ -3043,7 +3044,7 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
                             </div>
                         ` : html`
                             <span style="display:inline-flex;align-items:center;gap:8px;">
-                                <span class="domain-badge" style="background: ${color}20; color: ${color};">${domainOverride || m.domain}</span>
+                                <span class="domain-badge" style=${inline ? '' : `background: ${color}20; color: ${color};`}>${domainOverride || m.domain}</span>
                                 <button class="btn-link" style="background:none;border:none;color:var(--primary);cursor:pointer;font-size:11px;padding:0;" title="Move this memory to a different domain"
                                     onClick=${() => { setDomainInput(domainOverride || m.domain || ''); setEditingDomain(true); }}>Change</button>
                             </span>
@@ -3821,19 +3822,44 @@ function Combobox({ value, onInput, onSelect, options, placeholder, onEnter, sty
     `;
 }
 
-function SearchPage() {
-    const [query, setQuery] = useState('');
+// Inspect a library record by identity, even when it is outside the map.
+// Keep the dialog inside its result so discarding results also drops evidence.
+function LibraryEvidence({ memory }) {
+    const [request, setRequest] = useState(null);
+    const record = {
+        id: memory.memory_id, domain: memory.domain_tag, agent: memory.submitting_agent,
+        agent_label: memory.agent_label, memory_type: memory.memory_type,
+        content: memory.content, tags: Array.isArray(memory.tags) ? memory.tags : [],
+    };
+    const inspect = kind => event => {
+        event.currentTarget.focus({ preventScroll: true });
+        setRequest({ kind, record });
+    };
+    const close = () => setRequest(null);
+    return html`<div class="library-evidence" onClick=${e => e.stopPropagation()}>
+        <button class="btn" onClick=${inspect('sources')}>View source trail</button>
+        ${record.memory_type === 'task' && html`<button class="btn" onClick=${inspect('task')}>Task ownership</button>`}
+        <button class="btn" onClick=${inspect('messages')}>Find message references</button>
+        ${request && html`<div class="memory-explorer mx-board-overlay">
+            ${request.kind === 'sources'
+                ? html`<${SourceTrail} record=${request.record} close=${close} />`
+                : html`<${Evidence} request=${request} records=${[request.record]} close=${close} select=${close} />`}
+        </div>`}
+    </div>`;
+}
+
+function SearchPage({ initial, back }) {
+    const [query, setQuery] = useState(initial?.query || '');
     const [results, setResults] = useState([]);
-    const [total, setTotal] = useState(0);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     const [agentFilter, setAgentFilter] = useState('');
     const [agents, setAgents] = useState([]);
-    const [domainFilter, setDomainFilter] = useState('');
+    const [domainFilter, setDomainFilter] = useState(initial?.domain || '');
     const [domains, setDomains] = useState([]);
     const [tagFilter, setTagFilter] = useState('');
     const [allTags, setAllTags] = useState([]);
-    const [statusFilter, setStatusFilter] = useState('active'); // 'active' hides deprecated (audit-only) by default
+    const [statusFilter, setStatusFilter] = useState(initial ? 'committed' : 'active');
     const [selected, setSelected] = useState(() => new Set());
     const [bulkDomain, setBulkDomain] = useState('');
     const [bulkTag, setBulkTag] = useState('');
@@ -3848,6 +3874,7 @@ function SearchPage() {
     const [customTo, setCustomTo] = useState(''); // YYYY-MM-DD
     const [dateRange, setDateRange] = useState({ from: '', to: '' }); // resolved ISO bounds
     const [sortOrder, setSortOrder] = useState('newest'); // newest | oldest | confidence
+    const [partial, setPartial] = useState(false);
     const [searchCursor, setSearchCursor] = useState('');
     const [loadingOlderSearch, setLoadingOlderSearch] = useState(false);
     const searchTimer = useRef(null);
@@ -3887,7 +3914,7 @@ function SearchPage() {
         // Double-confirm when any selected memory is a durable fact.
         const factCount = results.filter(m => selected.has(m.memory_id) && m.memory_type === 'fact').length;
         // Be honest when the result set is capped: bulk actions only touch the loaded page.
-        const capNote = total > results.length ? ` Note: only the ${results.length} loaded on this page are affected, not all ${total} matching this filter.` : '';
+        const capNote = partial ? ' Only selected records in the loaded results are affected.' : '';
         if (!await showConfirmation(
             `Forget ${ids.length} selected ${ids.length === 1 ? 'memory' : 'memories'}? They stay on-chain but are marked deprecated (audit-only).${capNote}`,
             { title: 'Forget selected memories?', confirmLabel: 'Forget memories', tone: 'danger' }
@@ -3954,102 +3981,85 @@ function SearchPage() {
         // Deep link: #/search?agent=<id> pre-filters to a single agent's memories
         // (the "View memories" button on the Agents page links here).
         const qs = window.location.hash.split('?')[1];
-        const initialAgent = qs ? (new URLSearchParams(qs).get('agent') || '') : '';
+        const initialAgent = !initial && qs ? (new URLSearchParams(qs).get('agent') || '') : '';
         if (initialAgent) setAgentFilter(initialAgent);
-        loadMemories('', initialAgent);
+        loadMemories(query, initialAgent, domainFilter);
         fetchAgents().then(data => setAgents(data.agents || [])).catch(() => {});
         fetchStats().then(data => { if (data.by_domain) setDomains(Object.keys(data.by_domain).sort()); }).catch(() => {});
         fetchTags().then(data => setAllTags(data.tags || [])).catch(() => {});
         return () => clearTimeout(searchTimer.current); // drop any pending debounced search on unmount
     }, []);
 
-    async function loadMemories(search, agent, domain, tag, status = statusFilter, from = dateRange.from, to = dateRange.to, sort = sortOrder) {
-        // Any explicit load supersedes a pending debounced search — otherwise that
-        // timer fires later with a stale filter closure and clobbers this result.
+    async function loadMemories(search, agent, domain, tag, status = statusFilter, from = dateRange.from, to = dateRange.to, sort = sortOrder, cursor = '') {
         clearTimeout(searchTimer.current);
-        // Last-issued-wins: tag this request so an older/broader response that resolves
-        // out of order can't overwrite a newer one.
         const myReq = ++reqSeq.current;
-        setLoading(true);
+        const text = search.trim();
+        const limit = text ? 200 : 100;
+        setLoading(!cursor);
+        setLoadingOlderSearch(!!cursor);
         setError(null);
+        if (!cursor) resetResults();
         try {
-            const params = { limit: search ? 200 : 100, sort };
+            const params = { limit, sort };
+            if (cursor) params.cursor = cursor;
             if (agent) params.agent = agent;
             if (domain) params.domain = domain;
             if (tag) params.tag = tag;
             if (status) params.status = status;
             if (from) params.from = from;
             if (to) params.to = to;
-            if (search) params.q = search; // real server-side FTS/keyword search over the whole base
+            if (text) params.q = text;
             const data = await fetchMemories(params);
-            if (myReq !== reqSeq.current) return; // a newer load started; drop this stale response
-            const authorLabels = data.author_labels || {};
-            const memories = (data.memories || []).map(memory => {
-                const authorLabel = authorLabels[memory.submitting_agent] || '';
-                return authorLabel
-                    ? { ...memory, agent_label: authorLabel, agent_is_root: authorLabel === 'CEREBRUM Root' }
-                    : memory;
-            });
-            setResults(memories);
-            setTotal(data.total || memories.length);
-            setSearchCursor(search ? (data.next_cursor || '') : '');
-            // Prune the bulk selection to what is actually on screen - a
-            // filter/search change must not leave invisible memories armed
-            // for Move/Tag/Forget.
-            setSelected(prev => {
-                if (prev.size === 0) return prev;
-                const visible = new Set(memories.map(m => m.memory_id));
-                const next = new Set([...prev].filter(id => visible.has(id)));
-                return next.size === prev.size ? prev : next;
-            });
-            // Collapse an inline-expanded card that filtered out of the new result set.
-            setExpandedId(prev => (prev && memories.some(m => m.memory_id === prev)) ? prev : null);
+            if (myReq !== reqSeq.current) return;
+            const labels = data.author_labels || {};
+            const merged = new Map((cursor ? results : []).map(m => [m.memory_id, m]));
+            for (const memory of data.memories || []) {
+                if (!memory?.memory_id) throw Error('Incomplete memory record');
+                const label = labels[memory.submitting_agent];
+                merged.set(memory.memory_id, label
+                    ? { ...memory, agent_label: label, agent_is_root: label === 'CEREBRUM Root' }
+                    : memory);
+            }
+            setResults([...merged.values()]);
+            setSearchCursor(data.next_cursor || '');
+            setPartial(!!(data.projection?.partial || data.continuation_required || data.next_cursor ||
+                data.total > merged.size || (text && data.memories?.length === limit)));
         } catch (err) {
             if (myReq !== reqSeq.current) return;
-            setResults([]);
+            // Continuation may fail after access changes. Drop prior evidence
+            // and selections as well as the rejected cursor.
+            resetResults();
             setError(err && err.message ? err.message : 'Failed to load memories');
         }
-        if (myReq === reqSeq.current) setLoading(false);
+        if (myReq === reqSeq.current) {
+            setLoading(false);
+            setLoadingOlderSearch(false);
+        }
     }
 
-    async function loadOlderSearch() {
-        if (!query || !searchCursor || loadingOlderSearch) return;
-        setLoadingOlderSearch(true);
-        setError(null);
-        try {
-            const params = { limit: 200, sort: sortOrder, q: query, cursor: searchCursor };
-            if (agentFilter) params.agent = agentFilter;
-            if (domainFilter) params.domain = domainFilter;
-            if (tagFilter) params.tag = tagFilter;
-            if (statusFilter) params.status = statusFilter;
-            if (dateRange.from) params.from = dateRange.from;
-            if (dateRange.to) params.to = dateRange.to;
-            const data = await fetchMemories(params);
-            const authorLabels = data.author_labels || {};
-            const incoming = (data.memories || []).map(memory => {
-                const authorLabel = authorLabels[memory.submitting_agent] || '';
-                return authorLabel
-                    ? { ...memory, agent_label: authorLabel, agent_is_root: authorLabel === 'CEREBRUM Root' }
-                    : memory;
-            });
-            setResults(current => {
-                const seen = new Set(current.map(memory => memory.memory_id));
-                return current.concat(incoming.filter(memory => !seen.has(memory.memory_id)));
-            });
-            setSearchCursor(data.next_cursor || '');
-            setTotal(current =>
-                Math.max(0, current - 1) + incoming.length + (data.next_cursor ? 1 : 0)
-            );
-        } catch (err) {
-            setError(err && err.message ? err.message : 'Failed to search older memories');
-        }
-        setLoadingOlderSearch(false);
+    function resetResults() {
+        setSearchCursor('');
+        setResults([]);
+        setPartial(false);
+        setExpandedId(null);
+        clearSelection();
+    }
+
+    function loadOlderSearch() {
+        if (searchCursor && !loadingOlderSearch && !loading)
+            loadMemories(query, agentFilter, domainFilter, tagFilter, statusFilter,
+                dateRange.from, dateRange.to, sortOrder, searchCursor);
     }
 
     function handleSearch(e) {
         const v = e.target.value;
         setQuery(v);
-        // Debounce: search now hits the server (FTS/keyword), so don't fire per keystroke.
+        // Invalidate pending continuations immediately, before debounce.
+        ++reqSeq.current;
+        resetResults();
+        setLoading(true);
+        setLoadingOlderSearch(false);
+        setError(null);
         clearTimeout(searchTimer.current);
         searchTimer.current = setTimeout(() => loadMemories(v, agentFilter, domainFilter, tagFilter), 250);
     }
@@ -4189,14 +4199,17 @@ function SearchPage() {
 
     return html`
         <div class="search-page">
-            <input class="search-page-input" type="text" placeholder="Search memories..."
+            <div class="library-heading">
+                <h2>Memory library <${PageHelp} section="search" label="Search & Import guide" /></h2>
+                ${back && html`<button class="btn" onClick=${back}>Back to map</button>`}
+            </div>
+            ${back && html`<p class="library-scope">Search beyond the map by content or domain. The map’s timeline and thread filters don’t apply here.</p>`}
+            <input class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search by content or domain"
                    value=${query} onInput=${handleSearch} />
             <div class="search-filters">
-                <${HelpTip} text="Full-text search across your whole memory base by content or domain - relevance-ranked when the full-text index is available, keyword-matched otherwise. Domain, tag, and agent filters narrow the set." />
-                <${PageHelp} section="search" label="Search & Import guide" />
                 <select class="filter-select" aria-label="Filter memories by domain" value=${domainFilter} onChange=${handleDomainFilter}>
                     <option value="">All domains</option>
-                    ${domains.map(d => html`<option value=${d}>${d}</option>`)}
+                    ${[...new Set([...domains, domainFilter].filter(Boolean))].map(d => html`<option value=${d}>${d}</option>`)}
                 </select>
                 <select class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
                     <option value="active">All (active)</option>
@@ -4242,20 +4255,20 @@ function SearchPage() {
                     <option value="oldest">Oldest first</option>
                     <option value="confidence">Highest confidence</option>
                 </select>
-                <span style="font-size: 12px; color: var(--text-muted); align-self: center;">${loading ? 'Searching...' : (total > results.length ? `showing ${results.length} of ${total}` : `${results.length} ${results.length === 1 ? 'memory' : 'memories'}`)}</span>
+                <span role="status" class="library-count">${loading ? 'Searching…' : error ? 'Search unavailable' : results.length + ' loaded' + (partial ? ' · Partial results' : '')}</span>
             </div>
             <div class="memory-list">
                 ${error && html`
                     <div style="background:var(--danger-tint);border:1px solid rgba(239,68,68,0.4);color:var(--danger);padding:12px 16px;border-radius:8px;margin-bottom:12px;display:flex;align-items:center;gap:12px;font-size:13px;">
-                        <span style="flex:1;">Couldn't load memories: ${error}</span>
+                        <span role="alert" style="flex:1;">Couldn't load memories: ${error}</span>
                         <button class="btn" onClick=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}>Retry</button>
                     </div>
                 `}
-                ${query && searchCursor && html`
+                ${searchCursor && html`
                     <div class="info-banner" style="margin-bottom:12px;display:flex;align-items:center;gap:12px;">
-                        <span style="flex:1;">More older memories remain to be searched.</span>
+                        <span style="flex:1;">More records are available to check.</span>
                         <button class="btn" disabled=${loadingOlderSearch} onClick=${loadOlderSearch}>
-                            ${loadingOlderSearch ? 'Searching…' : 'Search older memories'}
+                            ${loadingOlderSearch ? 'Searching…' : query.trim() ? 'Search older memories' : 'Load more memories'}
                         </button>
                     </div>
                 `}
@@ -4278,28 +4291,27 @@ function SearchPage() {
                             checked=${selected.size === results.length && results.length > 0}
                             onChange=${toggleSelectAll}
                             style="cursor:pointer;width:15px;height:15px;" aria-label="Select all loaded results" />
-                        <span style="font-size:12px;color:var(--text-muted);">${total > results.length ? `Select all ${results.length} on this page` : 'Select all'}</span>
+                        <span style="font-size:12px;color:var(--text-muted);">${partial ? `Select all ${results.length} loaded` : 'Select all'}</span>
                     </label>
                 `}
                 ${results.map(m => { const mid = m.memory_id; const isSel = selected.has(mid); const isOpen = expandedId === mid; return html`
-                    <div class="memory-card ${isOpen ? 'expanded' : ''}" style=${isSel ? 'outline:2px solid var(--primary);outline-offset:-1px;' : ''} onClick=${() => setExpandedId(isOpen ? null : mid)}>
+                    <div key=${mid} class="memory-card ${isOpen ? 'expanded' : ''}" style=${isSel ? 'outline:2px solid var(--primary);outline-offset:-1px;' : ''} onClick=${() => setExpandedId(isOpen ? null : mid)}>
                         <div class="memory-card-header">
                             <input type="checkbox" style="cursor:pointer;width:15px;height:15px;flex:none;" checked=${isSel} onClick=${e => toggleSelect(mid, e)} title="Select for bulk actions" aria-label=${`Select memory from ${m.domain_tag} for bulk actions`} />
-                            <span class="domain-badge" style="background: ${getDomainColor(m.domain_tag)}20; color: ${getDomainColor(m.domain_tag)};">
+                            <span class="domain-badge">
                                 ${m.domain_tag}
                             </span>
-                            <span style="font-size: 12px; font-weight: 600; color: ${confidenceColor(m.confidence_score)};margin-left:auto;">
-                                ${(m.confidence_score * 100).toFixed(0)}%
-                            </span>
-                            <button type="button" class="memory-card-caret ${isOpen ? 'open' : ''}" aria-expanded=${isOpen} aria-label=${isOpen ? 'Collapse details' : 'Expand details'} onClick=${e => { e.stopPropagation(); setExpandedId(isOpen ? null : mid); }}>▾</button>
+                            <button type="button" class="btn library-inspect" aria-expanded=${isOpen} aria-label=${isOpen ? 'Collapse details' : 'Inspect details'} onClick=${e => { e.stopPropagation(); setExpandedId(isOpen ? null : mid); }}>${isOpen ? 'Collapse' : 'Inspect'}</button>
                         </div>
-                        <div class="memory-card-content">${m.content || 'No content'}</div>
+                        <div class=${isOpen ? 'library-full' : 'memory-card-content'} onClick=${isOpen ? e => e.stopPropagation() : undefined}>${m.content || 'No content'}</div>
+                        <div class="library-author">Filed by ${m.agent_label || m.submitting_agent || 'Unknown author'}</div>
                         <div class="memory-card-footer">
                             <span>${m.memory_type} | ${m.status}</span>
                             <span>${m.created_at ? timeAgo(m.created_at) : ''}</span>
                         </div>
                         ${isOpen && html`
                             <div class="memory-card-detail" onClick=${e => e.stopPropagation()}>
+                                ${m.status === 'committed' && html`<${LibraryEvidence} memory=${m} />`}
                                 <${MemoryDetail} inline=${true} memory=${{
                                     id: m.memory_id,
                                     content: m.content,
@@ -4324,11 +4336,12 @@ function SearchPage() {
                         `}
                     </div>
                 `; })}
-                ${results.length === 0 && !loading && !error && html`
+                ${results.length === 0 && !loading && !error && partial && html`<p>No matches in the records checked so far.</p>`}
+                ${results.length === 0 && !loading && !error && !partial && html`
                     ${(query || agentFilter || domainFilter || tagFilter || datePreset)
                         ? html`<${EmptyState} icon="search"
                             headline="No memories match"
-                            hint="Full-text search across your whole memory base by content or domain. Try a shorter or different term, or clear the filters."
+                            hint="Try a shorter term, or clear the filters."
                             actionLabel="Clear search"
                             onAction=${() => { setQuery(''); setAgentFilter(''); setDomainFilter(''); setTagFilter(''); setStatusFilter('active'); setDatePreset(''); setCustomFrom(''); setCustomTo(''); setDateRange({ from: '', to: '' }); clearSelection(); loadMemories('', '', '', '', 'active', '', ''); }} />`
                         : html`<${EmptyState} icon="brain"
@@ -14187,9 +14200,13 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
 // Keep filters, camera and selection mounted beneath the existing setup dialogs.
 function ExplorerPage() {
     const [setup, setSetup] = useState(null);
+    const [library, setLibrary] = useState(false);
+    const [initial, setInitial] = useState(null);
+    if (library) return html`<${SearchPage} initial=${initial} back=${() => setLibrary(false)} />`;
     const close = () => setSetup(null);
     return html`
-        <${MemoryExplorer} connect=${() => setSetup('choose')} />
+        <${MemoryExplorer} connect=${() => setSetup('choose')} initial=${initial}
+            library=${filters => { setInitial(filters); setLibrary(true); }} />
         ${setup === 'choose' && html`<${ConnectToolModal}
             onOpenChatGPT=${() => setSetup('chatgpt')} onClose=${close} />`}
         ${setup === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}

@@ -1230,6 +1230,63 @@ body {
 }
 
 /* Search page */
+.library-heading, .library-evidence {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.library-heading {
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+.library-heading h2 { font-size: 21px; margin: 0; display: flex; gap: 8px; align-items: center; }
+.library-scope { margin: 0 0 14px; font-size: 13px; color: var(--text-dim); line-height: 1.5; }
+.library-inspect { margin-left: auto; }
+.library-full {
+    cursor: text;
+    white-space: pre-wrap;
+    line-height: 1.6;
+    font-size: 15px;
+    max-height: 320px;
+    overflow-y: auto;
+}
+.search-page .memory-card .domain-badge {
+    background: var(--bg-hover);
+    color: var(--text);
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 13px;
+    white-space: normal;
+    min-width: 0;
+}
+.search-page .memory-card .confidence-value { color: var(--text) !important; }
+.library-evidence { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.library-count, .library-author {
+    font-size: 13px;
+    color: var(--text-dim);
+    align-self: center;
+}
+.library-author { margin-top: 8px; overflow-wrap: anywhere; }
+.search-page .memory-card { flex: none; overflow-wrap: anywhere; }
+.search-page .memory-card-header { gap: 10px; }
+.search-page .memory-card-content { font-size: 15px; color: var(--text); }
+.search-page .filter-select { max-width: 100%; }
+.search-page :focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+    .search-page .memory-card-detail { animation: none; }
+    .search-page .memory-card { transition: none; }
+}
+@media (max-width: 800px), (max-height: 630px) {
+    .search-page:has(.library-heading) {
+        padding: 14px;
+        display: block;
+        overflow-y: auto;
+    }
+    .search-page .memory-list { overflow: visible; }
+    .search-page .memory-card { padding: 12px; }
+    .search-page .search-filters { gap: 6px; }
+}
 .search-page {
     flex: 1;
     display: flex;
@@ -1303,21 +1360,7 @@ body {
     border-color: var(--primary);
     background: var(--bg-elevated);
 }
-.memory-card-caret {
-    margin-left: 10px;
-    font-size: 11px;
-    color: var(--text-muted);
-    transition: transform 0.15s ease-out;
-    flex: none;
-    background: none;
-    border: none;
-    padding: 2px 4px;
-    cursor: pointer;
-    line-height: 1;
-}
-.memory-card-caret:hover { color: var(--primary); }
-.memory-card-caret:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; border-radius: 4px; }
-.memory-card-caret.open { transform: rotate(180deg); }
+
 
 /* Dark-themed combobox (replaces the native white <datalist> popup) */
 .combobox-caret {

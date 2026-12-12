@@ -107,7 +107,18 @@
       !find("aside blockquote").textContent.includes("Original finding")
     )
       throw Error("Selection lost after setup");
-    find('[data-tour="sources"]').click();
+    search.value = "Original";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("new excerpt filter", () => search.value === "Original");
+    button("Search library").click();
+    (await until("library record", () => button("Inspect"))).click();
+    await until("full library text", () =>
+      find(".library-full")?.textContent.includes("Original finding"),
+    );
+    const library = find(".search-page");
+    if (library.scrollWidth > library.clientWidth)
+      throw Error("Library exceeds the visible width");
+    button("View source trail").click();
     await until("source details", () =>
       find(".mx-trail")?.textContent.includes("Fixture reviewer"),
     );
@@ -121,6 +132,12 @@
       trail.querySelector(".mx-trail-grid")
     )
       throw Error("Stale evidence after access denial");
+    trail.close();
+    await until("closed trail", () => !find(".mx-trail"));
+    button("Back to map").click();
+    await until("map restored", () =>
+      find('[data-tour="search"]')?.value === "Original",
+    );
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);

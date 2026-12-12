@@ -42,6 +42,8 @@ func TestExplorerMacWebKit(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/dashboard/memory/graph":
 			_, _ = w.Write(graph)
+		case "/v1/dashboard/memory/list":
+			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{record}, "total": 1})
 		case "/v1/dashboard/memory/one/lineage":
 			if inspections.Add(1) > 1 {
 				w.WriteHeader(http.StatusForbidden)

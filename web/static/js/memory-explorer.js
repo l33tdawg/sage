@@ -117,7 +117,15 @@ function position(id) {
     120 * (rand() - 0.5),
   ];
 }
-function Inspector({ record: n, scope, select, trace, toggle, inspect, empty }) {
+function Inspector({
+  record: n,
+  scope,
+  select,
+  trace,
+  toggle,
+  inspect,
+  empty,
+}) {
   if (empty)
     return html`<aside>
       <h2>No committed memories loaded</h2>
@@ -188,7 +196,7 @@ function Inspector({ record: n, scope, select, trace, toggle, inspect, empty }) 
   </aside>`;
 }
 
-function Workspace({ snapshot, connect, reload }) {
+function Workspace({ snapshot, connect, reload, library, initial }) {
   const [tour, setTour] = useState(false);
   const [request, setRequest] = useState(null);
   function inspect(kind, record) {
@@ -196,9 +204,9 @@ function Workspace({ snapshot, connect, reload }) {
     setRequest({ kind, record });
   }
   const { entries, loadedAt, partial, more } = snapshot;
-  const [query, setQuery] = useState(""),
-    [domain, setDomain] = useState(""),
-    [chosen, setChosen] = useState(null),
+  const [query, setQuery] = useState(initial?.query || ""),
+    [domain, setDomain] = useState(initial?.domain || ""),
+    [chosen, setChosen] = useState(initial?.id || null),
     [anchor, setAnchor] = useState(null);
   const [cut, setCut] = useState(null),
     [play, setPlay] = useState(false);
@@ -322,9 +330,10 @@ function Workspace({ snapshot, connect, reload }) {
         }}
       >
         <option value="">All domains</option>
-        ${[...new Set(entries.map((n) => n.domain).filter(Boolean))].sort().map((d) => html`<option value=${d}>${d}</option>`)}
+        ${[...new Set([...entries.map((n) => n.domain), domain].filter(Boolean))].sort().map((d) => html`<option value=${d}>${d}</option>`)}
       </select>
       ${(domain || query || anchor || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
+      ${library && html`<button onClick=${() => library({ query, domain, id: active?.id })}>Search library</button>`}
     </div>
     <div class="mx-layout">
       <section>
@@ -426,7 +435,7 @@ function Workspace({ snapshot, connect, reload }) {
     }`;
 }
 
-function MemoryExplorer({ connect }) {
+function MemoryExplorer({ connect, library, initial }) {
   const [snapshot, set] = useState(null),
     [version, bump] = useState(0);
   function reload() {
@@ -460,6 +469,8 @@ function MemoryExplorer({ connect }) {
           : html`<${Workspace}
               snapshot=${snapshot}
               connect=${connect}
+              library=${library}
+              initial=${version === 0 ? initial : null}
               reload=${reload}
             />`
     }
