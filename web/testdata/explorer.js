@@ -968,6 +968,36 @@
     await until("back to display controls", () => !find(".mx-channels"));
     find('[aria-label="Large text"]').click();
     find('[aria-label="Switch to light theme"]').click();
+    menu?.click();
+    const help = find('[aria-label^="Help -"]');
+    if (!menu) help.focus();
+    help.click();
+    const guide = await until("Explorer guide", () =>
+      find(".help-overlay[open]"),
+    );
+    if (
+      guide.querySelector("h3").textContent !== "Trace a memory" ||
+      getComputedStyle(guide.querySelector(".guide-section-content"))
+        .fontSize !== "17px"
+    )
+      throw Error("Wrong guide topic or text size");
+    const topics = guide.querySelector(".guide-picker");
+    if (topics.clientWidth) {
+      topics.value = "pipeline";
+      topics.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      button("Pass work between tools").click();
+    }
+    await until(
+      "handoff guide",
+      () =>
+        guide.querySelector("h3")?.textContent === "Pass work between tools",
+    );
+    guide.querySelector('[aria-label="Close guide"]').click();
+    await until(
+      "guide focus return",
+      () => !guide.isConnected && document.activeElement === (menu || help),
+    );
     find(".mx-options-toggle").click();
     const palette = await until("save map colors", () =>
       find('.mx-options [aria-label="Memory colors"]'),

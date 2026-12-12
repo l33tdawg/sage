@@ -157,3 +157,58 @@ test("invalid preferences fall back and failed saves stay visible until resolved
   await page.reload();
   await expect(control("Large text")).toHaveAttribute("aria-pressed", "true");
 });
+
+test("guide opens on memory evidence and stays usable with keyboard, zoom and reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  await expect(page.locator(".mx-list button")).toHaveCount(4);
+  const help = page.getByRole("button", { name: /^Help -/ });
+  const dialog = page.getByRole("dialog", { name: "CEREBRUM Guide" });
+  const close = dialog.getByRole("button", { name: "Close guide" });
+  await help.press("Enter");
+  await expect(close).toBeFocused();
+  await expect(
+    dialog.getByRole("region", { name: "Trace a memory" }),
+  ).toContainText("Task ownership");
+  const topic = dialog.getByRole("button", { name: "Find anything" });
+  await topic.press("Enter");
+  await expect(topic).toHaveAttribute("aria-current", "true");
+  await expect(
+    dialog.getByRole("region", { name: "Find anything" }),
+  ).toBeVisible();
+  await expect(dialog.locator(".guide-section-content")).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await page.keyboard.press("Escape");
+  await expect(help).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 540 });
+  await page.getByRole("button", { name: "Large text" }).click();
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await menu.press("Enter");
+  await help.press("Enter");
+  await expect(close).toBeFocused();
+  const select = dialog.getByLabel("Guide topic", { exact: true });
+  await expect(select).toHaveValue("explore");
+  const region = dialog.getByRole("region");
+  await region.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  for (const key of await select
+    .locator("option")
+    .evaluateAll((opts) => opts.map((o) => o.value))) {
+    await select.selectOption(key);
+    const title = await select.locator("option:checked").textContent();
+    await expect(region).toHaveAccessibleName(title);
+    expect(
+      await region.evaluate(
+        (el) => el.scrollTop === 0 && el.scrollWidth <= el.clientWidth + 1,
+      ),
+      title,
+    ).toBe(true);
+  }
+  await dialog.getByRole("button", { name: "Got it" }).press("Enter");
+  await expect(menu).toBeFocused();
+});

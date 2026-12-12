@@ -8299,10 +8299,16 @@ function HealthBar() {
 // Help Overlay
 // ============================================================================
 
-function HelpOverlay({ onClose, initialSection }) {
+function HelpOverlay({ onClose, initialSection, textSize }) {
     const [dontShow, setDontShow] = useState(false);
     const [openSection, setOpenSection] = useState(initialSection || null);
-    const [animClass, setAnimClass] = useState('');
+    const guide = useRef(null);
+    useLayoutEffect(() => {
+        const dialog = guide.current;
+        dialog.showModal();
+        dialog.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'});
+        return () => dialog.close();
+    }, []);
 
     function handleDismiss() {
         if (dontShow) {
@@ -8310,16 +8316,6 @@ function HelpOverlay({ onClose, initialSection }) {
         }
         onClose();
     }
-
-    const selectSection = (key) => {
-        if (key === openSection) return;
-        setAnimClass('guide-anim-out');
-        setTimeout(() => {
-            setOpenSection(key);
-            setAnimClass('guide-anim-in');
-            setTimeout(() => setAnimClass(''), 300);
-        }, 200);
-    };
 
     const sections = [
         {
@@ -8335,6 +8331,23 @@ function HelpOverlay({ onClose, initialSection }) {
                     <div class="guide-step"><span class="guide-step-num">3</span><div><strong>It stays yours</strong> - Everything lives on your own computer. Nothing is sent anywhere unless you choose to share it, and you are always the one who decides.</div></div>
                 </div>
                 <div class="guide-callout"><strong>New here?</strong> The three tabs worth reading first are this one, <strong>How your AI remembers</strong>, and <strong>Connect your AI tools</strong>. Dip into the rest whenever you need them.</div>
+            `,
+        },
+        {
+            key: 'explore',
+            title: 'Trace a memory',
+            icon: icons.brain,
+            summary: 'Follow a decision back to its sources, messages and owners.',
+            content: html`
+                <p>Start with a decision you want to check. Use <strong>Quick tour</strong> to practice on sample records, or follow these steps on your own map.</p>
+                <ol class="guide-trace">
+                    <li><strong>Find the record.</strong> Search the loaded map by text, agent or ID. Use <strong>Search library</strong> to look beyond the map.</li>
+                    <li><strong>Check the evidence.</strong> Select a point or list item. <strong>View source trail</strong> shows the filed record and its declared sources. Nearby points alone don’t establish a relationship.</li>
+                    <li><strong>Follow the discussion.</strong> Use <strong>Find message references</strong> for mentions of this record. A mention alone doesn’t prove the sender authored or approved it.</li>
+                    <li><strong>Trace responsibility.</strong> On a task, open <strong>Task ownership</strong>. Compare recorded handoffs and completion events with the current assignee.</li>
+                    <li><strong>Go back in time.</strong> Move the creation time slider to narrow the map. Choose <strong>Latest</strong> to return to the newest records.</li>
+                </ol>
+                <div class="guide-callout">History is limited to records you can access and events that were retained. Missing evidence doesn’t mean an event never happened.</div>
             `,
         },
         {
@@ -8546,26 +8559,33 @@ function HelpOverlay({ onClose, initialSection }) {
     const activeSection = sections.find(s => s.key === openSection) || sections[0];
 
     return html`
-        <div class="help-overlay" onClick=${(e) => { if (e.target === e.currentTarget) handleDismiss(); }}>
-            <div class="help-modal guide-modal">
+        <dialog ref=${guide} aria-labelledby="guide-heading" class="help-overlay"
+                onCancel=${e => { e.preventDefault(); handleDismiss(); }}
+                onClick=${e => { if (e.target === e.currentTarget) handleDismiss(); }}>
+            <div class="help-modal guide-modal" data-size=${textSize}>
                 <div class="help-modal-header">
-                    <h2>CEREBRUM Guide</h2>
-                    <button class="detail-close" onClick=${handleDismiss}>×</button>
+                    <h2 id="guide-heading">CEREBRUM Guide</h2>
+                    <button class="detail-close" aria-label="Close guide" onClick=${handleDismiss}>×</button>
                 </div>
-                <div class="guide-tabs">
+                <select class="guide-picker" aria-label="Guide topic" value=${activeSection.key}
+                        onChange=${e => setOpenSection(e.currentTarget.value)}>
+                    ${sections.map(s => html`<option key=${s.key} value=${s.key}>${s.title}</option>`)}
+                </select>
+                <nav class="guide-tabs" aria-label="Guide topics">
                     ${sections.map(s => html`
-                        <button key=${s.key}
-                                class="guide-tab ${(openSection || sections[0].key) === s.key ? 'active' : ''}"
-                                onClick=${() => selectSection(s.key)}
+                        <button key=${s.key} aria-current=${activeSection === s ? 'true' : null}
+                                class="guide-tab ${activeSection === s ? 'active' : ''}"
+                                onClick=${() => setOpenSection(s.key)}
                                 title=${s.summary}>
-                            <span class="guide-tab-icon">${s.icon}</span>
+                            <span class="guide-tab-icon" aria-hidden="true">${s.icon}</span>
                             <span class="guide-tab-label">${s.title}</span>
                         </button>
                     `)}
-                </div>
-                <div class="guide-tab-content">
-                    <div class="guide-section-content ${animClass}">${activeSection.content}</div>
-                </div>
+                </nav>
+                <section key=${activeSection.key} class="guide-tab-content" tabindex="0" aria-labelledby="guide-topic">
+                    <h3 id="guide-topic">${activeSection.title}</h3>
+                    <div class="guide-section-content">${activeSection.content}</div>
+                </section>
                 <div class="help-footer">
                     <label class="help-dismiss-check">
                         <input type="checkbox" checked=${dontShow}
@@ -8576,7 +8596,7 @@ function HelpOverlay({ onClose, initialSection }) {
                             onClick=${handleDismiss}>Got it</button>
                 </div>
             </div>
-        </div>
+        </dialog>
     `;
 }
 
@@ -16329,7 +16349,7 @@ function App() {
                 ${icons.settings}
             </button>
             <div style="flex:1;"></div>
-            <button class="sidebar-btn" onClick=${() => openHelp(null)} title="Help - open the CEREBRUM guide" aria-label="Help - open the CEREBRUM guide"
+            <button class="sidebar-btn" onClick=${() => openHelp(page === 'explore' ? 'explore' : null)} title="Help - open the CEREBRUM guide" aria-label="Help - open the CEREBRUM guide"
                 data-tooltip-title="Help" data-tooltip="Open the built-in guide for setup, memories, agents, security, federation, and troubleshooting." data-tooltip-placement="right">
                 ${icons.help}
             </button>
@@ -16416,7 +16436,7 @@ function App() {
             ${page === 'federation' && html`<${FederationPage} />`}
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${() => setShowOnboarding(true)} requestedTab=${settingsTabRequest} />`}
         </div>
-        ${showHelp && html`<${HelpOverlay} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
+        ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
     </${TooltipsContext.Provider}>`;
 }
 
