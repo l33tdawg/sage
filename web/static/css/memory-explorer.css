@@ -377,6 +377,19 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.mx-drop p:not(.mx-tag-content) {
+  white-space: normal;
+}
+.mx-drop ol {
+  padding-inline-start: 2em;
+}
+.mx-drop li {
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.mx-drop .mx-row {
+  z-index: 1;
+}
 .mx-order ol {
   padding-inline-start: 2em;
 }

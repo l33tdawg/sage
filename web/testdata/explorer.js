@@ -192,6 +192,22 @@
         ) &&
         find(".mx-task-board article")?.textContent.includes("second-card"),
     );
+    (
+      await until("review active column", () =>
+        button("Review move to Dropped · 2"),
+      )
+    ).click();
+    (
+      await until("verified owners", () => button("Move 2 tasks to Dropped"))
+    ).click();
+    await until("two verified drops", () =>
+      find(".mx-drop")?.textContent.includes("2 of 2 verified as Dropped"),
+    );
+    button("Back to board").click();
+    await until(
+      "dropped column",
+      () => !find(".mx-drop") && button("Dropped · 2"),
+    );
     find(".mx-task-board").close();
     await until(
       "board keyboard return",

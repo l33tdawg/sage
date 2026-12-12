@@ -105,7 +105,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	var inspections atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		order := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/order"
-		if r.Method != http.MethodGet && !order && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
+		drop := r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") && strings.HasSuffix(r.URL.Path, "/drop")
+		if r.Method != http.MethodGet && !order && !drop && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return

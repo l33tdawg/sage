@@ -3447,3 +3447,167 @@ for (const mode of ["pending", "reopened", "cancel", "partial", "mismatch"]) {
     );
   });
 }
+for (const mode of [
+  "verified",
+  "handoff",
+  "withdrawn",
+  "older receipt",
+  "cancel",
+  "conflict",
+  "lost",
+  "denied",
+  "mismatch",
+  "stop",
+  "access",
+]) {
+  test("active column drop: " + mode, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+    const rows = ["one", "hidden", "two"].map((memory_id, i) => ({
+      ...boardTask,
+      memory_id,
+      content: "Same title",
+      domain_tag: i === 1 ? "Private" : "Design",
+      task_status: "in_progress",
+      task_picked_up_by: "Birch",
+      drop_review: String(i).repeat(64),
+      changes: [
+        {
+          sequence: mode === "older receipt" ? "9" : "5",
+          operation: "pickup",
+          actor: "Birch",
+          version: 1,
+          prior_status: "in_progress",
+          next_status: "in_progress",
+          prior_assignee: "Birch",
+          next_assignee: "Birch",
+          prior_pickup: "",
+          next_pickup: "Birch",
+          recorded_at: new Date().toISOString(),
+        },
+      ],
+    }));
+    const writes = [];
+    let pending;
+    await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
+      r.fulfill({ json: { tasks: rows, total: rows.length } }),
+    );
+    const find = (r) =>
+      rows.find((t) =>
+        r
+          .request()
+          .url()
+          .includes("/" + t.memory_id + "/"),
+      );
+    await page.route("**/tasks/*/ownership*", (r) =>
+      r.fulfill({ json: find(r) }),
+    );
+    await page.route("**/tasks/*/drop", (r) => {
+      const t = find(r);
+      writes.push([t.memory_id, r.request().postDataJSON()]);
+      if (mode === "denied") return r.fulfill({ status: 403 });
+      if (mode === "conflict") return r.fulfill({ status: 409 });
+      if (mode === "lost") return r.abort();
+      t.task_status = "dropped";
+      t.task_status_updated_at = new Date().toISOString();
+      t.changes = [
+        {
+          sequence: "8",
+          operation: "board_status",
+          version: 2,
+          prior_status: "in_progress",
+          next_status: "dropped",
+          prior_assignee: "Birch",
+          next_assignee: "Birch",
+          prior_pickup: "Birch",
+          next_pickup: "Birch",
+          recorded_at: new Date().toISOString(),
+        },
+      ];
+      const reply = () =>
+        r.fulfill({
+          json: {
+            memory_id: t.memory_id,
+            task_status: "dropped",
+            sequence: mode === "mismatch" ? "7" : "8",
+          },
+        });
+      if (mode === "stop" || mode === "access") {
+        pending = reply;
+        return;
+      }
+      return reply();
+    });
+    const btn = (name) => page.getByRole("button", { name, exact: true });
+    await btn("Task board").click();
+    const board = page.locator(".mx-task-board");
+    await board.getByLabel("Domain").selectOption({ label: "Design" });
+    await btn("In progress · 2").click();
+    await btn("Review move to Dropped · 2").click();
+    const review = board.locator(".mx-drop"),
+      submit = btn("Move 2 tasks to Dropped");
+    await expect(submit).toBeVisible();
+    await expect(review).toContainText("Picked up by Birch");
+    await expect(review).not.toContainText("hidden");
+    expect(
+      await review.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    if (["cancel", "handoff", "withdrawn"].includes(mode)) {
+      if (mode !== "cancel") {
+        if (mode === "withdrawn") rows.pop();
+        else rows[2].assignee = "Cedar";
+        await send("task");
+        await expect(review.getByRole("alert")).toContainText(
+          "Nothing was sent",
+        );
+        await expect(submit).toHaveCount(0);
+      }
+      await page.keyboard.press("Escape");
+      await expect(review).toHaveCount(0);
+      expect(writes).toEqual([]);
+      return;
+    }
+    await submit.evaluate((el) => {
+      el.click();
+      el.click();
+    });
+    if (mode === "stop" || mode === "access") {
+      await expect.poll(() => !!pending).toBe(true);
+      if (mode === "access") {
+        await send("access");
+        await expect(board).toHaveCount(0);
+        await pending();
+        await expect(page.locator("body")).not.toContainText("Same title");
+        expect(writes).toHaveLength(1);
+        return;
+      }
+      await btn("Stop after current").click();
+      await pending();
+    }
+    await expect(btn("Back to board")).toBeVisible();
+    await expect(review).toContainText(
+      {
+        verified: "2 of 2 verified",
+        stop: "1 of 2 verified",
+        denied: "access unavailable",
+        conflict: "Task changed",
+        "older receipt": "Not confirmed",
+        lost: "Not confirmed",
+        mismatch: "Not confirmed",
+      }[mode],
+    );
+    if (mode !== "verified") await expect(review).toContainText("Skipped");
+    expect(writes).toEqual(
+      (mode === "verified" ? [0, 2] : [0]).map((i) => [
+        rows[i].memory_id,
+        { drop_review: rows[i].drop_review },
+      ]),
+    );
+    await btn("Back to board").click();
+    if (mode === "verified") {
+      await expect(btn("In progress · 0")).toBeFocused();
+      await expect(btn("Dropped · 2")).toBeVisible();
+    }
+    await expect(board.getByLabel("Domain")).toHaveValue("=Design");
+  });
+}

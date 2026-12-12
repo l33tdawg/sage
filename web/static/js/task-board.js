@@ -1,6 +1,7 @@
 import { fetchTasks } from "./api.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { TaskOrder } from "./task-order.js?v=1";
+import { TaskDrop } from "./task-drop.js?v=1";
 import { BulkForgetReview } from "./memory-forget.js?v=1";
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
@@ -238,6 +239,18 @@ export function TaskBoard({ close, records, select, sse, forget }) {
                 eligible.length > 0 &&
                 html`<div class="mx-task-tabs">
                   ${
+                    !terminal &&
+                    html`<button
+                      disabled=${state.loading}
+                      onClick=${() => {
+                        report("");
+                        review({ drop: eligible });
+                      }}
+                    >
+                      Review move to Dropped · ${eligible.length}
+                    </button>`
+                  }
+                  ${
                     eligible.length > 1 &&
                     html`<button
                       disabled=${state.loading}
@@ -270,6 +283,22 @@ export function TaskBoard({ close, records, select, sse, forget }) {
                   </article>`,
               )}
             `
+    }
+    ${
+      action?.drop &&
+      html`<${TaskDrop}
+        items=${action.drop}
+        live=${rows}
+        close=${(wrote) => {
+          review(null);
+          if (wrote) {
+            dialog.current
+              .querySelector('.mx-task-tabs [aria-pressed="true"]')
+              ?.focus();
+            reload.current();
+          }
+        }}
+      />`
     }
     ${
       action?.order &&
