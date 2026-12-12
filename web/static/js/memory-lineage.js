@@ -16,7 +16,7 @@ function validRecord(n) {
     /^[0-9a-f]{64}$/.test(n.content_hash)
   );
 }
-function checkTrail(data, target) {
+export function checkTrail(data, target) {
   if (
     !data ||
     !validRecord(data.record) ||

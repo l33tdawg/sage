@@ -1653,3 +1653,115 @@ test("roster includes quiet identities, keeps directed traffic and opens exact I
     "0 sent · 0 received",
   );
 });
+
+test("tag edits use verified content, preserve other tags and confirm saves by reading back", async ({
+  page,
+}) => {
+  await open(page);
+
+  const tagRecord = {
+    id: "3",
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "Keep messages accessible from the task board.",
+    content_hash: "a".repeat(64),
+  };
+  await page.route("**/dashboard/memory/3/lineage", (route) =>
+    route.fulfill({
+      json: {
+        chain_id: "local",
+        record: tagRecord,
+        sources: [],
+        derivatives: [],
+        signers: [],
+      },
+    }),
+  );
+  let tags = ["review", "navigation"];
+
+  let mode = "save";
+  const writes = [];
+  await page.route("**/dashboard/memory/3/tags", (route) => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      if (mode === "conflict") return route.fulfill({ status: 409 });
+      if (mode === "save") tags = body.tags;
+      return route.fulfill({
+        json: { memory_id: "3", status: "updated", tags: body.tags },
+      });
+    }
+    return route.fulfill({ json: { memory_id: "3", tags } });
+  });
+  const edit = page.getByRole("button", { name: "Edit tags" });
+  await edit.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(tagRecord.content);
+  await dialog.getByRole("button", { name: "Remove tag review" }).click();
+  await page.keyboard.press("Escape");
+  await expect(edit).toBeFocused();
+  expect(writes).toEqual([]);
+  await edit.click();
+  const add = dialog.getByLabel("Memory tags");
+  await add.fill("approved");
+  await add.press("Enter");
+  const save = dialog.getByRole("button", { name: "Save tags" });
+  await save.click();
+  await expect(dialog).toContainText("Tags saved.");
+  expect(writes).toEqual([
+    {
+      expected_tags: ["review", "navigation"],
+      tags: ["review", "navigation", "approved"],
+      content_hash: tagRecord.content_hash,
+    },
+  ]);
+  for (const failure of ["conflict", "unconfirmed"]) {
+    mode = failure;
+    await dialog.getByRole("button", { name: "Remove tag review" }).click();
+    await save.click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      mode === "conflict" ? "changed" : "Could not confirm",
+    );
+    await expect(save).toHaveCount(0);
+    await dialog.getByText("Reload tags").click();
+  }
+  await expect(
+    dialog.getByRole("button", { name: "Remove tag review" }),
+  ).toBeVisible();
+});
+test("mismatched tag responses never become an empty editable list", async ({
+  page,
+}) => {
+  await open(page);
+
+  const tagRecord = {
+    id: "3",
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "Keep messages accessible from the task board.",
+    content_hash: "a".repeat(64),
+  };
+  await page.route("**/dashboard/memory/3/lineage", (route) =>
+    route.fulfill({
+      json: {
+        chain_id: "local",
+        record: tagRecord,
+        sources: [],
+        derivatives: [],
+        signers: [],
+      },
+    }),
+  );
+  let tags = ["review", "navigation"];
+
+  await page.route("**/dashboard/memory/3/tags", (route) =>
+    route.fulfill({ json: { memory_id: "other", tags } }),
+  );
+  await page.getByRole("button", { name: "Edit tags" }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "Could not verify",
+  );
+  await expect(page.getByText("Save tags")).toHaveCount(0);
+});

@@ -3114,6 +3114,16 @@ func (s *PostgresStore) ReorderTasks(ctx context.Context, taskStatus memory.Task
 
 // ---- Tag operations ----
 
+// LockMemoryForTagEdit serializes conditional replacements even when the
+// memory has no tag rows yet. SQLite already serializes RunInTx writers.
+func (s *PostgresStore) LockMemoryForTagEdit(ctx context.Context, id string) error {
+	if s.pool != nil {
+		return errors.New("tag edit lock requires a transaction")
+	}
+	_, err := s.db.Exec(ctx, "SELECT memory_id FROM memories WHERE memory_id = $1 FOR UPDATE", id)
+	return err
+}
+
 func (s *PostgresStore) SetTags(ctx context.Context, memoryID string, tags []string) error {
 	return s.RunInTx(ctx, func(tx OffchainStore) error {
 		ps := tx.(*PostgresStore)

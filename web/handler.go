@@ -4021,14 +4021,55 @@ func (h *DashboardHandler) handleSetMemoryTags(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var body struct {
-		Tags []string `json:"tags"`
+		Tags         []string  `json:"tags"`
+		ExpectedTags *[]string `json:"expected_tags"`
+		ContentHash  string    `json:"content_hash"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if err := h.store.SetTags(r.Context(), id, body.Tags); err != nil {
+	ctx := r.Context()
+	if body.ExpectedTags != nil || body.ContentHash != "" {
+		db, ok := h.store.(store.OffchainStore)
+		if !ok || body.ExpectedTags == nil || body.Tags == nil || len(body.ContentHash) != 64 {
+			writeError(w, http.StatusBadRequest, "invalid conditional tag edit")
+			return
+		}
+		changed := errors.New("memory or tags changed")
+		err := db.RunInTx(ctx, func(tx store.OffchainStore) error {
+			if locker, ok := tx.(interface {
+				LockMemoryForTagEdit(context.Context, string) error
+			}); ok {
+				if err := locker.LockMemoryForTagEdit(ctx, id); err != nil {
+					return err
+				}
+			}
+			m, err := tx.GetMemory(ctx, id)
+			if err != nil || m == nil || m.Status != memory.StatusCommitted ||
+				isCerebrumInternalMemoryDomain(m.DomainTag) || hex.EncodeToString(m.ContentHash) != body.ContentHash ||
+				h.validateAppV23DashboardRecord(m) != nil {
+				return changed
+			}
+			current, err := tx.GetTags(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(current, *body.ExpectedTags) {
+				return changed
+			}
+			return tx.SetTags(ctx, id, body.Tags)
+		})
+		if errors.Is(err, changed) {
+			writeError(w, http.StatusConflict, changed.Error())
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not update tags")
+			return
+		}
+	} else if err := h.store.SetTags(ctx, id, body.Tags); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

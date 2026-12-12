@@ -41,7 +41,7 @@ function buildSteps(root, { empty, partial, historical }) {
     add(
       "sources",
       "Follow the evidence",
-      "View source trail checks the local ledger. S points are declared sources. D points are records derived from this one. An exclamation mark flags a challenge.",
+      "View source trail checks the local ledger. S marks sources and D marks derived records. An exclamation mark flags a challenge. Edit tags organizes the memory without changing its domain.",
       "Open source trail",
     );
     add(

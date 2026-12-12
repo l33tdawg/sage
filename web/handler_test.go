@@ -106,6 +106,32 @@ func insertTestTask(t *testing.T, s *store.SQLiteStore, id, domain, provider str
 	require.NoError(t, s.UpdateMemoryClassification(context.Background(), id, store.ClearancePublic))
 }
 
+func TestConditionalMemoryTags(t *testing.T) {
+	h, db := newTestHandler(t)
+	insertTestTask(t, db, "tagged", "review", "local")
+	router := testRouter(h)
+	sum := sha256.Sum256([]byte("[TASK] tagged"))
+	hash := hex.EncodeToString(sum[:])
+	put := func(digest, before, after string, want int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"content_hash":"%s","expected_tags":%s,"tags":%s}`, digest, before, after)
+		req := httptest.NewRequest("PUT", "/v1/dashboard/memory/tagged/tags", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, want, rec.Code, rec.Body.String())
+	}
+	put(hash, "[]", `["review"]`, 200)
+	put(hash, "[]", `["second"]`, 409)
+	put(strings.Repeat("0", 64), `["review"]`, "[]", 409)
+	tags, err := db.GetTags(context.Background(), "tagged")
+	require.NoError(t, err)
+	require.Equal(t, []string{"review"}, tags)
+	put(hash, `["review"]`, "[]", 200)
+	tags, err = db.GetTags(context.Background(), "tagged")
+	require.NoError(t, err)
+	require.Empty(t, tags)
+}
+
 func TestSignedAgentCannotMutateDashboardMemoryMetadata(t *testing.T) {
 	h, s := newTestHandler(t)
 	router := testRouter(h)

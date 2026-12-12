@@ -1177,3 +1177,35 @@
     text-align: left;
   }
 }
+
+.mx-tags .mx-tag-content {
+  max-height: 22dvh;
+  overflow: auto;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--bg-hover);
+  font-size: 16px;
+}
+.mx-tags form {
+  display: flex;
+  gap: 8px;
+}
+.mx-tags input {
+  flex: 1;
+}
+.mx-tags .mx-actions button {
+  border-radius: 18px;
+  background: color-mix(in srgb, #358bff 10%, transparent);
+  overflow-wrap: anywhere;
+}
+.mx-tags label {
+  font-weight: 600;
+}
+.mx-tags footer {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.mx-tags footer span {
+  color: var(--muted);
+}

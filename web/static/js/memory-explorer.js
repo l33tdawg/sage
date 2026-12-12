@@ -4,6 +4,7 @@ import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
 import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
+import { MemoryTags } from "./memory-tags.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
 import { MemoryMap } from "./memory-map.js?v=1";
 const { useRef, useLayoutEffect, useEffect, useMemo, useState } = preactHooks;
@@ -184,6 +185,7 @@ function Inspector({
             >
               Find message references
             </button>
+            <button onClick=${() => inspect("tags", n)}>Edit tags</button>
           </div>`
         : html`<p>Choose Latest to inspect sources, tasks and messages.</p>`
     }
@@ -520,17 +522,25 @@ function Workspace({
             select=${select}
             close=${() => setRequest(null)}
           />`
-        : request.kind === "sources"
-          ? html`<${SourceTrail}
+        : request.kind === "tags"
+          ? html`<${MemoryTags}
               record=${request.record}
-              close=${() => setRequest(null)}
+              close=${(changed) => {
+                setRequest(null);
+                if (changed) reload();
+              }}
             />`
-          : html`<${Evidence}
-              request=${request}
-              records=${records}
-              select=${select}
-              close=${() => setRequest(null)}
-            />`)
+          : request.kind === "sources"
+            ? html`<${SourceTrail}
+                record=${request.record}
+                close=${() => setRequest(null)}
+              />`
+            : html`<${Evidence}
+                request=${request}
+                records=${records}
+                select=${select}
+                close=${() => setRequest(null)}
+              />`)
     }`;
 }
 
