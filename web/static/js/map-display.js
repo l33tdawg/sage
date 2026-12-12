@@ -10,6 +10,9 @@ function displayOptions(value) {
     typed: value?.typed === true,
     colors: value?.colors === true,
     backing: value?.backing === true,
+    signal: ["age", "confidence"].includes(value?.signal)
+      ? value.signal
+      : "none",
     legend: value?.legend !== false,
     opacity:
       Number.isInteger(value?.opacity) &&
@@ -64,6 +67,57 @@ const palette = [
   "#e7d477",
   "#82d59b",
 ];
+export function recordAge(time, loadedAt) {
+  if (time == null || time > loadedAt) return "Unknown";
+  const days = Math.floor((loadedAt - time) / 86400000);
+  if (!days) return "Less than a day";
+  return days.toLocaleString() + (days === 1 ? " day" : " days");
+}
+
+export function confidenceLabel(n) {
+  return n.confidence == null
+    ? "Unknown"
+    : n.confidence.toLocaleString(undefined, {
+        style: "percent",
+        maximumFractionDigits: 2,
+      });
+}
+
+export function signalLabel(n, signal, loadedAt) {
+  return signal === "age"
+    ? "Age at retrieval: " + recordAge(n.time, loadedAt)
+    : "Reported confidence: " + confidenceLabel(n);
+}
+
+// Only the snapshot clock and this record determine its depth. Rewinding,
+// filtering and changing permissions never rescale the memories left in view.
+export function signalStyle(n, signal, loadedAt) {
+  if (signal === "confidence")
+    return {
+      intensity: n.confidence == null ? 1 : 0.42 + 0.58 * n.confidence,
+      marker: n.confidence == null ? "unknown" : null,
+    };
+  if (signal !== "age") return {};
+  if (n.time == null || n.time > loadedAt) return { marker: "unknown" };
+  const days = (loadedAt - n.time) / 86400000;
+  const depth = 1 - (0.72 * Math.log1p(Math.min(days, 365))) / Math.log(366);
+  // Scatter within a domain sector; the angle and latitude are stable for
+  // this ID, even when all the records were filed at the same instant.
+  const angle =
+    (domainHash(n.domain) / 4294967296) * 2 * Math.PI +
+    Math.atan2(n.point[1] - 16, n.point[0]) * 0.38;
+  const latitude = n.point[2] / 62;
+  const radial = depth * Math.sqrt(1 - latitude * latitude);
+  return {
+    point: [
+      92 * radial * Math.cos(angle),
+      16 + 67 * depth * latitude,
+      92 * radial * Math.sin(angle),
+    ],
+    marker: days < 1 ? "recent" : null,
+  };
+}
+
 export function backingLabel(n) {
   const count = n.corroboration_count;
   if (count == null) return "Corroborations unknown";
@@ -73,12 +127,14 @@ export function backingLabel(n) {
   );
 }
 
-export function domainColor(domain) {
-  if (!domain) return "#a4b4c8";
+function domainHash(domain) {
   let hash = 2166136261;
   for (let i = 0; i < domain.length; i++)
     hash = Math.imul(hash ^ domain.charCodeAt(i), 16777619);
-  return palette[(hash >>> 0) % palette.length];
+  return hash >>> 0;
+}
+export function domainColor(domain) {
+  return domain ? palette[domainHash(domain) % palette.length] : "#a4b4c8";
 }
 
 export function swatch(name) {

@@ -6891,6 +6891,7 @@ test("domain colors count distinct visible records, restore preferences and rese
   expect(saved).toEqual({
     colors: true,
     backing: false,
+    signal: "none",
     flat: true,
     typed: true,
     legend: false,
@@ -7070,6 +7071,73 @@ test("record signals distinguish reported scores, backing and current status dur
   await expect(info).toHaveCount(0);
 });
 
+test("MRI highlights keep retrieval age and reported confidence distinct in both views", async ({
+  page,
+}) => {
+  const data = structuredClone(graph);
+  const now = Date.parse("2026-01-04T09:00:00Z");
+  await page.clock.setFixedTime(now);
+  data.nodes[0].created_at = "2026-01-05T00:00:00Z";
+  data.nodes[1].confidence = 4;
+  data.nodes[2].confidence = 0;
+  await page.setViewportSize({ width: 375, height: 800 });
+  const deny = await open(page, data);
+  await page.locator(".mx-options-toggle").click();
+  const lens = page.getByLabel("Highlight memories"),
+    list = page.locator(".mx-list");
+  await lens.press("a");
+  await expect(lens).toHaveValue("age");
+  await expect(list).toContainText("Age at retrieval: Unknown");
+  await expect(list).toContainText("Age at retrieval: Less than a day");
+  await expect(page.locator(".mx-signal-key")).toContainText("24 hours");
+  await page
+    .locator(".mx-list")
+    .getByText(/Decision/)
+    .click();
+  await page.getByText("2D links", { exact: true }).click();
+  await expect(page.locator(".mx-hub")).toContainText("Less than a day");
+  await expect(page.locator(".mx-diagram button")).toContainText("2 days");
+  await lens.selectOption("confidence");
+  await expect(page.locator(".mx-diagram button")).toContainText(
+    "Reported confidence: Unknown",
+  );
+  await expect(list).toContainText("Reported confidence: 0%");
+  await expect(page.locator(".mx-hub")).toContainText(
+    "Reported confidence: 85%",
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+  await page.reload();
+  await expect(list).toContainText("Reported confidence: 0%");
+  deny();
+  await page.getByText("Refresh").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator(".mx-diagram,.mx-list,canvas")).toHaveCount(0);
+});
+test("MRI layout eases once without replaying link flow and respects reduced motion", async ({
+  page,
+}) => {
+  await open(page);
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Link flow").selectOption("off");
+  const lens = page.getByLabel("Highlight memories");
+  const count = () => page.evaluate(() => window.framesDrawn);
+  const before = await count();
+  await lens.selectOption("age");
+  await page.waitForFunction((n) => window.framesDrawn > n + 2, before);
+  await page.waitForTimeout(550);
+  const settled = await count();
+  await page.waitForTimeout(180);
+  expect(await count()).toBe(settled);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForTimeout(160);
+  const still = await count();
+  await lens.selectOption("confidence");
+  await page.waitForFunction((n) => window.framesDrawn > n, still);
+  await page.waitForTimeout(230);
+  expect(await count()).toBe(still + 1);
+});
 test("corroboration sizing has exact text alternatives across view changes", async ({
   page,
 }) => {

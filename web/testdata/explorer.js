@@ -150,6 +150,21 @@
     await until("corroboration point sizes", () =>
       frame().some((value, i) => value !== byDomain[i]),
     );
+    const signals = find('.mx-options [aria-label="Highlight memories"]');
+    for (const mode of ["confidence", "age"]) {
+      const prior = frame();
+      signals.value = mode;
+      signals.dispatchEvent(new Event("change", { bubbles: true }));
+      await until(
+        mode + " highlighted",
+        () => find(".mx-signal-key") && frame().some((v, i) => v !== prior[i]),
+      );
+    }
+    await wait(520);
+    const ages = frame();
+    await wait(150);
+    if (!frame().every((v, i) => v === ages[i]))
+      throw Error("Age layout still moving");
     button("Reset display").click();
     await until("restored surface", () =>
       frame().every((value, i) => value === settled[i]),

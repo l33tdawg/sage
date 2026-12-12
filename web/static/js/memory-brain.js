@@ -94,8 +94,9 @@ function Brain({
     if (ready && options) atlas.current.configure(options);
   }, [ready, options]);
   useLayoutEffect(() => {
-    if (ready) atlas.current.update(records, active, false, network);
-  }, [ready, records, active]);
+    if (ready)
+      atlas.current.update(records, active, false, network, options?.age);
+  }, [ready, records, active, options?.age]);
   return html`<div class="mx-map">
     ${
       failed

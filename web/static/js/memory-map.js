@@ -3,21 +3,32 @@ import {
   DomainLegend,
   swatch,
   backingLabel,
+  signalLabel,
+  signalStyle,
 } from "./map-display.js?v=1";
 import { Brain } from "./memory-brain.js?v=1";
 
 const { useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
 
-function caption(n, colors, backing) {
+function caption(n, colors, backing, signal, loadedAt) {
   return html`<strong>${n.content || "No excerpt"}</strong
     ><small
       >${colors && swatch(n.domain)}${n.agent_label || n.agent || "Unknown author"}
       ·
-      ${n.domain || "No domain"}${backing && html`<br />${backingLabel(n)}`}</small
+      ${n.domain || "No domain"}${backing && html`<br />${backingLabel(n)}`}${signal !== "none" && html`<br />${signalLabel(n, signal, loadedAt)}`}</small
     >`;
 }
-function Links({ colors, backing, typed, record, scope, select }) {
+function Links({
+  signal,
+  loadedAt,
+  colors,
+  backing,
+  typed,
+  record,
+  scope,
+  select,
+}) {
   const root = useRef();
   const list = useRef();
   const navigation = useRef(false);
@@ -37,7 +48,8 @@ function Links({ colors, backing, typed, record, scope, select }) {
     aria-label="Recorded relationships"
   >
     <article ref=${root} tabindex="-1" class="mx-hub">
-      <b>Selected memory</b>${caption(record, colors, backing)}
+      <b>Selected memory</b
+      >${caption(record, colors, backing, signal, loadedAt)}
     </article>
     ${
       links.length
@@ -52,7 +64,7 @@ function Links({ colors, backing, typed, record, scope, select }) {
                     }}
                   >
                     <b>${l.label}</b
-                    >${caption(scope.get(l.id), colors, backing)}
+                    >${caption(scope.get(l.id), colors, backing, signal, loadedAt)}
                   </button>
                 </li>`,
             )}
@@ -65,9 +77,9 @@ function Links({ colors, backing, typed, record, scope, select }) {
   </div>`;
 }
 
-function MemoryMap({ records, record, scope, select, display }) {
+function MemoryMap({ loadedAt, records, record, scope, select, display }) {
   const { value, change, unsaved } = display;
-  const { flat, typed, opacity, colors, backing, text } = value;
+  const { flat, typed, opacity, colors, backing, text, signal } = value;
   const [open, show] = useState(false);
   const [spin, rotate] = useState(false);
   const [flow, setFlow] = useState(value.flowOff ? "off" : "once");
@@ -99,17 +111,19 @@ function MemoryMap({ records, record, scope, select, display }) {
   const options = useMemo(
     () => ({
       opacity,
+      age: signal === "age",
       spin: spin && !flat && !reduced,
       flow: flat || reduced ? "off" : flow,
     }),
-    [opacity, spin, flow, flat, reduced],
+    [opacity, spin, flow, flat, reduced, signal],
   );
   // This is a display filter, never a change to thread membership or evidence.
   const visible = useMemo(
     () =>
-      typed || colors || backing
+      typed || colors || backing || signal !== "none"
         ? records.map((n) => ({
             ...n,
+            ...signalStyle(n, signal, loadedAt),
             // Fixed scale keeps a point stable when filters or selection change.
             radius: backing
               ? 2.5 + Math.min(4, n.corroboration_count ?? 0)
@@ -118,7 +132,7 @@ function MemoryMap({ records, record, scope, select, display }) {
             links: typed ? n.links.filter((l) => l.type !== "parent") : n.links,
           }))
         : records,
-    [records, typed, colors, backing],
+    [records, typed, colors, backing, signal, loadedAt],
   );
   const focus = visible.find((n) => n.id === record?.id);
   const key = new Map();
@@ -200,6 +214,18 @@ function MemoryMap({ records, record, scope, select, display }) {
         }
         <div class="mx-row">
           <label
+            >Highlight
+            <select
+              aria-label="Highlight memories"
+              value=${signal}
+              onChange=${(e) => change({ signal: e.target.value })}
+            >
+              <option value="none">None</option>
+              <option value="age">Age at retrieval</option>
+              <option value="confidence">Reported confidence</option>
+            </select></label
+          >
+          <label
             >Colors
             <select
               aria-label="Memory colors"
@@ -265,7 +291,21 @@ function MemoryMap({ records, record, scope, select, display }) {
         options=${options}
       />
     </div>
-    ${flat && html`<div class="mx-flat"><${Links} backing=${backing} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    ${flat && html`<div class="mx-flat"><${Links} signal=${signal} loadedAt=${loadedAt} backing=${backing} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    ${
+      !flat &&
+      signal !== "none" &&
+      html`<small class="mx-map-key mx-signal-key">
+        ${signal === "age" ? html`<span><i class="mx-fresh-ring" aria-hidden="true"></i>Last 24 hours at retrieval</span>` : html`<span><i class="mx-score-scale" aria-hidden="true"></i>Dim to bright · 0–100% reported confidence</span>`}
+        <span
+          ><i class="mx-unknown-ring" aria-hidden="true"></i
+          >${signal === "age" ? "Unknown age" : "Unknown confidence"}</span
+        >
+        <span
+          >${signal === "age" ? "Newer memories sit near the surface. Depth stops changing after a year. Angle groups domains." : "Scores are from filing and are not adjusted for age."}</span
+        >
+      </small>`
+    }
     ${backing && !flat && html`<small class="mx-map-key mx-backing">Larger points mean more corroborating agents, up to 4+. Zero and unknown share the smallest size. See the list for exact counts.</small>`}
     ${colors && html`<${DomainLegend} records=${visible} focus=${focus} scope=${scope} display=${display} />`}
     ${!flat && key.size > 0 && html`<div class="mx-map-key" aria-label="Links for selected memory">${[...key].map(([label, color]) => html`<span><i style=${{ background: color }}></i>${label}</span>`)}</div>`}

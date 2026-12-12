@@ -11,7 +11,14 @@ import { SourceTrail } from "./memory-lineage.js?v=2";
 import { MemoryTags } from "./memory-tags.js?v=1";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
-import { useMapDisplay, swatch, backingLabel } from "./map-display.js?v=1";
+import {
+  useMapDisplay,
+  swatch,
+  backingLabel,
+  recordAge,
+  signalLabel,
+  confidenceLabel,
+} from "./map-display.js?v=1";
 import { MemoryMap } from "./memory-map.js?v=1";
 const { useRef, useLayoutEffect, useEffect, useMemo, useState } = preactHooks;
 const html = window.html;
@@ -67,6 +74,9 @@ function graphSnapshot(payload, drill) {
           : null,
       color: "#50ceff",
       point: position(n.id),
+      intensity: 1,
+      marker: null,
+      radius: undefined,
       time: Number.isFinite(time) ? time : null,
       links: [],
     });
@@ -174,13 +184,6 @@ function jump(ref) {
   ref.current?.scrollIntoView({ block: "start" });
 }
 
-function recordAge(time, loadedAt) {
-  if (time == null || time > loadedAt) return "Unknown";
-  const days = Math.floor((loadedAt - time) / 86400000);
-  if (!days) return "Less than a day";
-  return days.toLocaleString() + (days === 1 ? " day" : " days");
-}
-
 function Inspector({
   disputes,
   loadedAt,
@@ -227,9 +230,7 @@ function Inspector({
       <dt>Created</dt>
       <dd>${when(n.time, utc)}</dd>
       <dt>Reported confidence</dt>
-      <dd>
-        ${n.confidence == null ? "Unknown" : n.confidence.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 })}
-      </dd>
+      <dd>${confidenceLabel(n)}</dd>
       <dt>Corroborations</dt>
       <dd>${backingLabel(n)}</dd>
       <dt>Memory ID</dt>
@@ -606,6 +607,7 @@ function Workspace({
         >
           ${anchor && html`<${ThreadRail} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
+            loadedAt=${loadedAt}
             display=${display}
             records=${records}
             record=${active}
@@ -677,7 +679,7 @@ function Workspace({
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
         </div>
       </section>
       <${Inspector}

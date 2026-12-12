@@ -107,9 +107,11 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     drag = null,
     raf = 0,
     last = 0,
+    layoutStart = -Infinity,
     birth = -Infinity;
   let nodes = [],
     selected,
+    ageLayout = false,
     origins,
     positions = [],
     index = new Map(),
@@ -188,7 +190,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       ctx.drawImage(surface(W, H, c, b, u, v, s * r), 0, 0, w, h);
       ctx.globalAlpha = 1;
     }
-    const progress = still ? 1 : clamp((now - birth) / 420, 0, 1);
+    const progress = still ? 1 : clamp((now - layoutStart) / 420, 0, 1);
     if (progress === 1) origins = null;
     // A flow pulse moves along fixed geometry. Reproject only for camera,
     // viewport or graph changes and the final frame of a layout transition.
@@ -316,6 +318,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       const radius =
         n.radius ??
         (active ? 6 : near ? (dense ? 3 : 4.5) : nodes.length > 50 ? 2.4 : 3.8);
+      ctx.globalAlpha = n.intensity ?? 1;
       if (active || (near && !dense) || nodes.length < 25) {
         const g = ctx.createRadialGradient(
           n.x,
@@ -330,15 +333,29 @@ function mountAtlas(canvas, points, onSelect, onProject) {
         ctx.fillStyle = g;
         ctx.fillRect(n.x - 46, n.y - 46, 92, 92);
       }
-      ctx.globalAlpha = active || near ? 1 : 0.8;
+      ctx.globalAlpha *= active || near ? 1 : 0.8;
       ctx.fillStyle = n.color;
       ctx.beginPath();
       ctx.arc(n.x, n.y, radius, 0, 2 * Math.PI);
       ctx.fill();
+      ctx.globalAlpha = 1;
       if (active) {
         ctx.strokeStyle = "white";
         ctx.lineWidth = 1.3;
         ctx.stroke();
+      }
+      if (n.marker) {
+        ctx.strokeStyle = n.marker === "recent" ? "#7affdd" : "#d0dbed";
+        ctx.lineWidth = 1.5;
+        if (n.marker === "unknown") ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, radius + 3, 0, 2 * Math.PI);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      if (active) {
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 1.3;
         ctx.beginPath();
         ctx.arc(n.x, n.y, 13 + 4 * Math.sin(phase * Math.PI), 0, 2 * Math.PI);
         ctx.stroke();
@@ -435,7 +452,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       raf = 0;
       vx = vy = 0;
       drag = null;
-      birth = -Infinity;
+      layoutStart = birth = -Infinity;
       // Don't replay inertia or an unfinished transition on return.
       yaw = camera.yaw;
       pitch = camera.pitch;
@@ -462,14 +479,17 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       flow = options.flow;
       schedule();
     },
-    update(next, id, instant = false, transition = false) {
+    update(next, id, instant = false, transition = false, age = false) {
+      const moved = ageLayout !== age;
+      ageLayout = age;
       nodes = next;
-      if (id !== selected) {
-        birth = performance.now();
+      if (id !== selected) birth = performance.now();
+      if (id !== selected || moved) {
+        layoutStart = performance.now();
         // Only interpolate coordinates shared across the two views. Never
         // fade out a departed agent or keep an old label on screen.
         origins = null;
-        if (transition && !motion.matches) {
+        if ((transition || moved) && !motion.matches) {
           const old = new Map(positions.map((n) => [n.id, n.point]));
           origins = new Map(
             next.filter((n) => old.has(n.id)).map((n) => [n.id, old.get(n.id)]),
