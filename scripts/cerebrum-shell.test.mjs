@@ -322,9 +322,9 @@ test('Access Controls is a first-class sidebar route', () => {
         appSource.indexOf('function AppV23AccessControl()'),
         appSource.indexOf('function NetworkPage('),
     );
-    assert.match(access, /appV23NormalizeAccessState\(await fetchAppV23Access\(\)\)/);
+    assert.match(access, /const data = await fetchAppV23Access\(\);[\s\S]*appV23NormalizeAccessState\(data\)/);
     assert.ok(
-        access.indexOf('appV23NormalizeAccessState(await fetchAppV23Access())') <
+        access.indexOf('appV23NormalizeAccessState(data)') <
             access.indexOf('setState(next)'),
         'nullable historical collections must be normalized before the first full render',
     );
@@ -463,7 +463,7 @@ test('app-v23 access UI uses named policy choices and visibly separates local gr
     assert.match(access, /class="btn btn-primary" disabled=\$\{saveDisabled\}/);
     assert.match(access, /selected\.needs_approval && !selected\.enrollment_active/,
         'Reject registration must be rendered only for a pending review, never an active agent');
-    assert.match(access, /removeAgent\(selected\.agent_id, false\)/,
+    assert.match(access, /removeAgent\(selected\.agent_id, false, selected\.enrollment_revision \?\? null\)/,
         'pending rejection must not bypass the server memory-resolution guard with force');
     assert.match(access, /If the same key registers again, it will return as a fresh review request/,
         'the operator must be told that rejection preserves immutable registration history');
@@ -1335,9 +1335,9 @@ test('Access Controls exposes the independent federated inbox kill switch', () =
     assert.match(panel, /Allow messages from connected SAGEs/);
     assert.match(panel, /appV23FederatedInboxDefaults\(event\.target\.checked, draft\.capabilities\)/,
         'the explicit switch must preserve the named profile bits while toggling only the independent restriction');
-    assert.match(panel, /updateAppV23AgentPolicy\(selected\.agent_id, draft\)/,
+    assert.match(panel, /updateAppV23AgentPolicy\(selected\.agent_id, draft,\s*reviewQueueOnly \? selected\.enrollment_revision \?\? null : undefined\)/,
         'the switch must use the ordinary consensus policy save instead of a browser-only mutation');
-    assert.match(panel, /const initialRoute = accessControlRouteState\(window\.location\.hash\);[\s\S]*const requestedLocalAgentID = initialRoute\.tab === 'agents' \? initialRoute\.item : '';/,
+    assert.match(panel, /const initialRoute = accessControlRouteState\(window\.location\.hash\);[\s\S]*const requestedLocalAgentID = reviewID \?\? \(initialRoute\.tab === 'agents' \? initialRoute\.item : ''\);/,
         'an agent deep link must select the requested active principal through normalized route state');
     assert.match(panel, /v23-federated-inbox-label[\s\S]*scrollIntoView/,
         'an inbox deep link must bring the exact switch into view');
@@ -1448,7 +1448,7 @@ test('access-control bulk actions stay scoped and saves expose consensus progres
     assert.doesNotMatch(createPayload, /\b(role|clearance_level|domain_access|security_profile|capability_mask)\s*:/,
         'registration must carry identity metadata only, never unenforced access intent');
     assert.match(addAgent, /restricted pending Member/);
-    assert.match(addAgent, /open Access Controls to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction/,
+    assert.match(addAgent, /review the pending agent in Agents to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction/,
         'agent creation must direct the operator to the atomic post-registration policy approval');
 });
 

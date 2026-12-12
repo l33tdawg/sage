@@ -4,7 +4,8 @@ import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
-import { MemoryExplorer } from './memory-explorer.js?v=6';
+import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
+import { MemoryExplorer } from './memory-explorer.js?v=7';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
@@ -21,7 +22,7 @@ deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPre
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
 joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
-fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js';
+fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=2';
 
 import { mountMriBrain } from './mri-brain.js';
 import {
@@ -9236,11 +9237,14 @@ function AgentMemoryRecoveryPanel({ agent, agents, canControl }) {
 function AppV23AccessControl() {
     const {
         reviewQueueOnly = false,
+        navigateReview = null,
         onDirectoryChanged = null,
         onReviewQueueChanged = null,
     } = arguments[0] || {};
     const initialRoute = accessControlRouteState(window.location.hash);
-    const requestedLocalAgentID = initialRoute.tab === 'agents' ? initialRoute.item : '';
+    const [queueHash] = useState(() => reviewQueueOnly ? window.location.hash : '');
+    const reviewID = new URLSearchParams(queueHash.split('?')[1]).get('review');
+    const requestedLocalAgentID = reviewID ?? (initialRoute.tab === 'agents' ? initialRoute.item : '');
     const focusFederatedInbox = initialRoute.inbox;
     const requestedRemoteChainID = initialRoute.remoteChain;
     const requestedRemoteAgentID = initialRoute.remoteAgent;
@@ -9318,7 +9322,9 @@ function AppV23AccessControl() {
 
     const load = useCallback(async () => {
         try {
-            const next = appV23NormalizeAccessState(await fetchAppV23Access());
+            const data = await fetchAppV23Access();
+            if (reviewID !== null) pendingAgents(data);
+            const next = appV23NormalizeAccessState(data);
             setState(next);
             setError('');
             const candidates = (next.agents || []).filter(agent => {
@@ -9330,13 +9336,13 @@ function AppV23AccessControl() {
             }
             setSelectedID(current => current && candidates.some(a => a.agent_id === current)
                 ? current
-                : (reviewQueueOnly ? (candidates[0]?.agent_id || '') : ''));
+                : (reviewQueueOnly && reviewID === null ? (candidates[0]?.agent_id || '') : ''));
         } catch (e) {
             setError(e.message || 'Could not load consensus access controls.');
         } finally {
             setLoading(false);
         }
-    }, [reviewQueueOnly]);
+    }, [reviewQueueOnly, reviewID]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -9598,7 +9604,15 @@ function AppV23AccessControl() {
         setDisplayNameDraft(selected?.name || '');
     }, [selected?.agent_id, selected?.name]);
 
-    const policyDirty = !!selected && !!draft && appV23PolicyChanged(selected, draft);
+    const reviewFocus = useRef(null);
+    useLayoutEffect(() => {
+        if (reviewID !== null && !loading && !error) reviewFocus.current?.focus();
+    }, [reviewID, loading, error, selected?.agent_id, !!draft]);
+
+    // Pending registrations carry a restricted mask until activation. Compare
+    // with the initial editor preset, not that mask, when guarding navigation.
+    const policyDirty = !!selected && !!draft && appV23PolicyChanged(
+        reviewQueueOnly ? appV23PolicyDraft(selected) : selected, draft);
     const displayNameDirty = !!selected &&
         accessControlDisplayNameDirty(selected.name, displayNameDraft);
     const accessEditorDirty = policyDirty || displayNameDirty;
@@ -9681,10 +9695,10 @@ function AppV23AccessControl() {
         return () => window.removeEventListener('beforeunload', guard);
     }, [accessEditorDirty]);
     useEffect(() => {
-        if (reviewQueueOnly) return undefined;
+        if (reviewQueueOnly && !accessEditorDirty) return undefined;
         return registerAccessControlNavigationGuard({
             confirmDiscard: confirmAccessNavigation,
-            currentHash: () => `#${accessControlHash({
+            currentHash: () => queueHash || `#${accessControlHash({
                 tab: activeAccessTab,
                 item: activeAccessItem,
                 inbox: activeAccessTab === 'agents' && focusFederatedInbox,
@@ -9728,12 +9742,28 @@ function AppV23AccessControl() {
         mutateDraft(appV23ProfileDefaults(profile, draft.role, draft.capabilities));
     };
 
+    // A guided review can stay open while another operator acts. Re-read
+    // before submitting, especially before the ordinary removal path.
+    const stillPending = async () => {
+        if (reviewID === null) return true;
+        try {
+            const list = pendingAgents(await fetchAppV23Access());
+            if (selected?.agent_id === reviewID && list.some(a => a.agent_id === reviewID &&
+                a.enrollment_revision === selected.enrollment_revision &&
+                a.role_revision === selected.role_revision &&
+                a.name === selected.name)) return true;
+        } catch (_) { /* Treat unavailable authority as unverified. */ }
+        setError('Registration changed or could not be verified. Nothing was submitted. Reload to review again.');
+        return false;
+    };
     const savePolicy = async () => {
         const mutationKey = `policy:${selected?.agent_id || ''}`;
         if (!selected || !draft || saving || !beginMutation(mutationKey)) return;
         setSaving(true);
         try {
-            const result = await updateAppV23AgentPolicy(selected.agent_id, draft);
+            if (!await stillPending()) return;
+            const result = await updateAppV23AgentPolicy(selected.agent_id, draft,
+                reviewQueueOnly ? selected.enrollment_revision ?? null : undefined);
             if (result.status === 'confirmation_pending') {
                 await holdPendingConfirmation(result.error);
                 return;
@@ -9804,7 +9834,7 @@ function AppV23AccessControl() {
         if (!selected || selected.enrollment_active || rejectBusy ||
             !beginMutation(mutationKey)) return;
         const confirmed = await showConfirmation(
-            `Reject ${selected.name || selected.agent_id.slice(0, 8)}?\n\n` +
+            `Reject ${selected.name || 'this registration'}?\nAgent ID: ${selected.agent_id}\n\n` +
             'It has no authority yet. CEREBRUM will remove it from the review queue without erasing chain history. ' +
             'If the same key registers again, it will return as a fresh review request.',
             { title: 'Reject agent registration', confirmLabel: 'Reject & remove' },
@@ -9817,7 +9847,8 @@ function AppV23AccessControl() {
         try {
             // Do not force removal: if historical memories exist, the server
             // requires the operator to resolve them before rejecting identity.
-            await removeAgent(selected.agent_id, false);
+            if (!await stillPending()) return;
+            await removeAgent(selected.agent_id, false, selected.enrollment_revision ?? null);
             showToast('Registration rejected and removed from the review queue.', 'success');
             await load();
             if (onDirectoryChanged) await onDirectoryChanged();
@@ -10315,6 +10346,12 @@ function AppV23AccessControl() {
 
     if (loading) return html`<div class="v23-access-loading">Loading consensus access policy…</div>`;
     if (error) return html`<div class="v23-access-banner danger"><strong>Access policy unavailable</strong><span>${error}</span><button class="btn" onClick=${load}>Retry</button></div>`;
+    if (reviewID !== null && !selected) return html`
+        <div class="v23-access-banner warning" role="status" ref=${reviewFocus} tabIndex="-1">
+            <strong>This registration is no longer pending.</strong>
+            <code>${reviewID}</code>
+            <a href="#/network">View all agents</a>
+        </div>`;
     if (reviewQueueOnly && localAgents.length === 0) return null;
 
     const brokerReady = state?.broker?.available === true;
@@ -10331,7 +10368,12 @@ function AppV23AccessControl() {
     const capabilityIndicators = appV23CapabilityIndicators(draft || {});
     const federatedInboxEnabled = appV23FederatedInboxEnabled(draft?.capabilities);
     const selectLocalAgent = async (agentID, trigger = null) => {
-        if (saving || renameBusy || agentID === selectedID) return;
+        if (saving || renameBusy || rejectBusy || agentID === selectedID) return;
+        if (reviewID !== null) {
+            // The hash navigation guard owns the discard prompt for deep links.
+            navigateReview(reviewLink(agentID));
+            return;
+        }
         if (!await confirmAccessNavigation()) return;
         accessReturnFocusRef.current = trigger;
         setSelectedID(agentID);
@@ -10530,6 +10572,7 @@ function AppV23AccessControl() {
                             <span class="agent-avatar">${agent.avatar || '\u{1F916}'}</span>
                             <span class="v23-agent-choice-copy">
                                 <strong>${agent.name || `Agent ${agent.agent_id.slice(0, 8)}`}</strong>
+                                ${reviewQueueOnly && html`<code>${agent.agent_id}</code>`}
                                 <small>${agent.role || 'member'} · clearance ${agent.clearance ?? 1}${agent.needs_reauthorization ? ' · suspended after Root handover' : ''}</small>
                             </span>
                             ${agent.needs_reauthorization
@@ -10581,7 +10624,7 @@ function AppV23AccessControl() {
                                     !displayNameDraft.trim() || displayNameDraft.trim() === selected.name}>
                                 ${renameBusy ? 'Committing…' : 'Rename agent'}
                             </button>
-                            <small id="v23-agent-name-identity">
+                            <small id="v23-agent-name-identity" ref=${reviewFocus} tabIndex=${reviewID !== null ? -1 : undefined}>
                                 Registered as ${selected.registered_name || selected.name || 'unnamed'} · ${selected.agent_id}.
                                 Rename changes only this display label after consensus commit; registered identity, agent ID, and boot purpose stay immutable.
                             </small>
@@ -11459,7 +11502,7 @@ function FederatedAgentDirectory() {
 }
 
 // --- Network Page (Accordion) ---
-function NetworkPage({ sse, accessMode = false }) {
+function NetworkPage({ sse, accessMode = false, navigateReview }) {
     const routeQuery = new URLSearchParams((window.location.hash.split('?')[1] || ''));
     const recoveryAgentID = routeQuery.get('recovery') === '1' ? (routeQuery.get('agent') || '') : '';
     const recoveryDomain = routeQuery.get('recovery') === '1' ? (routeQuery.get('domain') || '') : '';
@@ -12260,7 +12303,7 @@ function NetworkPage({ sse, accessMode = false }) {
                     : html`<div><h2>Agents <${HelpTip} text="Manage the agents on your own SAGE node. New identities appear in the review queue before activation. Click an active agent to expand its details. (To connect your whole node to ANOTHER SAGE, use Federation.)" /><${PageHelp} section="network" label="Agents guide" /></h2><div class="network-header-sub">${visibleAgents.length === activeDirectoryAgents.length ? activeDirectoryAgents.length : `${visibleAgents.length} of ${activeDirectoryAgents.length}`} active agent${activeDirectoryAgents.length !== 1 ? 's' : ''} on this node</div></div>`}
             </div>
 
-            <${AppV23AccessControl} reviewQueueOnly=${true} onDirectoryChanged=${loadAgents}
+            <${AppV23AccessControl} reviewQueueOnly=${true} navigateReview=${navigateReview} onDirectoryChanged=${loadAgents}
                 onReviewQueueChanged=${setPendingReviewIDs} />
 
             <${FederatedAgentDirectory} />
@@ -13215,7 +13258,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                         </div>
                         <div class="v23-inline-note" style="margin-top:14px;margin-bottom:0;">
                             This wizard creates the agent identity and connection material only. It does not stage or remember a requested role, clearance, or domain list.
-                            After registration, open Access Controls to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction.
+                            After registration, review the pending agent in Agents to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction.
                         </div>
                     `}
 
@@ -13289,7 +13332,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                                             <h3 role="status">${createdAgent.approval_required ? 'Agent registered · review required' : 'Local setup applied'}</h3>
                                             <p style="font-size:13px;color:var(--text-dim);margin-bottom:20px;">
                                                 ${createdAgent.approval_required
-                                                    ? name + ' is a restricted pending Member. Open Access Controls to approve its role, security profile, clearance, and home domain.'
+                                                    ? name + ' is a restricted pending Member. Review the registration in Agents to approve its role, security profile, clearance, and home domain.'
                                                     : 'Check the registration and permissions in Agents.'} ${connectMethod === 'local' ? 'Run the install command in your project folder.' : connectMethod === 'bundle' ? 'Download the bundle to set up the agent.' : 'Use the pairing code on the target machine.'}
                                             </p>
                                         </div>
@@ -13315,7 +13358,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                                                         Token expires in 24 hours. One-time use — the key is delivered securely and the token is invalidated.
                                                     </p>
                                                     <p style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-                                                        After running, restart your Claude Code session. The agent connects as a restricted Member until you approve its policy in Access Controls.
+                                                        After running, restart your Claude Code session. The agent connects as a restricted Member until you approve its policy in Agents.
                                                     </p>
                                                 </div>
                                             `}
@@ -13367,9 +13410,9 @@ function AddAgentWizard({ onClose, onCreated }) {
                         : html`
                             <button class="btn" onClick=${() => {
                                 onCreated();
-                                window.location.hash = '/access';
+                                window.location.hash = createdAgent.approval_required ? reviewLink(createdAgent.agent_id) : '#' + accessControlHash({item: createdAgent.agent_id});
                             }} disabled=${deploying || deployStatus?.status !== 'completed'}>
-                                Open Access Controls
+                                ${createdAgent.approval_required ? 'Review registration' : 'Open Access Controls'}
                             </button>
                             <button class="btn btn-primary" onClick=${onCreated} disabled=${deploying}>
                                 ${deploying ? 'Deploying...' : 'Done'}
@@ -14413,7 +14456,7 @@ function ExplorerPage({ sse, panelOpen }) {
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>
         ${setup?.view === 'choose' && html`<${ConnectToolModal}
-            onCheck=${setup.check && (() => { close(); setup.check(); })}
+            sse=${sse} onCheck=${setup.check && (() => { close(); setup.check(); })}
             onEnroll=${() => setSetup({ view: 'enroll' })}
             onOpenChatGPT=${() => setSetup({ view: 'chatgpt' })} onClose=${close} />`}
         ${setup?.view === 'enroll' && html`<${AddAgentWizard} onClose=${close} onCreated=${close} />`}
@@ -14440,7 +14483,7 @@ function RemoteSetup({ onOpenChatGPT }) {
     return html`<${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />`;
 }
 
-function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck }) {
+function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, sse }) {
     const [view, setView] = useState('branch'); // 'branch' | 'flow1' | 'flow2' | 'flow3'
     const [provider, setProvider] = useState('');
     const [projectPath, setProjectPath] = useState('');
@@ -14481,7 +14524,8 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck })
         ['flow1', 'On this computer', 'Configure a local app or project on the computer running SAGE.', icons.settings],
         ['chatgpt', 'ChatGPT Work', 'Set up the plugin and Secure MCP Tunnel for Work on the web or desktop.', icons.pipeline],
         ['flow2', 'Tool on another computer', 'Connect a remote app to this SAGE node over your network or HTTPS.', icons.federation],
-        ...(onEnroll ? [['enroll', 'Register a named agent', 'Create a separate identity. Review its permissions in Access Controls after registration.', icons.tasks]] : []),
+        ...(onEnroll ? [['enroll', 'Register a named agent', 'Create a separate identity, then review its registration in Agents.', icons.tasks]] : []),
+        ...(onCheck ? [['pending', 'Review pending registrations', 'Check the exact identity of an agent waiting for approval.', icons.access]] : []),
         ['flow3', 'Add a SAGE node', 'Join another computer running SAGE to this network.', icons.network],
     ];
     function choose(key) {
@@ -14521,6 +14565,10 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck })
                         </div>
                     `}
 
+                    ${view === 'pending' && html`
+                        <button class="btn" onClick=${() => setView('branch')}>← Back</button>
+                        <${PendingAgents} sse=${sse} />
+                    `}
                     ${view === 'flow2' && html`
                         <button class="btn" style="margin-bottom:16px;" onClick=${() => setView('branch')}>← Back</button>
                         <${agents ? RemoteConnectPanel : RemoteSetup} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />
@@ -16016,7 +16064,7 @@ function App() {
             else if (hash === '/tasks') setPage('tasks');
             else if (hash === '/settings') setPage('settings');
             else if (hash === '/import') setPage('import');
-            else if (hash === '/network') setPage('network');
+            else if (hash === '/network') { setPage('network'); setHashRouteRevision(current => current + 1); }
             else if (hash === '/access') {
                 setPage('access');
                 setHashRouteRevision(current => current + 1);
@@ -16213,7 +16261,7 @@ function App() {
             ${page === 'search' && html`<${SearchPage} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
             ${page === 'import' && html`<${ImportPage} sse=${sseRef.current} />`}
-            ${page === 'network' && html`<${NetworkPage} sse=${sseRef.current} />`}
+            ${page === 'network' && html`<${NetworkPage} key=${`network-route-${hashRouteRevision}`} navigateReview=${hash => hashNavigatorRef.current.navigate(hash)} sse=${sseRef.current} />`}
             ${page === 'access' && html`<${NetworkPage} key=${`access-route-${hashRouteRevision}`} sse=${sseRef.current} accessMode=${true} />`}
             ${page === 'federation' && html`<${FederationPage} />`}
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${() => setShowOnboarding(true)} requestedTab=${settingsTabRequest} />`}

@@ -205,9 +205,29 @@ func TestAppV23RejectPendingRegistrationHidesProjectionButPreservesChainIdentity
 		return false
 	}
 	require.True(t, contains(list(), pendingID), "fresh pending registration must enter review")
+	// The same endpoints also support normal edits and deactivation. A
+	// pending review cannot silently become either on a concurrent approval.
+	for _, tc := range []struct{ method, id, query string }{
+		{http.MethodDelete, fixture.agentID, "pending_revision=1"},
+		{http.MethodPut, fixture.agentID, "pending_revision=1"},
+		{http.MethodDelete, pendingID, "pending_revision=1"},
+		{http.MethodDelete, pendingID, "pending_revision=0&force=true"},
+		{http.MethodPut, pendingID, "pending_revision=0&pending_revision=0"},
+	} {
+		req := appV23AccessRequest(t, tc.method, "/agents/"+tc.id+"?"+tc.query, "id", tc.id, map[string]any{"role": "member", "profile": "standard", "clearance": 1})
+		rec := httptest.NewRecorder()
+		handler := h.handleRemoveAgent(sqlStore)
+		if tc.method == http.MethodPut {
+			handler = h.handleAppV23AgentPolicy()
+		}
+		handler.ServeHTTP(rec, appV23AccessAs(req, fixture.rootID))
+		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "registration_changed")
+	}
+	require.True(t, contains(list(), pendingID))
 
 	removeReq := appV23AccessRequest(
-		t, http.MethodDelete, "/agents/"+pendingID, "id", pendingID, nil,
+		t, http.MethodDelete, "/agents/"+pendingID+"?pending_revision=0", "id", pendingID, nil,
 	)
 	removeReq = appV23AccessAs(removeReq, fixture.rootID)
 	removeRec := httptest.NewRecorder()

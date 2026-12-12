@@ -1,4 +1,5 @@
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
+import { reviewLink } from "./pending-agents.js";
 import { fetchAppV23Access } from "./api.js";
 import { accessControlHash } from "./access-controls-ui.js";
 
@@ -205,7 +206,7 @@ function Policy({ id }) {
                   />`
               }
               <a
-                href=${policy.pending ? "#/network" : "#" + accessControlHash({ item: id })}
+                href=${policy.pending ? reviewLink(id) : "#" + accessControlHash({ item: id })}
                 >${policy.pending ? "Review pending agents" : "Open Access Controls"}</a
               >`
     }

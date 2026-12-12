@@ -817,6 +817,10 @@ func (h *DashboardHandler) handleRemoveAgent(agentStore store.AgentStore) http.H
 	legacy := handleRemoveAgentLegacy(agentStore)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !h.appV23IsActive() {
+			if r.URL.Query().Has("pending_revision") {
+				writeAppV23AccessError(w, http.StatusConflict, "registration_changed", "Registration review unavailable.")
+				return
+			}
 			legacy.ServeHTTP(w, r)
 			return
 		}
@@ -844,6 +848,9 @@ func (h *DashboardHandler) handleRemoveAgent(agentStore store.AgentStore) http.H
 		if err != nil {
 			writeAppV23AccessError(w, http.StatusServiceUnavailable, "enrollment_state_unavailable",
 				"Consensus enrollment state could not be verified; the local agent record was left unchanged.")
+			return
+		}
+		if !checkPendingReview(w, r, enrollment) {
 			return
 		}
 		// Deletion is deliberately idempotent. A prior request may already have

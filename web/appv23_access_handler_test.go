@@ -267,7 +267,7 @@ func TestAppV23PolicyApprovalUsesCommittedRootAndTargetConsent(t *testing.T) {
 	rpc := newGrantRPC(t, &captured, &calls)
 	defer rpc.Close()
 	h := appV23AccessTestHandler(fixture, rpc.URL, map[string]ed25519.PrivateKey{pendingID: pendingKey})
-	req := appV23AccessRequest(t, http.MethodPut, "/v1/dashboard/network/access/agents/"+pendingID+"/policy", "id", pendingID, map[string]any{
+	req := appV23AccessRequest(t, http.MethodPut, "/v1/dashboard/network/access/agents/"+pendingID+"/policy?pending_revision=0", "id", pendingID, map[string]any{
 		"role": "member", "profile": "companion", "home_domain": "pending-home",
 		"clearance": 0, "capabilities": 15,
 	})

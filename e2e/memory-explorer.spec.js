@@ -4874,7 +4874,7 @@ for (const mode of [
         await expect(panel).toContainText("Agent registered · review required");
         await expect(panel).toContainText(id);
         await expect(
-          panel.getByRole("button", { name: "Open Access Controls" }),
+          panel.getByRole("button", { name: "Review registration" }),
         ).toBeEnabled();
       } else {
         await expect(panel.getByRole("alert")).toContainText(
@@ -4899,8 +4899,25 @@ for (const mode of [
           ? [{ operation: "add_agent", agent_id: id }]
           : [],
       );
-      await page.keyboard.press("Escape");
-      await expect(trigger).toBeFocused();
+      if (mode === "completed") {
+        await page.route("**/network/access", (r) =>
+          r.fulfill({
+            json: accessState(waiting("Atlas"), {
+              ...waiting(id),
+              name: "Tern",
+            }),
+          }),
+        );
+        await panel
+          .getByRole("button", { name: "Review registration" })
+          .click();
+        const identity = page.locator("#v23-agent-name-identity");
+        await expect(identity).toContainText(id);
+        await expect(identity).toBeFocused();
+      } else {
+        await page.keyboard.press("Escape");
+        await expect(trigger).toBeFocused();
+      }
     },
   );
 }
@@ -4979,7 +4996,7 @@ test("explorer setup ignores stale deployment progress for another identity", as
   });
   await expect(panel).not.toContainText("Agent registered");
   await expect(
-    panel.getByRole("button", { name: "Open Access Controls" }),
+    panel.getByRole("button", { name: "Review registration" }),
   ).toBeDisabled();
   expect(polls).toBe(3);
 });
@@ -5251,7 +5268,7 @@ for (const pending of [true, false]) {
       await expect(box).not.toContainText("mira-lab");
       await expect(box.getByRole("link")).toHaveAttribute(
         "href",
-        pending ? "#/network" : /#\/access\?.*agent=Mira/,
+        pending ? "#/network?review=Mira" : /#\/access\?.*agent=Mira/,
       );
     },
   );
@@ -5400,4 +5417,159 @@ test("agent access distinguishes missing, disabled, stale and empty group permis
     await expect(list.getByText("Read", { exact: true })).toHaveCount(0);
     await toggle.click();
   }
+});
+
+const waiting = (agent_id) => ({
+  ...enrolled,
+  agent_id,
+  name: "Scout",
+  enrollment_active: false,
+  needs_approval: true,
+  local_key_available: true,
+  capabilities: 30,
+  profile: undefined,
+  home_domain: undefined,
+  enrollment_revision: 0,
+  role_revision: 0,
+});
+async function pendingSetup(page) {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const data = {
+    ...accessState(
+      waiting("Atlas"),
+      waiting("Mira"),
+      { ...waiting("OldAdmin"), needs_reauthorization: true, role: "admin" },
+      { ...enrolled, agent_id: "Active" },
+    ),
+    broker: { available: true },
+  };
+  const writes = [];
+  let denied = false;
+  await page.route("**/network/access", (r) =>
+    r.fulfill({ status: denied ? 403 : 200, json: data }),
+  );
+  await page.route("**/network/agents", (r) =>
+    r.fulfill({ json: { agents: [] } }),
+  );
+  await page.route(/\/network\/(access\/)?agents\//, (r) => {
+    const request = r.request();
+    if (request.method() === "GET") return r.fallback();
+    writes.push([
+      request.method(),
+      new URL(request.url()).pathname + new URL(request.url()).search,
+    ]);
+    data.agents = data.agents.filter((a) => a.agent_id !== "Mira");
+    return r.fulfill({ json: { ok: true, mode: "approve" } });
+  });
+  await page
+    .getByRole("button", { name: "Connect agent", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: /Review pending registrations/ })
+    .press("Enter");
+  const panel = page.getByRole("region", { name: "Pending registrations" });
+  const target = panel.getByRole("link", { name: /Mira/ });
+  await expect(target).toBeVisible();
+  return {
+    panel,
+    target,
+    data,
+    writes,
+    send,
+    deny: () => {
+      denied = true;
+    },
+  };
+}
+test("pending setup lists exact identities, clears stale data and respects denial", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { panel, send, data, deny } = await pendingSetup(page);
+  await expect(panel.getByRole("link")).toHaveCount(2);
+  await expect(panel).not.toContainText("OldAdmin");
+  await send("agent");
+  await expect(panel.getByRole("link")).toHaveCount(0);
+  data.agents = [waiting("a".repeat(64))];
+  await panel.getByRole("button").click();
+  await expect(panel.getByRole("link")).toBeVisible();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  deny();
+  await panel.getByRole("button").click();
+  await expect(panel).toContainText("Couldn’t verify");
+  await expect(panel.getByRole("link")).toHaveCount(0);
+  await send("access");
+  await expect(panel).toHaveCount(0);
+});
+test("pending setup never substitutes the first registration after the selected ID leaves", async ({
+  page,
+}) => {
+  const { target, data } = await pendingSetup(page);
+  data.agents = [waiting("Atlas")];
+  await target.press("Enter");
+  await expect(
+    page.getByText("This registration is no longer pending."),
+  ).toBeVisible();
+  await expect(page.getByText("Approve & activate")).toHaveCount(0);
+});
+for (const action of ["approve", "reject", "stale"]) {
+  test(
+    "pending setup reviews only the requested identity: " + action,
+    async ({ page }) => {
+      const { target, data, writes } = await pendingSetup(page);
+      await target.press("Enter");
+      await expect(page.locator("#v23-agent-name-identity")).toContainText(
+        "Mira",
+      );
+      if (action === "approve")
+        await page.getByRole("button", { name: "Approve & activate" }).click();
+      else {
+        await page.getByText("Reject registration", { exact: true }).click();
+        await expect(page.getByText(/Agent ID: Mira/)).toBeVisible();
+        if (action === "stale") data.agents = [waiting("Atlas"), enrolled];
+        await page.getByText("Reject & remove", { exact: true }).click();
+      }
+      if (action === "stale") {
+        await expect(page.getByText(/Nothing was submitted/)).toBeVisible();
+        expect(writes).toEqual([]);
+      } else {
+        await expect(
+          page.getByText("This registration is no longer pending."),
+        ).toBeVisible();
+        expect(writes).toEqual([
+          action === "approve"
+            ? [
+                "PUT",
+                "/v1/dashboard/network/access/agents/Mira/policy?pending_revision=0",
+              ]
+            : [
+                "DELETE",
+                "/v1/dashboard/network/agents/Mira?pending_revision=0",
+              ],
+        ]);
+      }
+    },
+  );
+}
+
+test("pending setup keeps edits until an explicit discard", async ({
+  page,
+}) => {
+  const { target, writes } = await pendingSetup(page);
+  await target.press("Enter");
+  const home = page.getByPlaceholder("Generated from agent name if blank");
+  await home.fill("new-domain");
+  const other = page.getByRole("button", { name: /Scout Atlas/ });
+  await other.click();
+  const prompt = page.getByRole("alertdialog");
+  await prompt.getByRole("button", { name: "Cancel" }).click();
+  await expect(home).toHaveValue("new-domain");
+  await other.click();
+  await prompt.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.locator("#v23-agent-name-identity")).toContainText("Atlas");
+  await expect(page).toHaveURL(/network\?review=Atlas/);
+  await expect(home).not.toHaveValue("new-domain");
+  expect(writes).toEqual([]);
 });

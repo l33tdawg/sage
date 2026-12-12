@@ -1129,6 +1129,9 @@ func (h *DashboardHandler) handleAppV23AgentPolicy() http.HandlerFunc {
 				"Could not load the current enrollment.")
 			return
 		}
+		if !checkPendingReview(w, r, enrollment) {
+			return
+		}
 		roleState, err := h.BadgerStore.GetAppV23Role(agentID)
 		if err != nil {
 			writeAppV23AccessError(w, http.StatusInternalServerError, "role_state_unavailable",
@@ -1945,4 +1948,22 @@ func (h *DashboardHandler) handleAppV23LinkedMessageConsentPut() http.HandlerFun
 			},
 		})
 	}
+}
+
+// A review action must never turn into editing or removing an active agent.
+// Match the same enrollment used to choose the downstream mutation path.
+func checkPendingReview(w http.ResponseWriter, r *http.Request, enrollment *store.AppV23LocalEnrollment) bool {
+	values, reviewing := r.URL.Query()["pending_revision"]
+	if !reviewing {
+		return true
+	}
+	var revision uint64
+	if enrollment != nil {
+		revision = enrollment.Revision
+	}
+	if len(values) != 1 || values[0] != fmt.Sprint(revision) || (enrollment != nil && enrollment.Active) || r.URL.Query().Has("force") {
+		writeAppV23AccessError(w, http.StatusConflict, "registration_changed", "Registration changed. Reload the review queue before continuing.")
+		return false
+	}
+	return true
 }

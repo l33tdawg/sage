@@ -422,8 +422,14 @@ export async function fetchAppV23Access() {
     return appV23AccessRequest('/v1/dashboard/network/access', { cache: 'no-store' });
 }
 
-export async function updateAppV23AgentPolicy(id, policy) {
-    return appV23AccessRequest(`/v1/dashboard/network/access/agents/${encodeURIComponent(id)}/policy`, {
+function pendingReviewQuery(revision) {
+    if (revision === undefined) return '';
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('Reload the registration before reviewing.');
+    return '?pending_revision=' + revision;
+}
+
+export async function updateAppV23AgentPolicy(id, policy, revision) {
+    return appV23AccessRequest(`/v1/dashboard/network/access/agents/${encodeURIComponent(id)}/policy` + pendingReviewQuery(revision), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(policy),
@@ -535,8 +541,8 @@ export async function updateAgent(id, data) {
     return res.json();
 }
 
-export async function removeAgent(id, force = false) {
-    const q = force ? '?force=true' : '';
+export async function removeAgent(id, force = false, revision) {
+    const q = force ? '?force=true' : pendingReviewQuery(revision);
     return appV23AccessRequest(`/v1/dashboard/network/agents/${encodeURIComponent(id)}${q}`, {
         method: 'DELETE',
     });

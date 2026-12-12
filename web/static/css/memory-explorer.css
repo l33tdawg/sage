@@ -2233,6 +2233,43 @@ dialog.mx-import {
   }
 }
 
+.mx-pending ul {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+.mx-pending li {
+  border-top: 1px solid var(--setup-line);
+}
+.mx-pending a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 14px 4px;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.mx-pending code {
+  grid-column: 1;
+  white-space: normal;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mx-pending a span {
+  grid-column: 2;
+  grid-row: 1/3;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 14px;
+}
+.review-queue-only .v23-agent-choice-copy code {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  display: block;
+}
 .mx-access {
   margin: 12px 0;
 }

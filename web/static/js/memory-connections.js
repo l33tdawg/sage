@@ -1,4 +1,4 @@
-import { AgentAccess } from "./agent-access.js?v=2";
+import { AgentAccess } from "./agent-access.js?v=3";
 import { AgentActivity } from "./agent-activity.js?v=1";
 import { AgentNetwork, Directory } from "./memory-network.js?v=1";
 import { mapConnectome, agentConnections } from "./connectome-map.js";
