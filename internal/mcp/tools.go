@@ -20,6 +20,7 @@ import (
 
 	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/idfmt"
+	"github.com/l33tdawg/sage/internal/secretguard"
 	"github.com/l33tdawg/sage/internal/store"
 	"github.com/l33tdawg/sage/internal/taskidempotency"
 )
@@ -3950,7 +3951,7 @@ func (s *Server) toolInception(ctx context.Context, _ map[string]any) (any, erro
 		instructions += "\n\nSTART-OF-SESSION WORK CHECK: Immediately after inception, call sage_backlog({}) " +
 			"and sage_inbox({}) before choosing other work. Backlog is the durable task list; inbox carries new assignment notices and agent messages. " +
 			"sage_inbox is passive: inspect requests without taking work, then use sage_message_claim only for an authorized exact request you accept. Acknowledge reviewed task notices explicitly with sage_task_notice_ack. Before acting on a notice, confirm the task is still assigned to you in sage_backlog."
-		instructions += "\n\n" + inboxSecurityBoundaryInstruction
+		instructions += "\n\n" + secretguard.Guidance + "\n\n" + inboxSecurityBoundaryInstruction
 
 		if bootInstructions != "" {
 			instructions += "\n\nCUSTOM BOOT INSTRUCTIONS (from admin):\n" + bootInstructions
@@ -4082,7 +4083,7 @@ func (s *Server) toolInception(ctx context.Context, _ map[string]any) (any, erro
 		"START-OF-SESSION WORK CHECK: Immediately call sage_backlog({}) and sage_inbox({}) before choosing other work. " +
 		"Backlog is the durable task list; inbox carries new assignment notices and agent messages. " +
 		"sage_inbox is passive: inspect requests without taking work, then use sage_message_claim only for an authorized exact request you accept. Acknowledge reviewed task notices explicitly with sage_task_notice_ack. Before acting on a notice, confirm the task is still assigned to you in sage_backlog.\n\n" +
-		inboxSecurityBoundaryInstruction
+		secretguard.Guidance + "\n\n" + inboxSecurityBoundaryInstruction
 
 	result := map[string]any{
 		"status":          "inception_complete",

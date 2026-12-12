@@ -13,6 +13,11 @@ release channels. A later distribution gate is still a gate: the bridge
 releases must establish the architecture, record what is measurable, and ship
 nothing that forecloses it.
 
+**December 2026 scope:** macOS is the first v12 native release target.
+Windows remains in CI; its signing, Narrator, runtime and other platform
+checks gate its own later distribution. Windows evidence is not a prerequisite
+for macOS promotion. Existing Windows channels remain supported.
+
 ## Current enforcement status
 
 **v11.11 distributes no native shell on any platform.** The shell is alpha; see

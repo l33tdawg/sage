@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.0 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.1 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,13 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.1 release
+
+[Local Secrets](reference/secrets.md) introduces operator-held encrypted
+records, opaque references, MCP guidance and best-effort credential checks.
+App-v30 remains active. The v12 feature freeze and macOS-first schedule
+are recorded [below](#v12---product-roadmap-capstone).
 
 ## v11.26.0 release
 
@@ -2307,11 +2314,32 @@ federated extension are in
 
 ## v12 - product roadmap capstone
 
+**Feature freeze effective December 12, 2026.** Target January 1, 2027 for
+macOS native distribution. Keep app-v30 as the automatic ceiling. Limit work
+to the 11.26.1 local Secrets patch, maintenance and release blockers. Agent
+secret grants, remote resolution and new consensus activation are deferred.
+
+- Dec 12–18: prepare 11.26.1; qualify v12 daemon pairing, signed and notarized
+  macOS packaging and production staging. Schedule first-time users now.
+- Dec 19–25: test the installed build offline, upgrade, rollback and recovery.
+  Complete VoiceOver and keyboard checks, performance instrumentation and
+  three consecutive passing benchmark runs on the required hardware.
+- Dec 26–31: test clean install, connecting an AI tool, privacy choices and
+  recovery without terminal help with 3–5 independent first-time users.
+  Attach results and exact artifact identities to the release decision.
+- Jan 1: ship only after [native gates](native-shell-quality-gates.md) pass.
+  Otherwise keep the candidate in testing and record outstanding blockers.
+
+Windows native distribution follows separately when signing certificates and
+Windows-specific evidence are available. Continue Windows CI and existing
+distribution channels. Linux continues with browser CEREBRUM and CLI.
+
+
 v12 is the planned completion milestone for the SAGE product roadmap: the fully integrated product rather than another backend-only release. It ships as a standalone desktop application in which every CEREBRUM dashboard function is mapped to a real native app experience — the same capabilities, but presented as a proper application rather than a set of web pages. The web CEREBRUM remains a supported fallback for anyone who wants it; it simply is not the primary product surface. By v12 the v11.11–v11.15 bridge has already chosen the desktop shell, proven consumer onboarding and recovery, moved lifecycle into the app, established accessibility/performance/offline gates, and made local/federated collaboration governable, so v12 is the integration-and-polish capstone that ties it into one coherent product. The app owns installation, node lifecycle, onboarding, permissions, updates, health/recovery, federation, and Sharing & Sync as one coherent native-feeling experience, while the SAGE daemon and authenticated local APIs remain cleanly separated underneath.
 
 **Consumer usability is a release criterion, not polish.** A nontechnical person must be able to install SAGE, create or join a node, connect an AI tool, choose what is private or shared, recover from ordinary failures, and keep the app updated without opening a terminal or learning SAGE internals. Every choice uses plain language and safe defaults; destructive or privacy-affecting actions use consistent accessible SAGE dialogs; errors explain what happened, what remains safe, and the next recovery action. The v12 release gate includes clean-machine onboarding and recovery usability tests with people who have not used SAGE before.
 
-The desktop-shell technology is deliberately not locked here. It must be chosen through a security, packaging, accessibility, performance, offline-operation, and cross-platform evaluation; “native-feeling” must not come at the cost of weakening the local trust boundary or bundling an unmaintainable browser runtime.
+See the [desktop shell decision](desktop-shell-decision.md). It must be chosen through a security, packaging, accessibility, performance, offline-operation, and cross-platform evaluation; “native-feeling” must not come at the cost of weakening the local trust boundary or bundling an unmaintainable browser runtime.
 
 ---
 

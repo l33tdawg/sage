@@ -26,6 +26,7 @@ import (
 	authmw "github.com/l33tdawg/sage/api/rest/middleware"
 	"github.com/l33tdawg/sage/internal/auth"
 	"github.com/l33tdawg/sage/internal/authzdenial"
+	"github.com/l33tdawg/sage/internal/secretguard"
 	"github.com/l33tdawg/sage/internal/tlsca"
 )
 
@@ -897,7 +898,7 @@ func baseMCPInstructions() string {
 		"FEEDBACK LOOP: After significant tasks, call sage_reflect with dos (what worked) and don'ts (what failed). " +
 		"Both make you better. Paper 4 proved this: rho=0.716 with memory vs rho=0.040 without.\n\n" +
 		"BEFORE DESTRUCTIVE ACTIONS: Call sage_recall with 'critical lessons' to check for known pitfalls.\n\n" +
-		inboxSecurityBoundaryInstruction
+		secretguard.Guidance + "\n\n" + inboxSecurityBoundaryInstruction
 }
 
 func (s *Server) handleToolsList(req *jsonRPCRequest) *jsonRPCResponse {
@@ -952,6 +953,14 @@ func (s *Server) handleToolsCall(ctx context.Context, req *jsonRPCRequest) *json
 		}
 	}
 
+	switch params.Name {
+	case "sage_remember", "sage_turn", "sage_reflect", "sage_task", "sage_pipe", "sage_message_send", "sage_message_reply", "sage_message_handoff", "sage_message_close", "sage_gov_propose":
+		if secretguard.InArguments(params.Arguments) {
+			return &jsonRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{
+				"content": []map[string]any{{"type": "text", "text": secretguard.Rejection}}, "isError": true,
+			}}
+		}
+	}
 	// Auto-inception still establishes server-side session state for clients
 	// that skip initialize, but its guidance belongs exclusively to MCP's
 	// first-class initialize.instructions channel. Never prepend it to an

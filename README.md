@@ -74,7 +74,7 @@ call `sage_inception` and follow its returned memory mode.
 <details>
 <summary>Build from source</summary>
 
-**From source (Go 1.26.11+):**
+**From source (Go 1.26.12+):**
 
 ```bash
 git clone https://github.com/l33tdawg/sage.git && cd sage
@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.0`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.1`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,17 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.0 and earlier)</summary>
+<summary>Recent release notes (v11.26.1 and earlier)</summary>
+
+## What's New in v11.26.1
+
+[SAGE Secrets](docs/reference/secrets.md) stores single-line secrets locally
+under an independent passphrase. Share only the opaque reference. MCP write
+tools and REST memory submission reject common credential patterns without
+echoing the matched text. Updates SQLite to 1.64.0, Go crypto and sys,
+Playwright to 1.65.2 and setup-node to 7.2.0. Both Go modules require Go
+1.26.12 and golang.org/x/net v0.64.0. No consensus change. Container:
+`ghcr.io/l33tdawg/sage:11.26.1`. SDK 11.26.1.
 
 ## What's New in v11.26.0
 

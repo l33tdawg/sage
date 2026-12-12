@@ -158,6 +158,8 @@ func main() {
 		err = runSeed()
 	case "status":
 		err = runStatus()
+	case "secrets":
+		err = runSecrets(os.Args[2:])
 	case "export":
 		err = runExport()
 	case "import":
@@ -301,6 +303,7 @@ Commands:
             Refuse to boot unless the effective configuration satisfies the
             host provisioning profile's private-listener policy
   seed      Seed memories from a text/JSON file (bootstrap your AI's brain)
+  secrets   Manage local secrets (init, put, show, delete)
   export    Export memories to a .vault file (optionally encrypted)
   import    Import memories from a .vault file
   backup    Back up the SQLite memory projection (timestamped copy of data/sage.db)

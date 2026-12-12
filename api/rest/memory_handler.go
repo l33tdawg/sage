@@ -28,6 +28,7 @@ import (
 	"github.com/l33tdawg/sage/internal/idfmt"
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/metrics"
+	"github.com/l33tdawg/sage/internal/secretguard"
 	"github.com/l33tdawg/sage/internal/store"
 	memorytags "github.com/l33tdawg/sage/internal/tags"
 	"github.com/l33tdawg/sage/internal/taskidempotency"
@@ -1274,6 +1275,23 @@ func (s *Server) agentHasTopSecretClearanceOrError(agentID string) (bool, error)
 
 // --- Handlers ----------------------------------------------------------------
 
+func (req *SubmitMemoryRequest) containsCredential() bool {
+	if secretguard.Contains(req.Content) || secretguard.Contains(req.DomainTag) || secretguard.Contains(req.Provider) {
+		return true
+	}
+	for _, tag := range req.Tags {
+		if secretguard.Contains(tag) {
+			return true
+		}
+	}
+	for _, t := range req.KnowledgeTriples {
+		if secretguard.Contains(t.Subject) || secretguard.Contains(t.Object) || secretguard.Contains(t.Predicate+"="+t.Object) {
+			return true
+		}
+	}
+	return false
+}
+
 // handleSubmitMemory handles POST /v1/memory/submit.
 func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 	var req SubmitMemoryRequest
@@ -1285,6 +1303,10 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 	if body, readErr := io.ReadAll(r.Body); readErr == nil {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		req.ignoredFields = ignoredJSONFields(body, submitMemoryRequestFields)
+	}
+	if req.containsCredential() {
+		writeProblem(w, http.StatusBadRequest, "Possible credential", secretguard.Rejection)
+		return
 	}
 	if len(req.ignoredFields) > 0 {
 		s.logger.Warn().

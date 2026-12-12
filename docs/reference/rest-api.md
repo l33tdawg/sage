@@ -1,4 +1,6 @@
-<!-- Reconciled through SAGE v11.26.0. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.1. Cite file:line when behavior is non-obvious. -->
+
+[Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
 # SAGE REST API Reference
 
@@ -518,7 +520,7 @@ canonical-disclosure backend failures, and ancestor-traversal uncertainty remain
 can fail before policy evaluation.
 
 Sources: `appV30TaintProjectionProblem` (`api/rest/appv30_taint_problem.go:19`),
-`handleGetMemory` (`api/rest/memory_handler.go:3659`), and
+`handleGetMemory` (`api/rest/memory_handler.go:3681`), and
 `ClassifyMemoryProjectionForRead` (`internal/store/memory_disclosure.go:148`).
 
 ---
