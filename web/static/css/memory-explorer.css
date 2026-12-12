@@ -335,6 +335,15 @@
   border-top: 1px solid var(--line);
   padding-block: 12px;
 }
+.mx-message-pages {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-block: 12px;
+}
+.mx-message-pages:empty {
+  display: none;
+}
 .mx-evidence summary {
   cursor: pointer;
   font-weight: 600;

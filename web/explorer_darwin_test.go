@@ -5,6 +5,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -43,6 +44,17 @@ func TestExplorerMacWebKit(t *testing.T) {
 	require.NoError(t, err)
 	history, err := db.ReadTaskOwnership(taskCtx, task)
 	require.NoError(t, err)
+	stamp := time.Now().UTC()
+	for i := 0; i <= 100; i++ {
+		payload := "Project update"
+		if i == 0 {
+			payload = "Original evaluation"
+		}
+		require.NoError(t, db.InsertPipeline(taskCtx, &store.PipelineMessage{
+			PipeID: fmt.Sprintf("fixture-%03d", i), FromAgent: "Aster", ToAgent: "Birch",
+			Payload: payload, Status: "pending", CreatedAt: stamp, ExpiresAt: stamp.Add(time.Hour),
+		}))
+	}
 	graph, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
 	require.NoError(t, err)
 	ui := testRouter(h)
@@ -59,6 +71,8 @@ func TestExplorerMacWebKit(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/v1/dashboard/pipeline":
+			h.handlePipelineList(w, r)
 		case "/v1/dashboard/memory/graph":
 			_, _ = w.Write(graph)
 		case "/v1/dashboard/tasks/handoff/ownership":

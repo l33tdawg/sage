@@ -94,7 +94,7 @@ function buildSteps(root, { empty, partial, historical }) {
       add(
         "messages",
         "Search agent messages",
-        "Search recent messages and replies by agent, text or ID. Access is checked when you open the message view.",
+        "Search messages and replies by agent, text or ID. Start with recent messages, then search older pages. Each page checks your access.",
         "Open message search",
       );
   }

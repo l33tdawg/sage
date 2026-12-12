@@ -1,6 +1,6 @@
 import { fetchTaskOwnership, fetchPipeline } from "./api.js?v=1";
 
-const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
+const { useEffect, useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 const labels = new Map([
   ["planned", "Planned"],
@@ -228,12 +228,9 @@ function mentions(records, messages) {
     return { message: m, references };
   });
 }
-function MessageSearch({ items, records, record, go }) {
-  const [query, setQuery] = useState(""),
-    [only, setOnly] = useState(!!record);
-  const index = useMemo(() => mentions(records, items), [records, items]);
+function matching(index, record, query, only) {
   const terms = query.toLowerCase().trim().split(/\s+/);
-  const results = index.filter(({ message: m, references }) => {
+  return index.filter(({ message: m, references }) => {
     if (only && !references.some((r) => r.record.id === record.id))
       return false;
     const content = [
@@ -252,6 +249,67 @@ function MessageSearch({ items, records, record, go }) {
       .toLowerCase();
     return terms.every((t) => content.includes(t));
   });
+}
+
+// Hand back only the current page. Earlier pages are positions, not cached
+// payloads. Search terms and memory IDs never have to travel with the cursor.
+async function messagePage(records, record, attempt, signal) {
+  const { path, query, only, scan } = attempt;
+  let cursor = path.at(-1);
+  const visited = new Set(path);
+  let checked = 0;
+  for (let pageNumber = 1; ; pageNumber++) {
+    const limit = cursor ? 25 : 100;
+    const {
+      items,
+      next_cursor: next = "",
+      has_more: more,
+    } = await fetchPipeline({ history: true, limit, cursor, signal });
+    if (
+      !Array.isArray(items) ||
+      items.length > limit ||
+      items.some((m) => !m || typeof m.pipe_id !== "string" || !m.pipe_id) ||
+      typeof next !== "string" ||
+      next.length > 1024 ||
+      (next && visited.has(next)) ||
+      (more !== undefined && more !== !!next) ||
+      (next && !items.length)
+    )
+      throw Error("Invalid history page");
+    checked += items.length;
+    const index = mentions(records, items);
+    if (
+      !scan ||
+      !next ||
+      pageNumber === 4 ||
+      matching(index, record, query, only).length
+    ) {
+      return {
+        index,
+        next,
+        checked,
+        path: [...path.slice(0, -1), cursor],
+        legacy: more === undefined,
+      };
+    }
+    visited.add(next);
+    cursor = next;
+  }
+}
+
+function MessageSearch({
+  page,
+  record,
+  go,
+  query,
+  setQuery,
+  only,
+  setOnly,
+  load,
+}) {
+  const { index, next, path, checked, legacy } = page;
+  const results = matching(index, record, query, only);
+  const filtered = only || !!query.trim();
   return html`
     <input
       type="search"
@@ -262,8 +320,16 @@ function MessageSearch({ items, records, record, go }) {
     />
     ${record && html`<label><input type="checkbox" checked=${only} onChange=${(e) => setOnly(e.target.checked)} /> Only references to this memory</label>`}
     <small role="status"
-      >${results.length} of ${items.length} loaded messages · Up to 100 recent
-      messages</small
+      >${results.length} of ${index.length} on this page ·
+      ${path.length === 1 ? "Newest messages" : "Older messages"}${checked > index.length ? " · Checked " + checked + " messages" : ""}</small
+    >
+    <div class="mx-message-pages">
+      ${path.length > 1 && html`<button onClick=${() => load([""])}>Newest messages</button>`}
+      ${path.length > 2 && html`<button onClick=${() => load(path.slice(0, -1))}>Previous page</button>`}
+      ${next && html`<button class="mx-primary" onClick=${() => load([...path, next], filtered)}>${filtered ? "Search older messages" : "Older messages"}</button>`}
+    </div>
+    <small
+      >${legacy ? "This node returned recent messages only." : !next ? "End of retained messages." : filtered ? "Search checks up to 100 older messages, stopping at the first page with matches." : "Open the next 25 older messages."}</small
     >
     <p>
       A journal records completion. ID mentions in text or tags are leads, not
@@ -298,8 +364,16 @@ function MessageSearch({ items, records, record, go }) {
 function Evidence({ request, records, close, select }) {
   const dialog = useRef();
   const [state, setState] = useState({ loading: true });
-  const [attempt, retry] = useState(0);
   const { kind, record } = request;
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState(!!record);
+  const [attempt, retry] = useState({ path: [""] });
+  function load(path = [""], scan = false) {
+    setState({ loading: true });
+    retry({ path, scan, query, only });
+    dialog.current.scrollTop = 0;
+    dialog.current.querySelector("h2").focus({ preventScroll: true });
+  }
   useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
@@ -307,17 +381,11 @@ function Evidence({ request, records, close, select }) {
   }, []);
   useEffect(() => {
     let live = true;
+    const controller = new AbortController();
     const pending =
       kind === "task"
         ? taskSnapshot(record)
-        : fetchPipeline({ limit: 100 }).then(({ items }) => {
-            if (
-              !Array.isArray(items) ||
-              items.some((m) => !m || typeof m.pipe_id !== "string")
-            )
-              throw Error();
-            return items;
-          });
+        : messagePage(records, record, attempt, controller.signal);
     pending
       .then((data) => {
         if (live) setState({ data });
@@ -327,6 +395,7 @@ function Evidence({ request, records, close, select }) {
       });
     return () => {
       live = false;
+      controller.abort();
     };
   }, [attempt, kind, record]);
   function go(id) {
@@ -340,7 +409,7 @@ function Evidence({ request, records, close, select }) {
     onClose=${close}
   >
     <div class="mx-row">
-      <h2 id="mx-evidence-title">
+      <h2 id="mx-evidence-title" tabindex="-1">
         ${kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
       <button onClick=${() => dialog.current.close()}>Close</button>
@@ -357,13 +426,8 @@ function Evidence({ request, records, close, select }) {
     ${
       state.loading
         ? html`<p role="status">Loading…</p>`
-        : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" ? html`<${TaskDetails} task=${state.data} />` : html`<${MessageSearch} items=${state.data} record=${record} records=${records} go=${go} />`}
-            <button
-              onClick=${() => {
-                setState({ loading: true });
-                retry(attempt + 1);
-              }}
-            >
+        : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" ? html`<${TaskDetails} task=${state.data} />` : html`<${MessageSearch} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+            <button onClick=${() => load()}>
               ${state.failed ? "Try again" : "Refresh records"}
             </button>`
     }

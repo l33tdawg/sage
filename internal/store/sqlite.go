@@ -995,6 +995,9 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 
 	// Migration: add pipeline_messages table.
 	s.migratePipeline(ctx)
+	if _, err := s.writeExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_pipeline_history ON pipeline_messages(`+pipelineHistoryTime+` DESC,pipe_id DESC)`); err != nil {
+		return fmt.Errorf("index message history: %w", err)
+	}
 	if err := s.migratePipelineTerminalRetention(ctx); err != nil {
 		return fmt.Errorf("migrate pipeline terminal retention: %w", err)
 	}
@@ -7265,6 +7268,30 @@ func (s *SQLiteStore) ListPipelines(ctx context.Context, status string, limit in
 	if limit <= 0 {
 		limit = 50
 	}
+	items, _, err := s.pipelinePage(ctx, status, limit, "", nil)
+	return items, err
+}
+
+// Pipeline timestamps are UTC. Pad RFC3339Nano fractions before comparing:
+// lexically ".1Z" would otherwise sort after ".11Z" and before "Z".
+const pipelineHistoryTime = `(substr(created_at,1,19)||'.'||substr(rtrim(substr(created_at,21),'Z')||'000000000',1,9)||'Z')`
+
+// PipelineHistoryReader is a passive operator view. Visibility is checked before
+// decryption and before selecting the continuation, including the lookahead row.
+type PipelineHistoryReader interface {
+	ListPipelineHistory(context.Context, int, string, func(string, string) bool) ([]*PipelineMessage, string, error)
+}
+
+var ErrPipelineHistoryCursor = errors.New("invalid message history cursor")
+
+func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool) ([]*PipelineMessage, string, error) {
+	if limit < 1 || limit > 100 || visible == nil {
+		return nil, "", errors.New("invalid message history request")
+	}
+	return s.pipelinePage(ctx, "", limit, cursor, visible)
+}
+
+func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int, cursor string, visible func(string, string) bool) ([]*PipelineMessage, string, error) {
 	query := `SELECT pipe_id, from_agent, from_provider, to_agent, to_provider, intent, payload,
 		                 COALESCE(result, ''), status, created_at, claimed_at, completed_at, expires_at, COALESCE(journal_id, ''),
 		                 source_chain_id, source_pipe_id, destination_chain_id, federation_policy_epoch, federation_agreement_id, federation_contact_id, federation_contact_revision,
@@ -7275,16 +7302,33 @@ func (s *SQLiteStore) ListPipelines(ctx context.Context, status string, limit in
 		query += ` WHERE status = ?`
 		args = append(args, status)
 	}
-	query += ` ORDER BY created_at DESC LIMIT ?`
-	args = append(args, limit)
+	if cursor != "" {
+		if len(cursor) > 1024 {
+			return nil, "", ErrPipelineHistoryCursor
+		}
+		data, err := base64.RawURLEncoding.DecodeString(cursor)
+		stamp, id, ok := strings.Cut(string(data), "|")
+		at, parseErr := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil || parseErr != nil || !ok || id == "" || len(id) > 512 {
+			return nil, "", ErrPipelineHistoryCursor
+		}
+		query += ` WHERE (` + pipelineHistoryTime + `,pipe_id)<(?,?)`
+		args = append(args, at.UTC().Format("2006-01-02T15:04:05.000000000Z"), id)
+	}
+	query += ` ORDER BY ` + pipelineHistoryTime + ` DESC,pipe_id DESC`
+	if visible == nil {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
 
 	rows, err := s.conn.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = rows.Close() }()
 
 	var items []*PipelineMessage
+	var last string
 	for rows.Next() {
 		var m PipelineMessage
 		var createdAt, expiresAt string
@@ -7294,18 +7338,27 @@ func (s *SQLiteStore) ListPipelines(ctx context.Context, status string, limit in
 			&expiresAt, &m.JournalID, &m.SourceChainID, &m.SourcePipeID, &m.DestinationChainID,
 			&m.FederationPolicyEpoch, &m.FederationAgreementID, &m.FederationContactID, &m.FederationContactRevision,
 			&m.FederationAuthorizationMode, &m.FederationLinkedRelation, &m.CompletionKind); err != nil {
-			return nil, err
+			return nil, "", err
+		}
+		if visible != nil {
+			if !visible(m.FromAgent, m.ToAgent) {
+				continue
+			}
+			if len(items) == limit {
+				return items, base64.RawURLEncoding.EncodeToString([]byte(last)), nil
+			}
+			last = createdAt + "|" + m.PipeID
 		}
 		m.CreatedAt = parseTime(createdAt)
 		m.ExpiresAt = parseTime(expiresAt)
 		m.ClaimedAt = parseTimePtr(claimedAt)
 		m.CompletedAt = parseTimePtr(completedAt)
 		if err := s.decryptPipelineFields(&m); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		items = append(items, &m)
 	}
-	return items, nil
+	return items, "", rows.Err()
 }
 
 func (s *SQLiteStore) PipelineStats(ctx context.Context) (map[string]int, error) {

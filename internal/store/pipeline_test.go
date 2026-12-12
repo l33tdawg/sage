@@ -470,10 +470,58 @@ func TestPipelineVaultEncryptionAndFederationProvenance(t *testing.T) {
 	assert.NotEqual(t, "sensitive result", rawResult)
 	assert.True(t, strings.HasPrefix(rawResult, encPrefix))
 
+	visible := func(string, string) bool { return true }
+	page, _, err := s.ListPipelineHistory(ctx, 10, "", visible)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Equal(t, "sensitive result", page[0].Result)
+
 	s.SetVault(nil)
 	s.SetVaultExpected(true)
+	page, _, err = s.ListPipelineHistory(ctx, 10, "", visible)
+	require.ErrorIs(t, err, ErrPipeContentUnavailable)
+	require.Empty(t, page)
+	page, _, err = s.ListPipelineHistory(ctx, 10, "", func(string, string) bool { return false })
+	require.NoError(t, err)
+	require.Empty(t, page)
 	_, err = s.GetPipeline(ctx, msg.PipeID)
 	require.ErrorIs(t, err, ErrPipeContentUnavailable)
+}
+
+func TestPipelineHistoryUsesExactStoredBoundary(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	visible := func(string, string) bool { return true }
+	for _, id := range []string{"c", "a", "b"} {
+		_, err := s.writeExecContext(ctx, `INSERT INTO pipeline_messages(pipe_id,from_agent,payload,created_at,expires_at)
+		VALUES(?,?,?,'2026-01-01T01:01:01.100Z','2027-01-01T00:00:00Z')`, id, "A", "payload")
+		require.NoError(t, err)
+	}
+	page, cursor, err := s.ListPipelineHistory(ctx, 1, "", visible)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Equal(t, "c", page[0].PipeID)
+	require.NotEmpty(t, cursor)
+	_, err = s.writeExecContext(ctx, `DELETE FROM pipeline_messages WHERE pipe_id='c'`)
+	require.NoError(t, err)
+	page, next, err := s.ListPipelineHistory(ctx, 2, cursor, visible)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	require.Equal(t, "b", page[0].PipeID)
+	require.Equal(t, "a", page[1].PipeID)
+	require.Empty(t, next)
+	for id, stamp := range map[string]string{"d": "01Z", "e": "01.1Z", "f": "01.100000001Z"} {
+		_, err = s.writeExecContext(ctx, `INSERT INTO pipeline_messages(pipe_id,from_agent,payload,created_at,expires_at)
+		VALUES(?,?,?,?,'2027-01-01T00:00:00Z')`, id, "A", "payload", "2026-01-01T01:01:"+stamp)
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"f", "e", "b", "a", "d"} {
+		page, next, err = s.ListPipelineHistory(ctx, 1, next, visible)
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		require.Equal(t, id, page[0].PipeID)
+	}
+	require.Empty(t, next)
 }
 
 func TestPipelineFederationNamespacesCannotEnterLocalInboxOrResults(t *testing.T) {

@@ -156,6 +156,19 @@
       !entries[2].textContent.includes("Completed by Aster")
     )
       throw Error("Task closer or subsequent handoff missing");
+    changes.closest("dialog").close();
+    await until("closed history", () => !find(".mx-changes"));
+    button("Search messages").click();
+    const lookup = await until("message lookup", () =>
+      find('.mx-evidence input[type="search"]'),
+    );
+    lookup.value = "Original evaluation";
+    lookup.dispatchEvent(new Event("input", { bubbles: true }));
+    (await until("older search", () => button("Search older messages"))).click();
+    const older = await until("older match", () => find(".mx-evidence details"));
+    if (!older.textContent.includes("fixture-000") ||
+        !older.textContent.includes("Original evaluation"))
+      throw Error("Message outside the latest 100 missing");
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);

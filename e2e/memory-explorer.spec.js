@@ -954,3 +954,59 @@ test("ownership keeps an earlier closer distinct from the new assignee and rejec
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog.locator(".mx-changes")).toHaveCount(0);
 });
+
+test("older message search keeps references and query local, bounds lookups and rechecks access", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  const requests = [];
+  let denied = false;
+  await page.route("**/dashboard/pipeline?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(Object.fromEntries(params));
+    if (denied) return route.fulfill({ status: 403 });
+    const n = Number(params.get("cursor") || 0);
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: `pipe-${n}`,
+            from_name: `Sender ${n}`,
+            payload: n === 2 ? "unrelated" : taskId,
+            result: n === 2 || n === 6 ? "private keyword" : "no match",
+          },
+        ],
+        has_more: n < 7,
+        next_cursor: n < 7 ? String(n + 1) : "",
+      },
+    });
+  });
+  await page.getByText("Find message references").click();
+  const dialog = page.getByRole("dialog");
+  const search = dialog.getByRole("searchbox");
+  await search.fill("private keyword");
+  const older = dialog.getByRole("button", { name: "Search older messages" });
+  await older.click();
+  await expect(dialog.getByRole("status")).toContainText("Checked 4 messages");
+  await expect(dialog.locator("summary")).toHaveCount(0);
+  expect(requests).toHaveLength(5);
+  await older.click();
+  await expect(dialog.locator("summary")).toContainText("Sender 6");
+  await expect(search).toHaveValue("private keyword");
+  await expect(dialog.getByRole("checkbox")).toBeChecked();
+  await dialog.locator("summary").click();
+  await expect(dialog).toContainText("Message or reply mentions memory ID");
+  expect(requests[0]).toEqual({ history: "1", limit: "100" });
+  for (let i = 1; i <= 6; i++)
+    expect(requests[i]).toEqual({
+      history: "1",
+      limit: "25",
+      cursor: String(i),
+    });
+  denied = true;
+  await dialog.getByRole("button", { name: "Previous page" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Sender 6");
+  await expect(dialog).not.toContainText("private keyword");
+  expect(requests.at(-1).cursor).toBe("4");
+});

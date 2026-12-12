@@ -20,7 +20,9 @@ At **Latest**, select a task → **Task ownership**, or choose **Ownership** on 
 
 Up to 100 retained assignment notices appear separately in descending version order. Notice creation can occur after assignment. Acknowledgment is separate from pickup, and terminal attribution does not prove who closed a task. A gap may reflect an unassignment or other transition; it is not evidence of another owner.
 
-**Search messages** searches up to 100 recent messages from the operator feed. **Find message references** starts with the selected record. Expand a result to follow a reference back into the filtered memory view. A stored local completion journal can resolve to a visible committed system observation. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
+**Search messages** starts with the 100 most recent visible messages. **Find message references** starts with the selected record. With a search or reference filter, choose **Search older messages** to check up to four older pages of 25, stopping at the first page with matches. **Previous page** revisits the prior displayed page; **Newest messages** starts again from the latest records. Search terms stay in the browser. Only the current page of messages is displayed, and each page requires current operator access.
+
+Expand a result to follow a reference back into the filtered memory view. A stored local completion journal can resolve to a visible committed system observation. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
 
 The explorer shares its renderer with the offline study below. Direct message citations, complete handoff history and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
 

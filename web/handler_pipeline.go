@@ -101,6 +101,39 @@ type pipelineItemView struct {
 
 // handlePipelineList returns recent pipeline messages for the dashboard.
 func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	q := r.URL.Query()
+	if q.Has("history") || q.Has("cursor") {
+		if q.Get("history") != "1" || q.Has("status") {
+			writeError(w, http.StatusBadRequest, "Invalid history request")
+			return
+		}
+		pager, ok := h.store.(store.PipelineHistoryReader)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "Message history unavailable")
+			return
+		}
+		limit, err := strconv.Atoi(q.Get("limit"))
+		if err != nil || limit < 1 || limit > 100 {
+			writeError(w, http.StatusBadRequest, "History limit must be between 1 and 100")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		items, next, err := pager.ListPipelineHistory(ctx, limit, q.Get("cursor"), func(from, to string) bool {
+			return !h.appV23IsRootIdentity(from) && !h.appV23IsRootIdentity(to)
+		})
+		if errors.Is(err, store.ErrPipelineHistoryCursor) {
+			writeError(w, http.StatusBadRequest, "Invalid history cursor")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "Message history unavailable")
+			return
+		}
+		h.writePipelineList(w, r, items, map[string]any{"has_more": next != "", "next_cursor": next})
+		return
+	}
 	pipeStore, ok := h.store.(store.PipelineStore)
 	if !ok {
 		writeJSONDash(w, http.StatusOK, map[string]any{
@@ -141,6 +174,10 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 		items = filtered
 	}
 
+	h.writePipelineList(w, r, items, map[string]any{})
+}
+
+func (h *DashboardHandler) writePipelineList(w http.ResponseWriter, r *http.Request, items []*store.PipelineMessage, response map[string]any) {
 	// Enrich with agent names
 	agentNames := h.buildAgentNameMap(r.Context(), items)
 	views := make([]pipelineItemView, len(items))
@@ -154,10 +191,9 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	writeJSONDash(w, http.StatusOK, map[string]any{
-		"items": views,
-		"count": len(views),
-	})
+	response["items"] = views
+	response["count"] = len(views)
+	writeJSONDash(w, http.StatusOK, response)
 }
 
 // buildAgentNameMap collects unique agent IDs from pipeline items and resolves them to names.
