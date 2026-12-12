@@ -2,11 +2,13 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
 	"github.com/stretchr/testify/require"
 )
@@ -60,5 +62,77 @@ func TestPipelineHistoryRechecksAuthorityOnContinuation(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "pending", m.Status)
 		require.Nil(t, m.ClaimedAt)
+	}
+}
+
+func TestPipelineCompletionJournalVisibility(t *testing.T) {
+	h, db := newTestHandler(t)
+	router := testRouter(h)
+	ctx := context.Background()
+	for id, change := range map[string]func(*memory.MemoryRecord){
+		"valid":   func(*memory.MemoryRecord) {},
+		"author":  func(j *memory.MemoryRecord) { j.SubmittingAgent = "other" },
+		"domain":  func(j *memory.MemoryRecord) { j.DomainTag = "other" },
+		"type":    func(j *memory.MemoryRecord) { j.MemoryType = memory.TypeFact },
+		"status":  func(j *memory.MemoryRecord) { j.Status = memory.StatusProposed },
+		"content": func(j *memory.MemoryRecord) { j.ContentHash = make([]byte, 32) },
+	} {
+		t.Run(id, func(t *testing.T) {
+			const content = "Journal metadata"
+			hash := sha256.Sum256([]byte(content))
+			j := &memory.MemoryRecord{
+				MemoryID: "journal-" + id, SubmittingAgent: "sage-system", DomainTag: "agent-pipeline",
+				MemoryType: memory.TypeObservation, Content: content, ContentHash: hash[:],
+				ConfidenceScore: 0.9, Status: memory.StatusCommitted, CreatedAt: time.Now().UTC(),
+			}
+			change(j)
+			require.NoError(t, db.InsertMemory(ctx, j))
+			insertSynapseMessage(t, db, id, "Aster", "Birch", time.Now().UTC())
+			require.NoError(t, db.ClaimPipeline(ctx, id, "Birch"))
+			require.NoError(t, db.CompletePipeline(ctx, id, "Birch", "Reviewed", j.MemoryID))
+			req := httptest.NewRequest("GET", "/v1/dashboard/pipeline/"+id+"/completion", nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, 200, w.Code, w.Body.String())
+			if id == "valid" {
+				require.Contains(t, w.Body.String(), content)
+			} else {
+				require.NotContains(t, w.Body.String(), content)
+				require.NotContains(t, w.Body.String(), j.MemoryID)
+			}
+		})
+	}
+}
+
+func TestPipelineCompletionOperatorScope(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	router := testRouter(f.handler)
+	ctx := context.Background()
+	for _, from := range []string{"member", "historical-root", "current-root"} {
+		insertSynapseMessage(t, f.sql, from, f.ids[from], f.ids["manager"], time.Now().UTC())
+		require.NoError(t, f.sql.ClaimPipeline(ctx, from, f.ids["manager"]))
+		require.NoError(t, f.sql.CompletePipeline(ctx, from, f.ids["manager"], "private reply", "unavailable-journal"))
+	}
+	insertSynapseMessage(t, f.sql, "pending", f.ids["member"], f.ids["manager"], time.Now().UTC())
+	read := func(actor, id string, status int) {
+		req := httptest.NewRequest("GET", "/v1/dashboard/pipeline/"+id+"/completion", nil)
+		signAgentGET(t, req, f.keys[actor])
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "private reply")
+		require.NotContains(t, w.Body.String(), "unavailable-journal")
+		if status == 200 {
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+			require.Contains(t, w.Body.String(), f.ids["manager"])
+			require.Contains(t, w.Body.String(), "completed_at")
+		} else {
+			require.NotContains(t, w.Body.String(), f.ids["manager"])
+		}
+	}
+	read("current-root", "member", 200)
+	read("member", "member", 403)
+	for _, id := range []string{"historical-root", "current-root", "pending", "missing"} {
+		read("current-root", id, 404)
 	}
 }

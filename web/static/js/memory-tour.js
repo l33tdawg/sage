@@ -101,7 +101,7 @@ function buildSteps(root, { empty, partial, historical }) {
       add(
         "messages",
         "Search agent messages",
-        "Search messages and replies by agent, text or ID. Start with recent messages, then search older pages. Each page checks your access.",
+        "Search messages and replies by agent, text or ID. Open a completed local message and choose Inspect completion to check timing and any available journal.",
         "Open message search",
       );
   }

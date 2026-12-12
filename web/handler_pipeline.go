@@ -1,7 +1,9 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,8 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
 )
 
@@ -97,6 +101,45 @@ type pipelineItemView struct {
 	store.PipelineMessage
 	FromName string `json:"from_name,omitempty"`
 	ToName   string `json:"to_name,omitempty"`
+}
+
+// The retained message, never a caller-supplied memory ID or a text mention,
+// selects the journal. Governed nodes normally have only the completion.
+func (h *DashboardHandler) handlePipelineCompletion(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	reader, ok := h.store.(store.PipelineStore)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "Message history unavailable")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	id := chi.URLParam(r, "id")
+	m, err := reader.GetPipeline(ctx, id)
+	if err != nil || m == nil || m.PipeID != id || m.Status != "completed" || m.CompletedAt == nil ||
+		m.SourceChainID != "" || m.SourcePipeID != "" || m.DestinationChainID != "" ||
+		h.appV23IsRootIdentity(m.FromAgent) || h.appV23IsRootIdentity(m.ToAgent) || h.appV23IsRootIdentity(m.ClaimedBy) {
+		writeError(w, http.StatusNotFound, "Local completion unavailable")
+		return
+	}
+	view := map[string]any{
+		"pipe_id": id, "from_agent": m.FromAgent, "to_agent": m.ToAgent, "to_provider": m.ToProvider,
+		"created_at": m.CreatedAt, "claimed_at": m.ClaimedAt, "claimed_by": m.ClaimedBy,
+		"completed_at": m.CompletedAt, "completion_kind": m.CompletionKind,
+	}
+	if m.JournalID != "" && m.CompletionKind != "closed_without_reply" {
+		j, err := h.store.GetMemory(ctx, m.JournalID)
+		if err == nil && j != nil && j.MemoryID == m.JournalID && j.SubmittingAgent == "sage-system" &&
+			j.MemoryType == memory.TypeObservation && j.DomainTag == "agent-pipeline" &&
+			j.Status == memory.StatusCommitted && !isCerebrumInternalMemoryDomain(j.DomainTag) &&
+			h.validateAppV23DashboardRecord(j) == nil {
+			hash := sha256.Sum256([]byte(j.Content))
+			if bytes.Equal(hash[:], j.ContentHash) {
+				view["journal"] = makeLineageRecord(j, j.SubmittingAgent, true)
+			}
+		}
+	}
+	writeJSONDash(w, http.StatusOK, view)
 }
 
 // handlePipelineList returns recent pipeline messages for the dashboard.

@@ -58,7 +58,9 @@ Each search checks access to the task and the selected event before fetching mes
 
 **Search messages** starts with the 100 most recent visible messages. **Find message references** starts with the selected record. With a search or reference filter, choose **Search older messages** to check up to four older pages of 25, stopping at the first page with matches. **Previous page** revisits the prior displayed page; **Newest messages** starts again from the latest records. Search terms stay in the browser. Only the current page of messages is displayed, and each page requires current operator access.
 
-Expand a result to follow a reference back into the filtered memory view. A stored local completion journal can resolve to a visible committed system observation. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
+Expand a result to follow a reference back into the filtered memory view. Choose **Inspect completion** on a completed local message to see the recorded times and claimant, even when the linked journal is outside the map. **Back to message** keeps your search and position. Each inspection checks operator access and reads the retained message again.
+
+Current governed nodes retain completion history without automatically creating journal memories. When a legacy message links to a visible committed system observation, the inspector shows its content, memory ID and hash. This link records completion. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
 
 The explorer shares its renderer with the offline study below. Direct message citations, complete handoff history and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
 

@@ -1,4 +1,8 @@
-import { fetchTaskOwnership, fetchPipeline } from "./api.js?v=1";
+import {
+  fetchTaskOwnership,
+  fetchPipeline,
+  fetchCompletion,
+} from "./api.js?v=1";
 
 const { useEffect, useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
@@ -201,6 +205,14 @@ function TaskDetails({ task: t, search }) {
 function ids(text) {
   return new Set(text.match(/[a-zA-Z0-9_-]+/g)?.filter((s) => s.length >= 16));
 }
+function localCompletion(m) {
+  return (
+    m.status === "completed" &&
+    !m.source_chain_id &&
+    !m.source_pipe_id &&
+    !m.destination_chain_id
+  );
+}
 function mentions(records, messages) {
   const sources = records.map((n) => ({
     record: n,
@@ -213,8 +225,8 @@ function mentions(records, messages) {
       // Only resolve a stored local journal ID to a visible committed journal.
       if (
         m.journal_id === source.record.id &&
-        m.status === "completed" &&
-        !m.source_chain_id &&
+        localCompletion(m) &&
+        m.completion_kind !== "closed_without_reply" &&
         source.record.agent === "sage-system" &&
         source.record.domain === "agent-pipeline" &&
         source.record.memory_type === "observation"
@@ -324,7 +336,116 @@ async function messagePage(records, record, attempt, signal, pair) {
   }
 }
 
+function Completion({ message: m, unavailable }) {
+  const [open, show] = useState(false);
+  const [data, setData] = useState(null);
+  const trigger = useRef();
+  const panel = useRef();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const parent = trigger.current.closest("details");
+    const collapse = () => {
+      if (!parent.open) show(false);
+    };
+    parent.addEventListener("toggle", collapse);
+    panel.current.focus();
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetchCompletion(m.pipe_id, signal)
+      .then((d) => {
+        if (signal.aborted) return;
+        const j = d.journal;
+        if (
+          [
+            "pipe_id",
+            "from_agent",
+            "to_agent",
+            "to_provider",
+            "created_at",
+            "completed_at",
+            "completion_kind",
+          ].some((k) => (m[k] ?? "") !== (d[k] ?? "")) ||
+          !Number.isFinite(Date.parse(d.completed_at)) ||
+          (j &&
+            (!m.journal_id ||
+              j.id !== m.journal_id ||
+              j.status !== "committed" ||
+              j.author !== "sage-system" ||
+              j.domain !== "agent-pipeline" ||
+              typeof j.content !== "string" ||
+              !/^[a-f0-9]{64}$/.test(j.content_hash) ||
+              m.completion_kind === "closed_without_reply"))
+        ) {
+          throw Error("Completion changed");
+        }
+        setData(d);
+      })
+      .catch(() => {
+        if (!signal.aborted) unavailable();
+      });
+    return () => {
+      parent.removeEventListener("toggle", collapse);
+      controller.abort();
+    };
+  }, [open, m]);
+  return html`<button
+      ref=${trigger}
+      aria-expanded=${open}
+      onClick=${() => {
+        setData(null);
+        show(!open);
+        if (open) trigger.current.focus();
+      }}
+    >
+      ${open ? "Back to message" : "Inspect completion"}
+    </button>
+    ${
+      open &&
+      html`<section
+        class="mx-completion"
+        ref=${panel}
+        tabindex="-1"
+        aria-label="Local completion"
+        aria-live="polite"
+      >
+        ${
+          !data
+            ? "Checking completion…"
+            : html`
+                <strong>Local message history</strong>
+                <small>Sent · ${time(data.created_at)}</small>
+                ${data.claimed_at && html`<small>Claimed · ${time(data.claimed_at)}</small>`}
+                ${data.claimed_by && html`<small>Claimed by · ${data.claimed_by}</small>`}
+                <small
+                  >${data.completion_kind === "closed_without_reply" ? "Closed without reply" : "Completed"}${" · " + time(data.completed_at)}</small
+                >
+                ${
+                  data.journal
+                    ? html`
+                        <strong>Committed journal</strong>
+                        <p>${data.journal.content}</p>
+                        <small>sage-system · agent-pipeline</small>
+                        <small>Memory ID · ${data.journal.id}</small>
+                        <small
+                          >Content hash · ${data.journal.content_hash}</small
+                        >
+                        <small
+                          >The message records this link. It doesn’t establish
+                          why an agent reached a conclusion.</small
+                        >
+                      `
+                    : html`<small
+                        >No committed journal available. Message history is
+                        separate from the ledger.</small
+                      >`
+                }
+              `
+        }
+      </section>`
+    }`;
+}
 function MessageSearch({
+  unavailable,
   taskScope,
   page,
   record,
@@ -374,8 +495,8 @@ function MessageSearch({
           </summary>
           <small>Message ID · ${m.pipe_id}</small>
           <small
-            >From · ${m.from_agent || "Unknown"}<br />To ·
-            ${m.to_agent || m.to_provider || "Unknown"}</small
+            >From · ${m.from_agent || "Unknown"}<br />
+            ${"To · " + (m.to_agent || m.to_provider || "Unknown")}</small
           >
           <p>${m.payload}</p>
           ${
@@ -383,6 +504,7 @@ function MessageSearch({
             html`<b>Result</b>
               <p>${m.result}</p>`
           }
+          ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} unavailable=${unavailable} />`}
           ${taskScope && !references.length && html`<small>Participant match only · No task reference found</small>`}
           ${references.map(({ record: n, label }) => (taskScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
         </details>`,
@@ -466,6 +588,7 @@ function Evidence({ request, records, close, select }) {
     };
   }, [attempt, kind, record, pair, card, scope]);
   useLayoutEffect(() => {
+    if (state.failed) dialog.current.querySelector("h2").focus();
     if (!restore.current || scope || state.loading) return;
     const button = dialog.current.querySelector(
       `[data-event="${restore.current}"]`,
@@ -551,7 +674,7 @@ function Evidence({ request, records, close, select }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               <button onClick=${() => load()}>
                 ${state.failed ? "Try again" : "Refresh records"}

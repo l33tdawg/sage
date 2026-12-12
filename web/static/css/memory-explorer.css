@@ -383,6 +383,16 @@
   border-top: 1px solid var(--line);
   padding-block: 12px;
 }
+.mx-completion {
+  margin-block: 12px;
+  padding-inline-start: 16px;
+  border-inline-start: 2px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.mx-completion strong {
+  display: block;
+  margin-block: 12px 8px;
+}
 .mx-message-pages {
   display: flex;
   gap: 8px;

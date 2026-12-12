@@ -230,6 +230,23 @@
       !older.textContent.includes("Original evaluation")
     )
       throw Error("Message outside the latest 100 missing");
+    older.querySelector("summary").click();
+    const inspect = await until("inspect completion", () =>
+      button("Inspect completion"),
+    );
+    inspect.click();
+    await until(
+      "off-map completion",
+      () =>
+        older.textContent.includes("Historical completion metadata") &&
+        older.textContent.includes("Birch") &&
+        button("Back to message"),
+    );
+    button("Back to message").click();
+    await until(
+      "message focus restored",
+      () => document.activeElement === inspect,
+    );
     older.closest("dialog").close();
     await until("closed messages", () => !find(".mx-evidence"));
     button("Clear filters").click();

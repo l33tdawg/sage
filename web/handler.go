@@ -1536,6 +1536,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 
 			// Pipeline — agent-to-agent message bus
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline", h.handlePipelineList)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/{id}/completion", h.handlePipelineCompletion)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/stats", h.handlePipelineStats)
 			r.Post("/v1/dashboard/pipeline/send", h.handlePipelineSend)
 

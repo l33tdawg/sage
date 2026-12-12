@@ -4,6 +4,7 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -60,6 +61,16 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	insertLineageMemory(t, db, "live", "Cedar", "Live review arrived", "review", "")
 	updated, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
 	require.NoError(t, err)
+	// Insert after both graph snapshots: only a direct completion read can find it.
+	const summary = "Historical completion metadata"
+	hash := sha256.Sum256([]byte(summary))
+	require.NoError(t, db.InsertMemory(taskCtx, &memory.MemoryRecord{
+		MemoryID: "legacy-journal", SubmittingAgent: "sage-system", Content: summary, ContentHash: hash[:],
+		MemoryType: memory.TypeObservation, DomainTag: "agent-pipeline", Provider: "sage-system",
+		ConfidenceScore: 0.9, Status: memory.StatusCommitted, CreatedAt: stamp,
+	}))
+	require.NoError(t, db.ClaimPipeline(taskCtx, "fixture-000", "Birch"))
+	require.NoError(t, db.CompletePipeline(taskCtx, "fixture-000", "Birch", "Reviewed", "legacy-journal"))
 	publish := make(chan struct{})
 	var published atomic.Bool
 	ui := testRouter(h)
@@ -104,7 +115,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
-		case "/v1/dashboard/tasks/handoff/ownership":
+		case "/v1/dashboard/tasks/handoff/ownership", "/v1/dashboard/pipeline/fixture-000/completion":
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")
 			r.Header.Set("Sec-Fetch-Site", "same-origin")

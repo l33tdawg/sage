@@ -819,6 +819,12 @@ export async function fetchPipeline(params = {}) {
     return res.json();
 }
 
+export async function fetchCompletion(id, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/${encodeURIComponent(id)}/completion`, { cache: 'no-store', signal });
+    if (!res.ok) throw new Error('Completion unavailable');
+    return res.json();
+}
+
 export async function fetchPipelineStats() {
     const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/stats`);
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);

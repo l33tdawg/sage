@@ -2463,3 +2463,87 @@ test("handoff message search separates local participants from task ID reference
   await expect(dialog).not.toContainText(taskId);
   await expect(dialog.locator("details")).toHaveCount(0);
 });
+
+test("local completion is checked on each inspection and keeps the search on return", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await open(page, graph);
+  const m = {
+    pipe_id: pipeId,
+    from_agent: "Atlas",
+    to_agent: "Mira",
+    status: "completed",
+    created_at: "2026-01-01T00:00:00Z",
+    completed_at: "2026-01-01T00:01:00Z",
+    payload: "Review findings",
+    journal_id: taskId,
+  };
+  const j = {
+    id: taskId,
+    status: "committed",
+    domain: "agent-pipeline",
+    author: "sage-system",
+    content_hash: "a".repeat(64),
+    content: "Historical completion metadata",
+  };
+  await page.route("**/dashboard/pipeline?**", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          m,
+          { ...m, pipe_id: "outbound", destination_chain_id: "elsewhere" },
+          { ...m, pipe_id: "imported", source_chain_id: "elsewhere" },
+        ],
+      },
+    }),
+  );
+  let reads = 0;
+  await page.route(
+    "**/dashboard/pipeline/" + pipeId + "/completion",
+    (route) => {
+      reads++;
+      if (reads === 4) return route.fulfill({ status: 403 });
+      return route.fulfill({
+        json: {
+          ...m,
+          claimed_by: "Mira",
+          journal:
+            reads === 1 ? j : reads === 2 ? undefined : { ...j, id: "other" },
+        },
+      });
+    },
+  );
+  await page.getByText("Search messages", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const button = (name) => dialog.getByRole("button", { name, exact: true });
+  await dialog.getByRole("searchbox").fill("findings");
+  for (const row of await dialog.locator("summary").all()) await row.click();
+  const inspect = button("Inspect completion");
+  await expect(inspect).toHaveCount(1);
+  await inspect.press("Enter");
+  const panel = dialog.getByRole("region", { name: "Local completion" });
+  await expect(panel).toContainText(j.content);
+  await expect(panel).toBeFocused();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.keyboard.press("Shift+Tab");
+  await expect(button("Back to message")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(inspect).toBeFocused();
+  await expect(dialog.getByRole("searchbox")).toHaveValue("findings");
+  await inspect.click();
+  await expect(panel).toContainText("No committed journal available");
+  await expect(dialog).not.toContainText(j.content);
+  await button("Back to message").click();
+  await inspect.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText(m.payload);
+  await button("Try again").click();
+  await dialog.locator("summary").first().click();
+  await inspect.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText(m.payload);
+  expect(reads).toBe(4);
+});
