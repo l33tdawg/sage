@@ -186,7 +186,30 @@
     )
       throw Error("Expected the reopened task and current assignee");
     button("Back to ownership").click();
-    (await until("revalidated history", () => find(".mx-changes")))
+    const history = await until("revalidated history", () =>
+      find(".mx-changes"),
+    );
+    history.querySelectorAll("li")[2].querySelector("button").click();
+    const taskSearch = await until("closer message search", () =>
+      find('.mx-evidence input[type="search"]'),
+    );
+    taskSearch.value = "Original evaluation";
+    taskSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    (
+      await until("older participant messages", () =>
+        button("Search older messages"),
+      )
+    ).click();
+    const match = await until("participant-only match", () =>
+      find(".mx-evidence details"),
+    );
+    if (
+      !match.textContent.includes("Participant match only") ||
+      !match.textContent.includes("fixture-000")
+    )
+      throw Error("A participant match must not be described as task evidence");
+    button("Back to ownership").click();
+    (await until("history after messages", () => find(".mx-changes")))
       .closest("dialog")
       .close();
     await until("closed history", () => !find(".mx-changes"));

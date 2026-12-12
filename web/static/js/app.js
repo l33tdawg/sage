@@ -3327,7 +3327,15 @@ function TasksPage({ sse, focusRecord }) {
     // refresh on task/remember/forget events instead of leaving the board stale.
     useEffect(() => {
         if (!sse) return;
-        const subs = [sse.on('task', scheduleReload), sse.on('remember', scheduleReload), sse.on('forget', scheduleReload)];
+        const invalidate = () => {
+            setOwnership(null);
+            setTasks([]);
+            setDomains([]);
+            loadTasks();
+        };
+        const subs = [sse.on('task', scheduleReload), sse.on('remember', scheduleReload),
+            sse.on('forget', () => { setOwnership(null); scheduleReload(); }),
+            sse.on('access', invalidate), sse.on('recovery', invalidate)];
         return () => { clearTimeout(reloadTimer.current); subs.forEach(u => u && u()); };
     }, [sse]);
 

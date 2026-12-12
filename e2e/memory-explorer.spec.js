@@ -2352,3 +2352,114 @@ test("exact board card reopens old work without guessing by title and returns to
   await send("access");
   await expect(dialog).toHaveCount(0);
 });
+
+test("handoff message search separates local participants from task ID references and rechecks access", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  const event = {
+    sequence: "123",
+    version: 4,
+    recorded_at: "2026-01-05T00:00:00Z",
+    operation: "assignment",
+    prior_assignee: "Atlas",
+    next_assignee: "Mira",
+    prior_pickup: "",
+    next_pickup: "",
+    prior_status: "in_progress",
+    next_status: "in_progress",
+  };
+  let denied = false,
+    revokeDuringSearch = false;
+  const requests = [];
+  await page.route(`**/tasks/${taskId}/ownership*`, (route) =>
+    denied
+      ? route.fulfill({ status: 403 })
+      : route.fulfill({
+          json: {
+            memory_id: taskId,
+            domain_tag: "Design",
+            submitting_agent: "Lin",
+            task_status: "in_progress",
+            content: "Full review details",
+            assignee: "Mira",
+            changes: [event],
+            notices: [],
+          },
+        }),
+  );
+  await page.route("**/dashboard/pipeline?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(Object.fromEntries(params));
+    const n = Number(params.get("cursor") || 0);
+    const item = {
+      from_agent: "Mira",
+      to_agent: "Atlas",
+      pipe_id: "pipe-001",
+      payload: "Unrelated discussion",
+    };
+    const items =
+      n === 0
+        ? [
+            item,
+            {
+              ...item,
+              pipe_id: "pipe-002",
+              from_agent: "Mira-2",
+              payload: taskId,
+            },
+            {
+              ...item,
+              pipe_id: "pipe-003",
+              source_chain_id: "remote",
+              payload: "Private remote conversation",
+            },
+            { ...item, pipe_id: "pipe-004", payload: taskId + "-extra" },
+          ]
+        : [
+            {
+              ...item,
+              pipe_id: "older-" + n,
+              from_agent: "Atlas",
+              to_agent: "Mira",
+              result: n === 2 ? `Final decision ${taskId}` : "Final decision",
+            },
+          ];
+    if (revokeDuringSearch) denied = true;
+    return route.fulfill({
+      json: { items, has_more: n < 2, next_cursor: n < 2 ? String(n + 1) : "" },
+    });
+  });
+  const dialog = page.getByRole("dialog");
+  const button = (name) => dialog.getByRole("button", { name, exact: true });
+  await page.getByText("Task ownership", { exact: true }).click();
+  await button("Search handoff messages").click();
+  await expect(dialog).toContainText("Atlas ↔ Mira");
+  await expect(dialog.locator("summary")).toHaveCount(2);
+  await expect(dialog).not.toContainText("Private remote");
+  await dialog.locator("summary").first().click();
+  await expect(dialog).toContainText("Participant match only");
+  await dialog.getByRole("checkbox").check();
+  await expect(dialog.locator("summary")).toHaveCount(0);
+  await dialog.getByRole("searchbox").fill("Final decision");
+  await button("Search older messages").click();
+  await expect(dialog.locator("summary")).toHaveCount(1);
+  await dialog.locator("summary").click();
+  await expect(dialog).toContainText("Message or reply mentions memory ID");
+  expect(requests).toEqual([
+    { history: "1", limit: "100" },
+    { history: "1", limit: "25", cursor: "1" },
+    { history: "1", limit: "25", cursor: "2" },
+  ]);
+  await button("Back to ownership").click();
+  await expect(button("Search handoff messages")).toBeFocused();
+  await button("Search task references").click();
+  await expect(dialog.locator("summary")).toHaveCount(1);
+  await expect(dialog.locator("summary")).toContainText("Mira-2");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  revokeDuringSearch = true;
+  await button("Refresh records").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText(taskId);
+  await expect(dialog.locator("details")).toHaveCount(0);
+});

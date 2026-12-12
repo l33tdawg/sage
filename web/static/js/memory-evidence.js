@@ -108,7 +108,11 @@ function changeTitle(c) {
   }
 }
 const stateName = (s) => labels.get(s) || "Unclassified";
-function ChangeHistory({ changes = [], truncated }) {
+function participants(c) {
+  if (c.actor) return [c.actor];
+  return [...new Set([c.prior_assignee, c.next_assignee].filter(Boolean))];
+}
+function ChangeHistory({ changes = [], truncated, search }) {
   return html`<h3>Task history</h3>
     ${
       !changes.length
@@ -132,16 +136,16 @@ function ChangeHistory({ changes = [], truncated }) {
                       ><time datetime=${c.recorded_at} title=${c.recorded_at}
                         >${time(c.recorded_at)}</time
                       >
-                      · Local event
-                      ${c.sequence}${c.operation === "assignment" && c.version ? ` · Version ${c.version}` : ""}</small
+                      ${" · Local event " + c.sequence}${c.operation === "assignment" && c.version ? ` · Version ${c.version}` : ""}</small
                     >
+                    ${participants(c).length > 0 && html`<button data-event=${c.sequence} onClick=${() => search(c)}>${participants(c).length === 2 ? "Search handoff messages" : "Search agent messages"}</button>`}
                   </li>`,
               )}
             </ol>
             ${truncated && html`<small>Only the latest 100 changes are shown.</small>`}`
     } `;
 }
-function TaskDetails({ task: t }) {
+function TaskDetails({ task: t, search }) {
   const terminal = ["done", "dropped"].includes(t.task_status);
   return html`<dl>
       <dt>Status</dt>
@@ -158,7 +162,14 @@ function TaskDetails({ task: t }) {
       <dd>${time(t.task_status_updated_at)}</dd>
     </dl>
     ${terminal && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
-    <${ChangeHistory} changes=${t.changes} truncated=${t.changes_truncated} />
+    <button data-event="task" onClick=${() => search()}>
+      Search task references
+    </button>
+    <${ChangeHistory}
+      changes=${t.changes}
+      truncated=${t.changes_truncated}
+      search=${search}
+    />
     <h3>Assignment notices</h3>
     <small
       >Newest version first. Notices can be added later, so their dates may
@@ -286,8 +297,10 @@ async function messagePage(records, record, attempt, signal, pair) {
           (m) =>
             !m.source_chain_id &&
             !m.destination_chain_id &&
-            ((m.from_agent === pair[0] && m.to_agent === pair[1]) ||
-              (m.from_agent === pair[1] && m.to_agent === pair[0])),
+            (pair.length === 1
+              ? m.from_agent === pair[0] || m.to_agent === pair[0]
+              : (m.from_agent === pair[0] && m.to_agent === pair[1]) ||
+                (m.from_agent === pair[1] && m.to_agent === pair[0])),
         )
       : items;
     const index = mentions(records, channel);
@@ -312,6 +325,7 @@ async function messagePage(records, record, attempt, signal, pair) {
 }
 
 function MessageSearch({
+  taskScope,
   page,
   record,
   go,
@@ -332,10 +346,10 @@ function MessageSearch({
       value=${query}
       onInput=${(e) => setQuery(e.target.value)}
     />
-    ${record && html`<label><input type="checkbox" checked=${only} onChange=${(e) => setOnly(e.target.checked)} /> Only references to this memory</label>`}
+    ${record && (!taskScope || page.pair) && html`<label><input type="checkbox" checked=${only} onChange=${(e) => setOnly(e.target.checked)} /> Only references to this memory</label>`}
     <small role="status"
-      >${results.length} of ${index.length} on this page ·
-      ${path.length === 1 ? "Newest messages" : "Older messages"}${checked > index.length ? " · Checked " + checked + " messages" : ""}</small
+      >${results.length} of ${index.length} on this
+      page${path.length === 1 ? " · Newest messages" : " · Older messages"}${checked > index.length ? " · Checked " + checked + " messages" : ""}</small
     >
     <div class="mx-message-pages">
       ${path.length > 1 && html`<button onClick=${() => load([""])}>Newest messages</button>`}
@@ -346,17 +360,17 @@ function MessageSearch({
       >${legacy ? "This node returned recent messages only." : !next ? "End of retained messages." : filtered ? "Search checks up to 100 older messages, stopping at the first page with matches." : "Open the next 25 older messages."}</small
     >
     <p>
-      A journal records completion. ID mentions in text or tags are leads, not
-      verified citations.
+      ${taskScope ? "An ID match alone doesn’t verify a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
     </p>
     ${!results.length && html`<p>No matching messages in this view.</p>`}
     ${results.map(
       ({ message: m, references }) =>
         html`<details key=${m.pipe_id}>
           <summary>
-            ${m.from_name || m.from_agent || "Unknown sender"} →
-            ${m.to_name || m.to_agent || m.to_provider || "Unknown recipient"}
-            <small>${m.intent} · ${time(m.created_at)} · ${m.status}</small>
+            ${m.from_name || m.from_agent || "Unknown sender"}${" → "}${m.to_name || m.to_agent || m.to_provider || "Unknown recipient"}
+            <small
+              >${[m.intent, time(m.created_at), m.status].filter(Boolean).join(" · ")}</small
+            >
           </summary>
           <small>Message ID · ${m.pipe_id}</small>
           <small
@@ -369,16 +383,51 @@ function MessageSearch({
             html`<b>Result</b>
               <p>${m.result}</p>`
           }
-          ${references.map(({ record: n, label }) => html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`)}
+          ${taskScope && !references.length && html`<small>Participant match only · No task reference found</small>`}
+          ${references.map(({ record: n, label }) => (taskScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
         </details>`,
     )}
   `;
+}
+
+// The pipeline and task board are separate permission surfaces. Recheck
+// the exact local event before searching and again before showing results.
+async function taskMessages(record, scope, attempt, signal) {
+  async function check() {
+    const task = await taskSnapshot(record, true, signal);
+    if (scope.event) {
+      const current = task.changes?.find(
+        (c) => c.sequence === scope.event.sequence,
+      );
+      if (
+        !current ||
+        Object.keys(scope.event).some(
+          (key) => current[key] !== scope.event[key],
+        )
+      )
+        throw Error("Handoff changed");
+    }
+    return task;
+  }
+  const task = await check();
+  const source = { ...record, content: task.content, memory_type: "task" };
+  const page = await messagePage(
+    [source],
+    source,
+    attempt,
+    signal,
+    scope.event && participants(scope.event),
+  );
+  if ((await check()).content !== task.content) throw Error("Task changed");
+  return page;
 }
 
 function Evidence({ request, records, close, select }) {
   const dialog = useRef();
   const renderCard = preactHooks.useContext(TaskCardContext);
   const [card, showCard] = useState(false);
+  const [scope, setScope] = useState(null);
+  const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
   const { kind, record, pair } = request;
   const [query, setQuery] = useState("");
@@ -399,8 +448,9 @@ function Evidence({ request, records, close, select }) {
     if (card) return;
     let live = true;
     const controller = new AbortController();
-    const pending =
-      kind === "task"
+    const pending = scope
+      ? taskMessages(record, scope, attempt, controller.signal)
+      : kind === "task"
         ? taskSnapshot(record, false, controller.signal)
         : messagePage(records, record, attempt, controller.signal, pair);
     pending
@@ -414,7 +464,27 @@ function Evidence({ request, records, close, select }) {
       live = false;
       controller.abort();
     };
-  }, [attempt, kind, record, pair, card]);
+  }, [attempt, kind, record, pair, card, scope]);
+  useLayoutEffect(() => {
+    if (!restore.current || scope || state.loading) return;
+    const button = dialog.current.querySelector(
+      `[data-event="${restore.current}"]`,
+    );
+    restore.current = null;
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "center" });
+  }, [scope, state]);
+  function searchTask(event) {
+    setQuery("");
+    setOnly(!event);
+    setScope({ event });
+    load();
+  }
+  function backToHistory() {
+    restore.current = scope.event?.sequence || "task";
+    setScope(null);
+    load();
+  }
   function switchView(next) {
     setState({ loading: true });
     showCard(next);
@@ -433,10 +503,31 @@ function Evidence({ request, records, close, select }) {
   >
     <div class="mx-row">
       <h2 id="mx-evidence-title" tabindex="-1">
-        ${card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
+        ${scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
+    ${
+      scope &&
+      html`<button onClick=${backToHistory}>Back to ownership</button>
+        ${
+          state.data &&
+          (scope.event
+            ? html`<p>
+                  <strong>${changeTitle(scope.event)}</strong><br />
+                  ${"Local event " + scope.event.sequence} ·
+                  ${time(scope.event.recorded_at)}
+                </p>
+                <small>Local messages · ${state.data.pair.join(" ↔ ")}</small>
+                <small
+                  >Messages involving these participants may concern other
+                  work.</small
+                >`
+            : html`<p>
+                Messages that mention this task’s ID or are named in the task.
+              </p>`)
+        } `
+    }
     ${
       pair &&
       html`<p>Local messages · ${pair[0]} ↔ ${pair[1]}</p>
@@ -445,6 +536,7 @@ function Evidence({ request, records, close, select }) {
     ${
       record &&
       !card &&
+      (!scope || state.data) &&
       !state.failed &&
       html`<p>${record.content}</p>
         <small
@@ -459,8 +551,8 @@ function Evidence({ request, records, close, select }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" ? html`<${TaskDetails} task=${state.data} />` : html`<${MessageSearch} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
-              ${kind === "task" && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
+          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+              ${kind === "task" && !scope && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               <button onClick=${() => load()}>
                 ${state.failed ? "Try again" : "Refresh records"}
               </button>`

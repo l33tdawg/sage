@@ -52,7 +52,7 @@ function buildSteps(root, { empty, partial, historical }) {
     add(
       "ownership",
       "Trace responsibility",
-      "Review who picked up work and who closed it when known. Open board card shows the current task by ID, even for older completed work. Back to ownership refreshes its history.",
+      "See who picked up or closed work. Search task references by ID, or start from a handoff to check the agents’ messages. Open board card shows the task’s current status.",
       "Inspect ownership",
     );
     add(
