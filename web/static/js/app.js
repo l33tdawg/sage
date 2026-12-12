@@ -3916,8 +3916,8 @@ function LibraryEvidence({ memory, forget, reload }) {
     const close = () => setRequest(null);
     return html`<div class="library-evidence" onClick=${e => e.stopPropagation()}>
         <button class="btn" onClick=${inspect('sources')}>View source trail</button>
-        ${record.memory_type === 'task' && html`<button class="btn" onClick=${inspect('task')}>Task ownership</button>`}
-        <button class="btn" onClick=${inspect('messages')}>Find message references</button>
+        ${memory.status === 'committed' && record.memory_type === 'task' && html`<button class="btn" onClick=${inspect('task')}>Task ownership</button>`}
+        ${memory.status === 'committed' && html`<button class="btn" onClick=${inspect('messages')}>Find message references</button>`}
         ${forget && html`<div class="library-manage" role="group" aria-label="Manage memory">
             <button class="btn" onClick=${inspect('tags')}>Edit tags</button>
             ${forget.previous(record.id)
@@ -3947,7 +3947,7 @@ function SearchPage({ initial, back, forget, sse }) {
     const [domains, setDomains] = useState([]);
     const [tagFilter, setTagFilter] = useState('');
     const [allTags, setAllTags] = useState([]);
-    const [statusFilter, setStatusFilter] = useState(initial ? 'committed' : 'active');
+    const [statusFilter, setStatusFilter] = useState(initial?.status === 'challenged' ? 'challenged' : initial ? 'committed' : 'active');
     const [selected, setSelected] = useState(() => new Set());
     const [bulkDomain, setBulkDomain] = useState('');
     const [bulkTag, setBulkTag] = useState('');
@@ -4038,8 +4038,9 @@ function SearchPage({ initial, back, forget, sse }) {
             await runSequential(idList, id => deleteMemory(id))), 'Forgot %n memories');
     };
 
+    const selectable = results.filter(m => m.status !== 'challenged');
     const toggleSelectAll = () => {
-        setSelected(prev => (prev.size === results.length && results.length > 0) ? new Set() : new Set(results.map(m => m.memory_id)));
+        setSelected(prev => prev.size === selectable.length ? new Set() : new Set(selectable.map(m => m.memory_id)));
     };
 
     // Resolve a preset (or custom YYYY-MM-DD inputs) into ISO created_at bounds.
@@ -4088,7 +4089,8 @@ function SearchPage({ initial, back, forget, sse }) {
         loadMemories(query, agentFilter, domainFilter, tagFilter, statusFilter, dateRange.from, dateRange.to, v);
     }
 
-    useEffect(() => {
+    // Start the initial request before a fast filter change can be overwritten by it.
+    useLayoutEffect(() => {
         // Deep link: #/search?agent=<id> pre-filters to a single agent's memories
         // (the "View memories" button on the Agents page links here).
         const qs = window.location.hash.split('?')[1];
@@ -4113,17 +4115,18 @@ function SearchPage({ initial, back, forget, sse }) {
             if (seq === tagSeq.current) setAllTags(data.tags || []);
         }).catch(() => {});
     }
+    const localRefresh = useRef(null);
+    const refresh = forget?.refresh || localRefresh;
     useLayoutEffect(() => {
-        if (!forget) return;
-        forget.refresh.current = reloadLibrary;
-        return () => { forget.refresh.current = null; };
+        refresh.current = reloadLibrary;
+        return () => { refresh.current = null; };
     });
     useLayoutEffect(() => {
-        if (!sse || !forget) return;
+        if (!sse) return;
         const off = ['access', 'forget', 'recovery'].map(name =>
-            sse.on(name, () => forget.refresh.current?.()));
+            sse.on(name, () => refresh.current?.()));
         return () => off.forEach(unsubscribe => unsubscribe());
-    }, [sse, forget?.refresh]);
+    }, [sse, refresh]);
 
     async function loadMemories(search, agent, domain, tag, status = statusFilter, from = dateRange.from, to = dateRange.to, sort = sortOrder, cursor = '') {
         clearTimeout(searchTimer.current);
@@ -4150,10 +4153,15 @@ function SearchPage({ initial, back, forget, sse }) {
             const merged = new Map((cursor ? results : []).map(m => [m.memory_id, m]));
             for (const memory of data.memories || []) {
                 if (!memory?.memory_id) throw Error('Incomplete memory record');
+                if (status === 'challenged' && memory.status !== 'challenged') throw Error('Unexpected memory status. Refresh the library.');
                 const label = labels[memory.submitting_agent];
                 merged.set(memory.memory_id, label
                     ? { ...memory, agent_label: label, agent_is_root: label === 'CEREBRUM Root' }
                     : memory);
+            }
+            if (cursor) {
+                setSelected(prev => new Set([...prev].filter(id => merged.get(id)?.status !== 'challenged')));
+                if (merged.get(expandedId)?.status !== results.find(m => m.memory_id === expandedId)?.status) setExpandedId(null);
             }
             setResults([...merged.values()]);
             setSearchCursor(data.next_cursor || '');
@@ -4360,6 +4368,7 @@ function SearchPage({ initial, back, forget, sse }) {
                     }} />`}
             </div>`}
             ${back && html`<p class="library-scope">Search beyond the map by content or domain. The map’s timeline and thread filters don’t apply here.</p>`}
+            ${statusFilter === 'challenged' && html`<p class="library-scope">Challenged memories are disputed. Inspect a record to review its source trail. This view is read-only.</p>`}
             <input class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search by content or domain"
                    value=${query} onInput=${handleSearch} />
             <div class="search-filters">
@@ -4370,6 +4379,7 @@ function SearchPage({ initial, back, forget, sse }) {
                 <select class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
                     <option value="active">All (active)</option>
                     <option value="committed">Committed</option>
+                    <option value="challenged">Challenged</option>
                     <option value="proposed">Proposed</option>
                     <option value="deprecated">Deprecated (audit)</option>
                 </select>
@@ -4386,7 +4396,7 @@ function SearchPage({ initial, back, forget, sse }) {
                         ${agents.map(a => html`<option value=${a.agent_id}>${a.name} (${a.agent_id.slice(0, 8)}...)</option>`)}
                     </select>
                     <button class="btn" style="align-self:center;"
-                        disabled=${!agentFilter}
+                        disabled=${!agentFilter || statusFilter === 'challenged'}
                         title=${agentFilter ? 'Review current ownership of a domain where this agent filed memories' : 'Pick an agent first'}
                         onClick=${() => loadSourceDomains(agentFilter)}>
                         Transfer domain ownership
@@ -4463,20 +4473,20 @@ function SearchPage({ initial, back, forget, sse }) {
                         <button class="btn btn-secondary" style="margin-left:auto;" onClick=${clearSelection}>Clear</button>
                     </div>
                 `}
-                ${results.length > 0 && html`
+                ${selectable.length > 0 && html`
                     <label style="display:flex;align-items:center;gap:10px;padding:2px 6px 10px;cursor:pointer;">
                         <input type="checkbox"
-                            ref=${el => { if (el) el.indeterminate = selected.size > 0 && selected.size < results.length; }}
-                            checked=${selected.size === results.length && results.length > 0}
+                            ref=${el => { if (el) el.indeterminate = selected.size > 0 && selected.size < selectable.length; }}
+                            checked=${selected.size === selectable.length}
                             onChange=${toggleSelectAll}
-                            style="cursor:pointer;width:15px;height:15px;" aria-label="Select all loaded results" />
-                        <span style="font-size:12px;color:var(--text-muted);">${partial ? `Select all ${results.length} loaded` : 'Select all'}</span>
+                            style="cursor:pointer;width:15px;height:15px;" aria-label=${selectable.length === results.length ? 'Select all loaded results' : 'Select eligible results, excluding challenged memories'} />
+                        <span style="font-size:12px;color:var(--text-muted);">${selectable.length !== results.length ? `Select ${selectable.length} eligible · excludes challenged` : partial ? `Select all ${results.length} loaded` : 'Select all'}</span>
                     </label>
                 `}
                 ${results.map(m => { const mid = m.memory_id; const isSel = selected.has(mid); const isOpen = expandedId === mid; return html`
                     <div key=${mid} class="memory-card ${isOpen ? 'expanded' : ''}" style=${isSel ? 'outline:2px solid var(--primary);outline-offset:-1px;' : ''} onClick=${() => setExpandedId(isOpen ? null : mid)}>
                         <div class="memory-card-header">
-                            <input type="checkbox" style="cursor:pointer;width:15px;height:15px;flex:none;" checked=${isSel} onClick=${e => toggleSelect(mid, e)} title="Select for bulk actions" aria-label=${`Select memory from ${m.domain_tag} for bulk actions`} />
+                            ${m.status === 'challenged' ? html`<strong>Challenged</strong>` : html`<input type="checkbox" style="cursor:pointer;width:15px;height:15px;flex:none;" checked=${isSel} onClick=${e => toggleSelect(mid, e)} title="Select for bulk actions" aria-label=${`Select memory from ${m.domain_tag} for bulk actions`} />`}
                             <span class="domain-badge">
                                 ${m.domain_tag}
                             </span>
@@ -4491,6 +4501,11 @@ function SearchPage({ initial, back, forget, sse }) {
                         </div>
                         ${isOpen && html`
                             <div class="memory-card-detail" onClick=${e => e.stopPropagation()}>
+                                ${m.status === 'challenged' ? html`
+                                    <p>This memory is disputed. Review its sources before relying on it.</p>
+                                    <p>Memory ID · <code style="overflow-wrap:anywhere;">${mid}</code></p>
+                                    <${LibraryEvidence} memory=${m} />
+                                ` : html`
                                 ${m.status === 'committed' && html`<${LibraryEvidence} memory=${m} forget=${forget} reload=${reloadLibrary} />`}
                                 <${MemoryDetail} inline=${true} governed=${!!forget} memory=${{
                                     id: m.memory_id,
@@ -4512,13 +4527,14 @@ function SearchPage({ initial, back, forget, sse }) {
                                     onDelete=${() => { setExpandedId(null); loadMemories(query, agentFilter, domainFilter, tagFilter); }}
                                     onUpdate=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}
                                     onNavigate=${(p) => { window.location.hash = '#/' + p; }} />
+                                `}
                             </div>
                         `}
                     </div>
                 `; })}
                 ${results.length === 0 && !loading && !error && partial && html`<p>No matches in the records checked so far.</p>`}
                 ${results.length === 0 && !loading && !error && !partial && html`
-                    ${(query || agentFilter || domainFilter || tagFilter || datePreset)
+                    ${statusFilter === 'challenged' ? html`<p>No challenged memories match these filters.</p>` : (query || agentFilter || domainFilter || tagFilter || datePreset)
                         ? html`<${EmptyState} icon="search"
                             headline="No memories match"
                             hint="Try a shorter term, or clear the filters."
@@ -16258,7 +16274,7 @@ function App() {
                 ${explorerPanel === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showPanel('readings')} />`}
             `}
             ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
-            ${page === 'search' && html`<${SearchPage} />`}
+            ${page === 'search' && html`<${SearchPage} sse=${sseRef.current} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
             ${page === 'import' && html`<${ImportPage} sse=${sseRef.current} />`}
             ${page === 'network' && html`<${NetworkPage} key=${`network-route-${hashRouteRevision}`} navigateReview=${hash => hashNavigatorRef.current.navigate(hash)} sse=${sseRef.current} />`}

@@ -145,6 +145,9 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	token, err := db.StageMessageCitation(taskCtx, "Aster", original.PipeID, "reply", cf.handler.pipelineVisibility())
 	require.NoError(t, err)
 	require.NoError(t, db.ClaimMessageCitation(taskCtx, token, "Aster", cited.MemoryID, cited.ContentHash, cf.handler.pipelineVisibility()))
+	dispute := insertLineageMemory(t, db, "disputed", "Aster", "Original estimate under review", "review", "")
+	require.NoError(t, db.MarkDisputed(taskCtx, dispute.MemoryID, 312, 2, stamp))
+	publishAppV23DashboardRecord(t, db, cf.badger, dispute.MemoryID, uint8(store.ClearancePublic), true)
 	citations := testRouter(cf.handler)
 	ui := testRouter(h)
 	var inspections atomic.Int32
@@ -191,7 +194,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				close(publish)
 			}
 			w.WriteHeader(http.StatusNoContent)
-		case "/v1/dashboard/pipeline/fixture-000/citations", "/v1/dashboard/memory/off-map-filing/lineage":
+		case "/v1/dashboard/pipeline/fixture-000/citations", "/v1/dashboard/memory/off-map-filing/lineage", "/v1/dashboard/memory/disputed/lineage":
 			signAgentGET(t, r, cf.keys["current-root"])
 			citations.ServeHTTP(w, r)
 		case "/v1/dashboard/pipeline":
@@ -218,6 +221,11 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			r.Header.Set("Sec-Fetch-Site", "same-origin")
 			ui.ServeHTTP(w, r)
 		case "/v1/dashboard/memory/list":
+			if r.URL.Query().Get("status") == "challenged" {
+				signAgentGET(t, r, cf.keys["current-root"])
+				citations.ServeHTTP(w, r)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{record}, "total": 1})
 		case "/v1/dashboard/memory/one/lineage":
 			if inspections.Add(1) > 4 {

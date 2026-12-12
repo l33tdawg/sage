@@ -6811,3 +6811,161 @@ test("corroboration sizing has exact text alternatives across view changes", asy
     "corroborating agent",
   );
 });
+
+test("challenged library opens read-only evidence from the latest inspector and withdraws it on access change", async ({
+  page,
+}) => {
+  let reads = 0,
+    denied = false,
+    params;
+  const send = await liveShell(page, (r) => {
+    reads++;
+    return r.fulfill({ json: graph });
+  });
+  const disputed = {
+    ...libraryTask,
+    status: "challenged",
+    content: "Decision under review",
+  };
+  await page.route("**/memory/list?**", (r) => {
+    params = Object.fromEntries(new URL(r.request().url()).searchParams);
+    return denied
+      ? r.fulfill({ status: 403 })
+      : r.fulfill({ json: { memories: [disputed] } });
+  });
+  await page.route(`**/memory/${taskId}/lineage`, (r) =>
+    r.fulfill({
+      json: {
+        chain_id: "local",
+        record: {
+          id: taskId,
+          domain: "Design",
+          author: "Atlas",
+          content: disputed.content,
+          status: "challenged",
+          content_hash: "b".repeat(64),
+        },
+        sources: [],
+        derivatives: [],
+        signers: [],
+        child_window: 32,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 390, height: 810 });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.getByRole("slider").fill("0");
+  await page.locator(".mx-signals summary").press("Enter");
+  await expect(button("Find challenged memories")).toHaveCount(0);
+  await button("Latest").click();
+  await page.getByRole("searchbox").fill("Decision");
+  await page.getByLabel("Domain", { exact: true }).selectOption("Design");
+  await button("Find challenged memories").press("Enter");
+  await expect(page.locator(".memory-card")).toContainText(disputed.content);
+  expect(params).toMatchObject({
+    status: "challenged",
+    domain: "Design",
+    q: "Decision",
+  });
+  await button("Inspect details").press("Enter");
+  await expect(page.locator(".search-page input[type=checkbox]")).toHaveCount(
+    0,
+  );
+  await expect(page.locator(".memory-card-detail button")).toHaveCount(1);
+  await button("View source trail").press("Enter");
+  await expect(page.locator(".mx-trail .mx-disputed")).toHaveText("Challenged");
+  await page.keyboard.press("Escape");
+  await expect(button("View source trail")).toBeFocused();
+  await button("View source trail").click();
+  await expect(page.locator(".mx-full-record")).toContainText(disputed.content);
+  denied = true;
+  await send("access");
+  await expect(page.locator(".memory-card, .mx-trail")).toHaveCount(0);
+  await expect(page.locator(".search-page")).not.toContainText(
+    disputed.content,
+  );
+  await button("Back to map").click();
+  await expect(page.getByRole("searchbox")).toHaveValue("Decision");
+  await expect(page.getByLabel("Domain", { exact: true })).toHaveValue(
+    "Design",
+  );
+  expect(reads).toBeGreaterThan(1);
+});
+
+test("challenged library excludes disputes from bulk selection and rejects mismatched results", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  let mismatch = false;
+  const disputed = {
+    ...libraryTask,
+    memory_id: "not-eligible",
+    status: "challenged",
+    content: "Disputed review",
+  };
+  await page.route("**/memory/list?**", (r) => {
+    const status = new URL(r.request().url()).searchParams.get("status");
+    return r.fulfill({
+      json: {
+        memories:
+          status === "active"
+            ? [libraryTask, disputed]
+            : status === "challenged" && !mismatch
+              ? []
+              : [libraryTask],
+      },
+    });
+  });
+  await page.goto("http://explorer.test/ui/#/explore");
+  await page.getByText("Search library", { exact: true }).click();
+  const filter = page.getByLabel("Filter by memory lifecycle status");
+  await filter.selectOption("active");
+  await expect(page.locator(".memory-card")).toHaveCount(2);
+  await page
+    .getByLabel("Select eligible results, excluding challenged memories")
+    .check();
+  await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  await expect(
+    page
+      .locator(".memory-card")
+      .filter({ hasText: disputed.content })
+      .locator("input"),
+  ).toHaveCount(0);
+  await filter.selectOption("challenged");
+  await expect(
+    page.getByText("No challenged memories match these filters."),
+  ).toBeVisible();
+  await expect(page.getByText("1 selected", { exact: true })).toHaveCount(0);
+  mismatch = true;
+  await page.getByLabel("Search memory library").fill("nonmatching");
+  await expect(page.locator(".library-count")).toHaveText("Search unavailable");
+  await expect(page.locator(".memory-card")).toHaveCount(0);
+});
+
+test("standalone library rechecks challenged records after an access event", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  let withdrawn = false;
+  await page.route("**/memory/list?**", (r) =>
+    r.fulfill({
+      json: {
+        memories: withdrawn ? [] : [{ ...libraryTask, status: "challenged" }],
+      },
+    }),
+  );
+  await page.evaluate(() => (location.hash = "#/search"));
+  await page
+    .getByLabel("Filter by memory lifecycle status")
+    .selectOption("challenged");
+  await page
+    .getByRole("button", { name: "Inspect details", exact: true })
+    .click();
+  await expect(page.locator(".memory-card-detail")).toContainText(taskId);
+  withdrawn = true;
+  await send("access");
+  await expect(
+    page.getByText("No challenged memories match these filters."),
+  ).toBeVisible();
+  await expect(page.locator(".memory-card")).toHaveCount(0);
+});

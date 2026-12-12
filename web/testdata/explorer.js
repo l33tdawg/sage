@@ -459,6 +459,28 @@
       throw Error("Stale evidence after access denial");
     trail.close();
     await until("closed trail", () => !find(".mx-trail"));
+    const lifecycle = find('[aria-label="Filter by memory lifecycle status"]');
+    lifecycle.value = "challenged";
+    lifecycle.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("challenged library record", () =>
+      find(".memory-card")?.textContent.includes(
+        "Original estimate under review",
+      ),
+    );
+    button("Inspect").click();
+    (
+      await until("read-only dispute", () => button("View source trail"))
+    ).click();
+    await until(
+      "verified disputed record",
+      () =>
+        find(".mx-trail .mx-disputed") &&
+        find(".mx-full-record")?.textContent.includes(
+          "Original estimate under review",
+        ),
+    );
+    find(".mx-trail").close();
+    await until("closed dispute", () => !find(".mx-trail"));
     button("Back to map").click();
     await until(
       "map restored",

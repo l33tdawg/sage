@@ -180,6 +180,7 @@ function recordAge(time, loadedAt) {
 }
 
 function Inspector({
+  disputes,
   loadedAt,
   colors,
   inspector,
@@ -249,6 +250,7 @@ function Inspector({
         at retrieval, even during playback.
       </p>
       ${inspect && html`<p>Open the source trail to check for challenged sources.</p>`}
+      ${inspect && disputes && html`<button onClick=${disputes}>Find challenged memories</button>`}
     </details>
     ${
       inspect
@@ -322,6 +324,17 @@ function Workspace({
   useLayoutEffect(() => {
     if (view) domainButton.current?.focus();
   }, []);
+  function openLibrary(status) {
+    library({
+      query,
+      domain: drill || domain,
+      id: active?.id,
+      status,
+      mapRoute: drill
+        ? { drill, saved, view: { query, hours, cut, anchor, id: active?.id } }
+        : undefined,
+    });
+  }
   const origin = view || initial;
   const [query, setQuery] = useState(origin?.query || ""),
     [domain, setDomain] = useState(origin?.domain || ""),
@@ -563,7 +576,7 @@ function Workspace({
               </button>`
       }
       ${(domain || query || anchor || hours.size > 0 || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
-      ${library && html`<button onClick=${() => library({ query, domain: drill || domain, id: active?.id, mapRoute: drill ? { drill, saved, view: { query, hours, cut, anchor, id: active?.id } } : undefined })}>Search library</button>`}
+      ${library && html`<button onClick=${() => openLibrary("committed")}>Search library</button>`}
     </div>
     ${drill && html`<p class="mx-domain-scope"><strong>${snapshot.domains.rows.some((r) => r.name === drill) ? drill : "Selected domain"}</strong> · ${records.length} of ${entries.length} loaded committed records in view. The map requests up to 250 records for this domain.</p>`}
     ${missingStart && html`<p role="alert">The starting memory is no longer in this view. Exit the thread to return to the map.</p>`}
@@ -654,6 +667,7 @@ function Workspace({
         </div>
       </section>
       <${Inspector}
+        disputes=${library && (() => openLibrary("challenged"))}
         loadedAt=${loadedAt}
         colors=${display.value.colors}
         inspector=${inspector}
