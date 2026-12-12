@@ -218,6 +218,9 @@
       find('.mx-evidence input[type="search"]'),
     );
     lookup.value = "Original evaluation";
+    const status = find('.mx-evidence select[aria-label="Delivery status"]');
+    status.value = "completed";
+    status.dispatchEvent(new Event("change", { bubbles: true }));
     lookup.dispatchEvent(new Event("input", { bubbles: true }));
     (
       await until("older search", () => button("Search older messages"))
@@ -246,6 +249,29 @@
     await until(
       "message focus restored",
       () => document.activeElement === inspect,
+    );
+    button("New note").click();
+    const recipient = await until("local inboxes", () =>
+      find(".mx-note select"),
+    );
+    recipient.value = "Birch";
+    recipient.dispatchEvent(new Event("change", { bubbles: true }));
+    const note = find(".mx-note textarea");
+    note.value = "Disposable fixture note";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+    (await until("review note", () => button("Review note"))).click();
+    (await until("send fixture note", () => button("Send note"))).click();
+    await until("queued for Birch", () =>
+      find(".mx-note")?.textContent.includes("Pending · Birch"),
+    );
+    button("Back to messages").click();
+    await until(
+      "restored filtered message",
+      () =>
+        !find(".mx-note") &&
+        older.open &&
+        status.value === "completed" &&
+        lookup.value === "Original evaluation",
     );
     older.closest("dialog").close();
     await until("closed messages", () => !find(".mx-evidence"));

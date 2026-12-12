@@ -133,7 +133,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.memory-explorer :is(button, select, input),
+.memory-explorer :is(button, select, input, textarea),
 .mx-switch {
   border: 1px solid var(--line, var(--border));
   border-radius: 9px;
@@ -382,6 +382,38 @@
 .mx-evidence details {
   border-top: 1px solid var(--line);
   padding-block: 12px;
+}
+.mx-delivery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+.memory-explorer dialog.mx-note {
+  width: min(480px, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.memory-explorer .mx-note h3 {
+  font-size: 20px;
+  margin: 0 0 14px;
+}
+.mx-note :is(input, select, textarea) {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+}
+.mx-note textarea {
+  resize: vertical;
+}
+.mx-note-body {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
 }
 .mx-completion {
   margin-block: 12px;

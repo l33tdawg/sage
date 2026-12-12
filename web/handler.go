@@ -1538,7 +1538,8 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline", h.handlePipelineList)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/{id}/completion", h.handlePipelineCompletion)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/stats", h.handlePipelineStats)
-			r.Post("/v1/dashboard/pipeline/send", h.handlePipelineSend)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/recipients", h.handleNoteRecipients)
+			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/pipeline/send", h.handlePipelineSend)
 
 			// Network agent management routes
 			h.RegisterNetworkRoutes(r)

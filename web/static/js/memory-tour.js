@@ -101,7 +101,7 @@ function buildSteps(root, { empty, partial, historical }) {
       add(
         "messages",
         "Search agent messages",
-        "Search messages and replies by agent, text or ID. Open a completed local message and choose Inspect completion to check timing and any available journal.",
+        "Filter by delivery status or search by agent, text or ID. New note lets you review the recipient before sending. Inspect completion shows timing and any available journal.",
         "Open message search",
       );
   }

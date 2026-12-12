@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,59 @@ import (
 	"github.com/l33tdawg/sage/internal/store"
 )
 
+type noteRecipient struct {
+	ID       string `json:"agent_id"`
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+}
+
+// Return only display and addressing fields. The network management projection
+// includes setup metadata that a note composer has no reason to load.
+func (h *DashboardHandler) noteRecipients(ctx context.Context) ([]noteRecipient, error) {
+	out := []noteRecipient{}
+	if h.appV23IsActive() {
+		if h.BadgerStore == nil {
+			return nil, errors.New("missing registration store")
+		}
+		root, err := h.BadgerStore.GetAppV23Root()
+		if err != nil || root == nil {
+			return nil, errors.New("registration unavailable")
+		}
+		agents, err := listCurrentConnectomeAgents(h.BadgerStore)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range agents {
+			out = append(out, noteRecipient{a.AgentID, a.Name, a.Provider})
+		}
+		return out, nil
+	}
+	directory, ok := h.store.(store.AgentStore)
+	if !ok {
+		return nil, errors.New("directory unavailable")
+	}
+	agents, err := directory.ListAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range agents {
+		if a != nil && a.Status == "active" && a.RemovedAt == nil {
+			out = append(out, noteRecipient{a.AgentID, a.Name, a.Provider})
+		}
+	}
+	return out, nil
+}
+
+func (h *DashboardHandler) handleNoteRecipients(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	agents, err := h.noteRecipients(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Local agents unavailable")
+		return
+	}
+	writeJSONResp(w, http.StatusOK, map[string]any{"agents": agents})
+}
+
 // handlePipelineSend lets a HUMAN operator send a note/instruction to a specific
 // agent through the pipe bus. The agent-side POST /v1/pipe/send stamps the sender
 // from a bearer token, so there was no human path at all. Session-authed; the note
@@ -26,10 +80,11 @@ import (
 // through the same bounded agent-ID path as ordinary pipeline senders.
 func (h *DashboardHandler) handlePipelineSend(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ToAgent string `json:"to_agent"`
-		Intent  string `json:"intent"`
-		Payload string `json:"payload"`
-		TTLMin  int    `json:"ttl_minutes"`
+		ToAgent  string         `json:"to_agent"`
+		Intent   string         `json:"intent"`
+		Payload  string         `json:"payload"`
+		TTLMin   int            `json:"ttl_minutes"`
+		Reviewed *noteRecipient `json:"reviewed_recipient"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -49,6 +104,17 @@ func (h *DashboardHandler) handlePipelineSend(w http.ResponseWriter, r *http.Req
 	if req.Payload == "" {
 		writeError(w, http.StatusBadRequest, "payload (the note) is required")
 		return
+	}
+	if req.Reviewed != nil {
+		agents, err := h.noteRecipients(r.Context())
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "Local agents unavailable")
+			return
+		}
+		if req.Reviewed.ID != req.ToAgent || !slices.Contains(agents, *req.Reviewed) {
+			writeError(w, http.StatusConflict, "Recipient changed. Review the current local agents.")
+			return
+		}
 	}
 	// Size cap (E8c) — fast-fail before the store; the store re-checks.
 	if len(req.Payload) > store.MaxPipeContentBytes {

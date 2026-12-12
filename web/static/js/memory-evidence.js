@@ -1,3 +1,4 @@
+import { OperatorNote } from "./operator-note.js?v=1";
 import {
   fetchTaskOwnership,
   fetchPipeline,
@@ -253,9 +254,10 @@ function mentions(records, messages) {
     return { message: m, references };
   });
 }
-function matching(index, record, query, only) {
+function matching(index, record, query, only, status) {
   const terms = query.toLowerCase().trim().split(/\s+/);
   return index.filter(({ message: m, references }) => {
+    if (status && m.status !== status) return false;
     if (only && !references.some((r) => r.record.id === record.id))
       return false;
     const content = [
@@ -320,7 +322,7 @@ async function messagePage(records, record, attempt, signal, pair) {
       !scan ||
       !next ||
       pageNumber === 4 ||
-      matching(index, record, query, only).length
+      matching(index, record, query, only, attempt.status).length
     ) {
       return {
         index,
@@ -445,6 +447,8 @@ function Completion({ message: m, unavailable }) {
     }`;
 }
 function MessageSearch({
+  status,
+  setStatus,
   unavailable,
   taskScope,
   page,
@@ -457,9 +461,33 @@ function MessageSearch({
   load,
 }) {
   const { index, next, path, checked, legacy } = page;
-  const results = matching(index, record, query, only);
-  const filtered = !!page.pair || only || !!query.trim();
+  const matches = matching(index, record, query, only);
+  const results = status
+    ? matches.filter(({ message }) => message.status === status)
+    : matches;
+  const filtered = !!page.pair || only || !!query.trim() || !!status;
   return html`
+    <div class="mx-delivery">
+      <select
+        aria-label="Delivery status"
+        value=${status}
+        onChange=${(e) => setStatus(e.target.value)}
+      >
+        <option value="">All statuses · ${matches.length}</option>
+        ${["pending", "claimed", "completed", "expired", "failed"].map((s) => html`<option value=${s}>${s[0].toUpperCase() + s.slice(1)} · ${matches.filter(({ message }) => message.status === s).length}</option>`)}
+      </select>
+      ${
+        !record &&
+        !page.pair &&
+        html`<${OperatorNote}
+          find=${(id) => {
+            setStatus("");
+            setQuery(id);
+            load();
+          }}
+        />`
+      }
+    </div>
     <input
       type="search"
       placeholder="Search agents, text, replies or IDs"
@@ -552,12 +580,13 @@ function Evidence({ request, records, close, select }) {
   const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
   const { kind, record, pair } = request;
+  const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(!!record);
   const [attempt, retry] = useState({ path: [""] });
   function load(path = [""], scan = false) {
     setState({ loading: true });
-    retry({ path, scan, query, only });
+    retry({ path, scan, query, only, status });
     dialog.current.scrollTop = 0;
     dialog.current.querySelector("h2").focus({ preventScroll: true });
   }
@@ -598,6 +627,7 @@ function Evidence({ request, records, close, select }) {
     button?.scrollIntoView({ block: "center" });
   }, [scope, state]);
   function searchTask(event) {
+    setStatus("");
     setQuery("");
     setOnly(!event);
     setScope({ event });
@@ -674,7 +704,7 @@ function Evidence({ request, records, close, select }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               <button onClick=${() => load()}>
                 ${state.failed ? "Try again" : "Refresh records"}

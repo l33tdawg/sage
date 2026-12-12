@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -135,4 +136,50 @@ func TestPipelineCompletionOperatorScope(t *testing.T) {
 	for _, id := range []string{"historical-root", "current-root", "pending", "missing"} {
 		read("current-root", id, 404)
 	}
+}
+
+func TestPipelineNoteRecipientsUseCurrentEnrollment(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	router := testRouter(f.handler)
+	req := httptest.NewRequest("GET", "/v1/dashboard/pipeline/recipients", nil)
+	signAgentGET(t, req, f.keys["current-root"])
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	var body struct{ Agents []noteRecipient }
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	var ids []string
+	for _, a := range body.Agents {
+		ids = append(ids, a.ID)
+	}
+	require.ElementsMatch(t, []string{f.ids["member"], f.ids["manager"], f.ids["current-admin"]}, ids)
+}
+
+func TestPipelineNoteRecipientReview(t *testing.T) {
+	h, db := newTestHandler(t)
+	router := testRouter(h)
+	ctx := context.Background()
+	for _, id := range []string{"a", "b"} {
+		require.NoError(t, db.CreateAgent(ctx, &store.AgentEntry{AgentID: id, Name: "Mira", Status: "active"}))
+	}
+	send := func(id, name string, want int) {
+		body, err := json.Marshal(map[string]any{"to_agent": "b", "payload": "Check revision", "reviewed_recipient": noteRecipient{ID: id, Name: name}})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", "/v1/dashboard/pipeline/send", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		markLocalCEREBRUM(h, req)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, want, w.Code, w.Body.String())
+	}
+	send("a", "Mira", 409)
+	send("b", "Previous name", 409)
+	send("b", "Mira", 201)
+	items, err := db.GetInbox(ctx, "b", "test", 10)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, "operator", items[0].FromAgent)
+	require.Equal(t, "Check revision", items[0].Payload)
+	require.Equal(t, "pending", items[0].Status)
 }

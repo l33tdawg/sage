@@ -76,8 +76,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	ui := testRouter(h)
 	var inspections atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			t.Errorf("unexpected %s %s during read-only tour", r.Method, r.URL.Path)
+		if r.Method != http.MethodGet && !(r.Method == http.MethodPost && r.URL.Path == "/v1/dashboard/pipeline/send") {
+			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
@@ -115,7 +115,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
-		case "/v1/dashboard/tasks/handoff/ownership", "/v1/dashboard/pipeline/fixture-000/completion":
+		case "/v1/dashboard/tasks/handoff/ownership", "/v1/dashboard/pipeline/fixture-000/completion",
+			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send":
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")
 			r.Header.Set("Sec-Fetch-Site", "same-origin")

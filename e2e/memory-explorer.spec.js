@@ -2547,3 +2547,155 @@ test("local completion is checked on each inspection and keeps the search on ret
   await expect(dialog).not.toContainText(m.payload);
   expect(reads).toBe(4);
 });
+
+test("delivery status follows the query across older pages and survives cancelled review", async ({
+  page,
+}) => {
+  await open(page);
+  const seen = [];
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    const params = new URL(r.request().url()).searchParams;
+    const n = Number(params.get("cursor"));
+    seen.push(Object.fromEntries(params));
+    return r.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: "example-" + n,
+            status: n === 1 ? "claimed" : "pending",
+            payload: n === 0 ? "Other" : "Review",
+          },
+        ],
+        has_more: n < 2,
+        next_cursor: n < 2 ? String(n + 1) : "",
+      },
+    });
+  });
+  await page.route("**/pipeline/recipients", (r) =>
+    r.fulfill({
+      json: { agents: [{ agent_id: "a", name: "Mira", provider: "test" }] },
+    }),
+  );
+  await page.getByText("Search messages", { exact: true }).click();
+  const status = page.getByLabel("Delivery status");
+  await status.selectOption("pending");
+  const search = page.getByRole("dialog").getByRole("searchbox");
+  await search.fill("Review");
+  await page.getByText("Search older messages", { exact: true }).click();
+  await expect(page.locator(".mx-evidence summary")).toHaveCount(1);
+  expect(seen).toEqual([
+    { history: "1", limit: "100" },
+    { history: "1", limit: "25", cursor: "1" },
+    { history: "1", limit: "25", cursor: "2" },
+  ]);
+  const start = page.getByRole("button", { name: "New note" });
+  await start.click();
+  await page.getByLabel("Recipient").selectOption("a");
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  await expect(status).toHaveValue("pending");
+  await expect(search).toHaveValue("Review");
+  await expect(page.locator(".mx-evidence details")).toContainText("example-2");
+});
+for (const outcome of ["queued", "changed", "lost", "mismatch", "denied"]) {
+  test(`operator note review: ${outcome}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 730 });
+    await open(page);
+    await page.route("**/dashboard/pipeline?**", (r) =>
+      r.fulfill({ json: { items: [], has_more: false } }),
+    );
+    const agents = ["a", "b"].map((c) => ({
+      name: "Mira",
+      provider: "codex",
+      agent_id: c.repeat(64),
+    }));
+    let loads = 0;
+    await page.route("**/pipeline/recipients", (r) =>
+      r.fulfill({
+        json: { agents: ++loads === 1 ? agents : agents.slice(0, 1) },
+      }),
+    );
+    const sends = [];
+    await page.route("**/pipeline/send", (r) => {
+      sends.push(r.request().postDataJSON());
+      if (outcome === "lost") return r.abort();
+      if (outcome === "changed") return r.fulfill({ status: 409 });
+      if (outcome === "denied") return r.fulfill({ status: 403 });
+      return r.fulfill({
+        status: 201,
+        json: {
+          status: "pending",
+          pipe_id: "pipe-saved",
+          to_agent: agents[outcome === "mismatch" ? 0 : 1].agent_id,
+        },
+      });
+    });
+    await page.getByText("Search messages", { exact: true }).click();
+    await page.getByRole("button", { name: "New note" }).click();
+    const note = page.locator(".mx-note");
+    const btn = (name) => note.getByRole("button", { name, exact: true });
+    await note.getByLabel("Recipient").selectOption(agents[1].agent_id);
+    await note.locator("textarea").fill(" Please check <b>this</b> ");
+    await btn("Review note").click();
+    await expect(note).toContainText(agents[1].agent_id);
+    await expect(note).toContainText("Please check <b>this</b>");
+    expect(await note.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await btn("Edit").click();
+    await expect(note.getByLabel("Recipient")).toHaveValue(agents[1].agent_id);
+    await btn("Review note").click();
+    expect(sends).toEqual([]);
+    await btn("Send note").evaluate((el) => {
+      el.click();
+      el.click();
+    });
+    if (outcome === "queued") {
+      await expect(note).toContainText("Note queued");
+      await expect(note).toContainText("pipe-saved");
+      await page.route("**/dashboard/pipeline?**", (r) =>
+        r.fulfill({
+          json: {
+            items: [
+              {
+                pipe_id: "pipe-saved",
+                status: "claimed",
+                from_agent: "operator",
+                to_agent: agents[1].agent_id,
+              },
+              { pipe_id: "other", status: "pending", from_agent: "operator" },
+            ],
+            has_more: false,
+          },
+        }),
+      );
+      await btn("Find in history").click();
+      await expect(page.getByRole("dialog").getByRole("searchbox")).toHaveValue(
+        "pipe-saved",
+      );
+      await expect(page.locator(".mx-evidence summary")).toHaveCount(1);
+      await expect(page.locator(".mx-evidence summary")).toContainText(
+        "claimed",
+      );
+    } else if (outcome === "changed") {
+      await btn("Reload agents").click();
+      await expect(note.getByLabel("Recipient")).toHaveValue("");
+      await expect(note.locator("textarea")).toHaveValue(
+        " Please check <b>this</b> ",
+      );
+      await expect(btn("Review note")).toBeDisabled();
+    } else
+      await expect(note).toContainText(
+        outcome === "denied" ? "Note not sent" : "Delivery unconfirmed",
+      );
+    await expect(btn("Send note")).toHaveCount(0);
+    expect(sends).toEqual([
+      {
+        to_agent: agents[1].agent_id,
+        reviewed_recipient: agents[1],
+        intent: "note",
+        payload: "Please check <b>this</b>",
+      },
+    ]);
+  });
+}

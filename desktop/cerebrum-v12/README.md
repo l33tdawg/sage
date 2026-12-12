@@ -58,6 +58,10 @@ Each search checks access to the task and the selected event before fetching mes
 
 **Search messages** starts with the 100 most recent visible messages. **Find message references** starts with the selected record. With a search or reference filter, choose **Search older messages** to check up to four older pages of 25, stopping at the first page with matches. **Previous page** revisits the prior displayed page; **Newest messages** starts again from the latest records. Search terms stay in the browser. Only the current page of messages is displayed, and each page requires current operator access.
 
+**Delivery status** narrows the current page and older searches to pending, claimed, completed, expired or failed messages. Counts reflect the current page after text, participant and reference filters. A zero here does not rule out older matches.
+
+From the main **Search messages** view, choose **New note**. Select an active local agent, check the full ID and review the text. **Send note** queues only the reviewed note and intent as the operator. A changed recipient requires a new selection. **Pending** confirms submission, not pickup. **Find in history** searches fresh results using the returned message ID; **Back to messages** keeps the original search. If delivery is unconfirmed, check history before considering another send.
+
 Expand a result to follow a reference back into the filtered memory view. Choose **Inspect completion** on a completed local message to see the recorded times and claimant, even when the linked journal is outside the map. **Back to message** keeps your search and position. Each inspection checks operator access and reads the retained message again.
 
 Current governed nodes retain completion history without automatically creating journal memories. When a legacy message links to a visible committed system observation, the inspector shows its content, memory ID and hash. This link records completion. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
