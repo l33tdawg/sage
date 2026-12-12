@@ -9,6 +9,7 @@ function displayOptions(value) {
     flat: value?.flat === true,
     typed: value?.typed === true,
     colors: value?.colors === true,
+    backing: value?.backing === true,
     legend: value?.legend !== false,
     opacity:
       Number.isInteger(value?.opacity) &&
@@ -63,6 +64,15 @@ const palette = [
   "#e7d477",
   "#82d59b",
 ];
+export function backingLabel(n) {
+  const count = n.corroboration_count;
+  if (count == null) return "Corroborations unknown";
+  return (
+    count.toLocaleString() +
+    (count === 1 ? " corroborating agent" : " corroborating agents")
+  );
+}
+
 export function domainColor(domain) {
   if (!domain) return "#a4b4c8";
   let hash = 2166136261;

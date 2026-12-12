@@ -11,7 +11,7 @@ import { SourceTrail } from "./memory-lineage.js?v=2";
 import { MemoryTags } from "./memory-tags.js?v=1";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
-import { useMapDisplay, swatch } from "./map-display.js?v=1";
+import { useMapDisplay, swatch, backingLabel } from "./map-display.js?v=1";
 import { MemoryMap } from "./memory-map.js?v=1";
 const { useRef, useLayoutEffect, useEffect, useMemo, useState } = preactHooks;
 const html = window.html;
@@ -56,6 +56,15 @@ function graphSnapshot(payload, drill) {
     const time = Date.parse(n.created_at);
     nodes.set(n.id, {
       ...n,
+      confidence:
+        Number.isFinite(n.confidence) && n.confidence >= 0 && n.confidence <= 1
+          ? n.confidence
+          : null,
+      corroboration_count:
+        Number.isSafeInteger(n.corroboration_count) &&
+        n.corroboration_count >= 0
+          ? n.corroboration_count
+          : null,
       color: "#50ceff",
       point: position(n.id),
       time: Number.isFinite(time) ? time : null,
@@ -163,7 +172,15 @@ function jump(ref) {
   ref.current?.scrollIntoView({ block: "start" });
 }
 
+function recordAge(time, loadedAt) {
+  if (time == null || time > loadedAt) return "Unknown";
+  const days = Math.floor((loadedAt - time) / 86400000);
+  if (!days) return "Less than a day";
+  return days.toLocaleString() + (days === 1 ? " day" : " days");
+}
+
 function Inspector({
+  loadedAt,
   colors,
   inspector,
   map,
@@ -206,16 +223,33 @@ function Inspector({
       <dd>${byline(n)}${n.agent_label && html`<small>${n.agent}</small>`}</dd>
       <dt>Created</dt>
       <dd>${when(n.time, utc)}</dd>
-      ${
-        Number.isFinite(n.confidence) &&
-        html`<dt>Reported confidence</dt>
-          <dd>${Math.round(n.confidence * 100)}%</dd>`
-      }
+      <dt>Reported confidence</dt>
+      <dd>
+        ${n.confidence == null ? "Unknown" : n.confidence.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 })}
+      </dd>
       <dt>Corroborations</dt>
-      <dd>${n.corroboration_count ?? "Unknown"}</dd>
+      <dd>${backingLabel(n)}</dd>
       <dt>Memory ID</dt>
       <dd>${n.id}</dd>
     </dl>
+    <details class="mx-signals">
+      <summary>How to read these signals</summary>
+      <p>
+        <b>Age at retrieval: ${recordAge(n.time, loadedAt)}.</b> Confidence is
+        the author’s estimate when filing. The map does not show a score
+        adjusted for age.
+      </p>
+      <p>
+        Corroborations count distinct agents that backed this memory. Multiple
+        entries from one agent count once. Some identities may be hidden.
+      </p>
+      <p>
+        Committed means the ledger accepted the record. It does not prove the
+        claim. This map only includes committed records and shows their status
+        at retrieval, even during playback.
+      </p>
+      ${inspect && html`<p>Open the source trail to check for challenged sources.</p>`}
+    </details>
     ${
       inspect
         ? html`<div
@@ -616,10 +650,11 @@ function Workspace({
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}</small></button>`)}
         </div>
       </section>
       <${Inspector}
+        loadedAt=${loadedAt}
         colors=${display.value.colors}
         inspector=${inspector}
         map=${map}

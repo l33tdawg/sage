@@ -6604,6 +6604,7 @@ test("domain colors count distinct visible records, restore preferences and rese
   );
   expect(saved).toEqual({
     colors: true,
+    backing: false,
     flat: true,
     typed: true,
     legend: false,
@@ -6739,4 +6740,74 @@ test("map preferences reject unsupported values and never start motion from stor
     "false",
   );
   await expect(page.getByRole("searchbox")).toHaveValue("");
+});
+
+test("record signals distinguish reported scores, backing and current status during playback", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  const data = structuredClone(graph);
+  Object.assign(data.nodes[3], { confidence: 0, corroboration_count: 0 });
+  Object.assign(data.nodes[1], { confidence: 1.3, corroboration_count: -1 });
+  Object.assign(data.nodes[0], { confidence: 0.8275, corroboration_count: 17 });
+  const deny = await open(page, data);
+  const info = page.locator("aside dl");
+  await expect(
+    info.locator("dd").getByText("0%", { exact: true }),
+  ).toBeVisible();
+  await expect(info).toContainText("0 corroborating agents");
+  const summary = page.locator(".mx-signals summary");
+  await summary.press("Enter");
+  await expect(page.locator(".mx-signals p").first()).toBeVisible();
+  await page.getByRole("slider").fill("0");
+  await expect(info).toContainText("82.75%");
+  await expect(info).toContainText("17 corroborating agents");
+  await expect(page.locator(".mx-signals")).toContainText(
+    "status at retrieval",
+  );
+  await expect(page.locator(".mx-signals")).not.toContainText(
+    "Open the source trail",
+  );
+  await page.getByText("Latest", { exact: true }).click();
+  await page.locator(".mx-list").getByText("Independent review").click();
+  await expect(
+    info.locator("dd").getByText("Unknown", { exact: true }),
+  ).toBeVisible();
+  await expect(info).toContainText("Corroborations unknown");
+  await expect(info).not.toContainText("17 corroborating agents");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+  deny();
+  await page.getByText("Refresh").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(info).toHaveCount(0);
+});
+
+test("corroboration sizing has exact text alternatives across view changes", async ({
+  page,
+}) => {
+  const data = structuredClone(graph);
+  data.nodes[1].corroboration_count = 1;
+  data.nodes[3].corroboration_count = 5;
+  await open(page, data);
+  await page.locator(".mx-options-toggle").click();
+  const toggle = page.getByRole("button", { name: "Show corroborations" });
+  await toggle.press("Space");
+  await expect(page.locator(".mx-backing")).toContainText("4+");
+  await expect(page.locator(".mx-list")).toContainText(
+    "5 corroborating agents",
+  );
+  await page.getByText("2D links", { exact: true }).click();
+  await expect(page.locator(".mx-diagram button")).toContainText(
+    "1 corroborating agent",
+  );
+  await page.reload();
+  await expect(page.locator(".mx-hub")).toContainText("5 corroborating agents");
+  await page.locator(".mx-options-toggle").click();
+  await page.getByText("Reset display").click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator(".mx-list")).not.toContainText(
+    "corroborating agent",
+  );
 });

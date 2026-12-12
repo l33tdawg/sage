@@ -1,17 +1,23 @@
-import { domainColor, DomainLegend, swatch } from "./map-display.js?v=1";
+import {
+  domainColor,
+  DomainLegend,
+  swatch,
+  backingLabel,
+} from "./map-display.js?v=1";
 import { Brain } from "./memory-brain.js?v=1";
 
 const { useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
 
-function caption(n, colors) {
+function caption(n, colors, backing) {
   return html`<strong>${n.content || "No excerpt"}</strong
     ><small
       >${colors && swatch(n.domain)}${n.agent_label || n.agent || "Unknown author"}
-      · ${n.domain || "No domain"}</small
+      ·
+      ${n.domain || "No domain"}${backing && html`<br />${backingLabel(n)}`}</small
     >`;
 }
-function Links({ colors, typed, record, scope, select }) {
+function Links({ colors, backing, typed, record, scope, select }) {
   const root = useRef();
   const list = useRef();
   const navigation = useRef(false);
@@ -31,7 +37,7 @@ function Links({ colors, typed, record, scope, select }) {
     aria-label="Recorded relationships"
   >
     <article ref=${root} tabindex="-1" class="mx-hub">
-      <b>Selected memory</b>${caption(record, colors)}
+      <b>Selected memory</b>${caption(record, colors, backing)}
     </article>
     ${
       links.length
@@ -45,7 +51,8 @@ function Links({ colors, typed, record, scope, select }) {
                       select(l.id);
                     }}
                   >
-                    <b>${l.label}</b>${caption(scope.get(l.id), colors)}
+                    <b>${l.label}</b
+                    >${caption(scope.get(l.id), colors, backing)}
                   </button>
                 </li>`,
             )}
@@ -60,7 +67,7 @@ function Links({ colors, typed, record, scope, select }) {
 
 function MemoryMap({ records, record, scope, select, display }) {
   const { value, change, unsaved } = display;
-  const { flat, typed, opacity, colors, text } = value;
+  const { flat, typed, opacity, colors, backing, text } = value;
   const [open, show] = useState(false);
   const [spin, rotate] = useState(false);
   const [flow, setFlow] = useState(value.flowOff ? "off" : "once");
@@ -100,14 +107,18 @@ function MemoryMap({ records, record, scope, select, display }) {
   // This is a display filter, never a change to thread membership or evidence.
   const visible = useMemo(
     () =>
-      typed || colors
+      typed || colors || backing
         ? records.map((n) => ({
             ...n,
+            // Fixed scale keeps a point stable when filters or selection change.
+            radius: backing
+              ? 2.5 + Math.min(4, n.corroboration_count ?? 0)
+              : undefined,
             color: colors ? domainColor(n.domain) : n.color,
             links: typed ? n.links.filter((l) => l.type !== "parent") : n.links,
           }))
         : records,
-    [records, typed, colors],
+    [records, typed, colors, backing],
   );
   const focus = visible.find((n) => n.id === record?.id);
   const key = new Map();
@@ -210,6 +221,12 @@ function MemoryMap({ records, record, scope, select, display }) {
               <option value="large">Large</option>
             </select></label
           >
+          <button
+            aria-pressed=${backing}
+            onClick=${() => change({ backing: !backing })}
+          >
+            Show corroborations
+          </button>
           <button onClick=${reset}>Reset display</button>
         </div>
         <small role="status"
@@ -248,7 +265,8 @@ function MemoryMap({ records, record, scope, select, display }) {
         options=${options}
       />
     </div>
-    ${flat && html`<div class="mx-flat"><${Links} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    ${flat && html`<div class="mx-flat"><${Links} backing=${backing} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    ${backing && !flat && html`<small class="mx-map-key mx-backing">Larger points mean more corroborating agents, up to 4+. Zero and unknown share the smallest size. See the list for exact counts.</small>`}
     ${colors && html`<${DomainLegend} records=${visible} focus=${focus} scope=${scope} display=${display} />`}
     ${!flat && key.size > 0 && html`<div class="mx-map-key" aria-label="Links for selected memory">${[...key].map(([label, color]) => html`<span><i style=${{ background: color }}></i>${label}</span>`)}</div>`}
     ${!flat && typed && focus && !key.size && html`<small class="mx-map-key">No typed links visible for this memory.</small>`}

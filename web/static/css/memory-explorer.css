@@ -1900,6 +1900,20 @@
   border-radius: 50%;
   background: #25986f;
 }
+.mx-signals {
+  font-size: 14px;
+  line-height: 1.5;
+  margin-block: 4px 12px;
+}
+.mx-signals summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 550;
+  padding: 6px 0;
+}
+.mx-signals p {
+  margin: 6px 0 12px;
+}
 .mx-layout aside > p {
   margin: 9px 0;
 }

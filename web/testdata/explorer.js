@@ -145,6 +145,11 @@
     await until("domain points painted", () =>
       frame().some((value, i) => value !== singleColor[i]),
     );
+    const byDomain = frame();
+    button("Show corroborations").click();
+    await until("corroboration point sizes", () =>
+      frame().some((value, i) => value !== byDomain[i]),
+    );
     button("Reset display").click();
     await until("restored surface", () =>
       frame().every((value, i) => value === settled[i]),
@@ -661,6 +666,12 @@
       ),
     );
     review.click();
+    await until(
+      "reported confidence and distinct backing",
+      () =>
+        find("aside dl")?.textContent.includes("1 corroborating agent") &&
+        find("aside dl")?.textContent.includes("90%"),
+    );
     const path = await until("visible path", () => find(".mx-path"));
     if (
       !path.textContent.includes("Supports") ||
