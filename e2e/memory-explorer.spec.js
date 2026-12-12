@@ -3809,3 +3809,136 @@ for (const mode of [
     }
   });
 }
+async function handoffCard(page, respond) {
+  await page.setViewportSize({ width: 390, height: 820 });
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const row = {
+    ...boardTask,
+    task_status: "in_progress",
+    task_picked_up_by: "Birch",
+    changes: [],
+    assignment_review: "a".repeat(64),
+  };
+  const agents = ["Birch", "c".repeat(64), "c".repeat(63) + "d"].map(
+    (agent_id) => ({ agent_id, name: "Reviewer", provider: "Local" }),
+  );
+  await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
+    r.fulfill({ json: { tasks: [row], total: 1 } }),
+  );
+  await page.route("**/tasks/*/ownership*", (r) => r.fulfill({ json: row }));
+  await page.route("**/pipeline/recipients", (r) =>
+    r.fulfill({ json: { agents } }),
+  );
+  await page.route("**/tasks/*/handoff", respond);
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  await board.getByText("View ownership").click();
+  await board.getByText("Open board card").click();
+  const trigger = board.getByText("Change assignment");
+  await trigger.click();
+  const review = board.locator(".mx-handoff");
+  await review.locator("select").selectOption(agents[2].agent_id);
+  await review.getByText("Review assignment", { exact: true }).click();
+  return { review, trigger, send, agents, row };
+}
+
+test("reviewed handoff distinguishes duplicate names, restores focus and handles conflict", async ({
+  page,
+}) => {
+  const writes = [];
+  const { review, trigger, agents, row } = await handoffCard(page, (r) => {
+    writes.push(r.request().postDataJSON());
+    return r.fulfill({ status: 409 });
+  });
+  await expect(review).toContainText(agents[2].agent_id);
+  await expect(review).toContainText("Picked up by Birch");
+  expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  expect(writes).toHaveLength(0);
+  await trigger.click();
+  await review.getByText("Review unassignment").click();
+  await expect(review).toContainText("No new notice");
+  await review.getByText("Unassign task").click();
+  await expect(review.getByRole("alert")).toContainText("changed");
+  expect(writes).toEqual([
+    { assignee: "", assignment_review: row.assignment_review },
+  ]);
+});
+test("reviewed handoff never retries a lost receipt and removes evidence on withdrawal", async ({
+  page,
+}) => {
+  const writes = [];
+  const { review, send, agents, row } = await handoffCard(page, (r) => {
+    writes.push(r.request().postDataJSON());
+    return r.abort();
+  });
+  await review.getByText("Hand off task").click();
+  await expect(review.getByRole("alert")).toContainText("unconfirmed");
+  await expect(review.getByText("Hand off task")).toHaveCount(0);
+  expect(writes).toEqual([
+    {
+      assignee: agents[2].agent_id,
+      reviewed_recipient: agents[2],
+      assignment_review: row.assignment_review,
+    },
+  ]);
+  await send("access");
+  await expect(review).toHaveCount(0);
+});
+
+for (const notice of [true, false]) {
+  test(
+    "reviewed handoff checks the notice after immediate pickup: " + notice,
+    async ({ page }) => {
+      const { review, row } = await handoffCard(page, (r) => {
+        const { assignee } = r.request().postDataJSON();
+        const entry = {
+          sequence: "20",
+          version: 5,
+          operation: "assignment",
+          prior_assignee: row.assignee,
+          next_assignee: assignee,
+          prior_status: "in_progress",
+          next_status: "in_progress",
+          prior_pickup: "Birch",
+          next_pickup: "",
+          recorded_at: new Date().toISOString(),
+        };
+        row.assignee = assignee;
+        row.task_picked_up_by = assignee;
+        row.assignment_review = "b".repeat(64);
+        row.changes = [
+          {
+            ...entry,
+            sequence: "21",
+            operation: "pickup",
+            actor: assignee,
+            prior_pickup: "",
+            next_pickup: assignee,
+            prior_assignee: assignee,
+          },
+          entry,
+        ];
+        row.notices = [{ version: notice ? 5 : 4, agent: assignee }];
+        return r.fulfill({
+          json: {
+            memory_id: row.memory_id,
+            assignee,
+            sequence: "20",
+            assignment_version: 5,
+            notification_created: true,
+            changed: true,
+            task_status: "in_progress",
+          },
+        });
+      });
+      await review.getByText("Hand off task").click();
+      await expect(review).toContainText(
+        notice ? "Inbox notice verified" : "Assignment unconfirmed",
+      );
+    },
+  );
+}

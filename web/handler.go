@@ -1498,6 +1498,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			r.Put("/v1/dashboard/tasks/{id}/drop", h.handleReviewedDrop)
 			r.Put("/v1/dashboard/tasks/{id}/replace", h.handleReviewedReplacement)
 			r.Put("/v1/dashboard/tasks/{id}/assign", h.handleAssignTask)
+			r.Put("/v1/dashboard/tasks/{id}/handoff", func(w http.ResponseWriter, r *http.Request) { h.assignTask(w, r, true) })
 			r.With(h.dashboardTaskNotificationAccessGate).
 				Get("/v1/dashboard/task-notifications", h.handleTaskNotifications)
 			r.With(h.dashboardTaskNotificationAccessGate).
@@ -4382,6 +4383,10 @@ func (h *DashboardHandler) handleUpdateTaskStatusDashboard(w http.ResponseWriter
 // specific agent from the dashboard. Assigning is treated as handing the job to
 // that agent now, so the card moves to In Progress immediately.
 func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Request) {
+	h.assignTask(w, r, false)
+}
+
+func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, reviewed bool) {
 	r = r.WithContext(withAppV30TaskReadScope(r.Context()))
 	// Assignment is a dashboard operator action. A caller presenting an agent
 	// identity cannot assign, reassign, or unassign work unless it is the exact
@@ -4398,14 +4403,43 @@ func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var body struct {
-		Assignee string `json:"assignee"`
+		Assignee  *string        `json:"assignee"`
+		Review    string         `json:"assignment_review"`
+		Recipient *noteRecipient `json:"reviewed_recipient"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	assignee := strings.TrimSpace(body.Assignee)
+	assignee := ""
+	if body.Assignee != nil {
+		assignee = strings.TrimSpace(*body.Assignee)
+	}
+	var task *memory.MemoryRecord
+	var err error
+	if reviewed {
+		if body.Assignee == nil || *body.Assignee != assignee || body.Review == "" || (assignee == "") != (body.Recipient == nil) {
+			writeError(w, 400, "review a task and choose an assignment")
+			return
+		}
+		task, err = h.store.GetMemory(r.Context(), id)
+		if err != nil || !h.visibleBoardCard(task, id) {
+			writeError(w, 404, "Task unavailable")
+			return
+		}
+		if body.Recipient != nil {
+			agents, e := h.noteRecipients(r.Context())
+			if e != nil {
+				writeError(w, 503, "Local agents unavailable")
+				return
+			}
+			if body.Recipient.ID != assignee || !slices.Contains(agents, *body.Recipient) {
+				writeError(w, 409, "Recipient changed. Review again.")
+				return
+			}
+		}
+	}
 	if assignee != "" {
 		if h.appV23IsRootIdentity(assignee) {
 			writeAppV23AccessError(w, http.StatusForbidden, "root_agent_surface_forbidden",
@@ -4422,7 +4456,9 @@ func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusBadRequest, "choose an active registered agent")
 			return
 		}
-		task, err := h.store.GetMemory(r.Context(), id)
+		if !reviewed {
+			task, err = h.store.GetMemory(r.Context(), id)
+		}
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -4445,19 +4481,42 @@ func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotImplemented, "task assignment notifications are not available on this datastore")
 		return
 	}
-	result, err := assignmentStore.AssignTaskAndNotify(r.Context(), id, assignee)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
+	var result *store.TaskAssignmentResult
+	var sequence int64
+	if reviewed {
+		db, ok := h.store.(store.OffchainStore)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "reviewed assignments unavailable")
+			return
+		}
+		result, sequence, err = store.AssignReviewedTask(r.Context(), db, task, body.Review, assignee)
+		if errors.Is(err, store.ErrTaskReviewChanged) || errors.Is(err, store.ErrMemoryNotFound) {
+			writeError(w, 409, "Task changed. Review again.")
+			return
+		}
+		if err != nil {
+			writeError(w, 503, "Assignment not confirmed")
+			return
+		}
+	} else {
+		result, err = assignmentStore.AssignTaskAndNotify(r.Context(), id, assignee)
+		if err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 	}
 	if h.SSE != nil {
 		h.SSE.Broadcast(SSEEvent{Type: EventTask, MemoryID: id})
 	}
-	writeJSONResp(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"memory_id": id, "assignee": assignee, "task_status": result.TaskStatus,
 		"assignment_version": result.AssignmentVersion, "changed": result.Changed,
 		"notification_created": result.NotificationCreated,
-	})
+	}
+	if reviewed {
+		response["sequence"] = strconv.FormatInt(sequence, 10)
+	}
+	writeJSONResp(w, 200, response)
 }
 
 type taskClassificationReader interface {

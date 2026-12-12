@@ -1,3 +1,4 @@
+import { TaskHandoff } from './task-handoff.js?v=1';
 import { MemoryExplorer } from './memory-explorer.js?v=2';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
@@ -3266,11 +3267,11 @@ function TasksPage({ sse, focusRecord }) {
 
     useEffect(() => {
         loadTasks();
-        fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {});
+        if (!focusRecord) fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {});
     }, []);
 
     useEffect(() => {
-        if (tab !== 'board') return;
+        if (focusRecord || tab !== 'board') return;
         const id = setInterval(() => {
             fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {});
         }, 15000);
@@ -3295,7 +3296,6 @@ function TasksPage({ sse, focusRecord }) {
     }
 
     async function doAssign(taskId, assignee) {
-        if (focusRecord) return updateFocusedCard(() => assignTask(taskId, assignee), t => t.assignee === assignee);
         setTasks(prev => prev.map(t => t.memory_id === taskId
             ? { ...t, assignee, task_status: assignee ? 'in_progress' : t.task_status, task_picked_up_by: '', task_picked_up_at: '' }
             : t)); // optimistic
@@ -3635,7 +3635,7 @@ function TasksPage({ sse, focusRecord }) {
                             ? `Attributed to ${focusRecord ? task.assignee || task.task_picked_up_by : agentName(task.assignee || task.task_picked_up_by)}`
                             : 'No assignee was recorded'}</span>
                     </div>
-                ` : agentList.length > 0 && html`
+                ` : !focusRecord && agentList.length > 0 && html`
                     <div class="kanban-card-assign" style="margin-top:6px;display:flex;align-items:center;gap:4px;">
                         <span style="font-size:10px;color:var(--text-muted);">${task.assignee ? '👤' : 'Assign:'}</span>
                         <select style="flex:1;font-size:10px;padding:2px 4px;background:var(--bg-secondary);color:var(--text);border:1px solid var(--border);border-radius:4px;"
@@ -3679,6 +3679,8 @@ function TasksPage({ sse, focusRecord }) {
                     <small>Filed by ${task.submitting_agent}</small>
                     ${!['done','dropped'].includes(task.task_status) && html`<small>${task.assignee ? 'Assigned to ' + task.assignee : 'Unassigned'}</small>`}
                     <fieldset disabled=${cardBusy}>${renderCard(task, 0, tasks)}</fieldset>
+                    <${TaskHandoff} task=${task} record=${focusRecord} disabled=${cardBusy}
+                        refresh=${() => { setCardNote(''); loadTasks({silent:true}).catch(() => {}); }} />
                     ${['done','dropped'].includes(task.task_status) && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
                 `}
             <span role="status">${cardNote}</span>

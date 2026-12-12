@@ -1,7 +1,7 @@
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 
-async function recipients(signal) {
+export async function recipients(signal) {
   const res = await fetch("/v1/dashboard/pipeline/recipients", {
     signal,
     cache: "no-store",

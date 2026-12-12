@@ -1491,3 +1491,9 @@
 .mx-tags footer span {
   color: var(--muted);
 }
+
+.mx-handoff .mx-note-body {
+  max-height: 22dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+}

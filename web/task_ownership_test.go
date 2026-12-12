@@ -83,7 +83,7 @@ func TestReplacementHistoryHidesWithdrawnPeer(t *testing.T) {
 	require.NoError(t, err)
 	b, err := f.sql.ReadTaskOwnership(ctx, next)
 	require.NoError(t, err)
-	_, err = store.ReplaceReviewedTask(ctx, f.sql, old, next, a.DropReview(old), b.DropReview(next))
+	_, err = store.ReplaceReviewedTask(ctx, f.sql, old, next, a.OpenTaskReview(old), b.OpenTaskReview(next))
 	require.NoError(t, err)
 	get := func() string {
 		req := httptest.NewRequest("GET", "/v1/dashboard/tasks/before-edit/ownership", nil)
@@ -214,7 +214,7 @@ func TestReviewedDropRechecksAuthorityAndVisibility(t *testing.T) {
 	task := seedAppV30NoticeTask(t, f, "withdrawn", uint8(store.ClearancePublic))
 	snap, err := f.sql.ReadTaskOwnership(context.Background(), task)
 	require.NoError(t, err)
-	body := `{"drop_review":"` + snap.DropReview(task) + `"}`
+	body := `{"drop_review":"` + snap.OpenTaskReview(task) + `"}`
 	path := "/v1/dashboard/tasks/withdrawn/drop"
 	req := httptest.NewRequest("PUT", path, strings.NewReader(body))
 	signAgentRequest(t, req, f.keys["member"], []byte(body))
@@ -266,4 +266,73 @@ func TestTaskOwnershipStoreWithoutNoticeHistory(t *testing.T) {
 	testRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/dashboard/tasks/unknown/ownership", nil))
 	require.Equal(t, http.StatusNotImplemented, w.Code)
 	require.NotContains(t, w.Body.String(), "notices")
+}
+
+func TestReviewedHandoff(t *testing.T) {
+	h, s := newTestHandler(t)
+	ctx := context.Background()
+	insertTestTask(t, s, "history", "work", "codex")
+	for _, id := range []string{"a", "b", "restricted"} {
+		agent := &store.AgentEntry{AgentID: id, Name: id, Status: "active"}
+		if id == "restricted" {
+			agent.DomainAccess = `[{"domain":"other","read":true}]`
+		}
+		require.NoError(t, s.CreateAgent(ctx, agent))
+	}
+	router := testRouter(h)
+	const path = "/v1/dashboard/tasks/history/"
+	type card struct {
+		store.TaskOwnership
+		Review string `json:"assignment_review"`
+	}
+	read := func() card {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", path+"ownership?card=true", nil))
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var c card
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &c))
+		return c
+	}
+	put := func(c card, id, name string, code int) {
+		body := map[string]any{"assignment_review": c.Review}
+		if id != "missing" {
+			body["assignee"] = id
+		}
+		if name != "" {
+			body["reviewed_recipient"] = noteRecipient{ID: id, Name: name}
+		}
+		b, _ := json.Marshal(body)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("PUT", path+"handoff", strings.NewReader(string(b))))
+		require.Equal(t, code, w.Code, w.Body.String())
+		if code == 200 {
+			current := read()
+			require.Equal(t, id, current.Assignee)
+			require.Empty(t, current.PickedUpBy)
+			require.Equal(t, "in_progress", current.Status)
+			require.Equal(t, "assignment", current.Changes[0].Operation)
+			require.Contains(t, w.Body.String(), `"sequence":"`+strconv.FormatInt(current.Changes[0].Sequence, 10)+`"`)
+		}
+	}
+	initial := read()
+	put(initial, "restricted", "restricted", 403)
+	put(initial, "a", "old", 409)
+	put(initial, "a", "a", 200)
+	first := read()
+	put(first, "missing", "", 400)
+	put(first, "a", "a", 409)
+	claimed, err := s.ClaimTask(ctx, "history", "a")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	put(first, "b", "b", 409)
+	picked := read()
+	require.Equal(t, "a", picked.PickedUpBy)
+	put(picked, "b", "b", 200)
+	put(read(), "a", "a", 200)
+	put(first, "", "", 409)
+	put(read(), "", "", 200)
+	final := read()
+	require.Len(t, final.Notices, 3)
+	require.Len(t, final.Changes, 5)
+	require.Equal(t, int64(4), final.Changes[0].Version)
 }

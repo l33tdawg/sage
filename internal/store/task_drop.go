@@ -11,10 +11,10 @@ import (
 
 var ErrTaskReviewChanged = errors.New("task changed after review")
 
-// DropReview binds the local workflow to a particular committed projection.
+// OpenTaskReview binds the local workflow to a particular committed projection.
 // The sequence catches a handoff or reopen that restores the original values.
 // This is a concurrency check, never evidence of operator authority.
-func (t *TaskOwnership) DropReview(task *memory.MemoryRecord) string {
+func (t *TaskOwnership) OpenTaskReview(task *memory.MemoryRecord) string {
 	if t.Status != "planned" && t.Status != "in_progress" {
 		return ""
 	}
@@ -40,7 +40,7 @@ func DropReviewedTask(ctx context.Context, s OffchainStore, task *memory.MemoryR
 			if err != nil {
 				return err
 			}
-			if review == "" || before.DropReview(task) != review {
+			if review == "" || before.OpenTaskReview(task) != review {
 				return ErrTaskReviewChanged
 			}
 			switch db := locked.(type) {

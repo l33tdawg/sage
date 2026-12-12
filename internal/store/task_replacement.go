@@ -105,7 +105,7 @@ func ReplaceReviewedTask(ctx context.Context, s OffchainStore, old, next *memory
 		if err != nil {
 			return err
 		}
-		if a.Status != "planned" || a.DropReview(old) != review || b.Status != "planned" || b.Assignee != "" || b.PickedUpBy != "" || len(b.Changes) > 0 || b.DropReview(next) != replacementReview {
+		if a.Status != "planned" || a.OpenTaskReview(old) != review || b.Status != "planned" || b.Assignee != "" || b.PickedUpBy != "" || len(b.Changes) > 0 || b.OpenTaskReview(next) != replacementReview {
 			return ErrTaskReviewChanged
 		}
 		seq, err = DropReviewedTask(ctx, tx, old, review)

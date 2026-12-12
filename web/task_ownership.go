@@ -82,14 +82,16 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 			rootAuthor = rootErr == nil && root != nil && markerErr == nil &&
 				(wasRoot || task.SubmittingAgent == root.CredentialID || task.SubmittingAgent == root.PrincipalID)
 		}
+		review := snapshot.OpenTaskReview(task)
 		writeJSONResp(w, http.StatusOK, struct {
 			*store.TaskOwnership
-			Content     string    `json:"content"`
-			Provider    string    `json:"provider"`
-			CreatedAt   time.Time `json:"created_at"`
-			AgentIsRoot bool      `json:"agent_is_root,omitempty"`
-			DropReview  string    `json:"drop_review,omitempty"`
-		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, snapshot.DropReview(task)})
+			Content          string    `json:"content"`
+			Provider         string    `json:"provider"`
+			CreatedAt        time.Time `json:"created_at"`
+			AgentIsRoot      bool      `json:"agent_is_root,omitempty"`
+			AssignmentReview string    `json:"assignment_review,omitempty"`
+			DropReview       string    `json:"drop_review,omitempty"`
+		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, review})
 		return
 	}
 	writeJSONResp(w, http.StatusOK, snapshot)

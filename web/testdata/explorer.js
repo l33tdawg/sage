@@ -300,11 +300,34 @@
       !find(".mx-board-card").textContent.includes("Birch")
     )
       throw Error("Expected the reopened task and current assignee");
+    button("Change assignment").click();
+    const assignee = await until("assignment roster", () =>
+      find(".mx-handoff select"),
+    );
+    assignee.value = "Aster";
+    assignee.dispatchEvent(new Event("change", { bubbles: true }));
+    (
+      await until("assignment review", () => button("Review assignment"))
+    ).click();
+    (await until("confirm assignment", () => button("Hand off task"))).click();
+    await until("recorded assignment", () =>
+      find(".mx-handoff")?.textContent.includes("Inbox notice verified"),
+    );
+    button("Back to card").click();
+    await until(
+      "returned to card",
+      () =>
+        !find(".mx-handoff") &&
+        find(".mx-board-card").textContent.includes("Assigned to Aster"),
+    );
     button("Back to ownership").click();
     const history = await until("revalidated history", () =>
       find(".mx-changes"),
     );
-    history.querySelectorAll("li")[2].querySelector("button").click();
+    [...history.querySelectorAll("li")]
+      .find((li) => li.textContent.includes("Completed by Aster"))
+      .querySelector("button")
+      .click();
     const taskSearch = await until("closer message search", () =>
       find('.mx-evidence input[type="search"]'),
     );
