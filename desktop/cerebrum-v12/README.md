@@ -1,0 +1,33 @@
+# CEREBRUM 12 · Memory, time and ownership
+
+Run `node desktop/cerebrum-v12/build.mjs desktop/cerebrum-v12/preview.html` from the repo root, then open the generated file. No server, network requests or live writes. The build embeds the existing brain mesh. The names, study results, timestamps, evidence and permissions are fictitious. Refresh to reset.
+
+Start on **A dedicated inbox**. Open **Decision · D04** → **M23** → **Reading patterns**. Open **Trail**, drag the date to Dec 3 and compare it with Dec 12. T41 passes from Rivet to Iris. Iris completes it; the follow-up belongs to Mira under a different ID. Search Messages for “both trials” to enter from the opposite direction.
+
+## Evidence model for the live build
+
+- Keep immutable author, domain owner, current assignee, worker, completer, sender, recipient, decision author and recording agent distinct. Display names can change. Bind to stable IDs and chain of origin. A thread is a view across records, not a new grant.
+- Represent each assignment, acceptance, reassignment, completion and follow-up as a separately timestamped event. Show task ID, actor, prior and new assignee, result and source reference. The [open-task projection](../../docs/reference/rest-api.md#L613) is not a history. Never infer a transfer from an agent mention, current status, or [session handoff](../../docs/reference/mcp-tools.md#L1187).
+- A decision cites its inputs and records a stated rationale. Its resulting fact points back to that decision. Distinguish authenticated [derived parents](../../docs/reference/rest-api.md#L93), explicit [typed links](../../docs/reference/rest-api.md#L867), later citations and suggested topics. Only draw authorized edges. A committed submission does not establish truth.
+- A timeline cutoff filters records and relationships by when each was recorded. Never replay historical permissions. Require current authority on each endpoint and each message payload, including search snippets, counts and exports. A domain read grant alone does not grant access to associated messages. Honor [message retention and read boundaries](../../docs/reference/concepts/message-reply-lifecycle.md#L74). Show gaps only when disclosure is authorized. Do not infer missing evidence.
+- In production, join by immutable event and source IDs, not sample array offsets, same-day timestamps or matching text. Record source revision/hash, event time, receipt time, status and explicit task/message/memory references at write time. Preserve conflicting evidence and corrections. Distinguish off-chain activity from consensus evidence. The demo uses daily steps, not a reconstruction of historical node state.
+
+## Destination coverage, not parity sign-off
+
+Baseline: [dashboard router](../../web/static/js/app.js#L15843), [native attachment](../sage-shell/src/main.rs#L411). Keep existing paths and guarded navigation while migrating. Each row needs installed and browser acceptance for success, empty, offline, denied, keyboard-only and recovery paths. Retain browser CEREBRUM until every action has an equivalent.
+
+| Existing destination | Proposed entry | Exercisable here | Still to carry over or prove |
+| --- | --- | --- | --- |
+| Brain / home | Memory → Brain, List, Trail | Rotate, zoom, domain and thread focus, inspect, scrub, playback | 2D/3D and MRI controls, live graph, time buckets, provenance, adoption, edit tags/domain, forget, confirm |
+| Search | Search or ⌘K | Memory, message and command lookup | Semantic ranking, filters, paging, bulk operations, transfer and recovery |
+| Tasks | Tasks | Inspect, complete, reopen a sample | Board, create, assign, claim, filter, historical event receipts |
+| Pipeline | Messages | Search sender, recipient, text and ID; open citations and trail | Inbox/outbox, send, reply, close, session claim, handoff, receipt and retention behavior |
+| Import | Import | Seven source entries | Parse, preview, validate, progress, errors, restore and deduplication |
+| Network | Agents | Author drill-down | Enrollment, provider wizards, connection tests, remote setup, activity, recovery, removal |
+| Access | Access controls | Preview a sample domain grant and revoke | Agent matrix, groups, federation permissions, review queue, pending edits and effective permission checks |
+| Federation | Sharing & sync | Entry points, sample shared domain | Host/join, identity checks, grants, Copy, groups, routing, revocation, offline reconnect |
+| Overview | My Mac → Node health | Entry points | Live health, ledger, agents, chain activity, recovery and updates |
+| Settings | Settings | Appearance and seven original sections represented | Connection, recall, encryption, maintenance, gate, updates, all model and accessibility controls |
+| Cross-cutting | Help, startup, recovery | Navigation, sample theme switch | Help content, lock/unlock, setup, permissions, login, updates, fallback, VoiceOver, motion and zoom |
+
+The source uses fixed, trusted sample strings. Do not substitute remote HTML or agent content into these templates. Port approved interactions to the application renderer with text escaping and existing authorization checks.
