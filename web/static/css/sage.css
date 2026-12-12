@@ -7924,3 +7924,38 @@ input[type="range"]::-moz-range-thumb {
     padding-bottom: 18px;
     z-index: 3;
 }
+
+.setup-choices, .setup-providers {
+    display: grid;
+    gap: 10px;
+    margin-top: 16px;
+}
+.setup-providers {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+}
+.setup-choice {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    text-align: left;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-elevated);
+    padding: 14px;
+    font: inherit;
+    color: var(--text);
+    cursor: pointer;
+}
+.setup-choice svg { display: block; width: 22px; height: 22px; }
+.setup-choice [aria-hidden] { color: var(--primary); }
+.setup-choice span:nth-child(3) { margin-left: auto; font-size: 22px; }
+.setup-choice strong { font-size: 14px; }
+.setup-choice small { display: block; color: var(--text-dim); line-height: 1.4; font-size: 13px; }
+.setup-choice:hover, .setup-choice[aria-pressed="true"] {
+    background: var(--primary-dim);
+    border-color: var(--primary);
+}
+.setup-choice:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+    .setup-overlay { animation: none; }
+}

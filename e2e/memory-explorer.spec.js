@@ -9,7 +9,7 @@ CanvasRenderingContext2D.prototype.drawImage=function(...args){window.framesDraw
 </script>
 <script type="module">
 import { MemoryExplorer } from '/ui/js/memory-explorer.js';
-preact.render(preact.h(MemoryExplorer,{navigate:p=>location.hash=p}),document.querySelector('#app'))
+preact.render(preact.h(MemoryExplorer,{connect:()=>window.setupRequested=true}),document.querySelector('#app'))
 </script></body></html>`;
 const graph = {
   nodes: [
@@ -133,7 +133,7 @@ test("keyboard camera settles, reduced motion responds without inertia, and tour
   await expect(page.getByRole("dialog")).toContainText("Follow the evidence");
   await page.keyboard.press("Escape");
   await page.getByText("Connect agent", { exact: true }).first().click();
-  await expect(page).toHaveURL(/network\?connect=1/);
+  await page.waitForFunction(() => window.setupRequested);
 });
 
 const taskId = "a27fda6a-b651-4d68-9f0a-c989179aa41d";
@@ -583,13 +583,15 @@ test("empty partial snapshot tour leads to setup without assuming an empty ledge
   page,
 }) => {
   await open(page, { nodes: [], edges: [], continuation_required: true });
-  await expect(page.locator("aside")).toContainText("No committed memories loaded");
+  await expect(page.locator("aside")).toContainText(
+    "No committed memories loaded",
+  );
   await page.getByText("Quick tour").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("partial result");
   for (let n = 0; n < 3; n++) await dialog.getByText("Next").click();
   await dialog.getByRole("button", { name: "Open setup" }).click();
-  await expect(page).toHaveURL(/network\?connect=1/);
+  await page.waitForFunction(() => window.setupRequested);
 });
 
 test("tour holds playback steady and resumes on Escape", async ({ page }) => {
@@ -604,4 +606,121 @@ test("tour holds playback steady and resumes on Escape", async ({ page }) => {
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.clock.runFor(1600);
   await expect(page.getByRole("slider")).toHaveValue("1");
+});
+
+test("Home to guided setup keeps the filtered explorer mounted through cancellation, denial and local configuration", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() =>
+    localStorage.setItem("sage-help-dismissed", "1"),
+  );
+  const writes = [],
+    errors = [];
+  let snapshot = graph;
+  let denied = true,
+    loads = 0;
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/ui/"))
+      return route.fulfill({
+        path: "web/static/" + (pathname.slice(4) || "index.html"),
+      });
+    if (pathname.endsWith("/auth/check"))
+      return route.fulfill({
+        json: { auth_required: true, authenticated: true },
+      });
+    if (pathname.endsWith("/memory/graph"))
+      return route.fulfill({ json: snapshot });
+    if (pathname.endsWith("/network/agents")) {
+      loads++;
+      return denied
+        ? route.fulfill({ status: 403, json: { error: "Denied" } })
+        : route.fulfill({ json: { agents: [] } });
+    }
+    if (pathname.includes("/connect/") && request.method() === "POST") {
+      writes.push([pathname, request.postDataJSON()]);
+      return route.fulfill({ json: { ok: true, files: [] } });
+    }
+    return route.fulfill({ json: { completed: true, done: true } });
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.goto("http://explorer.test/ui/#/brain");
+  await button("Try v12").click();
+  const search = page.getByRole("searchbox", {
+    name: "Search loaded memories",
+  });
+  await search.fill("Atlas");
+  await page.locator(".mx-list").getByText("First observation").click();
+  const initial = loads;
+  await button("Quick tour").click();
+  const tour = page.locator(".mx-tour");
+  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+  await tour.getByRole("button", { name: "Open setup" }).click();
+  const setup = page.getByRole("dialog", { name: "Connect an AI tool" });
+  await expect(setup).toBeFocused();
+  await expect(page).toHaveURL(/#\/explore$/);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(button("← Back")).toBeFocused();
+  await setup.getByRole("button", { name: /Claude Code/ }).click();
+  await expect(button("Connect Claude Code")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(button("Connect agent")).toBeFocused();
+  await expect(search).toHaveValue("Atlas");
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "First observation",
+  );
+  expect(loads).toBe(initial);
+  await page.setViewportSize({ width: 390, height: 812 });
+  await button("Connect agent").click();
+  await setup.getByRole("button", { name: /Tool on another computer/ }).click();
+  await expect(setup.getByRole("alert")).toContainText("Couldn’t load agents");
+  denied = false;
+  await button("Try again").click();
+  await expect(
+    setup.getByText("Which tool on the other computer?"),
+  ).toBeVisible();
+  await expect(setup.getByRole("alert")).toHaveCount(0);
+  expect(loads).toBe(initial + 2);
+  await button("← Back").click();
+  await setup.getByRole("button", { name: /On this computer/ }).click();
+  await setup.getByRole("button", { name: /Claude Code/ }).click();
+  await setup.getByLabel("Project folder").fill("/example/project");
+  expect(writes).toEqual([]);
+  await button("Connect Claude Code").click();
+  await expect(setup.getByRole("status")).toContainText("Configuration saved");
+  await expect(button("Configuration saved")).toBeDisabled();
+  expect(await setup.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  expect(writes).toEqual([
+    ["/v1/dashboard/connect/claude-code", { path: "/example/project" }],
+  ]);
+  await button("Done").click();
+  await expect(search).toHaveValue("Atlas");
+  // A separate ledger event, never inferred from a successful config write.
+  snapshot = {
+    ...graph,
+    nodes: [
+      ...graph.nodes,
+      {
+        ...graph.nodes[0],
+        id: "4",
+        agent: "Cedar",
+        created_at: "2026-01-05T00:00:00Z",
+        content: "Project review complete",
+      },
+    ],
+  };
+  await page
+    .locator(".memory-explorer")
+    .getByText("Refresh", { exact: true })
+    .click();
+  await page.locator(".mx-list").getByText("Project review complete").click();
+  await expect(page.locator("aside dl")).toContainText("Cedar");
+  expect(errors).toEqual([]);
 });

@@ -188,7 +188,7 @@ function Inspector({ record: n, scope, select, trace, toggle, inspect, empty }) 
   </aside>`;
 }
 
-function Workspace({ snapshot, navigate, reload }) {
+function Workspace({ snapshot, connect, reload }) {
   const [tour, setTour] = useState(false);
   const [request, setRequest] = useState(null);
   function inspect(kind, record) {
@@ -284,7 +284,11 @@ function Workspace({ snapshot, navigate, reload }) {
         </button>
         <button
           data-tour="connect"
-          onClick=${() => navigate("network?connect=1")}
+          onClick=${(event) => {
+            setPlay(false);
+            event.currentTarget.focus({ preventScroll: true });
+            connect();
+          }}
         >
           Connect agent
         </button>
@@ -422,7 +426,7 @@ function Workspace({ snapshot, navigate, reload }) {
     }`;
 }
 
-function MemoryExplorer({ navigate }) {
+function MemoryExplorer({ connect }) {
   const [snapshot, set] = useState(null),
     [version, bump] = useState(0);
   function reload() {
@@ -455,7 +459,7 @@ function MemoryExplorer({ navigate }) {
               <button onClick=${reload}>Try again</button>`
           : html`<${Workspace}
               snapshot=${snapshot}
-              navigate=${navigate}
+              connect=${connect}
               reload=${reload}
             />`
     }

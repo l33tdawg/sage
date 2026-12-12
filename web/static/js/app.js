@@ -1,4 +1,4 @@
-import { MemoryExplorer } from './memory-explorer.js?v=1';
+import { MemoryExplorer } from './memory-explorer.js?v=2';
 import { Evidence } from './memory-evidence.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
@@ -14184,11 +14184,37 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
     `;
 }
 
-// ConnectToolModal — Phase 5b entry point for wiring an AI tool to SAGE.
-// Step 0 branches on WHERE the tool lives. Flow 1 (same machine) is fully
-// implemented here: pick a provider, give a project folder for folder-scoped
-// tools, hit Connect, and the node writes/merges the tool's MCP config, then we
-// show a per-file result rail. Flows 2 and 3 are placeholders for later.
+// Keep filters, camera and selection mounted beneath the existing setup dialogs.
+function ExplorerPage() {
+    const [setup, setSetup] = useState(null);
+    const close = () => setSetup(null);
+    return html`
+        <${MemoryExplorer} connect=${() => setSetup('choose')} />
+        ${setup === 'choose' && html`<${ConnectToolModal}
+            onOpenChatGPT=${() => setSetup('chatgpt')} onClose=${close} />`}
+        ${setup === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}
+    `;
+}
+
+// Network and onboarding already have a directory. From Explore only load it
+// when requested, before the remote panel initializes its agent selection.
+function RemoteSetup({ onOpenChatGPT }) {
+    const [agents, setAgents] = useState(null);
+    const [attempt, retry] = useState(0);
+    useEffect(() => {
+        let live = true;
+        fetchAgents().then(data => {
+            if (live) setAgents(data.agents || []);
+        }).catch(() => { if (live) setAgents(false); });
+        return () => { live = false; };
+    }, [attempt]);
+    if (agents === null) return html`<p role="status">Loading agents…</p>`;
+    if (!agents) return html`
+        <p role="alert">Couldn’t load agents. Check your connection and dashboard access.</p>
+        <button class="btn" onClick=${() => { setAgents(null); retry(n => n + 1); }}>Try again</button>`;
+    return html`<${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />`;
+}
+
 function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
     const [view, setView] = useState('branch'); // 'branch' | 'flow1' | 'flow2' | 'flow3'
     const [provider, setProvider] = useState('');
@@ -14199,13 +14225,13 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
 
     const selected = SAME_MACHINE_PROVIDERS.find(p => p.key === provider) || null;
     const needsPath = !!(selected && selected.folder);
-    const canConnect = !!selected && (!needsPath || projectPath.trim()) && !connecting;
+    const canConnect = !!selected && (!needsPath || projectPath.trim()) && !connecting && !result?.ok;
 
     const resetFlow1 = () => { setProvider(''); setProjectPath(''); setResult(null); setError(null); };
     const pickProvider = (key) => { setProvider(key); setResult(null); setError(null); };
 
     const doConnect = async () => {
-        if (!selected) return;
+        if (!canConnect) return;
         setConnecting(true);
         setResult(null);
         setError(null);
@@ -14225,8 +14251,28 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
         : 'background:var(--primary-dim);color:var(--primary);';
     const dialogRef = useModalDialog(onClose);
 
+    const choices = [
+        ['flow1', 'On this computer', 'Configure a local app or project on the computer running SAGE.', icons.settings],
+        ['chatgpt', 'ChatGPT Work', 'Set up the plugin and Secure MCP Tunnel for Work on the web or desktop.', icons.pipeline],
+        ['flow2', 'Tool on another computer', 'Connect a remote app to this SAGE node over your network or HTTPS.', icons.federation],
+        ['flow3', 'Add a SAGE node', 'Join a second computer running SAGE to your network to share memory.', icons.network],
+    ];
+    function choose(key) {
+        if (key === 'chatgpt') return onOpenChatGPT('chatgpt');
+        if (key === 'flow1') resetFlow1();
+        setView(key);
+    }
+    const previousView = useRef(view);
+    useLayoutEffect(() => {
+        if (previousView.current === view) return;
+        previousView.current = view;
+        const body = dialogRef.current.querySelector('.wizard-body');
+        body.scrollTop = 0;
+        body.querySelector('button')?.focus({ preventScroll: true });
+    }, [view]);
+
     return html`
-        <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+        <div class="wizard-overlay setup-overlay" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="connect-tool-title" style="max-width:640px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2 id="connect-tool-title">Connect an AI tool</h2>
@@ -14234,43 +14280,21 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     ${view === 'branch' && html`
-                        <h3 style="margin-top:0;">Is the tool on THIS computer, or another one?</h3>
-                        <p style="color:var(--text-dim);">Pick where the AI tool you want to connect actually runs.</p>
-                        <div class="connect-cards" style="grid-template-columns:1fr;margin-top:16px;">
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => { resetFlow1(); setView('flow1'); }}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); resetFlow1(); setView('flow1'); } }}>
-                                <div class="connect-card-icon">\u{1F5A5}️</div>
-                                <h4>On this computer</h4>
-								<p>ChatGPT desktop (Codex mode), Claude Code, Codex CLI, Cursor, Windsurf, or Claude Desktop. SAGE writes its config.</p>
-                            </div>
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => onOpenChatGPT && onOpenChatGPT('chatgpt')}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenChatGPT && onOpenChatGPT('chatgpt'); } }}>
-                                <div class="connect-card-icon">\u{1F4AC}</div>
-								<h4>ChatGPT Work</h4>
-								<p>Use the OpenAI plugin + Secure MCP Tunnel path for Work on the web or in the desktop app.</p>
-                            </div>
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => setView('flow2')}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView('flow2'); } }}>
-                                <div class="connect-card-icon">\u{1F310}</div>
-                                <h4>On another computer (AI tool)</h4>
-                                <p>Cursor, Cline, Windsurf, or Claude Desktop on a different machine using a LAN/VPN or reachable HTTPS endpoint.</p>
-                            </div>
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => setView('flow3')}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView('flow3'); } }}>
-                                <div class="connect-card-icon">\u{1F5A7}</div>
-                                <h4>On another computer on my network - add it to my SAGE</h4>
-                                <p>Make another computer a node in your SAGE network. It runs its own SAGE and shares this node's memory.</p>
-                            </div>
+                        <p>Choose how you want to use SAGE. You can review the setup before making changes.</p>
+                        <div class="setup-choices">
+                            ${choices.map(([key, title, detail, icon]) => html`
+                                <button class="setup-choice" onClick=${() => choose(key)}>
+                                    <span aria-hidden="true">${icon}</span>
+                                    <span><strong>${title}</strong><small>${detail}</small></span>
+                                    <span aria-hidden="true">›</span>
+                                </button>
+                            `)}
                         </div>
                     `}
 
                     ${view === 'flow2' && html`
                         <button class="btn" style="margin-bottom:16px;" onClick=${() => setView('branch')}>← Back</button>
-                        <${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />
+                        <${agents ? RemoteConnectPanel : RemoteSetup} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />
                     `}
 
                     ${view === 'flow3' && html`
@@ -14279,28 +14303,25 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                     `}
 
                     ${view === 'flow1' && html`
-                        <button class="btn" style="margin-bottom:16px;" onClick=${() => setView('branch')}>← Back</button>
+                        <button class="btn" disabled=${connecting} style="margin-bottom:16px;" onClick=${() => setView('branch')}>← Back</button>
                         <h3 style="margin-top:0;">Which tool on this computer?</h3>
-                        <div class="connect-cards" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-bottom:4px;">
+                        <div class="setup-providers">
                             ${SAME_MACHINE_PROVIDERS.map(p => html`
-                                <div class="connect-card ${provider === p.key ? 'selected' : ''}" role="button" tabIndex="0"
-                                    onClick=${() => pickProvider(p.key)}
-                                    onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickProvider(p.key); } }}>
-                                    <div class="connect-card-icon">${p.icon}</div>
-                                    <h4>${p.name}</h4>
-									<p>${p.detail || (p.folder ? 'Per-project config' : 'App-wide config')}</p>
-                                </div>
+                                <button class="setup-choice" aria-pressed=${provider === p.key}
+                                    disabled=${connecting} onClick=${() => pickProvider(p.key)}>
+                                    <span><strong>${p.name}</strong><small>${p.detail || (p.folder ? 'This project only' : 'All projects in the app')}</small></span>
+                                </button>
                             `)}
                         </div>
 
                         ${needsPath && html`
                             <div class="wizard-field" style="margin-top:16px;">
-                                <label>Project folder</label>
-                                <input class="wizard-input" value=${projectPath}
-                                    onInput=${e => setProjectPath(e.target.value)}
+                                <label for="setup-project">Project folder</label>
+                                <input id="setup-project" class="wizard-input" disabled=${connecting} value=${projectPath}
+                                    onInput=${e => { setProjectPath(e.target.value); setResult(null); setError(null); }}
                                     placeholder="/Users/you/project" />
                                 <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-                                    Absolute path to the project folder. There is no folder picker in this view - paste or type the full path.
+                                    Enter the full folder path on the computer running SAGE.
                                 </div>
                             </div>
                         `}
@@ -14309,18 +14330,18 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
 							<div style="font-size:11px;color:var(--text-muted);margin:10px 0 4px;">
 								${selected.key === 'chatgpt-desktop'
 									? 'SAGE updates ~/.codex/config.toml for Codex mode in the ChatGPT desktop app; Codex CLI and the IDE extension share it. Restart ChatGPT, select Codex, and start a new task. Regular Chat remains supported through the Quick chat button; ChatGPT Work uses the plugin/tunnel setup.'
-									: 'SAGE writes the config and the agent registers itself on first connect. You can manage its identity and permissions afterward here on the Agents page.'}
+									: 'Connect writes the configuration. The agent registers when it first connects. Review its identity and permissions in Agents.'}
 							</div>
                         `}
 
                         ${selected && html`
                             <button class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;margin-top:8px;"
                                 onClick=${doConnect} disabled=${!canConnect}>
-                                ${connecting ? 'Connecting...' : `Connect ${selected.name}`}
+                                ${connecting ? 'Saving configuration…' : result?.ok ? 'Configuration saved' : `Connect ${selected.name}`}
                             </button>
                         `}
 
-                        ${error && html`<div class="import-error" style="margin-top:16px;">${error}</div>`}
+                        ${error && html`<div class="import-error" role="alert" style="margin-top:16px;">${error}</div>`}
 
                         ${result && html`
                             <div style="margin-top:16px;">
@@ -14332,11 +14353,11 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                                     </div>
                                 `)}
                                 ${result.ok === false && html`
-                                    <div class="import-error" style="margin-top:4px;">${result.error || 'Connection failed'}</div>
+                                    <div role="alert" class="import-error" style="margin-top:4px;">${result.error || 'Connection failed'}</div>
                                 `}
                                 ${result.ok && html`
-                                    <div class="warning-banner" style="margin-top:8px;">
-                                        Restart ${selected ? selected.name : 'the tool'} to finish - it picks up its new SAGE connection on next launch.
+                                    <div role="status" class="warning-banner" style="margin-top:8px;">
+                                        Configuration saved. Restart ${selected.name} and start a new session. After the agent files a memory and the ledger accepts it, choose Refresh in Explore memories.
                                     </div>
                                 `}
                             </div>
@@ -15938,7 +15959,7 @@ function App() {
             <${ChainActivityLog} sse=${sseRef.current} />
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
-            ${page === 'explore' && html`<${MemoryExplorer} navigate=${navigate} />`}
+            ${page === 'explore' && html`<${ExplorerPage} />`}
             ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
             ${page === 'search' && html`<${SearchPage} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
