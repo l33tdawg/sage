@@ -2233,6 +2233,38 @@ dialog.mx-import {
   }
 }
 
+.mx-access {
+  margin: 12px 0;
+}
+.mx-access-id {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.mx-access code {
+  white-space: normal;
+}
+.mx-access [role="status"] {
+  border-left: 2px solid var(--line);
+  padding-left: 14px;
+  margin-top: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mx-access dl {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 16px;
+}
+.mx-access dt {
+  color: var(--muted);
+}
+.mx-access a,
+.mx-check-activity a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .mx-channels .mx-contact {
   border: 1px solid var(--line);
   border-radius: 12px;

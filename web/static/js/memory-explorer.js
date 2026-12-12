@@ -1,6 +1,6 @@
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
-import { Connections } from "./memory-connections.js?v=3";
+import { Connections } from "./memory-connections.js?v=4";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
 import { ExplorerTour } from "./memory-tour.js?v=2";
 import { Evidence } from "./memory-evidence.js?v=1";

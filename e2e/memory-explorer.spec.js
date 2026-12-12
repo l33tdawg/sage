@@ -5126,3 +5126,148 @@ test("agent activity disposes delayed replies on ID changes and withdrawal", asy
   await send("access");
   await expect(panel).toHaveCount(0);
 });
+
+const enrolled = {
+  agent_id: "Mira",
+  name: "Reviewer",
+  enrollment_active: true,
+  needs_approval: false,
+  needs_reauthorization: false,
+  role: "member",
+  profile: "standard",
+  home_domain: "mira-lab",
+  clearance: 0,
+  enrollment_revision: 2,
+  role_revision: 1,
+  capabilities: 0,
+};
+const accessState = (...agents) => ({
+  ok: true,
+  active: true,
+  agents,
+  groups: [],
+});
+async function reviewAccess(page, read) {
+  const { picker, send } = await openActivity(page, (r) =>
+    r.fulfill({
+      json: reading(
+        1000,
+        null,
+        new URL(r.request().url()).searchParams.get("agent"),
+      ),
+    }),
+  );
+  await page.route("**/network/access", read);
+  await picker.selectOption("Mira");
+  const box = page.getByRole("region", { name: "Current agent access" });
+  const toggle = box.getByRole("button");
+  return { picker, send, box, toggle };
+}
+test("agent access loads on demand and opens the exact local policy despite duplicate names", async ({
+  page,
+}) => {
+  const calls = [];
+  const { box, toggle } = await reviewAccess(page, (r) => {
+    calls.push(r.request().method());
+    return r.fulfill({
+      json: accessState(
+        { ...enrolled, agent_id: "Atlas", home_domain: "another-domain" },
+        enrolled,
+      ),
+    });
+  });
+  await expect(toggle).toBeVisible();
+  expect(calls).toEqual([]);
+  await toggle.press("Enter");
+  await expect(box).toContainText("mira-lab");
+  for (const text of ["Active enrollment", "Member", "Standard", "Level 0"])
+    await expect(box).toContainText(text);
+  await expect(box).not.toContainText("another-domain");
+  expect(calls).toEqual(["GET"]);
+  await box.getByRole("link").click();
+  await expect(page).toHaveURL(/#\/access\?.*agent=Mira/);
+  await expect(page.locator("#v23-agent-name-identity")).toContainText("Mira");
+});
+test("agent access rejects stale, ambiguous and unauthorized readings", async ({
+  page,
+}) => {
+  let delayed;
+  const { box, toggle, picker, send } = await reviewAccess(page, (r) => {
+    delayed = r;
+  });
+  await toggle.click();
+  await expect.poll(() => !!delayed).toBe(true);
+  await picker.selectOption("Atlas");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await delayed.fulfill({ json: accessState(enrolled) });
+  await expect(box).not.toContainText("mira-lab");
+  await picker.selectOption("Mira");
+  for (const response of [
+    { json: accessState({ ...enrolled, agent_id: "Atlas" }) },
+    { json: accessState(enrolled, enrolled) },
+    { json: { ...accessState(enrolled), active: false } },
+    { json: accessState({ ...enrolled, needs_reauthorization: true }) },
+    { status: 403, json: accessState(enrolled) },
+  ]) {
+    delayed = null;
+    await toggle.click();
+    await expect.poll(() => !!delayed).toBe(true);
+    await delayed.fulfill(response);
+    await expect(box).toContainText("Couldn’t verify");
+    await expect(box).not.toContainText("mira-lab");
+    await toggle.click();
+  }
+  delayed = null;
+  await toggle.click();
+  await expect.poll(() => !!delayed).toBe(true);
+  await delayed.fulfill({ json: accessState(enrolled) });
+  await expect(box).toContainText("mira-lab");
+  await send("agent");
+  await expect(box).not.toContainText("mira-lab");
+  await send("access");
+  await expect(box).toHaveCount(0);
+});
+for (const pending of [true, false]) {
+  test(
+    "agent access routes " +
+      (pending ? "pending enrollment" : "suspended admin") +
+      " without displaying old grants",
+    async ({ page }) => {
+      const { box, toggle } = await reviewAccess(page, (r) =>
+        r.fulfill({
+          json: accessState({
+            ...enrolled,
+            role: pending ? "member" : "admin",
+            enrollment_active: false,
+            needs_approval: true,
+            needs_reauthorization: !pending,
+          }),
+        }),
+      );
+      await toggle.click();
+      await expect(box).toContainText(
+        pending ? "Awaiting approval" : "Suspended",
+      );
+      await expect(box).not.toContainText("mira-lab");
+      await expect(box.getByRole("link")).toHaveAttribute(
+        "href",
+        pending ? "#/network" : /#\/access\?.*agent=Mira/,
+      );
+    },
+  );
+}
+test("agent access keeps a long home domain and identity readable on a phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const home = "agent-" + "a".repeat(56);
+  const { box, toggle } = await reviewAccess(page, (r) =>
+    r.fulfill({ json: accessState({ ...enrolled, home_domain: home }) }),
+  );
+  await toggle.click();
+  await expect(box.getByText(home)).toBeVisible();
+  await expect(box.locator("code")).toHaveText("Mira");
+  expect(await box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+});

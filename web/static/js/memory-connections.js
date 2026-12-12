@@ -1,3 +1,4 @@
+import { AgentAccess } from "./agent-access.js?v=1";
 import { AgentActivity } from "./agent-activity.js?v=1";
 import { AgentNetwork, Directory } from "./memory-network.js?v=1";
 import { mapConnectome, agentConnections } from "./connectome-map.js";
@@ -247,6 +248,7 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
         </div>`
       }
       ${verify && agent && html`<${AgentActivity} key=${id} id=${id} />`}
+      ${verify && agent && html`<${AgentAccess} key=${"policy:" + id} id=${id} sse=${sse} />`}
       <${AgentNetwork}
         graph=${graph}
         agent=${agent}
@@ -343,8 +345,8 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
         !agent &&
         html`<p class="mx-check-activity">
           Select the exact agent ID to start an activity check. If the agent is
-          missing, check pending approvals in Access Controls. You can also
-          inspect <strong>Authored memories</strong> and
+          missing, check <a href="#/network">Agents needing review</a> under
+          Agents. You can also inspect <strong>Authored memories</strong> and
           <strong>Sent messages</strong> for earlier activity.
         </p>`
       }
