@@ -149,9 +149,41 @@
     await until(
       "selection after creating task",
       () =>
+        !find(".mx-create") &&
         document.activeElement === create &&
         search.value === "Atlas" &&
         find("aside blockquote")?.textContent.includes("Original finding"),
+    );
+    const board = button("Task board");
+    board.focus();
+    board.click();
+    const item = await until("created task on board", () =>
+      [...document.querySelectorAll(".mx-task-board article")].find((el) =>
+        el.textContent.includes("Review fixture"),
+      ),
+    );
+    item.querySelector("button").focus();
+    item.querySelector("button").click();
+    (await until("board ownership", () => button("Open board card"))).click();
+    await until("board task by ID", () =>
+      find(".mx-board-card .kanban-card")?.textContent.includes(
+        "Review fixture",
+      ),
+    );
+    find(".mx-task-board dialog").close();
+    await until(
+      "board restored",
+      () =>
+        !find(".mx-task-board dialog") &&
+        document.activeElement === item.querySelector("button"),
+    );
+    find(".mx-task-board").close();
+    await until(
+      "board keyboard return",
+      () =>
+        !find(".mx-task-board") &&
+        document.activeElement === board &&
+        search.value === "Atlas",
     );
     search.value = "Original";
     search.dispatchEvent(new Event("input", { bubbles: true }));

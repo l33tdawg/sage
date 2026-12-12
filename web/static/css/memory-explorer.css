@@ -358,6 +358,65 @@
   flex-wrap: wrap;
   margin-bottom: 18px;
 }
+.memory-explorer dialog.mx-evidence.mx-task-board {
+  width: min(800px, 94vw);
+}
+.mx-task-board > .mx-row {
+  z-index: 1;
+}
+.mx-task-board > .mx-row h2 {
+  margin-right: auto;
+}
+.mx-task-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .mx-task-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.mx-task-board input[type="checkbox"] {
+  margin-right: 6px;
+}
+.mx-task-filters select {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  color: var(--text);
+}
+.mx-task-tabs,
+.mx-board-count {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 10px;
+}
+.mx-board-count {
+  justify-content: space-between;
+}
+.mx-task-board :is(.mx-task-tabs, .mx-board-count) button {
+  font-size: 13px;
+  padding: 6px 9px;
+}
+.mx-task-tabs button[aria-pressed="true"] {
+  background: color-mix(in srgb, #358bff 16%, transparent);
+  border-color: #358bff;
+}
+.mx-task-board article {
+  border-top: 1px solid var(--line);
+  padding-block: 16px;
+}
+.mx-task-board article p {
+  margin-block: 6px;
+  font-size: 16px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .memory-explorer dialog.mx-evidence {
   width: min(640px, 94vw);
   max-height: 85dvh;

@@ -3134,3 +3134,147 @@ for (const outcome of ["proposed", "denied", "lost", "rejected", "stopping"]) {
     expect(posts).toBe(1);
   });
 }
+const boardTask = {
+  memory_id: taskId,
+  domain_tag: "Design",
+  content: "[TASK] Review Atlas",
+  provider: "Codex",
+  submitting_agent: "Aster",
+  assignee: "Birch",
+  memory_status: "committed",
+  task_status: "",
+  created_at: "2023-01-01T00:00:00Z",
+  notices: [],
+};
+test("board separates ledger state from work status, uses transition time and retains the exact filtered row", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 780 });
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const tasks = [
+    boardTask,
+    {
+      ...boardTask,
+      memory_id: "recent",
+      task_status: "done",
+      task_status_updated_at: new Date().toISOString(),
+      assignee: "",
+    },
+    {
+      ...boardTask,
+      memory_id: "older",
+      task_status: "dropped",
+      provider: "",
+      domain_tag: "Notes",
+    },
+    {
+      ...boardTask,
+      memory_id: "proposal",
+      task_status: "planned",
+      submitting_agent: "Cedar",
+      memory_status: "proposed",
+    },
+  ];
+  await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
+    r.fulfill({ json: { tasks, total: tasks.length } }),
+  );
+  await page.route("**/tasks/*/ownership*", (r) =>
+    r.fulfill({ json: boardTask }),
+  );
+  const launch = page.getByRole("button", { name: "Task board", exact: true });
+  await launch.click();
+  const board = page.locator(".mx-task-board");
+  const rows = board.locator("article");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1)).toContainText("recent");
+  await expect(rows.last()).toContainText("Ledger: proposed");
+  await expect(rows.last().getByRole("button")).toHaveCount(0);
+  expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await board.getByRole("checkbox").check();
+  await expect(rows).toHaveCount(4);
+  await board.getByLabel("Provider").selectOption({ label: "No provider" });
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("older");
+  await board.getByText("Reset filters").click();
+  await board.getByLabel("Assignee").selectOption({ label: "Birch" });
+  await board.getByLabel("Filed by").selectOption({ label: "Aster" });
+  await board.getByLabel("Domain").selectOption({ label: "Design" });
+  await board.getByRole("button", { name: /Needs status/ }).click();
+  await board.getByRole("searchbox").fill("review atlas");
+  await expect(rows).toHaveCount(1);
+  const inspect = rows.getByRole("button");
+  await inspect.focus();
+  await page.keyboard.press("Enter");
+  await board.getByText("Open board card").click();
+  await expect(board.locator(".mx-board-card")).toContainText(taskId);
+  await expect(board.locator(".kanban-status-select")).toHaveValue("");
+  await page.keyboard.press("Escape");
+  await expect(inspect).toBeFocused();
+  await expect(board.getByRole("searchbox")).toHaveValue("review atlas");
+  await expect(rows).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(launch).toBeFocused();
+});
+test("classifying an older task verifies the status and reloads the board", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const row = { ...boardTask };
+  const changes = [];
+  await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
+    r.fulfill({ json: { tasks: [row], total: 1 } }),
+  );
+  await page.route("**/tasks/*/ownership*", (r) => r.fulfill({ json: row }));
+  await page.route("**/tasks/" + taskId + "/status", (r) => {
+    changes.push(r.request().postDataJSON());
+    row.task_status = "planned";
+    return r.fulfill({ json: row });
+  });
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  await board.getByText("View ownership").click();
+  await board.getByText("Open board card").click();
+  await board.locator(".kanban-status-select").selectOption("planned");
+  await expect(board.locator(".mx-board-card h3")).toHaveText("Planned");
+  await page.keyboard.press("Escape");
+  await expect(board.locator("article strong")).toHaveText("Planned");
+  expect(changes).toEqual([{ task_status: "planned" }]);
+});
+test("board refresh drops denied rows, closes evidence and ignores a late feed after access changes", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  let mode = "ready",
+    late;
+  await page.route("**/dashboard/tasks?all=true&limit=500", (r) => {
+    if (mode === "hold") {
+      late = r;
+      return;
+    }
+    if (mode === "denied") return r.fulfill({ status: 403 });
+    return r.fulfill({ json: { tasks: [boardTask], total: 1 } });
+  });
+  await page.route("**/tasks/*/ownership*", (r) =>
+    r.fulfill({ json: boardTask }),
+  );
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  await board.getByText("View ownership").click();
+  await expect(board.getByText("Open board card")).toBeVisible();
+  mode = "denied";
+  await send("task");
+  await expect(board.getByRole("alert")).toBeVisible();
+  await expect(board).not.toContainText("Review Atlas");
+  mode = "ready";
+  await board.getByText("Refresh board").click();
+  await expect(board.locator("article")).toHaveCount(1);
+  mode = "hold";
+  await send("task");
+  await expect.poll(() => !!late).toBe(true);
+  await send("access");
+  await expect(board).toHaveCount(0);
+  await late.fulfill({ json: { tasks: [boardTask], total: 1 } });
+  await expect(page.locator("body")).not.toContainText("Review Atlas");
+});

@@ -3660,6 +3660,7 @@ function TasksPage({ sse, focusRecord }) {
                         aria-label=${`Change status for ${taskSummary(task)}`}
                         onClick=${e => e.stopPropagation()}
                         onChange=${e => { e.stopPropagation(); moveTask(task.memory_id, e.target.value); }}>
+                        ${task.task_status === '' && html`<option disabled value="">Needs status</option>`}
                         ${TASK_COLUMNS.map(status => html`<option value=${status.key}>${status.label}</option>`)}
                     </select>
                 </div>
@@ -3673,7 +3674,7 @@ function TasksPage({ sse, focusRecord }) {
             ${error ? html`<p role="alert">${error}</p>`
                 : loading || !task ? html`<p role="status">Loading board card…</p>`
                 : html`
-                    <h3>${TASK_COLUMNS.find(c => c.key === task.task_status)?.label}</h3>
+                    <h3>${TASK_COLUMNS.find(c => c.key === task.task_status)?.label || 'Needs status'}</h3>
                     <small>Memory ID: ${task.memory_id}</small>
                     <small>Filed by ${task.submitting_agent}</small>
                     ${!['done','dropped'].includes(task.task_status) && html`<small>${task.assignee ? 'Assigned to ' + task.assignee : 'Unassigned'}</small>`}

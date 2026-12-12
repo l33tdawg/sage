@@ -4091,6 +4091,7 @@ func (h *DashboardHandler) handleSetMemoryTags(w http.ResponseWriter, r *http.Re
 
 // handleGetTasks returns tasks from the backlog. Use ?all=true for all statuses (Kanban board).
 func (h *DashboardHandler) handleGetTasks(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	r = r.WithContext(withAppV30TaskReadScope(r.Context()))
 	domain := r.URL.Query().Get("domain")
 	localCandidateValidation := false
@@ -4171,12 +4172,13 @@ func (h *DashboardHandler) handleGetTasks(w http.ResponseWriter, r *http.Request
 		return
 	}
 	type taskResult struct {
-		MemoryID        string  `json:"memory_id"`
-		Content         string  `json:"content"`
-		DomainTag       string  `json:"domain_tag"`
-		TaskStatus      string  `json:"task_status"`
-		ConfidenceScore float64 `json:"confidence_score"`
-		CreatedAt       string  `json:"created_at"`
+		MemoryID        string              `json:"memory_id"`
+		Content         string              `json:"content"`
+		DomainTag       string              `json:"domain_tag"`
+		TaskStatus      string              `json:"task_status"`
+		MemoryStatus    memory.MemoryStatus `json:"memory_status"`
+		ConfidenceScore float64             `json:"confidence_score"`
+		CreatedAt       string              `json:"created_at"`
 		// Authorship so the board can badge agent-authored vs human-created tasks
 		// and filter by author. Human-created tasks carry an empty provider.
 		Provider        string `json:"provider"`
@@ -4202,6 +4204,7 @@ func (h *DashboardHandler) handleGetTasks(w http.ResponseWriter, r *http.Request
 			Content:             t.Content,
 			DomainTag:           t.DomainTag,
 			TaskStatus:          string(t.TaskStatus),
+			MemoryStatus:        t.Status,
 			ConfidenceScore:     t.ConfidenceScore,
 			CreatedAt:           t.CreatedAt.Format("2006-01-02T15:04:05Z"),
 			Provider:            t.Provider,

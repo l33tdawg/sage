@@ -1132,13 +1132,16 @@ func TestTaskBoardReturnsStatusTransitionClock(t *testing.T) {
 
 	var payload struct {
 		Tasks []struct {
-			MemoryID            string `json:"memory_id"`
-			TaskStatusUpdatedAt string `json:"task_status_updated_at"`
+			MemoryID            string              `json:"memory_id"`
+			TaskStatusUpdatedAt string              `json:"task_status_updated_at"`
+			MemoryStatus        memory.MemoryStatus `json:"memory_status"`
 		} `json:"tasks"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
 	require.Len(t, payload.Tasks, 1)
 	require.Equal(t, "completed-board-task", payload.Tasks[0].MemoryID)
+	require.Equal(t, memory.StatusCommitted, payload.Tasks[0].MemoryStatus)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	require.NotEmpty(t, payload.Tasks[0].TaskStatusUpdatedAt)
 }
 

@@ -767,7 +767,7 @@ export async function fetchTasks(params = {}) {
     if (params.all) q.set('all', 'true');
     if (params.domain) q.set('domain', params.domain);
     if (params.limit) q.set('limit', params.limit);
-    const res = await fetch(`${API_BASE}/v1/dashboard/tasks?${q}`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/tasks?${q}`, {cache: 'no-store', signal: params.signal});
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     return res.json();
 }

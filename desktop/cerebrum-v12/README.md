@@ -50,6 +50,8 @@ The source map centers the current record. Arrows point from **S** (declared sou
 
 Choose **Open board card** in the explorer’s ownership history to inspect or update that exact task. This works from the map and library, even for completed work outside the board’s recent window. **Back to ownership** requests fresh history. **Close** returns to the original view. Unavailable or mismatched records never fall back to a title search.
 
+At **Latest**, open **Task board** to search up to 500 tasks independently of the map. Filter by status, domain, filing agent, assignee or provider. Include older done and dropped tasks to see beyond seven days within this window. For a committed task under **Needs status**, choose **View ownership** → **Open board card** and set its status. Close the card to return to the filtered board. Reordering and clearing columns still require the original board.
+
 At **Latest**, select a task → **Task ownership**, or choose **Ownership** on the task board. The latest 100 local changes show assignments, pickup, completion, dropping and reopening in reverse event order. Agent actions identify the acting agent. Board actions don’t identify an individual operator. History starts with changes recorded by this build on this node. These are local records, not consensus proofs.
 
 At **Latest**, choose **New task** even on an empty map. Review the description and domain before creating an unassigned task. **Open board card** appears only after the committed ID, author, domain and description match. **Check again** reads that ID without creating another task. **Stop waiting** ends the wait but cannot cancel a submission. If there’s no receipt, check the board before trying again. Close the card to return to your selection and filters.

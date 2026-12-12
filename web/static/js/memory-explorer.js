@@ -4,6 +4,7 @@ import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
 import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
+import { TaskBoard } from "./task-board.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
 import { MemoryTags } from "./memory-tags.js?v=1";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
@@ -364,6 +365,15 @@ function Workspace({
           Search messages
         </button>
         <button
+          disabled=${cut !== null}
+          onClick=${() => {
+            if (active) setChosen(active.id);
+            inspect("board");
+          }}
+        >
+          Task board
+        </button>
+        <button
           data-tour="create-task"
           disabled=${cut !== null}
           onClick=${() => {
@@ -541,38 +551,45 @@ function Workspace({
             select=${select}
             close=${() => setRequest(null)}
           />`
-        : request.kind === "create-task"
-          ? html`<${CreateTask}
-              initialDomain=${domain}
-              domains=${domains}
-              close=${() => setRequest(null)}
+        : request.kind === "board"
+          ? html`<${TaskBoard}
+              sse=${sse}
+              records=${records}
+              select=${select}
+              close=${() => setRequest((current) => (current === request ? null : current))}
             />`
-          : request.kind === "forget"
-            ? html`<${ForgetReview}
-                record=${request.record}
-                send=${forget.send}
-                close=${() => setRequest(null)}
+          : request.kind === "create-task"
+            ? html`<${CreateTask}
+                initialDomain=${domain}
+                domains=${domains}
+                close=${() => setRequest((current) => (current === request ? null : current))}
               />`
-            : request.kind === "tags"
-              ? html`<${MemoryTags}
+            : request.kind === "forget"
+              ? html`<${ForgetReview}
                   record=${request.record}
-                  close=${(changed) => {
-                    setRequest(null);
-                    if (changed) reload();
-                  }}
+                  send=${forget.send}
+                  close=${() => setRequest(null)}
                 />`
-              : request.kind === "sources"
-                ? html`<${SourceTrail}
+              : request.kind === "tags"
+                ? html`<${MemoryTags}
                     record=${request.record}
-                    close=${() => setRequest(null)}
+                    close=${(changed) => {
+                      setRequest(null);
+                      if (changed) reload();
+                    }}
                   />`
-                : html`<${Evidence}
-                    sse=${sse}
-                    request=${request}
-                    records=${records}
-                    select=${select}
-                    close=${() => setRequest(null)}
-                  />`)
+                : request.kind === "sources"
+                  ? html`<${SourceTrail}
+                      record=${request.record}
+                      close=${() => setRequest(null)}
+                    />`
+                  : html`<${Evidence}
+                      sse=${sse}
+                      request=${request}
+                      records=${records}
+                      select=${select}
+                      close=${() => setRequest(null)}
+                    />`)
     }`;
 }
 

@@ -1,0 +1,245 @@
+import { fetchTasks } from "./api.js?v=1";
+import { Evidence } from "./memory-evidence.js?v=1";
+
+const { useLayoutEffect, useRef, useState } = preactHooks;
+const html = window.html;
+const statuses = new Map([
+  ["in_progress", "In progress"],
+  ["planned", "Planned"],
+  ["done", "Done"],
+  ["dropped", "Dropped"],
+  ["", "Needs status"],
+]);
+const facets = [
+  ["domain_tag", "Domain", "No domain"],
+  ["submitting_agent", "Filed by", "Unknown author"],
+  ["assignee", "Assignee", "Unassigned"],
+  ["provider", "Provider", "No provider"],
+];
+const fields = [
+  "memory_id",
+  "content",
+  "task_status",
+  ...facets.map(([key]) => key),
+];
+const limit = 500;
+
+function taskDate(t) {
+  const label = t.task_status_updated_at ? "Status changed" : "Created";
+  const date = new Date(t.task_status_updated_at || t.created_at);
+  return " · " + t.domain_tag + " · " + label + " " + date.toLocaleDateString();
+}
+
+function checked(data) {
+  const rows = data?.tasks;
+  if (
+    !Array.isArray(rows) ||
+    rows.length > limit ||
+    data.total !== rows.length ||
+    rows.some(
+      (t) =>
+        !t?.memory_id ||
+        !fields.every((k) => typeof t[k] === "string") ||
+        !statuses.has(t.task_status) ||
+        !Number.isFinite(Date.parse(t.created_at)),
+    ) ||
+    new Set(rows.map((t) => t.memory_id)).size !== rows.length
+  )
+    throw Error("Invalid board");
+  return rows;
+}
+
+export function TaskBoard({ close, records, select, sse }) {
+  const dialog = useRef(),
+    reload = useRef();
+  const [state, set] = useState({});
+  const [filters, filter] = useState({});
+  const [record, inspect] = useState(null);
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    el.showModal();
+    let current, delay;
+    async function read() {
+      current?.abort();
+      const c = (current = new AbortController());
+      const timeout = setTimeout(() => c.abort(), 15000);
+      set((prev) => ({ rows: prev.rows, loading: true }));
+      try {
+        const rows = checked(
+          await fetchTasks({ all: true, limit, signal: c.signal }),
+        );
+        if (current !== c) return;
+        if (c.signal.aborted) throw Error();
+        set({ rows });
+        inspect((prev) =>
+          prev &&
+          rows.some(
+            (t) =>
+              t.memory_id === prev.id &&
+              t.submitting_agent === prev.agent &&
+              t.domain_tag === prev.domain &&
+              t.content === prev.content &&
+              t.memory_status === "committed",
+          )
+            ? prev
+            : null,
+        );
+      } catch {
+        if (current !== c) return;
+        inspect(null);
+        filter({});
+        set({ failed: true });
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    reload.current = read;
+    function schedule() {
+      if (!delay)
+        delay = setTimeout(() => {
+          delay = null;
+          read();
+        }, 300);
+    }
+    const off = sse
+      ? [
+          "task",
+          "remember",
+          "update",
+          "consensus",
+          "reinstate",
+          "connection",
+        ].map((name) => sse.on(name, schedule))
+      : [];
+    const visible = () => {
+      if (!document.hidden) schedule();
+    };
+    document.addEventListener("visibilitychange", visible);
+    read();
+    return () => {
+      current?.abort();
+      current = null;
+      clearTimeout(delay);
+      off.forEach((fn) => fn());
+      document.removeEventListener("visibilitychange", visible);
+      el.close();
+    };
+  }, []);
+  const rows = state.rows || [];
+  const change = (k, v) => filter({ ...filters, [k]: v });
+  const query = (filters.q || "").trim().toLowerCase();
+  const matches = rows.filter(
+    (t) =>
+      facets.every(([k]) => filters[k] === undefined || t[k] === filters[k]) &&
+      (!query || fields.some((k) => t[k].toLowerCase().includes(query))),
+  );
+  const recent = matches.filter(
+    (t) =>
+      filters.older ||
+      !["done", "dropped"].includes(t.task_status) ||
+      Date.parse(t.task_status_updated_at || t.created_at) >
+        Date.now() - 7 * 86400000,
+  );
+  const shown = recent.filter(
+    (t) => filters.status === undefined || t.task_status === filters.status,
+  );
+  const old = matches.length - recent.length;
+  return html`<dialog
+    ref=${dialog}
+    class="mx-evidence mx-task-board"
+    aria-labelledby="mx-board-title"
+    onClose=${(e) => {
+      if (e.target === dialog.current) close();
+    }}
+  >
+    <div class="mx-row">
+      <h2 id="mx-board-title">Task board</h2>
+      <button disabled=${state.loading} onClick=${() => reload.current()}>
+        Refresh board
+      </button>
+      <button onClick=${() => dialog.current.close()}>Close</button>
+    </div>
+    ${
+      state.failed
+        ? html`<p role="alert">
+            Board unavailable. Check your access and refresh the board.
+          </p>`
+        : !state.rows
+          ? html`<p role="status">Loading tasks…</p>`
+          : html`
+              <input
+                type="search"
+                placeholder="Search tasks, IDs and agents"
+                aria-label="Search tasks"
+                value=${filters.q || ""}
+                onInput=${(e) => change("q", e.target.value)}
+              />
+              <div class="mx-task-filters">
+                ${facets.map(([key, name, empty]) => {
+                  const values = [...new Set(rows.map((t) => t[key]))].sort();
+                  const selected = filters[key];
+                  if (selected !== undefined && !values.includes(selected))
+                    values.push(selected);
+                  return html`<label
+                    >${name}<select
+                      value=${selected === undefined ? "" : "=" + selected}
+                      onChange=${(e) => change(key, e.target.value ? e.target.value.slice(1) : undefined)}
+                    >
+                      <option value="">All</option>
+                      ${values.map((v) => html`<option value=${"=" + v}>${v || empty}</option>`)}
+                    </select></label
+                  >`;
+                })}
+              </div>
+              <div class="mx-task-tabs" role="group" aria-label="Task status">
+                ${[[undefined, "All"], ...statuses].map(([k, label]) => html`<button aria-pressed=${filters.status === k} onClick=${() => change("status", k)}>${label} · ${k === undefined ? recent.length : recent.filter((t) => t.task_status === k).length}</button>`)}
+              </div>
+              <label
+                ><input
+                  type="checkbox"
+                  checked=${!!filters.older}
+                  onChange=${(e) => change("older", e.target.checked)}
+                />
+                Include done and dropped beyond 7
+                days${old ? " (" + old + " hidden)" : ""}</label
+              >
+              <div class="mx-board-count">
+                <small role="status"
+                  >${shown.length} of ${rows.length} loaded · Up to 500
+                  tasks${state.loading ? " · Refreshing…" : ""}</small
+                >
+                <button onClick=${() => filter({})}>Reset filters</button>
+              </div>
+              ${!shown.length && html`<p>${rows.length ? "No tasks match this view." : "No tasks on the board yet."}</p>`}
+              ${shown.map(
+                (t) =>
+                  html`<article key=${t.memory_id}>
+                    <strong>${statuses.get(t.task_status)}</strong>${taskDate(t)}
+                    <p>${t.content.replace(/^\[TASK\] /, "")}</p>
+                    <small
+                      >${"Filed by " + (t.submitting_agent || "Unknown")}${t.provider ? " · " + t.provider : ""}<br />
+                      ${t.assignee ? "Assignee: " + t.assignee : "Unassigned"}${" · " + t.memory_id}</small
+                    >
+                    ${t.memory_status === "committed" ? html`<button onClick=${() => inspect({ id: t.memory_id, domain: t.domain_tag, agent: t.submitting_agent, content: t.content })}>View ownership</button>` : html`<small>Ledger: ${t.memory_status || "unverified"} · Ownership requires a committed memory.</small>`}
+                  </article>`,
+              )}
+            `
+    }
+    ${
+      record &&
+      html`<${Evidence}
+        request=${{ kind: "task", record }}
+        records=${records}
+        sse=${sse}
+        select=${(id) => {
+          dialog.current.close();
+          select(id);
+        }}
+        close=${() => {
+          inspect(null);
+          reload.current();
+        }}
+      />`
+    }
+  </dialog>`;
+}

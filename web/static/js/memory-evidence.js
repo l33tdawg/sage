@@ -32,7 +32,9 @@ export async function taskSnapshot(record, card = false, signal) {
     (card &&
       record.expectedContent !== undefined &&
       t.content !== record.expectedContent) ||
-    (card && (typeof t.content !== "string" || !labels.has(t.task_status))) ||
+    (card &&
+      (typeof t.content !== "string" ||
+        (t.task_status !== "" && !labels.has(t.task_status)))) ||
     typeof t.assignee !== "string" ||
     (t.changes !== undefined &&
       (!Array.isArray(t.changes) ||
