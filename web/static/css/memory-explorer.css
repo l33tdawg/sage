@@ -164,6 +164,94 @@
   color: var(--muted);
   font-size: 13px;
 }
+.memory-explorer dialog.mx-domains {
+  width: min(620px, 94vw);
+  max-height: 88dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.mx-domains h2,
+.mx-domains h3 {
+  margin: 0;
+}
+.mx-domains p,
+.mx-domains small,
+.mx-domain-scope {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.mx-domains small {
+  display: block;
+  margin-top: 4px;
+}
+.mx-domains input {
+  width: 100%;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.mx-domains section {
+  margin-top: 18px;
+}
+.mx-domains section > button {
+  margin-top: 10px;
+}
+.mx-domain-list {
+  margin-top: 12px;
+}
+.mx-domain-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 8px;
+  font-weight: 400;
+}
+.mx-domain-list button span:last-child {
+  text-align: right;
+  font-size: 13px;
+}
+.mx-domain-list button b {
+  font-weight: 600;
+}
+.mx-domain-peer {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 10px;
+}
+.mx-domain-scope {
+  margin: 0 0 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.mx-domain-scope strong {
+  color: var(--text);
+}
+@media (max-width: 480px) {
+  .memory-explorer dialog.mx-domains {
+    padding: 14px;
+  }
+  .mx-domain-list button {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+  }
+  .mx-domain-list button span:last-child {
+    text-align: left;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: baseline;
+  }
+  .mx-domain-list button span:last-child small {
+    margin: 0;
+  }
+}
 .mx-search {
   margin-block: 12px 14px;
 }

@@ -6300,3 +6300,253 @@ test("guided practice keyboard exit clears the sample and opens the real setup c
   ).toBeFocused();
   expect(writes).toEqual([]);
 });
+
+const remoteDomain = "Field / A&B";
+const byDomain = {
+  ...graph,
+  domain_counts: {
+    Design: 87,
+    [remoteDomain]: 18,
+    ...Object.fromEntries(
+      Array.from({ length: 31 }, (_, i) => ["Older-" + i, 1]),
+    ),
+  },
+  domain_last: {
+    [remoteDomain]: "2026-02-04T00:00:00Z",
+    Design: "2026-02-03T00:00:00Z",
+    hidden: "2026-02-05T00:00:00Z",
+  },
+  projection: { partial: true },
+};
+const fieldGraph = {
+  ...byDomain,
+  nodes: [0, 3].map((i) => ({
+    ...graph.nodes[i],
+    id: "field-" + i,
+    domain: remoteDomain,
+    content: "Field study " + i,
+  })),
+  edges: [],
+};
+
+test("domain browser loads beyond the overview, preserves cutoff and restores fresh filters on Back", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await open(page, byDomain);
+  const search = page.getByRole("searchbox");
+  await search.fill("Atlas");
+  await page.getByRole("slider").fill("0");
+  const requests = [];
+  await page.route("**/memory/graph?**", (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    requests.push(Object.fromEntries(q));
+    return r.fulfill({
+      json: q.has("domain")
+        ? fieldGraph
+        : {
+            ...byDomain,
+            nodes: graph.nodes.map((n) => ({
+              ...n,
+              content: n.content + " updated",
+            })),
+          },
+    });
+  });
+  const trigger = page.getByRole("button", { name: "Browse domains" });
+  await trigger.press("Enter");
+  const d = page.getByRole("dialog");
+  const filter = d.getByRole("searchbox");
+  await expect(filter).toBeFocused();
+  await expect(d).toContainText("Counts may be incomplete");
+  await expect(d).not.toContainText("hidden");
+  expect(
+    await d.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBeTruthy();
+  const first = d.locator(".mx-domain-list button").first();
+  await expect(first).toContainText(remoteDomain);
+  await expect(first).toContainText("18 on node");
+  await expect(first).toContainText("0 loaded");
+  await expect(d.locator(".mx-domain-list button")).toHaveCount(30);
+  await filter.fill("Older-30");
+  await expect(first).toContainText("Older-30");
+  await filter.fill("Field");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  const back = page.getByRole("button", { name: /Back to overview/ });
+  await expect(back).toBeFocused();
+  await expect(page.locator("aside blockquote")).toHaveText("Field study 0");
+  await expect(page.locator(".mx-list")).not.toContainText("Field study 3");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.poll(() => requests.length).toBe(2);
+  await back.press("Enter");
+  await expect(trigger).toBeFocused();
+  await expect(search).toHaveValue("Atlas");
+  await expect(page.getByRole("slider")).toHaveValue("0");
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "First observation updated",
+  );
+  const args = { limit: "250", status: "committed" };
+  expect(requests).toEqual([
+    { ...args, domain: remoteDomain },
+    { ...args, domain: remoteDomain },
+    args,
+  ]);
+});
+test("domain browser omits operator totals when absent and rejects cross-domain results", async ({
+  page,
+}) => {
+  await open(page, { ...graph, domain_last: { withheld: "2026-01-01" } });
+  await page.getByText("Browse domains").click();
+  const d = page.getByRole("dialog");
+  await expect(d).toContainText("Node totals aren’t available");
+  await expect(d).not.toContainText("withheld");
+  await expect(d).not.toContainText("Check sharing");
+  await page.route("**/memory/graph?**", (r) =>
+    r.fulfill({ json: fieldGraph }),
+  );
+  await d.getByText("Design", { exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Couldn’t load");
+  await expect(page.locator(".memory-explorer")).not.toContainText(
+    "Field study",
+  );
+});
+
+test("domain browser separates copy origins, live grants and last-known routes, then drops withdrawn peers", async ({
+  page,
+}) => {
+  await open(page, byDomain);
+  let denied = false;
+  const checks = [];
+  await page.route("**/federation/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    checks.push(path);
+    if (denied) return r.fulfill({ status: 403 });
+    if (path.endsWith("/connections"))
+      return r.fulfill({
+        json: {
+          connections: ["east", "west", "expired"].map((id) => ({
+            status: "active",
+            peer_name: "Node " + id,
+            remote_chain_id: id,
+            expired: id === "expired",
+          })),
+        },
+      });
+    if (path.endsWith("/shareable-domains"))
+      return r.fulfill({
+        json: {
+          domains: [
+            {
+              domain: "Design",
+              copy_sources: [{ chain_id: "east", memory_count: 3 }],
+            },
+          ],
+        },
+      });
+    if (path.endsWith("/east/permissions"))
+      return r.fulfill({
+        json: {
+          remote_known: true,
+          remote_permissions: [
+            { domain: "remote-only", read: true },
+            { domain: "not-granted" },
+          ],
+        },
+      });
+    if (path.endsWith("/west/permissions")) return r.fulfill({ status: 503 });
+    return r.fulfill({
+      json: {
+        remote_publish_domains: ["earlier"],
+        subscribe_domains: ["earlier"],
+      },
+    });
+  });
+  await page.getByText("Browse domains").click();
+  const d = page.getByRole("dialog");
+  expect(checks).toEqual([]);
+  await d.getByText("Check sharing").click();
+  await expect(d).toContainText("Includes copies from Node east · 3");
+  await expect(d).toContainText(
+    "Node west · Last-known copy route · Subscribed",
+  );
+  await expect(d).toContainText("Node east · Read");
+  await expect(d).not.toContainText("not-granted");
+  await expect(d.locator(".mx-domain-list")).not.toContainText("remote-only");
+  expect(checks.some((p) => p.includes("expired"))).toBe(false);
+  denied = true;
+  await d.getByText("Refresh sharing").click();
+  await expect(d).toContainText("Shared domains unavailable");
+  await expect(d).not.toContainText("Node east");
+  await expect(d).not.toContainText("earlier");
+  await expect(d).toContainText("87 on node");
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Browse domains" }),
+  ).toBeFocused();
+});
+test("domain browser withdraws the open inventory and ignores late reads after access changes", async ({
+  page,
+}) => {
+  let restricted = false;
+  const send = await liveShell(page, (r) =>
+    r.fulfill({ json: restricted ? graph : byDomain }),
+  );
+  let release;
+  const pending = new Promise((resolve) => (release = resolve));
+  await page.route("**/federation/connections", async (r) => {
+    await pending;
+    await r.fulfill({ json: { connections: [] } }).catch(() => {});
+  });
+  await page.getByText("Browse domains").click();
+  await page.getByText("Check sharing").click();
+  await expect(page.getByText("Checking sharing…")).toBeVisible();
+  restricted = true;
+  await send("access");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  release();
+  await page.getByText("Browse domains").click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Node totals aren’t available",
+  );
+  await expect(page.getByRole("dialog")).not.toContainText(remoteDomain);
+});
+
+test("domain browser keeps scoped library navigation and rechecks the overview after a late refresh", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  let release;
+  const waiting = new Promise((resolve) => (release = resolve));
+  let hold = false;
+  let selected;
+  await page.route("**/memory/graph?**", async (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    if (!q.has("domain")) return r.fulfill({ json: byDomain });
+    if (hold) await waiting;
+    await r.fulfill({ json: fieldGraph }).catch(() => {});
+  });
+  await page.route("**/memory/list?**", (r) => {
+    selected = new URL(r.request().url()).searchParams.get("domain");
+    return r.fulfill({ json: { memories: [] } });
+  });
+  await page.goto("http://explorer.test/ui/#/explore");
+  await page.getByRole("searchbox").fill("Atlas");
+  await page.getByText("Browse domains").click();
+  await page
+    .getByRole("dialog")
+    .getByText(remoteDomain, { exact: true })
+    .click();
+  await page.getByText("Search library", { exact: true }).click();
+  await expect.poll(() => selected).toBe(remoteDomain);
+  await page.getByRole("button", { name: "Back to map", exact: true }).click();
+  await expect(page.locator("aside blockquote")).toHaveText("Field study 3");
+  hold = true;
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.locator('[data-tour="scope"]')).toContainText("Updating");
+  await page.getByText("Back to overview").click();
+  await expect(page.getByRole("searchbox")).toHaveValue("Atlas");
+  release();
+  await expect(page.locator("aside blockquote")).toHaveText("Unrelated note");
+  await expect(page.locator(".mx-domain-scope")).toHaveCount(0);
+});

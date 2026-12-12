@@ -59,9 +59,10 @@ export async function fetchLineage(id, signal, message = false) {
     return res.json();
 }
 
-export async function fetchGraph(limit = 500, status = '', signal) {
+export async function fetchGraph(limit = 500, status = '', signal, domain = '') {
     const q = status ? `?limit=${limit}&status=${encodeURIComponent(status)}` : `?limit=${limit}`;
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/graph${q}`, { signal, cache: 'no-store' });
+    const drill = domain ? '&domain=' + encodeURIComponent(domain) : '';
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/graph${q}${drill}`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error('memory graph is temporarily unavailable');
     return res.json();
 }
@@ -1186,7 +1187,7 @@ function fedPut(path, body) {
 }
 
 // Connections list / disconnect / reachability.
-export function fedConnections() { return fedFetch('/v1/dashboard/federation/connections'); }
+export function fedConnections(options) { return fedFetch('/v1/dashboard/federation/connections', options); }
 // Suggested LAN endpoint to advertise in a join code (server-detected, so it is
 // never localhost - which a peer on another machine can't reach).
 export function fedLanEndpoint() { return fedFetch('/v1/dashboard/federation/lan-endpoint'); }
@@ -1197,10 +1198,10 @@ export function fedSettingGet() { return fedFetch('/v1/dashboard/settings/federa
 export function fedSettingSet(enabled) { return fedPost('/v1/dashboard/settings/federation', { enabled }); }
 // Directional, per-connection RBAC. Trust is established by the join ceremony;
 // these grants can then change independently on either node.
-export function fedShareableDomains() { return fedFetch('/v1/dashboard/federation/shareable-domains'); }
-export function fedPermissionsGet(chainId, live = true) {
+export function fedShareableDomains(options) { return fedFetch('/v1/dashboard/federation/shareable-domains', options); }
+export function fedPermissionsGet(chainId, live = true, options) {
     const suffix = live ? '' : '?live=0';
-    return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions${suffix}`);
+    return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions${suffix}`, options);
 }
 export function fedPermissionsSet(chainId, permissions) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions`, { permissions }); }
 export function fedAgentExportsGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exports`); }
@@ -1225,7 +1226,7 @@ export function fedPipeContactSet(chainId, agentId, contactId, accepting) {
     });
 }
 // Directional copy policy and status for one trusted connection.
-export function fedSyncGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`); }
+export function fedSyncGet(chainId, options) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`, options); }
 // A source's Copy grant is permission; subscribe_domains is this receiver's
 // independent choice to actually retain the offered domains locally.
 export function fedSyncSet(chainId, subscribeDomains) {

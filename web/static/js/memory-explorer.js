@@ -2,6 +2,7 @@ import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=7";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
+import { DomainBrowser, domainIndex } from "./memory-domains.js?v=1";
 import { ExplorerTour } from "./memory-tour.js?v=2";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
@@ -30,7 +31,7 @@ const relations = new Map([
     ["Parent record · Legacy link", "Child record · Legacy link", "#85b4cd"],
   ],
 ]);
-function graphSnapshot(payload) {
+function graphSnapshot(payload, drill) {
   if (
     !payload ||
     !Array.isArray(payload.nodes) ||
@@ -46,6 +47,7 @@ function graphSnapshot(payload) {
       nodes.has(n.id) ||
       typeof n.content !== "string" ||
       typeof n.domain !== "string" ||
+      (drill && n.domain !== drill) ||
       typeof n.agent !== "string" ||
       n.status !== "committed"
     )
@@ -79,6 +81,7 @@ function graphSnapshot(payload) {
   );
   return {
     entries,
+    domains: domainIndex(payload, entries),
     partial: !!payload.projection?.partial,
     more: !!payload.continuation_required,
     loadedAt: new Date(),
@@ -252,6 +255,10 @@ function Inspector({
 }
 
 function Workspace({
+  drill,
+  navigate,
+  view,
+  saved,
   setupButton,
   paused,
   forget,
@@ -271,13 +278,18 @@ function Workspace({
     setRequest({ kind, record });
   }
   const { entries, loadedAt, partial, more } = snapshot;
-  const [query, setQuery] = useState(initial?.query || ""),
-    [domain, setDomain] = useState(initial?.domain || ""),
-    [chosen, setChosen] = useState(initial?.id || null),
-    [anchor, setAnchor] = useState(null);
-  const [hours, setHours] = useState(() => new Set());
+  const domainButton = useRef();
+  useLayoutEffect(() => {
+    if (view) domainButton.current?.focus();
+  }, []);
+  const origin = view || initial;
+  const [query, setQuery] = useState(origin?.query || ""),
+    [domain, setDomain] = useState(origin?.domain || ""),
+    [chosen, setChosen] = useState(origin?.id || null),
+    [anchor, setAnchor] = useState(view?.anchor || null);
+  const [hours, setHours] = useState(() => view?.hours || new Set());
   const utc = hours.size > 0;
-  const [cut, setCut] = useState(null),
+  const [cut, setCut] = useState(view?.cut ?? null),
     [play, setPlay] = useState(false);
   const matches = useMemo(
     () => filtered(entries, domain, query),
@@ -481,23 +493,39 @@ function Workspace({
           setQuery(e.target.value);
         }}
       />
-      <select
-        aria-label="Domain"
-        value=${domain}
-        onChange=${(e) => {
-          setAnchor(null);
-          setHours(new Set());
-          setCut(null);
-          setPlay(false);
-          setDomain(e.target.value);
-        }}
-      >
-        <option value="">All domains</option>
-        ${domains.map((d) => html`<option value=${d}>${d}</option>`)}
-      </select>
+      ${
+        drill
+          ? html`<button ref=${domainButton} onClick=${() => navigate("", {})}>
+              ← Back to overview
+            </button>`
+          : html`<select
+                aria-label="Domain"
+                value=${domain}
+                onChange=${(e) => {
+                  setAnchor(null);
+                  setHours(new Set());
+                  setCut(null);
+                  setPlay(false);
+                  setDomain(e.target.value);
+                }}
+              >
+                <option value="">All domains</option>
+                ${domains.map((d) => html`<option value=${d}>${d}</option>`)}
+              </select>
+              <button
+                ref=${domainButton}
+                onClick=${(e) => {
+                  e.currentTarget.focus();
+                  inspect("domains");
+                }}
+              >
+                Browse domains
+              </button>`
+      }
       ${(domain || query || anchor || hours.size > 0 || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
-      ${library && html`<button onClick=${() => library({ query, domain, id: active?.id })}>Search library</button>`}
+      ${library && html`<button onClick=${() => library({ query, domain: drill || domain, id: active?.id, mapRoute: drill ? { drill, saved, view: { query, hours, cut, anchor, id: active?.id } } : undefined })}>Search library</button>`}
     </div>
+    ${drill && html`<p class="mx-domain-scope"><strong>${snapshot.domains.rows.some((r) => r.name === drill) ? drill : "Selected domain"}</strong> · ${records.length} of ${entries.length} loaded committed records in view. The map requests up to 250 records for this domain.</p>`}
     ${missingStart && html`<p role="alert">The starting memory is no longer in this view. Exit the thread to return to the map.</p>`}
     ${!missingStart && hours.size > 0 && !thread.length && html`<p role="alert">No loaded records remain in the selected hours. <button onClick=${() => chooseHours(new Set())}>Show all hours</button></p>`}
     <div class="mx-layout">
@@ -626,66 +654,82 @@ function Workspace({
     }
     ${
       request &&
-      (request.kind === "connections" || request.kind === "verify"
-        ? html`<${Connections}
-            sse=${sse}
-            verify=${request.kind === "verify"}
-            initial=${request.kind === "verify" ? "" : active?.agent}
-            records=${records}
-            scope=${scope}
-            select=${select}
+      (request.kind === "domains"
+        ? html`<${DomainBrowser}
+            snapshot=${snapshot}
+            choose=${(name) => navigate(name, { query, domain, hours, cut, anchor, id: active?.id })}
             close=${() => setRequest(null)}
           />`
-        : request.kind === "board"
-          ? html`<${TaskBoard}
-              forget=${forget}
+        : request.kind === "connections" || request.kind === "verify"
+          ? html`<${Connections}
               sse=${sse}
+              verify=${request.kind === "verify"}
+              initial=${request.kind === "verify" ? "" : active?.agent}
               records=${records}
+              scope=${scope}
               select=${select}
-              close=${() => setRequest((current) => (current === request ? null : current))}
+              close=${() => setRequest(null)}
             />`
-          : request.kind === "create-task"
-            ? html`<${CreateTask}
-                initialDomain=${domain}
-                domains=${domains}
+          : request.kind === "board"
+            ? html`<${TaskBoard}
+                forget=${forget}
+                sse=${sse}
+                records=${records}
+                select=${select}
                 close=${() => setRequest((current) => (current === request ? null : current))}
               />`
-            : request.kind === "forget"
-              ? html`<${ForgetReview}
-                  record=${request.record}
-                  send=${forget.send}
-                  close=${() => setRequest(null)}
+            : request.kind === "create-task"
+              ? html`<${CreateTask}
+                  initialDomain=${drill || domain}
+                  domains=${domains}
+                  close=${() => setRequest((current) => (current === request ? null : current))}
                 />`
-              : request.kind === "tags"
-                ? html`<${MemoryTags}
+              : request.kind === "forget"
+                ? html`<${ForgetReview}
                     record=${request.record}
-                    close=${(changed) => {
-                      setRequest(null);
-                      if (changed) reload();
-                    }}
+                    send=${forget.send}
+                    close=${() => setRequest(null)}
                   />`
-                : request.kind === "sources"
-                  ? html`<${SourceTrail}
+                : request.kind === "tags"
+                  ? html`<${MemoryTags}
                       record=${request.record}
-                      close=${() => setRequest(null)}
+                      close=${(changed) => {
+                        setRequest(null);
+                        if (changed) reload();
+                      }}
                     />`
-                  : html`<${Evidence}
-                      sse=${sse}
-                      request=${request}
-                      records=${records}
-                      select=${select}
-                      close=${() => setRequest(null)}
-                    />`)
+                  : request.kind === "sources"
+                    ? html`<${SourceTrail}
+                        record=${request.record}
+                        close=${() => setRequest(null)}
+                      />`
+                    : html`<${Evidence}
+                        sse=${sse}
+                        request=${request}
+                        records=${records}
+                        select=${select}
+                        close=${() => setRequest(null)}
+                      />`)
     }`;
 }
 
 // The event stream signals changes; it is never a source of records. Only
 // the dashboard graph can supply the current permitted projection.
-function useGraph(sse) {
+function useGraph(sse, initial) {
   const [snapshot, set] = useState(null);
   const [connected, online] = useState(!!sse?.connected);
   const [busy, loading] = useState(false);
   const refresh = useRef();
+  // Save navigation coordinates only. Every switch, including Back, reads
+  // a new permitted projection instead of replaying the old graph.
+  const route = useRef(initial?.mapRoute || { drill: "" });
+  function navigate(drill, view) {
+    const saved = route.current.saved || view;
+    route.current = drill
+      ? { drill, saved, view: { cut: view.cut, hours: view.hours } }
+      : { drill: "", view: saved };
+    refresh.current(true);
+  }
   useEffect(() => {
     let disposed = false,
       pending,
@@ -708,8 +752,10 @@ function useGraph(sse) {
       if (invalidate) set(null);
       loading(true);
       try {
+        const scope = route.current.drill;
         const graph = graphSnapshot(
-          await fetchGraph(250, "committed", controller.signal),
+          await fetchGraph(250, "committed", controller.signal, scope),
+          scope,
         );
         if (!disposed && pending === controller) set(graph);
       } catch {
@@ -723,7 +769,7 @@ function useGraph(sse) {
         }
       }
     }
-    refresh.current = () => load();
+    refresh.current = load;
     const subscriptions = [];
     if (sse) {
       online(sse.connected);
@@ -740,7 +786,12 @@ function useGraph(sse) {
         subscriptions.push(sse.on(name, schedule));
       }
       for (const name of ["access", "forget", "recovery"]) {
-        subscriptions.push(sse.on(name, () => load(true)));
+        subscriptions.push(
+          sse.on(name, () => {
+            route.current = { drill: route.current.drill };
+            load(true);
+          }),
+        );
       }
       subscriptions.push(
         sse.on("connection", ({ connected }) => {
@@ -762,7 +813,14 @@ function useGraph(sse) {
       for (const unsubscribe of subscriptions) unsubscribe();
     };
   }, [sse]);
-  return { snapshot, connected, busy, reload: () => refresh.current?.() };
+  return {
+    snapshot,
+    connected,
+    busy,
+    reload: () => refresh.current?.(),
+    navigate,
+    route: route.current,
+  };
 }
 
 function MemoryExplorer({ renderLibrary, ...props }) {
@@ -782,7 +840,10 @@ function ExplorerMap({
   sse,
   forget,
 }) {
-  const { snapshot, connected, busy, reload } = useGraph(sse);
+  const { snapshot, connected, busy, reload, navigate, route } = useGraph(
+    sse,
+    initial,
+  );
   const setupButton = useRef(null);
   const returnToSetup = useRef(false);
   useLayoutEffect(() => {
@@ -816,8 +877,14 @@ function ExplorerMap({
                   Couldn’t load memories. Check your connection and dashboard
                   access.
                 </p>
-                <button onClick=${reload}>Try again</button>`
+                <button onClick=${reload}>Try again</button>
+                ${route.drill && html`<button onClick=${() => navigate("", {})}>Back to overview</button>`}`
             : html`<${Workspace}
+                key=${route.drill}
+                drill=${route.drill}
+                navigate=${navigate}
+                view=${route.view}
+                saved=${route.saved}
                 setupButton=${setupButton}
                 paused=${paused || !!modal}
                 forget=${forget}

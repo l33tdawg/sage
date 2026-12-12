@@ -201,6 +201,10 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		case "/v1/dashboard/memory/engrams":
 			h.handleEngrams(w, r)
 		case "/v1/dashboard/memory/graph":
+			if r.URL.Query().Get("domain") != "" {
+				h.handleGraph(w, r)
+				return
+			}
 			if published.Load() {
 				_, _ = w.Write(updated)
 				return

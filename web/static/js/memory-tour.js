@@ -85,9 +85,11 @@ function buildSteps(root, { empty, partial, historical }) {
     add(
       "search",
       "Narrow the view",
-      partial
-        ? "Only a partial set is loaded. Search covers the excerpts, tags, agents and IDs in that set. A missing result may be outside this snapshot."
-        : "Search covers loaded excerpts, tags, agents and IDs. Use the domain filter beside it to narrow the results.",
+      (partial ? "Only a partial set is loaded. " : "") +
+        "Search covers loaded excerpts, tags, agents and IDs. " +
+        (root.querySelector(".mx-domain-scope")
+          ? "Back to overview restores your earlier filters."
+          : "Domain filters those results. Browse domains loads a separate map for one domain."),
       "Focus search",
     );
   }

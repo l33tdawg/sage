@@ -140,12 +140,35 @@
       frame().every((value, i) => value === settled[i]),
     );
     find(".mx-options-toggle").click();
-    const search = find('[data-tour="search"]');
+    let search = find('[data-tour="search"]');
     search.value = "Atlas";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await until("selection", () =>
       find("aside blockquote")?.textContent.includes("Original finding"),
     );
+    const browse = button("Browse domains");
+    browse.click();
+    const domain = await until("review domain", () =>
+      find(".mx-domain-list button"),
+    );
+    if (!domain.textContent.includes("review"))
+      throw Error("Review domain missing");
+    domain.click();
+    (
+      await until(
+        "domain map",
+        () =>
+          find(".mx-domain-scope")?.textContent.includes("review") &&
+          find(".mx-search button"),
+      )
+    ).click();
+    await until(
+      "domain return",
+      () =>
+        document.activeElement === button("Browse domains") &&
+        find('[data-tour="search"]').value === "Atlas",
+    );
+    search = find('[data-tour="search"]');
     button("Quick tour").focus();
     button("Quick tour").click();
     (
