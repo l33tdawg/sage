@@ -1,3 +1,4 @@
+import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
 import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
@@ -69,8 +70,12 @@ function graphSnapshot(payload) {
   };
 }
 const byline = (n) => n.agent_label || n.agent || "Unknown author";
-const when = (time) =>
-  time == null ? "Time unavailable" : new Date(time).toLocaleString();
+const when = (time, utc = false) =>
+  time == null
+    ? "Time unavailable"
+    : utc
+      ? new Date(time).toLocaleString(undefined, { timeZone: "UTC" }) + " UTC"
+      : new Date(time).toLocaleString();
 function filtered(entries, domain, query) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   return entries.filter((n) => {
@@ -109,6 +114,7 @@ function position(id) {
 }
 function Inspector({
   record: n,
+  utc,
   scope,
   select,
   start,
@@ -140,7 +146,7 @@ function Inspector({
       <dt>Filed by</dt>
       <dd>${byline(n)}${n.agent_label && html`<small>${n.agent}</small>`}</dd>
       <dt>Created</dt>
-      <dd>${when(n.time)}</dd>
+      <dd>${when(n.time, utc)}</dd>
       ${
         Number.isFinite(n.confidence) &&
         html`<dt>Reported confidence</dt>
@@ -199,6 +205,8 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
     [domain, setDomain] = useState(initial?.domain || ""),
     [chosen, setChosen] = useState(initial?.id || null),
     [anchor, setAnchor] = useState(null);
+  const [hours, setHours] = useState(() => new Set());
+  const utc = hours.size > 0;
   const [cut, setCut] = useState(null),
     [play, setPlay] = useState(false);
   const matches = useMemo(
@@ -207,11 +215,24 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
   );
   // A thread is defined by current recorded links. Rewind creation dates
   // within it, including dates before the selected memory was filed.
-  const thread = useMemo(() => {
+  const connectedRecords = useMemo(() => {
     if (!anchor) return matches;
     const ids = linksFrom(anchor.id, new Map(matches.map((n) => [n.id, n])));
     return matches.filter((n) => ids.has(n.id));
   }, [matches, anchor]);
+  const thread = useMemo(
+    () =>
+      hours.size
+        ? connectedRecords.filter((n) => hours.has(hourOf(n.time)))
+        : connectedRecords,
+    [connectedRecords, hours],
+  );
+  function chooseHours(next) {
+    setPlay(false);
+    setCut(null);
+    setHours(next);
+    setChosen(active?.id);
+  }
   const dates = useMemo(
     () =>
       [
@@ -224,6 +245,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
   function exitThread() {
     setPlay(false);
     setCut(anchor.cut);
+    setHours(anchor.hours);
     setChosen(anchor.id);
     setAnchor(null);
     requestAnimationFrame(() =>
@@ -236,6 +258,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
     setPlay(false);
   }
   function clear() {
+    setHours(new Set());
     setAnchor(null);
     setCut(null);
     setPlay(false);
@@ -315,6 +338,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
         value=${query}
         onInput=${(e) => {
           setAnchor(null);
+          setHours(new Set());
           setCut(null);
           setPlay(false);
           setQuery(e.target.value);
@@ -325,6 +349,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
         value=${domain}
         onChange=${(e) => {
           setAnchor(null);
+          setHours(new Set());
           setCut(null);
           setPlay(false);
           setDomain(e.target.value);
@@ -333,13 +358,13 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
         <option value="">All domains</option>
         ${[...new Set([...entries.map((n) => n.domain), domain].filter(Boolean))].sort().map((d) => html`<option value=${d}>${d}</option>`)}
       </select>
-      ${(domain || query || anchor || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
+      ${(domain || query || anchor || hours.size > 0 || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
       ${library && html`<button onClick=${() => library({ query, domain, id: active?.id })}>Search library</button>`}
     </div>
     <div class="mx-layout">
       <section>
         <div class="mx-panel">
-          ${anchor && html`<${ThreadRail} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
+          ${anchor && html`<${ThreadRail} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
             records=${records}
             record=${active}
@@ -349,7 +374,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
           <div class="mx-time" data-tour="time">
             <div class="mx-row">
               <b
-                >${cut === null ? "All creation dates" : "Created through " + when(cut)}</b
+                >${cut === null ? (hours.size ? "Selected hours" : "All creation dates") : "Created through " + when(cut, utc)}</b
               ><small>Lines show recorded links, not proximity.</small>
             </div>
             <div class="mx-row">
@@ -367,7 +392,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
               </button>
               <input
                 aria-label="Creation time"
-                aria-valuetext=${when(dates[index])}
+                aria-valuetext=${when(dates[index], utc)}
                 type="range"
                 min="0"
                 max=${Math.max(0, dates.length - 1)}
@@ -382,6 +407,12 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
                 Latest
               </button>
             </div>
+            <${Activity}
+              records=${connectedRecords}
+              selected=${hours}
+              change=${chooseHours}
+              loadedAt=${loadedAt}
+            />
             <small
               >Filters by creation time. Links and status reflect the loaded
               snapshot.</small
@@ -393,10 +424,11 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${n.domain} · ${byline(n)} · ${when(n.time)}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${n.domain} · ${byline(n)} · ${when(n.time, utc)}</small></button>`)}
         </div>
       </section>
       <${Inspector}
+        utc=${utc}
         record=${active}
         empty=${!entries.length}
         inspect=${cut === null ? inspect : null}
@@ -406,7 +438,18 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
         toggle=${() => {
           setPlay(false);
           setChosen(active.id);
-          setAnchor({ id: active.id, cut });
+          setAnchor({ id: active.id, cut, hours });
+          if (hours.size) {
+            const ids = linksFrom(
+              active.id,
+              new Map(matches.map((n) => [n.id, n])),
+            );
+            setHours(
+              new Set(
+                thread.filter((n) => ids.has(n.id)).map((n) => hourOf(n.time)),
+              ),
+            );
+          }
         }}
       />
     </div>

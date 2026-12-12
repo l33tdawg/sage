@@ -220,9 +220,28 @@
     await until(
       "restored brain",
       () =>
-        currentCanvas.isConnected && currentCanvas.clientWidth > 0 &&
+        currentCanvas.isConnected &&
+        currentCanvas.clientWidth > 0 &&
         find("aside blockquote")?.textContent.includes("Second review"),
     );
+    find(".mx-hours summary").click();
+    const hour = await until("dated records", () =>
+      find(".mx-bins button:enabled"),
+    );
+    const count = Number(hour.querySelector("strong").textContent);
+    hour.click();
+    await until(
+      "hour selected",
+      () => hour.getAttribute("aria-pressed") === "true",
+    );
+    if (
+      !count ||
+      document.querySelectorAll(".mx-list button").length !== count ||
+      !find("aside dl").textContent.includes("UTC")
+    )
+      throw Error("Hour count and visible records differ");
+    button("Clear hours").click();
+    await until("hour filter removed", () => !find(".mx-hour-picks"));
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);

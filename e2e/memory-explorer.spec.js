@@ -1077,10 +1077,12 @@ test("2D view traverses visible links by keyboard and preserves the rotated 3D c
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
   const canvas = page.locator("canvas");
-  const before = await page.evaluate(() => window.framesDrawn);
-  await canvas.press("ArrowRight");
-  await page.waitForFunction((n) => window.framesDrawn > n, before);
   const pixels = () => canvas.evaluate((el) => el.toDataURL());
+  // A pending ResizeObserver paint also advances framesDrawn. Require
+  // a visible rotation before using the frame as the return reference.
+  const before = await pixels();
+  await canvas.press("ArrowRight");
+  await expect.poll(async () => (await pixels()) !== before).toBe(true);
   const rotated = await pixels();
   await page.getByText("2D links", { exact: true }).click();
   await expect(canvas).toBeHidden();
@@ -1125,4 +1127,74 @@ test("2D links work without the brain asset and clear on denial", async ({
   await page.getByText("Refresh").click();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.locator(".mx-views")).toHaveCount(0);
+});
+
+test("hour counts follow UTC boundaries, keyboard multi-select, playback and thread restoration", async ({
+  page,
+}) => {
+  const sample = structuredClone(graph);
+  const times = [
+    "2026-01-01T23:59:59Z",
+    "2026-01-02T00:00:00Z",
+    "2026-01-02T03:00:00Z",
+    "2026-01-02T10:20:00+08:00",
+  ];
+  sample.nodes.forEach((n, i) => (n.created_at = times[i]));
+  await open(page, sample);
+  await page.locator(".mx-hours summary").click();
+  const bins = page.locator(".mx-bins button");
+  const list = page.locator(".mx-list button");
+  await expect(bins).toHaveCount(24);
+  await expect(bins.nth(0)).toHaveAccessibleName(/00:00 UTC · 1 memory/);
+  await expect(bins.nth(1)).toBeDisabled();
+  await bins.nth(0).click();
+  await bins.nth(0).press("ArrowRight");
+  await expect(bins.nth(2)).toBeFocused();
+  await page.keyboard.press("Space");
+  await bins.nth(3).click();
+  await expect(list).toHaveCount(3);
+  await list.filter({ hasText: "Decision" }).click();
+  await page.getByText("Follow thread").click();
+  await expect(list).toHaveCount(2);
+  await expect(page.locator(".mx-hour-picks button")).toHaveCount(2);
+  await page
+    .getByLabel("Activity date in UTC")
+    .selectOption(String(Date.UTC(2026, 0, 1)));
+  await bins.nth(23).click();
+  await expect(list).toHaveCount(3);
+  await page.getByRole("slider").fill("0");
+  await expect(list).toHaveCount(1);
+  await expect(page.locator("aside dl")).toContainText("UTC");
+  await expect(page.locator(".mx-path")).toHaveCount(0);
+  await page.getByText("Exit thread").click();
+  await expect(list).toHaveCount(3);
+  await expect(page.locator("blockquote")).toContainText("Decision");
+  await expect(page.locator(".mx-hour-picks")).not.toContainText("23:00");
+  await page.getByText("Clear hours").click();
+  await expect(list).toHaveCount(4);
+});
+test("hour filters count tied times, exclude undated records and reset on search", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 350, height: 780 });
+  const sample = structuredClone(graph);
+  sample.nodes[0].created_at = sample.nodes[3].created_at;
+  sample.nodes[2].created_at = null;
+  await open(page, sample);
+  await page.locator(".mx-hours summary").click();
+  await expect(page.locator(".mx-hours")).toContainText("1 undated");
+  await page.getByRole("button", { name: /00:00 UTC · 2 memories/ }).click();
+  await expect(page.locator(".mx-list button")).toHaveCount(2);
+  await expect(page.getByRole("slider")).toBeDisabled();
+  expect(
+    await page
+      .locator(".mx-hours")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await page.getByRole("searchbox").fill("Unrelated");
+  await expect(page.locator(".mx-hours")).toHaveCount(0);
+  await expect(page.locator(".mx-time")).toContainText(
+    "Creation times unavailable",
+  );
+  await expect(page.locator("blockquote")).toHaveText("Unrelated note");
 });

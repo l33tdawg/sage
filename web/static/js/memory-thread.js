@@ -21,7 +21,8 @@ function ThreadPath({ start, record, scope, select }) {
     return html`<small class="mx-origin">Thread starting point</small>`;
   if (!reached.has(record.id))
     return html`<small class="mx-origin"
-      >The full path isn’t visible at this date. Choose Latest to see it.</small
+      >The full path isn’t visible. Check the selected hours and playback
+      date.</small
     >`;
   const path = [];
   for (let id = record.id; id !== start;) {
@@ -54,7 +55,13 @@ const date = new Intl.DateTimeFormat(undefined, {
   month: "short",
   year: "numeric",
 });
-function ThreadRail({ records, active, start, select, exit }) {
+const utcDate = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+function ThreadRail({ utc, records, active, start, select, exit }) {
   const [author, filter] = useState("");
   const rail = useRef();
   const title = useRef();
@@ -183,7 +190,7 @@ function ThreadRail({ records, active, start, select, exit }) {
             onClick=${() => select(n.id)}
           >
             <small
-              >${n.time == null ? "Undated" : date.format(n.time)}${n.id === start ? " · Start" : ""}</small
+              >${n.time == null ? "Undated" : utc ? utcDate.format(n.time) + " UTC" : date.format(n.time)}${n.id === start ? " · Start" : ""}</small
             >
             <b>${name(n)}</b><span>${n.content}</span>
           </button>`,

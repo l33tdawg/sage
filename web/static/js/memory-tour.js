@@ -72,13 +72,13 @@ function buildSteps(root, { empty, partial, historical }) {
       add(
         "time",
         "Return to the present",
-        "This view is rewound. Latest restores all creation dates and enables current sources, task ownership and message lookup.",
+        "This view is rewound. Latest returns to the end of the selected time range and enables current sources, task ownership and message lookup.",
       );
     else if (!time.querySelector("input").disabled)
       add(
         "time",
         "Explore time",
-        "Play or drag the slider to reveal records by creation date. Status and links still reflect the loaded snapshot. Latest returns you to all dates.",
+        "Open Activity by hour to select hours in UTC. Play or drag the slider to reveal records by creation time. Links reflect the loaded snapshot.",
       );
     add(
       "search",
