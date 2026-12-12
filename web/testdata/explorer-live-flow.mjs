@@ -1,0 +1,242 @@
+import { expect } from "@playwright/test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+
+async function api(node, name, ...args) {
+  return node.page.evaluate(
+    async ({ name, args }) => {
+      const api = await import("/ui/js/api.js");
+      return api[name](...args);
+    },
+    { name, args },
+  );
+}
+async function pair(a, b) {
+  const { session_id, otpauth_uri } = await api(
+    a,
+    "fedHostCreate",
+    a.endpoint,
+    "",
+  );
+  const { return_uri } = await api(b, "fedGuestScan", otpauth_uri, b.endpoint);
+  await api(a, "fedHostScanReturn", session_id, return_uri);
+  const grant = {
+    max_clearance: 4,
+    allowed_domains: [],
+    mode: "exchange",
+    direction: "both",
+  };
+  const { code_g } = await api(b, "fedGuestRequest", {
+    session_id,
+    endpoint: b.endpoint,
+    ...grant,
+  });
+  await api(a, "fedHostApprove", session_id, { ...grant, typed_code: code_g });
+  const { host_scope } = await api(b, "fedGuestStatus", session_id);
+  await api(b, "fedGuestConfirm", {
+    session_id,
+    endpoint: b.endpoint,
+    host_scope,
+  });
+  for (const n of [a, b]) {
+    const { connections } = await api(n, "fedConnections");
+    assert.equal(connections.length, 1);
+    assert.equal(connections[0].status, "active");
+    if (n.peer) assert.equal(connections[0].remote_chain_id, n.peer);
+    n.peer = connections[0].remote_chain_id;
+    assert.ok(n.peer);
+  }
+  console.log("Paired");
+}
+async function lineage(n, id) {
+  return n.page.evaluate(async (id) => {
+    const res = await fetch(
+      "/v1/dashboard/memory/" + encodeURIComponent(id) + "/lineage",
+      { cache: "no-store" },
+    );
+    if (res.status === 404) return null;
+    if (!res.ok) throw Error("Source trail status " + res.status);
+    return res.json();
+  }, id);
+}
+async function waitForRecord(n, id) {
+  for (let i = 0; i < 65; i++) {
+    const row = await lineage(n, id);
+    if (row) return row;
+    await delay(1000);
+  }
+  throw Error("No visible committed record on " + n.name);
+}
+async function file(binary, n, content) {
+  const cp = spawn(binary, ["mcp"], {
+    cwd: n.home,
+    env: {
+      ...n.env,
+      SAGE_PROVIDER: "mynah",
+      SAGE_PROJECT: "voice-bridge-" + n.name,
+      SAGE_IDENTITY_PATH: n.env.SAGE_VENDORED_AGENT_KEY_FILE,
+    },
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout: 90000,
+  });
+  let out = "";
+  cp.stdout.on("data", (buf) => (out += buf));
+  const done = once(cp, "close");
+  const requests = [
+    [
+      "initialize",
+      {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "explorer-live", version: "1" },
+      },
+    ],
+    ["tools/call", { name: "sage_inception", arguments: {} }],
+    [
+      "tools/call",
+      {
+        name: "sage_remember",
+        arguments: {
+          content,
+          domain: n.domain,
+          type: "fact",
+          confidence: 0.97,
+        },
+      },
+    ],
+  ];
+  cp.stdin.end(
+    requests
+      .map(
+        ([method, params], i) =>
+          JSON.stringify({ jsonrpc: "2.0", id: i + 1, method, params }) + "\n",
+      )
+      .join(""),
+  );
+  assert.equal((await done)[0], 0);
+  const reply = JSON.parse(out.trim().split("\n").at(-1));
+  const result = JSON.parse(reply.result.content[0].text);
+  assert.equal(result.committed, true, result.error || "Missing source commit");
+  assert.ok(result.memory_id);
+  const trail = await waitForRecord(n, result.memory_id);
+  assert.equal(trail.record.content, content);
+  console.log("Source committed");
+  return trail;
+}
+function localID(record) {
+  return createHash("sha256")
+    .update("sync1|" + record.chain_id + "|" + record.record.id)
+    .digest("hex");
+}
+async function verifyCopy(n, record) {
+  const copy = await waitForRecord(n, localID(record));
+  assert.equal(copy.record.content, record.record.content);
+  assert.equal(copy.record.content_hash, record.record.content_hash);
+  assert.deepEqual(copy.copy_origin, {
+    chain_id: record.chain_id,
+    memory_id: record.record.id,
+  });
+  assert.notEqual(copy.chain_id, record.chain_id);
+  console.log("Copy verified");
+}
+async function checkAbsent(n, record) {
+  // Span a full 30-second outbox scan, not just the commit notification.
+  const end = Date.now() + 32000;
+  do {
+    assert.equal(await lineage(n, localID(record)), null);
+    await delay(1000);
+  } while (Date.now() < end);
+  assert.equal(await lineage(n, localID(record)), null);
+}
+async function openMap(n) {
+  await api(n, "saveOnboarding", true);
+  await n.page.evaluate(() => localStorage.setItem("sage-help-dismissed", "1"));
+  await n.page.reload({ waitUntil: "domcontentloaded" });
+}
+const button = (scope, name) => scope.getByRole("button", { name });
+export async function exercise(a, b, binary, signal) {
+  signal.addEventListener(
+    "abort",
+    () => {
+      for (const node of [a, b]) node.page.close().catch(() => {});
+    },
+    { once: true },
+  );
+  await pair(a, b);
+  const record = await file(
+    binary,
+    a,
+    "Orchid telescope findings from the mountain observatory",
+  );
+  assert.equal(record.chain_id, b.peer);
+  const grant = [{ domain: a.domain, read: true, copy: true }];
+  await api(a, "fedPermissionsSet", a.peer, grant);
+  await api(b, "fedSyncSet", b.peer, [a.domain]);
+  await verifyCopy(b, record);
+  await openMap(a);
+  await button(a.page, "Connect agent").click({ timeout: 10000 });
+  await button(a.page, /Pair independent SAGE networks/).click();
+  const dialog = a.page.getByRole("alertdialog");
+  await button(a.page, /Pause sharing with/).click();
+  await button(dialog, "Pause sharing").click();
+  const resume = button(a.page, /Resume sharing with/);
+  await expect(resume).toBeVisible();
+  const held = await file(
+    binary,
+    a,
+    "Cobalt freight manifests arrived at the eastern terminal",
+  );
+  await resume.click();
+  await button(dialog, "Keep paused").click();
+  await expect(resume).toBeFocused();
+  console.log("Checking paused delivery");
+  await checkAbsent(b, held);
+  await resume.click();
+  await button(dialog, "Resume sharing").click();
+  await expect(button(a.page, /Pause sharing with/)).toBeVisible();
+  await verifyCopy(b, held);
+  await api(a, "fedPermissionsSet", a.peer, []);
+  const withheld = await file(
+    binary,
+    a,
+    "Winter citrus inventory for the southern orchard",
+  );
+  console.log("Checking withdrawn delivery");
+  await checkAbsent(b, withheld);
+  await api(a, "fedRevoke", a.peer);
+  for (const n of [a, b]) {
+    await expect
+      .poll(
+        async () =>
+          (await api(n, "fedConnections")).connections.find(
+            (c) => c.remote_chain_id === n.peer,
+          )?.status,
+        { timeout: 20000 },
+      )
+      .toBe("revoked");
+  }
+  await openMap(b);
+  await b.page.locator(".mx-list").getByText(held.record.content).click();
+  await button(b.page, "View source trail").click();
+  const origin = b.page.getByRole("region", { name: "Copy origin" });
+  await expect(origin).toContainText(held.chain_id);
+  await expect(origin).toContainText(held.record.id);
+  console.log("Retained trail verified after revocation");
+  await pair(a, b);
+  for (const node of [a, b]) {
+    const p = await api(node, "fedPermissionsGet", node.peer, false);
+    assert.equal(
+      p.local_permissions.filter((row) => row.read || row.copy).length,
+      0,
+    );
+    const controls = await api(node, "fedSyncGet", node.peer);
+    assert.deepEqual(controls.subscribe_domains, []);
+    assert.deepEqual(controls.publish_domains, []);
+  }
+  await verifyCopy(b, held);
+  await checkAbsent(b, withheld);
+  console.log("PASS: native Explorer delivery and fresh consent");
+}
