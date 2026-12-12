@@ -7,7 +7,7 @@ final class Result: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let result = message.body as? String else { exit(1) }
         print(result)
-        if result.hasPrefix("Checking: ") { return }
+        if result.hasPrefix("Checking: ") || result.hasPrefix("ATLAS ") { return }
         exit(result == "PASS: Explorer WebKit" ? 0 : 1)
     }
 }
@@ -24,15 +24,20 @@ scripts.addUserScript(WKUserScript(source: """
         if (e.message) webkit.messageHandlers.result.postMessage("Error: " + e.message);
     });
     """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-let test = try String(contentsOfFile: "testdata/explorer.js", encoding: .utf8)
-scripts.addUserScript(WKUserScript(source: test, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-let rect = NSRect(x: 0, y: 0, width: 1180, height: 780)
+let profile = CommandLine.arguments.dropFirst(2).first == "--atlas-profile"
+let path = profile ? "testdata/atlas-profile.js" : "testdata/explorer.js"
+let test = try String(contentsOfFile: path, encoding: .utf8)
+scripts.addUserScript(WKUserScript(source: test, injectionTime: profile ? .atDocumentStart : .atDocumentEnd, forMainFrameOnly: true))
+let rect = NSRect(x: 0, y: 0, width: profile ? 1440 : 1180, height: profile ? 960 : 780)
 let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
 window.alphaValue = 0
 let view = WKWebView(frame: rect, configuration: config)
-view.pageZoom = 2
+view.pageZoom = profile ? 1 : 2
 window.contentView = view
 window.orderBack(nil)
+if profile {
+    print("WebKit \(Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") ?? "unknown") · scale \(window.backingScaleFactor) · screen maximum \(window.screen?.maximumFramesPerSecond ?? 0) Hz")
+}
 view.load(URLRequest(url: URL(string: CommandLine.arguments[1])!))
 DispatchQueue.main.asyncAfter(deadline: .now() + 35) {
     print("FAIL: WebKit timed out")

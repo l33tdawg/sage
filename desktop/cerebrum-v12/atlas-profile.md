@@ -1,5 +1,35 @@
 # Brain view: browser motion profile
 
+## Matched WebKit and Chromium runs
+
+Run these separately from the checkout on an idle Mac with the console unlocked, Swift available and Playwright Chromium installed:
+
+```sh
+node web/testdata/atlas-profile.mjs webkit
+node web/testdata/atlas-profile.mjs chromium
+```
+
+The [runner](../../web/testdata/atlas-profile.mjs) serves the same [synthetic scenes](../../web/testdata/explorer-scene.mjs) and real Explorer modules on an ephemeral loopback port. Each size gets a fresh nonpersistent view. No live daemon or agent data is used. The [workload](../../web/testdata/atlas-profile.js) drives the UI from inside the page. It sends 60 synthetic drag steps, one per animation callback, with pointer capture stubbed because there is no native pointer stream. The older Playwright profile below uses actual browser mouse input instead.
+
+**December 13, 2026 · Explorer at `0a5116a9`** · Apple M5 Max, macOS 27.2.1 (26B131), 1440 × 960 CSS pixels, scale 2. WKWebView 22625.2.8.11.9 used a 1600 × 770 canvas in an offscreen window on a display reporting a 120 Hz maximum. Headless Chromium 145.0.7632.6 used 1600 × 767. Each cell reports **p95 synchronous callback duration / p95 gap between surface draws**, in ms, for one window. WebKit timestamps here have whole-millisecond precision.
+
+| Interaction | WebKit 250 | WebKit 500 | Chromium 250 | Chromium 500 |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated link flow | 1 / 18 | 1 / 18 | 0.1 / 10.3 | 0.2 / 10.3 |
+| Change selection | 1 / 19 | 1 / 18 | 0.2 / 10 | 0.2 / 10.3 |
+| Auto-rotate | 2 / 19 | 3 / 18 | 0.7 / 15.1 | 0.7 / 16.6 |
+| Pointer drag | 2 / 18 | 2 / 18 | 0.7 / 15.8 | 0.8 / 15.5 |
+| Zoom after drag | 2 / 19 | 2 / 18 | 1.1 / 16.4 | 0.7 / 16.9 |
+| Creation-time playback | 1 / 18 | 1 / 18 | 0.2 / 10.3 | 0.2 / 10.3 |
+
+Median gaps were 17 ms in WebKit and 8.3–8.4 ms in Chromium. The largest gaps at 250 / 500 records were 19 / 24 ms and 18.6 / 18.4 ms respectively. No observed gap exceeded 25 ms. The per-run `ATLAS` JSON includes the sample count and `first`, the delay from the start of the sample window to entry into the first callback that draws the surface. This ranged from 4–17 ms in WebKit and 0.2–10.3 ms in Chromium. Repeating link flow was already running, so this does not measure input-to-paint latency.
+
+Both sizes in both engines stopped rotating when dragged, advanced the creation-time slider, stopped drawing when idle, and redrew once for an arrow key after a simulated Reduce Motion change. A pointer at a painted position selected the expected record after motion. If the OS already requests reduced motion, the workload skips continuous animation and checks the static path only. A simulated preference change does not replace testing macOS Accessibility settings.
+
+These measurements do **not** establish the [native shell frame pacing gate](../../docs/native-shell-quality-gates.md). The callbacks exclude asynchronous rasterization and display composition. The installed app still needs presented-frame measurements on a named machine.
+
+## Earlier Chromium mouse profile
+
 Run from the repository root on an idle machine with Playwright Chromium installed:
 
 ```sh
@@ -8,7 +38,7 @@ SAGE_ATLAS_PROFILE=1 node_modules/.bin/playwright test e2e/memory-explorer.spec.
 
 The fixture serves the explorer and its real brain mesh locally. The normal graph request is for 250 records. The second fixture deliberately returns 500 to stress the renderer. Each record links to earlier records at offsets 1, 4 and 11 where available. This exercises a dense point cloud with a few visible links per selection, not an all-to-all network.
 
-## December 13, 2026
+### December 13, 2026
 
 Headless Chromium 145.0.7632.6, viewport 1440 × 960, device scale 2, canvas 1600 × 764. Each row is one sample window. The first time is the 95th percentile of synchronous animation callback duration; the second is the 95th percentile of intervals between animation timestamps for frames drawing the surface. Both are milliseconds. The final column counts gaps over 25 ms across both sizes.
 
