@@ -4343,6 +4343,8 @@ test("node health keeps the map date, distinguishes idle from pending and handle
   const { trigger, panel, data, refresh } = await healthPanel(page);
   const timeline = page.getByRole("slider", { name: "Creation time" });
   await timeline.fill("1");
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await menu.click();
   await trigger.click();
   for (const text of [
     "Node healthy",
@@ -4366,7 +4368,7 @@ test("node health keeps the map date, distinguishes idle from pending and handle
   await expect(panel).toContainText("Federation is off");
   await expect(panel).not.toContainText("Studio");
   await page.keyboard.press("Escape");
-  await expect(trigger).toBeFocused();
+  await expect(menu).toBeFocused();
   await expect(timeline).toHaveValue("1");
   await expect(page.locator("aside blockquote")).toHaveText(
     "Independent review",

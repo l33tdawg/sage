@@ -67,3 +67,50 @@ test("Home opens even if first-run status stalls", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Close setup" })).toBeVisible();
   await expect(page.locator(".mrib")).toHaveCount(0);
 });
+
+test("compact Explorer preserves the reading across navigation, size and theme changes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Large text").click();
+  await button("Switch to light theme").click();
+  await page
+    .locator(".mx-list button")
+    .filter({ hasText: "Independent review" })
+    .click();
+  const record = page.locator("aside blockquote");
+  await expect(record).toHaveText("Independent review");
+  for (const selector of [
+    ".top-bar",
+    ".health-bar-unavailable",
+    ".memory-explorer",
+  ]) {
+    const el = page.locator(selector);
+    await expect(el).toBeVisible();
+    expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  }
+  const menu = button("Menu");
+  await menu.press("Enter");
+  const nav = page.getByRole("dialog", { name: "Navigation" });
+  await expect(nav).toBeVisible();
+  await expect(button("Close menu")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await menu.press("Space");
+  await nav.getByRole("button", { name: /^Import/ }).press("Enter");
+  await expect(page.locator(".mi-pick")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await menu.press("Enter");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(nav).toHaveCount(0);
+  await expect(button("Node health")).toBeVisible();
+  await expect(record).toHaveText("Independent review");
+  await button("Switch to dark theme").click();
+  await expect(button("Large text")).toHaveAttribute("aria-pressed", "true");
+  await expect(record).toHaveText("Independent review");
+});

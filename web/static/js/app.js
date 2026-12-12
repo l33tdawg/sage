@@ -15962,6 +15962,16 @@ function App() {
     const [authState, setAuthState] = useState('loading'); // loading | login | ready
     const [isEncrypted, setIsEncrypted] = useState(false);
     const [page, setPage] = useState('brain');
+    const menuRef = useRef(null);
+    const [compact, setCompact] = useState(() => matchMedia('(max-width: 1149px)').matches);
+    useEffect(() => {
+        const query = matchMedia('(max-width: 1149px)');
+        const sync = () => setCompact(query.matches);
+        query.addEventListener('change', sync);
+        sync();
+        return () => query.removeEventListener('change', sync);
+    }, []);
+    const compactMenu = compact && page === 'explore';
     const [explorerPanel, showPanel] = useState(null);
     useEffect(() => { if (page !== 'explore' || authState !== 'ready') showPanel(null); }, [page, authState]);
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
@@ -16256,17 +16266,12 @@ function App() {
         navigate('settings');
     }
 
-    return html`<${TooltipsContext.Provider} value=${tooltipsEnabled}>
-        <${ConfirmationDialogHost} />
-        <${SmartTooltipLayer} />
-        <${ToastContainer} />
-        <${ReembedBanner} />
-        ${showOnboarding && html`<${OnboardingWizard} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
-        <div class=${page === 'explore' ? 'sidebar mx-sidebar' : 'sidebar'}>
+    const navigation = html`
+        <nav aria-label="Dashboard" class=${page === 'explore' ? 'sidebar mx-sidebar' : 'sidebar'}>
             <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
             <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${e => {
                     if (page !== 'explore') return navigate('overview');
-                    e.currentTarget.focus({preventScroll:true});
+                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
                     showPanel('readings');
                 }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
                 data-tooltip-title=${page === 'explore' ? 'Node health' : 'Overview'} data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
@@ -16291,7 +16296,7 @@ function App() {
             </button>
             <button class="sidebar-btn ${page === 'import' ? 'active' : ''}" onClick=${e => {
                     if (page !== 'explore') return navigate('import');
-                    e.currentTarget.focus({preventScroll:true});
+                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
                     showPanel('import');
                 }} title="Import - ingest conversation exports" aria-label="Import - ingest conversation exports"
                 data-tooltip-title="Import" data-tooltip="Bring in ChatGPT, Claude, Gemini, JSONL backups, and other conversation exports as structured memories." data-tooltip-placement="right">
@@ -16318,9 +16323,31 @@ function App() {
                 data-tooltip-title="Help" data-tooltip="Open the built-in guide for setup, memories, agents, security, federation, and troubleshooting." data-tooltip-placement="right">
                 ${icons.help}
             </button>
-        </div>
+        </nav>`;
+
+    return html`<${TooltipsContext.Provider} value=${tooltipsEnabled}>
+        <${ConfirmationDialogHost} />
+        <${SmartTooltipLayer} />
+        <${ToastContainer} />
+        <${ReembedBanner} />
+        ${showOnboarding && html`<${OnboardingWizard} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
+        ${compactMenu ? html`
+            <dialog ref=${menuRef} class="mx-nav" aria-label="Navigation"
+                onClickCapture=${event => {
+                    const dialog = event.currentTarget;
+                    if (event.target === dialog || event.target.closest('button')) dialog.close();
+                }}>
+                <header>Navigation<button>Close menu</button></header>
+                ${navigation}
+            </dialog>
+        ` : navigation}
         <div class="main-content zoom-${textSize}">
             <div class="top-bar">
+                ${compactMenu && html`<button class="mx-menu" aria-haspopup="dialog" onClick=${event => {
+                    event.currentTarget.focus({preventScroll:true});
+                    menuRef.current.showModal();
+                    menuRef.current.scrollTop = 0;
+                }}>Menu</button>`}
                 <h1 aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
                 ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch" onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}

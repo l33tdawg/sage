@@ -41,6 +41,8 @@
     if (button("Review records"))
       throw Error("Cannot resolve an active migration");
     {
+      const menu = find(".mx-menu");
+      menu?.click();
       const importer = find('[aria-label^="Import -"]');
       importer.click();
       const picker = await until("open import", () => find(".mi-pick"));
@@ -82,9 +84,12 @@
       find(".mx-import header button").click();
       await until(
         "import focus return",
-        () => !find(".mx-import") && document.activeElement === importer,
+        () =>
+          !find(".mx-import") && document.activeElement === (menu || importer),
       );
     }
+    const menu = find(".mx-menu");
+    menu?.click();
     const healthButton = find('[aria-label="Node health"]');
     healthButton.click();
     await until("node health from dashboard", () =>
@@ -101,7 +106,9 @@
     find(".mx-health header button:last-child").click();
     await until(
       "node health focus return",
-      () => !find(".mx-health") && document.activeElement === healthButton,
+      () =>
+        !find(".mx-health") &&
+        document.activeElement === (menu || healthButton),
     );
     const canvas = await until("brain canvas", () => find(".mx-map canvas"));
     // Read actual pixels rather than treating a mounted canvas as a frame.
