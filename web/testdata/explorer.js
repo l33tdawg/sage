@@ -361,6 +361,26 @@
       find(".mx-trail")?.textContent.includes("Fixture reviewer"),
     );
     const trail = find(".mx-trail");
+    button("Search messages for this record").click();
+    const reference = await until("full record message match", () =>
+      [...trail.querySelectorAll("details")].find((row) =>
+        row.textContent.includes("fixture-review-100"),
+      ),
+    );
+    reference.querySelector("summary").click();
+    await until(
+      "message evidence",
+      () =>
+        reference.textContent.includes("fixture-review-100") &&
+        reference.textContent.includes("Record mentions message ID"),
+    );
+    button("Back to source trail").click();
+    await until(
+      "return to verified source",
+      () =>
+        trail.textContent.includes("Fixture reviewer") &&
+        document.activeElement === button("Search messages for this record"),
+    );
     [...trail.querySelectorAll("button")]
       .find((el) => el.textContent.trim() === "Refresh")
       .click();

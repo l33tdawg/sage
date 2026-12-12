@@ -5573,3 +5573,203 @@ test("pending setup keeps edits until an explicit discard", async ({
   await expect(home).not.toHaveValue("new-domain");
   expect(writes).toEqual([]);
 });
+
+test("source trail searches full off-map text and replies, rechecks pages and restores the cited record", async ({
+  page,
+}) => {
+  await open(page);
+  const main = {
+    id: "3",
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "Final decision",
+    content_hash: "a".repeat(64),
+  };
+  const source = {
+    ...main,
+    id: taskId,
+    author: "Mira",
+    status: "challenged",
+    content_hash: "b".repeat(64),
+    content: "Full review. ".repeat(45) + pipeId,
+  };
+  const base = {
+    chain_id: "local",
+    child_window: 32,
+    sources: [],
+    derivatives: [],
+    signers: [],
+  };
+  let denied = false,
+    reads = 0,
+    pages = 0;
+  await page.route("**/dashboard/memory/*/lineage", (r) => {
+    if (r.request().url().endsWith("/3/lineage"))
+      return r.fulfill({
+        json: {
+          ...base,
+          record: main,
+          sources: [{ ...source, content: "Brief excerpt" }],
+        },
+      });
+    reads++;
+    return denied
+      ? r.fulfill({ status: 403 })
+      : r.fulfill({ json: { ...base, record: source } });
+  });
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    pages++;
+    const older = new URL(r.request().url()).searchParams.has("cursor");
+    return r.fulfill({
+      json: older
+        ? {
+            items: [
+              {
+                pipe_id: "reply-message-id-1",
+                status: "completed",
+                expires_at: "2026-01-05T00:00:00Z",
+                claimed_at: "2026-01-04T08:01:00Z",
+                completed_at: "2026-01-04T08:03:00Z",
+                payload: "Follow up",
+                result: "Review " + taskId,
+              },
+            ],
+            has_more: false,
+          }
+        : {
+            items: [
+              {
+                pipe_id: pipeId,
+                payload: "Original question",
+                from_agent: "Linn",
+              },
+              {
+                pipe_id: pipeId + "2",
+                payload: "Not a reference " + taskId + "x",
+              },
+            ],
+            next_cursor: "older",
+            has_more: true,
+          },
+    });
+  });
+  await page.getByText("View source trail").click();
+  const d = page.getByRole("dialog");
+  await d.getByText("Brief excerpt").click();
+  const search = d.getByRole("button", {
+    name: "Search messages for this record",
+  });
+  await search.press("Enter");
+  await expect(d.getByText("Challenged source")).toBeVisible();
+  await expect(d.locator("summary")).toHaveCount(1);
+  await expect(d.getByRole("checkbox")).toHaveCount(0);
+  await d.locator("summary").click();
+  await expect(d).toContainText("Record mentions message ID");
+  await expect(d).not.toContainText("Not a reference");
+  await d.getByRole("searchbox").fill("Follow");
+  await d.getByText("Search older messages").click();
+  await d.locator("summary").click();
+  await expect(d).toContainText("Reply mentions memory ID");
+  for (const label of ["Delivery deadline ·", "Claimed ·", "Completed ·"])
+    await expect(d.locator("details[open]").getByText(label)).toBeVisible();
+  await expect(d.getByRole("searchbox")).toHaveValue("Follow");
+  expect(reads).toBe(5);
+  await d.getByText("Back to source trail").click();
+  await expect(search).toBeFocused();
+  await expect(d.locator(".mx-full-record")).toContainText(pipeId);
+  denied = true;
+  await search.click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  expect(pages).toBe(2);
+  await d.getByText("Back to source trail").click();
+  await expect(d.getByRole("alert")).toContainText("source trail");
+  await expect(d).not.toContainText(pipeId);
+});
+test("source trail drops message results when the pinned source changes during search", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  let changed = false;
+  await page.route("**/dashboard/memory/*/lineage", (r) =>
+    r.fulfill({
+      json: {
+        chain_id: "local",
+        record: {
+          id: taskId,
+          domain: "Design",
+          author: "Lin",
+          status: "committed",
+          content: "Record",
+          content_hash: (changed ? "b" : "a").repeat(64),
+        },
+        sources: [],
+        derivatives: [],
+        signers: [],
+      },
+    }),
+  );
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    changed = true;
+    return r.fulfill({
+      json: { items: [{ pipe_id: pipeId, payload: "Do not show " + taskId }] },
+    });
+  });
+  await page.getByText("View source trail").click();
+  await page.getByText("Search messages for this record").click();
+  const d = page.getByRole("dialog");
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Do not show");
+  await expect(d.locator("details")).toHaveCount(0);
+});
+
+test("access withdrawal during an older source message search removes the entire trail", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  let pending;
+  await page.route("**/dashboard/memory/*/lineage", (r) =>
+    r.fulfill({
+      json: {
+        chain_id: "local",
+        record: {
+          id: taskId,
+          domain: "Design",
+          author: "Lin",
+          status: "committed",
+          content: "Verified decision",
+          content_hash: "a".repeat(64),
+        },
+        sources: [],
+        derivatives: [],
+        signers: [],
+      },
+    }),
+  );
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    if (new URL(r.request().url()).searchParams.has("cursor")) {
+      pending = r;
+      return;
+    }
+    return r.fulfill({
+      json: {
+        items: [{ pipe_id: pipeId, payload: "Check " + taskId }],
+        next_cursor: "next",
+        has_more: true,
+      },
+    });
+  });
+  await page.getByText("View source trail").click();
+  await page.getByText("Search messages for this record").click();
+  await page.getByText("Search older messages").click();
+  await expect.poll(() => !!pending).toBe(true);
+  await send("access");
+  await expect(page.locator(".mx-trail")).toHaveCount(0);
+  await pending.fulfill({
+    json: {
+      items: [{ pipe_id: pipeId + "2", payload: "Stale result " + taskId }],
+    },
+  });
+  await expect(page.locator(".mx-list button")).toHaveCount(4);
+  await expect(page.locator("body")).not.toContainText("Stale result");
+});

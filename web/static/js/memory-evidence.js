@@ -286,7 +286,15 @@ function mentions(records, messages) {
       }
       const fromMessage = tokens.has(source.record.id),
         fromRecord = source.tokens.has(m.pipe_id);
-      if (fromMessage || fromRecord)
+      if (source.record.fullSource && (fromMessage || fromRecord)) {
+        const reasons = [];
+        if (fromRecord) reasons.push("Record mentions message ID");
+        if (ids(m.payload || "").has(source.record.id))
+          reasons.push("Request mentions memory ID");
+        if (ids(m.result || "").has(source.record.id))
+          reasons.push("Reply mentions memory ID");
+        references.push({ record: source.record, label: reasons.join(" · ") });
+      } else if (fromMessage || fromRecord)
         references.push({
           record: source.record,
           label:
@@ -654,6 +662,7 @@ function MessageSearch({
   setStatus,
   unavailable,
   taskScope,
+  sourceScope,
   page,
   record,
   go,
@@ -700,7 +709,7 @@ function MessageSearch({
       value=${query}
       onInput=${(e) => setQuery(e.target.value)}
     />
-    ${record && (!taskScope || page.pair) && html`<label><input type="checkbox" checked=${only} onChange=${(e) => setOnly(e.target.checked)} /> Only references to this memory</label>`}
+    ${record && !sourceScope && (!taskScope || page.pair) && html`<label><input type="checkbox" checked=${only} onChange=${(e) => setOnly(e.target.checked)} /> Only references to this memory</label>`}
     <small role="status"
       >${results.length} of ${index.length} on this
       page${path.length === 1 ? " · Newest messages" : " · Older messages"}${checked > index.length ? " · Checked " + checked + " messages" : ""}</small
@@ -713,9 +722,12 @@ function MessageSearch({
     <small
       >${legacy ? "This node returned recent messages only." : !next ? "End of retained messages." : filtered ? "Search checks up to 100 older messages, stopping at the first page with matches." : "Open the next 25 older messages."}</small
     >
-    <p>
-      ${taskScope || page.participant ? "An ID match alone doesn’t verify a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
-    </p>
+    ${
+      !sourceScope &&
+      html`<p>
+        ${taskScope || page.participant ? "An ID match alone doesn’t verify a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
+      </p>`
+    }
     ${!results.length && html`<p>No matching messages in this view.</p>`}
     ${results.map(
       ({ message: m, references }) =>
@@ -729,12 +741,9 @@ function MessageSearch({
           </summary>
           <small>Message ID · ${m.pipe_id}</small>
           ${m.source_pipe_id && html`<small>Source message ID · ${m.source_pipe_id}</small>`}
-          ${
-            page.participant &&
-            html`<small>Delivery deadline · ${time(m.expires_at)}</small>
-              ${m.claimed_at && html`<small>Claimed · ${time(m.claimed_at)}</small>`}
-              ${m.completed_at && html`<small>${m.completion_kind === "closed_without_reply" ? "Closed without reply" : "Completed"} · ${time(m.completed_at)}</small>`}`
-          }
+          ${m.expires_at && html`<small>Delivery deadline · ${time(m.expires_at)}</small>`}
+          ${m.claimed_at && html`<small>Claimed · ${time(m.claimed_at)}</small>`}
+          ${m.completed_at && html`<small>${m.completion_kind === "closed_without_reply" ? "Closed without reply" : "Completed"} · ${time(m.completed_at)}</small>`}
           <small
             >From · ${m.from_agent || "Unknown"}<br />
             ${"To · " + (m.to_agent || m.to_provider || "Unknown")}</small
@@ -747,7 +756,7 @@ function MessageSearch({
           }
           ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} unavailable=${unavailable} />`}
           ${taskScope && !references.length && html`<small>Participant match only · No task reference found</small>`}
-          ${references.map(({ record: n, label }) => (taskScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
+          ${references.map(({ record: n, label }) => (taskScope || sourceScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
         </details>`,
     )}
   `;
@@ -946,6 +955,81 @@ function Evidence({ request, records, close, select, sse }) {
               </button>`
     }
   </dialog>`;
+}
+
+// The source may sit outside the map. Keep only the pinned identity between
+// searches and never display a page until the same source is still readable.
+export function TrailMessages({ target, read, focus }) {
+  const [query, setQuery] = useState(""),
+    [status, setStatus] = useState("");
+  const [attempt, retry] = useState({ path: [""] });
+  const [state, set] = useState(null);
+  function load(path = [""], scan = false) {
+    set(null);
+    retry({ path, scan, query, status, only: true });
+    focus();
+  }
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function search() {
+      const source = await read(target, signal);
+      const record = {
+        id: source.id,
+        content: source.content,
+        fullSource: true,
+      };
+      const page = await messagePage([record], record, attempt, signal);
+      const after = await read(target, signal);
+      if (
+        ["author", "domain", "status", "content", "created_at"].some(
+          (k) => source[k] !== after[k],
+        )
+      )
+        throw Error("Source changed");
+      // Unrelated messages are not part of this view.
+      page.index = page.index.filter((item) => item.references.length);
+      return { page, author: source.author, status: source.status };
+    }
+    search()
+      .then((result) => {
+        if (!signal.aborted) set(result);
+      })
+      .catch(() => {
+        if (!signal.aborted) set(false);
+      });
+    return () => controller.abort();
+  }, [target, attempt, read]);
+  if (state === null)
+    return html`<p role="status">
+      Checking the source and its message references…
+    </p>`;
+  if (!state)
+    return html`<p role="alert">
+        Couldn’t verify the source or its messages. Check access and try again.
+      </p>
+      <button onClick=${() => load()}>Try again</button>`;
+  return html`<p>
+      <strong
+        >${state.status === "challenged" ? "Challenged source" : "Committed record"}</strong
+      >
+      · Filed by ${state.author || "Unknown"}
+    </p>
+    <small>Memory ID · ${target.id}</small>
+    <p>${"Matches use full IDs in the record, message or reply. A mention alone doesn’t prove a citation."}</p>
+    <${MessageSearch}
+      page=${state.page}
+      record=${target}
+      sourceScope=${true}
+      only=${true}
+      query=${query}
+      setQuery=${setQuery}
+      status=${status}
+      setStatus=${setStatus}
+      unavailable=${() => set(false)}
+      load=${load}
+    />
+    <button onClick=${() => load()}>Refresh messages</button>`;
 }
 
 export { Evidence };

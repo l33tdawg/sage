@@ -1,3 +1,4 @@
+import { TrailMessages } from "./memory-evidence.js?v=1";
 import { Brain } from "./memory-brain.js?v=1";
 import { fetchLineage } from "./api.js?v=1";
 
@@ -132,7 +133,7 @@ function Connections({
     }
   </section>`;
 }
-function TrailBody({ data, follow }) {
+function TrailBody({ data, follow, search, trigger }) {
   const { record: n, signers, sources, derivatives } = data;
   const [sourceStart, setSource] = useState(0),
     [derivedStart, setDerived] = useState(0),
@@ -183,6 +184,9 @@ function TrailBody({ data, follow }) {
         <dt>Created</dt>
         <dd>${new Date(n.created_at).toLocaleString()}</dd>
       </dl>
+      <button ref=${trigger} onClick=${search}>
+        Search messages for this record
+      </button>
       <h3>Signing identities</h3>
       ${
         signers.length
@@ -234,9 +238,16 @@ function TrailBody({ data, follow }) {
 
 // History holds identifiers only. Re-read on every step, even Back, so a
 // previous response cannot restore a source that is no longer visible.
+async function readSource(target, signal) {
+  const data = checkTrail(await fetchLineage(target.id, signal), target);
+  return data.record;
+}
 function SourceTrail({ record, close }) {
   const dialog = useRef(),
     title = useRef();
+  const [messages, search] = useState(null);
+  const trigger = useRef(),
+    restore = useRef(false);
   const [path, setPath] = useState([{ id: record.id }]);
   const [state, setState] = useState({ loading: true });
   useLayoutEffect(() => {
@@ -244,6 +255,12 @@ function SourceTrail({ record, close }) {
     el.showModal();
     return () => el.close();
   }, []);
+  useLayoutEffect(() => {
+    if (restore.current && !state.loading) {
+      restore.current = false;
+      trigger.current?.focus();
+    }
+  }, [state]);
   useEffect(() => {
     let live = true;
     const controller = new AbortController();
@@ -261,11 +278,24 @@ function SourceTrail({ record, close }) {
       controller.abort();
     };
   }, [path]);
+  function focus() {
+    dialog.current.scrollTop = 0;
+    title.current.focus();
+  }
   function move(next) {
     setState({ loading: true });
     setPath(next);
-    dialog.current.scrollTop = 0;
-    title.current.focus();
+    focus();
+  }
+  function openMessages() {
+    search(pin(state.data.record));
+    setState({ loading: true });
+    focus();
+  }
+  function back() {
+    restore.current = true;
+    move([...path.slice(0, -1), messages]);
+    search(null);
   }
   function pin(n) {
     return { id: n.id, chain: state.data.chain_id, hash: n.content_hash };
@@ -282,23 +312,37 @@ function SourceTrail({ record, close }) {
     onClose=${close}
   >
     <div class="mx-row">
-      <h2 tabindex="-1" id="mx-source-title" ref=${title}>Source trail</h2>
+      <h2 tabindex="-1" id="mx-source-title" ref=${title}>
+        ${messages ? "Messages linked by ID" : "Source trail"}
+      </h2>
       <div class="mx-actions">
-        ${path.length > 1 && html`<button onClick=${() => move(path.slice(0, -1))}>Back</button>`}
-        <button
-          onClick=${() => move(state.data ? [...path.slice(0, -1), pin(state.data.record)] : [...path])}
-          disabled=${state.loading}
-        >
-          Refresh
-        </button>
+        ${
+          messages
+            ? html`<button onClick=${back}>Back to source trail</button>`
+            : html` ${path.length > 1 && html`<button onClick=${() => move(path.slice(0, -1))}>Back</button>`}
+                <button
+                  onClick=${() => move(state.data ? [...path.slice(0, -1), pin(state.data.record)] : [...path])}
+                  disabled=${state.loading}
+                >
+                  Refresh
+                </button>`
+        }
         <button onClick=${() => dialog.current.close()}>Close</button>
       </div>
     </div>
-    <small
-      >Each step checks the local ledger. A declared source records what was
-      cited, not whether the conclusion is correct.</small
-    >
-    ${state.loading ? html`<p role="status">Checking source records…</p>` : state.error ? html`<p role="alert">Couldn’t verify this source trail. Check dashboard access and whether this node supports source records.</p>` : html`<${TrailBody} data=${state.data} follow=${follow} />`}
+    ${
+      messages
+        ? html`<${TrailMessages}
+            target=${messages}
+            read=${readSource}
+            focus=${focus}
+          />`
+        : html` <small
+              >Each step checks the local ledger. A declared source records what
+              was cited, not whether the conclusion is correct.</small
+            >
+            ${state.loading ? html`<p role="status">Checking source records…</p>` : state.error ? html`<p role="alert">Couldn’t verify this source trail. Check dashboard access and whether this node supports source records.</p>` : html`<${TrailBody} data=${state.data} follow=${follow} search=${openMessages} trigger=${trigger} />`}`
+    }
   </dialog>`;
 }
 

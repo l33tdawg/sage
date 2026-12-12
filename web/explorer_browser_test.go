@@ -31,7 +31,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	for i, id := range []string{"Atlas", "Mira", "Aster", "Birch"} {
 		require.NoError(t, h.BadgerStore.RegisterAgent(id, id, "member", "", "test", "", int64(i+1)))
 	}
-	record := insertLineageMemory(t, db, "one", "Atlas", "Original finding", "review", "")
+	record := insertLineageMemory(t, db, "one", "Atlas", "Original finding · see fixture-review-100", "review", "")
 	insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
 	seedCorroboration(t, db, "two", "Atlas", time.Now().UTC())
 	insertTestTask(t, db, "handoff", "review", "codex")
@@ -57,8 +57,12 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		if i == 0 {
 			payload = "Original evaluation"
 		}
+		id := fmt.Sprintf("fixture-%03d", i)
+		if i == 100 {
+			id = "fixture-review-100"
+		}
 		require.NoError(t, db.InsertPipeline(taskCtx, &store.PipelineMessage{
-			PipeID: fmt.Sprintf("fixture-%03d", i), FromAgent: "Aster", ToAgent: "Birch",
+			PipeID: id, FromAgent: "Aster", ToAgent: "Birch",
 			Payload: payload, Status: "pending", CreatedAt: stamp, ExpiresAt: stamp.Add(time.Hour),
 		}))
 	}
@@ -194,7 +198,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		case "/v1/dashboard/memory/list":
 			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{record}, "total": 1})
 		case "/v1/dashboard/memory/one/lineage":
-			if inspections.Add(1) > 1 {
+			if inspections.Add(1) > 4 {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
@@ -215,5 +219,5 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	t.Log(string(out))
 	require.NoError(t, err)
 	require.Contains(t, string(out), success)
-	require.EqualValues(t, 2, inspections.Load())
+	require.EqualValues(t, 5, inspections.Load())
 }

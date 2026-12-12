@@ -3,7 +3,7 @@ import { AgentActivity } from "./agent-activity.js?v=1";
 import { AgentNetwork, Directory } from "./memory-network.js?v=1";
 import { mapConnectome, agentConnections } from "./connectome-map.js";
 import { Evidence } from "./memory-evidence.js?v=1";
-import { SourceTrail } from "./memory-lineage.js?v=1";
+import { SourceTrail } from "./memory-lineage.js?v=2";
 
 const html = window.html;
 const { useState, useRef, useEffect, useLayoutEffect } = preactHooks;
