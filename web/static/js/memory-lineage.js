@@ -1,6 +1,7 @@
+import { Brain } from "./memory-brain.js?v=1";
 import { fetchLineage } from "./api.js?v=1";
 
-const { useEffect, useLayoutEffect, useRef, useState } = preactHooks;
+const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
 
 function validRecord(n) {
@@ -30,6 +31,9 @@ function checkTrail(data, target) {
     )
   )
     throw Error("Source trail unavailable");
+  const records = [data.record, ...data.sources, ...data.derivatives];
+  if (new Set(records.map((n) => n.id)).size !== records.length)
+    throw Error("Ambiguous source trail");
   return data;
 }
 function Status({ item }) {
@@ -38,19 +42,88 @@ function Status({ item }) {
     >${item.status === "challenged" ? "Challenged" : "Committed"}</span
   >`;
 }
-function Connections({ title, items, follow }) {
+
+// One neighborhood, never the explorer's mutable graph. Leave enough
+// space for touch targets even when both branches fill a narrow screen.
+const pageSize = 4;
+function branch(items, offset, derived) {
+  const page = items.slice(offset, offset + pageSize);
+  return page.map((record, i) => {
+    const label = (derived ? "D" : "S") + (offset + i + 1);
+    const challenged = record.status === "challenged";
+    const y = (page.length - 1 - 2 * i) * 21;
+    const side = derived ? 1 : -1;
+    return {
+      record,
+      id: record.id,
+      label,
+      derived,
+      challenged,
+      description: `${label} · ${derived ? "Derived record" : "Declared source"} · ${challenged ? "Challenged" : "Committed"} · ${record.author || record.domain}`,
+      color: challenged ? "#ffbf62" : derived ? "#5de5bf" : "#69c6ff",
+      point: [
+        side * (92 - Math.abs(y) * 0.26),
+        y + 12,
+        side * (i % 2 ? 26 : -18),
+      ],
+      links: [],
+    };
+  });
+}
+function Connections({
+  title,
+  items,
+  offset,
+  total,
+  change,
+  follow,
+  hover,
+  highlight,
+}) {
   return html`<section>
-    <h3>${title}</h3>
+    <div class="mx-branch-head">
+      <h3>${title}</h3>
+      ${
+        total > pageSize &&
+        html`<div>
+          <button
+            aria-label=${"Previous: " + title}
+            disabled=${!offset}
+            onClick=${() => change(offset - pageSize)}
+          >
+            ‹
+          </button>
+          <small aria-live="polite"
+            >${offset + 1}–${offset + items.length} of ${total}</small
+          >
+          <button
+            aria-label=${"Next: " + title}
+            disabled=${offset + items.length >= total}
+            onClick=${() => change(offset + pageSize)}
+          >
+            ›
+          </button>
+        </div>`
+      }
+    </div>
     ${
       items.length
         ? items.map(
-            (item) =>
+            ({ record: item, label }) =>
               html`<button
                 class="mx-item"
                 key=${item.id}
+                data-highlight=${hover === item.id ? "yes" : "no"}
                 onClick=${() => follow(item)}
+                onPointerEnter=${() => highlight(item.id)}
+                onPointerLeave=${() => highlight(null)}
+                onFocus=${() => highlight(item.id)}
+                onBlur=${() => highlight(null)}
               >
-                <small><${Status} item=${item} /> · ${item.domain}</small>
+                <small
+                  ><b>${label}</b> ·
+                  <${Status} item=${item} />${" · " + item.domain}</small
+                >
                 <span>${item.content || "Hash-only record"}</span>
                 <small>${item.author || "Author unavailable"} →</small>
               </button>`,
@@ -61,8 +134,44 @@ function Connections({ title, items, follow }) {
 }
 function TrailBody({ data, follow }) {
   const { record: n, signers, sources, derivatives } = data;
+  const [sourceStart, setSource] = useState(0),
+    [derivedStart, setDerived] = useState(0),
+    [hover, highlight] = useState(null);
+  const { upstream, downstream, points } = useMemo(() => {
+    const upstream = branch(sources, sourceStart, false),
+      downstream = branch(derivatives, derivedStart, true);
+    const neighbors = [...upstream, ...downstream];
+    const hub = {
+      id: n.id,
+      color: n.status === "challenged" ? "#ffbf62" : "#ffffff",
+      point: [0, 12, 0],
+      links: neighbors.map((p) => ({
+        id: p.id,
+        out: p.derived,
+        directed: true,
+        color: p.color,
+      })),
+    };
+    return { upstream, downstream, points: [hub, ...neighbors] };
+  }, [data, sourceStart, derivedStart]);
+  function choose(id) {
+    const point = points.find((p) => p.id === id);
+    if (point?.record) follow(point.record);
+  }
   return html`<div class="mx-trail-grid">
     <section>
+      <${Brain}
+        trail=${true}
+        records=${points}
+        active=${n.id}
+        select=${choose}
+        highlight=${highlight}
+        hover=${hover}
+      />
+      <div class="mx-trail-key">
+        <b>S · Source</b> → This record → <b>D · Derived</b>
+        ${points.some((p) => p.challenged) && html`<small>! Challenged record</small>`}
+      </div>
       <div><${Status} item=${n} /> · ${n.domain}</div>
       ${n.status === "challenged" && html`<p>This record is disputed. Review its sources before relying on it.</p>`}
       <p class="mx-full-record">
@@ -97,12 +206,22 @@ function TrailBody({ data, follow }) {
     <div class="mx-branches">
       <${Connections}
         title="Declared sources"
-        items=${sources}
+        items=${upstream}
+        offset=${sourceStart}
+        total=${sources.length}
+        change=${setSource}
+        hover=${hover}
+        highlight=${highlight}
         follow=${follow}
       />
       <${Connections}
         title="Derived from this record"
-        items=${derivatives}
+        items=${downstream}
+        offset=${derivedStart}
+        total=${derivatives.length}
+        change=${setDerived}
+        hover=${hover}
+        highlight=${highlight}
         follow=${follow}
       />
       <small

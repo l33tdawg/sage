@@ -434,3 +434,83 @@ test("source trail follows exact declared records beyond the map and rechecks ac
   await page.keyboard.press("Escape");
   await expect(entry).toBeFocused();
 });
+
+test("keyboard and mouse navigate only the visible verified neighborhood and restore the filtered explorer", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  const r = (id, status = "committed") => ({
+    id,
+    status,
+    author: "Atlas",
+    domain: "Design",
+    content: "Evidence " + id,
+    content_hash: "a".repeat(64),
+    created_at: "2026-01-04T00:00:00Z",
+  });
+  const focus = r("3"),
+    sources = Array.from({ length: 5 }, (_, i) =>
+      r("src" + i, i === 4 ? "challenged" : "committed"),
+    ),
+    derivative = r("later");
+  const data = {
+    chain_id: "local",
+    child_window: 32,
+    signers: [],
+    record: focus,
+    sources,
+    derivatives: [derivative],
+  };
+  await page.route("**/dashboard/memory/*/lineage", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2);
+    if (id === "3") return route.fulfill({ json: data });
+    if (id === "later")
+      return route.fulfill({
+        json: {
+          ...data,
+          record: derivative,
+          sources: [focus],
+          derivatives: [],
+        },
+      });
+    if (id === "src4")
+      return route.fulfill({
+        json: {
+          ...data,
+          record: sources[4],
+          sources: [],
+          derivatives: [focus],
+        },
+      });
+    return route.fulfill({ status: 404 });
+  });
+  const query = page.getByRole("searchbox");
+  await query.fill("Lin");
+  const entry = page.getByRole("button", { name: "View source trail" });
+  await entry.click();
+  const d = page.getByRole("dialog", { name: "Source trail" });
+  const pin = (label) => d.locator(".mx-pin").filter({ hasText: label });
+  await expect(d.locator(".mx-pin")).toHaveCount(5);
+  await expect(pin("D1")).toBeVisible();
+  await d.getByRole("button", { name: "Next: Declared sources" }).click();
+  await expect(pin("S1")).toHaveCount(0);
+  await expect(pin("S5")).toHaveAccessibleName(/Challenged/);
+  await expect(d.locator(".mx-item")).toHaveCount(2);
+  await pin("S5").focus();
+  await expect(d.locator('.mx-item[data-highlight="yes"]')).toContainText(
+    "Evidence src4",
+  );
+  await page.keyboard.press("Enter");
+  await expect(d.locator(".mx-full-record")).toHaveText("Evidence src4");
+  await expect(d.getByText(/This record is disputed/)).toBeVisible();
+  await d.getByRole("button", { name: "Back" }).click();
+  await pin("D1").click();
+  await expect(d.locator(".mx-full-record")).toHaveText("Evidence later");
+  await expect(pin("S1")).toHaveAccessibleName(/Declared source/);
+  await d.getByRole("button", { name: "Close" }).click();
+  await expect(query).toHaveValue("Lin");
+  await expect(entry).toBeFocused();
+  await expect(page.locator(".mx-list .mx-item")).toHaveCount(1);
+  await expect(page.locator("canvas")).toHaveCount(1);
+});

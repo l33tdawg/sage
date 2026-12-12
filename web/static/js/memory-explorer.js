@@ -1,8 +1,8 @@
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
-import { sampleSurface, mountAtlas } from "./memory-atlas.js?v=1";
-const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
+import { Brain } from "./memory-brain.js?v=1";
+const { useEffect, useMemo, useState } = preactHooks;
 const html = window.html;
 
 // The dashboard graph is an authorized, bounded projection, not an event log.
@@ -115,75 +115,6 @@ function position(id) {
     16 + 62 * r * Math.sin(angle),
     120 * (rand() - 0.5),
   ];
-}
-let mesh;
-async function surface() {
-  if (!mesh) {
-    const res = await fetch("/ui/assets/brain.obj");
-    if (!res.ok) throw Error("Surface unavailable");
-    mesh = sampleSurface(await res.text());
-  }
-  return mesh;
-}
-function Brain({ records, active, select }) {
-  const canvas = useRef(),
-    atlas = useRef(),
-    callback = useRef();
-  callback.current = select;
-  const [ready, setReady] = useState(false),
-    [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let live = true;
-    surface()
-      .then((points) => {
-        if (!live) return;
-        atlas.current = mountAtlas(canvas.current, points, (id) =>
-          callback.current(id),
-        );
-        setReady(true);
-      })
-      .catch(() => {
-        if (live) setFailed(true);
-      });
-    return () => {
-      live = false;
-      atlas.current?.dispose();
-    };
-  }, []);
-  useLayoutEffect(() => {
-    if (ready) atlas.current.update(records, active);
-  }, [ready, records, active]);
-  return html`<div class="mx-map">
-    ${
-      failed
-        ? html`<p>Map unavailable. Choose a record from the list below.</p>`
-        : html` <canvas
-              tabindex="0"
-              ref=${canvas}
-              aria-label="Memory map. Drag or use arrow keys to rotate. Select a point or use the record list below."
-            ></canvas>
-            <span
-              >${ready ? "Drag to rotate · Select a point" : "Preparing map…"}</span
-            >
-            <div>
-              <button
-                aria-label="Zoom in"
-                onClick=${() => atlas.current?.zoomBy(0.2)}
-              >
-                +
-              </button>
-              <button
-                aria-label="Zoom out"
-                onClick=${() => atlas.current?.zoomBy(-0.2)}
-              >
-                −
-              </button>
-              <button onClick=${() => atlas.current?.reset()}>
-                Reset view
-              </button>
-            </div>`
-    }
-  </div>`;
 }
 function Inspector({ record: n, scope, select, trace, toggle, inspect }) {
   if (!n)

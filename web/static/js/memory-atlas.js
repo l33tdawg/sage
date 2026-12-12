@@ -173,6 +173,18 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     const index = new Map(positions.map((n) => [n.id, n]));
     const focus = index.get(selected);
     const phase = still ? 1 : clamp((now - birth) / 1050, 0, 1);
+    const neighbors = new Set(
+      focus?.links.map((e) => e.id).filter((id) => index.has(id)),
+    );
+    // Dense neighborhoods wash out the selected point when hundreds of
+    // glows overlap. Stroke every arc in one pass and pulse the hub instead.
+    const dense = neighbors.size > 32;
+    if (dense) {
+      ctx.globalCompositeOperation = "source-over";
+      ctx.strokeStyle = "#8ddcfa66";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+    }
     if (focus)
       for (const link of focus.links) {
         const peer = index.get(link.id);
@@ -183,12 +195,40 @@ function mountAtlas(canvas, points, onSelect, onProject) {
             (start.y + end.y) / 2 -
             Math.min(52, Math.hypot(end.x - start.x, end.y - start.y) * 0.24);
         const color = link.color || "#8ddcfa";
-        ctx.strokeStyle = color + "bb";
-        ctx.lineWidth = 1.45;
-        ctx.beginPath();
+        if (!dense) {
+          ctx.strokeStyle = color + "bb";
+          ctx.lineWidth = 1.45;
+          ctx.beginPath();
+        }
         ctx.moveTo(start.x, start.y);
         ctx.quadraticCurveTo(mx, my, end.x, end.y);
+        if (dense) continue;
         ctx.stroke();
+        // The tangent halfway along a quadratic is parallel to its chord.
+        // Keep direction readable after the pulse stops and in Reduce Motion.
+        if (
+          link.directed &&
+          Math.hypot(end.x - start.x, end.y - start.y) > 46
+        ) {
+          ctx.save();
+          ctx.translate(
+            (start.x + 2 * mx + end.x) / 4,
+            (start.y + 2 * my + end.y) / 4,
+          );
+          ctx.rotate(Math.atan2(end.y - start.y, end.x - start.x));
+          ctx.globalCompositeOperation = "source-over";
+          ctx.beginPath();
+          ctx.moveTo(-4, -5);
+          ctx.lineTo(3, 0);
+          ctx.lineTo(-4, 5);
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = "#071c32";
+          ctx.stroke();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = color;
+          ctx.stroke();
+          ctx.restore();
+        }
         if (phase < 1) {
           const t = phase * phase * (3 - 2 * phase),
             p = 1 - t;
@@ -205,12 +245,21 @@ function mountAtlas(canvas, points, onSelect, onProject) {
           ctx.shadowBlur = 0;
         }
       }
-    const neighbors = new Set(focus?.links.map((e) => e.id));
-    for (const n of positions) {
+    if (dense) ctx.stroke();
+    // Paint the selection last without changing the hit-test / DOM order.
+    function drawNode(n) {
       const active = n === focus,
         near = neighbors.has(n.id);
-      const radius = active ? 6 : near ? 4.5 : nodes.length > 50 ? 2.4 : 3.8;
-      if (active || near || nodes.length < 25) {
+      const radius = active
+        ? 6
+        : near
+          ? dense
+            ? 3
+            : 4.5
+          : nodes.length > 50
+            ? 2.4
+            : 3.8;
+      if (active || (near && !dense) || nodes.length < 25) {
         const g = ctx.createRadialGradient(
           n.x,
           n.y,
@@ -239,6 +288,8 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       }
       ctx.globalAlpha = 1;
     }
+    for (const n of positions) if (n !== focus) drawNode(n);
+    if (focus) drawNode(focus);
     onProject?.(positions);
     if (moving || vx || vy || phase < 1) schedule();
   }
