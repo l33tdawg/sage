@@ -54,3 +54,12 @@ func ExplorerRestartPair(t *testing.T) []ExplorerPeer {
 	}
 	return []ExplorerPeer{peer(source, destination, m.FromAgent, m.ToAgent), peer(destination, source, m.ToAgent, m.FromAgent)}
 }
+
+// ExplorerJoinNode uses real loopback TLS and the ceremony fixture's
+// in-process transaction commit callback in place of CometBFT.
+func ExplorerJoinNode(t *testing.T, id string) (*Manager, *store.SQLiteStore, *store.BadgerStore, string) {
+	t.Helper()
+	node := newCeremonyNode(t, id)
+	listener := startCeremonyTLSServer(t, node)
+	return node.mgr, node.mgr.syncStore(), node.mgr.badger, listener.URL
+}

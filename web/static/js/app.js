@@ -155,7 +155,7 @@ function ConfirmationDialogHost() {
         };
     }, []);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!request || !dialogRef.current) {
             if (confirmationQueue.length === 0 && confirmationOriginFocus) {
                 const target = confirmationOriginFocus;
@@ -300,7 +300,7 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
         const onKeyDown = event => {
             // A higher-priority alertdialog may be open above this setup modal.
             // Only the dialog that currently owns focus handles Escape/Tab.
-            if (!dialog.contains(document.activeElement)) return;
+            if (confirmationQueue.length || !dialog.contains(document.activeElement)) return;
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -14531,10 +14531,32 @@ function ExplorerPage({ sse, panelOpen }) {
         ${setup?.view === 'choose' && html`<${ConnectToolModal}
             sse=${sse} onCheck=${setup.check && (() => { close(); setup.check(); })}
             onEnroll=${() => setSetup({ view: 'enroll' })}
+            onFederate=${() => setSetup({ ...setup, view: 'federation' })}
             onOpenChatGPT=${() => setSetup({ view: 'chatgpt' })} onClose=${close} />`}
+        ${setup?.view === 'federation' && html`<${ExplorerFederation}
+            back=${() => setSetup({ ...setup, view: 'choose' })} close=${close} />`}
         ${setup?.view === 'enroll' && html`<${AddAgentWizard} onClose=${close} onCreated=${close} />`}
         ${setup?.view === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}
     `;
+}
+
+function ExplorerFederation({ back, close }) {
+    const dialog = useModalDialog(() => {
+        // Escape must take the wizard’s own cancellation path during pairing.
+        const enlarged = dialog.current.querySelector('.fed-qr-lightbox');
+        if (enlarged) return enlarged.click();
+        const cancel = dialog.current.querySelector('.fed-back');
+        if (cancel) cancel.click();
+        else close();
+    });
+    return html`<div class="wizard-overlay mx-setup">
+        <div class="wizard-modal mx-federation" role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
+            <${FederationPage} navigation=${html`<div class="wizard-header">
+                <button class="btn" onClick=${back}>← Back to setup</button>
+                <button class="btn" onClick=${close}>Return to map</button>
+            </div>`} />
+        </div>
+    </div>`;
 }
 
 // Network and onboarding already have a directory. From Explore only load it
@@ -14556,7 +14578,7 @@ function RemoteSetup({ onOpenChatGPT }) {
     return html`<${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />`;
 }
 
-function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, sse }) {
+function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, onFederate, sse }) {
     const [view, setView] = useState('branch'); // 'branch' | 'flow1' | 'flow2' | 'flow3'
     const [provider, setProvider] = useState('');
     const [projectPath, setProjectPath] = useState('');
@@ -14599,9 +14621,11 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, s
         ['flow2', 'Tool on another computer', 'Connect a remote app to this SAGE node over your network or HTTPS.', icons.federation],
         ...(onEnroll ? [['enroll', 'Register a named agent', 'Create a separate identity, then review its registration in Agents.', icons.tasks]] : []),
         ...(onCheck ? [['pending', 'Review pending registrations', 'Check the exact identity of an agent waiting for approval.', icons.access]] : []),
+        ...(onFederate ? [['federation', 'Pair independent SAGE networks', 'Review trusted connections or compare codes with another operator. Agents can message each other. Memory sharing is separate.', icons.federation]] : []),
         ['flow3', 'Add a SAGE node', 'Join another computer running SAGE to this network.', icons.network],
     ];
     function choose(key) {
+        if (key === 'federation') return onFederate();
         if (key === 'enroll') return onEnroll();
         if (key === 'chatgpt') return onOpenChatGPT('chatgpt');
         if (key === 'flow1') resetFlow1();
@@ -17139,11 +17163,12 @@ function HostJoinWizard({ onExit }) {
     const endpointInvalid = endpointReady && !!String(endpoint || '').trim() && !isFederationEndpointFormatValid(endpoint);
     const preparedRelay = routePlan && routePlan.candidates.some(candidate => candidate.kind === 'relay' && candidate.ready);
     const routeBlocked = routePlan && ['offline', 'disabled', 'locked', 'security_blocked', 'trust_failure', 'route_failure'].includes(routePlan.state);
+    const canLeave = ['prepare', 'done', 'aborted', 'ended'].includes(step);
     const routeReadyForCreate = !!routePlan && !routeBlocked && (preparedRelay || isFederationEndpointFormatValid(endpoint));
 
     return html`<div class="fed-wizard ${step === 'showqr' ? 'fed-wizard-wide' : ''}" ref=${wizardRef}>
         <div class="fed-wizard-head">
-            <button class="btn fed-back" disabled=${busy} onClick=${step === 'prepare' ? onExit : abort}>← ${step === 'prepare' ? 'Back' : 'Cancel'}</button>
+            <button class="btn fed-back" disabled=${busy} onClick=${canLeave ? onExit : abort}>← ${canLeave ? 'Back' : 'Cancel'}</button>
             <span class="fed-wizard-title">Connect another SAGE</span>
         </div>
         ${!['aborted', 'ended', 'interrupted'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
@@ -19003,7 +19028,7 @@ function federationConnectionAction(route, paused) {
 }
 
 // FederationPage - the 8th sidebar section landing: role fork + connections list.
-function FederationPage() {
+function FederationPage({ navigation } = {}) {
     const [mode, setMode] = useState('landing'); // landing | guest | host
     const [recoveryPeer, setRecoveryPeer] = useState('');
     const [conns, setConns] = useState(null);
@@ -19235,14 +19260,22 @@ function FederationPage() {
         return () => { live = false; };
     }, [fedOn, liveChainKey, openChain]);
 
+    const landing = useRef(null);
+    const lastMode = useRef(mode);
+    useLayoutEffect(() => {
+        if (navigation && mode === 'landing' && lastMode.current !== mode)
+            landing.current?.focus();
+        lastMode.current = mode;
+    }, [mode]);
+
     if (mode === 'guest') return html`<div class="page fed-page"><${GuestJoinWizard} recoveryPeer=${recoveryPeer} onExit=${exitJoinWizard} /></div>`;
     if (mode === 'host') return html`<div class="page fed-page"><${HostJoinWizard} onExit=${() => setMode('landing')} /></div>`;
 
-    return html`<div class="page fed-page">
+    return html`${navigation}<div class="page fed-page">
         <div class="fed-landing">
             <header class="fed-page-head">
                 <div class="fed-page-title">
-                    <h1>Federation</h1>
+                    <h1 ref=${landing} tabIndex="-1">Federation</h1>
                     <p class="fed-landing-sub muted">Connect independent SAGE nodes so their agents can find and message each other. Memory sharing stays optional and explicitly configured.</p>
                     <${FedGreenRail} />
                 </div>

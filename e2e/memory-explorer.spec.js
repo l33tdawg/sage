@@ -4825,6 +4825,112 @@ test("explorer import cancellation discards a late preview before the next file"
   await expect(panel).not.toContainText("Review restore");
 });
 
+test("Explorer federation setup preserves the selected memory through code review and cancellation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const errors = [],
+    writes = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  await page.route("**/settings/federation", (r) =>
+    r.fulfill({ json: { enabled: true, configurable: true } }),
+  );
+  await page.route("**/dashboard/federation/**", (r) => {
+    const path = new URL(r.request().url()).pathname.split("/federation/")[1];
+    if (r.request().method() !== "GET") writes.push(path);
+    return r.fulfill({
+      json:
+        {
+          connections: { connections: [], local_chain_id: "north" },
+          readiness: { ready: true },
+          "lan-endpoint": { suggested_endpoint: "https://north.example:9443" },
+          "join/routes": {
+            state: "ready",
+            candidates: [{ kind: "direct", ready: true }],
+          },
+          "join/host/create": {
+            session_id: "test-host",
+            otpauth_uri: "fixture-code",
+          },
+          "join/host/test-host": {
+            guest_chain: "south",
+            guest_name: "Research laptop",
+            code_g: "123456",
+          },
+        }[path] || {},
+    });
+  });
+  const btn = (name) => page.getByRole("button", { name });
+  const search = page.getByRole("searchbox", {
+    name: "Search loaded memories",
+  });
+  await search.fill("Atlas");
+  await page.locator(".mx-list").getByText("First observation").click();
+  const trigger = btn(/^Connect agent$/);
+  await trigger.click();
+  const pair = btn(/Pair independent SAGE networks/);
+  await pair.click();
+  const panel = page.getByRole("dialog", { name: "Federation", exact: true });
+  await expect(panel).toBeFocused();
+  const fits = () =>
+    panel
+      .locator(".fed-page")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth);
+  await expect(btn(/I have a connection code/)).toBeVisible();
+  expect(await fits()).toBe(true);
+  await btn(/I have a connection code/).click();
+  await expect(
+    panel.getByRole("heading", { name: "Use a connection code" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    panel.getByRole("heading", { name: "Federation", exact: true }),
+  ).toBeFocused();
+  await btn(/Create a connection code/).click();
+  expect(writes).toEqual([]);
+  await btn("Show connection code").click();
+  const qr = btn("Enlarge connection QR code");
+  await qr.click();
+  await page.keyboard.press("Escape");
+  await expect(qr).toBeFocused();
+  expect(await fits()).toBe(true);
+  await btn(/Paste a connection code/).click();
+  await panel
+    .getByLabel("Paste a federation connection code")
+    .fill("fixture-return");
+  await btn("Use this code").click();
+  await expect(
+    panel.getByText("Research laptop", { exact: true }),
+  ).toBeVisible();
+  await panel.getByLabel("Type the number on their screen").fill("111111");
+  await expect(btn(/Yes, they match/)).toBeDisabled();
+  expect(await fits()).toBe(true);
+  await expect(panel.getByRole("alert")).toContainText("doesn't match");
+  await page.keyboard.press("Escape");
+  await btn("Return to map").click();
+  expect(writes).toEqual([
+    "join/host/create",
+    "join/host/scan-return",
+    "join/host/test-host/abort",
+  ]);
+  await expect(trigger).toBeFocused();
+  await expect(search).toHaveValue("Atlas");
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "First observation",
+  );
+  await trigger.click();
+  await pair.click();
+  await btn(/Back to setup/).click();
+  await expect(pair).toBeVisible();
+  await pair.click();
+  await expect(panel).toBeFocused();
+  await send("access");
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 async function registration(page) {
   const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
   const trigger = page.getByRole("button", {

@@ -2512,6 +2512,28 @@ dialog.mx-import {
   overscroll-behavior: contain;
   padding: 20px;
 }
+.mx-setup .wizard-modal.mx-federation {
+  max-width: 1120px;
+  width: 96vw;
+  height: 90dvh;
+}
+.mx-federation .fed-page {
+  padding: clamp(12px, 3vw, 28px);
+}
+.mx-federation .fed-page-head {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 415px), 1fr));
+}
+@media (max-width: 600px) {
+  .mx-setup .wizard-modal.mx-federation {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .mx-federation .wizard-header {
+    padding: 12px;
+  }
+}
 .mx-setup .wizard-body > p,
 .mx-setup .wizard-body > h3 {
   margin: 0;
