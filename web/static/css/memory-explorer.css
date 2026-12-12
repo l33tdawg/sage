@@ -1019,3 +1019,69 @@
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px #0003;
 }
+.memory-explorer dialog.mx-channels {
+  width: min(850px, 94vw);
+  container-type: inline-size;
+}
+.mx-channels .mx-row {
+  z-index: 1;
+}
+.mx-channels select {
+  flex: 1;
+  min-width: 150px;
+  text-overflow: ellipsis;
+}
+.mx-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+.mx-agent-id {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: center;
+  background: color-mix(in srgb, #358bff 9%, transparent);
+  border-radius: 12px;
+  padding: 14px;
+}
+.mx-agent-id button {
+  grid-area: 1/2/3;
+}
+.mx-agent-id small {
+  margin: 0;
+}
+.mx-channel-grid article {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.mx-channel-grid .mx-actions {
+  margin: 12px 0 0;
+}
+.memory-explorer .mx-peer {
+  border: none;
+  padding: 0;
+  background: transparent;
+  text-align: left;
+  font-weight: 650;
+}
+.mx-weight {
+  display: flex;
+  border-radius: 4px;
+  height: 7px;
+  overflow: hidden;
+  background: var(--line);
+  margin: 10px 0;
+}
+.mx-weight i {
+  background: #358bff;
+}
+.mx-weight i + i {
+  background: #169b90;
+}
+@container (max-width:540px) {
+  .mx-channel-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}

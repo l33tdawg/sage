@@ -24,7 +24,10 @@ import (
 // database is visible to the web view. No daemon, provider or enrollment needed.
 func TestExplorerMacWebKit(t *testing.T) {
 	t.Setenv("SAGE_UI_DIR", "")
-	h, db := newTestHandler(t)
+	h, db := newSynapseTestHandler(t)
+	for i, id := range []string{"Atlas", "Mira", "Aster", "Birch"} {
+		require.NoError(t, h.BadgerStore.RegisterAgent(id, id, "member", "", "test", "", int64(i+1)))
+	}
 	record := insertLineageMemory(t, db, "one", "Atlas", "Original finding", "review", "")
 	insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
 	insertTestTask(t, db, "handoff", "review", "codex")
@@ -95,6 +98,10 @@ func TestExplorerMacWebKit(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case "/v1/dashboard/pipeline":
 			h.handlePipelineList(w, r)
+		case "/v1/dashboard/network/synapses":
+			h.handleSynapses(w, r)
+		case "/v1/dashboard/memory/engrams":
+			h.handleEngrams(w, r)
 		case "/v1/dashboard/memory/graph":
 			if published.Load() {
 				_, _ = w.Write(updated)

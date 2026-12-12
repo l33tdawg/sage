@@ -276,6 +276,24 @@
       !find("aside blockquote").textContent.includes("Second review")
     )
       throw Error("Live update reset selection or camera");
+    button("Agent connections").click();
+    const picker = await until("agent roster", () =>
+      find(".mx-channels select"),
+    );
+    await until("authored memories", () =>
+      find(".mx-channel-grid")?.textContent.includes("Second review"),
+    );
+    picker.value = "Aster";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("directed channel", () =>
+      find(".mx-channel-grid")?.textContent.includes("101 sent · 0 received"),
+    );
+    button("Search conversation").click();
+    await until("exact local pair", () =>
+      find(".mx-evidence:not(.mx-channels) details")?.textContent.includes(
+        "Project update",
+      ),
+    );
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);

@@ -1,0 +1,296 @@
+import { mapConnectome, agentConnections } from "./connectome-map.js";
+import { Evidence } from "./memory-evidence.js?v=1";
+import { SourceTrail } from "./memory-lineage.js?v=1";
+
+const html = window.html;
+const { useState, useRef, useEffect, useLayoutEffect } = preactHooks;
+async function read(path, signal) {
+  const response = await fetch("/v1/dashboard/" + path, {
+    signal,
+    cache: "no-store",
+  });
+  if (!response.ok) throw Error("Unavailable");
+  return response.json();
+}
+async function network(signal) {
+  const data = await read("network/synapses", signal);
+  if (
+    !Array.isArray(data.neurons) ||
+    !Array.isArray(data.synapses) ||
+    data.neurons.some(
+      (n) =>
+        typeof n.agent_id !== "string" ||
+        !n.agent_id.trim() ||
+        typeof n.name !== "string",
+    ) ||
+    new Set(data.neurons.map((n) => n.agent_id)).size !== data.neurons.length ||
+    data.synapses.some(
+      (e) =>
+        !Number.isSafeInteger(e.count) ||
+        e.count < 1 ||
+        typeof e.from_agent !== "string" ||
+        typeof e.to_agent !== "string",
+    )
+  )
+    throw Error("Invalid connections");
+  return mapConnectome(data);
+}
+function Authored({ agent, roster, scope, go, trail, visit }) {
+  const [data, set] = useState(null);
+  const [version, retry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    read("memory/engrams?agent=" + encodeURIComponent(agent), controller.signal)
+      .then((result) => {
+        if (
+          result.agent_id !== agent ||
+          !Array.isArray(result.engrams) ||
+          result.engrams.length > 24 ||
+          result.engrams.some(
+            (n) =>
+              n.status !== "committed" ||
+              typeof n.id !== "string" ||
+              !n.id ||
+              typeof n.content !== "string" ||
+              !Array.isArray(n.corroborators ?? []),
+          )
+        )
+          throw Error("Wrong author");
+        if (!controller.signal.aborted) set(result);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) set(false);
+      });
+    return () => controller.abort();
+  }, [agent, version]);
+  if (data === null)
+    return html`<p role="status">Checking visible memories…</p>`;
+  if (!data)
+    return html`<p role="alert">Couldn’t load this agent’s memories.</p>
+      <button
+        onClick=${() => {
+          set(null);
+          retry(version + 1);
+        }}
+      >
+        Retry memories
+      </button>`;
+  return html`<small
+      >Up to 24 committed memories by confidence, independent of map
+      filters.${data.projection?.partial || data.continuation_required ? " Partial results." : ""}</small
+    >
+    ${!data.engrams.length && html`<p>No authored memories returned.</p>`}
+    ${data.engrams.map((n) => {
+      const peers = [...new Set(n.corroborators)].filter(
+        (id) => id !== agent && roster.has(id),
+      );
+      return html`<article key=${n.id}>
+        <small
+          >${n.domain} · ${n.memory_type} ·
+          ${Number.isFinite(Date.parse(n.created_at)) ? new Date(n.created_at).toLocaleString() : "Time unavailable"}</small
+        >
+        <p>${n.content}</p>
+        ${peers.length > 0 && html`<small>Visible corroborators</small>${peers.map((id) => html`<button title=${id} aria-label=${"Inspect corroborator " + id} onClick=${() => visit(id)}>${roster.get(id).label}</button>`)}`}
+        <div class="mx-actions">
+          <button onClick=${() => trail(n.id)}>View source trail</button>
+          ${scope.get(n.id)?.agent === agent && html`<button onClick=${() => go(n.id)}>Show on map</button>`}
+        </div>
+      </article>`;
+    })} `;
+}
+
+function Connections({ sse, records, scope, initial, close, select }) {
+  const dialog = useRef();
+  const picker = useRef();
+  const [graph, set] = useState(null);
+  const [id, choose] = useState(initial);
+  const [detail, open] = useState(null);
+  const [version, reload] = useState(0);
+  const [copy, status] = useState("Copy ID");
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  useEffect(() => {
+    let pending,
+      timer,
+      disposed = false,
+      dirty = false;
+    async function load() {
+      dirty = false;
+      const ctrl = new AbortController();
+      pending = ctrl;
+      try {
+        const next = await network(ctrl.signal);
+        if (!disposed) set(next);
+      } catch {
+        if (!disposed) set(false);
+      } finally {
+        pending = null;
+        if (dirty && !disposed) schedule();
+      }
+    }
+    function schedule() {
+      dirty = true;
+      if (!pending && !timer)
+        timer = setTimeout(() => {
+          timer = null;
+          load();
+        }, 1200);
+    }
+    const subs = ["connectome", "agent", "connection"].map((type) =>
+      sse?.on(type, schedule),
+    );
+    load();
+    return () => {
+      disposed = true;
+      pending?.abort();
+      clearTimeout(timer);
+      subs.forEach((off) => off?.());
+    };
+  }, [sse, version]);
+  const roster = new Map(graph ? graph.nodes.map((n) => [n.agent_id, n]) : []);
+  const agent = roster.get(id);
+  const rows = agent ? agentConnections(graph, id) : [];
+  const max = rows.length ? rows[0].total : 1;
+  function visit(next) {
+    choose(next);
+    status("Copy ID");
+    dialog.current.scrollTop = 0;
+    picker.current.focus({ preventScroll: true });
+  }
+  function go(recordID) {
+    close();
+    select(recordID);
+  }
+  const valid =
+    agent &&
+    detail &&
+    (!detail.pair || rows.some((r) => r.peer_id === detail.pair[1]));
+  useLayoutEffect(() => {
+    if (detail && !valid) open(null);
+  }, [graph]);
+  function agentDetails() {
+    return html` <div class="mx-agent-id">
+        <b>${agent.label} · ${agent.role}</b><small>${id}</small>
+        <button
+          onClick=${async () => {
+            try {
+              await navigator.clipboard.writeText(id);
+              status("Copied");
+            } catch {
+              status("Copy unavailable");
+            }
+          }}
+        >
+          ${copy}
+        </button>
+      </div>
+      <div class="mx-channel-grid">
+        <div>
+          <h3>Local messages</h3>
+          <small
+            >${agent._outgoing + " sent · " + agent._incoming + " received · " + rows.length + (rows.length === 1 ? " peer" : " peers")}</small
+          >
+          <small
+            >Retained traffic only. A message count does not establish a
+            memory’s source.</small
+          >
+          ${!rows.length && html`<p>No visible peer traffic returned.</p>`}
+          ${rows.map(
+            (r) =>
+              html`<article key=${r.peer_id}>
+                <button class="mx-peer" onClick=${() => visit(r.peer_id)}>
+                  ${r.peer_name} →
+                </button>
+                ${r.peer_name !== r.peer_id && html`<small>${r.peer_id}</small>`}
+                <div aria-hidden="true" class="mx-weight">
+                  <i style=${{ width: (r.sent / max) * 100 + "%" }}></i
+                  ><i style=${{ width: (r.received / max) * 100 + "%" }}></i>
+                </div>
+                <small>${r.sent + " sent · " + r.received + " received"}</small>
+                ${Number.isFinite(Date.parse(r.last_fired)) && html`<small>Latest · ${new Date(r.last_fired).toLocaleString()}</small>`}
+                <button
+                  onClick=${() => open({ kind: "messages", pair: [id, r.peer_id] })}
+                >
+                  Search conversation
+                </button>
+              </article>`,
+          )}
+        </div>
+        <div>
+          <h3>Authored memories</h3>
+          <${Authored}
+            key=${id}
+            agent=${id}
+            roster=${roster}
+            scope=${scope}
+            go=${go}
+            visit=${visit}
+            trail=${(memory) => open({ id: memory })}
+          />
+        </div>
+      </div>`;
+  }
+  function inspector() {
+    return html`<dialog
+      class="mx-evidence mx-channels"
+      aria-label="Agent connections"
+      ref=${dialog}
+      onClose=${close}
+    >
+      <div class="mx-row">
+        <h2>Agent connections</h2>
+        <button onClick=${() => dialog.current.close()}>Close</button>
+      </div>
+      ${
+        graph === null
+          ? html`<p role="status">Checking agent connections…</p>`
+          : html`
+              <div class="mx-actions">
+                ${
+                  roster.size > 0 &&
+                  html`<select
+                    ref=${picker}
+                    aria-label="Inspect agent"
+                    value=${agent ? id : ""}
+                    onChange=${(e) => visit(e.target.value)}
+                  >
+                    <option value="">Choose a visible agent</option>
+                    ${[...roster.values()].sort((a, b) => a.label.localeCompare(b.label)).map((a) => html`<option key=${a.agent_id} value=${a.agent_id}>${a.label === a.agent_id ? a.label : a.label + " · " + a.agent_id}</option>`)}
+                  </select>`
+                }
+                <button
+                  onClick=${() => {
+                    set(null);
+                    reload(version + 1);
+                  }}
+                >
+                  ${graph ? "Refresh connections" : "Try again"}
+                </button>
+              </div>
+              ${
+                !graph
+                  ? html`<p role="alert">
+                      Connections unavailable. Check dashboard access and try
+                      again.
+                    </p>`
+                  : !roster.size
+                    ? html`<p>No visible agents returned.</p>`
+                    : !agent
+                      ? html`<p>
+                          Choose an agent to inspect retained local traffic and
+                          authored memories.
+                        </p>`
+                      : agentDetails()
+              }
+            `
+      }
+    </dialog>`;
+  }
+  return html`${inspector()}
+  ${valid && (detail.pair ? html`<${Evidence} request=${detail} records=${records} close=${() => open(null)} select=${go} />` : html`<${SourceTrail} record=${detail} close=${() => open(null)} />`)}`;
+}
+
+export { Connections };

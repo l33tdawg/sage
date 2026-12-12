@@ -1399,3 +1399,112 @@ test("continuous rotation and link flow stop on manual control or reduced motion
   await expect(page.getByLabel("Link flow")).toHaveValue("off");
   await idle();
 });
+
+const channels = {
+  neurons: ["Lin", "Mira", "Atlas"].map((agent_id) => ({
+    agent_id,
+    name: "Reviewer",
+    role: "member",
+  })),
+  synapses: [
+    { from_agent: "Lin", to_agent: "Mira", count: 3 },
+    { from_agent: "Mira", to_agent: "Lin", count: 1 },
+    { from_agent: "Lin", to_agent: "hidden", count: 40 },
+  ],
+};
+test("connections separate peer direction, authorship and exact local message references", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", (r) =>
+    r.fulfill({
+      json: {
+        agent_id: "Lin",
+        engrams: [
+          { ...evidenceGraph.nodes[3], corroborators: ["Atlas", "hidden"] },
+        ],
+        continuation_required: true,
+      },
+    }),
+  );
+  const message = {
+    pipe_id: pipeId,
+    from_agent: "Mira",
+    to_agent: "Lin",
+    payload: "Review " + taskId,
+    result: "Confirmed",
+  };
+  await page.route("**/dashboard/pipeline?**", (r) =>
+    r.fulfill({
+      json: {
+        items: [
+          message,
+          {
+            ...message,
+            pipe_id: "other",
+            from_agent: "Mira2",
+            payload: "wrong sender",
+          },
+          {
+            ...message,
+            pipe_id: "remote",
+            destination_chain_id: "other",
+            payload: "remote copy",
+          },
+        ],
+        has_more: false,
+      },
+    }),
+  );
+  await page.getByText("Agent connections", { exact: true }).click();
+  const panel = page.locator(".mx-channels");
+  await expect(panel).toContainText("3 sent · 1 received · 1 peer");
+  await expect(panel).toContainText("Partial results");
+  await expect(panel).not.toContainText("hidden");
+  await expect(panel.getByText("Show on map")).toBeVisible();
+  await panel.getByText("Search conversation").click();
+  const dialog = page.locator(".mx-evidence:not(.mx-channels)");
+  await expect(dialog.locator("details")).toHaveCount(1);
+  await expect(dialog).not.toContainText("remote copy");
+  await dialog.getByRole("searchbox").fill("Confirmed");
+  await dialog.locator("summary").click();
+  await dialog.getByText(/mentions memory ID/).click();
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(page.locator("blockquote")).toContainText("Decision");
+});
+
+test("agent switches discard delayed authors, and revoked connections clear the panel", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await open(page);
+  let denied = false,
+    old;
+  await page.route("**/network/synapses", (r) =>
+    denied ? r.fulfill({ status: 403 }) : r.fulfill({ json: channels }),
+  );
+  await page.route("**/memory/engrams?**", (r) => {
+    if (r.request().url().endsWith("=Lin")) {
+      old = r;
+      return;
+    }
+    return r.fulfill({ json: { agent_id: "Mira", engrams: [graph.nodes[1]] } });
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  const panel = page.locator(".mx-channels");
+  await expect.poll(() => !!old).toBe(true);
+  await panel.locator(".mx-peer").click();
+  await expect(panel).toContainText("Independent review");
+  await old.fulfill({ json: { agent_id: "Lin", engrams: [graph.nodes[3]] } });
+  await expect(panel).not.toContainText("Decision");
+  await expect(panel).toContainText("1 sent · 3 received");
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  denied = true;
+  await panel.getByText("Refresh connections").click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Independent review");
+  await expect(panel.locator("select")).toHaveCount(0);
+});

@@ -253,7 +253,7 @@ function matching(index, record, query, only) {
 
 // Hand back only the current page. Earlier pages are positions, not cached
 // payloads. Search terms and memory IDs never have to travel with the cursor.
-async function messagePage(records, record, attempt, signal) {
+async function messagePage(records, record, attempt, signal, pair) {
   const { path, query, only, scan } = attempt;
   let cursor = path.at(-1);
   const visited = new Set(path);
@@ -277,7 +277,18 @@ async function messagePage(records, record, attempt, signal) {
     )
       throw Error("Invalid history page");
     checked += items.length;
-    const index = mentions(records, items);
+    // Match the local synapse aggregation, never provider names, payload
+    // mentions or a federated agent with the same identifier.
+    const channel = pair
+      ? items.filter(
+          (m) =>
+            !m.source_chain_id &&
+            !m.destination_chain_id &&
+            ((m.from_agent === pair[0] && m.to_agent === pair[1]) ||
+              (m.from_agent === pair[1] && m.to_agent === pair[0])),
+        )
+      : items;
+    const index = mentions(records, channel);
     if (
       !scan ||
       !next ||
@@ -286,6 +297,7 @@ async function messagePage(records, record, attempt, signal) {
     ) {
       return {
         index,
+        pair,
         next,
         checked,
         path: [...path.slice(0, -1), cursor],
@@ -309,7 +321,7 @@ function MessageSearch({
 }) {
   const { index, next, path, checked, legacy } = page;
   const results = matching(index, record, query, only);
-  const filtered = only || !!query.trim();
+  const filtered = !!page.pair || only || !!query.trim();
   return html`
     <input
       type="search"
@@ -364,7 +376,7 @@ function MessageSearch({
 function Evidence({ request, records, close, select }) {
   const dialog = useRef();
   const [state, setState] = useState({ loading: true });
-  const { kind, record } = request;
+  const { kind, record, pair } = request;
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(!!record);
   const [attempt, retry] = useState({ path: [""] });
@@ -385,7 +397,7 @@ function Evidence({ request, records, close, select }) {
     const pending =
       kind === "task"
         ? taskSnapshot(record)
-        : messagePage(records, record, attempt, controller.signal);
+        : messagePage(records, record, attempt, controller.signal, pair);
     pending
       .then((data) => {
         if (live) setState({ data });
@@ -397,7 +409,7 @@ function Evidence({ request, records, close, select }) {
       live = false;
       controller.abort();
     };
-  }, [attempt, kind, record]);
+  }, [attempt, kind, record, pair]);
   function go(id) {
     dialog.current.close();
     select(id);
@@ -414,6 +426,11 @@ function Evidence({ request, records, close, select }) {
       </h2>
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
+    ${
+      pair &&
+      html`<p>Local messages · ${pair[0]} ↔ ${pair[1]}</p>
+        <small>References resolve against the current memory map.</small>`
+    }
     ${
       record &&
       !state.failed &&

@@ -1,4 +1,5 @@
 import { Activity, hourOf } from "./memory-activity.js?v=1";
+import { Connections } from "./memory-connections.js?v=1";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
 import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
@@ -203,6 +204,7 @@ function Inspector({
 }
 
 function Workspace({
+  sse,
   busy,
   connection,
   snapshot,
@@ -350,6 +352,12 @@ function Workspace({
           onClick=${() => inspect("messages")}
         >
           Search messages
+        </button>
+        <button
+          disabled=${cut !== null}
+          onClick=${() => inspect("connections")}
+        >
+          Agent connections
         </button>
         <button
           data-tour="connect"
@@ -503,17 +511,26 @@ function Workspace({
     }
     ${
       request &&
-      (request.kind === "sources"
-        ? html`<${SourceTrail}
-            record=${request.record}
-            close=${() => setRequest(null)}
-          />`
-        : html`<${Evidence}
-            request=${request}
+      (request.kind === "connections"
+        ? html`<${Connections}
+            sse=${sse}
+            initial=${active?.agent}
             records=${records}
+            scope=${scope}
             select=${select}
             close=${() => setRequest(null)}
-          />`)
+          />`
+        : request.kind === "sources"
+          ? html`<${SourceTrail}
+              record=${request.record}
+              close=${() => setRequest(null)}
+            />`
+          : html`<${Evidence}
+              request=${request}
+              records=${records}
+              select=${select}
+              close=${() => setRequest(null)}
+            />`)
     }`;
 }
 
@@ -616,6 +633,7 @@ function MemoryExplorer({ connect, library, initial, sse }) {
               </p>
               <button onClick=${reload}>Try again</button>`
           : html`<${Workspace}
+              sse=${sse}
               snapshot=${snapshot}
               connect=${connect}
               library=${library}
