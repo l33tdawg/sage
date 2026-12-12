@@ -4055,3 +4055,50 @@ for (const mode of ["stale", "conflict", "wrong receipt", "lost", "access"]) {
     expect(writes).toBe(mode === "stale" ? 0 : 1);
   });
 }
+
+test("narrow inspector keyboard round trip preserves the selected time and hides current actions", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const explorer = page.locator(".memory-explorer");
+  const jump = explorer.getByRole("button", { name: "Inspect selection" });
+  const details = explorer.getByRole("complementary", {
+    name: "Memory details",
+  });
+  const timeline = explorer.getByRole("slider", { name: "Creation time" });
+  const map = explorer.getByRole("region", { name: "Memory map and timeline" });
+  await timeline.fill("1");
+  await jump.focus();
+  await page.keyboard.press("Enter");
+  await expect(details).toBeFocused();
+  await expect(details.locator("blockquote")).toHaveText("Independent review");
+  await expect(
+    details.getByRole("group", { name: "Manage memory" }),
+  ).toHaveCount(0);
+  await expect(details.getByText("View source trail")).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(details.getByText("Back to map")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(map).toBeFocused();
+  await expect(timeline).toHaveValue("1");
+  await explorer.getByText("Latest", { exact: true }).click();
+  await jump.click();
+  await expect(
+    details
+      .getByRole("group", { name: "Manage memory" })
+      .getByText("Edit tags"),
+  ).toBeVisible();
+  await expect(
+    details
+      .getByRole("group", { name: "Inspect evidence" })
+      .getByText("View source trail"),
+  ).toBeVisible();
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(
+      await explorer.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  }
+  await expect(jump).not.toBeVisible();
+});

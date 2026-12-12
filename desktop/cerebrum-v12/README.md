@@ -4,6 +4,8 @@
 
 In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`. **Home** returns to the current dashboard. The explorer requests up to 250 committed memories through the existing dashboard graph. Search covers loaded excerpts and metadata. **Connect agent** opens the existing setup assistant.
 
+On narrow screens, **Inspect selection** below the map pauses playback and moves focus to the selected memory. **Back to map** returns to the same timeline position. At **Latest**, use the evidence rows to inspect sources, task ownership or message references. Editing tags and reviewing a forget request are separate actions.
+
 **Live updates on** means the dashboard event stream is connected. Events prompt a fresh graph read; the explorer never adds records from event payloads. Routine updates and **Refresh** preserve the view, filters and selected memory when still visible. If an hour or thread falls outside the loaded window, choose **Show all hours** or **Exit thread**. Access, forget and recovery events clear the map and open evidence before reloading. A failed read clears the view; choose **Try again** once access or connectivity returns. While disconnected, use **Refresh** for a new snapshot. Reconnecting also requests a fresh graph. The stream is not an audit log and does not guarantee that every change has a corresponding event.
 
 Choose **Quick tour** to highlight the controls available in your current view. Use the left and right arrows or **Back** and **Next**. Playback pauses during the tour. **Esc** returns to your workspace with the filters intact. Opening evidence, looking up messages or starting agent setup takes a separate action.

@@ -126,7 +126,41 @@ function position(id) {
     120 * (rand() - 0.5),
   ];
 }
+const symbols = {
+  refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
+  tour: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16 8l-3 6-5 2 3-6z",
+  messages: "M5 4h14q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 2-2z M8 9h8 M8 13h5",
+  tasks: "M4 4h16v16H4z M8 12l3 3 5-6",
+  add: "M5 12h14M12 5v14",
+  agents:
+    "M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20v-1a7 5 0 0 1 14 0v1 M17 5q6 3 0 6 M18 14q4 1 4 6",
+  sources: "M4 3h12l4 4v14H4z M14 3v6h6 M8 12h8 M8 16h6",
+  thread:
+    "M6 7v10 M6 13q12 0 12-6 M9 4a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M9 20a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 4a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+};
+function icon(name) {
+  return html`<svg
+    aria-hidden="true"
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
+    <path d=${symbols[name]} />
+  </svg>`;
+}
+function jump(ref) {
+  ref.current?.focus({ preventScroll: true });
+  ref.current?.scrollIntoView({ block: "start" });
+}
+
 function Inspector({
+  inspector,
+  map,
   forget,
   record: n,
   utc,
@@ -148,11 +182,12 @@ function Inspector({
       Change the filters or move forward in time.
     </aside>`;
   const links = n.links.filter((l) => scope.has(l.id));
-  return html`<aside aria-label="Memory details">
+  return html`<aside aria-label="Memory details" tabindex="-1" ref=${inspector}>
     <div class="mx-row">
       <h2>Memory details</h2>
-      <small>Committed</small>
+      <small class="mx-committed">Committed</small>
     </div>
+    <button class="mx-jump" onClick=${() => jump(map)}>Back to map</button>
     <p>${n.domain} · ${n.memory_type || "Memory"}</p>
     <small>Record excerpt</small>
     <blockquote>${n.content}</blockquote>
@@ -174,27 +209,32 @@ function Inspector({
     </dl>
     ${
       inspect
-        ? html`<div class="mx-actions">
-            <button
-              data-tour="sources"
-              class="mx-primary"
-              onClick=${() => inspect("sources", n)}
-            >
-              View source trail
+        ? html`<div
+            class="mx-investigate"
+            role="group"
+            aria-label="Inspect evidence"
+          >
+            <button data-tour="sources" onClick=${() => inspect("sources", n)}>
+              ${icon("sources")}View source trail
             </button>
-            ${n.memory_type?.toLowerCase() === "task" && html`<button data-tour="ownership" onClick=${() => inspect("task", n)}>Task ownership</button>`}
+            ${n.memory_type?.toLowerCase() === "task" && html`<button data-tour="ownership" onClick=${() => inspect("task", n)}>${icon("tasks")}Task ownership</button>`}
             <button
               data-tour="mentions"
               onClick=${() => inspect("messages", n)}
             >
-              Find message references
+              ${icon("messages")}Find message references
             </button>
-            <button onClick=${() => inspect("tags", n)}>Edit tags</button>
-            ${forget.previous(n.id) ? html`<small>Forget request · ${forget.previous(n.id)}</small>` : html`<button disabled=${forget.sending} onClick=${() => inspect("forget", n)}>Review forget request</button>`}
           </div>`
         : html`<p>Choose Latest to inspect sources, tasks and messages.</p>`
     }
-    ${!start && links.length > 0 && html`<button data-tour="thread" class="mx-primary" onClick=${toggle}>Follow thread</button>`}
+    ${!start && links.length > 0 && html`<button data-tour="thread" class="mx-follow" onClick=${toggle}>${icon("thread")}Follow thread</button>`}
+    ${
+      inspect &&
+      html`<div class="mx-manage" role="group" aria-label="Manage memory">
+        <button onClick=${() => inspect("tags", n)}>Edit tags</button>
+        ${forget.previous(n.id) ? html`<small>Forget request · ${forget.previous(n.id)}</small>` : html`<button disabled=${forget.sending} onClick=${() => inspect("forget", n)}>Review forget request</button>`}
+      </div>`
+    }
     <h3>Recorded links · ${links.length}</h3>
     ${
       links.length
@@ -323,6 +363,12 @@ function Workspace({
   // Preserve an explicit selection on updates. If a focused thread drops
   // out of the bounded graph, don't silently widen to unrelated records.
   const missingStart = anchor && !matches.some((n) => n.id === anchor.id);
+  const inspector = useRef(),
+    map = useRef();
+  useLayoutEffect(() => {
+    const panel = inspector.current;
+    if (panel && !panel.contains(document.activeElement)) panel.scrollTop = 0;
+  }, [active?.id]);
   const previous = useRef(snapshot);
   useLayoutEffect(() => {
     if (previous.current === snapshot) return;
@@ -345,64 +391,70 @@ function Workspace({
   const domains = [
     ...new Set([...entries.map((n) => n.domain), domain].filter(Boolean)),
   ].sort();
-  return html` <div class="mx-row">
-      <div>
+  return html`<div class="mx-workspace-head">
+      <div class="mx-title">
         <h2>Explore memories</h2>
-        <small data-tour="scope" role="status"
-          >${records.length} of ${entries.length} loaded · Committed records
-          ${" · Retrieved " + loadedAt.toLocaleTimeString()}${partial || more ? " · Partial results" : ""}${busy ? " · Updating…" : connection === null ? "" : connection ? " · Live updates on" : " · Live updates disconnected"}</small
-        >
-      </div>
-      <div class="mx-row">
+        <button class="mx-guide" onClick=${() => setTour(true)}>
+          ${icon("tour")}Quick tour
+        </button>
         <button data-tour="refresh" disabled=${busy} onClick=${reload}>
-          Refresh
-        </button>
-        <button
-          data-tour="messages"
-          disabled=${cut !== null}
-          onClick=${() => inspect("messages")}
-        >
-          Search messages
-        </button>
-        <button
-          disabled=${cut !== null}
-          onClick=${() => {
-            if (active) setChosen(active.id);
-            inspect("board");
-          }}
-        >
-          Task board
-        </button>
-        <button
-          data-tour="create-task"
-          disabled=${cut !== null}
-          onClick=${() => {
-            if (active) setChosen(active.id);
-            inspect("create-task");
-          }}
-        >
-          New task
-        </button>
-        <button
-          disabled=${cut !== null}
-          onClick=${() => inspect("connections")}
-        >
-          Agent connections
-        </button>
-        <button
-          data-tour="connect"
-          onClick=${(event) => {
-            setPlay(false);
-            event.currentTarget.focus({ preventScroll: true });
-            connect();
-          }}
-        >
-          Connect agent
-        </button>
-        <button class="mx-primary" onClick=${() => setTour(true)}>
-          Quick tour
+          ${icon("refresh")}Refresh
         </button>
       </div>
+      <div class="mx-tools">
+        <div role="group" aria-label="Message tools">
+          <button
+            data-tour="messages"
+            disabled=${cut !== null}
+            onClick=${() => inspect("messages")}
+          >
+            ${icon("messages")}Search messages
+          </button>
+        </div>
+        <div role="group" aria-label="Task tools">
+          <button
+            disabled=${cut !== null}
+            onClick=${() => {
+              if (active) setChosen(active.id);
+              inspect("board");
+            }}
+          >
+            ${icon("tasks")}Task board
+          </button>
+          <button
+            data-tour="create-task"
+            disabled=${cut !== null}
+            onClick=${() => {
+              if (active) setChosen(active.id);
+              inspect("create-task");
+            }}
+          >
+            ${icon("add")}New task
+          </button>
+        </div>
+        <div role="group" aria-label="Agent tools">
+          <button
+            disabled=${cut !== null}
+            onClick=${() => inspect("connections")}
+          >
+            ${icon("agents")}Agent connections
+          </button>
+          <button
+            data-tour="connect"
+            onClick=${(event) => {
+              setPlay(false);
+              event.currentTarget.focus({ preventScroll: true });
+              connect();
+            }}
+          >
+            ${icon("add")}Connect agent
+          </button>
+        </div>
+      </div>
+      <small data-tour="scope" role="status"
+        >${records.length} of ${entries.length} loaded · Committed records
+        ${" · Retrieved " + loadedAt.toLocaleTimeString()}${partial || more ? " · Partial results" : ""}${busy ? " · Updating…" : connection === null ? "" : connection ? " · Live updates on" : " · Live updates disconnected"}</small
+      >
     </div>
     <div class="mx-row mx-search">
       <input
@@ -440,7 +492,13 @@ function Workspace({
     ${!missingStart && hours.size > 0 && !thread.length && html`<p role="alert">No loaded records remain in the selected hours. <button onClick=${() => chooseHours(new Set())}>Show all hours</button></p>`}
     <div class="mx-layout">
       <section>
-        <div class="mx-panel">
+        <div
+          class="mx-panel"
+          ref=${map}
+          tabindex="-1"
+          role="region"
+          aria-label="Memory map and timeline"
+        >
           ${anchor && html`<${ThreadRail} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
             records=${records}
@@ -448,6 +506,18 @@ function Workspace({
             scope=${scope}
             select=${select}
           />
+          ${
+            active &&
+            html`<button
+              class="mx-jump"
+              onClick=${() => {
+                setPlay(false);
+                jump(inspector);
+              }}
+            >
+              Inspect selection
+            </button>`
+          }
           <div class="mx-time" data-tour="time">
             <div class="mx-row">
               <b
@@ -505,6 +575,8 @@ function Workspace({
         </div>
       </section>
       <${Inspector}
+        inspector=${inspector}
+        map=${map}
         forget=${forget}
         utc=${utc}
         record=${active}
