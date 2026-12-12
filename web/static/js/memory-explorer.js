@@ -298,6 +298,36 @@ function Inspector({
   </aside>`;
 }
 
+// Compare only fresh projections in the same mounted workspace. A cached
+// subset can omit authorized records, so it must not replace the baseline.
+// Keep IDs only, never previous excerpts, and never infer creation from a diff.
+function useArrivals(snapshot, scope, latest) {
+  const previous = useRef();
+  const [batch, setBatch] = useState(null);
+  useLayoutEffect(() => {
+    if (snapshot.stale || snapshot.partial) {
+      setBatch(null);
+      if (snapshot.partial) previous.current = null;
+      return;
+    }
+    const prior = previous.current;
+    previous.current = new Set(snapshot.entries.map((n) => n.id));
+    if (!prior || !latest) return;
+    const ids = new Set([...scope.keys()].filter((id) => !prior.has(id)));
+    if (ids.size) setBatch({ ids, start: performance.now() });
+  }, [snapshot]);
+  // Dropping a filter or returning to Latest must not replay a cue.
+  useLayoutEffect(() => {
+    setBatch((current) => {
+      if (!latest || !current) return null;
+      const ids = new Set([...current.ids].filter((id) => scope.has(id)));
+      if (ids.size === current.ids.size) return current;
+      return ids.size ? { ...current, ids } : null;
+    });
+  }, [scope, latest]);
+  return [batch, () => setBatch(null)];
+}
+
 function Workspace({
   display,
   drill,
@@ -440,9 +470,27 @@ function Workspace({
     if (!anchor) return [...scope.values()];
     return [...scope.values()].reverse();
   }, [anchor, scope]);
+  const previous = useRef(snapshot);
+  const lastFocus = useRef();
+  const latest = cut === null && !play;
+  const [batch, dismiss] = useArrivals(snapshot, scope, latest);
+  const arrivals =
+    batch && latest && !snapshot.stale && !partial
+      ? records.filter((n) => batch.ids.has(n.id))
+      : [];
+  const nextArrival =
+    arrivals[
+      (arrivals.findIndex((n) => n.id === chosen) + 1) %
+        Math.max(1, arrivals.length)
+    ];
+  // Keep even the initially displayed memory in place on a live refresh.
+  // Timeline playback must still follow the current cutoff.
+  const retained =
+    previous.current !== snapshot && latest
+      ? scope.get(lastFocus.current)
+      : null;
   const active =
-    records.find((n) => n.id === chosen) ||
-    (anchor ? records.at(-1) : records[0]);
+    retained || scope.get(chosen) || (anchor ? records.at(-1) : records[0]);
   // Preserve an explicit selection on updates. If a focused thread drops
   // out of the bounded graph, don't silently widen to unrelated records.
   const missingStart = anchor && !matches.some((n) => n.id === anchor.id);
@@ -452,10 +500,13 @@ function Workspace({
     const panel = inspector.current;
     if (panel && !panel.contains(document.activeElement)) panel.scrollTop = 0;
   }, [active?.id]);
-  const previous = useRef(snapshot);
+  useLayoutEffect(() => {
+    lastFocus.current = active?.id;
+  }, [active]);
   useLayoutEffect(() => {
     if (previous.current === snapshot) return;
     previous.current = snapshot;
+    if (retained) setChosen(retained.id);
     if (request?.record) {
       const next = scope.get(request.record.id);
       if (!next || JSON.stringify(next) !== JSON.stringify(request.record))
@@ -607,6 +658,7 @@ function Workspace({
         >
           ${anchor && html`<${ThreadRail} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
+            arrivals=${nextArrival ? batch : null}
             loadedAt=${loadedAt}
             display=${display}
             records=${records}
@@ -614,6 +666,38 @@ function Workspace({
             scope=${scope}
             select=${select}
           />
+          ${
+            nextArrival &&
+            html`<div class="mx-row mx-arrivals">
+              <div>
+                <strong aria-live="polite"
+                  >${arrivals.length} new to this view</strong
+                >
+                <small
+                  >Highlighted on refresh. Filing dates may be earlier.</small
+                >
+              </div>
+              <div class="mx-row">
+                <button
+                  onClick=${() => {
+                    select(nextArrival.id);
+                    if (matchMedia("(max-width: 940px)").matches)
+                      requestAnimationFrame(() => jump(inspector));
+                  }}
+                >
+                  ${arrivals.length > 1 ? "Review next" : "Review memory"}
+                </button>
+                <button
+                  onClick=${() => {
+                    dismiss();
+                    map.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  Dismiss highlights
+                </button>
+              </div>
+            </div>`
+          }
           ${
             active &&
             html`<button
@@ -679,7 +763,7 @@ function Workspace({
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
         </div>
       </section>
       <${Inspector}

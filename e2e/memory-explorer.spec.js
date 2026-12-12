@@ -1282,6 +1282,143 @@ test("live graph coalesces events, respects rewound threads and catches up after
   );
 });
 
+test("arrival cues compare only refreshed IDs and keep the inspected memory in place", async ({
+  page,
+}) => {
+  let data = structuredClone(graph);
+  const send = await liveShell(page, (r) => r.fulfill({ json: data }));
+  const cue = page.locator(".mx-arrivals"),
+    labels = page.locator(".mx-arrival-label");
+  const current = page.locator(".memory-explorer aside blockquote");
+  await expect(cue).toHaveCount(0);
+  data.nodes[1].content = "Edited";
+  data.nodes.push(
+    {
+      ...data.nodes[0],
+      id: "late",
+      content: "Earlier report",
+      created_at: "2023-01-01T00:00:00Z",
+    },
+    {
+      ...data.nodes[3],
+      id: "now",
+      content: "Incoming review",
+      created_at: "2026-02-01T00:00:00Z",
+    },
+  );
+  await send("remember", "update");
+  await expect(cue).toContainText("2 new to this view");
+  await expect(labels).toHaveCount(2);
+  await expect(current).toContainText("Decision");
+  await expect(page.locator(".memory-explorer")).not.toContainText(
+    "Event payload",
+  );
+  const review = cue.getByText("Review next");
+  await review.press("Enter");
+  await expect(current).toHaveText("Incoming review");
+  await review.press("Space");
+  await expect(current).toHaveText("Earlier report");
+  await cue.getByText("Dismiss highlights").click();
+  await expect(cue).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Memory map and timeline" }),
+  ).toBeFocused();
+  await page.getByLabel("Search loaded memories").fill("Incoming");
+  await page.getByLabel("Search loaded memories").fill("");
+  await expect(labels).toHaveCount(0);
+  await expect(current).toHaveText("Earlier report");
+  data.nodes.push({ ...data.nodes[0], id: "follow", content: "Follow up" });
+  await page.locator('[data-tour="refresh"]').click();
+  await expect(cue).toContainText("1 new to this view");
+  data = { ...graph, nodes: graph.nodes.slice(0, 1), edges: [] };
+  await send("access");
+  await expect(page.locator(".mx-list button")).toHaveCount(1);
+  await expect(cue).toHaveCount(0);
+  await expect(page.locator(".memory-explorer")).not.toContainText(
+    "Earlier report",
+  );
+  data = graph;
+  await send("access");
+  await expect(page.locator(".mx-list button")).toHaveCount(4);
+  await expect(cue).toHaveCount(0);
+});
+test("arrival cues exclude cached gaps, partial reads and time travel", async ({
+  page,
+}) => {
+  await open(page);
+  const cue = page.locator(".mx-arrivals");
+  const refresh = async (data) => {
+    await page.route("**/memory/graph?*", (r) => r.fulfill({ json: data }), {
+      times: 1,
+    });
+    await page.getByText("Refresh", { exact: true }).click();
+    await expect(page.locator('[data-tour="refresh"]')).toBeEnabled();
+  };
+  const subset = { ...graph, nodes: graph.nodes.slice(0, 2), edges: [] };
+  await refresh({ ...subset, stale_cache: true });
+  await expect(page.getByRole("status")).toContainText("Cached map");
+  await refresh(graph);
+  await expect(page.locator(".mx-list button")).toHaveCount(4);
+  await expect(cue).toHaveCount(0);
+  await refresh({ ...subset, projection: { partial: true } });
+  await refresh(graph);
+  await expect(cue).toHaveCount(0);
+  await page.getByLabel("Creation time").fill("0");
+  await refresh({
+    ...graph,
+    nodes: [
+      ...graph.nodes,
+      { ...graph.nodes[1], id: "other", content: "Later arrival" },
+    ],
+  });
+  await page.getByText("Latest", { exact: true }).click();
+  await expect(page.locator(".mx-list")).toContainText("Later arrival");
+  await expect(cue).toHaveCount(0);
+});
+test("arrival ripple settles and large or reduced-motion refreshes stay static", async ({
+  page,
+}) => {
+  await open(page, denseScene(250));
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Link flow").selectOption("off");
+  await page.locator(".mx-options-toggle").click();
+  const frames = () => page.evaluate(() => window.framesDrawn);
+  async function add(size, amount) {
+    await page.route(
+      "**/memory/graph?*",
+      (r) => r.fulfill({ json: denseScene(size) }),
+      { times: 1 },
+    );
+    await page.getByText("Refresh", { exact: true }).click();
+    await expect(page.locator(".mx-arrivals")).toContainText(
+      amount + " new to this view",
+    );
+    await expect(page.locator("aside blockquote")).toHaveText("Finding 249");
+  }
+  const before = await frames();
+  await add(251, 1);
+  await page.waitForFunction((n) => window.framesDrawn > n + 4, before);
+  await page.waitForTimeout(840);
+  async function idle() {
+    await page.waitForTimeout(100);
+    const count = await frames();
+    await page.waitForTimeout(200);
+    expect(await frames()).toBe(count);
+  }
+  await idle();
+  await add(499, 248);
+  await idle();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await add(500, 1);
+  await idle();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText("Review memory", { exact: true }).press("Enter");
+  await expect(
+    page.getByRole("complementary", { name: "Memory details" }),
+  ).toBeFocused();
+  await expect(page.locator("aside blockquote")).toHaveText("Finding 499");
+});
+
 test("access changes hide open evidence, fence an older graph load and recover only from a fresh read", async ({
   page,
 }) => {

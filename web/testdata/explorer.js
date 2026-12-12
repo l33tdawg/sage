@@ -20,6 +20,11 @@
   try {
     (await until("Home", () => button("Try v12"))).click();
     await until("memory graph", () => find(".mx-list button"));
+    report("Checking: document visibility " + document.visibilityState);
+    if (document.hidden)
+      throw Error(
+        "The dashboard is hidden. A visible desktop session is required for repair polling and animation frames.",
+      );
     await until("aggregate historical repair", () =>
       find(".mx-repair")?.textContent.includes(
         "78 restored · 4 remaining · 1 preserved",
@@ -790,6 +795,19 @@
       !find("aside blockquote").textContent.includes("Second review")
     )
       throw Error("Live update reset selection or camera");
+    await until(
+      "newly visible memory highlighted",
+      () =>
+        find(".mx-arrival-label")
+          ?.closest("button")
+          .textContent.includes("Live review arrived") &&
+        document.querySelectorAll(".mx-arrival-label").length === 1,
+    );
+    button("Dismiss highlights").click();
+    await until(
+      "highlights cleared",
+      () => !find(".mx-arrivals") && !find(".mx-arrival-label"),
+    );
     button("Agent connections").click();
     const picker = await until("agent roster", () =>
       find(".mx-channels select"),

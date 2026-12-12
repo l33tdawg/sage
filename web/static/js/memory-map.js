@@ -77,7 +77,15 @@ function Links({
   </div>`;
 }
 
-function MemoryMap({ loadedAt, records, record, scope, select, display }) {
+function MemoryMap({
+  arrivals,
+  loadedAt,
+  records,
+  record,
+  scope,
+  select,
+  display,
+}) {
   const { value, change, unsaved } = display;
   const { flat, typed, opacity, colors, backing, text, signal } = value;
   const [open, show] = useState(false);
@@ -112,10 +120,11 @@ function MemoryMap({ loadedAt, records, record, scope, select, display }) {
     () => ({
       opacity,
       age: signal === "age",
+      arrivals,
       spin: spin && !flat && !reduced,
       flow: flat || reduced ? "off" : flow,
     }),
-    [opacity, spin, flow, flat, reduced, signal],
+    [opacity, spin, flow, flat, reduced, signal, arrivals],
   );
   // This is a display filter, never a change to thread membership or evidence.
   const visible = useMemo(

@@ -312,6 +312,30 @@
 .mx-layout dd {
   margin: 0;
 }
+.mx-arrivals {
+  padding: 12px 16px;
+  background: color-mix(in srgb, #edaa28 10%, transparent);
+  border-bottom: 1px solid var(--line);
+}
+.mx-arrivals small {
+  display: block;
+  color: var(--muted);
+}
+.mx-arrival-label {
+  margin-right: 8px;
+  color: var(--text);
+}
+.mx-arrival-label::before,
+.mx-arrivals strong::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: #ffbe57;
+  border: 1px solid #674308;
+  transform: rotate(45deg);
+  margin: 0 8px 0 2px;
+}
 .mx-list {
   margin-top: 16px;
 }

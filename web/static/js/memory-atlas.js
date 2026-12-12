@@ -111,6 +111,8 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     birth = -Infinity;
   let nodes = [],
     selected,
+    arrivals,
+    arrivalStart = -Infinity,
     ageLayout = false,
     origins,
     positions = [],
@@ -311,6 +313,9 @@ function mountAtlas(canvas, points, onSelect, onProject) {
         }
       }
     if (dense) ctx.stroke();
+    // A single outward ripple for a small refresh, independent of link flow.
+    // The diamond remains legible after the animation and under Reduce Motion.
+    const ripple = still ? 1 : clamp((now - arrivalStart) / 760, 0, 1);
     // Paint the selection last without changing the hit-test / DOM order.
     function drawNode(n) {
       const active = n === focus,
@@ -353,6 +358,36 @@ function mountAtlas(canvas, points, onSelect, onProject) {
         ctx.stroke();
         ctx.setLineDash([]);
       }
+      if (arrivals?.ids.has(n.id)) {
+        if (ripple < 1) {
+          ctx.globalAlpha = (1 - ripple) ** 2;
+          ctx.strokeStyle = "#ffbe57";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(
+            n.x,
+            n.y,
+            radius + 4 + 22 * (1 - (1 - ripple) ** 3),
+            0,
+            2 * Math.PI,
+          );
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        const x = n.x + radius + 3,
+          y = n.y - radius - 3;
+        ctx.fillStyle = "#ffbe57";
+        ctx.strokeStyle = "#172237";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 4);
+        ctx.lineTo(x + 4, y);
+        ctx.lineTo(x, y + 4);
+        ctx.lineTo(x - 4, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
       if (active) {
         ctx.strokeStyle = "white";
         ctx.lineWidth = 1.3;
@@ -365,7 +400,14 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     for (const n of positions) if (n !== focus) drawNode(n);
     if (focus) drawNode(focus);
     if (reproject) onProject?.(positions);
-    if (moving || (!drag && (vx || vy)) || phase < 1 || scanning || origins)
+    if (
+      moving ||
+      (!drag && (vx || vy)) ||
+      phase < 1 ||
+      ripple < 1 ||
+      scanning ||
+      origins
+    )
       schedule();
   }
   function rotate(dx, dy) {
@@ -452,7 +494,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       raf = 0;
       vx = vy = 0;
       drag = null;
-      layoutStart = birth = -Infinity;
+      arrivalStart = layoutStart = birth = -Infinity;
       // Don't replay inertia or an unfinished transition on return.
       yaw = camera.yaw;
       pitch = camera.pitch;
@@ -474,6 +516,17 @@ function mountAtlas(canvas, points, onSelect, onProject) {
   return {
     camera,
     configure(options) {
+      if (options.arrivals?.start !== arrivals?.start) {
+        arrivalStart =
+          options.arrivals &&
+          options.arrivals.ids.size <= 12 &&
+          onscreen &&
+          !document.hidden &&
+          !motion.matches
+            ? options.arrivals.start
+            : -Infinity;
+      }
+      arrivals = options.arrivals;
       spin = options.spin;
       opacity = options.opacity / 100;
       flow = options.flow;
