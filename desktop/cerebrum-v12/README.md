@@ -108,7 +108,7 @@ Expand a result to see the delivery deadline, claim and completion times when re
 
 Current governed nodes retain completion history without automatically creating journal memories. When a legacy message links to a visible committed system observation, the inspector shows its content, memory ID and hash. This link records completion. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
 
-The explorer shares its renderer with the offline study below. Direct message citations, complete handoff history and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
+The explorer shares its renderer with the offline study below. The live preview supports local direct message citations. Complete handoff history and the full guided practice flow still need verification before replacing the current dashboard.
 
 ## Offline design study
 
@@ -138,7 +138,7 @@ The browser column maps to scenarios in [memory-explorer.spec.js](../../e2e/memo
 
 | Legacy workflow | Live entry and browser evidence | Still to prove or build |
 | --- | --- | --- |
-| Brain, MRI and time | [Explorer](../../web/static/js/memory-explorer.js): rotate and zoom, 2D fallback, surface and link controls, UTC hour selection, rewind, playback, directed path and contributor navigation. Tests include keyboard, reduced motion and missing geometry. | Compare all legacy overlays, domain statistics and saved preferences. Measure dense scenes and frame pacing on Mac. |
+| Brain, MRI and time | [Explorer](../../web/static/js/memory-explorer.js): rotate and zoom, 2D fallback, surface and link controls, UTC hour selection, rewind, playback, directed path and contributor navigation. Tests include keyboard, reduced motion and missing geometry. | Compare all legacy overlays, domain statistics and saved preferences. Repeat the [dense scene profile](atlas-profile.md) in the installed Mac app and verify display pacing. |
 | Memory inspection | [Source trail](../../web/static/js/memory-lineage.js): full text, hashes, signers, declared sources and derivatives beyond the map. Follow a retained direct message to a citing memory and back, or search whole IDs in records, messages and replies. Test changed hash, access loss and Back. | Local direct message citations are checked at filing and on reveal. Verify the installed Mac flow and distinguish unavailable citations without disclosing restricted history. |
 | Search, editing and recovery | Search library reuses SearchPage. Browser cases cover late pages, denied selection, off-map records, tag readback, individual and bulk forget, ownership transfer and historical repair. | Compare semantic ranking, combined filters and pagination on a large live library; verify recovery after restart and partial bulk operations. |
 | Tasks | [Board](../../web/static/js/task-board.js): create, filter, reorder, replace planned work, assign, update status, drop and clear. Browser cases include duplicate names, conflicting snapshots, uncertain receipts and terminal history. | Check old and imported boards with mixed roles, simultaneous operators and restart. Do not infer who finished from current status or assignment. |

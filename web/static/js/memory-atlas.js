@@ -112,18 +112,25 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     selected,
     origins,
     positions = [],
+    index = new Map(),
+    focus,
+    neighbors = new Set(),
+    sources = [],
+    dense = false,
+    projected = false,
     paused = false,
     disposed = false;
+  let previousWidth, previousHeight, previousYaw, previousPitch, previousZoom;
   const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
   const schedule = () => {
-    if (!raf && !disposed && !paused && !document.hidden)
+    if (!raf && !disposed && !paused && onscreen && !document.hidden)
       raf = requestAnimationFrame(paint);
   };
   function paint(now) {
     raf = 0;
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
-    if (!w || !h || disposed || document.hidden) return;
+    if (!w || !h || disposed || document.hidden || !onscreen) return;
     const dt = clamp(now - last, 0, 40);
     last = now;
     const still = motion.matches || paused;
@@ -135,11 +142,15 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       yaw += dt * 0.00011;
     }
     if (still) vx = vy = 0;
-    if (!drag) {
-      camera.yaw += vx * dt;
-      camera.pitch += vy * dt;
-      vx *= Math.exp(-dt / 155);
-      vy *= Math.exp(-dt / 155);
+    if (!drag && (vx || vy)) {
+      // Integrate the decaying velocity over this frame. Using the initial
+      // velocity throughout would make identical flicks travel farther at 60 Hz.
+      const decay = Math.exp(-dt / 155);
+      const travel = 155 * (1 - decay);
+      camera.yaw += vx * travel;
+      camera.pitch += vy * travel;
+      vx *= decay;
+      vy *= decay;
       if (Math.abs(vx) + Math.abs(vy) < 0.00004) vx = vy = 0;
     }
     camera.pitch = clamp(camera.pitch, -1.2, 1.2);
@@ -179,35 +190,36 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     }
     const progress = still ? 1 : clamp((now - birth) / 420, 0, 1);
     if (progress === 1) origins = null;
-    positions = nodes.map((n) => {
-      const start = origins?.get(n.id);
-      const point = start
-        ? n.point.map(
-            (value, i) => value + (start[i] - value) * (1 - progress) ** 3,
-          )
-        : n.point;
-      const [x, y, z] = point,
-        depth = z * c - x * b;
-      return {
-        ...n,
-        point,
-        x: w / 2 + (x * c + z * b) * s,
-        y: h / 2 - (y * u - depth * v) * s,
-      };
-    });
-    const index = new Map(positions.map((n) => [n.id, n]));
-    const focus = index.get(selected);
-    const neighbors = new Set(
-      focus?.links.map((e) => e.id).filter((id) => index.has(id)),
-    );
-    // Dense neighborhoods wash out the selected point when hundreds of
-    // glows overlap. Stroke every arc in one pass and pulse the hub instead.
-    // In the roster overview each source owns its outgoing arcs. In all
-    // other views only the focused node supplies the edges to render.
-    const sources = focus ? [focus] : positions.filter((n) => n.overview);
-    const dense = focus
-      ? neighbors.size > 32
-      : sources.reduce((n, s) => n + s.links.length, 0) > 64;
+    // A flow pulse moves along fixed geometry. Reproject only for camera,
+    // viewport or graph changes and the final frame of a layout transition.
+    const reproject =
+      !projected ||
+      previousWidth !== w ||
+      previousHeight !== h ||
+      previousYaw !== yaw ||
+      previousPitch !== pitch ||
+      previousZoom !== zoom;
+    if (reproject) {
+      const remaining = (1 - progress) ** 3;
+      for (let i = 0; i < positions.length; i++) {
+        const n = positions[i],
+          target = nodes[i].point;
+        const start = origins?.get(n.id);
+        n.point = start
+          ? target.map((value, k) => value + (start[k] - value) * remaining)
+          : target;
+        const [x, y, z] = n.point,
+          depth = z * c - x * b;
+        n.x = w / 2 + (x * c + z * b) * s;
+        n.y = h / 2 - (y * u - depth * v) * s;
+      }
+      previousWidth = w;
+      previousHeight = h;
+      previousYaw = yaw;
+      previousPitch = pitch;
+      previousZoom = zoom;
+      projected = !origins;
+    }
     const repeat =
       !still &&
       onscreen &&
@@ -335,8 +347,9 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     }
     for (const n of positions) if (n !== focus) drawNode(n);
     if (focus) drawNode(focus);
-    onProject?.(positions);
-    if (moving || vx || vy || phase < 1 || scanning || origins) schedule();
+    if (reproject) onProject?.(positions);
+    if (moving || (!drag && (vx || vy)) || phase < 1 || scanning || origins)
+      schedule();
   }
   function rotate(dx, dy) {
     camera.yaw += dx;
@@ -380,6 +393,9 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     if (drag?.id !== e.pointerId) return;
     const click = e.type === "pointerup" && drag.distance <= 4;
     if (e.type !== "pointerup" || e.timeStamp - drag.stamp > 60) vx = vy = 0;
+    // Dragging may have stopped producing frames while the pointer rested.
+    // Coast only for time after release.
+    if (vx || vy) last = performance.now();
     drag = null;
     schedule();
     if (!click) return;
@@ -413,23 +429,29 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     opts,
   );
   motion.addEventListener("change", schedule, opts);
-  document.addEventListener(
-    "visibilitychange",
-    () => {
+  function syncVisibility() {
+    if (!onscreen || document.hidden) {
+      cancelAnimationFrame(raf);
+      raf = 0;
       vx = vy = 0;
-      if (document.hidden) {
-        cancelAnimationFrame(raf);
-        raf = 0;
-        birth = -Infinity;
-      } else schedule();
-    },
-    opts,
-  );
+      drag = null;
+      birth = -Infinity;
+      // Don't replay inertia or an unfinished transition on return.
+      yaw = camera.yaw;
+      pitch = camera.pitch;
+      zoom = camera.zoom;
+      projected = false;
+    } else if (paused) paint(performance.now());
+    else schedule();
+  }
+  document.addEventListener("visibilitychange", syncVisibility, opts);
   const observer = new ResizeObserver(schedule);
   observer.observe(canvas);
-  const visibility = new IntersectionObserver(([entry]) => {
-    onscreen = entry.isIntersecting;
-    if (onscreen && (spin || flow === "repeat")) schedule();
+  const visibility = new IntersectionObserver((entries) => {
+    const visible = entries[entries.length - 1].isIntersecting;
+    if (visible === onscreen) return;
+    onscreen = visible;
+    syncVisibility();
   });
   visibility.observe(canvas);
   return {
@@ -454,6 +476,23 @@ function mountAtlas(canvas, points, onSelect, onProject) {
           );
         }
       }
+      // Rebuild membership on every update, including filter or permission
+      // changes where the selection itself did not change.
+      positions = next.map((n) => ({ ...n, x: NaN, y: NaN }));
+      projected = false;
+      index = new Map(positions.map((n) => [n.id, n]));
+      focus = index.get(id);
+      neighbors = new Set(
+        focus?.links.map((e) => e.id).filter((id) => index.has(id)),
+      );
+      // Dense neighborhoods wash out the selected point when hundreds of
+      // glows overlap. Stroke every arc in one pass and pulse the hub instead.
+      // In the roster overview each source owns its outgoing arcs. In all
+      // other views only the focused node supplies the edges to render.
+      sources = focus ? [focus] : positions.filter((n) => n.overview);
+      dense = focus
+        ? neighbors.size > 32
+        : sources.reduce((n, s) => n + s.links.length, 0) > 64;
       selected = id;
       paused = instant;
       if (instant) {

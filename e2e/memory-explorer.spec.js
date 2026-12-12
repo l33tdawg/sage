@@ -5918,3 +5918,226 @@ for (const outcome of [
     },
   );
 }
+
+function denseScene(size) {
+  const nodes = Array.from({ length: size }, (_, i) => ({
+    ...graph.nodes[0],
+    id: "mem-" + i,
+    content: "Finding " + i,
+    created_at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+  }));
+  const edges = nodes.slice(1).flatMap((n, i) =>
+    [1, 4, 11]
+      .filter((delta) => delta <= i + 1)
+      .map((delta) => ({
+        source: n.id,
+        target: nodes[i + 1 - delta].id,
+        type: "supports",
+      })),
+  );
+  return { nodes, edges, continuation_required: true };
+}
+
+// Opt-in: run with SAGE_ATLAS_PROFILE=1 on an otherwise idle machine.
+// Timing is diagnostic, never a pass/fail threshold on shared CI hosts.
+if (process.env.SAGE_ATLAS_PROFILE)
+  for (const size of [250, 500]) {
+    test.describe("atlas profile " + size, () => {
+      test.use({
+        viewport: { width: 1440, height: 960 },
+        deviceScaleFactor: 2,
+      });
+      test("camera, flow and playback", async ({ page, browser }) => {
+        const scene = denseScene(size);
+        await page.addInitScript(() => {
+          const raf = window.requestAnimationFrame.bind(window);
+          window.samples = [];
+          window.requestAnimationFrame = (fn) =>
+            raf((t) => {
+              const before = window.framesDrawn,
+                start = performance.now();
+              fn(t);
+              if (window.framesDrawn > before)
+                window.samples.push([t, performance.now() - start]);
+            });
+        });
+        await open(page, scene);
+        const canvas = page.locator("canvas");
+        await page.locator(".mx-options-toggle").click();
+        await page.getByLabel("Link flow").selectOption("repeat");
+        const results = {
+          size,
+          version: browser.version(),
+          canvas: await canvas.evaluate((c) => [c.width, c.height]),
+        };
+        async function sample(name, action) {
+          await page.evaluate(() => (window.samples = []));
+          await action();
+          const rows = await page.evaluate(() => window.samples);
+          expect(rows.length).toBeGreaterThan(3);
+          function percentile(list, q) {
+            return +list
+              .sort((a, b) => a - b)
+              [Math.floor(list.length * q)].toFixed(2);
+          }
+          const cpu = rows.map((r) => r[1]);
+          const gaps = rows.slice(1).map((r, i) => r[0] - rows[i][0]);
+          results[name] = {
+            frames: rows.length,
+            p50: percentile(cpu, 0.5),
+            p95: percentile(cpu, 0.95),
+            gap95: percentile(gaps, 0.95),
+            over25: gaps.filter((g) => g > 25).length,
+          };
+        }
+        await page.waitForTimeout(400);
+        await sample("flow", () => page.waitForTimeout(1500));
+        await sample("focus", async () => {
+          await page.locator(".mx-list button.mx-item").nth(1).click();
+          await expect(page.locator("aside blockquote")).toHaveText(
+            "Finding " + (size - 2),
+          );
+          await page.waitForTimeout(650);
+        });
+        await page.getByText("Auto-rotate").click();
+        await sample("spin", () => page.waitForTimeout(1500));
+        const box = await canvas.boundingBox();
+        const x = box.x + box.width / 2,
+          y = box.y + box.height / 2;
+        await page.mouse.move(x - 110, y);
+        await page.mouse.down();
+        await sample("drag", () =>
+          page.mouse.move(x + 110, y + 35, { steps: 60 }),
+        );
+        await page.mouse.up();
+        await sample("zoom", async () => {
+          await page.getByRole("button", { name: "Zoom in" }).click();
+          await page.waitForTimeout(900);
+        });
+        const slider = page.getByRole("slider", { name: "Creation time" });
+        await slider.evaluate((s) => {
+          s.value = String(Number(s.max) - 3);
+          s.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await page.getByRole("button", { name: "Play", exact: true }).click();
+        await sample("playback", () => page.waitForTimeout(2700));
+        await expect.poll(() => slider.inputValue()).toBe(String(size - 2));
+        console.log("ATLAS", JSON.stringify(results));
+      });
+    });
+  }
+
+test("dense brain suspends offscreen and selects the painted memory after rotate, zoom and filtering", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const ctx = CanvasRenderingContext2D.prototype,
+      arc = ctx.arc,
+      clear = ctx.clearRect;
+    ctx.clearRect = function (...args) {
+      if (this.canvas.isConnected) window.dots = [];
+      return clear.apply(this, args);
+    };
+    ctx.arc = function (x, y, r, ...rest) {
+      if (this.canvas.isConnected && [2.4, 3.8, 4.5, 6].includes(r))
+        window.dots.push({ x, y });
+      return arc.call(this, x, y, r, ...rest);
+    };
+  });
+  await open(page, denseScene(500));
+  const canvas = page.locator("canvas");
+  const frames = () => page.evaluate(() => window.framesDrawn);
+  const idle = async () => {
+    await page.waitForTimeout(140);
+    const n = await frames();
+    await page.waitForTimeout(180);
+    expect(await frames()).toBe(n);
+  };
+  await canvas.press("ArrowRight");
+  await canvas.evaluate((c) => (c.style.transform = "translateX(-300vw)"));
+  await idle();
+  const hidden = await frames();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.waitForTimeout(120);
+  expect(await frames()).toBe(hidden);
+  await canvas.evaluate((c) => (c.style.transform = ""));
+  await page.waitForFunction((n) => window.framesDrawn > n, hidden);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await canvas.press("ArrowLeft");
+  await idle();
+  const box = await canvas.boundingBox();
+  const dot = await page.evaluate(() => ({
+    count: window.dots.length,
+    ...window.dots[0],
+  }));
+  expect(dot.count).toBe(500);
+  await page.mouse.click(box.x + dot.x, box.y + dot.y);
+  await expect(page.locator("aside blockquote")).toHaveText("Finding 498");
+  await page.getByLabel("Search loaded memories").fill("Finding 49");
+  // "49" also matches 149, 249, 349 and 449. Check the accessible list
+  // and canvas agree even though the focused ID did not change.
+  await expect(page.locator(".mx-list button.mx-item")).toHaveCount(15);
+  await expect.poll(() => page.evaluate(() => window.dots.length)).toBe(15);
+  await expect(page.locator("aside blockquote")).toHaveText("Finding 498");
+  await idle();
+});
+
+test("the same flick coasts the same distance across refresh rates", async ({
+  page,
+}) => {
+  await open(page);
+  const turns = await page.evaluate(async () => {
+    const { mountAtlas } = await import("/ui/js/memory-atlas.js");
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText =
+      "position:fixed;top:0;left:0;width:200px;height:200px";
+    document.body.append(canvas);
+    // Drive the real pointer handlers and camera with deterministic frame times.
+    canvas.setPointerCapture = () => {};
+    const original = requestAnimationFrame;
+    let next;
+    window.requestAnimationFrame = (cb) => {
+      next = cb;
+      return 12345;
+    };
+    function run(hz) {
+      next = null;
+      const atlas = mountAtlas(canvas, [], () => {});
+      atlas.configure({ spin: false, opacity: 0, flow: "off" });
+      const send = (name, x, ms) => {
+        const event = new PointerEvent(name, {
+          pointerId: 1,
+          isPrimary: true,
+          button: 0,
+          clientX: x,
+          clientY: 20,
+        });
+        Object.defineProperty(event, "timeStamp", { value: ms });
+        canvas.dispatchEvent(event);
+      };
+      send("pointerdown", 10, 0);
+      send("pointermove", 32, 16);
+      send("pointerup", 32, 17);
+      const start = performance.now();
+      for (let i = 0; i < 3 * hz && next; i++) {
+        const frame = next;
+        next = null;
+        frame(start + (i * 1000) / hz);
+      }
+      const result = { angle: atlas.camera.yaw, idle: !next };
+      atlas.dispose();
+      return result;
+    }
+    try {
+      return [run(30), run(60), run(120)];
+    } finally {
+      window.requestAnimationFrame = original;
+      canvas.remove();
+    }
+  });
+  for (const turn of turns) {
+    expect(turn.idle).toBe(true);
+    expect(turn.angle).toBeGreaterThan(0.7);
+    expect(Math.abs(turn.angle - turns[0].angle)).toBeLessThan(0.003);
+  }
+});
