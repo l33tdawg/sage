@@ -1,4 +1,4 @@
-import { ImportReview } from './import-review.js?v=1';
+import { ImportReview } from './import-review.js?v=2';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
@@ -7809,7 +7809,7 @@ function ImportPage({ sse }) {
                             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
                             <polyline points="22 4 12 14.01 9 11.01"/>
                         </svg>
-                        <h3>Import Complete</h3>
+                        <h3>Import results</h3>
                     </div>
                     <div class="import-results-stats">
                         ${result.imported != null && html`
@@ -7821,13 +7821,13 @@ function ImportPage({ sse }) {
                         ${result.skipped != null && result.skipped > 0 && html`
                             <div class="import-stat">
                                 <span class="import-stat-value import-stat-dim">${result.skipped}</span>
-                                <span class="import-stat-label">skipped (duplicates or empty)</span>
+                                <span class="import-stat-label">skipped or unconfirmed</span>
                             </div>
                         `}
                         ${result.errors && result.errors.length > 0 && html`
                             <div class="import-stat">
                                 <span class="import-stat-value import-stat-warn">${result.errors.length}</span>
-                                <span class="import-stat-label">errors</span>
+                                <span class="import-stat-label">review notes</span>
                             </div>
                             <div class="import-error-list">
                                 ${result.errors.slice(0, 5).map(e => html`<div class="import-error-item">${e}</div>`)}

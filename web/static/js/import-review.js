@@ -43,6 +43,43 @@ function matches(d, review) {
     d.imported + d.skipped <= review.total
   );
 }
+// A submission can reach a block while the memory still needs a vote.
+// Never infer a verdict from a progress event or a missing breakdown.
+function receiptRows(d) {
+  if (!Object.hasOwn(d, "outcomes")) return null;
+  const { local, proposed, committed, other, rejected, unknown } = d.outcomes;
+  if (
+    ![local, proposed, committed, other, rejected, unknown].every(count) ||
+    local + proposed + committed + other !== d.imported ||
+    rejected + unknown > d.skipped
+  )
+    throw Error();
+  return [
+    [committed, "Committed"],
+    [proposed, "Awaiting a vote"],
+    [local, "Saved locally · consensus not verified"],
+    [other, "Other status · check the library"],
+    [rejected, "Submission rejected"],
+    [unknown, "Outcome unknown"],
+    [d.skipped - rejected - unknown, "Skipped or not attempted"],
+  ].filter(([n]) => n > 0);
+}
+function Receipt({ result }) {
+  if (!result.rows)
+    return html`<p role="status">
+        ${result.imported} imported · ${result.skipped} skipped
+      </p>
+      <p>Memory status unavailable. Check the library before retrying.</p>`;
+  const { unknown, proposed } = result.outcomes;
+  return html`<div class="mi-receipt" role="status">
+    <p>Status at submission</p>
+    <ul>
+      ${result.rows.map(([n, label]) => html`<li><span>${label}</span><strong>${n.toLocaleString()}</strong></li>`)}
+    </ul>
+    ${proposed > 0 && html`<p>Votes can change these results. A repeat may be rejected if the same content is already on record.</p>`}
+    ${unknown > 0 && html`<p role="alert">Some submissions may have gone through. Check the library before importing again.</p>`}
+  </div>`;
+}
 const uncertain =
   "Import outcome unknown. Some memories may already have been added. Check the library before importing this file again.";
 const denied =
@@ -205,7 +242,7 @@ export function ImportReview({ sse, close, legacy }) {
         d.imported + d.skipped !== review.total
       )
         throw Error();
-      else set({ stage: "done", name, result: d });
+      else set({ stage: "done", name, result: { ...d, rows: receiptRows(d) } });
     } catch {
       if (!ctrl.signal.aborted) set({ stage: "failed", error: uncertain });
     }
@@ -278,7 +315,7 @@ export function ImportReview({ sse, close, legacy }) {
             ${backup ? "SAGE Backup" : review.source} · Showing
             ${review.previews.length} of ${total} · Preview valid for 10 minutes
           </p>
-          ${backup && html`<p>Restore recreates active memories with their content, domain, type and selected metadata. Forgotten memories stay forgotten. Connections, groups, access rules, credentials, settings and chain history are excluded.</p>`}
+          ${backup && html`<p>Restore recreates active memories with their content, domain and selected metadata. Facts and inferences keep their type. Other entries are submitted as observations. Forgotten memories stay forgotten. Connections, groups, access rules, credentials, settings and chain history are excluded.</p>`}
           <p>
             Each memory gets a new ID. Importing the same file again can create
             duplicates.
@@ -301,18 +338,7 @@ export function ImportReview({ sse, close, legacy }) {
           </p>
           <p>Leaving this view won’t undo submitted memories.</p>`
       }
-      ${
-        result &&
-        html`<p role="status">
-            <strong
-              >${result.imported} imported · ${result.skipped} skipped</strong
-            >
-          </p>
-          <p>
-            Imported counts reflect this node’s report. Memories may still be
-            awaiting consensus.
-          </p>`
-      }
+      ${result && html`<${Receipt} result=${result} />`}
       ${
         !waiting &&
         issues?.length > 0 &&

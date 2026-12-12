@@ -60,8 +60,11 @@
             button("Restore 1 memory"),
         )
       ).click();
-      await until("restore receipt", () =>
-        find(".mx-import")?.textContent.includes("1 imported · 0 skipped"),
+      await until(
+        "restore receipt",
+        () =>
+          find(".mi-receipt")?.textContent.includes("Saved locally") &&
+          find(".mi-receipt strong")?.textContent === "1",
       );
       find(".mx-import header button").click();
       await until(

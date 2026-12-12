@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,11 +32,24 @@ const (
 
 // importResult is the JSON response for an import operation.
 type importResult struct {
-	ProgressID string   `json:"progress_id,omitempty"`
-	Imported   int      `json:"imported"`
-	Skipped    int      `json:"skipped"`
-	Errors     []string `json:"errors"`
-	Source     string   `json:"source"`
+	Outcomes   importOutcomes `json:"outcomes"`
+	ProgressID string         `json:"progress_id,omitempty"`
+	Imported   int            `json:"imported"`
+	Skipped    int            `json:"skipped"`
+	Errors     []string       `json:"errors"`
+	Source     string         `json:"source"`
+}
+
+// Import counts are snapshots at submission time. A committed transaction
+// can still leave a proposed memory awaiting a vote. Rejected and Unknown
+// are subsets of Skipped for compatibility with classic Import.
+type importOutcomes struct {
+	Local     int `json:"local"`
+	Proposed  int `json:"proposed"`
+	Committed int `json:"committed"`
+	Other     int `json:"other"`
+	Rejected  int `json:"rejected"`
+	Unknown   int `json:"unknown"`
 }
 
 type importPreview struct {
@@ -127,6 +141,16 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 			"suggestion": "Ask your AI agent to read this document and use sage_remember or sage_reflect to store the key takeaways as memories. Raw documents don't make good memories — your agent can extract what matters.",
 		})
 		return
+	}
+
+	// Compare only within the upload. A global hash lookup here would
+	// reveal information about memories outside the operator's scope.
+	seen := make(map[[sha256.Size]byte]struct{}, len(records))
+	for _, rec := range records {
+		seen[sha256.Sum256([]byte(rec.Content))] = struct{}{}
+	}
+	if repeats := len(records) - len(seen); repeats > 0 {
+		parseErrors = append(parseErrors, fmt.Sprintf("Repeated content in this file: %d additional record(s). Domains and source details may differ. Each record will be submitted separately.", repeats))
 	}
 
 	// Generate import ID and cache the parsed records
@@ -262,6 +286,7 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 
 	total := len(records)
 	imported := 0
+	var outcomes importOutcomes
 	skipped := 0
 	// Authorization must precede embedding. A remote embedding provider is an
 	// external data boundary, so content for a domain the current actor cannot
@@ -299,11 +324,18 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 	var importVectors [][]float32
 	batchStart := -1
 	for i, rec := range records {
-		if h.embedder != nil && (batchStart < 0 || i >= batchStart+len(importVectors)) {
+		// A disconnected operator may have lost an in-flight response. Finish
+		// accounting for that submission, but do not start the next one.
+		if r.Context().Err() == nil && h.embedder != nil && (batchStart < 0 || i >= batchStart+len(importVectors)) {
 			batchStart = i
 			importVectors = embedImportRecordBatch(
 				r.Context(), h.embedder, records, importAuthErrors, batchStart,
 			)
+		}
+		if r.Context().Err() != nil {
+			skipped += total - i
+			parseErrors = append(parseErrors, "Import interrupted. Check the library before retrying.")
+			break
 		}
 		rec.SubmittingAgent = targetAgent
 		if rec.Content == "" {
@@ -331,6 +363,15 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 			}
 		}
 
+		// Only portable knowledge types belong on the memory import path.
+		// A backup cannot create a task with a fresh execution identity.
+		kind := tx.MemoryTypeObservation
+		switch rec.MemoryType {
+		case memory.TypeFact:
+			kind = tx.MemoryTypeFact
+		case memory.TypeInference:
+			kind = tx.MemoryTypeInference
+		}
 		// Broadcast on-chain MemorySubmit through CometBFT consensus.
 		// App-v23 imports execute as the exact current Root/Admin request actor,
 		// wait for commit, and trust only the consensus-materialized projection.
@@ -342,7 +383,7 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 					MemoryID:        rec.MemoryID,
 					ContentHash:     rec.ContentHash,
 					EmbeddingHash:   embeddingHash,
-					MemoryType:      tx.MemoryTypeObservation,
+					MemoryType:      kind,
 					DomainTag:       rec.DomainTag,
 					ConfidenceScore: rec.ConfidenceScore,
 					Content:         rec.Content,
@@ -362,12 +403,23 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 					parseErrors = append(parseErrors, fmt.Sprintf(
 						"import stopped at memory %s: not sent — the signing key is waiting for "+
 							"confirmation of an earlier submission whose outcome was lost; the remaining "+
-							"%d record(s) were not attempted. Nothing needs undoing; retry the import shortly.",
+							"%d record(s) were not attempted. Check earlier records before retrying.",
 						rec.MemoryID, remaining))
 					break
 				}
-				parseErrors = append(parseErrors,
-					fmt.Sprintf("memory %s: consensus rejected the import", rec.MemoryID))
+				if isIndeterminateCommitError(commitErr) {
+					outcomes.Unknown++
+					skipped += total - i
+					parseErrors = append(parseErrors, fmt.Sprintf("memory %s: submission outcome unknown. Check the library before retrying. Later records not attempted: %d.", rec.MemoryID, total-i-1))
+					break
+				}
+				var refusal *commitRefusal
+				if errors.As(commitErr, &refusal) {
+					outcomes.Rejected++
+					parseErrors = append(parseErrors, fmt.Sprintf("memory %s: consensus rejected the import", rec.MemoryID))
+				} else {
+					parseErrors = append(parseErrors, fmt.Sprintf("memory %s: submission failed before confirmation", rec.MemoryID))
+				}
 				skipped++
 				progress("processing")
 				continue
@@ -375,11 +427,20 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 			committed, readErr := h.store.GetMemory(r.Context(), rec.MemoryID)
 			if readErr != nil || committed == nil ||
 				committed.SubmittingAgent != controlActor.ID {
+				outcomes.Unknown++
 				parseErrors = append(parseErrors,
 					fmt.Sprintf("memory %s: committed projection could not be confirmed", rec.MemoryID))
 				skipped++
 				progress("processing")
 				continue
+			}
+			switch committed.Status {
+			case memory.StatusProposed:
+				outcomes.Proposed++
+			case memory.StatusCommitted:
+				outcomes.Committed++
+			default:
+				outcomes.Other++
 			}
 		} else {
 			// Legacy compatibility lane (pre-app-v23 chains only; app-v23 never
@@ -392,7 +453,7 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 					Timestamp: rec.CreatedAt,
 					MemorySubmit: &tx.MemorySubmit{
 						MemoryID: rec.MemoryID, ContentHash: rec.ContentHash,
-						EmbeddingHash: embeddingHash, MemoryType: tx.MemoryTypeObservation,
+						EmbeddingHash: embeddingHash, MemoryType: kind,
 						DomainTag: rec.DomainTag, ConfidenceScore: rec.ConfidenceScore,
 						Content: rec.Content, Classification: tx.ClearanceLevel(1),
 					},
@@ -425,9 +486,12 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 					parseErrors = append(parseErrors, fmt.Sprintf(
 						"import stopped at memory %s: not sent — the signing key is waiting for "+
 							"confirmation of an earlier submission whose outcome was lost; the remaining "+
-							"%d record(s) were not attempted. Nothing needs undoing; retry the import shortly.",
+							"%d record(s) were not attempted. Check earlier records before retrying.",
 						rec.MemoryID, remaining))
 					break
+				}
+				if syncErr != nil {
+					parseErrors = append(parseErrors, fmt.Sprintf("memory %s: network submission not confirmed. Check its status before retrying.", rec.MemoryID))
 				}
 			}
 			if insertErr := h.store.InsertMemory(r.Context(), rec); insertErr != nil {
@@ -436,6 +500,7 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 				progress("processing")
 				continue
 			}
+			outcomes.Local++
 		}
 		imported++
 
@@ -443,6 +508,7 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 	}
 	progress("complete")
 	writeJSONResp(w, http.StatusOK, importResult{
+		Outcomes:   outcomes,
 		ProgressID: pending.progressID,
 		Imported:   imported,
 		Skipped:    skipped,

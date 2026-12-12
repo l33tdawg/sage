@@ -4551,13 +4551,11 @@ async function importPanel(page) {
   const panel = page.locator(".mx-import");
   await expect(panel.locator(".mi-pick")).toBeFocused();
   const upload = async () => {
-    await panel
-      .locator("input")
-      .setInputFiles({
-        name: "notes.jsonl",
-        mimeType: "text/plain",
-        buffer: Buffer.from("sample"),
-      });
+    await panel.locator("input").setInputFiles({
+      name: "notes.jsonl",
+      mimeType: "text/plain",
+      buffer: Buffer.from("sample"),
+    });
     await expect(panel).toContainText("notes.jsonl");
     await panel.getByText("Preview file").click();
   };
@@ -4623,6 +4621,7 @@ for (const [outcome, message] of [
   [403, "permission"],
   ["lost", "outcome unknown"],
   ["wrong", "outcome unknown"],
+  ["inconsistent", "outcome unknown"],
 ]) {
   test(
     "explorer import never repeats confirmation: " + outcome,
@@ -4635,6 +4634,23 @@ for (const [outcome, message] of [
       await page.route("**/dashboard/import/confirm", (r) => {
         posts++;
         if (outcome === "lost") return r.abort();
+        if (outcome === "inconsistent")
+          return r.fulfill({
+            json: {
+              source: "sage-backup",
+              progress_id: "batch",
+              imported: 2,
+              skipped: 0,
+              outcomes: {
+                committed: 1,
+                proposed: 0,
+                other: 0,
+                local: 0,
+                rejected: 0,
+                unknown: 0,
+              },
+            },
+          });
         if (outcome === "wrong")
           return r.fulfill({
             json: {
@@ -4682,4 +4698,80 @@ test("explorer import discards previews on access changes and explains invalid f
   await expect(panel).toContainText("First observation");
   await send("access");
   await expect(panel).toHaveCount(0);
+});
+
+test("explorer import distinguishes submitted memories from votes and uncertain outcomes", async ({
+  page,
+}) => {
+  const { panel, upload } = await importPanel(page);
+  const previews = Array.from({ length: 6 }, (_, i) => ({
+    domain: "project",
+    content: "Observation " + i,
+  }));
+  await page.route("**/dashboard/import/preview", (r) =>
+    r.fulfill({
+      json: {
+        ...importSample,
+        total: 6,
+        previews,
+        errors: ["Repeated content in this file"],
+      },
+    }),
+  );
+  await page.route("**/dashboard/import/confirm", (r) =>
+    r.fulfill({
+      json: {
+        progress_id: "batch",
+        source: "sage-backup",
+        imported: 3,
+        skipped: 3,
+        outcomes: {
+          proposed: 2,
+          committed: 1,
+          local: 0,
+          other: 0,
+          rejected: 1,
+          unknown: 1,
+        },
+      },
+    }),
+  );
+  await upload();
+  await expect(panel).toContainText("Repeated content");
+  await panel.getByText("Restore 6 memories").click();
+  await expect(panel.locator(".mi-receipt li")).toHaveText([
+    "Committed1",
+    "Awaiting a vote2",
+    "Submission rejected1",
+    "Outcome unknown1",
+    "Skipped or not attempted1",
+  ]);
+  await expect(panel.getByRole("alert")).toContainText("Check the library");
+});
+test("explorer import cancellation discards a late preview before the next file", async ({
+  page,
+}) => {
+  const { panel, upload } = await importPanel(page);
+  let release;
+  await page.route("**/dashboard/import/preview", async (r) => {
+    if (!release) {
+      await new Promise((done) => (release = done));
+      await r.fulfill({ json: importSample }).catch(() => {});
+    } else
+      await r.fulfill({
+        json: {
+          ...importSample,
+          source: "claude",
+          import_id: "next",
+          progress_id: "next-batch",
+        },
+      });
+  });
+  await upload();
+  await expect.poll(() => !!release).toBe(true);
+  await panel.getByText("Cancel preview").click();
+  await upload();
+  await expect(panel.getByText("Import 2 memories")).toBeVisible();
+  release();
+  await expect(panel).not.toContainText("Review restore");
 });

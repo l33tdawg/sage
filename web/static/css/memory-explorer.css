@@ -2090,3 +2090,17 @@ dialog.mx-import {
   padding-left: 12px;
   margin-bottom: 10px;
 }
+
+.mx-import .mi-receipt ul {
+  margin: 10px 0;
+  padding: 0;
+}
+.mx-import .mi-receipt li {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 16px;
+}
+.mi-receipt strong {
+  font-variant-numeric: tabular-nums;
+}
