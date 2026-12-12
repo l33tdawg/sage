@@ -1442,6 +1442,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			})
 
 			r.Delete("/v1/dashboard/memory/{id}", h.handleDeleteMemory)
+			r.Post("/v1/dashboard/memory/{id}/forget", h.handleDeleteMemory)
 			r.Patch("/v1/dashboard/memory/{id}", h.handleUpdateMemory)
 			r.Post("/v1/dashboard/memory/bulk", h.handleBulkUpdateMemories)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/events", h.SSE.ServeHTTP)
@@ -3674,7 +3675,13 @@ func (h *DashboardHandler) handleDeleteMemory(w http.ResponseWriter, r *http.Req
 	if h.rejectInternalCerebrumMemory(w, r.Context(), id) {
 		return
 	}
-	if h.appV23IsActive() {
+	canonical := h.appV23IsActive()
+	// The explorer's reviewed action must never fall back to local deletion.
+	if r.Method == http.MethodPost && (!canonical || !h.matchesForgetReview(r, id)) {
+		writeError(w, http.StatusPreconditionFailed, "cannot verify reviewed memory")
+		return
+	}
+	if canonical {
 		actor, ok := h.requireAppV23ControlActor(w, r, true)
 		if !ok {
 			return

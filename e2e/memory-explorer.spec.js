@@ -1765,3 +1765,108 @@ test("mismatched tag responses never become an empty editable list", async ({
   );
   await expect(page.getByText("Save tags")).toHaveCount(0);
 });
+
+async function reviewForget(page) {
+  const tagRecord = {
+    id: "3",
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "Keep messages accessible from the task board.",
+    content_hash: "a".repeat(64),
+  };
+  await page.route("**/dashboard/memory/3/lineage", (route) =>
+    route.fulfill({
+      json: {
+        chain_id: "local",
+        record: tagRecord,
+        sources: [],
+        derivatives: [],
+        signers: [],
+      },
+    }),
+  );
+
+  await page.getByRole("button", { name: "Review forget request" }).click();
+  await expect(page.getByRole("dialog")).toContainText(tagRecord.content);
+  return page.getByRole("button", { name: "Submit forget request" });
+}
+test("forget receipt survives an early forget event without retaining withdrawn content", async ({
+  page,
+}) => {
+  let visible = graph;
+  const send = await liveShell(page, (r) => r.fulfill({ json: visible }));
+  let pending;
+  const requests = [];
+  await page.route("**/dashboard/memory/3/forget", (r) => {
+    requests.push(r.request().postDataJSON());
+    pending = r;
+  });
+  const submit = await reviewForget(page);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(requests).toEqual([]);
+  await page.getByRole("button", { name: "Review forget request" }).click();
+  await submit.click();
+  await expect.poll(() => requests.length).toBe(1);
+  visible = { nodes: [graph.nodes[1]], edges: [] };
+  await send("forget");
+  await expect(page.locator("blockquote")).toHaveText("Independent review");
+  await expect(page.locator(".mx-receipt")).toContainText("Submitting");
+  await pending.fulfill({
+    status: 202,
+    json: { status: "confirmation_pending" },
+  });
+  await expect(page.locator(".mx-receipt")).toContainText(
+    "Confirmation pending",
+  );
+  await expect(page.locator(".mx-receipt")).not.toContainText("Memory 3");
+  await expect(page.locator(".memory-explorer")).not.toContainText(
+    "Keep messages accessible",
+  );
+  visible = graph;
+  await send("access");
+  await expect(page.locator("blockquote")).toContainText("Decision");
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Review forget request" }),
+  ).toHaveCount(0);
+  expect(requests).toEqual([
+    { chain_id: "local", content_hash: "a".repeat(64) },
+  ]);
+});
+for (const [status, json, expected] of [
+  [200, { status: "challenge_opened" }, "Challenge opened"],
+  [
+    200,
+    { status: "consensus_submitted" },
+    "Deprecation has not been confirmed",
+  ],
+  [200, { status: "deprecated" }, "Deprecation confirmed"],
+  [
+    409,
+    { error: "memory deprecation was rejected: refused" },
+    "ledger rejected",
+  ],
+  [403, {}, "Not authorized"],
+  [412, {}, "could not be verified"],
+  [
+    503,
+    { error: "Not sent: restarting" },
+    "Signing is temporarily unavailable",
+  ],
+  [200, { status: "ok" }, "Outcome unknown"],
+  [0, {}, "Outcome unknown"],
+]) {
+  test(`forget review handles ${status} ${json.status || expected}`, async ({
+    page,
+  }) => {
+    await open(page);
+    await page.route("**/dashboard/memory/3/forget", (r) =>
+      status ? r.fulfill({ status, json }) : r.abort(),
+    );
+    const submit = await reviewForget(page);
+    await submit.click();
+    await expect(page.locator(".mx-receipt")).toContainText(expected);
+  });
+}

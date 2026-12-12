@@ -1178,7 +1178,26 @@
   }
 }
 
-.mx-tags .mx-tag-content {
+.mx-forget p:not(.mx-tag-content) {
+  white-space: normal;
+}
+.mx-receipt {
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.mx-receipt p {
+  margin: 6px 0;
+}
+.memory-explorer .mx-submit-forget,
+.memory-explorer .mx-submit-forget:not(:disabled):hover {
+  background: #ac2a27;
+  color: white;
+}
+.mx-evidence .mx-tag-content {
   max-height: 22dvh;
   overflow: auto;
   padding: 14px;

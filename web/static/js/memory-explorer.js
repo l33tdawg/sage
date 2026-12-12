@@ -5,6 +5,7 @@ import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
 import { MemoryTags } from "./memory-tags.js?v=1";
+import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
 import { MemoryMap } from "./memory-map.js?v=1";
 const { useRef, useLayoutEffect, useEffect, useMemo, useState } = preactHooks;
@@ -124,6 +125,7 @@ function position(id) {
   ];
 }
 function Inspector({
+  forget,
   record: n,
   utc,
   scope,
@@ -186,6 +188,7 @@ function Inspector({
               Find message references
             </button>
             <button onClick=${() => inspect("tags", n)}>Edit tags</button>
+            ${forget.previous(n.id) ? html`<small>Forget request · ${forget.previous(n.id)}</small>` : html`<button disabled=${forget.sending} onClick=${() => inspect("forget", n)}>Review forget request</button>`}
           </div>`
         : html`<p>Choose Latest to inspect sources, tasks and messages.</p>`
     }
@@ -206,6 +209,7 @@ function Inspector({
 }
 
 function Workspace({
+  forget,
   sse,
   busy,
   connection,
@@ -477,6 +481,7 @@ function Workspace({
         </div>
       </section>
       <${Inspector}
+        forget=${forget}
         utc=${utc}
         record=${active}
         empty=${!entries.length}
@@ -522,25 +527,31 @@ function Workspace({
             select=${select}
             close=${() => setRequest(null)}
           />`
-        : request.kind === "tags"
-          ? html`<${MemoryTags}
+        : request.kind === "forget"
+          ? html`<${ForgetReview}
               record=${request.record}
-              close=${(changed) => {
-                setRequest(null);
-                if (changed) reload();
-              }}
+              send=${forget.send}
+              close=${() => setRequest(null)}
             />`
-          : request.kind === "sources"
-            ? html`<${SourceTrail}
+          : request.kind === "tags"
+            ? html`<${MemoryTags}
                 record=${request.record}
-                close=${() => setRequest(null)}
+                close=${(changed) => {
+                  setRequest(null);
+                  if (changed) reload();
+                }}
               />`
-            : html`<${Evidence}
-                request=${request}
-                records=${records}
-                select=${select}
-                close=${() => setRequest(null)}
-              />`)
+            : request.kind === "sources"
+              ? html`<${SourceTrail}
+                  record=${request.record}
+                  close=${() => setRequest(null)}
+                />`
+              : html`<${Evidence}
+                  request=${request}
+                  records=${records}
+                  select=${select}
+                  close=${() => setRequest(null)}
+                />`)
     }`;
 }
 
@@ -632,7 +643,9 @@ function useGraph(sse) {
 
 function MemoryExplorer({ connect, library, initial, sse }) {
   const { snapshot, connected, busy, reload } = useGraph(sse);
+  const forget = useForget(snapshot, reload);
   return html`<div class="memory-explorer">
+    ${forget.notice}
     ${
       snapshot === null
         ? html`<p role="status">Loading committed memories…</p>`
@@ -643,6 +656,7 @@ function MemoryExplorer({ connect, library, initial, sse }) {
               </p>
               <button onClick=${reload}>Try again</button>`
           : html`<${Workspace}
+              forget=${forget}
               sse=${sse}
               snapshot=${snapshot}
               connect=${connect}

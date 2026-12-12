@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -16,6 +17,27 @@ import (
 // Reverse fan-out is unbounded. Never expose a raw cursor or count: either
 // would reveal the existence of records withheld from this view.
 const lineageChildWindow = 32
+
+// Repeat the anchor checks at submission. A stale graph or earlier lineage
+// response is not enough to authorize a challenge against the current record.
+func (h *DashboardHandler) matchesForgetReview(r *http.Request, id string) bool {
+	var reviewed struct {
+		Chain string `json:"chain_id"`
+		Hash  string `json:"content_hash"`
+	}
+	if h.LineageChainID == "" || h.BadgerStore == nil || h.AppV30ActiveFn == nil || !h.AppV30ActiveFn() ||
+		json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&reviewed) != nil ||
+		reviewed.Chain != h.LineageChainID {
+		return false
+	}
+	m, err := h.store.GetMemory(r.Context(), id)
+	if err != nil || m == nil || m.MemoryID != id || m.Status != memory.StatusCommitted ||
+		isCerebrumInternalMemoryDomain(m.DomainTag) || len(m.ContentHash) != 32 || reviewed.Hash != hex.EncodeToString(m.ContentHash) {
+		return false
+	}
+	disposition, err := h.classifyAppV23DashboardRecord(m)
+	return err == nil && disposition == store.MemoryProjectionExact
+}
 
 type lineageRecord struct {
 	ID        string    `json:"id"`
