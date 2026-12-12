@@ -46,7 +46,17 @@ function domainIndex(payload, entries) {
       (b.latest ?? -Infinity) - (a.latest ?? -Infinity) ||
       a.name.localeCompare(b.name),
   );
-  return { rows, aggregate };
+  // The total is a separate operator aggregate. Never substitute the
+  // loaded window, or sum up domain rows to invent a missing node total.
+  const total =
+    aggregate &&
+    Number.isSafeInteger(payload.total) &&
+    payload.total >= entries.length &&
+    rows.every((row) => row.count >= row.loaded) &&
+    rows.reduce((sum, row) => sum + row.count, 0) === payload.total
+      ? payload.total
+      : null;
+  return { rows, aggregate, total };
 }
 
 async function sharing(signal) {

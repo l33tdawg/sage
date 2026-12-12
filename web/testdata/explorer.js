@@ -20,6 +20,14 @@
   try {
     (await until("Home", () => button("Try v12"))).click();
     await until("memory graph", () => find(".mx-list button"));
+    const counts = () => find(".mx-map-summary summary")?.textContent;
+    await until(
+      "graph counts exclude layout edges",
+      () =>
+        counts()?.includes("3 memories") &&
+        counts().includes("1 link") &&
+        counts().includes("1 domain"),
+    );
     report("Checking: document visibility " + document.visibilityState);
     if (document.hidden)
       throw Error(
@@ -820,6 +828,7 @@
       !find("aside blockquote").textContent.includes("Second review")
     )
       throw Error("Live update reset selection or camera");
+    await until("live map counts", () => counts()?.includes("4 memories"));
     await until(
       "newly visible memory highlighted",
       () =>

@@ -6737,6 +6737,79 @@ const fieldGraph = {
   edges: [],
 };
 
+test("map counts separate loaded records, visible evidence and node inventory", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const data = coloredGraph();
+  data.total = 90;
+  data.domain_counts = { Design: 80, Delivery: 6, Research: 4 };
+  data.nodes.forEach((n, i) => (n.corroboration_count = [4, 3, 5, null][i]));
+  const deny = await open(page, data);
+  const panel = page.locator(".mx-map-summary"),
+    summary = panel.locator("summary");
+  await expect(summary).toContainText("4 memories");
+  await expect(summary).toContainText("3 domains");
+  await expect(summary).toContainText("3 links");
+  await expect(summary).toContainText("At least 2 backed by 4+ agents");
+  await summary.press("Enter");
+  await expect(panel).toContainText("90 on this node");
+  await expect(panel).toContainText(
+    "4 committed records loaded before filters",
+  );
+  await expect(panel).toContainText("More records may be available");
+  await expect(panel).toContainText("unavailable for 1 of 4");
+  await page.locator(".mx-list").getByText("Independent review").click();
+  await page.getByText("2D links", { exact: true }).click();
+  await expect(summary).toContainText("Diagram counts");
+  await expect(summary).toContainText("3 memories");
+  await expect(summary).toContainText("2 domains");
+  await expect(summary).toContainText("3 links");
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Map links").selectOption("typed");
+  await expect(summary).toContainText("2 memories");
+  await expect(summary).toContainText("2 links");
+  await expect(summary).toContainText("1 backed by 4+ agents");
+  await expect(summary).not.toContainText("At least");
+  await page.getByText("3D brain", { exact: true }).click();
+  await page.getByLabel("Creation time").fill("0");
+  await expect(summary).toContainText("1 memory");
+  await expect(summary).toContainText("0 links");
+  await expect(panel).toContainText("90 on this node");
+  await page.getByRole("searchbox").fill("nonexistent");
+  await expect(summary).toContainText("0 memories");
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  deny();
+  await page.getByText("Refresh", { exact: true }).click();
+  await expect(panel).toHaveCount(0);
+});
+test("map counts reject contradictory totals and distinguish partial or cached inventory", async ({
+  page,
+}) => {
+  await open(page, { ...graph, total: 888, domain_counts: { Design: 4 } });
+  const panel = page.locator(".mx-map-summary");
+  await panel.locator("summary").click();
+  await expect(panel).toContainText("Corroborations unknown");
+  await expect(panel).toContainText("Inventory total unavailable");
+  await expect(panel).not.toContainText("888");
+  await page.route("**/memory/graph?*", (r) =>
+    r.fulfill({
+      json: {
+        ...graph,
+        total: 33,
+        domain_counts: { Design: 33 },
+        projection: { partial: true },
+        stale_cache: true,
+      },
+    }),
+  );
+  await page.getByText("Refresh", { exact: true }).click();
+  await expect(panel).toContainText("Cached inventory · 33 on this node");
+  await expect(panel).toContainText("Counts may be incomplete");
+});
+
 test("domain browser loads beyond the overview, preserves cutoff and restores fresh filters on Back", async ({
   page,
 }) => {
@@ -6783,6 +6856,9 @@ test("domain browser loads beyond the overview, preserves cutoff and restores fr
   await page.keyboard.press("Enter");
   const back = page.getByRole("button", { name: /Back to overview/ });
   await expect(back).toBeFocused();
+  await expect(page.locator(".mx-map-summary")).toContainText(
+    "18 in this domain",
+  );
   await expect(page.locator("aside blockquote")).toHaveText("Field study 0");
   await expect(page.locator(".mx-list")).not.toContainText("Field study 3");
   await page.getByRole("button", { name: "Refresh", exact: true }).click();

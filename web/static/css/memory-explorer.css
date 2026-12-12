@@ -1290,6 +1290,50 @@
   ) {
   font-size: var(--mx-label);
 }
+.mx-map-summary {
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.mx-map-summary summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  cursor: pointer;
+  padding: 12px 16px;
+}
+.mx-map-summary summary::-webkit-details-marker {
+  display: none;
+}
+.mx-map-summary summary:hover {
+  background: var(--bg-hover);
+}
+.mx-map-summary strong,
+.mx-map-summary b {
+  color: var(--text);
+}
+.mx-map-summary strong::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  margin: 0 0 3px 9px;
+  transform: rotate(45deg);
+}
+.mx-map-summary[open] strong::after {
+  transform: rotate(225deg);
+  margin-bottom: 0;
+}
+.mx-map-summary > div {
+  padding: 0 16px 12px;
+}
+.mx-map-summary > div p {
+  margin: 6px 0 0;
+}
 .mx-domain-key {
   font-size: 13px;
   padding: 10px 16px;

@@ -1,6 +1,8 @@
 import {
   domainColor,
   DomainLegend,
+  MapSummary,
+  mapFigures,
   swatch,
   backingLabel,
   signalLabel,
@@ -79,13 +81,15 @@ function Links({
 
 function MemoryMap({
   arrivals,
-  loadedAt,
+  snapshot,
+  drill,
   records,
   record,
   scope,
   select,
   display,
 }) {
+  const { loadedAt } = snapshot;
   const { value, change, unsaved } = display;
   const { flat, typed, opacity, colors, backing, text, signal } = value;
   const [open, show] = useState(false);
@@ -144,6 +148,10 @@ function MemoryMap({
     [records, typed, colors, backing, signal, loadedAt],
   );
   const focus = visible.find((n) => n.id === record?.id);
+  const figures = useMemo(
+    () => mapFigures(visible, flat ? focus : null, scope, flat),
+    [visible, flat ? focus : null, scope, flat],
+  );
   const key = new Map();
   for (const link of focus?.links || [])
     if (scope.has(link.id)) key.set(link.label, link.color);
@@ -301,6 +309,13 @@ function MemoryMap({
       />
     </div>
     ${flat && html`<div class="mx-flat"><${Links} signal=${signal} loadedAt=${loadedAt} backing=${backing} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    <${MapSummary}
+      figures=${figures}
+      snapshot=${snapshot}
+      drill=${drill}
+      flat=${flat}
+      typed=${typed}
+    />
     ${
       !flat &&
       signal !== "none" &&
@@ -316,7 +331,7 @@ function MemoryMap({
       </small>`
     }
     ${backing && !flat && html`<small class="mx-map-key mx-backing">Larger points mean more corroborating agents, up to 4+. Zero and unknown share the smallest size. See the list for exact counts.</small>`}
-    ${colors && html`<${DomainLegend} records=${visible} focus=${focus} scope=${scope} display=${display} />`}
+    ${colors && html`<${DomainLegend} rows=${figures.rows} display=${display} />`}
     ${!flat && key.size > 0 && html`<div class="mx-map-key" aria-label="Links for selected memory">${[...key].map(([label, color]) => html`<span><i style=${{ background: color }}></i>${label}</span>`)}</div>`}
     ${!flat && typed && focus && !key.size && html`<small class="mx-map-key">No typed links visible for this memory.</small>`}
   </div>`;

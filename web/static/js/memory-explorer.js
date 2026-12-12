@@ -660,7 +660,8 @@ function Workspace({
           ${anchor && html`<${ThreadRail} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
             arrivals=${nextArrival ? batch : null}
-            loadedAt=${loadedAt}
+            snapshot=${snapshot}
+            drill=${drill}
             display=${display}
             records=${records}
             record=${active}

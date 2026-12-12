@@ -1,4 +1,4 @@
-const { useState, useRef, useMemo, useLayoutEffect } = preactHooks;
+const { useState, useRef, useLayoutEffect } = preactHooks;
 const html = window.html;
 
 // Persist display choices only. In particular no domain labels, selected IDs,
@@ -280,23 +280,110 @@ export function PanelDivider({ display, details = false, rows }) {
   />`;
 }
 
-export function DomainLegend({ records, focus, scope, display }) {
-  const { flat, legend } = display.value;
-  const rows = useMemo(() => {
-    const counts = new Map();
-    function count(n) {
-      counts.set(n.domain, (counts.get(n.domain) || 0) + 1);
+// Each recorded edge is indexed at both endpoints. In 3D count only its
+// source, even when the selected point draws a smaller neighborhood. In
+// 2D count each incident edge but count the other memory only once.
+export function mapFigures(records, focus, scope, flat) {
+  const counts = new Map();
+  let memories = 0,
+    links = 0,
+    backed = 0,
+    unknown = 0;
+  function count(n) {
+    memories++;
+    counts.set(n.domain, (counts.get(n.domain) || 0) + 1);
+    if (n.corroboration_count == null) unknown++;
+    else if (n.corroboration_count >= 4) backed++;
+  }
+  if (!flat) {
+    for (const n of records) {
+      count(n);
+      for (const link of n.links) if (link.out && scope.has(link.id)) links++;
     }
-    // A 2D diagram can show several relationships to the same memory.
-    if (flat) {
-      if (focus) {
-        count(focus);
-        const peers = new Set(focus.links.map((link) => link.id));
-        for (const id of peers) if (scope.has(id)) count(scope.get(id));
-      }
-    } else for (const n of records) count(n);
-    return [...counts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b));
-  }, [records, focus, scope, flat]);
+  } else if (focus) {
+    count(focus);
+    const peers = new Set();
+    for (const link of focus.links) {
+      if (!scope.has(link.id)) continue;
+      links++;
+      if (!peers.has(link.id)) count(scope.get(link.id));
+      peers.add(link.id);
+    }
+  }
+  const rows = [...counts].sort(
+    ([a, x], [b, y]) => y - x || a.localeCompare(b),
+  );
+  return {
+    memories,
+    links,
+    domains: counts.size - Number(counts.has("")),
+    backed,
+    unknown,
+    rows,
+  };
+}
+
+export function MapSummary({ figures, snapshot, drill, flat, typed }) {
+  const { memories, links, domains, backed, unknown } = figures;
+  const { entries, more, partial, stale, domains: inventory } = snapshot;
+  const local = drill ? inventory.rows.find((row) => row.name === drill) : null;
+  const total = drill
+    ? local?.count >= entries.length
+      ? local.count
+      : null
+    : inventory.total;
+  const explanation = [
+    flat
+      ? "The diagram counts the selection and its direct neighbors once each."
+      : "Counts cover the filtered map. The brain draws only links to the selection.",
+    typed
+      ? "Only typed links count."
+      : "Links include recorded parent relationships.",
+    "Sharing a domain does not count as a link.",
+  ].join(" ");
+  const coverage = [
+    entries.length.toLocaleString() +
+      (entries.length === 1 ? " committed record" : " committed records") +
+      " loaded before filters.",
+    more && "More records may be available.",
+    total == null
+      ? "Inventory total unavailable."
+      : (stale ? "Cached inventory" : "Inventory") +
+        " · " +
+        total.toLocaleString() +
+        (drill ? " in this domain" : " on this node") +
+        ". Includes all visible statuses except deprecated.",
+    partial && "Some records are hidden. Counts may be incomplete.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const metric = (n, singular, plural) =>
+    html`<span
+      ><b>${n.toLocaleString()}</b>${" " + (n === 1 ? singular : plural)}</span
+    >`;
+  return html`<details class="mx-map-summary">
+    <summary>
+      <strong>${flat ? "Diagram counts" : "Map counts"}</strong>
+      ${metric(memories, "memory", "memories")}
+      ${metric(domains, "domain", "domains")} ${metric(links, "link", "links")}
+      <span
+        >${unknown === memories && unknown ? "Corroborations unknown" : html`<b>${(unknown ? "At least " : "") + backed.toLocaleString()}</b> backed by 4+ agents`}</span
+      >
+    </summary>
+    <div>
+      <p>${explanation}</p>
+      <p>
+        4+ means at least four distinct agents backed a memory. It is not a
+        voting
+        threshold.${unknown ? " Corroboration counts unavailable for " + unknown.toLocaleString() + " of " + memories.toLocaleString() + (memories === 1 ? " memory." : " memories.") : ""}
+      </p>
+      <p>${coverage}</p>
+    </div>
+  </details>`;
+}
+
+export function DomainLegend({ rows, display }) {
+  const { flat, legend } = display.value;
   if (!rows.length) return null;
   return html`<div class="mx-domain-key">
     <button
