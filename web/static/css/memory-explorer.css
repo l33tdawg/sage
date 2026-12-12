@@ -2242,6 +2242,9 @@ dialog.mx-import {
   margin-top: 4px;
 }
 
+.mx-access p {
+  white-space: normal;
+}
 .mx-access code {
   white-space: normal;
 }
@@ -2264,6 +2267,43 @@ dialog.mx-import {
   color: var(--text);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+.mx-local-groups {
+  margin: 16px 0;
+}
+.mx-local-groups h4 {
+  margin: 0;
+}
+.mx-local-groups p {
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.mx-local-groups ul {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.mx-local-groups li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.mx-access .mx-local-groups a {
+  text-decoration: none;
+}
+.mx-local-groups a strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.mx-local-groups small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
 }
 .mx-channels .mx-contact {
   border: 1px solid var(--line);

@@ -1,3 +1,4 @@
+import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { fetchAppV23Access } from "./api.js";
 import { accessControlHash } from "./access-controls-ui.js";
 
@@ -55,8 +56,109 @@ function selectPolicy(data, id) {
     role,
     profile,
     clearance: a.clearance,
+    groups: memberships(data, id),
+    profileKey: a.profile,
     home: home || "None recorded",
   };
+}
+
+// Limits and canonical ordering follow internal/store/appv23_local_rbac.go.
+// Match only local membership. Federated readers are separate, even if an
+// identifier happens to match. Do not infer a missing tier from the role.
+function memberships(data, id) {
+  if (data.group_authority_active === false)
+    return { message: "Explicit group rules aren’t active on this node." };
+  const unknown = {
+    message: "Couldn’t verify local groups. Reopen this review to check again.",
+  };
+  if (
+    data.group_authority_active !== true ||
+    !Array.isArray(data.groups) ||
+    data.groups.length > 256
+  )
+    return unknown;
+  const active = new Map();
+  for (const a of data.agents) {
+    if (!a?.agent_id || active.has(a.agent_id)) return unknown;
+    active.set(
+      a.agent_id,
+      a.enrollment_active === true &&
+        a.needs_approval === false &&
+        a.needs_reauthorization === false &&
+        a.status !== "removed",
+    );
+  }
+  const seen = new Set(),
+    rows = [];
+  for (const g of data.groups) {
+    if (
+      typeof g?.group_id !== "string" ||
+      !/^[a-z0-9_.-]{1,64}$/.test(g.group_id) ||
+      seen.has(g.group_id) ||
+      !Array.isArray(g.members) ||
+      g.members.length > 64 ||
+      g.members.some(
+        (m, i) =>
+          typeof m !== "string" || !m || (i > 0 && m <= g.members[i - 1]),
+      )
+    )
+      return unknown;
+    seen.add(g.group_id);
+    if (!g.members.includes(id)) continue;
+    const tier = APPV26_GROUP_AUTHORITY_OPTIONS.find(
+      (t) => t.key === g.member_authority,
+    );
+    if (
+      !tier ||
+      typeof g.name !== "string" ||
+      !Number.isSafeInteger(g.revision) ||
+      g.revision < 1 ||
+      rows.length >= 16
+    )
+      return unknown;
+    rows.push({
+      id: g.group_id,
+      name: g.name.trim(),
+      revision: g.revision,
+      rule: g.members.every((m) => active.get(m)) ? tier.name : null,
+      solo: g.members.length === 1,
+    });
+  }
+  return rows.length ? { rows } : { message: "No local group memberships." };
+}
+
+function LocalGroups({ groups, profile }) {
+  return html`<section class="mx-local-groups" aria-label="Local access groups">
+    <h4>Local access groups</h4>
+    ${
+      groups.message
+        ? html`<p>${groups.message}</p>`
+        : html` <p>
+              Group rules apply to other members’ own domains, not shared
+              domains. If two agents share several groups, the strongest rule
+              applies.
+            </p>
+            ${profile === "read_only" ? html`<p>Read-only blocks changes even when a group allows them.</p>` : profile === "companion" ? html`<p>Companion limits writes to this agent’s home domain.</p>` : null}
+            <ul>
+              ${groups.rows.map(
+                (g) =>
+                  html`<li key=${g.id}>
+                    <a
+                      href=${"#" + accessControlHash({ tab: "groups", item: g.id })}
+                      ><strong>${g.name || g.id}</strong>
+                      <small
+                        >${(g.name ? g.id + " · " : "") + "Revision " + g.revision}</small
+                      ></a
+                    >
+                    <span
+                      ><span>${g.rule || "Membership needs review"}</span
+                      >${g.solo && html`<small>No other local members</small>`}</span
+                    >
+                  </li>`,
+              )}
+            </ul>`
+    }
+  </section>`;
 }
 
 function Policy({ id }) {
@@ -95,8 +197,12 @@ function Policy({ id }) {
                   </dl>
                   <p>
                     Access to a specific memory also depends on its
-                    classification, ownership and grants.
-                  </p>`
+                    classification, ownership, grants and profile restrictions.
+                  </p>
+                  <${LocalGroups}
+                    groups=${policy.groups}
+                    profile=${policy.profileKey}
+                  />`
               }
               <a
                 href=${policy.pending ? "#/network" : "#" + accessControlHash({ item: id })}

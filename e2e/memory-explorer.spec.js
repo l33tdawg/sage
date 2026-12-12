@@ -5271,3 +5271,133 @@ test("agent access keeps a long home domain and identity readable on a phone", a
     true,
   );
 });
+
+const localGroup = {
+  name: "Research",
+  group_id: "lab_a",
+  members: ["Atlas", "Mira"],
+  revision: 3,
+  member_authority: "read",
+};
+function groupState(...groups) {
+  return {
+    ...accessState(enrolled, { ...enrolled, agent_id: "Atlas" }),
+    group_authority_active: true,
+    groups,
+  };
+}
+test("agent access links duplicate names by local group ID and revision with the keyboard", async ({
+  page,
+}) => {
+  const data = groupState(
+    localGroup,
+    {
+      ...localGroup,
+      group_id: "lab_b",
+      revision: 9,
+      member_authority: "read_write_modify",
+    },
+    {
+      ...localGroup,
+      group_id: "lab_c",
+      members: ["Mira"],
+      member_authority: "read_write",
+    },
+    {
+      ...localGroup,
+      group_id: "remote",
+      members: ["Atlas"],
+      federated_members: [{ agent_id: "Mira" }],
+    },
+  );
+  const { box, toggle } = await reviewAccess(page, (r) =>
+    r.fulfill({ json: data }),
+  );
+  await toggle.press("Enter");
+  const list = box.getByRole("region", { name: "Local access groups" });
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list).not.toContainText("remote");
+  await expect(
+    list
+      .getByRole("listitem")
+      .filter({ hasText: "lab_a" })
+      .getByText("Read", { exact: true }),
+  ).toBeVisible();
+  await expect(list.getByText("No other local members")).toBeVisible();
+  await expect(list.getByText("Read + write", { exact: true })).toBeVisible();
+  const second = list.getByRole("link", {
+    name: /Research.*lab_b.*Revision 9/,
+  });
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(second).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/access\?tab=groups&item=lab_b&group=lab_b/);
+  await expect(
+    page
+      .getByRole("dialog", { name: "Edit Access Group Research" })
+      .getByRole("combobox", { name: "Permissions for members of Research" }),
+  ).toHaveValue("read_write_modify");
+});
+test("agent access separates group rules from restrictions and clears them on withdrawal", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const data = groupState({
+    ...localGroup,
+    member_authority: "read_write_modify",
+    group_id: "a".repeat(64),
+  });
+  data.agents[0] = {
+    ...enrolled,
+    profile: "read_only",
+    home_domain: undefined,
+  };
+  const { box, toggle, send } = await reviewAccess(page, (r) =>
+    r.fulfill({ json: data }),
+  );
+  await toggle.click();
+  await expect(box).toContainText("Read-only blocks changes");
+  await expect(box).toContainText("Read + write + modify");
+  expect(await box.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await send("access");
+  await expect(box).toHaveCount(0);
+});
+test("agent access distinguishes missing, disabled, stale and empty group permissions", async ({
+  page,
+}) => {
+  let current;
+  const stale = groupState(localGroup);
+  stale.agents[1] = {
+    ...stale.agents[1],
+    enrollment_active: false,
+    needs_approval: true,
+  };
+  const invalid = "Couldn’t verify local groups";
+  const { box, toggle } = await reviewAccess(page, (r) =>
+    r.fulfill({ json: current }),
+  );
+  for (const [data, message] of [
+    [groupState(), "No local group memberships"],
+    [
+      { ...groupState(localGroup), group_authority_active: false },
+      "aren’t active",
+    ],
+    [stale, "Membership needs review"],
+    [groupState(localGroup, localGroup), invalid],
+    [groupState({ ...localGroup, revision: 0 }), invalid],
+    [groupState({ ...localGroup, members: null }), invalid],
+    [groupState({ ...localGroup, members: ["Mira", "Mira"] }), invalid],
+    [groupState({ ...localGroup, member_authority: "other" }), invalid],
+    [groupState({ ...localGroup, member_authority: undefined }), invalid],
+  ]) {
+    current = data;
+    await toggle.click();
+    const list = box.getByRole("region", { name: "Local access groups" });
+    await expect(list).toContainText(message);
+    await expect(list.getByText("Read", { exact: true })).toHaveCount(0);
+    await toggle.click();
+  }
+});

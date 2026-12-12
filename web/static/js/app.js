@@ -3,7 +3,8 @@ import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
-import { MemoryExplorer } from './memory-explorer.js?v=5';
+import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
+import { MemoryExplorer } from './memory-explorer.js?v=6';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
@@ -8934,24 +8935,6 @@ const APPV23_ROLE_OPTIONS = [
         key: 'admin',
         name: 'Admin',
         desc: 'Full control of this node’s agents and data. CEREBRUM Root remains separate.',
-    },
-];
-
-const APPV26_GROUP_AUTHORITY_OPTIONS = [
-    {
-        key: 'read',
-        name: 'Read',
-        desc: 'Members can read one another’s owned domains. Each owner still has full control of its own domains.',
-    },
-    {
-        key: 'read_write',
-        name: 'Read + write',
-        desc: 'Members can read and add memories across the group, but cannot modify or deprecate one another’s records.',
-    },
-    {
-        key: 'read_write_modify',
-        name: 'Read + write + modify',
-        desc: 'Members can read, add, modify, challenge, deprecate, and reinstate across the group.',
     },
 ];
 

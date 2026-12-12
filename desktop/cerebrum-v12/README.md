@@ -38,6 +38,8 @@ After local configuration, restart the tool and start a new session. At the late
 
 Choose **Review current access** below the activity check to read the selected ID’s enrollment, role, profile, clearance and home domain. This is a policy summary. Access to an individual memory also depends on its classification, ownership and grants. **Open Access Controls** takes you to that agent’s policy. If an agent is missing from the picker, look under **Agents → Agents needing review**. A suspended admin needs reauthorization by Root.
 
+**Local access groups** lists only groups containing the exact local ID. Open a group by name and ID to review the current policy in **Access Controls**. The revision identifies the version shown in the summary. Rules cover other local members’ owned domains, excluding shared domains. Where the same two agents share several groups, the strongest rule applies, subject to profile restrictions and clearance. A group with no other local members adds no access. **Membership needs review** means the node could not confirm every listed member as active.
+
 Select a point or list item, then **Follow thread**. The map draws only recorded links involving the selection. Position is for orientation; proximity and same-domain layout edges are not evidence. Playback filters by creation time within the current snapshot. It does not reconstruct historical link or permission changes. **Filed by** identifies the submitting agent, not a task owner.
 
 Switch from **3D brain** to **2D links** to read the selected memory’s direct relationships. For example, “Supported by” means the linked memory supports the selection. Choose a linked memory to inspect its own connections, or return to the same 3D angle. Both views respect the same filters and time cutoff. The diagram works without the 3D surface asset. This covers direct link navigation in the live explorer; full MRI controls and installed-app parity are still open.
@@ -132,7 +134,7 @@ Baseline: [dashboard router](../../web/static/js/app.js#L15843), [native attachm
 | Pipeline | Messages | Search sender, recipient, text and ID; open citations and trail | Inbox/outbox, send, reply, close, session claim, handoff, receipt and retention behavior |
 | Import | Import | Seven source entries | Chromium review and restore; seven representative export formats through dashboard routes; sequential repeat through one-validator quorum. Still verify installed Mac file selection and real provider exports. |
 | Network | Agents | Author drill-down and local / remote setup simulation | Enrollment, provider wizards, connection tests, remote setup, activity, recovery, removal |
-| Access | Access controls | Preview a sample domain grant and revoke | Agent matrix, groups, federation permissions, review queue, pending edits and effective permission checks |
+| Access | Access controls | Preview a sample domain grant and revoke | Chromium: agent policy, group rules and exact editor links. Still verify agent matrix, group edits, federation permissions, review queue, pending edits, effective permissions and native navigation |
 | Federation | Sharing & sync | Entry points, sample shared domain | Host/join, identity checks, grants, Copy, groups, routing, revocation, offline reconnect |
 | Overview | My Mac → Node health | Entry points | Live health, ledger, agents, chain activity, recovery and updates |
 | Settings | Settings | Appearance and seven original sections represented | Connection, recall, encryption, maintenance, gate, updates, all model and accessibility controls |
