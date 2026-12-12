@@ -72,6 +72,7 @@ chains use the normal startup/upgrade route, not fresh initialization.`)
 		usage := map[string]string{
 			"serve": "serve", "setup": "setup", "mcp": "mcp [install [--token <claim-token>]]",
 			"codex": "codex install", "seed": "seed <file> [--domain <domain>]",
+			"secrets":  secretUsage,
 			"export":   "export [output.vault] [--encrypt]",
 			"import":   "import <file.vault> [--key <key-file>]",
 			"backup":   "backup [--full [--out <archive.tar.gz>]]",
