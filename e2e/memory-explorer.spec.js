@@ -35,11 +35,13 @@ const graph = {
   ],
   continuation_required: true,
 };
-async function open(page, snapshot = graph) {
+async function open(page, snapshot = graph, { missingSurface = false } = {}) {
   page.setDefaultTimeout(8000);
   let denied = false;
   await page.route("**/*", (route) => {
     const { pathname, search } = new URL(route.request().url());
+    if (missingSurface && pathname === "/ui/assets/brain.obj")
+      return route.abort();
     if (pathname === "/")
       return route.fulfill({ contentType: "text/html", body: fixture });
     if (
@@ -59,7 +61,9 @@ async function open(page, snapshot = graph) {
   });
   await page.goto("http://explorer.test/");
   await expect(page.getByRole("status")).toContainText("Partial results");
-  await page.waitForFunction(() => window.framesDrawn > 0);
+  if (missingSurface)
+    await expect(page.getByText(/Brain unavailable/)).toBeVisible();
+  else await page.waitForFunction(() => window.framesDrawn > 0);
   return () => {
     denied = true;
   };
@@ -1065,4 +1069,60 @@ test("contributor navigation keeps identities distinct, retains bridges and rest
   await page.getByText("Exit thread").click();
   await expect(slider).toHaveValue("2");
   await expect(page.locator("blockquote")).toHaveText("Unrelated note");
+});
+
+test("2D view traverses visible links by keyboard and preserves the rotated 3D camera", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  const canvas = page.locator("canvas");
+  const before = await page.evaluate(() => window.framesDrawn);
+  await canvas.press("ArrowRight");
+  await page.waitForFunction((n) => window.framesDrawn > n, before);
+  const pixels = () => canvas.evaluate((el) => el.toDataURL());
+  const rotated = await pixels();
+  await page.getByText("2D links", { exact: true }).click();
+  await expect(canvas).toBeHidden();
+  const links = page.locator(".mx-diagram button");
+  await expect(links).toHaveCount(1);
+  await expect(links).toContainText("Parent record");
+  await links.press("Enter");
+  await expect(page.locator(".mx-hub")).toBeFocused();
+  await expect(page.locator(".mx-hub")).toContainText("Independent review");
+  await expect(links).toHaveCount(2);
+  await links.filter({ hasText: "Child record" }).click();
+  await page.getByText("3D brain", { exact: true }).click();
+  await expect(canvas).toBeVisible();
+  await expect.poll(async () => (await pixels()) === rotated).toBe(true);
+  await page.getByText("2D links", { exact: true }).click();
+  await page.getByText("Follow thread").click();
+  await page.getByRole("slider").fill("0");
+  await expect(page.locator(".mx-diagram")).toContainText("No recorded links");
+  await expect(page.locator(".mx-diagram")).not.toContainText(
+    "Independent review",
+  );
+});
+test("2D links work without the brain asset and clear on denial", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 350, height: 780 });
+  const deny = await open(page, graph, { missingSurface: true });
+  await page.getByText("2D links", { exact: true }).click();
+  await page.locator(".mx-diagram button").click();
+  await expect(page.locator("blockquote")).toHaveText("Independent review");
+  expect(
+    await page
+      .locator(".mx-flat")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await page.getByText("Quick tour").click();
+  await expect(page.getByRole("dialog")).toContainText("Read each link");
+  await page.keyboard.press("Escape");
+  await page.getByRole("searchbox").fill("Mira");
+  await expect(page.locator(".mx-diagram button")).toHaveCount(0);
+  deny();
+  await page.getByText("Refresh").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator(".mx-views")).toHaveCount(0);
 });

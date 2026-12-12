@@ -58,7 +58,9 @@ function Brain({ records, active, select, trail = false, highlight, hover }) {
   return html`<div class="mx-map">
     ${
       failed
-        ? html`<p>Map unavailable. Choose a record from the list below.</p>`
+        ? html`<p>
+            ${trail ? "Map unavailable. Choose a record from the list below." : "Brain unavailable. Switch to 2D links or choose a record below."}
+          </p>`
         : html` <canvas
               tabindex="0"
               ref=${canvas}

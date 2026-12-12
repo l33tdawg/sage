@@ -3,7 +3,7 @@ import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
-import { Brain } from "./memory-brain.js?v=1";
+import { MemoryMap } from "./memory-map.js?v=1";
 const { useEffect, useMemo, useState } = preactHooks;
 const html = window.html;
 
@@ -340,7 +340,12 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
       <section>
         <div class="mx-panel">
           ${anchor && html`<${ThreadRail} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
-          <${Brain} records=${records} active=${active?.id} select=${select} />
+          <${MemoryMap}
+            records=${records}
+            record=${active}
+            scope=${scope}
+            select=${select}
+          />
           <div class="mx-time" data-tour="time">
             <div class="mx-row">
               <b

@@ -32,9 +32,11 @@ function buildSteps(root, { empty, partial, historical }) {
     );
   } else {
     steps.push({
-      element: root.querySelector(".mx-map"),
+      element: root.querySelector(".mx-views"),
       title: "Choose a memory",
-      body: "Each point is a memory. Drag or use the arrow keys to rotate. Select a point or choose a record from the list. Lines show recorded links; distance has no meaning.",
+      body: root.querySelector(".mx-flat")
+        ? "Read each link from the selected memory. Choose a linked record to make it the new selection. Switch to 3D brain for the wider map."
+        : "Drag or use the arrow keys to rotate. Choose a point or list item. Lines show recorded links; distance has no meaning. Switch to 2D links to read each relationship.",
     });
     add(
       "sources",

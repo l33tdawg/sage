@@ -201,6 +201,28 @@
     await until("original selection", () =>
       find("aside blockquote")?.textContent.includes("Original finding"),
     );
+    // Back to map mounted a fresh snapshot after the library visit.
+    const currentCanvas = find(".mx-map canvas");
+    button("2D links").click();
+    const linked = await until("2D supported record", () =>
+      find(".mx-diagram button"),
+    );
+    if (
+      !linked.textContent.includes("Supports") ||
+      !linked.textContent.includes("Second review")
+    )
+      throw Error("Missing 2D record");
+    linked.click();
+    await until("reverse relationship", () =>
+      find(".mx-diagram button")?.textContent.includes("Supported by"),
+    );
+    button("3D brain").click();
+    await until(
+      "restored brain",
+      () =>
+        currentCanvas.isConnected && currentCanvas.clientWidth > 0 &&
+        find("aside blockquote")?.textContent.includes("Second review"),
+    );
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);
