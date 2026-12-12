@@ -110,6 +110,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     birth = -Infinity;
   let nodes = [],
     selected,
+    origins,
     positions = [],
     paused = false,
     disposed = false;
@@ -176,11 +177,20 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       ctx.drawImage(surface(W, H, c, b, u, v, s * r), 0, 0, w, h);
       ctx.globalAlpha = 1;
     }
+    const progress = still ? 1 : clamp((now - birth) / 420, 0, 1);
+    if (progress === 1) origins = null;
     positions = nodes.map((n) => {
-      const [x, y, z] = n.point,
+      const start = origins?.get(n.id);
+      const point = start
+        ? n.point.map(
+            (value, i) => value + (start[i] - value) * (1 - progress) ** 3,
+          )
+        : n.point;
+      const [x, y, z] = point,
         depth = z * c - x * b;
       return {
         ...n,
+        point,
         x: w / 2 + (x * c + z * b) * s,
         y: h / 2 - (y * u - depth * v) * s,
       };
@@ -217,14 +227,23 @@ function mountAtlas(canvas, points, onSelect, onProject) {
         const peer = index.get(link.id);
         if (!peer) continue;
         const [start, end] = link.out ? [focus, peer] : [peer, focus];
-        const mx = (start.x + end.x) / 2,
+        // Offset channels perpendicular to their direction. Opposing traffic
+        // must not draw two arrows on top of each other.
+        const dx = end.x - start.x,
+          dy = end.y - start.y;
+        const bend = link.channel
+          ? Math.min(0.38, 60 / Math.max(1, Math.hypot(dx, dy)))
+          : 0;
+        const mx = (start.x + end.x) / 2 + dy * bend,
           my =
             (start.y + end.y) / 2 -
-            Math.min(52, Math.hypot(end.x - start.x, end.y - start.y) * 0.24);
+            (link.channel
+              ? dx * bend
+              : Math.min(52, Math.hypot(dx, dy) * 0.24));
         const color = link.color || "#8ddcfa";
         if (!dense) {
           ctx.strokeStyle = color + "bb";
-          ctx.lineWidth = 1.45;
+          ctx.lineWidth = link.width ?? 1.45;
           ctx.beginPath();
         }
         ctx.moveTo(start.x, start.y);
@@ -318,7 +337,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     for (const n of positions) if (n !== focus) drawNode(n);
     if (focus) drawNode(focus);
     onProject?.(positions);
-    if (moving || vx || vy || phase < 1 || scanning) schedule();
+    if (moving || vx || vy || phase < 1 || scanning || origins) schedule();
   }
   function rotate(dx, dy) {
     camera.yaw += dx;
@@ -422,9 +441,20 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       flow = options.flow;
       schedule();
     },
-    update(next, id, instant = false) {
+    update(next, id, instant = false, transition = false) {
       nodes = next;
-      if (id !== selected) birth = performance.now();
+      if (id !== selected) {
+        birth = performance.now();
+        // Only interpolate coordinates shared across the two views. Never
+        // fade out a departed agent or keep an old label on screen.
+        origins = null;
+        if (transition && !motion.matches) {
+          const old = new Map(positions.map((n) => [n.id, n.point]));
+          origins = new Map(
+            next.filter((n) => old.has(n.id)).map((n) => [n.id, old.get(n.id)]),
+          );
+        }
+      }
       selected = id;
       paused = instant;
       if (instant) {

@@ -1,6 +1,7 @@
 (async () => {
-  const report = (text) =>
-    window.webkit.messageHandlers.result.postMessage(text);
+  const report =
+    window.reportExplorer ||
+    ((text) => window.webkit.messageHandlers.result.postMessage(text));
   const find = (selector) => document.querySelector(selector);
   const button = (label) =>
     [...document.querySelectorAll("button")].find(
@@ -283,10 +284,32 @@
     await until("authored memories", () =>
       find(".mx-channel-grid")?.textContent.includes("Second review"),
     );
+    const network = await until("3D agent view", () =>
+      find(".mx-network canvas"),
+    );
+    button("Map corroborators").click();
+    const bridge = await until("corroborator on map", () =>
+      find(
+        '.mx-network button[aria-label="Inspect agent Atlas"]:not([hidden])',
+      ),
+    );
+    if (!network.isConnected) throw Error("Network camera was replaced");
+    bridge.click();
+    await until(
+      "author switch",
+      () =>
+        picker.value === "Atlas" &&
+        find(".mx-channel-grid")?.textContent.includes("Original finding"),
+    );
     picker.value = "Aster";
     picker.dispatchEvent(new Event("change", { bubbles: true }));
     await until("directed channel", () =>
       find(".mx-channel-grid")?.textContent.includes("101 sent · 0 received"),
+    );
+    await until("visible peer", () =>
+      find(
+        '.mx-network button[aria-label="Inspect agent Birch"]:not([hidden])',
+      ),
     );
     button("Search conversation").click();
     await until("exact local pair", () =>
@@ -294,7 +317,11 @@
         "Project update",
       ),
     );
-    report("PASS: Explorer WebKit");
+    report(
+      window.reportExplorer
+        ? "PASS: Explorer Chromium"
+        : "PASS: Explorer WebKit",
+    );
   } catch (error) {
     report("FAIL: " + error.message);
   }

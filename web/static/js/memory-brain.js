@@ -16,6 +16,7 @@ function Brain({
   active,
   select,
   trail = false,
+  network = false,
   highlight,
   hover,
   options,
@@ -30,9 +31,30 @@ function Brain({
   function project(positions) {
     if (!canvas.current) return;
     const { clientWidth: w, clientHeight: h } = canvas.current;
+    const used = [];
     for (const { id, x, y } of positions) {
       const pin = pins.current.get(id);
       if (!pin) continue;
+      if (network) {
+        const half = Math.min(51, w * 0.15);
+        const left = Math.max(half + 4, Math.min(w - half - 4, x));
+        const top = y > h - 98 ? y - 27 : y + 27;
+        pin.hidden =
+          x < 0 ||
+          x > w ||
+          y < 0 ||
+          y > h ||
+          top < 44 ||
+          top > h - 58 ||
+          used.some(
+            (p) =>
+              Math.abs(p.left - left) < 2 * half + 4 &&
+              Math.abs(p.top - top) < 30,
+          );
+        if (!pin.hidden) used.push({ left, top });
+        pin.style.transform = `translate3d(${left}px,${top}px,0) translate(-50%,-50%)`;
+        continue;
+      }
       pin.hidden = x < 16 || y < 16 || x > w - 16 || y > h - 16;
       pin.style.transform = `translate3d(${x}px,${y}px,0) translate(-50%,-50%)`;
     }
@@ -48,7 +70,7 @@ function Brain({
           canvas.current,
           points,
           (id) => callback.current(id),
-          trail ? project : undefined,
+          trail || network ? project : undefined,
         );
         setReady(true);
       })
@@ -64,21 +86,21 @@ function Brain({
     if (ready && options) atlas.current.configure(options);
   }, [ready, options]);
   useLayoutEffect(() => {
-    if (ready) atlas.current.update(records, active);
+    if (ready) atlas.current.update(records, active, false, network);
   }, [ready, records, active]);
   return html`<div class="mx-map">
     ${
       failed
         ? html`<p>
-            ${trail ? "Map unavailable. Choose a record from the list below." : "Brain unavailable. Switch to 2D links or choose a record below."}
+            ${network ? "Network unavailable. Use the agent picker and lists." : trail ? "Map unavailable. Choose a record from the list below." : "Brain unavailable. Switch to 2D links or choose a record below."}
           </p>`
         : html` <canvas
               tabindex="0"
               ref=${canvas}
-              aria-label=${trail ? "Source map. Drag or use arrow keys to rotate. Select a numbered point or use the source list." : "Memory map. Drag or use arrow keys to rotate. Select a point or use the record list below."}
+              aria-label=${network ? "Agent network. Drag or use arrow keys to rotate. Select a point or use the agent picker." : trail ? "Source map. Drag or use arrow keys to rotate. Select a numbered point or use the source list." : "Memory map. Drag or use arrow keys to rotate. Select a point or use the record list below."}
             ></canvas>
             ${
-              trail &&
+              (trail || network) &&
               records
                 .filter((n) => n.label)
                 .map(
@@ -92,10 +114,10 @@ function Brain({
                       ref=${(el) => (el ? pins.current.set(n.id, el) : pins.current.delete(n.id))}
                       aria-label=${n.description}
                       title=${n.description}
-                      onFocus=${() => highlight(n.id)}
-                      onBlur=${() => highlight(null)}
-                      onPointerEnter=${() => highlight(n.id)}
-                      onPointerLeave=${() => highlight(null)}
+                      onFocus=${() => highlight?.(n.id)}
+                      onBlur=${() => highlight?.(null)}
+                      onPointerEnter=${() => highlight?.(n.id)}
+                      onPointerLeave=${() => highlight?.(null)}
                       onClick=${() => select(n.id)}
                     >
                       ${n.label}

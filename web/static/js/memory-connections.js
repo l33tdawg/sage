@@ -1,3 +1,4 @@
+import { AgentNetwork } from "./memory-network.js?v=1";
 import { mapConnectome, agentConnections } from "./connectome-map.js";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
@@ -35,10 +36,14 @@ async function network(signal) {
     throw Error("Invalid connections");
   return mapConnectome(data);
 }
-function Authored({ agent, roster, scope, go, trail, visit }) {
+function useAuthored(agent, versionKey, sse) {
   const [data, set] = useState(null);
   const [version, retry] = useState(0);
+  // Switching back before the next author's request finishes must not
+  // restore the previous author's cached corroborator identities.
+  useLayoutEffect(() => set(null), [agent, versionKey]);
   useEffect(() => {
+    if (!agent) return;
     const controller = new AbortController();
     read("memory/engrams?agent=" + encodeURIComponent(agent), controller.signal)
       .then((result) => {
@@ -59,22 +64,52 @@ function Authored({ agent, roster, scope, go, trail, visit }) {
         if (!controller.signal.aborted) set(result);
       })
       .catch(() => {
-        if (!controller.signal.aborted) set(false);
+        if (!controller.signal.aborted) set({ agent_id: agent, failed: true });
       });
     return () => controller.abort();
-  }, [agent, version]);
+  }, [agent, version, versionKey]);
+  useEffect(() => {
+    if (!sse || !agent) return;
+    let timer;
+    function refresh() {
+      if (!timer)
+        timer = setTimeout(() => {
+          timer = null;
+          retry((v) => v + 1);
+        }, 1800);
+    }
+    const stop = ["remember", "cocommit", "update", "connection"].map((name) =>
+      sse.on(name, refresh),
+    );
+    return () => {
+      clearTimeout(timer);
+      stop.forEach((off) => off());
+    };
+  }, [sse, agent]);
+  return [
+    agent && data?.agent_id === agent ? (data.failed ? false : data) : null,
+    () => {
+      set(null);
+      retry(version + 1);
+    },
+  ];
+}
+function Authored({
+  agent,
+  roster,
+  scope,
+  go,
+  trail,
+  visit,
+  data,
+  retry,
+  bridge,
+}) {
   if (data === null)
     return html`<p role="status">Checking visible memories…</p>`;
   if (!data)
     return html`<p role="alert">Couldn’t load this agent’s memories.</p>
-      <button
-        onClick=${() => {
-          set(null);
-          retry(version + 1);
-        }}
-      >
-        Retry memories
-      </button>`;
+      <button onClick=${retry}>Retry memories</button>`;
   return html`<small
       >Up to 24 committed memories by confidence, independent of map
       filters.${data.projection?.partial || data.continuation_required ? " Partial results." : ""}</small
@@ -92,6 +127,7 @@ function Authored({ agent, roster, scope, go, trail, visit }) {
         <p>${n.content}</p>
         ${peers.length > 0 && html`<small>Visible corroborators</small>${peers.map((id) => html`<button title=${id} aria-label=${"Inspect corroborator " + id} onClick=${() => visit(id)}>${roster.get(id).label}</button>`)}`}
         <div class="mx-actions">
+          ${peers.length > 0 && html`<button onClick=${() => bridge(n.id)}>Map corroborators</button>`}
           <button onClick=${() => trail(n.id)}>View source trail</button>
           ${scope.get(n.id)?.agent === agent && html`<button onClick=${() => go(n.id)}>Show on map</button>`}
         </div>
@@ -153,8 +189,23 @@ function Connections({ sse, records, scope, initial, close, select }) {
   const roster = new Map(graph ? graph.nodes.map((n) => [n.agent_id, n]) : []);
   const agent = roster.get(id);
   const rows = agent ? agentConnections(graph, id) : [];
+  const [authored, retry] = useAuthored(agent?.agent_id, version, sse);
+  const [mapped, bridge] = useState(null);
+  const record = authored?.engrams?.find((n) => n.id === mapped);
+  const memory = record
+    ? {
+        ...record,
+        peers: [...new Set(record.corroborators)].filter(
+          (peer) => peer !== id && roster.has(peer),
+        ),
+      }
+    : null;
+  useLayoutEffect(() => {
+    if (!memory?.peers.length) bridge(null);
+  }, [mapped, graph, authored]);
   const max = rows.length ? rows[0].total : 1;
   function visit(next) {
+    bridge(null);
     choose(next);
     status("Copy ID");
     dialog.current.scrollTop = 0;
@@ -167,10 +218,12 @@ function Connections({ sse, records, scope, initial, close, select }) {
   const valid =
     agent &&
     detail &&
-    (!detail.pair || rows.some((r) => r.peer_id === detail.pair[1]));
+    (detail.pair
+      ? rows.some((r) => r.peer_id === detail.pair[1])
+      : authored?.engrams?.some((n) => n.id === detail.id));
   useLayoutEffect(() => {
     if (detail && !valid) open(null);
-  }, [graph]);
+  }, [graph, authored]);
   function agentDetails() {
     return html` <div class="mx-agent-id">
         <b>${agent.label} · ${agent.role}</b><small>${id}</small>
@@ -187,6 +240,16 @@ function Connections({ sse, records, scope, initial, close, select }) {
           ${copy}
         </button>
       </div>
+      <${AgentNetwork}
+        agent=${agent}
+        roster=${roster}
+        rows=${rows}
+        memory=${memory?.peers.length ? memory : null}
+        visit=${visit}
+        clear=${() => bridge(null)}
+        trail=${(id) => open({ id })}
+        paused=${!!detail}
+      />
       <div class="mx-channel-grid">
         <div>
           <h3>Local messages</h3>
@@ -222,6 +285,17 @@ function Connections({ sse, records, scope, initial, close, select }) {
         <div>
           <h3>Authored memories</h3>
           <${Authored}
+            data=${authored}
+            retry=${retry}
+            bridge=${(memoryID) => {
+              bridge(memoryID);
+              dialog.current.scrollTop = 0;
+              requestAnimationFrame(() =>
+                dialog.current
+                  ?.querySelector(".mx-network header button")
+                  ?.focus(),
+              );
+            }}
             key=${id}
             agent=${id}
             roster=${roster}

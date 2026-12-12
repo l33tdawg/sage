@@ -1508,3 +1508,83 @@ test("agent switches discard delayed authors, and revoked connections clear the 
   await expect(panel).not.toContainText("Independent review");
   await expect(panel.locator("select")).toHaveCount(0);
 });
+
+test("agent network separates traffic from corroboration and removes withdrawn peers on a live tick", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  let current = structuredClone(channels);
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: current }));
+  await page.route("**/memory/engrams?**", (r) =>
+    r.fulfill({
+      json: {
+        agent_id: "Lin",
+        engrams: [{ ...graph.nodes[3], corroborators: ["Atlas", "hidden"] }],
+      },
+    }),
+  );
+  await page.getByText("Agent connections", { exact: true }).click();
+  const net = page.locator(".mx-network");
+  const pin = (id) =>
+    net.getByRole("button", { name: "Inspect agent " + id, exact: true });
+  await expect(pin("Mira")).toBeVisible();
+  await expect(pin("Atlas")).toHaveCount(0);
+  const canvas = net.locator("canvas");
+  await canvas.press("ArrowRight");
+  await page.getByText("Map corroborators").click();
+  await expect(pin("Atlas")).toBeVisible();
+  await expect(pin("Mira")).toHaveCount(0);
+  await expect(net).toContainText("Memory corroboration");
+  await expect(net).not.toContainText("hidden");
+  await net.getByText("Back to traffic").click();
+  await expect(pin("Mira")).toBeVisible();
+  current.synapses[0].count = 9;
+  await send("connectome");
+  await expect(page.locator(".mx-channel-grid")).toContainText(
+    "9 sent · 1 received",
+  );
+  current.neurons = current.neurons.filter((n) => n.agent_id !== "Mira");
+  await send("connectome");
+  await expect(pin("Mira")).toHaveCount(0);
+  await expect(page.locator(".mx-channel-grid")).toContainText(
+    "No visible peer traffic",
+  );
+  await page.route("**/memory/graph?limit=250&status=committed", (r) =>
+    r.fulfill({ status: 403 }),
+  );
+  await send("access");
+  await expect(page.locator(".mx-channels")).toHaveCount(0);
+  await expect(page.locator(".memory-explorer [role=alert]")).toBeVisible();
+});
+test("reduced-motion network supports keyboard peer selection and list-only inspection", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 375, height: 800 });
+  await open(page);
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", (r) =>
+    r.fulfill({
+      json: {
+        agent_id: new URL(r.request().url()).searchParams.get("agent"),
+        engrams: [],
+      },
+    }),
+  );
+  await page.getByText("Agent connections", { exact: true }).click();
+  const net = page.locator(".mx-network");
+  await net.getByRole("button", { name: "Inspect agent Mira" }).press("Enter");
+  await expect(page.getByLabel("Inspect agent", { exact: true })).toHaveValue(
+    "Mira",
+  );
+  await expect(net.getByText("Auto-rotate")).toHaveCount(0);
+  await net.getByText("Hide 3D").click();
+  await expect(net.locator("canvas")).toHaveCount(0);
+  await page.locator(".mx-peer").click();
+  await expect(page.getByLabel("Inspect agent", { exact: true })).toHaveValue(
+    "Lin",
+  );
+  await expect(page.locator(".mx-channel-grid")).toContainText(
+    "3 sent · 1 received",
+  );
+});
