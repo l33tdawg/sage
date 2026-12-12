@@ -39,6 +39,89 @@ async function compare(from, to, name) {
   );
   await approve.click();
 }
+async function checkSharing(host, guest) {
+  const settings = (page) => page.locator(".fed-memory-settings");
+  const save = button(host, "Save what I share").first();
+  const read = host.getByRole("checkbox", { name: /to read research$/ });
+  const copy = host.getByRole("checkbox", { name: /to copy reports$/ });
+  await settings(host).locator("summary").first().click();
+  const preview = host.getByRole("region", { name: "Unsaved changes" });
+  const filter = host.getByLabel("Filter existing domains");
+  await copy.check();
+  await filter.fill("research");
+  await read.check();
+  await expect(preview).toContainText("2 changes to save");
+  await expect(preview).toContainText("reports");
+  await expect(preview).toContainText("Off → Read + Copy");
+  await button(preview, "Discard changes").click();
+  await expect(read).not.toBeChecked();
+  await filter.clear();
+  await expect(copy).not.toBeChecked();
+  await read.check();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await guest.locator(".fed-conn-expand").click();
+  await settings(guest).locator("summary").first().click();
+  const outgoing = guest.getByRole("tab", { name: /What I share/ });
+  const receiving = guest.getByRole("tab", { name: /What I receive/ });
+  await outgoing.press("ArrowRight");
+  await expect(receiving).toBeFocused();
+  const incoming = guest.locator(".fed-perm-remote");
+  const refresh = async () => {
+    await button(incoming, /^Refresh$/).click();
+    await expect(button(incoming, /^Refresh$/)).toBeEnabled();
+  };
+  await refresh();
+  await expect(
+    incoming.getByRole("checkbox", { name: /of research / }),
+  ).toBeDisabled();
+  await button(host, /Pause sharing with/).click();
+  await button(host.getByRole("alertdialog"), "Pause sharing").click();
+  await expect(button(host, /Resume sharing with/)).toBeVisible();
+  await copy.check();
+  await expect(
+    host.getByRole("checkbox", { name: /to read reports$/ }),
+  ).toBeChecked();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect(settings(host)).toContainText("Saved · sharing paused");
+  await refresh();
+  await expect(incoming).toContainText("paused sharing");
+  await expect(incoming.getByText("reports", { exact: true })).toHaveCount(0);
+  await button(host, /Resume sharing with/).click();
+  await expect(button(host, /Pause sharing with/)).toBeVisible();
+  await refresh();
+  const keep = incoming.getByRole("checkbox", { name: /of reports / });
+  await expect(keep).toBeEnabled();
+  await expect(keep).not.toBeChecked();
+  await keep.check();
+  const subscribe = button(incoming, "Save copy choices").first();
+  await subscribe.click();
+  await expect(subscribe).toBeDisabled();
+  await refresh();
+  await expect(keep).toBeChecked();
+  await expect(read).toBeChecked();
+  await expect(copy).toBeChecked();
+  await host.getByRole("checkbox", { name: /to read reports$/ }).uncheck();
+  await expect(copy).not.toBeChecked();
+  await expect(preview).toContainText("Read + Copy → Off");
+  await save.click();
+  await expect(preview).toHaveCount(0);
+  await refresh();
+  await expect(incoming).toContainText("copy no longer offered");
+  await expect(keep).toBeChecked();
+  await keep.uncheck();
+  await expect(incoming).toContainText("Save here → Off");
+  await button(incoming, "Discard changes").click();
+  await expect(keep).toBeChecked();
+  await keep.uncheck();
+  await subscribe.click();
+  await expect(
+    incoming.getByRole("region", { name: "Unsaved changes" }),
+  ).toHaveCount(0);
+  await refresh();
+  await expect(keep).toHaveCount(0);
+}
 try {
   const host = await open(process.argv[2]);
   const guest = await open(process.argv[3]);
@@ -56,6 +139,7 @@ try {
     await expect(page.locator(".fed-conn-expand")).toHaveCount(1);
   }
   await host.locator(".fed-conn-expand").click();
+  await checkSharing(host, guest);
   const revoke = button(host, "Revoke trust…");
   await revoke.click();
   const confirm = host.getByRole("alertdialog");

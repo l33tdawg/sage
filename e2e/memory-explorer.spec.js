@@ -4931,6 +4931,99 @@ test("Explorer federation setup preserves the selected memory through code revie
   expect(errors).toEqual([]);
 });
 
+test("Explorer federation keeps drafts after unconfirmed saves and blocks a withdrawn offer", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  let offered = true;
+  const writes = [];
+  await page.route("**/settings/federation", (r) =>
+    r.fulfill({ json: { enabled: true } }),
+  );
+  await page.route("**/dashboard/federation/**", (r) => {
+    const path = new URL(r.request().url()).pathname.split("/federation/")[1];
+    if (r.request().method() !== "GET") {
+      writes.push(path);
+      return r.fulfill({
+        json: path.endsWith("/permissions")
+          ? {
+              remote_chain_id: "other",
+              local_permissions: r.request().postDataJSON().permissions,
+            }
+          : { remote_chain_id: "south" },
+      });
+    }
+    const grant = offered ? [{ domain: "shared", read: true, copy: true }] : [];
+    return r.fulfill({
+      json:
+        {
+          connections: {
+            connections: [
+              {
+                remote_chain_id: "south",
+                peer_name: "South",
+                status: "active",
+                local_role: "host",
+              },
+            ],
+            local_chain_id: "north",
+          },
+          readiness: { ready: true },
+          "shareable-domains": {
+            domains: [{ domain: "review", can_share: true }],
+          },
+          "connections/south/status": {
+            reachable: true,
+            capabilities: ["federated-node-messaging-v1"],
+            peer_rbac_grant: { domains: grant },
+          },
+          "connections/south/permissions": {
+            local_permissions: [],
+            remote_known: true,
+            remote_permissions: grant,
+          },
+          "connections/south/sync": { subscribe_domains: [] },
+        }[path] || {},
+    });
+  });
+  const button = (name) => page.getByRole("button", { name }).first();
+  await button(/^Connect agent$/).click();
+  await button(/Pair independent SAGE networks/).click();
+  await page.locator(".fed-conn-expand").click();
+  await page.locator(".fed-memory-settings > summary").click();
+  await page.getByLabel("Allow South to read review").check();
+  await button("Save what I share").click();
+  await expect(
+    page.getByText(/Could not confirm the saved permissions/),
+  ).toBeVisible();
+  const changes = page.getByRole("region", { name: "Unsaved changes" });
+  await expect(changes).toContainText("review");
+  await page.getByRole("tab", { name: /What I receive/ }).click();
+  await page.getByLabel(/Save synchronized copies of shared/).check();
+  await button("Save copy choices").click();
+  await expect(
+    page.getByText(/Could not confirm the saved copy choices/),
+  ).toBeVisible();
+  await expect(changes).toContainText("shared");
+  offered = false;
+  await page
+    .locator(".fed-perm-remote")
+    .getByRole("button", { name: "Refresh", exact: true })
+    .click();
+  await expect(
+    page.getByText(/new copy choice is no longer offered/),
+  ).toBeVisible();
+  await expect(button("Save copy choices")).toBeDisabled();
+  await button("Discard changes").click();
+  await expect(page.getByRole("tab", { name: /What I receive/ })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(changes).toContainText("review");
+  expect(writes).toEqual([
+    "connections/south/permissions",
+    "connections/south/sync",
+  ]);
+});
+
 async function registration(page) {
   const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
   const trigger = page.getByRole("button", {

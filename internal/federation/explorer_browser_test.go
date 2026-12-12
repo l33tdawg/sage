@@ -63,7 +63,7 @@ func TestExplorerFederatedHistory(t *testing.T) {
 
 func TestExplorerPairing(t *testing.T) {
 	t.Setenv("SAGE_UI_DIR", "")
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	args := []string{"../../web/testdata/explorer-pairing.mjs"}
 	chains := []string{"explorer-host", "explorer-guest"}
@@ -74,6 +74,13 @@ func TestExplorerPairing(t *testing.T) {
 		h := web.NewDashboardHandler(db, "test")
 		h.BadgerStore = registry
 		h.FederationEnabled = true
+		h.NodeOperatorAgentID = mgr.TransportAgentPub()
+		require.NoError(t, registry.RegisterAgent(h.NodeOperatorAgentID, "Operator", "member", "", "test", "", 1))
+		if id == chains[0] {
+			for _, domain := range []string{"research", "reports"} {
+				require.NoError(t, registry.RegisterDomain(domain, h.NodeOperatorAgentID, "", 2))
+			}
+		}
 		h.SetFederation(mgr)
 		r := chi.NewRouter()
 		h.RegisterRoutes(r)

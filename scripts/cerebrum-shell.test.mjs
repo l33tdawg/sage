@@ -1139,7 +1139,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'existing grants must lead the bounded local window');
     assert.match(panel, /renderedUnsharedRows = visibleUnsharedRows\.slice\(0, remainingLocalSlots\)/,
         'unshared rows may only consume the remaining bounded window');
-    assert.match(panel, /orderedRemoteRows = \[[\s\S]*subscribeDraft\.includes\(domain\)[\s\S]*!subscribeDraft\.includes\(domain\)/,
+    assert.match(panel, /const retained = new Set\(subscribeSaved\);[\s\S]*orderedRemoteRows = \[[\s\S]*retained\.has\(domain\)[\s\S]*!retained\.has\(domain\)/,
         'retained remote subscriptions must lead the bounded remote window');
     assert.match(panel, /renderedRemoteRows = orderedRemoteRows\.slice\(0, remoteRowLimit\)/,
         'the remote permission table must also remain render-bounded');

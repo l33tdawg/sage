@@ -17417,6 +17417,40 @@ function fedFriendlyLocalAgentLabel(agent) {
     return details.length ? `${name} · ${details.join(' · ')}` : name;
 }
 
+function confirmedSharing(response, chain, draft) {
+    const rows = response?.local_permissions;
+    const confirmed = normalizeFedPermissionList(rows);
+    if (response?.remote_chain_id !== chain || !Array.isArray(rows) ||
+        rows.length !== Object.keys(confirmed).length || !fedPermissionMapsEqual(confirmed, draft)) {
+        throw new Error('Could not confirm the saved permissions. Reopen this connection to check before retrying.');
+    }
+    return confirmed;
+}
+
+// Compare the whole draft, including edits hidden by a filter or render limit.
+function SharingChanges({ before, after, copies = false, discard, busy }) {
+    const [limit, setLimit] = useState(10);
+    const saved = copies ? new Set(before) : before;
+    const draft = copies ? new Set(after) : after;
+    const domains = copies ? [...saved, ...draft] : [...Object.keys(saved), ...Object.keys(draft)];
+    const label = (snapshot, domain) => {
+        if (copies) return snapshot.has(domain) ? 'Save here' : 'Off';
+        return snapshot[domain]?.copy ? 'Read + Copy' : snapshot[domain]?.read ? 'Read' : 'Off';
+    };
+    const changed = [...new Set(domains)].filter(d => label(saved, d) !== label(draft, d)).sort();
+    return html`<section class="fed-changes" aria-label="Unsaved changes">
+        <div><strong role="status">${changed.length} ${changed.length === 1 ? 'change' : 'changes'} to save</strong>
+            <button class="btn" disabled=${busy} onClick=${event => {
+                event.currentTarget.closest('.fed-memory-settings').querySelector('[aria-selected="true"]').focus();
+                discard();
+            }}>Discard changes</button>
+        </div>
+        <ul>${changed.slice(0, limit).map(d => html`<li key=${d}><strong>${d}</strong>
+            <span>${label(saved, d)} → ${label(draft, d)}</span></li>`)}</ul>
+        ${limit < changed.length && html`<button class="btn" onClick=${() => setLimit(limit + 10)}>Show more changes</button>`}
+    </section>`;
+}
+
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
 function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, localName }) {
@@ -17713,16 +17747,18 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     // off even after the source withdraws its Copy grant.
     const remoteRows = Array.from(new Set([
         ...Object.keys(remote),
+        ...subscribeSaved,
         ...subscribeDraft,
     ])).sort((a, b) => a.localeCompare(b)).map(domain => [
         domain,
         remote[domain] || { read: false, write: false, copy: false },
     ]);
     // A retained subscription remains actionable even if the source withdrew
-    // Copy, so selected rows lead the bounded remote window.
+    // Copy. Keep saved rows in place until Save confirms the removal.
+    const retained = new Set(subscribeSaved);
     const orderedRemoteRows = [
-        ...remoteRows.filter(([domain]) => subscribeDraft.includes(domain)),
-        ...remoteRows.filter(([domain]) => !subscribeDraft.includes(domain)),
+        ...remoteRows.filter(([domain]) => retained.has(domain)),
+        ...remoteRows.filter(([domain]) => !retained.has(domain)),
     ];
     const renderedRemoteRows = orderedRemoteRows.slice(0, remoteRowLimit);
     const hiddenRemoteRowCount = Math.max(0, orderedRemoteRows.length - renderedRemoteRows.length);
@@ -17789,9 +17825,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			const warnings = Array.isArray(response.warnings)
 				? response.warnings.map(value => String(value || '').trim()).filter(Boolean)
 				: [];
-            const nextLocal = normalizeFedPermissionList(
-                Array.isArray(response.local_permissions) ? response.local_permissions : permissions
-            );
+            const nextLocal = confirmedSharing(response, chain, draft);
             setSaved(nextLocal); setDraft(nextLocal);
             setAlignmentPending(false);
             if (Array.isArray(response.remote_permissions)) setRemote(normalizeFedPermissionList(response.remote_permissions));
@@ -17839,7 +17873,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const toggleSubscription = (domain, copyOffered) => {
         setSubscribeDraft(current => {
             const subscribed = current.includes(domain);
-            if (!subscribed && !copyOffered) return current;
+            if (!subscribed && !copyOffered && !retained.has(domain)) return current;
             return normalizeFedDomainList(subscribed
                 ? current.filter(item => item !== domain)
                 : [...current, domain]);
@@ -17850,11 +17884,13 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         setSyncBusy(true); setSyncSaveErr('');
         try {
             const response = await fedSyncSet(chain, subscribeDraft);
-            const savedDomains = normalizeFedDomainList(
-                response && Array.isArray(response.subscribe_domains)
-                    ? response.subscribe_domains
-                    : subscribeDraft
-            );
+            // A cleared Go slice may round-trip as JSON null, never as an omitted field.
+            const rows = response?.subscribe_domains === null ? [] : response?.subscribe_domains;
+            const savedDomains = normalizeFedDomainList(rows);
+            if (response?.remote_chain_id !== chain || !Array.isArray(rows) ||
+                rows.length !== savedDomains.length || JSON.stringify(savedDomains) !== JSON.stringify(subscribeDraft)) {
+                throw new Error('Could not confirm the saved copy choices. Reopen this connection to check before retrying.');
+            }
             setSubscribeSaved(savedDomains); setSubscribeDraft(savedDomains); setSyncKnown(true);
             showToast(`Local copy choices updated for ${peerName}`, 'success');
         } catch (e) { setSyncSaveErr(String(e.message || e)); }
@@ -18058,9 +18094,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 				setPipeContactLookupStatus(`Exporting ${selectedName}'s ${ownedDomains.length} owned ${ownedDomains.length === 1 ? 'domain' : 'domains'}…`);
 				if (dirty) {
 					const response = await fedPermissionsSet(chain, fedPermissionSnapshot(draft));
-					const updatedPermissions = normalizeFedPermissionList(
-						Array.isArray(response && response.local_permissions) ? response.local_permissions : draft
-					);
+					const updatedPermissions = confirmedSharing(response, chain, draft);
 					setSaved(updatedPermissions); setDraft(updatedPermissions);
 					setAlignmentPending(false);
 					if (Array.isArray(response && response.remote_permissions)) setRemote(normalizeFedPermissionList(response.remote_permissions));
@@ -18214,12 +18248,21 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         : {};
     const syncPending = Number(outboxCounts.pending || 0);
     const syncFailed = Number(outboxCounts.failed || 0) + Number(outboxCounts.rejected || 0);
+    const switchDirection = event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const tabs = event.currentTarget.parentElement.querySelectorAll('[role="tab"]');
+        const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : Number(directionView === 'outgoing');
+        tabs[index].focus();
+        tabs[index].click();
+    };
     const outgoingSaveDisabled = (!dirty && !alignmentPending) || busy || !!pipeContactBusy || pipeContactLookupBusy;
     const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy alignment' : 'Save what I share');
-    const outgoingSaveStatus = dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : 'Saved');
-    const copySaveDisabled = !syncKnown || !subscribeDirty || syncBusy;
+    const outgoingSaveStatus = dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
+    const offerLost = subscribeDraft.some(domain => !retained.has(domain) && (remotePaused || !remote[domain]?.copy));
+    const copySaveDisabled = !syncKnown || !subscribeDirty || syncBusy || offerLost;
     const copySaveLabel = syncBusy ? 'Saving…' : 'Save copy choices';
-    const copySaveStatus = !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : 'Saved');
+    const copySaveStatus = !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
     const renderLocalPermissionRow = row => {
         const permission = draft[row.domain] || { read: false, write: false, copy: false };
         const count = row.meta && Number.isFinite(Number(row.meta.memory_count)) ? Number(row.meta.memory_count) : null;
@@ -18238,7 +18281,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 <input type="checkbox"
                     aria-label="Allow ${peerName} to ${field} ${row.domain}"
                     checked=${!!permission[field]}
-                    disabled=${field === 'write' || (!row.canShare && !permission[field])}
+                    disabled=${field === 'write' || busy || (!row.canShare && !permission[field])}
                     title=${field === 'write' ? 'Write requires a consensus-bound federation ingress capability' : ''}
                     onChange=${() => togglePermission(row, field)} />
             </label>`)}
@@ -18250,7 +18293,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			${roleKnown ? html`<strong>Connected to ${peerName}.</strong> Choose agent visibility here, then open memory settings when you want to share more.` : 'Pair this connection again to restore its role and enable sharing controls.'}
         </div>
         ${conn.sharing_paused && html`<div class="fed-perm-pause-note">
-            <strong>Sharing from this SAGE is paused.</strong> The saved domain choices below are preserved and take effect again when you resume.
+            <strong>Sharing is paused on this SAGE.</strong> Live Read, Copy and agent work requests are stopped. You can still save changes. Resume uses your latest saved choices.
         </div>`}
 
 		${roleKnown && html`<${FederationDirectory} key=${chain}
@@ -18269,6 +18312,144 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		<details class="fed-memory-settings">
 			<summary><span>Memory sharing and access<small>Read permissions, agent exports, and copies</small></span><span class="fed-memory-optional">Optional${dirty || subscribeDirty ? ' · unsaved changes' : ''}</span></summary>
 			<p class="fed-memory-intro">${relationshipRole}. This trusted connection is its own federation group; neither side creates a matching local group. Each SAGE independently chooses which memory domains it shares and which copies it keeps.</p>
+		<div class="fed-direction-tabs" role="tablist" aria-label=${`Domain sharing direction for ${peerName}`}>
+			<button type="button" role="tab"
+				class=${directionView === 'outgoing' ? 'active' : ''}
+				aria-selected=${directionView === 'outgoing'}
+                id=${`fed-outgoing-${chain}`} aria-controls=${`fed-sharing-${chain}`}
+                tabIndex=${directionView === 'outgoing' ? 0 : -1} onKeyDown=${switchDirection}
+				onClick=${() => setDirectionView('outgoing')}>What I share<small>This SAGE → ${peerName}${dirty ? ' · unsaved' : ''}</small></button>
+			<button type="button" role="tab"
+				class=${directionView === 'incoming' ? 'active' : ''}
+				aria-selected=${directionView === 'incoming'}
+                id=${`fed-incoming-${chain}`} aria-controls=${`fed-sharing-${chain}`}
+                tabIndex=${directionView === 'incoming' ? 0 : -1} onKeyDown=${switchDirection}
+				onClick=${() => setDirectionView('incoming')}>What I receive<small>This SAGE ← ${peerName}${subscribeDirty ? ' · unsaved' : ''}</small></button>
+		</div>
+
+        <div role="tabpanel" id=${`fed-sharing-${chain}`} aria-labelledby=${`fed-${directionView}-${chain}`}>
+        ${directionView === 'outgoing' && (showOutgoing ? html`<section class="fed-perm-section">
+            <div class="fed-perm-section-head">
+                <div>
+                    <h4>This SAGE → ${peerName}</h4>
+                    <p>Read lets ${peerName} look up memories live. Copy includes Read and offers a local copy if they opt in. Clearing Read also clears Copy. These choices cover subdomains. Agent exports can grant Read separately.</p>
+                </div>
+            </div>
+            <div class="fed-perm-actions fed-perm-actions-top">
+                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
+                <span class="muted">${outgoingSaveStatus}</span>
+            </div>
+            ${dirty && html`<${SharingChanges} before=${saved} after=${draft} busy=${busy} discard=${() => setDraft(saved)} />`}
+            <div class="fed-perm-toolbar">
+                <input class="fed-share-input fed-perm-search" value=${filter}
+                    placeholder="Filter existing domains (try tii*)"
+                    aria-label="Filter existing domains"
+                    onInput=${e => { setLocalRowLimit(fedPermissionRenderBatch); setFilter(e.target.value); }} />
+                <div class="fed-perm-bulk" aria-label="Apply permission to visible domains">
+                    <button class="btn" disabled=${busy || visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('read')}>Allow read</button>
+                    <button class="btn" disabled title="Requires a consensus-bound federation ingress capability">Write unavailable</button>
+                    <button class="btn" disabled=${busy || visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('copy')}>Allow copy</button>
+                    <button class="btn" disabled=${busy || visibleRows.length === 0} onClick=${clearVisible}>Clear visible</button>
+                </div>
+            </div>
+            <div class="fed-perm-count muted">${renderedLocalCount} of ${visibleRows.length} matching domains shown (${localRows.length} total). Bulk actions affect all ${visibleRows.length} matching domains.</div>
+            <div class="fed-perm-table" role="table" aria-label=${`Domains this computer shares with ${peerName}`}>
+            <div class="fed-perm-grid fed-perm-grid-head" role="row">
+                <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offer</span>
+            </div>
+            ${visibleRows.length === 0 && html`<div class="fed-perm-empty muted">${localRows.length ? 'No existing domains match this filter.' : 'This SAGE has no domains available to share yet.'}</div>`}
+            ${renderedSharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label=${`Already shared with ${peerName}`}>
+                <div class="fed-perm-grid fed-perm-group-head shared" role="row">
+                    <span role="columnheader" aria-colspan="4"><strong>Already shared with ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                </div>
+                ${renderedSharedRows.map(renderLocalPermissionRow)}
+            </div>`}
+            ${renderedUnsharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label="Not shared">
+                <div class="fed-perm-grid fed-perm-group-head" role="row">
+                    <span role="columnheader" aria-colspan="4"><strong>Not shared</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                </div>
+                ${renderedUnsharedRows.map(renderLocalPermissionRow)}
+            </div>`}
+            </div>
+            ${hiddenLocalRowCount > 0 && html`<div class="fed-perm-more">
+                <button class="btn" onClick=${() => setLocalRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenLocalRowCount)} more domains</button>
+                <span class="muted">${hiddenLocalRowCount} matching domains not rendered yet. Search narrows the complete catalog.</span>
+            </div>`}
+            ${err && html`<div class="fed-err fed-perm-error" role="alert">${err}</div>`}
+            <div class="fed-perm-actions">
+                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
+                <span class="muted">${outgoingSaveStatus}</span>
+            </div>
+        </section>` : html`<section class="fed-perm-section fed-guest-share-back">
+            <h4>Sharing controls unavailable for this older pairing</h4>
+            <p class="muted">Pair again to restore the signed relationship role before sharing domains from this SAGE.</p>
+        </section>`)}
+
+        ${directionView === 'incoming' && html`<section class="fed-perm-section fed-perm-remote">
+            <div class="fed-perm-section-head">
+                <div>
+                    <h4>${peerName} → this SAGE</h4>
+                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here and save your copy choices to keep synchronized copies on this SAGE.</p>
+                </div>
+                <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
+            </div>
+            <div class="fed-perm-actions fed-perm-actions-top">
+                <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
+                <span class="muted">${copySaveStatus}</span>
+            </div>
+            ${offerLost && html`<p role="alert">A new copy choice is no longer offered. Clear it or refresh the offer before saving.</p>`}
+            ${subscribeDirty && html`<${SharingChanges} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
+            ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
+            <div class="fed-copy-provenance">
+                <strong>Copy provenance</strong>
+                <p>Memories saved here are local copies sourced from <strong>${peerName}</strong>. Turning off Save here or revoking trust stops future synchronization; copies already retained on this SAGE remain until you explicitly delete those local memories.</p>
+                ${syncStatus && syncStatus.peer_unsupported && html`<span class="fed-perm-tag stale">Older peer · live Copy status unavailable</span>`}
+                ${syncPending > 0 && html`<span class="fed-perm-tag pending">${syncPending} ${syncPending === 1 ? 'copy' : 'copies'} waiting to send</span>`}
+                ${syncFailed > 0 && html`<span class="fed-perm-tag blocked">${syncFailed} ${syncFailed === 1 ? 'copy needs' : 'copies need'} attention</span>`}
+                ${syncStatus && syncStatus.last_reconcile && html`<span class="muted">Last checked ${new Date(syncStatus.last_reconcile).toLocaleString()}</span>`}
+            </div>
+            ${remotePaused && html`<div class="fed-perm-pause-note">
+                <strong>${peerName} paused sharing.</strong> Effective Read and Copy access is off now. Their saved choices stay private on their SAGE and can resume when they turn sharing back on.
+            </div>`}
+            ${!remoteKnown && html`<div class="fed-perm-empty muted">Their SAGE has not reported its permission set yet.</div>`}
+            ${remoteKnown && !remotePaused && remoteRows.length === 0 && html`<div class="fed-perm-empty muted">${peerName} is not sharing any domains with this SAGE.</div>`}
+            ${remoteRows.length > 0 && html`<div>
+                <div class="fed-perm-table" role="table" aria-label=${`Domains ${peerName} shares with this computer`}>
+                <div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-grid-head" role="row">
+                    <span role="columnheader">Their domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offered</span><span role="columnheader">Save here</span>
+                </div>
+                ${renderedRemoteRows.map(([domain, permission]) => {
+                    const subscribed = subscribeDraft.includes(domain);
+                    return html`<div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-row fed-perm-remote-row" role="row" key=${domain}>
+                    <div class="fed-perm-domain" role="rowheader">
+                        <strong>${domain}</strong>
+                        ${!remotePaused && !permission.copy && retained.has(domain) && html`<span class="fed-perm-domain-meta"><span class="fed-perm-tag stale">${subscribed ? 'copy no longer offered — remove only' : 'removal pending'}</span></span>`}
+                    </div>
+                    ${['read', 'write', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
+                        <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
+                    </span>`)}
+                    <label class="fed-perm-cell" role="cell">
+                        <input type="checkbox"
+                            aria-label="Save synchronized copies of ${domain} on this computer"
+                            checked=${subscribed}
+                            disabled=${!syncKnown || syncBusy || (!permission.copy && !subscribed && !retained.has(domain))}
+                            onChange=${() => toggleSubscription(domain, permission.copy)} />
+                    </label>
+                </div>`;})}
+                </div>
+                ${hiddenRemoteRowCount > 0 && html`<div class="fed-perm-more">
+                    <button class="btn" onClick=${() => setRemoteRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenRemoteRowCount)} more offered domains</button>
+                    <span class="muted">${hiddenRemoteRowCount} offered domains not rendered yet. Saved choices remain first.</span>
+                </div>`}
+                <div class="fed-perm-actions">
+                    <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
+                    <span class="muted">${copySaveStatus}</span>
+                </div>
+                ${syncSaveErr && html`<div class="fed-err fed-perm-error" role="alert">${syncSaveErr}</div>`}
+            </div>`}
+        </section>`}
+        </div>
+
 		${roleKnown && html`<section class="fed-perm-section">
 			<div class="fed-perm-section-head">
 				<div>
@@ -18391,136 +18572,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			`}
 			${pipeContactErr && html`<div class="fed-err fed-perm-error" role="alert">${pipeContactErr}</div>`}
 		</section>`}
-
-		<div class="fed-direction-tabs" role="tablist" aria-label=${`Domain sharing direction for ${peerName}`}>
-			<button type="button" role="tab"
-				class=${directionView === 'outgoing' ? 'active' : ''}
-				aria-selected=${directionView === 'outgoing'}
-				onClick=${() => setDirectionView('outgoing')}>This SAGE → ${peerName}</button>
-			<button type="button" role="tab"
-				class=${directionView === 'incoming' ? 'active' : ''}
-				aria-selected=${directionView === 'incoming'}
-				onClick=${() => setDirectionView('incoming')}>This SAGE ← ${peerName}</button>
-		</div>
-
-        ${directionView === 'outgoing' && (showOutgoing ? html`<section class="fed-perm-section">
-            <div class="fed-perm-section-head">
-                <div>
-                    <h4>This SAGE → ${peerName}</h4>
-                    <p>Choose which local domains ${peerName} can consume; they receive nothing unless you enable it here. Read allows live lookup. Copy offers synchronized local copies that the receiver independently chooses to keep.</p>
-                </div>
-            </div>
-            <div class="fed-perm-actions fed-perm-actions-top">
-                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
-                <span class="muted">${outgoingSaveStatus}</span>
-            </div>
-            <div class="fed-perm-toolbar">
-                <input class="fed-share-input fed-perm-search" value=${filter}
-                    placeholder="Filter existing domains (try tii*)"
-                    aria-label="Filter existing domains"
-                    onInput=${e => { setLocalRowLimit(fedPermissionRenderBatch); setFilter(e.target.value); }} />
-                <div class="fed-perm-bulk" aria-label="Apply permission to visible domains">
-                    <button class="btn" disabled=${visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('read')}>Allow read</button>
-                    <button class="btn" disabled title="Requires a consensus-bound federation ingress capability">Write unavailable</button>
-                    <button class="btn" disabled=${visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('copy')}>Allow copy</button>
-                    <button class="btn" disabled=${visibleRows.length === 0} onClick=${clearVisible}>Clear visible</button>
-                </div>
-            </div>
-            <div class="fed-perm-count muted">${renderedLocalCount} of ${visibleRows.length} matching domains shown (${localRows.length} total). Bulk actions affect all ${visibleRows.length} matching domains.</div>
-            <div class="fed-perm-table" role="table" aria-label=${`Domains this computer shares with ${peerName}`}>
-            <div class="fed-perm-grid fed-perm-grid-head" role="row">
-                <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offer</span>
-            </div>
-            ${visibleRows.length === 0 && html`<div class="fed-perm-empty muted">${localRows.length ? 'No existing domains match this filter.' : 'This SAGE has no domains available to share yet.'}</div>`}
-            ${renderedSharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label=${`Already shared with ${peerName}`}>
-                <div class="fed-perm-grid fed-perm-group-head shared" role="row">
-                    <span role="columnheader" aria-colspan="4"><strong>Already shared with ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
-                </div>
-                ${renderedSharedRows.map(renderLocalPermissionRow)}
-            </div>`}
-            ${renderedUnsharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label="Not shared">
-                <div class="fed-perm-grid fed-perm-group-head" role="row">
-                    <span role="columnheader" aria-colspan="4"><strong>Not shared</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
-                </div>
-                ${renderedUnsharedRows.map(renderLocalPermissionRow)}
-            </div>`}
-            </div>
-            ${hiddenLocalRowCount > 0 && html`<div class="fed-perm-more">
-                <button class="btn" onClick=${() => setLocalRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenLocalRowCount)} more domains</button>
-                <span class="muted">${hiddenLocalRowCount} matching domains not rendered yet. Search narrows the complete catalog.</span>
-            </div>`}
-            ${err && html`<div class="fed-err fed-perm-error" role="alert">${err}</div>`}
-            <div class="fed-perm-actions">
-                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
-                <span class="muted">${outgoingSaveStatus}</span>
-            </div>
-        </section>` : html`<section class="fed-perm-section fed-guest-share-back">
-            <h4>Sharing controls unavailable for this older pairing</h4>
-            <p class="muted">Pair again to restore the signed relationship role before sharing domains from this SAGE.</p>
-        </section>`)}
-
-        ${directionView === 'incoming' && html`<section class="fed-perm-section fed-perm-remote">
-            <div class="fed-perm-section-head">
-                <div>
-                    <h4>${peerName} → this SAGE</h4>
-                    <p>${peerName} independently controls what this SAGE may consume. When Copy is offered, choose whether to retain synchronized local memories here.</p>
-                </div>
-                <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
-            </div>
-            <div class="fed-perm-actions fed-perm-actions-top">
-                <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
-                <span class="muted">${copySaveStatus}</span>
-            </div>
-            ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
-            <div class="fed-copy-provenance">
-                <strong>Copy provenance</strong>
-                <p>Memories saved here are local copies sourced from <strong>${peerName}</strong>. Turning off Save here or revoking trust stops future synchronization; copies already retained on this SAGE remain until you explicitly delete those local memories.</p>
-                ${syncStatus && syncStatus.peer_unsupported && html`<span class="fed-perm-tag stale">Older peer · live Copy status unavailable</span>`}
-                ${syncPending > 0 && html`<span class="fed-perm-tag pending">${syncPending} ${syncPending === 1 ? 'copy' : 'copies'} waiting to send</span>`}
-                ${syncFailed > 0 && html`<span class="fed-perm-tag blocked">${syncFailed} ${syncFailed === 1 ? 'copy needs' : 'copies need'} attention</span>`}
-                ${syncStatus && syncStatus.last_reconcile && html`<span class="muted">Last checked ${new Date(syncStatus.last_reconcile).toLocaleString()}</span>`}
-            </div>
-            ${remotePaused && html`<div class="fed-perm-pause-note">
-                <strong>${peerName} paused sharing.</strong> Effective Read and Copy access is off now. Their saved choices stay private on their SAGE and can resume when they turn sharing back on.
-            </div>`}
-            ${!remoteKnown && html`<div class="fed-perm-empty muted">Their SAGE has not reported its permission set yet.</div>`}
-            ${remoteKnown && !remotePaused && remoteRows.length === 0 && html`<div class="fed-perm-empty muted">${peerName} is not sharing any domains with this SAGE.</div>`}
-            ${remoteRows.length > 0 && html`<div>
-                <div class="fed-perm-table" role="table" aria-label=${`Domains ${peerName} shares with this computer`}>
-                <div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-grid-head" role="row">
-                    <span role="columnheader">Their domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offered</span><span role="columnheader">Save here</span>
-                </div>
-                ${renderedRemoteRows.map(([domain, permission]) => {
-                    const subscribed = subscribeDraft.includes(domain);
-                    return html`<div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-row fed-perm-remote-row" role="row" key=${domain}>
-                    <div class="fed-perm-domain" role="rowheader">
-                        <strong>${domain}</strong>
-                        ${!remotePaused && !permission.copy && subscribed && html`<span class="fed-perm-domain-meta"><span class="fed-perm-tag stale">copy no longer offered — remove only</span></span>`}
-                    </div>
-                    ${['read', 'write', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
-                        <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
-                    </span>`)}
-                    <label class="fed-perm-cell" role="cell">
-                        <input type="checkbox"
-                            aria-label="Save synchronized copies of ${domain} on this computer"
-                            checked=${subscribed}
-                            disabled=${!syncKnown || (!permission.copy && !subscribed)}
-                            onChange=${() => toggleSubscription(domain, permission.copy)} />
-                    </label>
-                </div>`;})}
-                </div>
-                ${hiddenRemoteRowCount > 0 && html`<div class="fed-perm-more">
-                    <button class="btn" onClick=${() => setRemoteRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenRemoteRowCount)} more offered domains</button>
-                    <span class="muted">${hiddenRemoteRowCount} offered domains not rendered yet. Saved choices remain first.</span>
-                </div>`}
-                <div class="fed-perm-actions">
-                    <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
-                    <span class="muted">${copySaveStatus}</span>
-                </div>
-                ${syncSaveErr && html`<div class="fed-err fed-perm-error" role="alert">${syncSaveErr}</div>`}
-            </div>`}
-        </section>`}
-
         </details>
 
         <section class="fed-perm-danger">
@@ -19155,7 +19206,9 @@ function FederationPage({ navigation } = {}) {
         )) return;
         setBusyChain(conn.remote_chain_id);
         try {
-            await fedPause(conn.remote_chain_id, paused);
+            const receipt = await fedPause(conn.remote_chain_id, paused);
+            if (receipt?.remote_chain_id !== conn.remote_chain_id || receipt.paused !== paused)
+                throw new Error('Could not confirm sharing status. Check this connection before retrying.');
             showToast(paused ? 'Sharing and work requests paused; pairing preserved' : 'Sharing resumed', 'success');
             await load();
         } catch (e) { showToast(String(e.message || e), 'error'); }
