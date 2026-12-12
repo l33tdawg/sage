@@ -1,3 +1,4 @@
+import { ImportReview } from './import-review.js?v=1';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
@@ -14384,14 +14385,14 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
 }
 
 // Keep filters, camera and selection mounted beneath the existing setup dialogs.
-function ExplorerPage({ sse, healthOpen }) {
+function ExplorerPage({ sse, panelOpen }) {
     const [setup, setSetup] = useState(null);
     const [library, setLibrary] = useState(false);
     const [initial, setInitial] = useState(null);
     const close = () => setSetup(null);
     return html`
         <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
-        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${healthOpen} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
+        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>
@@ -15790,8 +15791,8 @@ function App() {
     const [authState, setAuthState] = useState('loading'); // loading | login | ready
     const [isEncrypted, setIsEncrypted] = useState(false);
     const [page, setPage] = useState('brain');
-    const [healthView, showHealth] = useState(null);
-    useEffect(() => { if (page !== 'explore' || authState !== 'ready') showHealth(null); }, [page, authState]);
+    const [explorerPanel, showPanel] = useState(null);
+    useEffect(() => { if (page !== 'explore' || authState !== 'ready') showPanel(null); }, [page, authState]);
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
     const [sseConnected, setSseConnected] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
@@ -16085,7 +16086,7 @@ function App() {
             <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${e => {
                     if (page !== 'explore') return navigate('overview');
                     e.currentTarget.focus({preventScroll:true});
-                    showHealth('readings');
+                    showPanel('readings');
                 }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
                 data-tooltip-title=${page === 'explore' ? 'Node health' : 'Overview'} data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
                 ${icons.overview}
@@ -16107,7 +16108,11 @@ function App() {
                 data-tooltip-title="Tasks & messages" data-tooltip="Track work through the task board and send or monitor local agent-to-agent pipeline messages." data-tooltip-placement="right">
                 ${icons.tasks}
             </button>
-            <button class="sidebar-btn ${page === 'import' ? 'active' : ''}" onClick=${() => navigate('import')} title="Import - ingest conversation exports" aria-label="Import - ingest conversation exports"
+            <button class="sidebar-btn ${page === 'import' ? 'active' : ''}" onClick=${e => {
+                    if (page !== 'explore') return navigate('import');
+                    e.currentTarget.focus({preventScroll:true});
+                    showPanel('import');
+                }} title="Import - ingest conversation exports" aria-label="Import - ingest conversation exports"
                 data-tooltip-title="Import" data-tooltip="Bring in ChatGPT, Claude, Gemini, JSONL backups, and other conversation exports as structured memories." data-tooltip-placement="right">
                 ${icons.import}
             </button>
@@ -16171,11 +16176,12 @@ function App() {
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
             ${page === 'explore' && html`
-                <${ExplorerPage} healthOpen=${!!healthView} sse=${sseRef.current} />
-                ${healthView === 'readings' && html`<${NodeHealth} sse=${sseRef.current} close=${()=>showHealth(null)}
-                    overview=${()=>{ showHealth(null); navigate('overview'); }} setup=${showHealth} />`}
-                ${healthView === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showHealth('readings')} />`}
-                ${healthView === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showHealth('readings')} />`}
+                <${ExplorerPage} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
+                ${explorerPanel === 'import' && html`<${ImportReview} sse=${sseRef.current} close=${()=>showPanel(null)} legacy=${()=>navigate('import')} />`}
+                ${explorerPanel === 'readings' && html`<${NodeHealth} sse=${sseRef.current} close=${()=>showPanel(null)}
+                    overview=${()=>{ showPanel(null); navigate('overview'); }} setup=${showPanel} />`}
+                ${explorerPanel === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showPanel('readings')} />`}
+                ${explorerPanel === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showPanel('readings')} />`}
             `}
             ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
             ${page === 'search' && html`<${SearchPage} />`}

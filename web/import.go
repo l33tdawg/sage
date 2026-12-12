@@ -23,6 +23,7 @@ import (
 )
 
 const (
+	importPreviewTTL = 10 * time.Minute
 	maxImportSize    = 100 << 20 // 100 MB
 	maxMemoryContent = 2000
 	importAgent      = "import-agent"
@@ -30,10 +31,11 @@ const (
 
 // importResult is the JSON response for an import operation.
 type importResult struct {
-	Imported int      `json:"imported"`
-	Skipped  int      `json:"skipped"`
-	Errors   []string `json:"errors"`
-	Source   string   `json:"source"`
+	ProgressID string   `json:"progress_id,omitempty"`
+	Imported   int      `json:"imported"`
+	Skipped    int      `json:"skipped"`
+	Errors     []string `json:"errors"`
+	Source     string   `json:"source"`
 }
 
 type importPreview struct {
@@ -43,6 +45,7 @@ type importPreview struct {
 
 // pendingImport holds parsed records awaiting user confirmation.
 type pendingImport struct {
+	progressID  string
 	records     []*memory.MemoryRecord
 	source      string
 	parseErrors []string
@@ -128,12 +131,18 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 
 	// Generate import ID and cache the parsed records
 	importID := uuid.New().String()
+	// Progress is broadcast. Never use the one-time confirmation ID there.
+	progressID := uuid.New().String()
 	h.pendingImports.Store(importID, &pendingImport{
+		progressID:  progressID,
 		records:     records,
 		source:      source,
 		parseErrors: parseErrors,
 		createdAt:   time.Now(),
 	})
+
+	// Drop abandoned uploads even if the operator never confirms.
+	time.AfterFunc(importPreviewTTL, func() { h.pendingImports.Delete(importID) })
 
 	// Build preview samples (first 10)
 	previews := make([]importPreview, 0, min(10, len(records)))
@@ -152,11 +161,12 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 	}
 
 	writeJSONResp(w, http.StatusOK, map[string]any{
-		"import_id": importID,
-		"total":     len(records),
-		"source":    source,
-		"previews":  previews,
-		"errors":    parseErrors,
+		"import_id":   importID,
+		"progress_id": progressID,
+		"total":       len(records),
+		"source":      source,
+		"previews":    previews,
+		"errors":      parseErrors,
 	})
 }
 
@@ -179,13 +189,13 @@ func (h *DashboardHandler) handleImportConfirm(w http.ResponseWriter, r *http.Re
 	pending, _ := val.(*pendingImport)
 
 	// Check expiry (10 min)
-	if time.Since(pending.createdAt) > 10*time.Minute {
+	if time.Since(pending.createdAt) > importPreviewTTL {
 		writeError(w, http.StatusGone, "import preview expired — please re-upload")
 		return
 	}
 
 	// Process the cached records through the chain
-	h.processImportRecords(w, r, pending.records, pending.source, pending.parseErrors)
+	h.runImport(w, r, pending)
 }
 
 // handleImportUpload accepts a multipart file upload, auto-detects format,
@@ -220,6 +230,11 @@ func (h *DashboardHandler) handleImportUpload(w http.ResponseWriter, r *http.Req
 // processImportRecords generates embeddings, broadcasts on-chain, and inserts memories.
 // Used by both the legacy one-shot import and the preview/confirm flow.
 func (h *DashboardHandler) processImportRecords(w http.ResponseWriter, r *http.Request, records []*memory.MemoryRecord, source string, parseErrors []string) {
+	h.runImport(w, r, &pendingImport{records: records, source: source, parseErrors: parseErrors})
+}
+
+func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pending *pendingImport) {
+	records, source, parseErrors := pending.records, pending.source, pending.parseErrors
 	var controlActor *appV23ControlActor
 	if h.appV23IsActive() {
 		var ok bool
@@ -270,13 +285,16 @@ func (h *DashboardHandler) processImportRecords(w http.ResponseWriter, r *http.R
 			}
 		}
 	}
-	// Broadcast initial progress
-	if h.SSE != nil {
-		h.SSE.Broadcast(SSEEvent{
-			Type: EventImport,
-			Data: map[string]any{"phase": "processing", "total": total, "imported": 0, "skipped": 0},
-		})
+	progress := func(phase string) {
+		if h.SSE == nil {
+			return
+		}
+		h.SSE.Broadcast(SSEEvent{Type: EventImport, Data: map[string]any{
+			"progress_id": pending.progressID, "phase": phase, "total": total,
+			"current": imported + skipped, "imported": imported, "skipped": skipped,
+		}})
 	}
+	progress("processing")
 
 	var importVectors [][]float32
 	batchStart := -1
@@ -290,11 +308,13 @@ func (h *DashboardHandler) processImportRecords(w http.ResponseWriter, r *http.R
 		rec.SubmittingAgent = targetAgent
 		if rec.Content == "" {
 			skipped++
+			progress("processing")
 			continue
 		}
 		if importAuthErrors[i] != "" {
 			parseErrors = append(parseErrors, importAuthErrors[i])
 			skipped++
+			progress("processing")
 			continue
 		}
 		// Generate embedding if provider is available
@@ -349,6 +369,7 @@ func (h *DashboardHandler) processImportRecords(w http.ResponseWriter, r *http.R
 				parseErrors = append(parseErrors,
 					fmt.Sprintf("memory %s: consensus rejected the import", rec.MemoryID))
 				skipped++
+				progress("processing")
 				continue
 			}
 			committed, readErr := h.store.GetMemory(r.Context(), rec.MemoryID)
@@ -357,6 +378,7 @@ func (h *DashboardHandler) processImportRecords(w http.ResponseWriter, r *http.R
 				parseErrors = append(parseErrors,
 					fmt.Sprintf("memory %s: committed projection could not be confirmed", rec.MemoryID))
 				skipped++
+				progress("processing")
 				continue
 			}
 		} else {
@@ -411,39 +433,21 @@ func (h *DashboardHandler) processImportRecords(w http.ResponseWriter, r *http.R
 			if insertErr := h.store.InsertMemory(r.Context(), rec); insertErr != nil {
 				parseErrors = append(parseErrors, fmt.Sprintf("insert %s: %s", rec.MemoryID, insertErr.Error()))
 				skipped++
+				progress("processing")
 				continue
 			}
 		}
 		imported++
 
-		// Broadcast progress every record
-		if h.SSE != nil {
-			h.SSE.Broadcast(SSEEvent{
-				Type: EventImport,
-				Data: map[string]any{
-					"phase":    "processing",
-					"total":    total,
-					"current":  i + 1,
-					"imported": imported,
-					"skipped":  skipped,
-				},
-			})
-		}
+		progress("processing")
 	}
-
-	// Broadcast completion
-	if h.SSE != nil {
-		h.SSE.Broadcast(SSEEvent{
-			Type: EventImport,
-			Data: map[string]any{"phase": "complete", "total": total, "imported": imported, "skipped": skipped},
-		})
-	}
-
+	progress("complete")
 	writeJSONResp(w, http.StatusOK, importResult{
-		Imported: imported,
-		Skipped:  skipped,
-		Errors:   parseErrors,
-		Source:   source,
+		ProgressID: pending.progressID,
+		Imported:   imported,
+		Skipped:    skipped,
+		Errors:     parseErrors,
+		Source:     source,
 	})
 }
 

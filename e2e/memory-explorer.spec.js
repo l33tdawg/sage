@@ -4531,3 +4531,155 @@ test("historical repair whole-domain confirmation is scoped to its review", asyn
   await expect(trigger).toBeEnabled();
   expect(writes).toEqual([]);
 });
+
+const importSample = {
+  source: "sage-backup",
+  total: 2,
+  import_id: "single-use",
+  progress_id: "batch",
+  previews: [
+    { domain: "review", content: "First observation" },
+    { domain: "project", content: "Next observation" },
+  ],
+  errors: ["Forgotten memory excluded"],
+};
+async function importPanel(page) {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const trigger = page.locator('[aria-label^="Import -"]');
+  await trigger.focus();
+  await trigger.press("Enter");
+  const panel = page.locator(".mx-import");
+  await expect(panel.locator(".mi-pick")).toBeFocused();
+  const upload = async () => {
+    await panel
+      .locator("input")
+      .setInputFiles({
+        name: "notes.jsonl",
+        mimeType: "text/plain",
+        buffer: Buffer.from("sample"),
+      });
+    await expect(panel).toContainText("notes.jsonl");
+    await panel.getByText("Preview file").click();
+  };
+  return { panel, trigger, upload, send };
+}
+test("explorer import correlates live progress and waits for the reviewed receipt", async ({
+  page,
+}) => {
+  const { panel, trigger, upload } = await importPanel(page);
+  await panel.locator("summary").click();
+  await expect(panel.locator("dt")).toHaveCount(7);
+  let release,
+    posts = 0;
+  await page.route("**/dashboard/import/preview", (r) =>
+    r.fulfill({ json: importSample }),
+  );
+  await page.route("**/dashboard/import/confirm", async (r) => {
+    posts++;
+    expect(r.request().postDataJSON()).toEqual({ import_id: "single-use" });
+    await new Promise((done) => (release = done));
+    await r.fulfill({
+      json: {
+        progress_id: "batch",
+        source: "sage-backup",
+        imported: 1,
+        skipped: 1,
+        errors: ["Domain unavailable"],
+      },
+    });
+  });
+  await upload();
+  await expect(panel).toContainText("Forgotten memory excluded");
+  await expect(panel).toContainText("create duplicates");
+  expect(posts).toBe(0);
+  await panel.getByText("Restore 2 memories").click();
+  await expect.poll(() => !!release).toBe(true);
+  const emit = (id, imported, phase = "processing") =>
+    page.evaluate(
+      (data) =>
+        window.feed.dispatchEvent(
+          new MessageEvent("import", { data: JSON.stringify({ data }) }),
+        ),
+      { progress_id: id, total: 2, imported, skipped: 0, phase },
+    );
+  await emit("batch", 1);
+  await emit("other", 2, "complete");
+  await expect(panel).toContainText("1 of 2 processed");
+  await emit("batch", 2, "complete");
+  await expect(panel).toContainText("Waiting for the final response");
+  release();
+  await expect(panel).toContainText("1 imported · 1 skipped");
+  await expect(panel).toContainText("Domain unavailable");
+  await panel.getByText("Choose another file").click();
+  await upload();
+  await expect(panel).toContainText("First observation");
+  expect(posts).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
+for (const [outcome, message] of [
+  [410, "Preview expired"],
+  [403, "permission"],
+  ["lost", "outcome unknown"],
+  ["wrong", "outcome unknown"],
+]) {
+  test(
+    "explorer import never repeats confirmation: " + outcome,
+    async ({ page }) => {
+      const { panel, upload, send } = await importPanel(page);
+      let posts = 0;
+      await page.route("**/dashboard/import/preview", (r) =>
+        r.fulfill({ json: importSample }),
+      );
+      await page.route("**/dashboard/import/confirm", (r) => {
+        posts++;
+        if (outcome === "lost") return r.abort();
+        if (outcome === "wrong")
+          return r.fulfill({
+            json: {
+              progress_id: "other",
+              source: "sage-backup",
+              imported: 2,
+              skipped: 0,
+            },
+          });
+        return r.fulfill({ status: outcome, json: { error: "failed" } });
+      });
+      await upload();
+      await panel.getByText("Restore 2 memories").click();
+      await expect(panel.getByRole("alert")).toContainText(message);
+      await expect(panel).not.toContainText("First observation");
+      await expect(panel.locator(".mi-confirm")).toHaveCount(0);
+      await send("access");
+      await expect(panel).toHaveCount(0);
+      expect(posts).toBe(1);
+    },
+  );
+}
+test("explorer import discards previews on access changes and explains invalid files", async ({
+  page,
+}) => {
+  const { panel, upload, send } = await importPanel(page);
+  let count = 0;
+  await page.route("**/dashboard/import/preview", (r) =>
+    ++count === 1
+      ? r.fulfill({
+          status: 422,
+          json: {
+            message: "No active memories",
+            suggestion: "Choose another backup.",
+          },
+        })
+      : r.fulfill({ json: importSample }),
+  );
+  await upload();
+  await expect(panel).toContainText(
+    "No active memories Choose another backup.",
+  );
+  await panel.getByText("Choose another file").click();
+  await upload();
+  await expect(panel).toContainText("First observation");
+  await send("access");
+  await expect(panel).toHaveCount(0);
+});

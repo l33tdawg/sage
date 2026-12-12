@@ -2011,3 +2011,82 @@ dialog.mx-repair-transfer {
 .mx-repair-transfer p {
   white-space: pre-wrap;
 }
+
+dialog.mx-import {
+  width: min(620px, 94vw);
+}
+.mx-import .mi-body {
+  padding: 20px;
+}
+.mx-import .mi-pick {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: 35px 14px;
+  border: 1px dashed var(--secondary);
+  background: color-mix(in srgb, #418cf5 6%, transparent);
+}
+.mx-import .mi-pick strong {
+  font-size: 17px;
+}
+.mx-import details,
+.mx-import progress {
+  margin-top: 16px;
+}
+.mx-import summary {
+  font-weight: 600;
+}
+.mx-import dl {
+  display: grid;
+  grid-template-columns: minmax(78px, 1fr) 3fr;
+  gap: 12px;
+}
+.mx-import dd {
+  margin: 0;
+  font-weight: 400;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.mx-import dl {
+  margin: 12px 0 0;
+}
+.mx-import dt {
+  font-weight: 600;
+  color: var(--text);
+}
+.mx-import .mi-pick + p {
+  margin-top: 12px;
+}
+.mx-import ol {
+  margin: 16px 0 0;
+  padding: 0;
+}
+.mx-import li {
+  display: block;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+.mx-import li small {
+  display: block;
+  font-weight: 600;
+}
+.mx-import progress {
+  width: 100%;
+}
+.mx-import footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg-elevated);
+}
+.mx-import button.mi-confirm {
+  background: #135bb5;
+  color: white;
+}
+.mx-import button.mi-confirm:hover {
+  background: #114987;
+}
+.mx-import [role="alert"] {
+  border-left: 3px solid #bc8225;
+  padding-left: 12px;
+  margin-bottom: 10px;
+}

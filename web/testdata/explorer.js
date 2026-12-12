@@ -27,6 +27,48 @@
     );
     if (button("Review records"))
       throw Error("Cannot resolve an active migration");
+    {
+      const importer = find('[aria-label^="Import -"]');
+      importer.click();
+      const picker = await until("open import", () => find(".mi-pick"));
+      const drop = new Event("drop", { bubbles: true, cancelable: true });
+      drop.dataTransfer = {
+        files: [
+          new File(
+            [
+              JSON.stringify({
+                memory_id: "old",
+                content: "Restored sample",
+                domain_tag: "archive",
+                memory_type: "observation",
+                status: "committed",
+              }),
+            ],
+            "backup.jsonl",
+          ),
+        ],
+      };
+      picker.dispatchEvent(drop);
+      (
+        await until("check file before upload", () => button("Preview file"))
+      ).click();
+      (
+        await until(
+          "review restore",
+          () =>
+            find(".mx-import")?.textContent.includes("Restored sample") &&
+            button("Restore 1 memory"),
+        )
+      ).click();
+      await until("restore receipt", () =>
+        find(".mx-import")?.textContent.includes("1 imported · 0 skipped"),
+      );
+      find(".mx-import header button").click();
+      await until(
+        "import focus return",
+        () => !find(".mx-import") && document.activeElement === importer,
+      );
+    }
     const healthButton = find('[aria-label="Node health"]');
     healthButton.click();
     await until("node health from dashboard", () =>

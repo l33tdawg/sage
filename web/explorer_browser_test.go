@@ -107,6 +107,12 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		require.NoError(t, err)
 		m := parsed.MemorySubmit
 		require.NotNil(t, m)
+		if r.URL.Path == "/broadcast_tx_sync" {
+			require.Equal(t, tx.MemoryTypeObservation, m.MemoryType)
+			require.Equal(t, "Restored sample", m.Content)
+			fmt.Fprintf(w, `{"result":{"code":0,"hash":"%s"}}`, requestBoundHash(r))
+			return
+		}
 		require.Equal(t, tx.MemoryTypeTask, m.MemoryType)
 		require.Contains(t, []string{"[TASK] Review fixture", "[TASK] Revised second card"}, m.Content)
 		require.NoError(t, db.InsertMemory(taskCtx, &memory.MemoryRecord{
@@ -124,11 +130,12 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	ui := testRouter(h)
 	var inspections atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upload := r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/import/preview" || r.URL.Path == "/v1/dashboard/import/confirm")
 		order := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/order"
 		drop := r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") && strings.HasSuffix(r.URL.Path, "/drop")
 		edit := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/second-card/replace"
 		handoff := r.Method == http.MethodPut && (r.URL.Path == "/v1/dashboard/tasks/handoff/handoff" || r.URL.Path == "/v1/dashboard/tasks/handoff/transition")
-		if r.Method != http.MethodGet && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
+		if r.Method != http.MethodGet && !upload && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -138,7 +145,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/v1/dashboard/tasks" || strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") {
+		if upload || r.URL.Path == "/v1/dashboard/tasks" || strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") {
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")
 			r.Header.Set("Sec-Fetch-Site", "same-origin")

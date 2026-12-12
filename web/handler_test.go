@@ -1826,6 +1826,9 @@ func TestMemoryBackup_FreshHandlerRoundTrip(t *testing.T) {
 	// same preview + explicit confirmation routes used by CEREBRUM rather than
 	// calling the parser or store directly.
 	freshHandler, freshStore := newTestHandler(t)
+	freshHandler.SSE = NewSSEBroadcaster()
+	events := freshHandler.SSE.Subscribe()
+	defer freshHandler.SSE.Unsubscribe(events)
 	freshRouter := testRouter(freshHandler)
 	var upload bytes.Buffer
 	writer := multipart.NewWriter(&upload)
@@ -1848,6 +1851,10 @@ func TestMemoryBackup_FreshHandlerRoundTrip(t *testing.T) {
 	importID, ok := preview["import_id"].(string)
 	require.True(t, ok)
 	require.NotEmpty(t, importID)
+	progressID, ok := preview["progress_id"].(string)
+	require.True(t, ok)
+	require.NotEmpty(t, progressID)
+	require.NotEqual(t, importID, progressID)
 
 	confirmBody, err := json.Marshal(map[string]string{"import_id": importID})
 	require.NoError(t, err)
@@ -1857,6 +1864,23 @@ func TestMemoryBackup_FreshHandlerRoundTrip(t *testing.T) {
 	confirmW := httptest.NewRecorder()
 	freshRouter.ServeHTTP(confirmW, confirmReq)
 	require.Equal(t, http.StatusOK, confirmW.Code, confirmW.Body.String())
+
+	var result importResult
+	require.NoError(t, json.Unmarshal(confirmW.Body.Bytes(), &result))
+	require.Equal(t, progressID, result.ProgressID)
+	require.Len(t, events, 4)
+	for len(events) > 0 {
+		event := string(<-events)
+		require.Contains(t, event, progressID)
+		require.NotContains(t, event, importID)
+		require.NotContains(t, event, "content-portable")
+	}
+	replay := httptest.NewRequest(http.MethodPost, "/v1/dashboard/import/confirm", bytes.NewReader(confirmBody))
+	replay.Header.Set("Content-Type", "application/json")
+	markLocalCEREBRUM(freshHandler, replay)
+	rejected := httptest.NewRecorder()
+	freshRouter.ServeHTTP(rejected, replay)
+	require.Equal(t, http.StatusNotFound, rejected.Code)
 
 	restored, total, err := freshStore.ListMemories(context.Background(), store.ListOptions{Limit: 10, Sort: "oldest"})
 	require.NoError(t, err)

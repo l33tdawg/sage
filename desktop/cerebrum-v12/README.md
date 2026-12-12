@@ -122,7 +122,7 @@ Baseline: [dashboard router](../../web/static/js/app.js#L15843), [native attachm
 | Search | Search or ⌘K | Memory, message and command lookup | Semantic ranking, filters, paging, bulk operations, transfer and recovery |
 | Tasks | Tasks | Inspect, complete, reopen a sample | Board, create, assign, claim, filter, historical event receipts |
 | Pipeline | Messages | Search sender, recipient, text and ID; open citations and trail | Inbox/outbox, send, reply, close, session claim, handoff, receipt and retention behavior |
-| Import | Import | Seven source entries | Parse, preview, validate, progress, errors, restore and deduplication |
+| Import | Import | Seven source entries | Live explorer: file review, preview, correlated progress, errors and backup restore exercised in Chromium. Verify duplicate handling through consensus, all provider exports and installed Mac behavior. |
 | Network | Agents | Author drill-down and local / remote setup simulation | Enrollment, provider wizards, connection tests, remote setup, activity, recovery, removal |
 | Access | Access controls | Preview a sample domain grant and revoke | Agent matrix, groups, federation permissions, review queue, pending edits and effective permission checks |
 | Federation | Sharing & sync | Entry points, sample shared domain | Host/join, identity checks, grants, Copy, groups, routing, revocation, offline reconnect |

@@ -1,0 +1,346 @@
+const { useLayoutEffect, useRef, useState } = preactHooks;
+const html = window.html;
+const guides = [
+  [
+    "ChatGPT",
+    "Settings → Data Controls → Export Data. Choose the ZIP archive.",
+  ],
+  ["Claude.ai", "Settings → Privacy → Export Data. Choose the JSON export."],
+  ["Gemini", "Google Takeout → My Activity → Gemini Apps. Choose JSON."],
+  ["Grok", "From accounts.x.ai/data, choose prod-grok-backend.json."],
+  [
+    "Claude Code",
+    "Choose a session JSONL from ~/.claude/projects/ or a MEMORY.md file.",
+  ],
+  [
+    "Any AI / API",
+    "Choose JSON or JSONL with role and content fields, including OpenAI, Mistral and DeepSeek.",
+  ],
+  ["SAGE Backup", "Choose a JSONL memory backup from Settings → Maintenance."],
+];
+const count = (n) => Number.isSafeInteger(n) && n >= 0;
+const text = (s) => typeof s === "string" && s.trim().length > 0;
+const warnings = (d) =>
+  d.errors == null || (Array.isArray(d.errors) && d.errors.every(text));
+function reviewable(d) {
+  return (
+    text(d.import_id) &&
+    text(d.progress_id) &&
+    d.import_id !== d.progress_id &&
+    text(d.source) &&
+    count(d.total) &&
+    warnings(d) &&
+    Array.isArray(d.previews) &&
+    d.previews.length === Math.min(10, d.total) &&
+    d.previews.every((p) => typeof p.domain === "string" && text(p.content))
+  );
+}
+function matches(d, review) {
+  return (
+    d?.progress_id === review.progress_id &&
+    count(d.imported) &&
+    count(d.skipped) &&
+    d.imported + d.skipped <= review.total
+  );
+}
+const uncertain =
+  "Import outcome unknown. Some memories may already have been added. Check the library before importing this file again.";
+const denied =
+  "You don’t have permission to import. Check your access before starting again.";
+const blank = { stage: "choose" };
+export function ImportReview({ sse, close, legacy }) {
+  const dialog = useRef(),
+    input = useRef(),
+    request = useRef();
+  const [view, set] = useState(blank);
+  const [limit, show] = useState(50);
+  const { stage, name, review, result, error, progress } = view;
+  const waiting = stage === "sending",
+    backup = review?.source === "sage-backup";
+  const title = {
+    choose: "Import memories",
+    selected: "Check file",
+    reading: "Reading file…",
+    review: backup ? "Review restore" : "Review import",
+    sending: backup ? "Restoring memories" : "Importing memories",
+    done:
+      result?.skipped || result?.errors?.length
+        ? "Check import results"
+        : "Import results",
+    failed: "Import needs attention",
+  }[stage];
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    el.showModal();
+    const off = ["access", "forget", "recovery"].map((k) =>
+      sse?.on(k, () => {
+        request.current?.abort();
+        close();
+      }),
+    );
+    off.push(
+      sse?.on("import", (event) => {
+        const d = event?.data ?? event;
+        set((v) => {
+          if (
+            v.stage !== "sending" ||
+            !matches(d, v.review) ||
+            d.total !== v.review.total ||
+            !["processing", "complete"].includes(d.phase)
+          )
+            return v;
+          if (
+            v.progress &&
+            (d.imported < v.progress.imported || d.skipped < v.progress.skipped)
+          )
+            return v;
+          return {
+            ...v,
+            progress: { imported: d.imported, skipped: d.skipped },
+          };
+        });
+      }),
+    );
+    return () => {
+      request.current?.abort();
+      off.forEach((fn) => fn?.());
+      el.close();
+    };
+  }, [sse]);
+  useLayoutEffect(() => {
+    show(50);
+    dialog.current.scrollTop = 0;
+    dialog.current
+      .querySelector(stage === "choose" ? ".mi-pick" : "h2")
+      .focus({ preventScroll: true });
+  }, [stage]);
+  function reset() {
+    request.current?.abort();
+    request.current = null;
+    set(blank);
+  }
+  function select(files) {
+    if (request.current && !request.current.signal.aborted) return;
+    const file = files?.[0];
+    if (
+      files?.length !== 1 ||
+      !/[.](zip|jsonl?|md|txt)$/i.test(file.name) ||
+      !file.size ||
+      file.size >= 100 * 1024 * 1024
+    ) {
+      set({
+        ...blank,
+        error:
+          "Choose one nonempty ZIP, JSON, JSONL, Markdown or text file under 100 MB.",
+      });
+      return;
+    }
+    set({ stage: "selected", file, name: file.name });
+  }
+  async function preview() {
+    if (stage !== "selected" || request.current) return;
+    const file = view.file;
+    const ctrl = (request.current = new AbortController());
+    set({ stage: "reading", name: file.name });
+    const body = new FormData();
+    body.append("file", file);
+    try {
+      const res = await fetch("/v1/dashboard/import/preview", {
+        method: "POST",
+        body,
+        signal: ctrl.signal,
+      });
+      const d = await res.json().catch(() => null);
+      if (ctrl.signal.aborted) return;
+      if (!res.ok || !d || d.error || !reviewable(d) || !d.total) {
+        let error =
+          "Couldn’t read a valid preview. Check the file format and connection.";
+        if ([401, 403].includes(res.status)) error = denied;
+        else if (res.status === 422 && text(d?.message))
+          error = [d.message, d.suggestion].filter(text).join(" ");
+        else if (res.status === 400 && text(d?.error)) error = d.error;
+        else if (d?.total === 0) error = "No memories were found in this file.";
+        set({ stage: "failed", error });
+        return;
+      }
+      set({ stage: "review", name: file.name, review: d });
+    } catch {
+      if (!ctrl.signal.aborted)
+        set({
+          stage: "failed",
+          error:
+            "Couldn’t load a preview. Check your connection and choose the file again.",
+        });
+    } finally {
+      if (request.current === ctrl) request.current = null;
+    }
+  }
+  async function submitReview() {
+    if (stage !== "review" || request.current) return;
+    const ctrl = (request.current = new AbortController());
+    set({ stage: "sending", name, review });
+    try {
+      const res = await fetch("/v1/dashboard/import/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ import_id: review.import_id }),
+        signal: ctrl.signal,
+      });
+      const d = await res.json().catch(() => null);
+      if (ctrl.signal.aborted) return;
+      if ([404, 410].includes(res.status))
+        set({
+          stage: "failed",
+          error:
+            "Preview expired or already used. Check the library before choosing the file again.",
+        });
+      else if ([401, 403].includes(res.status))
+        set({ stage: "failed", error: denied });
+      else if (
+        !res.ok ||
+        d?.error ||
+        !matches(d, review) ||
+        d.source !== review.source ||
+        !warnings(d) ||
+        d.imported + d.skipped !== review.total
+      )
+        throw Error();
+      else set({ stage: "done", name, result: d });
+    } catch {
+      if (!ctrl.signal.aborted) set({ stage: "failed", error: uncertain });
+    }
+  }
+  const issues = (result || review)?.errors;
+  const total = review?.total;
+  return html`<dialog
+    class="mx-health mx-import"
+    ref=${dialog}
+    aria-labelledby="mi-title"
+    onCancel=${(e) => {
+      e.preventDefault();
+      if (!waiting) close();
+    }}
+  >
+    <header>
+      <h2 id="mi-title" tabindex="-1">${title}</h2>
+      ${!waiting && html`<button onClick=${close}>Close</button>`}
+    </header>
+    <div class="mi-body">
+      ${name && html`<strong>${name}</strong>`}
+      ${error && html`<p role="alert">${error}</p>`}
+      ${
+        stage === "choose" &&
+        html`
+          <input
+            hidden
+            ref=${input}
+            type="file"
+            accept=".zip,.json,.jsonl,.md,.txt"
+            onChange=${(e) => {
+              const files = Array.from(e.target.files);
+              e.target.value = "";
+              if (files.length) select(files);
+            }}
+          />
+          <button
+            class="mi-pick"
+            onClick=${() => input.current.click()}
+            onDragOver=${(e) => e.preventDefault()}
+            onDrop=${(e) => {
+              e.preventDefault();
+              select(e.dataTransfer.files);
+            }}
+          >
+            <strong>Choose a file or drop it here</strong>
+            <small>ZIP, JSON, JSONL, Markdown or text · Under 100 MB</small>
+          </button>
+          <p>
+            Review a conversation export or restore memories from a SAGE backup.
+          </p>
+          <details>
+            <summary>Where to find your export</summary>
+            <dl>
+              ${guides.map(
+                ([k, v]) =>
+                  html`<dt>${k}</dt>
+                    <dd>${v}</dd>`,
+              )}
+            </dl>
+          </details>
+        `
+      }
+      ${stage === "selected" && html`<p>${view.file.size.toLocaleString()} bytes · Preview sends this file to your SAGE node. Nothing is added until you confirm.</p>`}
+      ${stage === "reading" && html`<p role="status">Preparing a preview. No memories added.</p>`}
+      ${
+        stage === "review" &&
+        html`
+          <p>
+            ${backup ? "SAGE Backup" : review.source} · Showing
+            ${review.previews.length} of ${total} · Preview valid for 10 minutes
+          </p>
+          ${backup && html`<p>Restore recreates active memories with their content, domain, type and selected metadata. Forgotten memories stay forgotten. Connections, groups, access rules, credentials, settings and chain history are excluded.</p>`}
+          <p>
+            Each memory gets a new ID. Importing the same file again can create
+            duplicates.
+          </p>
+          <ol>
+            ${review.previews.map((p) => html`<li><small>${p.domain || "No domain"}</small>${p.content}</li>`)}
+          </ol>
+        `
+      }
+      ${
+        waiting &&
+        html` <progress
+            aria-label="Memories processed"
+            max=${total}
+            value=${progress ? progress.imported + progress.skipped : undefined}
+          ></progress>
+          <p role="status">
+            ${progress ? progress.imported + progress.skipped + " of " + total + " processed. " : ""}Waiting
+            for the final response.
+          </p>
+          <p>Leaving this view won’t undo submitted memories.</p>`
+      }
+      ${
+        result &&
+        html`<p role="status">
+            <strong
+              >${result.imported} imported · ${result.skipped} skipped</strong
+            >
+          </p>
+          <p>
+            Imported counts reflect this node’s report. Memories may still be
+            awaiting consensus.
+          </p>`
+      }
+      ${
+        !waiting &&
+        issues?.length > 0 &&
+        html`<details open>
+          <summary>Review notes (${issues.length})</summary>
+          ${issues.slice(0, limit).map((i) => html`<p>${i}</p>`)}${issues.length > limit && html`<button onClick=${() => show(limit + 50)}>Show more notes</button>`}
+        </details>`
+      }
+    </div>
+    <footer>
+      ${
+        stage === "choose"
+          ? html`<button onClick=${legacy}>Open classic Import</button>`
+          : waiting
+            ? html`<button
+                onClick=${() => {
+                  request.current.abort();
+                  set({ stage: "failed", error: uncertain });
+                }}
+              >
+                Stop waiting
+              </button>`
+            : html`<button onClick=${reset}>
+                ${stage === "reading" ? "Cancel preview" : "Choose another file"}
+              </button>`
+      }
+      ${stage === "selected" && html`<button class="mi-confirm" onClick=${preview}>Preview file</button>`}
+      ${stage === "review" && html`<button class="mi-confirm" onClick=${submitReview}>${backup ? "Restore" : "Import"} ${total} ${total === 1 ? "memory" : "memories"}</button>`}
+    </footer>
+  </dialog>`;
+}
