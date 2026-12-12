@@ -523,3 +523,105 @@
   font-size: 13px;
   color: var(--text);
 }
+
+.memory-explorer dialog.mx-tour {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: hidden;
+}
+.memory-explorer dialog.mx-tour::backdrop {
+  background: transparent;
+}
+.mx-spot {
+  position: absolute;
+  border-radius: 12px;
+  outline: 3px solid #6eb1ff;
+  box-shadow: 0 0 0 9999px rgba(4, 16, 32, 0.67);
+  pointer-events: none;
+}
+.mx-coach {
+  position: absolute;
+  width: min(380px, calc(100% - 20px));
+  max-height: calc(100% - 40px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 18px 58px #00193042;
+  padding: 18px 22px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mx-coach .mx-track {
+  display: flex;
+  gap: 4px;
+  margin: 10px 0 16px;
+}
+.mx-coach .mx-track i {
+  flex: 1;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line);
+}
+.mx-coach .mx-track .filled {
+  background: #3280e2;
+}
+.mx-coach button.mx-exit,
+.mx-coach button.mx-try {
+  border: none;
+  padding: 5px 6px;
+  font-size: 13px;
+}
+.mx-coach button.mx-exit {
+  color: var(--muted);
+}
+.mx-coach button.mx-try {
+  margin-bottom: 12px;
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.mx-coach .mx-primary {
+  min-width: 84px;
+}
+.memory-explorer .mx-coach p {
+  margin: 8px 0 15px;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mx-coach {
+    animation: mx-arrive 175ms ease-out;
+  }
+  .mx-track i {
+    transition: background 140ms ease;
+  }
+}
+@keyframes mx-arrive {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+@media (max-width: 480px), (max-height: 540px) {
+  .mx-coach {
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+  .mx-coach h2 {
+    font-size: 17px;
+  }
+  .mx-coach .mx-track {
+    margin: 6px 0 10px;
+  }
+}

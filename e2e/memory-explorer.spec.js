@@ -514,3 +514,94 @@ test("keyboard and mouse navigate only the visible verified neighborhood and res
   await expect(page.locator(".mx-list .mx-item")).toHaveCount(1);
   await expect(page.locator("canvas")).toHaveCount(1);
 });
+
+test("task tour stays local, restores focus and opens ownership only on request", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 812 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, evidenceGraph);
+  const requests = [];
+  await page.route("**/dashboard/**", (route) => {
+    requests.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 403 });
+  });
+  const start = page.getByRole("button", { name: "Quick tour" });
+  const dialog = page.getByRole("dialog");
+  await start.click();
+  for (const title of [
+    "Choose a memory",
+    "Follow the evidence",
+    "Check who filed it",
+    "Trace responsibility",
+    "Explore time",
+    "Narrow the view",
+    "Find the conversation",
+    "Connect an agent",
+  ]) {
+    await expect(dialog.getByRole("heading")).toHaveText(title);
+    const card = await dialog.locator(".mx-coach").boundingBox();
+    expect(card.x + card.width).toBeLessThanOrEqual(390);
+    expect(card.y + card.height).toBeLessThanOrEqual(812);
+    await page.keyboard.press("ArrowRight");
+  }
+  await dialog.getByText("Done").click();
+  await expect(start).toBeFocused();
+  expect(requests).toEqual([]);
+  await start.click();
+  for (let n = 0; n < 4; n++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowLeft");
+  await dialog.getByText("Inspect ownership").click();
+  await expect
+    .poll(() => requests)
+    .toEqual([`/v1/dashboard/tasks/${taskId}/ownership`]);
+});
+test("tour respects a filtered historical selection", async ({ page }) => {
+  await open(page);
+  const search = page.getByRole("searchbox");
+  await search.fill("missing");
+  await page.getByText("Quick tour").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Find a record");
+  await page.keyboard.press("Escape");
+  await search.fill("Atlas");
+  await page.getByRole("slider").fill("0");
+  await page.getByText("Quick tour").click();
+  await expect(dialog).toContainText("Choose a memory");
+  await dialog.getByText("Next").click();
+  await expect(dialog).toContainText("Check who filed it");
+  await dialog.getByText("Next").click();
+  await expect(dialog).toContainText("Return to the present");
+  await dialog.getByText("Next").click();
+  await expect(dialog).toContainText("4 of 5");
+  await dialog.getByText("Focus search").click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("Atlas");
+  await expect(page.getByRole("slider")).toHaveValue("0");
+});
+test("empty partial snapshot tour leads to setup without assuming an empty ledger", async ({
+  page,
+}) => {
+  await open(page, { nodes: [], edges: [], continuation_required: true });
+  await expect(page.locator("aside")).toContainText("No committed memories loaded");
+  await page.getByText("Quick tour").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("partial result");
+  for (let n = 0; n < 3; n++) await dialog.getByText("Next").click();
+  await dialog.getByRole("button", { name: "Open setup" }).click();
+  await expect(page).toHaveURL(/network\?connect=1/);
+});
+
+test("tour holds playback steady and resumes on Escape", async ({ page }) => {
+  await open(page);
+  await page.clock.install();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.getByText("Quick tour").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.clock.runFor(4000);
+  await expect(page.locator('input[type="range"]')).toHaveValue("0");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.clock.runFor(1600);
+  await expect(page.getByRole("slider")).toHaveValue("1");
+});

@@ -1,3 +1,4 @@
+import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
@@ -116,7 +117,12 @@ function position(id) {
     120 * (rand() - 0.5),
   ];
 }
-function Inspector({ record: n, scope, select, trace, toggle, inspect }) {
+function Inspector({ record: n, scope, select, trace, toggle, inspect, empty }) {
+  if (empty)
+    return html`<aside>
+      <h2>No committed memories loaded</h2>
+      Use Refresh to check again, or Connect agent to set up a contributor.
+    </aside>`;
   if (!n)
     return html`<aside>
       <h2>No matching memories</h2>
@@ -131,7 +137,7 @@ function Inspector({ record: n, scope, select, trace, toggle, inspect }) {
     <p>${n.domain} · ${n.memory_type || "Memory"}</p>
     <small>Record excerpt</small>
     <blockquote>${n.content}</blockquote>
-    <dl>
+    <dl data-tour="author">
       <dt>Filed by</dt>
       <dd>${byline(n)}${n.agent_label && html`<small>${n.agent}</small>`}</dd>
       <dt>Created</dt>
@@ -149,11 +155,18 @@ function Inspector({ record: n, scope, select, trace, toggle, inspect }) {
     ${
       inspect
         ? html`<div class="mx-actions">
-            <button class="mx-primary" onClick=${() => inspect("sources", n)}>
+            <button
+              data-tour="sources"
+              class="mx-primary"
+              onClick=${() => inspect("sources", n)}
+            >
               View source trail
             </button>
-            ${n.memory_type?.toLowerCase() === "task" && html`<button onClick=${() => inspect("task", n)}>Task ownership</button>`}
-            <button onClick=${() => inspect("messages", n)}>
+            ${n.memory_type?.toLowerCase() === "task" && html`<button data-tour="ownership" onClick=${() => inspect("task", n)}>Task ownership</button>`}
+            <button
+              data-tour="mentions"
+              onClick=${() => inspect("messages", n)}
+            >
               Find message references
             </button>
           </div>`
@@ -171,11 +184,12 @@ function Inspector({ record: n, scope, select, trace, toggle, inspect }) {
           )
         : html`<p>No recorded links in this view.</p>`
     }
-    ${(trace || links.length > 0) && html`<button class="mx-primary" onClick=${toggle}>${trace ? "Exit thread" : "Follow thread"}</button>`}
+    ${(trace || links.length > 0) && html`<button data-tour="thread" class="mx-primary" onClick=${toggle}>${trace ? "Exit thread" : "Follow thread"}</button>`}
   </aside>`;
 }
 
 function Workspace({ snapshot, navigate, reload }) {
+  const [tour, setTour] = useState(false);
   const [request, setRequest] = useState(null);
   function inspect(kind, record) {
     setPlay(false);
@@ -220,7 +234,7 @@ function Workspace({ snapshot, navigate, reload }) {
     setDomain("");
   }
   useEffect(() => {
-    if (!play) return;
+    if (!play || tour) return;
     if (index >= dates.length - 1) {
       setPlay(false);
       return;
@@ -230,7 +244,7 @@ function Workspace({ snapshot, navigate, reload }) {
       1200,
     );
     return () => clearTimeout(timer);
-  }, [index, dates, play]);
+  }, [index, dates, play, tour]);
   const scope = useMemo(
     () =>
       new Map(
@@ -254,23 +268,27 @@ function Workspace({ snapshot, navigate, reload }) {
   return html` <div class="mx-row">
       <div>
         <h2>Explore memories</h2>
-        <small role="status"
+        <small data-tour="scope" role="status"
           >${records.length} of ${entries.length} loaded · Committed records
           ${" · Retrieved " + loadedAt.toLocaleTimeString()}${partial || more ? " · Partial results" : ""}</small
         >
       </div>
       <div class="mx-row">
-        <button onClick=${reload}>Refresh</button>
-        <button disabled=${cut !== null} onClick=${() => inspect("messages")}>
+        <button data-tour="refresh" onClick=${reload}>Refresh</button>
+        <button
+          data-tour="messages"
+          disabled=${cut !== null}
+          onClick=${() => inspect("messages")}
+        >
           Search messages
         </button>
-        <button onClick=${() => navigate("network?connect=1")}>
+        <button
+          data-tour="connect"
+          onClick=${() => navigate("network?connect=1")}
+        >
           Connect agent
         </button>
-        <button
-          class="mx-primary"
-          onClick=${(e) => e.currentTarget.closest(".memory-explorer").querySelector("dialog").showModal()}
-        >
+        <button class="mx-primary" onClick=${() => setTour(true)}>
           Quick tour
         </button>
       </div>
@@ -278,6 +296,7 @@ function Workspace({ snapshot, navigate, reload }) {
     <div class="mx-row mx-search">
       <input
         type="search"
+        data-tour="search"
         aria-label="Search loaded memories"
         placeholder="Search excerpts, agents, tags or IDs"
         value=${query}
@@ -301,13 +320,13 @@ function Workspace({ snapshot, navigate, reload }) {
         <option value="">All domains</option>
         ${[...new Set(entries.map((n) => n.domain).filter(Boolean))].sort().map((d) => html`<option value=${d}>${d}</option>`)}
       </select>
-      ${(domain || query || anchor || cut !== null) && html`<button onClick=${clear}>Clear filters</button>`}
+      ${(domain || query || anchor || cut !== null) && html`<button data-tour="clear" onClick=${clear}>Clear filters</button>`}
     </div>
     <div class="mx-layout">
       <section>
         <div class="mx-panel">
           <${Brain} records=${records} active=${active?.id} select=${select} />
-          <div class="mx-time">
+          <div class="mx-time" data-tour="time">
             <div class="mx-row">
               <b
                 >${cut === null ? "All creation dates" : "Created through " + when(cut)}</b
@@ -366,6 +385,7 @@ function Workspace({ snapshot, navigate, reload }) {
       </section>
       <${Inspector}
         record=${active}
+        empty=${!entries.length}
         inspect=${cut === null ? inspect : null}
         scope=${scope}
         select=${select}
@@ -377,7 +397,15 @@ function Workspace({ snapshot, navigate, reload }) {
         }}
       />
     </div>
-    <${Tour} />
+    ${
+      tour &&
+      html`<${ExplorerTour}
+        empty=${!entries.length}
+        partial=${partial || more}
+        historical=${cut !== null}
+        close=${() => setTour(false)}
+      />`
+    }
     ${
       request &&
       (request.kind === "sources"
@@ -394,44 +422,6 @@ function Workspace({ snapshot, navigate, reload }) {
     }`;
 }
 
-function Tour() {
-  const [i, set] = useState(0);
-  const steps = [
-    [
-      "Choose a memory",
-      "Select a point or a record in the list. Drag or use arrow keys to rotate the map. Search covers loaded excerpts and metadata.",
-    ],
-    [
-      "Follow the evidence",
-      "Choose View source trail to check the record, signing identities and sources declared when it was filed. Follow thread also includes editable links and older parent records.",
-    ],
-    [
-      "Explore time",
-      "Play or scrub to reveal memories by creation date. Latest restores all dates. Clear filters to leave a thread and search all loaded records.",
-    ],
-    [
-      "Connect an agent",
-      "Choose Connect agent to open the dashboard setup assistant and review the connection options.",
-    ],
-  ];
-  return html`<dialog aria-labelledby="mx-title" onClose=${() => set(0)}>
-    <small>Quick tour · ${i + 1} of ${steps.length}</small>
-    <h2 id="mx-title" aria-live="polite">${steps[i][0]}</h2>
-    <p>${steps[i][1]}</p>
-    <div class="mx-row">
-      <button onClick=${(e) => e.target.closest("dialog").close()}>
-        Close
-      </button>
-      ${i > 0 && html`<button onClick=${() => set(i - 1)}>Back</button>`}
-      <button
-        class="mx-primary"
-        onClick=${(e) => (i === steps.length - 1 ? e.target.closest("dialog").close() : set(i + 1))}
-      >
-        ${i === steps.length - 1 ? "Done" : "Next"}
-      </button>
-    </div>
-  </dialog>`;
-}
 function MemoryExplorer({ navigate }) {
   const [snapshot, set] = useState(null),
     [version, bump] = useState(0);

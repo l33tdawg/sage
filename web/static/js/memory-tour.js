@@ -1,0 +1,258 @@
+const { useLayoutEffect, useRef, useState } = preactHooks;
+const html = window.html;
+
+// Use controls that are actually present. No tour step needs to read a
+// second record, open a conversation, or start an enrollment on its own.
+function buildSteps(root, { empty, partial, historical }) {
+  const steps = [];
+  const target = (id) => root.querySelector(`[data-tour="${id}"]`);
+  function add(id, title, body, action) {
+    const element = target(id);
+    if (element) steps.push({ element, title, body, action });
+  }
+  const selected = target("author");
+  if (empty) {
+    add(
+      "scope",
+      "Start with a memory",
+      partial
+        ? "This is a partial result. Refresh when the node is ready. An empty view doesn’t mean nothing was filed."
+        : "This view shows committed memories. After an agent files its first memory and the ledger accepts it, refresh to see it here.",
+    );
+    add(
+      "refresh",
+      "Check for new records",
+      "Refresh requests a fresh snapshot. You can take the tour again once the map has records to inspect.",
+    );
+  } else if (!selected) {
+    add(
+      "clear",
+      "Find a record",
+      "No records match the current view. Clear filters to restore all loaded dates, domains and records. Your filters stay in place during this tour.",
+    );
+  } else {
+    steps.push({
+      element: root.querySelector(".mx-map"),
+      title: "Choose a memory",
+      body: "Each point is a memory. Drag or use the arrow keys to rotate. Select a point or choose a record from the list. Lines show recorded links; distance has no meaning.",
+    });
+    add(
+      "sources",
+      "Follow the evidence",
+      "View source trail checks the local ledger. S points are declared sources. D points are records derived from this one. An exclamation mark flags a challenge.",
+      "Open source trail",
+    );
+    add(
+      "author",
+      "Check who filed it",
+      "Filed by identifies the submitting agent. Reported confidence is the agent’s estimate. Committed means the ledger accepted the record, not that the claim is true.",
+    );
+    add(
+      "ownership",
+      "Trace responsibility",
+      "Task ownership separates assignment notices, acknowledgment and pickup. A notice can be recorded later, and the last assignee may not have closed the task.",
+      "Inspect ownership",
+    );
+    add(
+      "thread",
+      "Read a thread",
+      "Follow thread orders connected records by creation date. It includes editable links and older parent records. Exit thread returns to the broader list.",
+    );
+  }
+  if (!empty) {
+    const time = target("time");
+    if (historical)
+      add(
+        "time",
+        "Return to the present",
+        "This view is rewound. Latest restores all creation dates and enables current sources, task ownership and message lookup.",
+      );
+    else if (!time.querySelector("input").disabled)
+      add(
+        "time",
+        "Explore time",
+        "Play or drag the slider to reveal records by creation date. Status and links still reflect the loaded snapshot. Latest returns you to all dates.",
+      );
+    add(
+      "search",
+      "Narrow the view",
+      partial
+        ? "Only a partial set is loaded. Search covers the excerpts, tags, agents and IDs in that set. A missing result may be outside this snapshot."
+        : "Search covers loaded excerpts, tags, agents and IDs. Use the domain filter beside it to narrow the results.",
+      "Focus search",
+    );
+  }
+  if (!historical) {
+    if (target("mentions"))
+      add(
+        "mentions",
+        "Find the conversation",
+        "Look for message IDs in this memory and its ID in messages or replies. A text mention is a lead, not a verified citation. This opens only on request.",
+        "Find references",
+      );
+    else
+      add(
+        "messages",
+        "Search agent messages",
+        "Search recent messages and replies by agent, text or ID. Access is checked when you open the message view.",
+        "Open message search",
+      );
+  }
+  add(
+    "connect",
+    "Connect an agent",
+    "Open setup to choose an AI tool and where it runs. Review the connection options before making changes. Finishing this tour won’t connect anything.",
+    "Open setup",
+  );
+  return steps;
+}
+
+// Dialog dimensions can differ from viewport pixels with CEREBRUM text zoom.
+// Measure in screen coordinates, then translate to the dialog's own space.
+function place(dialog, element) {
+  const card = dialog.querySelector(".mx-coach");
+  const ring = dialog.querySelector(".mx-spot");
+  const frame = dialog.getBoundingClientRect();
+  const scale = frame.width / dialog.clientWidth;
+  const w = dialog.clientWidth,
+    h = dialog.clientHeight;
+  const bounds = element.getBoundingClientRect();
+  const box = card.getBoundingClientRect();
+  const cw = box.width / scale,
+    ch = box.height / scale;
+  const clamp = (v, limit) => Math.max(10, Math.min(v, limit - 10));
+  let left = clamp((bounds.left - frame.left) / scale - 5, w);
+  let right = clamp((bounds.right - frame.left) / scale + 5, w);
+  let top = clamp((bounds.top - frame.top) / scale - 5, h);
+  let bottom = clamp((bounds.bottom - frame.top) / scale + 5, h);
+  const cx = clamp((left + right - cw) / 2, w - cw);
+  const cy = clamp((top + bottom - ch) / 2, h - ch);
+  const gap = 14;
+  let x = cx,
+    y = cy;
+  if (w - right >= cw + gap + 10) x = right + gap;
+  else if (left >= cw + gap + 10) x = left - cw - gap;
+  else if (h - bottom >= ch + gap + 10) y = bottom + gap;
+  else if (top >= ch + gap + 10) y = top - ch - gap;
+  else if ((top + bottom) / 2 < h / 2) {
+    y = h - ch - 10;
+    bottom = Math.min(bottom, y - gap);
+  } else {
+    y = 10;
+    top = Math.max(top, y + ch + gap);
+  }
+  Object.assign(card.style, { left: x + "px", top: y + "px" });
+  Object.assign(ring.style, {
+    left: left + "px",
+    top: top + "px",
+    width: Math.max(0, right - left) + "px",
+    height: Math.max(0, bottom - top) + "px",
+  });
+}
+
+function ExplorerTour(props) {
+  const ref = useRef();
+  const [steps, setSteps] = useState([]);
+  const [i, setIndex] = useState(0);
+  const step = steps[i];
+  const action = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const root = el.closest(".memory-explorer");
+    const scroll = [root, root.querySelector("aside")]
+      .filter(Boolean)
+      .map((node) => [node, node.scrollTop]);
+    const trigger = document.activeElement;
+    setSteps(buildSteps(root, props));
+    el.showModal();
+    return () => {
+      if (el.open) el.close();
+      for (const [node, y] of scroll) node.scrollTop = y;
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      const target = action.current;
+      if (target?.isConnected) {
+        target.focus();
+        if (target.tagName === "BUTTON") target.click();
+      }
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!step) return;
+    const dialog = ref.current;
+    const element = step.element;
+    function update() {
+      element.scrollIntoView({
+        block: "center",
+        inline: "nearest",
+        behavior: "instant",
+      });
+      place(dialog, element);
+    }
+    const card = dialog.querySelector(".mx-coach");
+    card.scrollTop = 0;
+    update();
+    dialog.querySelector(".mx-primary").focus({ preventScroll: true });
+    const observer = new ResizeObserver(update);
+    for (const part of [dialog, card, element]) observer.observe(part);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [step]);
+  function end(tryStep = false) {
+    if (tryStep) action.current = step.element;
+    ref.current.close();
+  }
+  function key(e) {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      setIndex(
+        Math.max(
+          0,
+          Math.min(steps.length - 1, i + (e.key === "ArrowLeft" ? -1 : 1)),
+        ),
+      );
+    }
+  }
+  return html`<dialog
+    class="mx-tour"
+    ref=${ref}
+    onClose=${props.close}
+    onKeyDown=${key}
+    aria-labelledby="mx-coach-title"
+    aria-describedby="mx-coach-body"
+  >
+    <div class="mx-spot" aria-hidden="true"></div>
+    ${
+      step &&
+      html`<div class="mx-coach">
+        <div class="mx-row">
+          <small>Quick tour · ${i + 1} of ${steps.length}</small>
+          <button class="mx-exit" onClick=${() => end()}>End tour</button>
+        </div>
+        <div class="mx-track" aria-hidden="true">
+          ${steps.map((_, j) => html`<i class=${j <= i ? "filled" : ""}></i>`)}
+        </div>
+        <div aria-live="polite" aria-atomic="true">
+          <h2 id="mx-coach-title">${step.title}</h2>
+          <p id="mx-coach-body">${step.body}</p>
+        </div>
+        ${step.action && html`<button class="mx-try" onClick=${() => end(true)}>${step.action} <span aria-hidden="true">↗</span></button>`}
+        <div class="mx-row">
+          <button disabled=${i === 0} onClick=${() => setIndex(i - 1)}>
+            Back
+          </button>
+          <button
+            class="mx-primary"
+            onClick=${() => (i === steps.length - 1 ? end() : setIndex(i + 1))}
+          >
+            ${i === steps.length - 1 ? "Done" : "Next"}
+          </button>
+        </div>
+      </div>`
+    }
+  </dialog>`;
+}
+
+export { ExplorerTour };

@@ -4,6 +4,8 @@
 
 In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`. **Home** returns to the current dashboard. The explorer requests up to 250 committed memories through the existing dashboard graph. Search covers loaded excerpts and metadata. **Connect agent** opens the existing setup assistant.
 
+Choose **Quick tour** to highlight the controls available in your current view. Use the left and right arrows or **Back** and **Next**. Playback pauses during the tour. **Esc** returns to your workspace with the filters intact. Opening evidence, looking up messages or starting agent setup takes a separate action.
+
 Select a point or list item, then **Follow thread**. The map draws only recorded links involving the selection. Position is for orientation; proximity and same-domain layout edges are not evidence. Playback filters by creation time within the current snapshot. It does not reconstruct historical link or permission changes. **Filed by** identifies the submitting agent, not a task owner.
 
 At **Latest**, choose **View source trail** to inspect the full record, creation-time signing identities when recorded, and sources declared with `derived_from`. Follow a source or a derived record beyond the graph window. Each step, including Back, checks the ledger again. Challenged records are marked. Reverse lookup checks up to 32 entries. A declared source documents a relationship; it does not prove the claim or supply a missing rationale.
