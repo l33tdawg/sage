@@ -1010,3 +1010,59 @@ test("older message search keeps references and query local, bounds lookups and 
   await expect(dialog).not.toContainText("private keyword");
   expect(requests.at(-1).cursor).toBe("4");
 });
+
+test("keyboard follows directed paths and rewinding hides future evidence", async ({
+  page,
+}) => {
+  await open(page);
+  const follow = page.getByText("Follow thread");
+  await follow.click();
+  const active = page.locator(".mx-strip [aria-pressed=true]");
+  await active.press("Home");
+  await expect(active).toBeFocused();
+  await expect(active).toContainText("First observation");
+  await page.getByText("Path from start · 2 links").click();
+  const path = page.locator(".mx-path");
+  await expect(path.locator("li small")).toHaveText([
+    "↓ Parent record · Legacy link",
+    "↓ Supported by",
+  ]);
+  await expect(path).not.toContainText("Unrelated");
+  await page.getByRole("slider").fill("0");
+  await expect(path).toHaveCount(0);
+  await expect(page.locator("aside")).toContainText("full path isn’t visible");
+  await expect(page.locator(".mx-thread")).not.toContainText("Lin");
+  await page.getByText("Exit thread").click();
+  await expect(follow).toBeFocused();
+  await expect(page.locator("blockquote")).toContainText("Decision");
+  await expect(page.getByText("All creation dates")).toBeVisible();
+});
+test("contributor navigation keeps identities distinct, retains bridges and restores the entry date", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 350, height: 800 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const snapshot = structuredClone(graph);
+  for (const n of snapshot.nodes) n.agent_label = "Reviewer";
+  snapshot.edges.push({ source: "1", target: "2", type: "refines" });
+  await open(page, snapshot);
+  const slider = page.getByRole("slider");
+  await slider.fill("2");
+  await page.getByText("Follow thread").click();
+  const picker = page.getByLabel("Browse thread by contributor");
+  await expect(picker.locator("option")).toHaveCount(3);
+  await picker.selectOption("Mira");
+  await expect(page.locator("blockquote")).toHaveText("Independent review");
+  await picker.selectOption("Atlas");
+  await page.getByLabel("Next thread record").click();
+  await expect(page.locator("blockquote")).toHaveText("Unrelated note");
+  await page.getByLabel("Previous thread record").click();
+  await expect(page.locator(".mx-path")).toContainText("Independent review");
+  await expect(page.locator(".mx-strip button")).toHaveCount(2);
+  await expect(page.locator(".mx-list button")).toHaveCount(3);
+  await expect(page.getByText("Exit thread")).toBeInViewport();
+  await page.getByText("Latest", { exact: true }).click();
+  await page.getByText("Exit thread").click();
+  await expect(slider).toHaveValue("2");
+  await expect(page.locator("blockquote")).toHaveText("Unrelated note");
+});

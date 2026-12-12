@@ -29,6 +29,7 @@ func TestExplorerMacWebKit(t *testing.T) {
 	insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
 	insertTestTask(t, db, "handoff", "review", "codex")
 	taskCtx := context.Background()
+	require.NoError(t, db.LinkMemories(taskCtx, "one", "two", "supports"))
 	for _, id := range []string{"Aster", "Birch"} {
 		require.NoError(t, db.CreateAgent(taskCtx, &store.AgentEntry{AgentID: id, Name: id, Status: "active"}))
 	}

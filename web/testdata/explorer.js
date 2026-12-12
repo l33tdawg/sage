@@ -164,11 +164,43 @@
     );
     lookup.value = "Original evaluation";
     lookup.dispatchEvent(new Event("input", { bubbles: true }));
-    (await until("older search", () => button("Search older messages"))).click();
-    const older = await until("older match", () => find(".mx-evidence details"));
-    if (!older.textContent.includes("fixture-000") ||
-        !older.textContent.includes("Original evaluation"))
+    (
+      await until("older search", () => button("Search older messages"))
+    ).click();
+    const older = await until("older match", () =>
+      find(".mx-evidence details"),
+    );
+    if (
+      !older.textContent.includes("fixture-000") ||
+      !older.textContent.includes("Original evaluation")
+    )
       throw Error("Message outside the latest 100 missing");
+    older.closest("dialog").close();
+    await until("closed messages", () => !find(".mx-evidence"));
+    button("Clear filters").click();
+    const original = await until("original memory", () =>
+      [...document.querySelectorAll(".mx-list button")].find((b) =>
+        b.textContent.includes("Original finding"),
+      ),
+    );
+    original.click();
+    (await until("thread", () => button("Follow thread"))).click();
+    const review = await until("linked review", () =>
+      [...document.querySelectorAll(".mx-strip button")].find((b) =>
+        b.textContent.includes("Second review"),
+      ),
+    );
+    review.click();
+    const path = await until("visible path", () => find(".mx-path"));
+    if (
+      !path.textContent.includes("Supports") ||
+      !path.textContent.includes("Original finding")
+    )
+      throw Error("Wrong link direction");
+    button("Exit thread").click();
+    await until("original selection", () =>
+      find("aside blockquote")?.textContent.includes("Original finding"),
+    );
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);

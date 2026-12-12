@@ -285,7 +285,8 @@
     display: flex;
     flex-direction: column;
   }
-  .mx-layout > * {
+  .mx-layout > *,
+  .mx-layout .mx-panel {
     width: 100%;
   }
   .mx-layout aside {
@@ -633,4 +634,85 @@
   .mx-coach .mx-track {
     margin: 6px 0 10px;
   }
+}
+.mx-thread {
+  padding: 14px 18px 8px;
+}
+.mx-thread h3 {
+  margin: 0;
+}
+.mx-thread-nav {
+  margin: 8px 0;
+}
+.mx-thread-nav label,
+.mx-thread-nav div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.mx-thread-nav label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.mx-thread-nav select {
+  width: min(210px, 100%);
+  text-overflow: ellipsis;
+}
+.memory-explorer .mx-thread-nav button {
+  font-size: 22px;
+  line-height: 1;
+  padding: 6px 12px;
+}
+.mx-strip {
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  gap: 8px;
+  padding: 5px;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+}
+.memory-explorer .mx-strip button {
+  flex: 0 0 min(200px, 85%);
+  text-align: left;
+}
+.mx-strip button > * {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mx-strip span,
+.mx-strip small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.memory-explorer .mx-strip button[aria-pressed="true"] {
+  background: color-mix(in srgb, #358bff 12%, transparent);
+  border-color: #358bff;
+  box-shadow: inset 0 0 0 1px #358bff;
+}
+.mx-origin,
+.mx-path {
+  display: block;
+  margin-bottom: 14px;
+  color: var(--muted);
+}
+.mx-path summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+}
+.mx-path ol {
+  padding-left: 18px;
+}
+.mx-path li {
+  margin: 8px 0;
+}
+.mx-thread + .mx-map {
+  height: clamp(300px, 36vh, 520px);
 }

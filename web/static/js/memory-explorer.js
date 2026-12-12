@@ -1,3 +1,4 @@
+import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
 import { ExplorerTour } from "./memory-tour.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
@@ -88,17 +89,6 @@ function filtered(entries, domain, query) {
     return terms.every((term) => text.includes(term));
   });
 }
-// Find connected records *after* filtering, so a hidden node cannot bridge
-// two visible records. The direction and kind are preserved in the inspector.
-function connected(start, scope) {
-  const found = new Set([start]);
-  for (const id of found) {
-    for (const link of scope.get(id)?.links || [])
-      if (scope.has(link.id)) found.add(link.id);
-  }
-  return found;
-}
-
 // Stable positions independent of search order. Only the lines carry meaning.
 function position(id) {
   let seed = 2166136261;
@@ -121,7 +111,7 @@ function Inspector({
   record: n,
   scope,
   select,
-  trace,
+  start,
   toggle,
   inspect,
   empty,
@@ -145,6 +135,7 @@ function Inspector({
     <p>${n.domain} · ${n.memory_type || "Memory"}</p>
     <small>Record excerpt</small>
     <blockquote>${n.content}</blockquote>
+    ${start && html`<${ThreadPath} start=${start} record=${n} scope=${scope} select=${select} />`}
     <dl data-tour="author">
       <dt>Filed by</dt>
       <dd>${byline(n)}${n.agent_label && html`<small>${n.agent}</small>`}</dd>
@@ -180,6 +171,7 @@ function Inspector({
           </div>`
         : html`<p>Choose Latest to inspect sources, tasks and messages.</p>`
     }
+    ${!start && links.length > 0 && html`<button data-tour="thread" class="mx-primary" onClick=${toggle}>Follow thread</button>`}
     <h3>Recorded links · ${links.length}</h3>
     ${
       links.length
@@ -192,7 +184,6 @@ function Inspector({
           )
         : html`<p>No recorded links in this view.</p>`
     }
-    ${(trace || links.length > 0) && html`<button data-tour="thread" class="mx-primary" onClick=${toggle}>${trace ? "Exit thread" : "Follow thread"}</button>`}
   </aside>`;
 }
 
@@ -218,7 +209,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
   // within it, including dates before the selected memory was filed.
   const thread = useMemo(() => {
     if (!anchor) return matches;
-    const ids = connected(anchor, new Map(matches.map((n) => [n.id, n])));
+    const ids = linksFrom(anchor.id, new Map(matches.map((n) => [n.id, n])));
     return matches.filter((n) => ids.has(n.id));
   }, [matches, anchor]);
   const dates = useMemo(
@@ -230,7 +221,17 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
   );
   const index =
     cut === null ? dates.length - 1 : dates.findLastIndex((t) => t <= cut);
+  function exitThread() {
+    setPlay(false);
+    setCut(anchor.cut);
+    setChosen(anchor.id);
+    setAnchor(null);
+    requestAnimationFrame(() =>
+      document.querySelector('.memory-explorer [data-tour="thread"]')?.focus(),
+    );
+  }
   function seek(i) {
+    if (anchor) setChosen(null);
     setCut(i >= dates.length - 1 ? null : dates[i]);
     setPlay(false);
   }
@@ -338,6 +339,7 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
     <div class="mx-layout">
       <section>
         <div class="mx-panel">
+          ${anchor && html`<${ThreadRail} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${Brain} records=${records} active=${active?.id} select=${select} />
           <div class="mx-time" data-tour="time">
             <div class="mx-row">
@@ -385,13 +387,6 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
           <h3>
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
-          ${
-            anchor &&
-            html`<p>
-                ${"Connected records filed by " + ([...new Set(records.map(byline))].join(", ") || "no visible agents")}
-              </p>
-              <button onClick=${() => setAnchor(null)}>Exit thread</button>`
-          }
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
           ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${n.domain} · ${byline(n)} · ${when(n.time)}</small></button>`)}
         </div>
@@ -402,11 +397,11 @@ function Workspace({ snapshot, connect, reload, library, initial }) {
         inspect=${cut === null ? inspect : null}
         scope=${scope}
         select=${select}
-        trace=${!!anchor}
+        start=${anchor?.id}
         toggle=${() => {
           setPlay(false);
           setChosen(active.id);
-          setAnchor(anchor ? null : active.id);
+          setAnchor({ id: active.id, cut });
         }}
       />
     </div>

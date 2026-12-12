@@ -54,9 +54,14 @@ function buildSteps(root, { empty, partial, historical }) {
       "Inspect ownership",
     );
     add(
+      "contributors",
+      "Browse contributions",
+      "Choose a submitting agent to step through their records. The map keeps everyone in view. In Memory details, open Path from start to see the links.",
+    );
+    add(
       "thread",
       "Read a thread",
-      "Follow thread orders connected records by creation date. It includes editable links and older parent records. Exit thread returns to the broader list.",
+      "Follow thread to browse connected memories by date and contributor. Exit thread returns to this memory and date.",
     );
   }
   if (!empty) {
