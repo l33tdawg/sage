@@ -3,7 +3,7 @@ import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
-import { MemoryExplorer } from './memory-explorer.js?v=2';
+import { MemoryExplorer } from './memory-explorer.js?v=3';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
@@ -13050,20 +13050,27 @@ function AddAgentWizard({ onClose, onCreated }) {
     const [pairingCode, setPairingCode] = useState(null);
     const [pairingExpiry, setPairingExpiry] = useState(null);
 
+    const dialogRef = useModalDialog(onClose);
+    const mounted = useRef(false);
+    const submitted = useRef(false);
+    const [uncertain, setUncertain] = useState(false);
+    useLayoutEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+            clearTimeout(deployPollRef.current);
+        };
+    }, []);
+    useLayoutEffect(() => {
+        const dialog = dialogRef.current;
+        dialog.querySelector('.wizard-body').scrollTop = 0;
+        if (step > 1) dialog.querySelector('[aria-current="step"]').focus({ preventScroll: true });
+    }, [step]);
+
     useEffect(() => {
         fetchTemplates().then(data => {
-            if (data.templates) setTemplates(data.templates);
-        });
-    }, []);
-
-    // Cleanup deploy poll on unmount
-    useEffect(() => {
-        return () => {
-            if (deployPollRef.current) {
-                clearInterval(deployPollRef.current);
-                deployPollRef.current = null;
-            }
-        };
+            if (mounted.current && Array.isArray(data?.templates)) setTemplates(data.templates);
+        }).catch(() => {}); // Templates are optional.
     }, []);
 
     const applyTemplate = (t) => {
@@ -13072,91 +13079,115 @@ function AddAgentWizard({ onClose, onCreated }) {
         setAvatar(t.avatar);
     };
 
-    const startDeployPoll = () => {
-        if (deployPollRef.current) return;
+    const unknownDeployment = () => {
+        setDeployStatus({ status: 'unknown' });
+        setDeploying(false);
+    };
+    const startDeployPoll = (agentID) => {
         let sawRunning = false, ticks = 0;
-        const stop = () => { clearInterval(deployPollRef.current); deployPollRef.current = null; setDeploying(false); };
-        deployPollRef.current = setInterval(async () => {
+        const poll = async () => {
             try {
-                ticks++;
                 const s = await fetchRedeployStatus();
-                setDeployStatus(s);
-                if (s && s.status === 'running') { sawRunning = true; return; }
-                // Terminal (completed/failed/idle): only trust it once we've seen THIS
-                // run reach 'running', so a stale verdict from a prior redeploy can't
-                // flash instant success/failure at the start. Safety-stop after ~15s
-                // in case the run never registers (e.g. trigger failed silently).
-                if (sawRunning || ticks > 15 || !s) stop();
-            } catch (e) { stop(); }
-        }, 1000);
+                if (!mounted.current) return;
+                // The status route describes the whole node. Don't display another
+                // operation's progress or trust a terminal result from a prior run.
+                if (s?.operation === 'add_agent' && s.agent_id === agentID) {
+                    if (s.status === 'running') {
+                        sawRunning = true;
+                        setDeployStatus(s);
+                    } else if (sawRunning && ['completed', 'failed'].includes(s.status)) {
+                        setDeployStatus(s);
+                        setDeploying(false);
+                        return;
+                    }
+                }
+                if (++ticks >= 120 || (!sawRunning && ticks >= 15)) return unknownDeployment();
+                deployPollRef.current = setTimeout(poll, 1000);
+            } catch {
+                if (mounted.current) unknownDeployment();
+            }
+        };
+        deployPollRef.current = setTimeout(poll, 1000);
     };
 
     const handleCreate = async () => {
+        if (submitted.current || !name.trim()) return;
+        submitted.current = true;
+        dialogRef.current.focus({ preventScroll: true });
         setCreating(true);
         setError(null);
+        let registered = false;
         try {
             const res = await createAgent({
-                // Registration carries identity metadata only. App-v23 always
-                // creates a restricted pending Member; access is approved later
-                // through the atomic policy route.
-                name, avatar, boot_bio: bio,
+                name: name.trim(), avatar, boot_bio: bio,
                 provider: provider || undefined,
             });
-            if (res.error) {
-                setError(res.error);
-                setCreating(false);
+            if (!mounted.current) return;
+            if (res?.denied) {
+                setUncertain(true);
+                setError('Registration requires operator access. Check your permissions in Agents.');
                 return;
             }
+            if (res?.error || !/^[0-9a-f]{64}$/.test(res?.agent_id) ||
+                res.agent?.agent_id !== res.agent_id || res.agent?.name !== name.trim() ||
+                typeof res.approval_required !== 'boolean') throw Error();
+            registered = true;
             setCreatedAgent(res);
             setStep(4);
-
-            // Trigger redeployment
             setDeploying(true);
             const rdRes = await startRedeploy('add_agent', res.agent_id);
-            if (rdRes.error) {
-                setError(rdRes.error);
-                setDeploying(false);
-            } else if (rdRes.status === 'completed') {
-                // Single-node (personal) network: applied instantly, no chain
-                // redeploy — don't show the ~30s "Deploying…" progress screen.
+            if (!mounted.current) return;
+            if (rdRes?.error) return unknownDeployment();
+            if (rdRes?.status === 'completed' &&
+                (rdRes.agent_id === undefined || rdRes.agent_id === res.agent_id) &&
+                (rdRes.operation === undefined || rdRes.operation === 'add_agent')) {
+                // Single-validator nodes apply the requested operation directly.
                 setDeployStatus(rdRes);
                 setDeploying(false);
-            } else {
-                setDeployStatus(rdRes);
-                startDeployPoll();
+            } else if (rdRes?.status === 'started' && rdRes.operation === 'add_agent' && rdRes.agent_id === res.agent_id) {
+                startDeployPoll(res.agent_id);
+            } else unknownDeployment();
+        } catch {
+            if (!mounted.current) return;
+            if (registered) unknownDeployment();
+            else {
+                setUncertain(true);
+                setError('Registration could not be confirmed. Check Agents before creating another identity.');
             }
-        } catch (e) {
-            setError(e.message);
+        } finally {
+            if (mounted.current) setCreating(false);
         }
-        setCreating(false);
     };
 
+    useLayoutEffect(() => {
+        if (error) dialogRef.current.querySelector('[role="alert"]')?.focus();
+    }, [error]);
     const stepLabels = ['Identity', 'Access review', 'Connect', 'Deploy'];
 
     return html`
-        <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
-            <div class="wizard-modal">
+        <div class="wizard-overlay setup-overlay mx-setup" onClick=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
+            <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="registration-title">
                 <div class="wizard-header">
-                    <h2>Add Agent</h2>
-                    <button class="detail-close" onClick=${onClose}>×</button>
+                    <h2 id="registration-title">Register a named agent</h2>
+                    <button class="detail-close" aria-label="Close registration" onClick=${onClose}>×</button>
                 </div>
                 <div class="wizard-body">
                     <div class="wizard-stepper">
                         ${stepLabels.map((label, i) => html`
                             ${i > 0 && html`<div class="wizard-step-line"></div>`}
-                            <div class="wizard-step ${step === i+1 ? 'active' : ''} ${step > i+1 ? 'completed' : ''}">
+                            <div tabIndex="-1" aria-current=${step === i+1 ? 'step' : undefined} class="wizard-step ${step === i+1 ? 'active' : ''} ${step > i+1 ? 'completed' : ''}">
                                 <span class="wizard-step-num">${step > i+1 ? '✓' : i+1}</span>
                                 ${label}
                             </div>
                         `)}
                     </div>
 
-                    ${error && html`<div class="import-error">${error}</div>`}
+                    ${error && html`<div class="import-error" role="alert" tabIndex="-1">${error}</div>`}
 
                     ${step === 1 && html`
                         <div class="wizard-field">
-                            <label>Template <${HelpTip} text="Templates pre-fill the avatar and purpose for common agent types. Role, profile, clearance, and home-domain access are assigned separately after registration." /></label>
-                            <select class="wizard-select" value=${template} onChange=${e => {
+                            <label for="register-template">Template <${HelpTip} text="Templates pre-fill the avatar and purpose for common agent types. Role, profile, clearance, and home-domain access are assigned separately after registration." /></label>
+                            <select id="register-template" class="wizard-select" value=${template} onChange=${e => {
                                 const t = templates.find(t => t.name === e.target.value);
                                 if (t) applyTemplate(t);
                             }}>
@@ -13165,24 +13196,24 @@ function AddAgentWizard({ onClose, onCreated }) {
                             </select>
                         </div>
                         <div class="wizard-field">
-                            <label>Name</label>
-                            <input class="wizard-input" placeholder="Agent name" value=${name} onInput=${e => setName(e.target.value)} />
+                            <label for="register-name">Name</label>
+                            <input id="register-name" class="wizard-input" placeholder="Agent name" value=${name} onInput=${e => setName(e.target.value)} />
                         </div>
                         <div class="wizard-field">
-                            <label>Avatar</label>
+                            <details><summary>Customize avatar</summary>
                             <div class="emoji-grid">
                                 ${AGENT_EMOJIS.map(e => html`
-                                    <button class="emoji-btn ${avatar === e ? 'selected' : ''}" onClick=${() => setAvatar(e)}>${e}</button>
+                                    <button aria-pressed=${avatar === e} class="emoji-btn ${avatar === e ? 'selected' : ''}" onClick=${() => setAvatar(e)}>${e}</button>
                                 `)}
-                            </div>
+                            </div></details>
                         </div>
                         <div class="wizard-field">
-                            <label>Purpose <${HelpTip} text="Describe what this agent does. This is shown in the dashboard and returned to the AI during boot so it knows its role in the network. Think of it as a job description." /></label>
-                            <textarea class="wizard-textarea" placeholder="What does this agent do? e.g. 'Coding assistant for the sage project — tracks architecture decisions, debugging insights, and release notes'" value=${bio} onInput=${e => setBio(e.target.value)} />
+                            <label for="register-bio">Purpose <${HelpTip} text="Describe what this agent does. This is shown in the dashboard and returned to the AI during boot so it knows its role in the network. Think of it as a job description." /></label>
+                            <textarea id="register-bio" class="wizard-textarea" placeholder="For example, review architecture decisions and maintain release notes." value=${bio} onInput=${e => setBio(e.target.value)} />
                         </div>
                         <div class="wizard-field">
-                            <label>Provider <${HelpTip} text="Which AI tool will this agent connect from? Auto-detected on first connection if left as Auto-detect." /></label>
-                            <select class="wizard-select" value=${provider} onChange=${e => setProvider(e.target.value)}>
+                            <label for="register-provider">Provider <${HelpTip} text="Which AI tool will this agent connect from? Auto-detected on first connection if left as Auto-detect." /></label>
+                            <select id="register-provider" class="wizard-select" value=${provider} onChange=${e => setProvider(e.target.value)}>
                                 <option value="">Auto-detect</option>
                                 <option value="claude-code">Claude Code</option>
                                 <option value="cursor">Cursor</option>
@@ -13211,22 +13242,16 @@ function AddAgentWizard({ onClose, onCreated }) {
                                 Choose how the new agent will receive its configuration and keys.
                                 <${HelpTip} text="Bundle: download a ZIP to copy manually. LAN: generate a pairing code — the new agent fetches config automatically over your local network." />
                             </p>
-                            <div class="connect-cards">
-                                <div class="connect-card ${connectMethod === 'local' ? 'selected' : ''}" onClick=${() => setConnectMethod('local')}>
-                                    <div class="connect-card-icon">💻</div>
-                                    <h4>Local Project</h4>
-                                    <p>Install into a Claude Code project on this machine. One command.</p>
-                                </div>
-                                <div class="connect-card ${connectMethod === 'bundle' ? 'selected' : ''}" onClick=${() => setConnectMethod('bundle')}>
-                                    <div class="connect-card-icon">📦</div>
-                                    <h4>Download Bundle</h4>
-                                    <p>Download a ZIP with keys and config. Copy to target machine manually.</p>
-                                </div>
-                                <div class="connect-card ${connectMethod === 'lan' ? 'selected' : ''}" onClick=${() => setConnectMethod('lan')}>
-                                    <div class="connect-card-icon">📡</div>
-                                    <h4>Easy Setup (LAN)</h4>
-                                    <p>Generate a pairing code. New agent auto-fetches config over local network.</p>
-                                </div>
+                            <div class="setup-choices">
+                                ${[
+                                    ['local', 'Local project', 'Install in a Claude Code project on this computer.'],
+                                    ['bundle', 'Download bundle', 'Transfer a ZIP with configuration and keys manually.'],
+                                    ['lan', 'Pair on your network', 'Generate a pairing code for another computer.'],
+                                ].map(([key, title, detail]) => html`
+                                    <button class="setup-choice" aria-pressed=${connectMethod === key} disabled=${creating || uncertain} onClick=${() => setConnectMethod(key)}>
+                                        <span><strong>${title}</strong><small>${detail}</small></span>
+                                    </button>
+                                `)}
                             </div>
                         </div>
 
@@ -13240,13 +13265,16 @@ function AddAgentWizard({ onClose, onCreated }) {
                         </div>
 
                         <div class="warning-banner">
-                            ⚠ Adding an agent will briefly pause the chain (~30 seconds) for redeployment.
+                            Creating this identity starts deployment. Networks with multiple validators may pause briefly.
                         </div>
                     `}
 
                     ${step === 4 && html`
                         <div style="padding:12px 0;">
-                            ${deploying || (deployStatus && deployStatus.status && deployStatus.status !== 'idle' && deployStatus.status !== 'completed' && deployStatus.status !== 'failed')
+                            <p>Agent ID · <code>${createdAgent?.agent_id}</code></p>
+                            ${deployStatus?.status === 'unknown'
+                                ? html`<p role="alert">Deployment could not be confirmed. Check this identity in Agents before continuing.</p>`
+                                : deploying
                                 ? html`
                                     <div style="text-align:center;margin-bottom:16px;">
                                         <h3 style="font-size:18px;font-weight:700;color:var(--primary);margin-bottom:4px;">Deploying ${name}...</h3>
@@ -13262,7 +13290,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                                     ? html`
                                         <div style="text-align:center;margin-bottom:16px;">
                                             <div style="font-size:48px;margin-bottom:12px;">✗</div>
-                                            <h3 style="font-size:18px;font-weight:700;color:var(--danger);margin-bottom:4px;">Deployment Failed</h3>
+                                            <h3 role="alert">Deployment failed</h3>
                                             <p style="font-size:13px;color:var(--text-dim);margin-bottom:16px;">
                                                 ${deployStatus.error || 'An error occurred during redeployment.'}
                                             </p>
@@ -13275,10 +13303,11 @@ function AddAgentWizard({ onClose, onCreated }) {
                                     `
                                     : html`
                                         <div style="text-align:center;margin-bottom:16px;">
-                                            <div style="font-size:48px;margin-bottom:12px;">✓</div>
-                                            <h3 style="font-size:18px;font-weight:700;color:var(--accent);margin-bottom:4px;">Agent registered · review required</h3>
+                                            <h3 role="status">${createdAgent.approval_required ? 'Agent registered · review required' : 'Local setup applied'}</h3>
                                             <p style="font-size:13px;color:var(--text-dim);margin-bottom:20px;">
-                                                ${name} is a restricted pending Member. Complete setup, then open Access Controls to approve its role, security profile, clearance, and home domain in one consensus transaction. ${connectMethod === 'local' ? 'Run the install command in your project folder.' : connectMethod === 'bundle' ? 'Download the bundle to set up the agent.' : 'Use the pairing code on the target machine.'}
+                                                ${createdAgent.approval_required
+                                                    ? name + ' is a restricted pending Member. Open Access Controls to approve its role, security profile, clearance, and home domain.'
+                                                    : 'Check the registration and permissions in Agents.'} ${connectMethod === 'local' ? 'Run the install command in your project folder.' : connectMethod === 'bundle' ? 'Download the bundle to set up the agent.' : 'Use the pairing code on the target machine.'}
                                             </p>
                                         </div>
                                         ${deployStatus && deployStatus.status === 'completed' && html`
@@ -13342,12 +13371,12 @@ function AddAgentWizard({ onClose, onCreated }) {
                 <div class="wizard-footer">
                     ${step < 4
                         ? html`
-                            <button class="btn" onClick=${() => step > 1 ? setStep(step - 1) : onClose()}>
-                                ${step === 1 ? 'Cancel' : 'Back'}
+                            <button class="btn" disabled=${creating} onClick=${() => step > 1 && !uncertain ? setStep(step - 1) : onClose()}>
+                                ${step === 1 || uncertain ? 'Cancel' : 'Back'}
                             </button>
                             ${step < 3
-                                ? html`<button class="btn btn-primary" onClick=${() => setStep(step + 1)} disabled=${step === 1 && !name}>Next</button>`
-                                : html`<button class="btn btn-primary" onClick=${handleCreate} disabled=${creating || !name}>
+                                ? html`<button class="btn btn-primary" onClick=${() => setStep(step + 1)} disabled=${step === 1 && !name.trim()}>Next</button>`
+                                : html`<button class="btn btn-primary" onClick=${handleCreate} disabled=${creating || uncertain || !name.trim()}>
                                     ${creating ? 'Creating...' : 'Create Agent'}
                                 </button>`
                             }
@@ -13356,7 +13385,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                             <button class="btn" onClick=${() => {
                                 onCreated();
                                 window.location.hash = '/access';
-                            }} disabled=${deploying}>
+                            }} disabled=${deploying || deployStatus?.status !== 'completed'}>
                                 Open Access Controls
                             </button>
                             <button class="btn btn-primary" onClick=${onCreated} disabled=${deploying}>
@@ -14390,15 +14419,22 @@ function ExplorerPage({ sse, panelOpen }) {
     const [library, setLibrary] = useState(false);
     const [initial, setInitial] = useState(null);
     const close = () => setSetup(null);
+    useLayoutEffect(() => {
+        const off = ['access', 'recovery'].map(event => sse?.on(event, close));
+        return () => off.forEach(stop => stop?.());
+    }, [sse]);
     return html`
         <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
-        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
+        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${check => setSetup({ view: 'choose', check })} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>
-        ${setup === 'choose' && html`<${ConnectToolModal}
-            onOpenChatGPT=${() => setSetup('chatgpt')} onClose=${close} />`}
-        ${setup === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}
+        ${setup?.view === 'choose' && html`<${ConnectToolModal}
+            onCheck=${setup.check && (() => { close(); setup.check(); })}
+            onEnroll=${() => setSetup({ view: 'enroll' })}
+            onOpenChatGPT=${() => setSetup({ view: 'chatgpt' })} onClose=${close} />`}
+        ${setup?.view === 'enroll' && html`<${AddAgentWizard} onClose=${close} onCreated=${close} />`}
+        ${setup?.view === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}
     `;
 }
 
@@ -14421,7 +14457,7 @@ function RemoteSetup({ onOpenChatGPT }) {
     return html`<${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />`;
 }
 
-function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
+function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck }) {
     const [view, setView] = useState('branch'); // 'branch' | 'flow1' | 'flow2' | 'flow3'
     const [provider, setProvider] = useState('');
     const [projectPath, setProjectPath] = useState('');
@@ -14438,6 +14474,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
 
     const doConnect = async () => {
         if (!canConnect) return;
+        dialogRef.current.focus({ preventScroll: true });
         setConnecting(true);
         setResult(null);
         setError(null);
@@ -14461,9 +14498,11 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
         ['flow1', 'On this computer', 'Configure a local app or project on the computer running SAGE.', icons.settings],
         ['chatgpt', 'ChatGPT Work', 'Set up the plugin and Secure MCP Tunnel for Work on the web or desktop.', icons.pipeline],
         ['flow2', 'Tool on another computer', 'Connect a remote app to this SAGE node over your network or HTTPS.', icons.federation],
-        ['flow3', 'Add a SAGE node', 'Join a second computer running SAGE to your network to share memory.', icons.network],
+        ...(onEnroll ? [['enroll', 'Register a named agent', 'Create a separate identity. Review its permissions in Access Controls after registration.', icons.tasks]] : []),
+        ['flow3', 'Add a SAGE node', 'Join another computer running SAGE to this network.', icons.network],
     ];
     function choose(key) {
+        if (key === 'enroll') return onEnroll();
         if (key === 'chatgpt') return onOpenChatGPT('chatgpt');
         if (key === 'flow1') resetFlow1();
         setView(key);
@@ -14478,7 +14517,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
     }, [view]);
 
     return html`
-        <div class="wizard-overlay setup-overlay" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+        <div class=${onEnroll ? 'wizard-overlay setup-overlay mx-setup' : 'wizard-overlay setup-overlay'} onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="connect-tool-title" style="max-width:640px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2 id="connect-tool-title">Connect an AI tool</h2>
@@ -14486,9 +14525,10 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     ${view === 'branch' && html`
-                        <p>Choose how you want to use SAGE. You can review the setup before making changes.</p>
+                        <p>${onEnroll ? 'Most tools register when they first connect. Choose where yours runs.' : 'Choose how you want to use SAGE. You can review the setup before making changes.'}</p>
                         <div class="setup-choices">
                             ${choices.map(([key, title, detail, icon]) => html`
+                                ${key === 'enroll' && html`<h3>Manage this network</h3>`}
                                 <button class="setup-choice" onClick=${() => choose(key)}>
                                     <span aria-hidden="true">${icon}</span>
                                     <span><strong>${title}</strong><small>${detail}</small></span>
@@ -14563,7 +14603,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                                 `}
                                 ${result.ok && html`
                                     <div role="status" class="warning-banner" style="margin-top:8px;">
-                                        Configuration saved. Restart ${selected.name} and start a new session. After the agent files a memory and the ledger accepts it, choose Refresh in Explore memories.
+                                        Configuration saved. Restart ${selected.name} and start a new session. Check the agent ID and review access before looking for a committed memory. Saving configuration does not confirm a connection.
                                     </div>
                                 `}
                             </div>
@@ -14571,6 +14611,9 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                     `}
                 </div>
                 <div class="wizard-footer">
+                    ${onEnroll && (view === 'branch' || (view === 'flow1' && result?.ok)) && (onCheck
+                        ? html`<button class="btn" onClick=${onCheck}>Check agent activity</button>`
+                        : html`<small>Return to the latest date to check agent activity.</small>`)}
                     <button class="btn" onClick=${onClose}>${result && result.ok ? 'Done' : 'Close'}</button>
                 </div>
             </div>

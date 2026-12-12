@@ -521,6 +521,8 @@ export async function createAgent(data) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
     });
+    if (res.status === 401 || res.status === 403) return { denied: true };
+    if (res.status !== 201) throw new Error('Registration unconfirmed');
     return res.json();
 }
 
@@ -560,6 +562,7 @@ export async function fetchTemplates() {
 
 export async function fetchRedeployStatus() {
     const res = await fetch(`${API_BASE}/v1/dashboard/network/redeploy/status`);
+    if (!res.ok) throw new Error('Deployment status unavailable');
     return res.json();
 }
 
@@ -569,6 +572,7 @@ export async function startRedeploy(operation, agentId) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ operation, agent_id: agentId }),
     });
+    if (!res.ok) return { error: 'Deployment could not be confirmed. Check Agents.' };
     return res.json();
 }
 

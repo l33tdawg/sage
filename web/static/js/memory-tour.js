@@ -114,7 +114,7 @@ function buildSteps(root, { empty, partial, historical }) {
   add(
     "connect",
     "Connect an agent",
-    "Open setup to choose an AI tool and where it runs. Review the connection options before making changes. Finishing this tour won’t connect anything.",
+    "Choose where your tool runs or register a separate identity. After setup, check the agent’s ID and activity. Finishing this tour won’t connect anything.",
     "Open setup",
   );
   return steps;

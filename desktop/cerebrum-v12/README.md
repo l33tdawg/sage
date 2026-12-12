@@ -2,7 +2,7 @@
 
 ## Dashboard preview
 
-In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`. **Home** returns to the current dashboard. The explorer requests up to 250 committed memories through the existing dashboard graph. Search covers loaded excerpts and metadata. **Connect agent** opens the existing setup assistant.
+In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`. **Home** returns to the current dashboard. The explorer requests up to 250 committed memories through the existing dashboard graph. Search covers loaded excerpts and metadata. **Connect agent** offers tool setup, registration and activity checks.
 
 **Historical memories need review** shows how many records are preserved outside the map after automatic repair. Only aggregate counts load initially. Choose **Review records** as the current Root to inspect the historical author, memory ID, preview and reason. **Associate selected** links a current agent without changing authorship or access. Expand **Domain access and ownership** for separate grant and transfer actions. A transfer can affect the entire owning domain tree, including records outside the selection. **Retry automatic repair** requests a fresh scan. Deprecation permanently excludes the selected records (or all remaining records if none are selected) from repair and requires the displayed confirmation phrase. The original history remains available for audit.
 
@@ -32,7 +32,9 @@ For a batch, select committed memories in **Search library** and choose **Forget
 
 At **Latest**, select a memory and choose **Edit tags**. Check the full record and author, add or remove tags, then choose **Save tags**. Closing before saving discards the draft. A verified source trail is required. The domain stays fixed. If another editor saved first, **Reload tags** to review the new list before trying again. Tags are local metadata, not ledger evidence.
 
-**Connect agent** opens over your current workspace. Closing setup keeps your selection and search. For a local tool, saving configuration does not confirm a connection. Restart the tool and start a new session. After it files a memory and the ledger accepts it, choose **Refresh** to load a new snapshot, then inspect **Filed by** on the record.
+**Connect agent** opens over your current workspace. Closing setup keeps your selection and search. Choose **On this computer**, **ChatGPT Work** or **Tool on another computer** to configure a tool. For a separate identity, choose **Register a named agent**, review its details and delivery method, then choose **Create Agent**. Registration and access approval are separate. If registration or deployment is unconfirmed, check **Agents** before trying again.
+
+After local configuration, restart the tool and start a new session. At the latest date, choose **Check agent activity**. Select the exact ID and inspect an authored memory or sent message you recognize. A configuration file, registration or past activity alone does not establish a live connection.
 
 Select a point or list item, then **Follow thread**. The map draws only recorded links involving the selection. Position is for orientation; proximity and same-domain layout edges are not evidence. Playback filters by creation time within the current snapshot. It does not reconstruct historical link or permission changes. **Filed by** identifies the submitting agent, not a task owner.
 

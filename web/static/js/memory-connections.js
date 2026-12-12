@@ -135,7 +135,7 @@ function Authored({
     })} `;
 }
 
-function Connections({ sse, records, scope, initial, close, select }) {
+function Connections({ sse, records, scope, initial, close, select, verify }) {
   const dialog = useRef();
   const picker = useRef();
   const [graph, set] = useState(null);
@@ -336,6 +336,15 @@ function Connections({ sse, records, scope, initial, close, select }) {
         <h2>Agent connections</h2>
         <button onClick=${() => dialog.current.close()}>Close</button>
       </div>
+      ${
+        verify &&
+        html`<p class="mx-check-activity">
+          Select the agent by ID. Check <strong>Authored memories</strong> for a
+          committed record you recognize, or open
+          <strong>Sent messages</strong> to verify a specific exchange. Past
+          activity does not prove a live connection.
+        </p>`
+      }
       ${
         graph === null
           ? html`<p role="status">Checking agent connections…</p>`

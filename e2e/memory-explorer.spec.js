@@ -4775,3 +4775,229 @@ test("explorer import cancellation discards a late preview before the next file"
   release();
   await expect(panel).not.toContainText("Review restore");
 });
+
+async function registration(page) {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const trigger = page.getByRole("button", {
+    name: "Connect agent",
+    exact: true,
+  });
+  await trigger.click();
+  await page.getByRole("button", { name: /Register a named agent/ }).click();
+  const panel = page.getByRole("dialog", { name: "Register a named agent" });
+  await expect(panel).toBeFocused();
+  await expect(panel.getByRole("button", { name: "Next" })).toBeDisabled();
+  await panel.getByLabel("Name", { exact: true }).fill("Tern");
+  await panel.getByRole("button", { name: "Next" }).click();
+  await expect(panel.locator('[aria-current="step"]')).toBeFocused();
+  await expect(panel).toContainText("Pending review");
+  await panel.getByRole("button", { name: "Next" }).click();
+  await panel.getByRole("button", { name: /Download bundle/ }).press("Space");
+  await expect(
+    panel.getByRole("button", { name: /Download bundle/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  return { panel, send, trigger };
+}
+test("explorer setup registration cancellation and access withdrawal restore focus without writes", async ({
+  page,
+}) => {
+  const writes = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().includes("/network/"))
+      writes.push(r.url());
+  });
+  await page.setViewportSize({ width: 390, height: 812 });
+  const { panel, send, trigger } = await registration(page);
+  expect(
+    await panel
+      .locator(".wizard-body")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.getByRole("button", { name: /Register a named agent/ }).click();
+  await expect(panel).toBeFocused();
+  await send("access");
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
+for (const mode of [
+  "denied",
+  "lost",
+  "mismatch",
+  "wrong deployment",
+  "completed",
+]) {
+  test(
+    "explorer setup reviews identity and deployment: " + mode,
+    async ({ page }) => {
+      const { panel, trigger } = await registration(page);
+      const id = "a".repeat(64),
+        writes = [];
+      await page.route("**/network/agents", (r) => {
+        if (r.request().method() !== "POST")
+          return r.fulfill({ json: { agents: [] } });
+        writes.push(r.request().postDataJSON());
+        if (mode === "denied")
+          return r.fulfill({ status: 403, json: { error: "Forbidden" } });
+        if (mode === "lost") return r.abort();
+        return r.fulfill({
+          status: 201,
+          json: {
+            agent_id: id,
+            agent: {
+              agent_id: id,
+              name: mode === "mismatch" ? "Other" : "Tern",
+            },
+            approval_required: true,
+          },
+        });
+      });
+      await page.route("**/network/redeploy", (r) => {
+        writes.push(r.request().postDataJSON());
+        return r.fulfill({
+          json:
+            mode === "wrong deployment"
+              ? {
+                  status: "started",
+                  operation: "add_agent",
+                  agent_id: "b".repeat(64),
+                }
+              : { status: "completed" },
+        });
+      });
+      await panel.getByRole("button", { name: "Create Agent" }).click();
+      if (mode === "completed") {
+        await expect(panel).toContainText("Agent registered · review required");
+        await expect(panel).toContainText(id);
+        await expect(
+          panel.getByRole("button", { name: "Open Access Controls" }),
+        ).toBeEnabled();
+      } else {
+        await expect(panel.getByRole("alert")).toContainText(
+          mode === "denied"
+            ? "operator access"
+            : mode === "wrong deployment"
+              ? "Deployment could not be confirmed"
+              : "Registration could not be confirmed",
+        );
+        await expect(panel).not.toContainText("Agent registered");
+        await expect(
+          panel.getByRole("button", { name: "Download Bundle ZIP" }),
+        ).toHaveCount(0);
+      }
+      expect(writes[0]).toEqual({
+        name: "Tern",
+        avatar: expect.any(String),
+        boot_bio: "",
+      });
+      expect(writes.slice(1)).toEqual(
+        ["completed", "wrong deployment"].includes(mode)
+          ? [{ operation: "add_agent", agent_id: id }]
+          : [],
+      );
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    },
+  );
+}
+test("explorer setup checks activity by deliberate identity selection", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const requests = [];
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", (r) => {
+    requests.push(new URL(r.request().url()).searchParams.get("agent"));
+    return r.fulfill({
+      json: {
+        agent_id: "Mira",
+        engrams: [
+          {
+            ...graph.nodes[1],
+            status: "committed",
+            content: "Inspection sample",
+          },
+        ],
+      },
+    });
+  });
+  const trigger = page.getByRole("button", {
+    name: "Connect agent",
+    exact: true,
+  });
+  await trigger.click();
+  await page.getByText("Check agent activity").click();
+  const picker = page.getByLabel("Inspect agent", { exact: true });
+  await expect(picker).toHaveValue("");
+  expect(requests).toEqual([]);
+  await picker.selectOption("Mira");
+  await expect(page.locator(".mx-channels")).toContainText("Inspection sample");
+  expect(requests).toEqual(["Mira"]);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});
+
+test("explorer setup ignores stale deployment progress for another identity", async ({
+  page,
+}) => {
+  const { panel } = await registration(page);
+  const id = "c".repeat(64);
+  const operation = { operation: "add_agent", agent_id: id };
+  let polls = 0;
+  await page.route("**/network/agents", (r) =>
+    r.fulfill({
+      status: 201,
+      json: {
+        agent_id: id,
+        agent: { agent_id: id, name: "Tern" },
+        approval_required: true,
+      },
+    }),
+  );
+  await page.route("**/network/redeploy", (r) =>
+    r.fulfill({ status: 202, json: { status: "started", ...operation } }),
+  );
+  await page.route("**/network/redeploy/status", (r) => {
+    polls++;
+    if (polls === 1)
+      return r.fulfill({ json: { ...operation, status: "running" } });
+    if (polls === 2)
+      return r.fulfill({
+        json: { ...operation, status: "completed", agent_id: "other" },
+      });
+    return r.fulfill({
+      json: { ...operation, status: "failed", error: "Deployment interrupted" },
+    });
+  });
+  await panel.getByRole("button", { name: "Create Agent" }).click();
+  await expect(panel).toContainText("Deployment interrupted", {
+    timeout: 8000,
+  });
+  await expect(panel).not.toContainText("Agent registered");
+  await expect(
+    panel.getByRole("button", { name: "Open Access Controls" }),
+  ).toBeDisabled();
+  expect(polls).toBe(3);
+});
+test("explorer setup stops playback and keeps current activity out of historical views", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  await page.clock.install();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Connect agent", exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "Return to the latest date",
+  );
+  await expect(page.getByRole("button", {name:"Check agent activity",exact:true})).toHaveCount(0);
+  await page.clock.runFor(2400);
+  await page.keyboard.press("Escape");
+  await page.clock.runFor(1600);
+  await expect(page.getByRole("slider")).toHaveValue("0");
+});

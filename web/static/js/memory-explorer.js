@@ -1,8 +1,8 @@
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
-import { Connections } from "./memory-connections.js?v=1";
+import { Connections } from "./memory-connections.js?v=2";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
-import { ExplorerTour } from "./memory-tour.js?v=1";
+import { ExplorerTour } from "./memory-tour.js?v=2";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
 import { TaskBoard } from "./task-board.js?v=1";
@@ -252,6 +252,7 @@ function Inspector({
 }
 
 function Workspace({
+  setupButton,
   paused,
   forget,
   sse,
@@ -442,11 +443,12 @@ function Workspace({
             ${icon("agents")}Agent connections
           </button>
           <button
+            ref=${setupButton}
             data-tour="connect"
             onClick=${(event) => {
               setPlay(false);
               event.currentTarget.focus({ preventScroll: true });
-              connect();
+              connect(cut === null ? () => inspect("verify") : null);
             }}
           >
             ${icon("add")}Connect agent
@@ -616,10 +618,11 @@ function Workspace({
     }
     ${
       request &&
-      (request.kind === "connections"
+      (request.kind === "connections" || request.kind === "verify"
         ? html`<${Connections}
             sse=${sse}
-            initial=${active?.agent}
+            verify=${request.kind === "verify"}
+            initial=${request.kind === "verify" ? "" : active?.agent}
             records=${records}
             scope=${scope}
             select=${select}
@@ -762,6 +765,7 @@ function MemoryExplorer({ renderLibrary, ...props }) {
 }
 
 function ExplorerMap({
+  setupOpen,
   repair,
   paused,
   connect,
@@ -771,6 +775,20 @@ function ExplorerMap({
   forget,
 }) {
   const { snapshot, connected, busy, reload } = useGraph(sse);
+  const setupButton = useRef(null);
+  const returnToSetup = useRef(false);
+  useLayoutEffect(() => {
+    // Access changes withdraw the graph and its controls. Wait for the
+    // replacement trigger, without taking focus from another surface.
+    if (setupOpen) {
+      returnToSetup.current = true;
+      return;
+    }
+    if (!returnToSetup.current || snapshot === null) return;
+    returnToSetup.current = false;
+    if (document.activeElement === document.body)
+      setupButton.current?.focus({ preventScroll: true });
+  }, [setupOpen, snapshot]);
   const { notice, modal } = useHistoricalRepair(sse, repair, reload);
   useLayoutEffect(() => {
     forget.refresh.current = reload;
@@ -792,6 +810,7 @@ function ExplorerMap({
                 </p>
                 <button onClick=${reload}>Try again</button>`
             : html`<${Workspace}
+                setupButton=${setupButton}
                 paused=${paused || !!modal}
                 forget=${forget}
                 sse=${sse}

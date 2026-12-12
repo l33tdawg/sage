@@ -199,6 +199,27 @@
       !find("aside blockquote").textContent.includes("Original finding")
     )
       throw Error("Selection lost after setup");
+    find('[data-tour="connect"]').click();
+    (
+      await until("check activity", () => button("Check agent activity"))
+    ).click();
+    const activity = await until(
+      "choose identity without assuming current author",
+      () => find(".mx-check-activity") && find(".mx-channels select"),
+    );
+    if (activity.value) throw Error("Setup guessed an agent identity");
+    activity.value = "Atlas";
+    activity.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("verify committed activity", () =>
+      find(".mx-channel-grid")?.textContent.includes("Original finding"),
+    );
+    find(".mx-channels .mx-row button").click();
+    await until(
+      "activity focus return",
+      () =>
+        !find(".mx-channels") &&
+        document.activeElement === find('[data-tour="connect"]'),
+    );
     const create = button("New task");
     create.focus();
     create.click();
