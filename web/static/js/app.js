@@ -3,6 +3,7 @@ import { Evidence } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
+import { TransferReview } from './memory-transfer.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
@@ -4099,6 +4100,7 @@ function SearchPage({ initial, back, forget, sse }) {
     }
 
     function resetResults() {
+        if (forget) setDomXfer(null);
         setTagResult(null);
         setReviewBatch(null);
         setSearchCursor('');
@@ -4155,10 +4157,12 @@ function SearchPage({ initial, back, forget, sse }) {
     // Source is the current agentFilter (the button is disabled when it is '').
     async function loadSourceDomains(agentId) {
         if (!agentId) return;
+        const seq = reqSeq.current;
         const src = agents.find(a => a.agent_id === agentId);
         const sourceName = src ? agentDisplayName(src) : agentId.slice(0, 16);
         try {
             const data = await fetchAgentDomains(agentId);
+            if (forget && seq !== reqSeq.current) return;
             setDomXfer({
                 sourceAgentId: agentId,
                 sourceName,
@@ -4310,7 +4314,7 @@ function SearchPage({ initial, back, forget, sse }) {
                     </select>
                     <button class="btn" style="align-self:center;"
                         disabled=${!agentFilter}
-                        title=${agentFilter ? "Transfer an entire domain's RBAC ownership from the selected agent to another agent" : 'Pick a source agent first'}
+                        title=${agentFilter ? 'Review current ownership of a domain where this agent filed memories' : 'Pick an agent first'}
                         onClick=${() => loadSourceDomains(agentFilter)}>
                         Transfer domain ownership
                     </button>
@@ -4454,7 +4458,16 @@ function SearchPage({ initial, back, forget, sse }) {
                             onAction=${() => { window.location.hash = '#/import'; }} />`}
                 `}
             </div>
-            ${domXfer && html`
+            ${domXfer && forget && html`<div class="memory-explorer mx-board-overlay">
+                <${TransferReview} domains=${domXfer.domains}
+                    close=${() => setDomXfer(null)}
+                    finish=${(outcome, current) => {
+                        if (current) setDomXfer(null);
+                        showToast(outcome.message, outcome.tone, 9000);
+                        if (current) forget.refresh.current?.();
+                    }} />
+            </div>`}
+            ${domXfer && !forget && html`
                 <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) setDomXfer(null); }}>
                     <div class="wizard-modal" style="max-width:560px;">
                         <div class="wizard-header">

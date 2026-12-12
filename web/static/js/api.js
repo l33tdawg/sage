@@ -668,13 +668,17 @@ export async function fetchAgentDomains(agentId) {
 // orchestration result honestly: { status, steps, purged_grants, grant_deferred,
 // message }. status is 'ok' | 'partial' | 'error'; grant_deferred is true when
 // the read/write grant to the new owner could not be signed locally.
-export async function reassignDomainOwnership({ source_agent_id, target_agent_id, domain }) {
+export async function reassignDomainOwnership({ source_agent_id, target_agent_id, domain }, signal) {
     const res = await fetch(`${API_BASE}/v1/dashboard/network/reassign-domain-ownership`, {
+        signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source_agent_id, target_agent_id, domain }),
     });
-    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || res.statusText); }
+    if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw Object.assign(new Error(e.error || res.statusText), { status: res.status, code: e.code });
+    }
     return res.json();
 }
 

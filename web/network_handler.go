@@ -132,6 +132,7 @@ func (h *DashboardHandler) RegisterNetworkRoutes(r chi.Router) {
 	r.With(h.cerebrumOperatorGate).
 		Get("/v1/dashboard/network/agents/{id}/domains", h.handleAgentDomains(agentStore))
 	r.Post("/v1/dashboard/network/reassign-domain-ownership", h.handleReassignDomainOwnership(agentStore))
+	r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/network/domain-transfer-review", h.handleDomainTransferReview(agentStore))
 	h.registerAppV23OperatorRoutes(r, agentStore)
 	r.With(h.cerebrumOperatorGate).Put("/v1/dashboard/network/access/agents/{id}/name", h.handleAppV26AgentDisplayName())
 	r.With(h.cerebrumOperatorGate).Put("/v1/dashboard/network/access/groups/{groupID}", h.handleAppV23AccessGroupPut())

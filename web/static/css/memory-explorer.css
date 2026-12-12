@@ -1193,6 +1193,31 @@
 .mx-receipt small {
   display: block;
 }
+.mx-transfer section,
+.mx-transfer .mx-recipient {
+  display: block;
+  width: 100%;
+  margin-block: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.mx-transfer section {
+  background: var(--bg-hover);
+}
+.mx-transfer strong:not(p strong) {
+  display: block;
+  margin: 4px 0;
+}
+.mx-transfer select {
+  display: block;
+  width: 100%;
+}
+.mx-transfer p {
+  white-space: normal;
+}
 .mx-forget p:not(.mx-tag-content) {
   white-space: normal;
 }

@@ -2155,7 +2155,7 @@ test("selection toolbar separates ownership and marks only failed tag additions"
   ).toBe(true);
   await bar.getByText("Review whole-domain transfer").click();
   await expect(page.getByText("Select the new owner")).toBeVisible();
-  await page.locator(".wizard-header .detail-close").last().click();
+  await page.getByRole("dialog").getByText("Cancel").click();
   expect(writes).toEqual([]);
   await bar.getByRole("textbox").fill("review");
   await bar.getByRole("textbox").press("Enter");
@@ -2172,3 +2172,83 @@ test("selection toolbar separates ownership and marks only failed tag additions"
     { ids: ["one", "two", "three"], add_tags: ["review"] },
   ]);
 });
+
+for (const mode of ["changed", "ok", "access", "unknown"]) {
+  test(`domain transfer uses the ledger owner, not the filer: ${mode}`, async ({
+    page,
+  }) => {
+    const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+    const writes = [];
+    const owner = { id: "canonical-owner", name: "Mira" };
+    const targets = [
+      { id: "first-peer", name: "Atlas" },
+      { id: "second-peer", name: "Atlas" },
+    ];
+    await page.route("**/memory/list?**", (r) =>
+      r.fulfill({ json: { memories: [libraryTask] } }),
+    );
+    await page.route("**/network/domain-transfer-review?domain=Design", (r) =>
+      r.fulfill({ json: { domain: "Design", owner, targets } }),
+    );
+    await page.route("**/network/reassign-domain-ownership", (r) => {
+      writes.push(r.request().postDataJSON());
+      if (mode === "changed")
+        return r.fulfill({
+          status: 409,
+          json: { code: "owner_changed", error: "ownership changed" },
+        });
+      return r.fulfill({
+        json: {
+          domain: "Design",
+          source: owner.id,
+          target: mode === "ok" ? "second-peer" : "first-peer",
+          status: "ok",
+          purged_grants: 2,
+        },
+      });
+    });
+    await page.setViewportSize({ width: 390, height: 820 });
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    await button("Search library").click();
+    await page.getByLabel("Select all loaded results").check();
+    await page.getByText("Domain ownership", { exact: true }).click();
+    const trigger = button("Review whole-domain transfer");
+    await trigger.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText(owner.id);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await dialog.getByText("second-peer").click();
+    await expect(dialog).toContainText("including unselected records");
+    await expect(dialog).not.toContainText("first-peer");
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    expect(writes).toEqual([]);
+    if (mode === "access") {
+      await send("access");
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toHaveCount(0);
+      expect(writes).toEqual([]);
+      return;
+    }
+    await button("Transfer whole domain").click();
+    await expect(
+      page.getByText(
+        mode === "changed"
+          ? /The domain owner changed/
+          : mode === "ok"
+            ? /Prior grants removed: 2/
+            : /Transfer not confirmed/,
+      ),
+    ).toBeVisible();
+    expect(writes).toEqual([
+      {
+        source_agent_id: "canonical-owner",
+        target_agent_id: "second-peer",
+        domain: "Design",
+      },
+    ]);
+  });
+}
