@@ -301,8 +301,17 @@
         picker.value === "Atlas" &&
         find(".mx-channel-grid")?.textContent.includes("Original finding"),
     );
-    picker.value = "Aster";
-    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    button("All agents").click();
+    const roster = await until("whole visible roster", () =>
+      find(".mx-directory"),
+    );
+    const agents = [...roster.querySelectorAll(".mx-directory-row")];
+    if (agents.length !== 4 || !network.isConnected)
+      throw Error("Roster or camera lost on overview");
+    const sender = agents.find((row) => row.textContent.includes("Aster"));
+    if (!sender?.textContent.includes("101 sent"))
+      throw Error("Missing traffic in roster");
+    sender.click();
     await until("directed channel", () =>
       find(".mx-channel-grid")?.textContent.includes("101 sent · 0 received"),
     );

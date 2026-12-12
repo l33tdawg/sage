@@ -6,6 +6,123 @@ const { useState, useMemo, useLayoutEffect } = preactHooks;
 const sent = "#60bbff",
   received = "#4ce5bb",
   author = "#ffd281";
+
+const quiet = "#a7b8c8";
+function overview(graph) {
+  // Sort by immutable identity so traffic changes do not move points.
+  const agents = [...graph.nodes].sort((a, b) =>
+    a.agent_id.localeCompare(b.agent_id),
+  );
+  const count = agents.length;
+  const labeled = new Set(
+    [...agents]
+      .sort((a, b) => b._w - a._w)
+      .slice(0, 12)
+      .map((n) => n.id),
+  );
+  const nodes = agents.map((a, i) => {
+    const angle = count <= 7 ? (2 * Math.PI * i) / count : i * 2.399963;
+    const depth =
+      count <= 7 ? 0.3 * Math.sin(angle + 0.7) : 1 - (2 * (i + 0.5)) / count;
+    const r = count === 1 ? 0 : Math.sqrt(1 - depth * depth);
+    return {
+      id: a.id,
+      agent: a.agent_id,
+      overview: true,
+      point: [102 * r * Math.cos(angle), 68 * r * Math.sin(angle), 100 * depth],
+      radius: 3 + 4 * Math.sqrt(a._deg),
+      color: a._w ? sent : quiet,
+      label: labeled.has(a.id) ? a.label : null,
+      description: "Inspect agent " + a.agent_id,
+      links: [],
+    };
+  });
+  const byID = new Map(nodes.map((n) => [n.id, n]));
+  for (const link of graph.links) {
+    if (link.source === link.target) continue;
+    byID
+      .get(link.source)
+      .links.push({
+        id: link.target,
+        out: true,
+        directed: true,
+        channel: true,
+        color: sent,
+        width: 1 + 3 * Math.sqrt(link._w),
+      });
+  }
+  return nodes;
+}
+function Directory({ graph, visit }) {
+  const [search, find] = useState("");
+  const [sort, order] = useState("traffic");
+  const terms = search.trim().toLowerCase().split(/\s+/);
+  const rows = graph.nodes
+    .filter((a) => {
+      const text = [a.label, a.agent_id, a.role, a.agent_domain]
+        .join(" ")
+        .toLowerCase();
+      return terms.every((t) => text.includes(t));
+    })
+    .sort((a, b) => {
+      if (sort === "traffic" && a._w !== b._w) return b._w - a._w;
+      if (sort === "recent") {
+        const delta =
+          (Date.parse(b._activity) || 0) - (Date.parse(a._activity) || 0);
+        if (delta) return delta;
+      }
+      return (
+        a.label.localeCompare(b.label) || a.agent_id.localeCompare(b.agent_id)
+      );
+    });
+  return html`<div class="mx-directory">
+    <div class="mx-actions">
+      <input
+        type="search"
+        aria-label="Filter agent list"
+        placeholder="Filter by name, ID, role or domain"
+        value=${search}
+        onInput=${(e) => find(e.target.value)}
+      />
+      <select
+        aria-label="Sort agent list"
+        value=${sort}
+        onChange=${(e) => order(e.target.value)}
+      >
+        <option value="traffic">Most traffic</option>
+        <option value="recent">Most recent</option>
+        <option value="name">Name</option>
+      </select>
+    </div>
+    <small role="status"
+      >${rows.length} of ${graph.nodes.length} visible agents · Retained local
+      messages</small
+    >
+    ${rows.map(
+      (a) =>
+        html`<button
+          class="mx-directory-row"
+          key=${a.id}
+          onClick=${() => visit(a.agent_id)}
+        >
+          <span
+            ><b>${a.label}</b
+            >${a.label !== a.agent_id && html`<small>${a.agent_id}</small>`}
+            <small
+              >${[a.role, a.agent_domain].filter(Boolean).join(" · ")}</small
+            ></span
+          >
+          <span
+            >${a._outgoing + " sent · " + a._incoming + " received"}
+            <small
+              >${Number.isFinite(Date.parse(a._activity)) ? "Latest · " + new Date(a._activity).toLocaleString() : a._w ? "Time unavailable" : "No retained traffic shown"}</small
+            ></span
+          >
+        </button>`,
+    )}
+  </div>`;
+}
+
 function project(agent, roster, rows, memory) {
   const hub = memory ? engramNodeID(memory.id) : agent.id;
   const nodes = [
@@ -72,6 +189,7 @@ function project(agent, roster, rows, memory) {
   return nodes;
 }
 function AgentNetwork({
+  graph,
   agent,
   roster,
   rows,
@@ -100,8 +218,8 @@ function AgentNetwork({
     if (memory) show(true);
   }, [memory?.id]);
   const nodes = useMemo(
-    () => project(agent, roster, rows, memory),
-    [agent, roster, rows, memory],
+    () => (agent ? project(agent, roster, rows, memory) : overview(graph)),
+    [agent, roster, rows, memory, graph],
   );
   function select(id) {
     const n = nodes.find((n) => n.id === id);
@@ -121,8 +239,11 @@ function AgentNetwork({
   );
   return html`<div class="mx-network">
     <header>
-      <b>${memory ? "Memory corroboration" : "Message traffic"}</b>
+      <b
+        >${!agent ? "All visible agents" : memory ? "Memory corroboration" : "Message traffic"}</b
+      >
       <div>
+        ${agent && !memory && html`<button onClick=${() => visit("")}>All agents</button>`}
         ${memory && html`<button onClick=${clear}>Back to traffic</button>`}
         ${visible && !reduced && html`<button onClick=${() => rotate(!spin)}>${spin ? "Pause rotation" : "Auto-rotate"}</button>`}
         <button
@@ -149,24 +270,33 @@ function AgentNetwork({
         <${Brain}
           network=${true}
           records=${nodes}
-          active=${nodes[0].id}
+          active=${agent ? nodes[0].id : null}
           select=${select}
           options=${options}
         />
         <div class="mx-map-key">
-          <span
-            ><i style=${{ background: memory ? author : sent }}></i
-            >${memory ? "Author" : "Sent"}</span
-          >
-          <span
-            ><i style=${{ background: received }}></i
-            >${memory ? "Visible corroborator" : "Received"}</span
-          >
-          ${memory ? "Lines show corroboration, not messages." : "Thicker lines mean more retained messages."}
+          ${
+            !agent
+              ? html`<span
+                    ><i style=${{ background: sent }}></i>Retained traffic</span
+                  ><span
+                    ><i style=${{ background: quiet }}></i>No traffic
+                    shown</span
+                  >Choose an agent for directions and counts.`
+              : html`<span
+                    ><i style=${{ background: memory ? author : sent }}></i
+                    >${memory ? "Author" : "Sent"}</span
+                  >
+                  <span
+                    ><i style=${{ background: received }}></i
+                    >${memory ? "Visible corroborator" : "Received"}</span
+                  >
+                  ${memory ? "Lines show corroboration, not messages." : "Thicker lines mean more retained messages."}`
+          }
         </div>
       </div>`
     }
   </div>`;
 }
 
-export { AgentNetwork };
+export { AgentNetwork, Directory };

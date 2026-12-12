@@ -1,4 +1,4 @@
-import { AgentNetwork } from "./memory-network.js?v=1";
+import { AgentNetwork, Directory } from "./memory-network.js?v=1";
 import { mapConnectome, agentConnections } from "./connectome-map.js";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { SourceTrail } from "./memory-lineage.js?v=1";
@@ -225,22 +225,26 @@ function Connections({ sse, records, scope, initial, close, select }) {
     if (detail && !valid) open(null);
   }, [graph, authored]);
   function agentDetails() {
-    return html` <div class="mx-agent-id">
-        <b>${agent.label} · ${agent.role}</b><small>${id}</small>
-        <button
-          onClick=${async () => {
-            try {
-              await navigator.clipboard.writeText(id);
-              status("Copied");
-            } catch {
-              status("Copy unavailable");
-            }
-          }}
-        >
-          ${copy}
-        </button>
-      </div>
+    return html` ${
+        agent &&
+        html`<div class="mx-agent-id">
+          <b>${agent.label} · ${agent.role}</b><small>${id}</small>
+          <button
+            onClick=${async () => {
+              try {
+                await navigator.clipboard.writeText(id);
+                status("Copied");
+              } catch {
+                status("Copy unavailable");
+              }
+            }}
+          >
+            ${copy}
+          </button>
+        </div>`
+      }
       <${AgentNetwork}
+        graph=${graph}
         agent=${agent}
         roster=${roster}
         rows=${rows}
@@ -250,62 +254,70 @@ function Connections({ sse, records, scope, initial, close, select }) {
         trail=${(id) => open({ id })}
         paused=${!!detail}
       />
-      <div class="mx-channel-grid">
-        <div>
-          <h3>Local messages</h3>
-          <small
-            >${agent._outgoing + " sent · " + agent._incoming + " received · " + rows.length + (rows.length === 1 ? " peer" : " peers")}</small
-          >
-          <small
-            >Retained traffic only. A message count does not establish a
-            memory’s source.</small
-          >
-          ${!rows.length && html`<p>No visible peer traffic returned.</p>`}
-          ${rows.map(
-            (r) =>
-              html`<article key=${r.peer_id}>
-                <button class="mx-peer" onClick=${() => visit(r.peer_id)}>
-                  ${r.peer_name} →
-                </button>
-                ${r.peer_name !== r.peer_id && html`<small>${r.peer_id}</small>`}
-                <div aria-hidden="true" class="mx-weight">
-                  <i style=${{ width: (r.sent / max) * 100 + "%" }}></i
-                  ><i style=${{ width: (r.received / max) * 100 + "%" }}></i>
-                </div>
-                <small>${r.sent + " sent · " + r.received + " received"}</small>
-                ${Number.isFinite(Date.parse(r.last_fired)) && html`<small>Latest · ${new Date(r.last_fired).toLocaleString()}</small>`}
-                <button
-                  onClick=${() => open({ kind: "messages", pair: [id, r.peer_id] })}
+      ${
+        !agent
+          ? html`<${Directory} graph=${graph} visit=${visit} />`
+          : html`<div class="mx-channel-grid">
+              <div>
+                <h3>Local messages</h3>
+                <small
+                  >${agent._outgoing + " sent · " + agent._incoming + " received · " + rows.length + (rows.length === 1 ? " peer" : " peers")}</small
                 >
-                  Search conversation
-                </button>
-              </article>`,
-          )}
-        </div>
-        <div>
-          <h3>Authored memories</h3>
-          <${Authored}
-            data=${authored}
-            retry=${retry}
-            bridge=${(memoryID) => {
-              bridge(memoryID);
-              dialog.current.scrollTop = 0;
-              requestAnimationFrame(() =>
-                dialog.current
-                  ?.querySelector(".mx-network header button")
-                  ?.focus(),
-              );
-            }}
-            key=${id}
-            agent=${id}
-            roster=${roster}
-            scope=${scope}
-            go=${go}
-            visit=${visit}
-            trail=${(memory) => open({ id: memory })}
-          />
-        </div>
-      </div>`;
+                <small
+                  >Retained traffic only. A message count does not establish a
+                  memory’s source.</small
+                >
+                ${!rows.length && html`<p>No visible peer traffic returned.</p>`}
+                ${rows.map(
+                  (r) =>
+                    html`<article key=${r.peer_id}>
+                      <button class="mx-peer" onClick=${() => visit(r.peer_id)}>
+                        ${r.peer_name} →
+                      </button>
+                      ${r.peer_name !== r.peer_id && html`<small>${r.peer_id}</small>`}
+                      <div aria-hidden="true" class="mx-weight">
+                        <i style=${{ width: (r.sent / max) * 100 + "%" }}></i
+                        ><i
+                          style=${{ width: (r.received / max) * 100 + "%" }}
+                        ></i>
+                      </div>
+                      <small
+                        >${r.sent + " sent · " + r.received + " received"}</small
+                      >
+                      ${Number.isFinite(Date.parse(r.last_fired)) && html`<small>Latest · ${new Date(r.last_fired).toLocaleString()}</small>`}
+                      <button
+                        onClick=${() => open({ kind: "messages", pair: [id, r.peer_id] })}
+                      >
+                        Search conversation
+                      </button>
+                    </article>`,
+                )}
+              </div>
+              <div>
+                <h3>Authored memories</h3>
+                <${Authored}
+                  data=${authored}
+                  retry=${retry}
+                  bridge=${(memoryID) => {
+                    bridge(memoryID);
+                    dialog.current.scrollTop = 0;
+                    requestAnimationFrame(() =>
+                      dialog.current
+                        ?.querySelector(".mx-network header button")
+                        ?.focus(),
+                    );
+                  }}
+                  key=${id}
+                  agent=${id}
+                  roster=${roster}
+                  scope=${scope}
+                  go=${go}
+                  visit=${visit}
+                  trail=${(memory) => open({ id: memory })}
+                />
+              </div>
+            </div>`
+      }`;
   }
   function inspector() {
     return html`<dialog
@@ -331,7 +343,7 @@ function Connections({ sse, records, scope, initial, close, select }) {
                     value=${agent ? id : ""}
                     onChange=${(e) => visit(e.target.value)}
                   >
-                    <option value="">Choose a visible agent</option>
+                    <option value="">All visible agents</option>
                     ${[...roster.values()].sort((a, b) => a.label.localeCompare(b.label)).map((a) => html`<option key=${a.agent_id} value=${a.agent_id}>${a.label === a.agent_id ? a.label : a.label + " · " + a.agent_id}</option>`)}
                   </select>`
                 }
@@ -352,12 +364,7 @@ function Connections({ sse, records, scope, initial, close, select }) {
                     </p>`
                   : !roster.size
                     ? html`<p>No visible agents returned.</p>`
-                    : !agent
-                      ? html`<p>
-                          Choose an agent to inspect retained local traffic and
-                          authored memories.
-                        </p>`
-                      : agentDetails()
+                    : agentDetails()
               }
             `
       }

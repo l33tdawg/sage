@@ -1588,3 +1588,68 @@ test("reduced-motion network supports keyboard peer selection and list-only insp
     "3 sent · 1 received",
   );
 });
+
+test("roster includes quiet identities, keeps directed traffic and opens exact IDs without prefetching authors", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const current = structuredClone(channels);
+  const long = "agent-" + "k".repeat(90);
+  current.neurons.push({
+    agent_id: long,
+    name: "Reviewer",
+    role: "validator",
+    domain: "Research",
+  });
+  current.neurons = current.neurons.filter((a) => a.agent_id !== "Lin");
+  current.synapses.push({
+    from_agent: "Mira",
+    to_agent: "Atlas",
+    count: 4,
+    last_fired: "2026-12-09T08:00:00Z",
+  });
+  const reads = [];
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: current }));
+  await page.route("**/memory/engrams?**", (r) => {
+    const agent_id = new URL(r.request().url()).searchParams.get("agent");
+    reads.push(agent_id);
+    return r.fulfill({ json: { agent_id, engrams: [] } });
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  const panel = page.locator(".mx-channels");
+  const rows = panel.locator(".mx-directory-row");
+  await expect(rows).toHaveCount(3);
+  await expect(panel).not.toContainText("hidden");
+  await expect(rows.filter({ hasText: "Mira" })).toContainText(
+    "4 sent · 0 received",
+  );
+  await expect(rows.filter({ hasText: "Atlas" })).toContainText(
+    "0 sent · 4 received",
+  );
+  await expect(rows.filter({ hasText: long })).toContainText(
+    "No retained traffic shown",
+  );
+  const canvas = await panel.locator("canvas").elementHandle();
+  await panel.getByLabel("Sort agent list").selectOption("name");
+  await panel.getByLabel("Filter agent list").fill("reviewer research");
+  await expect(rows).toHaveCount(1);
+  expect(reads).toEqual([]);
+  await page.setViewportSize({ width: 350, height: 760 });
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await rows.press("Enter");
+  await expect(panel.locator(".mx-agent-id")).toContainText(long);
+  await expect(panel).toContainText("No authored memories");
+  expect(reads).toEqual([long]);
+  await panel.getByText("All agents", { exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  expect(await canvas.evaluate((el) => el.isConnected)).toBe(true);
+  current.neurons = current.neurons.filter((n) => n.agent_id !== "Mira");
+  await send("agent");
+  await expect(rows).toHaveCount(2);
+  await expect(panel).not.toContainText("Mira");
+  await expect(rows.filter({ hasText: "Atlas" })).toContainText(
+    "0 sent · 0 received",
+  );
+});

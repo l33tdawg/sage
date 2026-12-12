@@ -202,7 +202,12 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     );
     // Dense neighborhoods wash out the selected point when hundreds of
     // glows overlap. Stroke every arc in one pass and pulse the hub instead.
-    const dense = neighbors.size > 32;
+    // In the roster overview each source owns its outgoing arcs. In all
+    // other views only the focused node supplies the edges to render.
+    const sources = focus ? [focus] : positions.filter((n) => n.overview);
+    const dense = focus
+      ? neighbors.size > 32
+      : sources.reduce((n, s) => n + s.links.length, 0) > 64;
     const repeat =
       !still &&
       onscreen &&
@@ -222,11 +227,11 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       ctx.lineWidth = 1;
       ctx.beginPath();
     }
-    if (focus)
-      for (const link of focus.links) {
+    for (const source of sources)
+      for (const link of source.links) {
         const peer = index.get(link.id);
         if (!peer) continue;
-        const [start, end] = link.out ? [focus, peer] : [peer, focus];
+        const [start, end] = link.out ? [source, peer] : [peer, source];
         // Offset channels perpendicular to their direction. Opposing traffic
         // must not draw two arrows on top of each other.
         const dx = end.x - start.x,
@@ -296,15 +301,9 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     function drawNode(n) {
       const active = n === focus,
         near = neighbors.has(n.id);
-      const radius = active
-        ? 6
-        : near
-          ? dense
-            ? 3
-            : 4.5
-          : nodes.length > 50
-            ? 2.4
-            : 3.8;
+      const radius =
+        n.radius ??
+        (active ? 6 : near ? (dense ? 3 : 4.5) : nodes.length > 50 ? 2.4 : 3.8);
       if (active || (near && !dense) || nodes.length < 25) {
         const g = ctx.createRadialGradient(
           n.x,

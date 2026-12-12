@@ -1135,3 +1135,45 @@
 .mx-network .mx-controls {
   z-index: 1;
 }
+.mx-directory .mx-actions {
+  margin: 14px 0 8px;
+}
+.mx-directory input[type="search"] {
+  flex: 2;
+  min-width: min(220px, 100%);
+  margin: 0;
+}
+.mx-directory select {
+  flex: 0 1 auto;
+}
+.memory-explorer button.mx-directory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  text-align: left;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 12px 6px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.mx-directory-row span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mx-directory-row small {
+  margin: 2px 0 0;
+  font-weight: 400;
+}
+@container (max-width:440px) {
+  .memory-explorer button.mx-directory-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .mx-directory-row span:last-child {
+    text-align: left;
+  }
+}

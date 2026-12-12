@@ -36,7 +36,15 @@ function Brain({
       const pin = pins.current.get(id);
       if (!pin) continue;
       if (network) {
-        const half = Math.min(51, w * 0.15);
+        // Reserve the label's actual width rather than its CSS maximum.
+        // Cache outside the animation loop until the label or width changes.
+        if (pin.mapText !== pin.textContent || pin.mapWidth !== w) {
+          pin.hidden = false;
+          pin.mapText = pin.textContent;
+          pin.mapWidth = w;
+          pin.half = pin.offsetWidth / 2;
+        }
+        const half = pin.half;
         const left = Math.max(half + 4, Math.min(w - half - 4, x));
         const top = y > h - 98 ? y - 27 : y + 27;
         pin.hidden =
@@ -48,10 +56,10 @@ function Brain({
           top > h - 58 ||
           used.some(
             (p) =>
-              Math.abs(p.left - left) < 2 * half + 4 &&
+              Math.abs(p.left - left) < p.half + half + 4 &&
               Math.abs(p.top - top) < 30,
           );
-        if (!pin.hidden) used.push({ left, top });
+        if (!pin.hidden) used.push({ left, top, half });
         pin.style.transform = `translate3d(${left}px,${top}px,0) translate(-50%,-50%)`;
         continue;
       }
