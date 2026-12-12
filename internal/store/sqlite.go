@@ -935,6 +935,12 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 		return fmt.Errorf("migrate task assignment notifications: %w", err)
 	}
 
+	for _, stmt := range []string{sqliteTaskChanges, taskChangesIndex} {
+		if _, err := s.writeExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate task changes: %w", err)
+		}
+	}
+
 	// Migration: add embedding_provider column. MUST run AFTER migrateTaskSupport,
 	// which recreates the memories table from a fixed schema (and would otherwise
 	// drop a column added before it).
@@ -5643,12 +5649,11 @@ func (s *SQLiteStore) scanMemoryRow(rows *sql.Rows) (*memory.MemoryRecord, error
 
 // UpdateTaskStatus updates the task_status of a task memory.
 func (s *SQLiteStore) UpdateTaskStatus(ctx context.Context, memoryID string, taskStatus memory.TaskStatus) error {
+	return changeTask(ctx, s, memoryID, "board_status", "", func(tx OffchainStore) error { return tx.(*SQLiteStore).updateTaskStatus(ctx, memoryID, taskStatus) })
+}
+
+func (s *SQLiteStore) updateTaskStatus(ctx context.Context, memoryID string, taskStatus memory.TaskStatus) error {
 	terminal := taskStatus == memory.TaskStatusDone || taskStatus == memory.TaskStatusDropped
-	if terminal && s.db != nil {
-		return s.RunInTx(ctx, func(tx OffchainStore) error {
-			return tx.(*SQLiteStore).UpdateTaskStatus(ctx, memoryID, taskStatus)
-		})
-	}
 	query := `UPDATE memories
 		SET task_requires_handoff = CASE
 		      WHEN task_status IN ('done','dropped') THEN 1 ELSE task_requires_handoff END,
@@ -6102,6 +6107,19 @@ func (s *SQLiteStore) populateTaskAssignees(ctx context.Context, records []*memo
 // are never reopened by agent pickup. First pickup evidence is preserved on
 // retries.
 func (s *SQLiteStore) ClaimTask(ctx context.Context, memoryID, agentID string) (bool, error) {
+	var out bool
+	err := changeTask(ctx, s, memoryID, "pickup", agentID, func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*SQLiteStore).claimTask(ctx, memoryID, agentID)
+		return e
+	})
+	if err == ErrMemoryNotFound {
+		return false, nil
+	}
+	return out && err == nil, err
+}
+
+func (s *SQLiteStore) claimTask(ctx context.Context, memoryID, agentID string) (bool, error) {
 	res, err := s.writeExecContext(ctx,
 		`UPDATE memories
 		 SET assignee = ?, task_status = 'in_progress',
@@ -6134,17 +6152,21 @@ func (s *SQLiteStore) ClaimTask(ctx context.Context, memoryID, agentID string) (
 // advances the assignment generation, and retires unread notices in
 // the same transaction.
 func (s *SQLiteStore) CompleteTaskAsAgent(ctx context.Context, memoryID, agentID string, status memory.TaskStatus) (bool, error) {
+	var out bool
+	err := changeTask(ctx, s, memoryID, "agent_status", agentID, func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*SQLiteStore).completeTaskAsAgent(ctx, memoryID, agentID, status)
+		return e
+	})
+	if err == ErrMemoryNotFound {
+		return false, nil
+	}
+	return out && err == nil, err
+}
+
+func (s *SQLiteStore) completeTaskAsAgent(ctx context.Context, memoryID, agentID string, status memory.TaskStatus) (bool, error) {
 	if status != memory.TaskStatusDone && status != memory.TaskStatusDropped {
 		return false, fmt.Errorf("agent terminal status must be done or dropped")
-	}
-	if s.db != nil {
-		var completed bool
-		err := s.RunInTx(ctx, func(tx OffchainStore) error {
-			var innerErr error
-			completed, innerErr = tx.(*SQLiteStore).CompleteTaskAsAgent(ctx, memoryID, agentID, status)
-			return innerErr
-		})
-		return completed, err
 	}
 	result, err := s.conn.ExecContext(ctx,
 		`UPDATE memories
@@ -6175,6 +6197,10 @@ func (s *SQLiteStore) CompleteTaskAsAgent(ctx context.Context, memoryID, agentID
 // SetTaskAssignee assigns a task to (or claims it for) an agent. Empty assignee
 // clears the assignment. Only affects task-type memories.
 func (s *SQLiteStore) SetTaskAssignee(ctx context.Context, memoryID, assignee string) error {
+	return changeTask(ctx, s, memoryID, "set_assignee", "", func(tx OffchainStore) error { return tx.(*SQLiteStore).setTaskAssignee(ctx, memoryID, assignee) })
+}
+
+func (s *SQLiteStore) setTaskAssignee(ctx context.Context, memoryID, assignee string) error {
 	res, err := s.writeExecContext(ctx,
 		`UPDATE memories
 		 SET assignee = ?, task_picked_up_by = '', task_picked_up_at = NULL
@@ -6193,15 +6219,19 @@ func (s *SQLiteStore) SetTaskAssignee(ctx context.Context, memoryID, assignee st
 // authenticated pickup evidence. A monotonic generation makes A->B->A a new,
 // independently deliverable event while stale notices are superseded.
 func (s *SQLiteStore) AssignTaskAndNotify(ctx context.Context, memoryID, assignee string) (*TaskAssignmentResult, error) {
-	if s.db != nil {
-		var out *TaskAssignmentResult
-		err := s.RunInTx(ctx, func(tx OffchainStore) error {
-			var innerErr error
-			out, innerErr = tx.(*SQLiteStore).AssignTaskAndNotify(ctx, memoryID, assignee)
-			return innerErr
-		})
-		return out, err
+	var out *TaskAssignmentResult
+	err := changeTask(ctx, s, memoryID, "assignment", "", func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*SQLiteStore).assignTaskAndNotify(ctx, memoryID, assignee)
+		return e
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
+}
+
+func (s *SQLiteStore) assignTaskAndNotify(ctx context.Context, memoryID, assignee string) (*TaskAssignmentResult, error) {
 
 	var current, domain, taskStatus, memoryStatus string
 	var version int64

@@ -7,6 +7,7 @@ final class Result: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let result = message.body as? String else { exit(1) }
         print(result)
+        if result.hasPrefix("Checking: ") { return }
         exit(result == "PASS: Explorer WebKit" ? 0 : 1)
     }
 }

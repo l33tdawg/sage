@@ -14,16 +14,32 @@ type TaskOwnershipReader interface {
 }
 
 type TaskOwnership struct {
-	MemoryID   string             `json:"memory_id"`
-	Domain     string             `json:"domain_tag"`
-	Author     string             `json:"submitting_agent"`
-	Status     string             `json:"task_status"`
-	Assignee   string             `json:"assignee"`
-	PickedUpBy string             `json:"task_picked_up_by"`
-	PickedUpAt *time.Time         `json:"task_picked_up_at,omitempty"`
-	UpdatedAt  *time.Time         `json:"task_status_updated_at,omitempty"`
-	Notices    []AssignmentNotice `json:"notices"`
-	Truncated  bool               `json:"truncated"`
+	Changes          []TaskChange       `json:"changes"`
+	ChangesTruncated bool               `json:"changes_truncated"`
+	MemoryID         string             `json:"memory_id"`
+	Domain           string             `json:"domain_tag"`
+	Author           string             `json:"submitting_agent"`
+	Status           string             `json:"task_status"`
+	Assignee         string             `json:"assignee"`
+	PickedUpBy       string             `json:"task_picked_up_by"`
+	PickedUpAt       *time.Time         `json:"task_picked_up_at,omitempty"`
+	UpdatedAt        *time.Time         `json:"task_status_updated_at,omitempty"`
+	Notices          []AssignmentNotice `json:"notices"`
+	Truncated        bool               `json:"truncated"`
+}
+
+type TaskChange struct {
+	Sequence      int64  `json:"sequence,string"`
+	RecordedAt    string `json:"recorded_at"`
+	Operation     string `json:"operation"`
+	Actor         string `json:"actor,omitempty"`
+	PriorStatus   string `json:"prior_status"`
+	NextStatus    string `json:"next_status"`
+	PriorAssignee string `json:"prior_assignee"`
+	NextAssignee  string `json:"next_assignee"`
+	PriorPickup   string `json:"prior_pickup"`
+	NextPickup    string `json:"next_pickup"`
+	Version       int64  `json:"version"`
 }
 
 type AssignmentNotice struct {
@@ -37,15 +53,38 @@ type AssignmentNotice struct {
 // in one statement. A missing generation can represent unassignment, reopening
 // or missing history. Never synthesize transitions from the sequence.
 const taskOwnershipSQL = `
- SELECT COALESCE(m.task_status,''), COALESCE(m.assignee,''), COALESCE(m.task_picked_up_by,''),
-        m.task_picked_up_at, m.task_status_updated_at,
-        COALESCE(n.assignment_version,0), COALESCE(n.agent_id,''), n.created_at, n.read_at
- FROM memories m LEFT JOIN agent_notifications n
+ WITH task AS (
+ SELECT memory_id, domain_tag, task_assignment_version, task_status,
+        assignee, task_picked_up_by, task_picked_up_at, task_status_updated_at
+ FROM memories
+ WHERE memory_id=$1 AND domain_tag=$2 AND submitting_agent=$3 AND content_hash=$4
+   AND memory_type='task' AND status='committed'
+ ), notices AS (
+ SELECT n.assignment_version, n.agent_id, n.created_at, n.read_at
+ FROM agent_notifications n JOIN task m
    ON n.task_id=m.memory_id AND n.kind='task_assignment' AND n.domain=m.domain_tag
    AND n.assignment_version BETWEEN 1 AND m.task_assignment_version
- WHERE m.memory_id=$1 AND m.domain_tag=$2 AND m.submitting_agent=$3 AND m.content_hash=$4
-   AND m.memory_type='task' AND m.status='committed'
- ORDER BY n.assignment_version DESC, n.agent_id LIMIT 101`
+ ORDER BY n.assignment_version DESC, n.agent_id LIMIT 101
+ ), changes AS (
+ SELECT * FROM task_changes
+ WHERE task_id=$1 AND domain=$2 AND author=$3 AND content_hash=$4
+ ORDER BY seq DESC LIMIT 101
+ ), history AS (
+ SELECT assignment_version, agent_id, created_at, read_at, 0 AS seq,
+   '' AS recorded_at, '' AS operation, '' AS actor, '' AS prior_status, '' AS next_status,
+   '' AS prior_assignee, '' AS next_assignee, '' AS prior_pickup, '' AS next_pickup FROM notices
+ UNION ALL
+ SELECT assignment_version, '', NULL, NULL, seq, recorded_at, operation, actor,
+   prior_status, next_status, prior_assignee, next_assignee, prior_pickup, next_pickup FROM changes
+ )
+ SELECT COALESCE(m.task_status,''), COALESCE(m.assignee,''), COALESCE(m.task_picked_up_by,''),
+        m.task_picked_up_at, m.task_status_updated_at,
+        COALESCE(h.assignment_version,0), COALESCE(h.agent_id,''), h.created_at, h.read_at,
+        COALESCE(h.seq,0), COALESCE(h.recorded_at,''), COALESCE(h.operation,''), COALESCE(h.actor,''),
+        COALESCE(h.prior_status,''), COALESCE(h.next_status,''), COALESCE(h.prior_assignee,''),
+        COALESCE(h.next_assignee,''), COALESCE(h.prior_pickup,''), COALESCE(h.next_pickup,'')
+ FROM task m LEFT JOIN history h ON TRUE
+ ORDER BY h.seq DESC, h.assignment_version DESC, h.agent_id`
 
 func (s *SQLiteStore) ReadTaskOwnership(ctx context.Context, task *memory.MemoryRecord) (*TaskOwnership, error) {
 	rows, err := s.conn.QueryContext(ctx, taskOwnershipSQL, task.MemoryID, task.DomainTag, task.SubmittingAgent, task.ContentHash)
@@ -87,20 +126,30 @@ func scanOwnership(rows interface {
 	var result *TaskOwnership
 	for rows.Next() {
 		if result == nil {
-			result = &TaskOwnership{MemoryID: task.MemoryID, Domain: task.DomainTag, Author: task.SubmittingAgent, Notices: []AssignmentNotice{}}
+			result = &TaskOwnership{MemoryID: task.MemoryID, Domain: task.DomainTag, Author: task.SubmittingAgent, Notices: []AssignmentNotice{}, Changes: []TaskChange{}}
 		}
-		if len(result.Notices) == 100 {
-			result.Truncated = true
-			break
-		}
+		var c TaskChange
 		var n AssignmentNotice
 		var pickup, updated, created, ack any
-		if err := rows.Scan(&result.Status, &result.Assignee, &result.PickedUpBy, &pickup, &updated, &n.Version, &n.Agent, &created, &ack); err != nil {
+		if err := rows.Scan(&result.Status, &result.Assignee, &result.PickedUpBy, &pickup, &updated, &n.Version, &n.Agent, &created, &ack,
+			&c.Sequence, &c.RecordedAt, &c.Operation, &c.Actor, &c.PriorStatus, &c.NextStatus,
+			&c.PriorAssignee, &c.NextAssignee, &c.PriorPickup, &c.NextPickup); err != nil {
 			return nil, err
 		}
 		result.PickedUpAt = ownershipTime(pickup)
 		result.UpdatedAt = ownershipTime(updated)
-		if n.Version > 0 {
+		if c.Sequence > 0 {
+			if len(result.Changes) == 100 {
+				result.ChangesTruncated = true
+				continue
+			}
+			c.Version = n.Version
+			result.Changes = append(result.Changes, c)
+		} else if n.Version > 0 {
+			if len(result.Notices) == 100 {
+				result.Truncated = true
+				continue
+			}
 			n.CreatedAt = ownershipTime(created)
 			n.AcknowledgedAt = ownershipTime(ack)
 			result.Notices = append(result.Notices, n)

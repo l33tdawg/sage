@@ -325,6 +325,19 @@ CREATE TABLE IF NOT EXISTS agent_notifications (
 CREATE INDEX IF NOT EXISTS idx_agent_notifications_inbox ON agent_notifications(agent_id, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_notifications_task ON agent_notifications(task_id, assignment_version, state);
 
+-- Off-chain task changes, bound to the exact record and domain.
+CREATE TABLE IF NOT EXISTS task_changes (
+    seq BIGSERIAL PRIMARY KEY,
+    task_id UUID NOT NULL REFERENCES memories(memory_id) ON DELETE CASCADE,
+    domain TEXT NOT NULL, author TEXT NOT NULL, content_hash BYTEA NOT NULL,
+    recorded_at TEXT NOT NULL, operation TEXT NOT NULL, actor TEXT NOT NULL,
+    prior_status TEXT NOT NULL, next_status TEXT NOT NULL,
+    prior_assignee TEXT NOT NULL, next_assignee TEXT NOT NULL,
+    prior_pickup TEXT NOT NULL, next_pickup TEXT NOT NULL,
+    assignment_version BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_changes_lookup ON task_changes(task_id, domain, author, content_hash, seq DESC);
+
 -- Payload-free exact-agent novelty clock for task notices and passive replies.
 -- This is deliberately separate from canonical message work wake state.
 CREATE TABLE IF NOT EXISTS agent_inbox_activity (

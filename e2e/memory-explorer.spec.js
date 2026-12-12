@@ -882,3 +882,75 @@ test("library discards late pages and clears selections after denial", async ({
   await expect(page.getByText("1 selected")).toHaveCount(0);
   await expect(page.getByText("Search older memories")).toHaveCount(0);
 });
+
+test("ownership keeps an earlier closer distinct from the new assignee and rejects inconsistent changes", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  const base = {
+    version: 1,
+    recorded_at: "2026-01-06T00:00:00Z",
+    prior_pickup: "",
+    next_pickup: "",
+    prior_assignee: "Iris",
+    next_assignee: "Iris",
+    prior_status: "in_progress",
+    next_status: "done",
+  };
+  const changes = [
+    {
+      ...base,
+      sequence: "9007199254740994",
+      operation: "assignment",
+      prior_assignee: "",
+      next_assignee: "Mira",
+      prior_status: "planned",
+      next_status: "in_progress",
+      version: 3,
+    },
+    {
+      ...base,
+      sequence: "9007199254740993",
+      operation: "board_status",
+      prior_status: "done",
+      next_status: "planned",
+      next_assignee: "",
+      version: 2,
+    },
+    {
+      ...base,
+      sequence: "9007199254740992",
+      operation: "agent_status",
+      actor: "Iris",
+      version: 2,
+    },
+  ];
+  await page.route(`**/tasks/${taskId}/ownership`, (route) =>
+    route.fulfill({
+      json: {
+        memory_id: taskId,
+        domain_tag: "Design",
+        submitting_agent: "Lin",
+        assignee: "Mira",
+        task_status: "in_progress",
+        notices: [],
+        changes,
+        changes_truncated: true,
+      },
+    }),
+  );
+  await page.getByText("Task ownership", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator(".mx-changes strong")).toHaveText([
+    "Assigned on the board",
+    "Reopened on the board",
+    "Completed by Iris",
+  ]);
+  await expect(dialog).toContainText("Unassigned → Mira");
+  await expect(dialog).toContainText("Only the latest 100 changes");
+  await expect(dialog).not.toContainText("Completed by Mira");
+  changes[2].actor = "Mira";
+  await dialog.getByText("Refresh records").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.locator(".mx-changes")).toHaveCount(0);
+});

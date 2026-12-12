@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/memory"
+	"github.com/l33tdawg/sage/internal/store"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,6 +26,23 @@ func TestExplorerMacWebKit(t *testing.T) {
 	h, db := newTestHandler(t)
 	record := insertLineageMemory(t, db, "one", "Atlas", "Original finding", "review", "")
 	insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
+	insertTestTask(t, db, "handoff", "review", "codex")
+	taskCtx := context.Background()
+	for _, id := range []string{"Aster", "Birch"} {
+		require.NoError(t, db.CreateAgent(taskCtx, &store.AgentEntry{AgentID: id, Name: id, Status: "active"}))
+	}
+	_, err := db.AssignTaskAndNotify(taskCtx, "handoff", "Aster")
+	require.NoError(t, err)
+	done, err := db.CompleteTaskAsAgent(taskCtx, "handoff", "Aster", memory.TaskStatusDone)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.NoError(t, db.UpdateTaskStatus(taskCtx, "handoff", memory.TaskStatusPlanned))
+	_, err = db.AssignTaskAndNotify(taskCtx, "handoff", "Birch")
+	require.NoError(t, err)
+	task, err := db.GetMemory(taskCtx, "handoff")
+	require.NoError(t, err)
+	history, err := db.ReadTaskOwnership(taskCtx, task)
+	require.NoError(t, err)
 	graph, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
 	require.NoError(t, err)
 	ui := testRouter(h)
@@ -42,6 +61,8 @@ func TestExplorerMacWebKit(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/dashboard/memory/graph":
 			_, _ = w.Write(graph)
+		case "/v1/dashboard/tasks/handoff/ownership":
+			_ = json.NewEncoder(w).Encode(history)
 		case "/v1/dashboard/memory/list":
 			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{record}, "total": 1})
 		case "/v1/dashboard/memory/one/lineage":

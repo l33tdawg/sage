@@ -14,7 +14,8 @@ const time = (value) =>
     : "Time not recorded";
 
 // Never merge a response with a different graph record. An assignment, an
-// acknowledgment and a pickup are distinct; none identifies the closer.
+// acknowledgment and a pickup are distinct; only an agent status event
+// can identify an agent who closed the work.
 async function taskSnapshot(record) {
   const t = await fetchTaskOwnership(record.id);
   if (
@@ -22,6 +23,10 @@ async function taskSnapshot(record) {
     t.domain_tag !== record.domain ||
     t.submitting_agent !== record.agent ||
     typeof t.assignee !== "string" ||
+    (t.changes !== undefined &&
+      (!Array.isArray(t.changes) ||
+        t.changes.length > 100 ||
+        !t.changes.every(validChange))) ||
     !Array.isArray(t.notices) ||
     t.notices.some(
       (n, i) =>
@@ -34,6 +39,105 @@ async function taskSnapshot(record) {
   )
     throw Error("Inconsistent ownership record");
   return t;
+}
+
+function validChange(c, i, all) {
+  if (
+    !c ||
+    typeof c.sequence !== "string" ||
+    !/^[1-9]\d{0,18}$/.test(c.sequence) ||
+    (i && BigInt(c.sequence) >= BigInt(all[i - 1].sequence)) ||
+    !Number.isFinite(Date.parse(c.recorded_at)) ||
+    !Number.isSafeInteger(c.version) ||
+    c.version < 0 ||
+    ![
+      c.prior_status,
+      c.next_status,
+      c.prior_pickup,
+      c.next_pickup,
+      c.prior_assignee,
+      c.next_assignee,
+    ].every((v) => typeof v === "string")
+  )
+    return false;
+  switch (c.operation) {
+    case "assignment":
+    case "board_status":
+    case "set_assignee":
+      return !c.actor;
+    case "pickup":
+      return (
+        !!c.actor &&
+        c.actor === c.next_assignee &&
+        c.actor === c.next_pickup &&
+        c.next_status === "in_progress"
+      );
+    case "agent_status":
+      return (
+        !!c.actor &&
+        c.actor === c.prior_assignee &&
+        c.actor === c.next_assignee &&
+        ["done", "dropped"].includes(c.next_status)
+      );
+    default:
+      return false;
+  }
+}
+function changeTitle(c) {
+  switch (c.operation) {
+    case "pickup":
+      return `Picked up by ${c.actor}`;
+    case "agent_status":
+      return `${c.next_status === "done" ? "Completed" : "Dropped"} by ${c.actor}`;
+    case "board_status":
+      if (
+        c.next_status === "planned" &&
+        ["done", "dropped"].includes(c.prior_status)
+      )
+        return "Reopened on the board";
+      return "Status changed on the board";
+    case "assignment":
+      if (!c.next_assignee) return "Assignment cleared";
+      return c.prior_assignee
+        ? "Reassigned on the board"
+        : "Assigned on the board";
+    default:
+      return "Assignment updated";
+  }
+}
+const stateName = (s) => labels.get(s) || "Unclassified";
+function ChangeHistory({ changes = [], truncated }) {
+  return html`<h3>Task history</h3>
+    ${
+      !changes.length
+        ? html`<p>
+            No local changes recorded. The current assignee and notices can’t
+            establish who closed earlier work.
+          </p>`
+        : html` <small
+              >Newest first · Recorded on this node, outside consensus. Earlier
+              activity may be missing.</small
+            >
+            <ol class="mx-notices mx-changes">
+              ${changes.map(
+                (c) =>
+                  html`<li key=${c.sequence}>
+                    <strong>${changeTitle(c)}</strong>
+                    ${c.prior_status !== c.next_status && html`<div>${stateName(c.prior_status)} → ${stateName(c.next_status)}</div>`}
+                    ${c.prior_assignee !== c.next_assignee && html`<div>${c.operation === "board_status" && ["done", "dropped"].includes(c.next_status) ? "Attributed to " + c.next_assignee : (c.prior_assignee || "Unassigned") + " → " + (c.next_assignee || "Unassigned")}</div>`}
+                    ${c.prior_pickup && c.prior_pickup !== c.next_pickup && html`<div>Previous pickup: ${c.prior_pickup}</div>`}
+                    <small
+                      ><time datetime=${c.recorded_at} title=${c.recorded_at}
+                        >${time(c.recorded_at)}</time
+                      >
+                      · Local event
+                      ${c.sequence}${c.operation === "assignment" && c.version ? ` · Version ${c.version}` : ""}</small
+                    >
+                  </li>`,
+              )}
+            </ol>
+            ${truncated && html`<small>Only the latest 100 changes are shown.</small>`}`
+    } `;
 }
 function TaskDetails({ task: t }) {
   const terminal = ["done", "dropped"].includes(t.task_status);
@@ -51,7 +155,8 @@ function TaskDetails({ task: t }) {
       <dt>Status updated</dt>
       <dd>${time(t.task_status_updated_at)}</dd>
     </dl>
-    ${terminal && html`<small>The record doesn’t identify who closed the task.</small>`}
+    ${terminal && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
+    <${ChangeHistory} changes=${t.changes} truncated=${t.changes_truncated} />
     <h3>Assignment notices</h3>
     <small
       >Newest version first. Notices can be added later, so their dates may

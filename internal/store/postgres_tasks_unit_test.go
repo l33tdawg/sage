@@ -257,9 +257,11 @@ func TestPostgresClaimTaskBindsActiveAgentAndOwnership(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(mock.Close)
 	store := &PostgresStore{db: mock}
+	mock.ExpectQuery(regexp.QuoteMeta(priorTaskSQL + " FOR UPDATE")).WithArgs("task-1").WillReturnRows(pgxmock.NewRows([]string{"status", "owner", "pickup"}).AddRow("in_progress", "agent-1", ""))
 	mock.ExpectExec(`(?s)UPDATE memories m.*SET assignee = \$2.*FROM agents a.*m\.status != 'deprecated'.*m\.task_requires_handoff = FALSE.*m\.assignee = \$2.*a\.agent_id = \$2`).
 		WithArgs("task-1", "agent-1").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 1))
+	mock.ExpectExec(regexp.QuoteMeta(insertChangeSQL)).WithArgs(pgxmock.AnyArg(), "pickup", "agent-1", "in_progress", "agent-1", "", "task-1").WillReturnResult(pgxmock.NewResult("INSERT", 1))
 
 	claimed, err := store.ClaimTask(context.Background(), "task-1", "agent-1")
 	require.NoError(t, err)
@@ -273,13 +275,16 @@ func TestPostgresTaskMutationsGuardDeprecatedState(t *testing.T) {
 	t.Cleanup(mock.Close)
 	store := &PostgresStore{db: mock}
 
+	mock.ExpectQuery(regexp.QuoteMeta(priorTaskSQL + " FOR UPDATE")).WithArgs("deprecated-task").WillReturnRows(pgxmock.NewRows([]string{"status", "owner", "pickup"}).AddRow("in_progress", "agent-1", ""))
 	mock.ExpectExec(`(?s)UPDATE memories m.*m\.status != 'deprecated'.*m\.task_status IN \('planned','in_progress'\).*m\.assignee = \$2`).
 		WithArgs("deprecated-task", "agent-1").
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
+	mock.ExpectExec(regexp.QuoteMeta(insertChangeSQL)).WithArgs(pgxmock.AnyArg(), "pickup", "agent-1", "in_progress", "agent-1", "", "deprecated-task").WillReturnResult(pgxmock.NewResult("INSERT", 0))
 	claimed, err := store.ClaimTask(context.Background(), "deprecated-task", "agent-1")
 	require.NoError(t, err)
 	require.False(t, claimed)
 
+	mock.ExpectQuery(regexp.QuoteMeta(priorTaskSQL + " FOR UPDATE")).WithArgs("deprecated-task").WillReturnRows(pgxmock.NewRows([]string{"status", "owner", "pickup"}).AddRow("in_progress", "agent-1", ""))
 	mock.ExpectExec(`(?s)UPDATE memories SET task_status = \$2.*WHERE memory_id = \$1 AND memory_type = 'task' AND status != 'deprecated'`).
 		WithArgs("deprecated-task", string(memory.TaskStatusDone)).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
@@ -288,9 +293,11 @@ func TestPostgresTaskMutationsGuardDeprecatedState(t *testing.T) {
 		"deprecated",
 	)
 
+	mock.ExpectQuery(regexp.QuoteMeta(priorTaskSQL + " FOR UPDATE")).WithArgs("deprecated-task").WillReturnRows(pgxmock.NewRows([]string{"status", "owner", "pickup"}).AddRow("in_progress", "agent-1", ""))
 	mock.ExpectExec(`(?s)UPDATE memories m SET task_status = \$3.*m\.status != 'deprecated'.*m\.assignee = \$2`).
 		WithArgs("deprecated-task", "agent-1", string(memory.TaskStatusDone)).
 		WillReturnResult(pgxmock.NewResult("UPDATE", 0))
+	mock.ExpectExec(regexp.QuoteMeta(insertChangeSQL)).WithArgs(pgxmock.AnyArg(), "agent_status", "agent-1", "in_progress", "agent-1", "", "deprecated-task").WillReturnResult(pgxmock.NewResult("INSERT", 0))
 	completed, err := store.CompleteTaskAsAgent(
 		context.Background(), "deprecated-task", "agent-1", memory.TaskStatusDone,
 	)

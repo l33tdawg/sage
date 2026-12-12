@@ -7,7 +7,9 @@
       (el) => el.textContent.trim() === label && !el.disabled,
     );
   async function until(label, condition) {
-    for (let i = 0; i < 160; i++) {
+    report("Checking: " + label);
+    const deadline = performance.now() + 8000;
+    while (performance.now() < deadline) {
       const value = condition();
       if (value) return value;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -135,9 +137,25 @@
     trail.close();
     await until("closed trail", () => !find(".mx-trail"));
     button("Back to map").click();
-    await until("map restored", () =>
-      find('[data-tour="search"]')?.value === "Original",
+    await until(
+      "map restored",
+      () => find('[data-tour="search"]')?.value === "Original",
     );
+    const restored = find('[data-tour="search"]');
+    restored.value = "handoff";
+    restored.dispatchEvent(new Event("input", { bubbles: true }));
+    (
+      await until("task history button", () => button("Task ownership"))
+    ).click();
+    const changes = await until("task history", () => find(".mx-changes"));
+    const entries = changes.querySelectorAll("li");
+    if (
+      entries.length !== 4 ||
+      !entries[0].textContent.includes("Birch") ||
+      !entries[1].textContent.includes("Reopened on the board") ||
+      !entries[2].textContent.includes("Completed by Aster")
+    )
+      throw Error("Task closer or subsequent handoff missing");
     report("PASS: Explorer WebKit");
   } catch (error) {
     report("FAIL: " + error.message);

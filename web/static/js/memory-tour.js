@@ -50,7 +50,7 @@ function buildSteps(root, { empty, partial, historical }) {
     add(
       "ownership",
       "Trace responsibility",
-      "Task ownership separates assignment notices, acknowledgment and pickup. A notice can be recorded later, and the last assignee may not have closed the task.",
+      "Review changes recorded on this node, including who picked up work and who closed it when known. Assignment notices and acknowledgments are listed separately.",
       "Inspect ownership",
     );
     add(

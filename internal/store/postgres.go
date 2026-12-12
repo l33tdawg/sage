@@ -447,6 +447,7 @@ func (s *PostgresStore) VaultGeneration() uint64 {
 const memoriesSchemaLockKey int64 = 0x5341_4745_4D45_4D53 // "SAGEMEMS"
 
 var postgresTaskAssignmentSchema = []string{
+	postgresTaskChanges, taskChangesIndex,
 	`ALTER TABLE memories ADD COLUMN IF NOT EXISTS assignee TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE memories ADD COLUMN IF NOT EXISTS task_picked_up_at TIMESTAMPTZ`,
 	`ALTER TABLE memories ADD COLUMN IF NOT EXISTS task_picked_up_by TEXT NOT NULL DEFAULT ''`,
@@ -2428,6 +2429,10 @@ func (s *PostgresStore) UpdateDomainTag(ctx context.Context, memoryID string, do
 // SetTaskAssignee updates only the basic assignment fields. Dashboard callers
 // use AssignTaskAndNotify so the transition and its durable notice are atomic.
 func (s *PostgresStore) SetTaskAssignee(ctx context.Context, memoryID, assignee string) error {
+	return changeTask(ctx, s, memoryID, "set_assignee", "", func(tx OffchainStore) error { return tx.(*PostgresStore).setTaskAssignee(ctx, memoryID, assignee) })
+}
+
+func (s *PostgresStore) setTaskAssignee(ctx context.Context, memoryID, assignee string) error {
 	result, err := s.db.Exec(ctx, `UPDATE memories
 		SET assignee = $2, task_picked_up_by = '', task_picked_up_at = NULL
 		WHERE memory_id = $1 AND memory_type = 'task'`, memoryID, assignee)
@@ -2441,6 +2446,19 @@ func (s *PostgresStore) SetTaskAssignee(ctx context.Context, memoryID, assignee 
 }
 
 func (s *PostgresStore) ClaimTask(ctx context.Context, memoryID, agentID string) (bool, error) {
+	var out bool
+	err := changeTask(ctx, s, memoryID, "pickup", agentID, func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*PostgresStore).claimTask(ctx, memoryID, agentID)
+		return e
+	})
+	if err == ErrMemoryNotFound {
+		return false, nil
+	}
+	return out && err == nil, err
+}
+
+func (s *PostgresStore) claimTask(ctx context.Context, memoryID, agentID string) (bool, error) {
 	result, err := s.db.Exec(ctx, `UPDATE memories m
 		SET assignee = $2, task_status = 'in_progress',
 		    task_board_position = CASE WHEN m.task_status != 'in_progress' THEN 0 ELSE m.task_board_position END,
@@ -2466,12 +2484,11 @@ func (s *PostgresStore) ClaimTask(ctx context.Context, memoryID, agentID string)
 }
 
 func (s *PostgresStore) UpdateTaskStatus(ctx context.Context, memoryID string, taskStatus memory.TaskStatus) error {
+	return changeTask(ctx, s, memoryID, "board_status", "", func(tx OffchainStore) error { return tx.(*PostgresStore).updateTaskStatus(ctx, memoryID, taskStatus) })
+}
+
+func (s *PostgresStore) updateTaskStatus(ctx context.Context, memoryID string, taskStatus memory.TaskStatus) error {
 	terminal := taskStatus == memory.TaskStatusDone || taskStatus == memory.TaskStatusDropped
-	if terminal && s.pool != nil {
-		return s.RunInTx(ctx, func(tx OffchainStore) error {
-			return tx.(*PostgresStore).UpdateTaskStatus(ctx, memoryID, taskStatus)
-		})
-	}
 	query := `UPDATE memories SET
 		task_requires_handoff = CASE WHEN task_status IN ('done','dropped') THEN TRUE ELSE task_requires_handoff END,
 		assignee = CASE WHEN task_status IN ('done','dropped') AND $2 IN ('planned','in_progress') THEN '' ELSE assignee END,
@@ -2511,15 +2528,19 @@ func (s *PostgresStore) UpdateTaskStatus(ctx context.Context, memoryID string, t
 // generation-bound one-way inbox notice. Row locking makes A→B→A transitions
 // monotonic under concurrent dashboard requests.
 func (s *PostgresStore) AssignTaskAndNotify(ctx context.Context, memoryID, assignee string) (*TaskAssignmentResult, error) {
-	if s.pool != nil {
-		var out *TaskAssignmentResult
-		err := s.RunInTx(ctx, func(tx OffchainStore) error {
-			var innerErr error
-			out, innerErr = tx.(*PostgresStore).AssignTaskAndNotify(ctx, memoryID, assignee)
-			return innerErr
-		})
-		return out, err
+	var out *TaskAssignmentResult
+	err := changeTask(ctx, s, memoryID, "assignment", "", func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*PostgresStore).assignTaskAndNotify(ctx, memoryID, assignee)
+		return e
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
+}
+
+func (s *PostgresStore) assignTaskAndNotify(ctx context.Context, memoryID, assignee string) (*TaskAssignmentResult, error) {
 	if assignee != "" {
 		var active int
 		if err := s.db.QueryRow(ctx, `SELECT COUNT(*) FROM agents
@@ -2599,17 +2620,21 @@ func (s *PostgresStore) AssignTaskAndNotify(ctx context.Context, memoryID, assig
 }
 
 func (s *PostgresStore) CompleteTaskAsAgent(ctx context.Context, memoryID, agentID string, status memory.TaskStatus) (bool, error) {
+	var out bool
+	err := changeTask(ctx, s, memoryID, "agent_status", agentID, func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*PostgresStore).completeTaskAsAgent(ctx, memoryID, agentID, status)
+		return e
+	})
+	if err == ErrMemoryNotFound {
+		return false, nil
+	}
+	return out && err == nil, err
+}
+
+func (s *PostgresStore) completeTaskAsAgent(ctx context.Context, memoryID, agentID string, status memory.TaskStatus) (bool, error) {
 	if status != memory.TaskStatusDone && status != memory.TaskStatusDropped {
 		return false, fmt.Errorf("agent terminal status must be done or dropped")
-	}
-	if s.pool != nil {
-		var completed bool
-		err := s.RunInTx(ctx, func(tx OffchainStore) error {
-			var innerErr error
-			completed, innerErr = tx.(*PostgresStore).CompleteTaskAsAgent(ctx, memoryID, agentID, status)
-			return innerErr
-		})
-		return completed, err
 	}
 	result, err := s.db.Exec(ctx, `UPDATE memories m SET task_status = $3,
 		task_board_position = 0,
