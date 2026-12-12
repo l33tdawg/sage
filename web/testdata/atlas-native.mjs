@@ -9,17 +9,25 @@ import { denseScene, fixture } from "./explorer-scene.mjs";
 import { observeReady, probe } from "./atlas-startup.mjs";
 
 const [, , bundle, count] = process.argv;
-const startup = count === "startup";
+const returning = count === "returning";
+const startup = count === "startup" || returning;
 const size = Number(count);
 const controller = new AbortController();
-const stages = ["setup", "explorer", "domains"];
+const stages = returning
+  ? ["map", "ownership", "back"]
+  : ["setup", "explorer", "domains"];
+const seeded = Promise.withResolvers();
+let expectedID;
+let progress = "waiting for document";
 const samples = [];
 if (
   process.platform !== "darwin" ||
   !bundle ||
   (!startup && ![250, 500].includes(size))
 )
-  throw Error("Expected profiling .app path and startup, 250 or 500 on macOS");
+  throw Error(
+    "Expected profiling .app path and startup, returning, 250 or 500 on macOS",
+  );
 const contents = resolve(bundle, "Contents");
 const field = (key) =>
   execFileSync(
@@ -65,10 +73,26 @@ try {
       res
         .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
         .end();
+      if (!startup && body.startsWith("PHASE ")) {
+        progress = body.slice(6);
+        return;
+      }
       if (startup) {
-        const { stage, ms } = JSON.parse(body);
+        const { stage, ms, id } = JSON.parse(body);
+        if (
+          returning &&
+          !expectedID &&
+          stage === "seeded" &&
+          typeof id === "string" &&
+          /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)
+        ) {
+          progress = "restarting";
+          seeded.resolve(id);
+          return;
+        }
         if (stage !== stages[samples.length] || !Number.isFinite(ms) || ms < 0)
           throw Error("Failed native interaction: " + stage);
+        progress = stage;
         samples.push({ stage, ms, received: performance.now() });
         if (samples.length === stages.length) done.resolve(samples);
         return;
@@ -83,16 +107,22 @@ try {
   });
   await mkdir(root + "/home");
   await cp(new URL("../static/", import.meta.url), ui, { recursive: true });
-  if (startup) {
-    const entry = ui + "/index.html";
-    const source = await readFile(entry, "utf8");
+  async function installProbe(mode) {
+    const source = await readFile(
+      new URL("../static/index.html", import.meta.url),
+      "utf8",
+    );
     await writeFile(
-      entry,
+      ui + "/index.html",
       source.replace(
         "</body>",
-        () => `<script>(${probe})("http://${report}/result")</script></body>`,
+        () =>
+          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)})</script></body>`,
       ),
     );
+  }
+  if (startup) {
+    await installProbe(returning ? "seed" : "startup");
   } else {
     await cp(new URL("atlas-profile.js", import.meta.url), ui + "/profile.js");
     await writeFile(ui + "/graph.json", JSON.stringify(denseScene(size)));
@@ -110,31 +140,50 @@ try {
  if(text.startsWith("PASS"))return;
  originalFetch("http://${report}/result",{method:"POST",mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",body:text});
  };
+ window.atlasPhase=phase=>window.atlasReport("PHASE "+phase+" "+document.visibilityState+" draws="+(window.framesDrawn||0));
+ document.addEventListener("visibilitychange",()=>window.atlasPhase("visibility"));
+ window.atlasPhase("document");
  </script><script src="/ui/profile.js"></script>`,
       ),
     );
   }
   servers.slice(0, 4).forEach((s) => s.close());
-  const launch = performance.now();
-  child = spawn(contents + "/MacOS/sage-shell", [], {
-    detached: true,
-    stdio: "ignore",
-    env: {
-      SAGE_HOME: root + "/home",
-      SAGE_UI_DIR: ui,
-      SAGE_NO_BROWSER: "1",
-      REST_ADDR: rest,
-      SAGE_TLS_ADDR: tls,
-      SAGE_CMT_RPC_ADDR: "tcp://" + rpc,
-      SAGE_CMT_P2P_ADDR: "tcp://" + p2p,
-    },
-  });
-  child.on("error", done.reject);
-  child.on("exit", (code) => done.reject(Error("Shell exited: " + code)));
-  console.log("Profiling shell PID", child.pid);
+  function openShell() {
+    child = spawn(contents + "/MacOS/sage-shell", [], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        SAGE_HOME: root + "/home",
+        SAGE_UI_DIR: ui,
+        SAGE_NO_BROWSER: "1",
+        REST_ADDR: rest,
+        SAGE_TLS_ADDR: tls,
+        SAGE_CMT_RPC_ADDR: "tcp://" + rpc,
+        SAGE_CMT_P2P_ADDR: "tcp://" + p2p,
+      },
+    });
+    child.on("error", done.reject);
+    child.once("exit", unexpectedExit);
+    console.log("Profiling shell PID", child.pid);
+  }
+  function unexpectedExit(code) {
+    done.reject(Error("Shell exited: " + code));
+  }
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  timer = setTimeout(() => done.reject(Error("Native profile timeout")), 45000);
+  timer = setTimeout(
+    () => done.reject(Error("Native profile timeout: " + progress)),
+    45000,
+  );
+  if (returning) {
+    openShell();
+    expectedID = await Promise.race([seeded.promise, done.promise]);
+    child.off("exit", unexpectedExit);
+    await stopShell();
+    await installProbe(expectedID);
+  }
+  const launch = performance.now();
+  openShell();
   if (startup) {
     // Never wait indefinitely for an SSCP transition after the page has
     // finished reporting. A late observation cannot measure this run.
@@ -156,7 +205,8 @@ try {
       JSON.stringify({
         launchToReadyMs: Math.ceil(observed - launch),
         readyObservationWidthMs: Math.ceil(observed - earliest),
-        readyToSetupResponseUpperMs: Math.ceil(received - earliest),
+        [returning ? "readyToMapUpperMs" : "readyToSetupResponseUpperMs"]:
+          Math.ceil(received - earliest),
         interactionsMs: Object.fromEntries(
           result.map(({ stage, ms }) => [stage, Math.ceil(ms)]),
         ),
@@ -166,6 +216,15 @@ try {
 } finally {
   controller.abort();
   clearTimeout(timer);
+  await stopShell();
+  for (const server of servers) {
+    server.close();
+    server.closeAllConnections();
+  }
+  await rm(root, { recursive: true, force: true });
+}
+
+async function stopShell() {
   if (child?.pid) {
     // Detached spawn creates a private process group shared by this shell and its daemon.
     const signal = (s) => {
@@ -179,11 +238,12 @@ try {
     };
     signal("SIGTERM");
     for (let i = 0; i < 50 && signal(0); i++) await delay(100);
-    if (signal(0)) signal("SIGKILL");
+    if (signal(0)) {
+      signal("SIGKILL");
+      if (returning && expectedID && progress === "restarting")
+        throw Error("Seed daemon failed to stop cleanly");
+    }
   }
-  for (const server of servers) {
-    server.close();
-    server.closeAllConnections();
-  }
-  await rm(root, { recursive: true, force: true });
+
+  child = null;
 }

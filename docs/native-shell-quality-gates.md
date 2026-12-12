@@ -259,7 +259,7 @@ from daemon boot, model boot, consensus, and queries.
 | Settled shell idle CPU | <= 1% p95 | first distribution (v12) | yes — sampled over the settle window |
 | Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — handoff is timable, "focused" needs a frontmost-window check |
 | Cold launch to bundled recovery paint | <= 1,000 ms p95 | first distribution (v12) | no — needs a paint signal |
-| Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | partly — staged first-run setup responds to a click; returning users still need coverage |
+| Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | partly — staged setup and two-task relaunch; installed workloads outstanding |
 | Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | no — needs a recovery-shown signal |
 | Shell/navigation input response | <= 100 ms p95 | first distribution (v12) | partly — staged setup, Explorer and domain filter DOM response; native input and presentation outstanding |
 | Native overhead over same browser action | <= 25 ms p95 | first distribution (v12) | no — needs both paths instrumented |

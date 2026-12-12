@@ -129,6 +129,32 @@ now reports visibility, Explorer mount, record count, canvas, alert and draw
 state without including memory text. The startup results do not test that
 surface.
 
+### Returning to a committed task
+
+```sh
+node web/testdata/atlas-native.mjs "desktop/sage-shell/target/aarch64-apple-darwin/release/bundle/macos/SAGE Native Preview.app" returning
+```
+
+The first launch closes setup and submits two tasks through the dashboard
+in the disposable home. The probe verifies each committed card before stopping
+the shell and daemon. The second launch reuses that home and origin. It opens
+Explorer from Home, waits for a draw on the attached map canvas and a clickable
+record, then selects the older task. It follows **View source trail → Task
+ownership**, checks the exact original task ID and Planned status, and verifies
+that Back restores keyboard focus. No mock graph or ownership responses.
+
+On the same M5 Max profiling build with the updated checkout UI, the final
+smoke observed readiness within 252 ms of relaunch (11 ms observation width).
+The map and record were available within 301 ms of daemon readiness, including
+82 ms after **Try v12**. Source to ownership took 49 ms; Back took 32 ms.
+This is a functional check with two tasks, not a latency percentile or a
+measurement of a large installed store.
+
+One additional 500-memory synthetic run timed out at the runner’s 45 s limit
+without a report. The runner now records the last observed phase, page
+visibility and draw count for this timeout. The final 500-memory run passed
+including picking after motion. Neither timeout has a confirmed cause.
+
 ## Matched WebKit and Chromium runs
 
 Run these separately from the checkout on an idle Mac with the console unlocked, Swift available and Playwright Chromium installed:

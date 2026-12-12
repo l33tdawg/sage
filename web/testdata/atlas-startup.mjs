@@ -61,15 +61,16 @@ export async function observeReady(home, origin, start, signal) {
   }
 }
 
-// Serialized into a temporary dashboard entry page. No application imports,
-// endpoint overrides, or production timing hooks.
-export async function probe(report) {
-  const post = (stage, ms) =>
+// Serialized into a temporary dashboard entry page. The returning-user
+// fixture uses the app's own submission and receipt checks in the first
+// launch. No endpoint overrides or production timing hooks.
+export async function probe(report, mode) {
+  const post = (stage, ms, id) =>
     fetch(report, {
       method: "POST",
       credentials: "omit",
       referrerPolicy: "no-referrer",
-      body: JSON.stringify({ stage, ms }),
+      body: JSON.stringify({ stage, ms, id }),
     }).then((r) => {
       if (!r.ok) throw Error("report");
     });
@@ -93,8 +94,119 @@ export async function probe(report) {
     } while (performance.now() < end);
     throw Error("timeout");
   }
+  const title = "Check the December inventory";
+  const button = (name, parent = document) =>
+    [...parent.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === name,
+    );
   let stage = "setup";
+  async function seed() {
+    const { submitTask } = await import("/ui/js/create-task.js");
+    const { taskSnapshot } = await import("/ui/js/memory-evidence.js");
+    const { fetchOnboarding } = await import("/ui/js/api.js");
+    await wait(() => find('[aria-label="Close setup"]')).then((b) => b.click());
+    await wait(() => find(".mx-switch"));
+    if (!(await fetchOnboarding()).done) throw Error("setup");
+    let id;
+    for (const content of [title, "Review the January forecast"]) {
+      stage = "create";
+      const result = await submitTask(content, "general");
+      if (result.step !== "checking") {
+        stage = result.step;
+        throw Error(stage);
+      }
+      stage = "commit";
+      for (let i = 0; ; i++) {
+        try {
+          await taskSnapshot(result.record, true);
+          break;
+        } catch (err) {
+          if (i >= 20) throw err;
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      id ??= result.record.id;
+    }
+    await post("seeded", 0, id);
+  }
+
+  async function reopen(id) {
+    stage = "home";
+    const open = await wait(() => button("Try v12"));
+    let drawn;
+    const ctx = CanvasRenderingContext2D.prototype;
+    const original = ctx.drawImage;
+    ctx.drawImage = function (...args) {
+      const result = original.apply(this, args);
+      if (this.canvas.matches(".memory-explorer .mx-map canvas"))
+        drawn = this.canvas;
+      return result;
+    };
+    stage = "map";
+    const start = performance.now();
+    open.click();
+    const record = await wait(() => {
+      const rows = [...document.querySelectorAll(".mx-list button")];
+      const row = rows.find((b) => b.textContent.includes(title));
+      stage =
+        "map " +
+        JSON.stringify({
+          rows: rows.length,
+          found: !!row,
+          canvas: !!find(".mx-map canvas"),
+          drawn: !!drawn?.isConnected,
+          alert: !!find("[role=alert]"),
+          modal: !!find("[aria-modal=true]"),
+        });
+      if (!drawn?.isConnected || !row) return;
+      row.scrollIntoView({ block: "nearest" });
+      return row;
+    });
+    stage = "map";
+    ctx.drawImage = original;
+    await post(stage, performance.now() - start);
+    stage = "selection";
+    record.click();
+    const source = await wait(() => {
+      const b = button("View source trail");
+      if (b) b.scrollIntoView({ block: "center" });
+      return b;
+    });
+    const began = performance.now();
+    stage = "trail";
+    source.click();
+    const task = await wait(() => {
+      const trail = find(".mx-trail[open]");
+      if (!trail?.querySelector(".mx-full-record")?.textContent.includes(title))
+        return;
+      const b = button("Task ownership", trail);
+      b?.scrollIntoView({ block: "center" });
+      return b;
+    });
+    stage = "ownership";
+    task.click();
+    const back = await wait(() => {
+      const d = find(".mx-trail[open]");
+      return (
+        d?.textContent.includes(id) &&
+        d.querySelector("dd")?.textContent === "Planned" &&
+        button("Back to source trail", d)
+      );
+    });
+    await post(stage, performance.now() - began);
+    stage = "back";
+    const before = performance.now();
+    back.click();
+    await wait(
+      () =>
+        document.activeElement ===
+          button("Task ownership", find(".mx-trail")) && document.activeElement,
+    );
+    await post(stage, performance.now() - before);
+  }
   try {
+    if (mode === "seed") return await seed();
+    if (mode !== "startup") return await reopen(mode);
     const start = await wait(() => find(".onboarding-choice"));
     if (!start.textContent.includes("Start my own SAGE")) throw Error("setup");
     const clicked = performance.now();

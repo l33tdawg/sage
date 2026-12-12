@@ -1092,6 +1092,49 @@ test("2D view traverses visible links by keyboard and preserves the rotated 3D c
     "Independent review",
   );
 });
+test("retrying a failed brain keeps the selection and restores keyboard control", async ({
+  page,
+}) => {
+  await open(page, graph, { missingSurface: true });
+  const retry = page.getByRole("button", { name: "Retry map" });
+  await page
+    .locator(".mx-list button")
+    .filter({ hasText: "Independent review" })
+    .click();
+  await expect(page.locator("blockquote")).toHaveText("Independent review");
+  await page.route("**/assets/brain.obj", (r) =>
+    r.fulfill({ path: "web/static/assets/brain.obj" }),
+  );
+  await retry.press("Enter");
+  await page.waitForFunction(() => window.framesDrawn > 0);
+  await expect(page.locator(".mx-map canvas")).toBeFocused();
+  await expect(page.locator("blockquote")).toHaveText("Independent review");
+  await expect(retry).toHaveCount(0);
+});
+
+test("a stalled map retry times out without pulling focus from search", async ({
+  page,
+}) => {
+  await open(page, graph, { missingSurface: true });
+  const retry = page.getByRole("button", { name: "Retry map" });
+  const pending = Promise.withResolvers();
+  await page.route("**/assets/brain.obj", async (r) => {
+    await pending.promise;
+    await r.abort();
+  });
+  try {
+    await retry.click();
+    await expect(page.getByText("Preparing map…")).toBeVisible();
+    const search = page.getByLabel("Search loaded memories");
+    await search.fill("Independent");
+    await expect(retry).toBeVisible({ timeout: 15000 });
+    await expect(search).toBeFocused();
+    await expect(page.locator("blockquote")).toHaveText("Independent review");
+  } finally {
+    pending.resolve();
+  }
+});
+
 test("2D links work without the brain asset and clear on denial", async ({
   page,
 }) => {

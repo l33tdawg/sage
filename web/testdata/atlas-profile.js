@@ -46,6 +46,7 @@
     assert(window.framesDrawn === n, label + " still drawing");
   }
   async function run() {
+    window.atlasPhase?.("load");
     const size =
       window.atlasSize ??
       Number(new URLSearchParams(location.search).get("size"));
@@ -62,6 +63,7 @@
           draws: window.framesDrawn,
         }),
     );
+    window.atlasPhase?.("first-draw");
     const canvas = find(".mx-map canvas");
     const results = {
       size,
@@ -75,6 +77,7 @@
     );
     assert(!document.hidden && canvas.width > 0, "Need a visible desktop");
     async function sample(name, action) {
+      window.atlasPhase?.(name);
       samples = [];
       const began = performance.now();
       await action();

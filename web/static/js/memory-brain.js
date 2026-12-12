@@ -3,9 +3,9 @@ const { useEffect, useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 
 let mesh;
-async function surface() {
+async function surface(signal) {
   if (!mesh) {
-    const res = await fetch("/ui/assets/brain.obj");
+    const res = await fetch("/ui/assets/brain.obj", { signal });
     if (!res.ok) throw Error("Surface unavailable");
     mesh = sampleSurface(await res.text());
   }
@@ -69,9 +69,25 @@ function Brain({
   }
   const [ready, setReady] = useState(false),
     [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const map = useRef(),
+    retryButton = useRef();
+  useLayoutEffect(() => {
+    // Only restore keyboard control if the user waited on the map.
+    if (attempt && document.activeElement === map.current) {
+      const target = failed
+        ? retryButton.current
+        : ready
+          ? canvas.current
+          : null;
+      target?.focus({ preventScroll: true });
+    }
+  }, [attempt, ready, failed]);
   useEffect(() => {
     let live = true;
-    surface()
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    surface(controller.signal)
       .then((points) => {
         if (!live) return;
         atlas.current = mountAtlas(
@@ -84,12 +100,16 @@ function Brain({
       })
       .catch(() => {
         if (live) setFailed(true);
-      });
+      })
+      .finally(() => clearTimeout(timer));
     return () => {
       live = false;
+      clearTimeout(timer);
+      controller.abort();
       atlas.current?.dispose();
+      atlas.current = null;
     };
-  }, []);
+  }, [attempt]);
   useLayoutEffect(() => {
     if (ready && options) atlas.current.configure(options);
   }, [ready, options]);
@@ -97,12 +117,24 @@ function Brain({
     if (ready)
       atlas.current.update(records, active, false, network, options?.age);
   }, [ready, records, active, options?.age]);
-  return html`<div class="mx-map">
+  return html`<div class="mx-map" tabindex="-1" ref=${map}>
     ${
       failed
-        ? html`<p>
-            ${network ? "Network unavailable. Use the agent picker and lists." : trail ? "Map unavailable. Choose a record from the list below." : "Brain unavailable. Switch to 2D links or choose a record below."}
-          </p>`
+        ? html`<p role="alert">
+              ${network ? "Network unavailable. Use the agent picker and lists." : trail ? "Map unavailable. Choose a record from the list below." : "Brain unavailable. Switch to 2D links or choose a record below."}
+            </p>
+            <div class="mx-controls">
+              <button
+                ref=${retryButton}
+                onClick=${() => {
+                  map.current.focus({ preventScroll: true });
+                  setFailed(false);
+                  retry(attempt + 1);
+                }}
+              >
+                Retry map
+              </button>
+            </div>`
         : html` <canvas
               tabindex="0"
               ref=${canvas}
