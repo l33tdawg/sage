@@ -1255,9 +1255,40 @@ func TestCreateTaskConsensusFailureDoesNotInsertPhantom(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "task_not_created")
 	stats, err := s.GetStats(context.Background())
 	require.NoError(t, err)
 	require.Zero(t, stats.TotalMemories, "rejected consensus task must not appear in the local board")
+}
+
+func TestCreateTaskUncertainCommitPreservesSubmittedID(t *testing.T) {
+	h, _ := newTestHandler(t)
+	_, key, err := ed25519pkg.GenerateKey(nil)
+	require.NoError(t, err)
+	h.SigningKey = key
+	var submitted atomic.Value
+	rpc := fenceResolvingRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		raw, err := hex.DecodeString(strings.TrimPrefix(r.URL.Query().Get("tx"), "0x"))
+		require.NoError(t, err)
+		parsed, err := tx.DecodeTx(raw)
+		require.NoError(t, err)
+		submitted.Store(parsed.MemorySubmit.MemoryID)
+		http.Error(w, "unconfirmed", http.StatusBadGateway)
+	})
+	h.CometBFTRPC = rpc.URL
+	req := httptest.NewRequest("POST", "/v1/dashboard/tasks", strings.NewReader(`{"content":"verify","domain":"work"}`))
+	req.Header.Set("Content-Type", "application/json")
+	markLocalCEREBRUM(h, req)
+	w := httptest.NewRecorder()
+	testRouter(h).ServeHTTP(w, req)
+	require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Equal(t, "task_commit_unconfirmed", body["code"])
+	require.NotEmpty(t, submitted.Load())
+	require.Equal(t, submitted.Load(), body["memory_id"])
+	require.Equal(t, agentIDForKey(key), body["submitting_agent"])
+	require.NotContains(t, w.Body.String(), "nothing was added")
 }
 
 func TestCreateTaskStandaloneStoresProposedAuthoredTask(t *testing.T) {
@@ -1277,6 +1308,7 @@ func TestCreateTaskStandaloneStoresProposedAuthoredTask(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, memory.StatusProposed, got.Status)
 	require.Equal(t, "cerebrum", got.SubmittingAgent)
+	require.Equal(t, got.SubmittingAgent, response["submitting_agent"])
 	require.Equal(t, memory.TaskStatusPlanned, got.TaskStatus)
 	counts, err := s.CountMemoriesByProvider(context.Background())
 	require.NoError(t, err)

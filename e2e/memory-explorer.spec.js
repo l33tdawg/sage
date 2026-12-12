@@ -541,6 +541,7 @@ test("task tour stays local, restores focus and opens ownership only on request"
     "Explore time",
     "Narrow the view",
     "Find the conversation",
+    "Plan a task",
     "Connect an agent",
   ]) {
     await expect(dialog.getByRole("heading")).toHaveText(title);
@@ -594,7 +595,7 @@ test("empty partial snapshot tour leads to setup without assuming an empty ledge
   await page.getByText("Quick tour").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("partial result");
-  for (let n = 0; n < 3; n++) await dialog.getByText("Next").click();
+  for (let n = 0; n < 4; n++) await dialog.getByText("Next").click();
   await dialog.getByRole("button", { name: "Open setup" }).click();
   await page.waitForFunction(() => window.setupRequested);
 });
@@ -662,7 +663,7 @@ test("Home to guided setup keeps the filtered explorer mounted through cancellat
   const initial = loads;
   await button("Quick tour").click();
   const tour = page.locator(".mx-tour");
-  for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight");
   await tour.getByRole("button", { name: "Open setup" }).click();
   const setup = page.getByRole("dialog", { name: "Connect an AI tool" });
   await expect(setup).toBeFocused();
@@ -2980,3 +2981,156 @@ test("agent withdrawal closes directional history even when a page is in flight"
     "Removed agent evidence",
   );
 });
+
+test("new task verifies the committed ID across delayed reads and duplicate titles without resubmitting", async ({
+  page,
+}) => {
+  const view = structuredClone(evidenceGraph);
+  view.nodes[3].content = "Check results";
+  const send = await liveShell(page, (r) => r.fulfill({ json: view }));
+  const created = "e2daf0ed-a514-4e37-9e47-bfabd534bc3d";
+  const writes = [],
+    reads = [];
+  let mode = "missing";
+  await page.route("**/dashboard/tasks", (r) => {
+    writes.push(r.request().postDataJSON());
+    return r.fulfill({
+      status: 502,
+      json: {
+        code: "task_commit_unconfirmed",
+        memory_id: created,
+        submitting_agent: "Robin",
+        domain: "Design",
+      },
+    });
+  });
+  await page.route("**/tasks/*/ownership*", (r) => {
+    reads.push(new URL(r.request().url()).pathname);
+    if (mode === "missing") return r.fulfill({ status: 404 });
+    return r.fulfill({
+      json: {
+        memory_id: mode === "wrong" ? taskId : created,
+        domain_tag: "Design",
+        submitting_agent: mode === "author" ? "Lin" : "Robin",
+        task_status: "planned",
+        content: mode === "text" ? "[TASK] Different" : "[TASK] Check results",
+        assignee: "",
+        notices: [],
+        created_at: "2026-01-04T10:00:00Z",
+      },
+    });
+  });
+  const btn = (name) => page.getByRole("button", { name, exact: true });
+  const start = btn("New task");
+  await page.getByLabel("Domain", { exact: true }).selectOption("Design");
+  await page.getByRole("searchbox").fill("Check results");
+  await start.press("Enter");
+  const dialog = page.getByRole("dialog");
+  const desc = dialog.getByLabel("Task description");
+  await expect(desc).toBeFocused();
+  await expect(dialog.getByLabel("Domain")).toHaveValue("Design");
+  await expect(btn("Review task")).toBeDisabled();
+  await desc.fill("  Check results  ");
+  await btn("Review task").click();
+  await expect(dialog).toContainText("Design · Planned");
+  await btn("Edit").click();
+  await expect(desc).toHaveValue("  Check results  ");
+  await btn("Review task").click();
+  expect(writes).toEqual([]);
+  await btn("Create task").evaluate((el) => {
+    el.click();
+    el.click();
+  });
+  await expect(dialog).toContainText("Confirmation pending");
+  await expect(dialog).toContainText(created);
+  for (mode of ["wrong", "author", "text"]) {
+    const count = reads.length;
+    await btn("Check again").click();
+    await expect.poll(() => reads.length).toBe(count + 1);
+    await expect(dialog).toContainText("Confirmation pending");
+    await expect(btn("Open board card")).toHaveCount(0);
+  }
+  mode = "ready";
+  await btn("Check again").click();
+  await btn("Open board card").click();
+  await expect(dialog.locator(".kanban-card")).toContainText("Check results");
+  await expect(dialog).toContainText(created);
+  await expect(dialog).not.toContainText(taskId);
+  expect(new Set(reads)).toEqual(
+    new Set(["/v1/dashboard/tasks/" + created + "/ownership"]),
+  );
+  expect(writes).toEqual([{ content: "Check results", domain: "Design" }]);
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  await expect(page.getByRole("searchbox")).toHaveValue("Check results");
+  await expect(page.locator("aside")).toContainText(taskId);
+  await start.click();
+  await desc.fill("Private draft");
+  await send("access");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("Private draft");
+});
+for (const outcome of ["proposed", "denied", "lost", "rejected", "stopping"]) {
+  test(`empty map task review: ${outcome}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 740 });
+    await open(page, { nodes: [], edges: [], continuation_required: true });
+    let posts = 0,
+      pending;
+    await page.route("**/dashboard/tasks", (r) => {
+      posts++;
+      if (outcome === "stopping") {
+        pending = r;
+        return;
+      }
+      if (outcome === "lost") return r.abort();
+      if (outcome === "denied") return r.fulfill({ status: 403 });
+      if (outcome === "rejected")
+        return r.fulfill({ status: 502, json: { code: "task_not_created" } });
+      return r.fulfill({
+        status: 201,
+        json: {
+          memory_id: taskId,
+          domain: "general",
+          submitting_agent: "Robin",
+          task_status: "planned",
+        },
+      });
+    });
+    await page.route("**/tasks/*/ownership*", (r) =>
+      r.fulfill({ status: 404 }),
+    );
+    const btn = (name) => page.getByRole("button", { name, exact: true });
+    await btn("New task").click();
+    const d = page.getByRole("dialog");
+    await d.getByLabel("Task description").fill("Draft <em>one</em>");
+    await btn("Review task").click();
+    await expect(d).toContainText("Draft <em>one</em>");
+    expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    await btn("Create task").click();
+    if (outcome === "stopping") {
+      await expect.poll(() => !!pending).toBe(true);
+      await btn("Stop waiting").click();
+      await pending.abort();
+    }
+    await expect(d.getByRole("heading")).toHaveText(
+      {
+        stopping: "Submission unconfirmed",
+        proposed: "Confirmation pending",
+        denied: "Access denied",
+        lost: "Submission unconfirmed",
+        rejected: "Task not created",
+      }[outcome],
+    );
+    await expect(btn("Create task")).toHaveCount(0);
+    await expect(btn("Open board card")).toHaveCount(0);
+    if (outcome === "rejected") {
+      await btn("Edit task").click();
+      await expect(d.getByLabel("Task description")).toHaveValue(
+        "Draft <em>one</em>",
+      );
+    }
+    expect(posts).toBe(1);
+  });
+}

@@ -4900,14 +4900,17 @@ func (h *DashboardHandler) handleCreateTaskDashboard(w http.ResponseWriter, r *h
 			if writeSignerNotSentIfHeld(w, err) {
 				return
 			}
-			writeError(w, http.StatusBadGateway, "the network did not confirm this task; nothing was added: "+err.Error())
+			if isIndeterminateCommitError(err) {
+				writeUnconfirmedTask(w, http.StatusBadGateway, "task_commit_unconfirmed", rec)
+				return
+			}
+			writeJSONResp(w, http.StatusBadGateway, map[string]string{"code": "task_not_created", "error": "The task was not created: " + err.Error()})
 			return
 		}
 		if appV23Actor != nil {
 			author, authorErr := h.BadgerStore.GetMemoryAuthor(memoryID)
 			if authorErr != nil || author != appV23Actor.ID {
-				writeAppV23AccessError(w, http.StatusServiceUnavailable, "task_author_unconfirmed",
-					"The task commit response was ambiguous; CEREBRUM could not verify the current credential as author.")
+				writeUnconfirmedTask(w, http.StatusServiceUnavailable, "task_author_unconfirmed", rec)
 				return
 			}
 		}
@@ -4933,9 +4936,10 @@ func (h *DashboardHandler) handleCreateTaskDashboard(w http.ResponseWriter, r *h
 	}
 
 	writeJSONResp(w, http.StatusCreated, map[string]string{
-		"memory_id":   memoryID,
-		"task_status": "planned",
-		"domain":      body.Domain,
+		"submitting_agent": rec.SubmittingAgent,
+		"memory_id":        memoryID,
+		"task_status":      "planned",
+		"domain":           body.Domain,
 	})
 }
 

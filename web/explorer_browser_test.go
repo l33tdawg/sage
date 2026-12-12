@@ -4,7 +4,9 @@ package web
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
+	"github.com/l33tdawg/sage/internal/tx"
 	"github.com/stretchr/testify/require"
 )
 
@@ -71,12 +74,36 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	}))
 	require.NoError(t, db.ClaimPipeline(taskCtx, "fixture-000", "Birch"))
 	require.NoError(t, db.CompletePipeline(taskCtx, "fixture-000", "Birch", "Reviewed", "legacy-journal"))
+	// Project a signed task into this fixture only. The frozen map does not
+	// include it, so opening the new card requires the returned memory ID.
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	h.SigningKey = key
+	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := hex.DecodeString(strings.TrimPrefix(r.URL.Query().Get("tx"), "0x"))
+		require.NoError(t, err)
+		parsed, err := tx.DecodeTx(raw)
+		require.NoError(t, err)
+		m := parsed.MemorySubmit
+		require.NotNil(t, m)
+		require.Equal(t, tx.MemoryTypeTask, m.MemoryType)
+		require.Equal(t, "[TASK] Review fixture", m.Content)
+		require.NoError(t, db.InsertMemory(taskCtx, &memory.MemoryRecord{
+			MemoryID: m.MemoryID, SubmittingAgent: hex.EncodeToString(parsed.AgentPubKey),
+			MemoryType: memory.TypeTask, TaskStatus: memory.TaskStatusPlanned, DomainTag: m.DomainTag,
+			Content: m.Content, ContentHash: m.ContentHash, ConfidenceScore: m.ConfidenceScore,
+			Status: memory.StatusCommitted, CreatedAt: time.Now().UTC(),
+		}))
+		writeCommitOKAt(w, r, 4, "")
+	}))
+	defer rpc.Close()
+	h.CometBFTRPC = rpc.URL
 	publish := make(chan struct{})
 	var published atomic.Bool
 	ui := testRouter(h)
 	var inspections atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && !(r.Method == http.MethodPost && r.URL.Path == "/v1/dashboard/pipeline/send") {
+		if r.Method != http.MethodGet && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -86,6 +113,13 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/v1/dashboard/tasks" || strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") {
+			r.Host = "localhost:8080"
+			r.Header.Set("Origin", "http://localhost:8080")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			ui.ServeHTTP(w, r)
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/dashboard/events":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -115,7 +149,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
-		case "/v1/dashboard/tasks/handoff/ownership", "/v1/dashboard/pipeline/fixture-000/completion",
+		case "/v1/dashboard/pipeline/fixture-000/completion",
 			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send", "/v1/dashboard/pipeline/stats":
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")

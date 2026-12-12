@@ -129,6 +129,30 @@
       !find("aside blockquote").textContent.includes("Original finding")
     )
       throw Error("Selection lost after setup");
+    const create = button("New task");
+    create.focus();
+    create.click();
+    const description = await until("task draft", () =>
+      find(".mx-create textarea"),
+    );
+    description.value = "Review fixture";
+    description.dispatchEvent(new Event("input", { bubbles: true }));
+    (await until("task review", () => button("Review task"))).click();
+    (await until("submit fixture task", () => button("Create task"))).click();
+    (
+      await until("confirmed off-map task", () => button("Open board card"))
+    ).click();
+    await until("created card", () =>
+      find(".mx-create .kanban-card")?.textContent.includes("Review fixture"),
+    );
+    find(".mx-create").close();
+    await until(
+      "selection after creating task",
+      () =>
+        document.activeElement === create &&
+        search.value === "Atlas" &&
+        find("aside blockquote")?.textContent.includes("Original finding"),
+    );
     search.value = "Original";
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await until("new excerpt filter", () => search.value === "Original");

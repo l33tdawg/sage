@@ -29,6 +29,9 @@ export async function taskSnapshot(record, card = false, signal) {
     t.memory_id !== record.id ||
     t.domain_tag !== record.domain ||
     t.submitting_agent !== record.agent ||
+    (card &&
+      record.expectedContent !== undefined &&
+      t.content !== record.expectedContent) ||
     (card && (typeof t.content !== "string" || !labels.has(t.task_status))) ||
     typeof t.assignee !== "string" ||
     (t.changes !== undefined &&

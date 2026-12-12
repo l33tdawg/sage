@@ -774,7 +774,7 @@ export async function fetchTasks(params = {}) {
 
 export async function fetchTaskOwnership(id, card = false, signal) {
     const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${encodeURIComponent(id)}/ownership${card ? '?card=true' : ''}`, { cache: 'no-store', signal });
-    if (!res.ok) throw new Error('Task ownership unavailable');
+    if (!res.ok) throw Object.assign(new Error('Task ownership unavailable'), {status: res.status});
     return res.json();
 }
 

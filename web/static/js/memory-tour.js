@@ -104,6 +104,12 @@ function buildSteps(root, { empty, partial, historical }) {
         "Filter by delivery status or search by agent, text or ID. New note lets you review the recipient before sending. Inspect completion shows timing and any available journal.",
         "Open message search",
       );
+    add(
+      "create-task",
+      "Plan a task",
+      "Review the description and domain before creating a task. Once the ledger confirms it, you can open the board card without leaving this map.",
+      "Start a draft",
+    );
   }
   add(
     "connect",

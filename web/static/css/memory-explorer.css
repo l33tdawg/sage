@@ -432,13 +432,15 @@
   font-size: 20px;
   margin: 0 0 14px;
 }
-.mx-note :is(input, select, textarea) {
+.mx-note :is(input, select, textarea),
+.mx-create > label :is(input, textarea) {
   display: block;
   width: 100%;
   box-sizing: border-box;
   margin-top: 4px;
 }
-.mx-note textarea {
+.mx-note textarea,
+.mx-create textarea {
   resize: vertical;
 }
 .mx-note-body {
