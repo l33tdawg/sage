@@ -1881,3 +1881,133 @@ dialog.mx-health {
     font-size: 16px;
   }
 }
+
+.mx-repair {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--bg-elevated);
+  border: 1px solid var(--line);
+  border-left: 3px solid #bc8225;
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+fieldset.cerebrum-repair-body {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+}
+.mx-repair-review .cerebrum-repair-body {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.mx-repair-review
+  :is(
+    .cerebrum-recovery-inventory,
+    .cerebrum-recovery-assignment,
+    .cerebrum-recovery-assignment label,
+    select,
+    .btn,
+    input
+  ) {
+  min-width: 0;
+  max-width: 100%;
+}
+.mx-repair-review .cerebrum-recovery-record-copy small {
+  overflow-wrap: anywhere;
+}
+.mx-repair-review .cerebrum-recovery-note {
+  color: var(--text-muted) !important;
+}
+.mx-repair-review .cerebrum-recovery-inventory :is(p, small, label) {
+  font-size: 13px;
+}
+.mx-repair-review .btn {
+  white-space: normal;
+}
+@media (max-width: 620px) {
+  .mx-repair-review .cerebrum-repair-choice:not(.danger) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mx-repair-review .cerebrum-repair-body {
+    padding: 12px;
+  }
+}
+
+.mx-repair-authority summary {
+  cursor: pointer;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  padding-block: 8px;
+}
+.mx-repair-review
+  :is(
+    .cerebrum-repair-header span,
+    .cerebrum-recovery-inventory-head > span,
+    .cerebrum-recovery-record-copy small
+  ) {
+  font:
+    400 12px/1.45 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  color: var(--text-dim);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.mx-repair-review .cerebrum-repair-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-surface);
+}
+.mx-repair-review .cerebrum-recovery-record-copy > span {
+  font-size: 14px;
+  color: var(--text);
+}
+.mx-repair-review .wizard-close,
+.mx-repair-review select {
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 6px 8px;
+}
+.mx-repair-review .wizard-close {
+  min-width: 36px;
+  align-self: center;
+  font-size: 20px;
+  cursor: pointer;
+}
+.mx-repair-review select {
+  margin-top: 3px;
+  font-size: 14px;
+}
+.mx-repair-review .cerebrum-recovery-assignment {
+  font-size: 13px;
+}
+.mx-repair-review .cerebrum-recovery-assignment > .btn {
+  align-self: end;
+}
+.mx-repair-review :focus-visible {
+  outline: 3px solid #419afa;
+  outline-offset: 1px;
+}
+
+dialog.mx-repair-transfer {
+  margin: auto;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  max-height: 90dvh;
+  overflow: auto;
+}
+.mx-repair-transfer::backdrop {
+  background: #06142799;
+}
+.mx-repair-transfer p {
+  white-space: pre-wrap;
+}

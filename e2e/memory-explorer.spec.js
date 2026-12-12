@@ -4278,3 +4278,256 @@ test("node health drops overdue identities while other readings update independe
   await expect(panel).not.toContainText("Atlas");
   await expect(panel).toContainText("New agent");
 });
+async function repairView(page, { empty = false } = {}) {
+  await libraryShell(page);
+  const progress = {
+    state: "recovery",
+    converted: 7,
+    remaining: 0,
+    recovery: 2,
+    projection_revision: 0,
+  };
+  const item = {
+    memory_id: "a".repeat(64),
+    domain: "Design",
+    historical_author: "Historical Iris",
+    content_preview: "Original decision",
+    reason: "author_identity_unresolved",
+    assignable: true,
+    authority_status: "available",
+    authority_owner_id: "Old",
+    authority_owned_domain: "Design",
+  };
+  const inventory = {
+    items: [item],
+    next_after: item.memory_id,
+    agents: [{ name: "Reviewer", agent_id: "b".repeat(64) }],
+    assignment_active: true,
+    progress,
+  };
+  const writes = [],
+    pages = [];
+  let reads = 0;
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.feed = this;
+      }
+      close() {}
+    };
+  });
+  await page.route("**/memory/graph?*", (r) => {
+    reads++;
+    return r.fulfill({ json: empty ? { nodes: [], edges: [] } : graph });
+  });
+  await page.route("**/memory/adoption-*", (r) => {
+    const url = new URL(r.request().url());
+    if (url.pathname.endsWith("progress")) return r.fulfill({ json: progress });
+    if (url.pathname.endsWith("inventory")) {
+      pages.push(url.searchParams.get("after"));
+      if (inventory.denied) return r.fulfill({ status: 403 });
+      return r.fulfill({
+        json: pages.at(-1)
+          ? {
+              ...inventory,
+              items: [
+                {
+                  ...item,
+                  memory_id: "second",
+                  assignable: false,
+                  content_preview: "Another decision",
+                },
+              ],
+              next_after: "",
+            }
+          : inventory,
+      });
+    }
+    const body = r.request().postDataJSON();
+    writes.push(body);
+    if (url.pathname.endsWith("retry"))
+      return r.fulfill({
+        status: 202,
+        json: { status: "retry_requested", ...body },
+      });
+    if (url.pathname.endsWith("assign")) {
+      item.assigned_target = body.target_agent_id;
+      return r.fulfill({
+        status: 202,
+        json: {
+          status: "assignment_queued",
+          assigned: 1,
+          target_agent_id: body.target_agent_id,
+        },
+      });
+    }
+    if (url.pathname.endsWith("deprecate")) {
+      Object.assign(progress, { state: "complete", recovery: 0 });
+      return r.fulfill({
+        json: {
+          status: "explicitly_deprecated",
+          projection_revision: 0,
+          deprecated: 2,
+          history_preserved: true,
+          progress,
+        },
+      });
+    }
+    return r.abort();
+  });
+  await page.goto("http://explorer.test/ui/#/explore");
+  const trigger = page.getByRole("button", { name: "Review records" });
+  await expect(trigger).toBeVisible();
+  return {
+    trigger,
+    dialog: page.locator(".cerebrum-repair-dialog"),
+    progress,
+    inventory,
+    pages,
+    writes,
+    reads: () => reads,
+  };
+}
+
+test("historical repair shows aggregate counts on empty maps and reviews pages only on request", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { trigger, dialog, pages, writes, reads } = await repairView(page, {
+    empty: true,
+  });
+  await expect(page.locator("aside")).toContainText(
+    "No committed memories loaded",
+  );
+  expect(pages).toEqual([]);
+  const before = reads();
+  await trigger.click();
+  await expect(dialog).toContainText("Historical Iris");
+  await dialog.getByText("Load more").click();
+  await expect(dialog).toContainText("Another decision");
+  expect(pages).toEqual([null, "a".repeat(64)]);
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await dialog.getByRole("checkbox").last().check();
+  await expect(
+    dialog.getByText("Associate selected", { exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect.poll(reads).toBeGreaterThan(before);
+  expect(writes).toEqual([]);
+});
+test("historical repair requires an explicit principal and sends only selected IDs", async ({
+  page,
+}) => {
+  const { trigger, dialog, writes } = await repairView(page);
+  await trigger.click();
+  await dialog.getByRole("checkbox").check();
+  const associate = dialog.getByText("Associate selected", { exact: true });
+  await expect(associate).toBeDisabled();
+  await dialog
+    .getByLabel("Associate selected records with")
+    .selectOption("b".repeat(64));
+  await associate.click();
+  await expect(dialog).toContainText("assignment pending");
+  expect(writes).toEqual([
+    {
+      projection_revision: 0,
+      expected_count: 2,
+      memory_ids: ["a".repeat(64)],
+      target_agent_id: "b".repeat(64),
+    },
+  ]);
+});
+test("historical repair preserves zero revision and exact typed retirement", async ({
+  page,
+}) => {
+  const { trigger, dialog, writes } = await repairView(page);
+  await trigger.click();
+  await dialog.getByText("Retry automatic repair").click();
+  await expect(dialog).toContainText("queued successfully");
+  const confirm = dialog.getByRole("textbox");
+  const retire = dialog.getByRole("button", {
+    name: "Deprecate all remaining records",
+  });
+  await confirm.fill("DEPRECATE 1");
+  await expect(retire).toBeDisabled();
+  await confirm.fill("DEPRECATE 2");
+  await retire.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".mx-repair")).toContainText(
+    "No historical records remain",
+  );
+  expect(writes).toEqual([
+    { projection_revision: 0, expected_count: 2 },
+    {
+      projection_revision: 0,
+      expected_count: 2,
+      memory_ids: [],
+      confirmation: "DEPRECATE 2",
+    },
+  ]);
+});
+
+for (const mode of ["access", "denied", "revision"]) {
+  test("historical repair removes old details on " + mode, async ({ page }) => {
+    const { trigger, dialog, inventory, writes } = await repairView(page);
+    await trigger.click();
+    await expect(dialog).toContainText("Original decision");
+    await dialog.getByRole("checkbox").check();
+    if (mode === "access")
+      await page.evaluate(() =>
+        window.feed.dispatchEvent(new MessageEvent("access", { data: "{}" })),
+      );
+    else {
+      if (mode === "denied") inventory.denied = true;
+      else
+        inventory.progress = { ...inventory.progress, projection_revision: 1 };
+      await dialog.getByText("Load more").click();
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByText("Historical Iris", { exact: false }),
+    ).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+}
+
+test("historical repair whole-domain confirmation is scoped to its review", async ({
+  page,
+}) => {
+  const { trigger, dialog } = await repairView(page);
+  const writes = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(r.url());
+  });
+  await trigger.click();
+  await dialog.getByText("Domain access and ownership").click();
+  await dialog
+    .getByRole("combobox", { name: "Exact domain", exact: true })
+    .selectOption("Design");
+  await dialog
+    .getByLabel("Agent that needs authority")
+    .selectOption("b".repeat(64));
+  const transfer = dialog.getByRole("button", {
+    name: "Transfer whole domain ownership",
+  });
+  await transfer.click();
+  const prompt = page.getByRole("alertdialog");
+  await expect(prompt).toContainText("b".repeat(64));
+  await expect(prompt).toContainText("Existing grants");
+  await page.keyboard.press("Escape");
+  await expect(prompt).toHaveCount(0);
+  await expect(transfer).toBeFocused();
+  await transfer.click();
+  await expect(prompt).toBeVisible();
+  await page.evaluate(() =>
+    window.feed.dispatchEvent(new MessageEvent("access", { data: "{}" })),
+  );
+  await expect(prompt).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeEnabled();
+  expect(writes).toEqual([]);
+});

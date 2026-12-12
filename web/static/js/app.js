@@ -1,3 +1,4 @@
+import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
@@ -333,7 +334,7 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
     return dialogRef;
 }
 
-function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
+function MemoryAdoptionResolutionModal({ progress, onProgress, onClose, onWithdraw, confirmTransfer = showConfirmation }) {
     const [confirmation, setConfirmation] = useState('');
     const [submitting, setSubmitting] = useState('');
     const [error, setError] = useState('');
@@ -344,6 +345,12 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     const [targetAgentID, setTargetAgentID] = useState('');
     const [authorityDomain, setAuthorityDomain] = useState('');
     const [authorityTargetAgentID, setAuthorityTargetAgentID] = useState('');
+    const mounted = useRef(false);
+    const inventoryRequest = useRef(0);
+    useLayoutEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; inventoryRequest.current++; };
+    }, []);
     const recoveryCount = Number(progress?.recovery || 0);
     const projectionRevision = progress?.projection_revision;
     const deprecationCount = selectedIDs.length || recoveryCount;
@@ -362,20 +369,29 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     }, [recoveryCount, projectionRevision]);
 
     async function loadInventory(after = '', append = false) {
+        if (!mounted.current) return;
+        const generation = ++inventoryRequest.current;
         setInventoryLoading(true);
         try {
             const next = await fetchMemoryAdoptionInventory({ after, limit: 50 });
+            if (generation !== inventoryRequest.current) return;
+            if (onWithdraw && !matchesRecoveryPage(next, progress, append ? inventory.items : [])) {
+                onWithdraw();
+                return;
+            }
             setInventory(current => ({
                 ...next,
                 items: append ? [...current.items, ...(next.items || [])] : (next.items || []),
             }));
-            if (!append && !targetAgentID && next.agents?.length) {
+            if (!onWithdraw && !append && !targetAgentID && next.agents?.length) {
                 setTargetAgentID(next.agents[0].agent_id);
             }
         } catch (err) {
+            if (generation !== inventoryRequest.current) return;
+            if (onWithdraw) return onWithdraw();
             setError(err?.message || 'The preserved-record inventory could not be loaded.');
         } finally {
-            setInventoryLoading(false);
+            if (generation === inventoryRequest.current) setInventoryLoading(false);
         }
     }
 
@@ -389,9 +405,9 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     }
 
     async function assignSelected() {
-        if (!selectedIDs.length || !targetAgentID) return;
+        if (!selectedIDs.length || !targetAgentID || !inventory.agents.some(a => a.agent_id === targetAgentID)) return;
         const selected = inventory.items.filter(item => selectedIDs.includes(item.memory_id));
-        if (selected.some(item => !item.assignable || item.assigned_target)) return;
+        if (selected.length !== selectedIDs.length || selected.some(item => !item.assignable || item.assigned_target)) return;
         setSubmitting('assign');
         setError('');
         setSuccess('');
@@ -402,10 +418,12 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                 memoryIDs: selectedIDs,
                 targetAgentID,
             });
+            if (onWithdraw && (result.status !== 'assignment_queued' || result.target_agent_id !== targetAgentID || result.assigned !== selectedIDs.length)) return onWithdraw();
             setSuccess(`${result.assigned || selectedIDs.length} record${selectedIDs.length === 1 ? '' : 's'} queued for Root-governed principal repair. Historical authorship and content remain unchanged. This associates the current operational principal; it does not broaden that agent’s domain permissions.`);
             setSelectedIDs([]);
             await loadInventory();
         } catch (err) {
+            if (onWithdraw && [401, 403, 409].includes(err?.status)) return onWithdraw();
             if (String(err?.message || '').includes('historical memory recovery inventory changed')) {
                 await refreshProgress();
                 await loadInventory();
@@ -438,11 +456,11 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
         const target = (inventory.agents || []).find(agent => agent.agent_id === authorityTargetAgentID);
         const ownedDomain = reviewed?.authority_owned_domain || authorityDomain;
         if (!reviewed || !reviewed.authority_owner_id || !ownedDomain || !target) return;
-        const confirmed = await showConfirmation(
-            `Transfer current ownership of the whole domain “${ownedDomain}” to ${target.name || target.agent_id.slice(0, 12)}?${ownedDomain !== authorityDomain ? `\n\nThe reviewed record is in descendant “${authorityDomain}”; authority comes from owning ancestor “${ownedDomain}”, so the whole owned subtree is transferred.` : ''}\n\nThis changes control for every memory in that owned domain tree, including records not visible or selected here. Existing grants on the owned domain are purged and must be reviewed again. Historical authorship, content, blocks, and the recorded prior owner do not change.`,
+        const confirmed = await confirmTransfer(
+            `Transfer current ownership of the whole domain “${ownedDomain}” to ${onWithdraw ? [target.name, target.agent_id].filter(Boolean).join(" · ") : target.name || target.agent_id.slice(0, 12)}?${ownedDomain !== authorityDomain ? `\n\nThe reviewed record is in descendant “${authorityDomain}”; authority comes from owning ancestor “${ownedDomain}”, so the whole owned subtree is transferred.` : ''}\n\nThis changes control for every memory in that owned domain tree, including records not visible or selected here. Existing grants on the owned domain are purged and must be reviewed again. Historical authorship, content, blocks, and the recorded prior owner do not change.`,
             { title: 'Transfer whole domain ownership?', confirmLabel: 'Transfer whole domain', tone: 'danger' },
         );
-        if (!confirmed) return;
+        if (!confirmed || !mounted.current) return;
         setSubmitting('authority-transfer');
         setError('');
         setSuccess('');
@@ -479,6 +497,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
         // the successful response arrives, even if reconciliation is slow.
         if (next && typeof onProgress === 'function') onProgress(next);
         try {
+            if (!mounted.current) return next;
             const refreshed = await fetchMemoryAdoptionProgress();
             if (refreshed) {
                 next = refreshed;
@@ -500,9 +519,11 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                 projectionRevision,
                 expectedCount: recoveryCount,
             });
+            if (onWithdraw && (result.status !== 'retry_requested' || result.projection_revision !== projectionRevision || result.expected_count !== recoveryCount)) return onWithdraw();
             await refreshProgress(result);
             setSuccess('Automatic repair was queued successfully. CEREBRUM is re-checking every preserved historical record and will update this notice when the attempt finishes.');
         } catch (err) {
+            if (onWithdraw && [401, 403, 409].includes(err?.status)) return onWithdraw();
             if (String(err?.message || '').includes('historical memory recovery inventory changed')) {
                 await refreshProgress();
                 setError('The recovery inventory changed while this window was open. CEREBRUM refreshed it; review the current count and try again.');
@@ -526,12 +547,14 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                 confirmation,
                 memoryIDs: selectedIDs,
             });
+            if (onWithdraw && (result.status !== 'explicitly_deprecated' || result.deprecated !== deprecationCount || result.history_preserved !== true || result.projection_revision !== projectionRevision)) return onWithdraw();
             const refreshed = await refreshProgress(result);
             setConfirmation('');
             setSelectedIDs([]);
             if (Number(refreshed?.recovery || 0) > 0) await loadInventory();
             setSuccess(`${deprecationCount.toLocaleString()} historical record${deprecationCount === 1 ? '' : 's'} retired from local recovery. They remain preserved for audit and were not deleted or rewritten. This is shown in Activity, but it is not a new chain transaction.`);
         } catch (err) {
+            if (onWithdraw && [401, 403, 409].includes(err?.status)) return onWithdraw();
             if (String(err?.message || '').includes('historical memory recovery inventory changed')) {
                 await refreshProgress();
                 setError('The recovery inventory changed while this window was open. CEREBRUM refreshed it; review the current count and try again.');
@@ -544,19 +567,19 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     }
 
     return html`
-        <div class="cerebrum-repair-overlay">
+        <div class=${onWithdraw ? "cerebrum-repair-overlay mx-repair-review" : "cerebrum-repair-overlay"}>
             <section class="cerebrum-repair-dialog" ref=${dialogRef} role="dialog" aria-modal="true"
                 aria-labelledby="memory-repair-resolution-title" aria-describedby="memory-repair-resolution-summary"
                 tabIndex="-1">
                 <header class="cerebrum-repair-header">
                     <div>
                         <span>Automatic memory repair</span>
-                        <h2 id="memory-repair-resolution-title">Resolve preserved historical records</h2>
+                        <h2 id="memory-repair-resolution-title">${onWithdraw ? 'Review historical memories' : 'Resolve preserved historical records'}</h2>
                     </div>
                     <button type="button" class="wizard-close" aria-label="Close memory repair resolution"
                         disabled=${!!submitting} onClick=${requestClose}>×</button>
                 </header>
-                <div class="cerebrum-repair-body">
+                <fieldset class="cerebrum-repair-body" disabled=${!!onWithdraw && inventoryLoading}>
                     <p id="memory-repair-resolution-summary">
                         ${recoveryCount.toLocaleString()} historical record${recoveryCount === 1 ? '' : 's'} could not be converted automatically.
                         They are preserved for audit, safely excluded from the available-memory view, and have not been deleted or rewritten.
@@ -569,7 +592,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                         <div class="cerebrum-recovery-inventory-head">
                             <div>
                                 <h3 id="memory-repair-inventory-title">Review preserved records</h3>
-                                <p>Select exact records to associate or deprecate. Principal repair records the current operational agent without changing domain access; use Access Controls separately when the agent also needs broader domain permissions. Corrupt or conflicting evidence is deprecate-only.</p>
+                                <p>Select records to associate with a current agent. This keeps the original author and does not grant access. Records with conflicting or corrupt evidence can only be deprecated.</p>
                             </div>
                             <span>${selectedIDs.length} selected</span>
                         </div>
@@ -585,6 +608,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                                 onChange=${() => toggleRecoverySelection(item.memory_id)} />
                                             <span class="cerebrum-recovery-record-copy">
                                                 <strong>${item.domain || 'Unknown domain'}</strong>
+                                                ${onWithdraw && html`<small>Memory ID: ${item.memory_id}</small><small>Historical author: ${item.historical_author || 'Not recorded'}</small>`}
                                                 <span>${item.content_preview || 'Content cannot be safely previewed.'}</span>
                                                 <small>${item.reason.replaceAll('_', ' ')} · ${item.assignable ? 'assignable' : 'deprecate only'}${item.assigned_target ? ' · assignment pending' : ''}</small>
                                                 ${(item.authority_history || []).map(handover => html`
@@ -606,8 +630,9 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                 <span>Associate selected records with</span>
                                 <select value=${targetAgentID} disabled=${!!submitting || !inventory.assignment_active}
                                     onChange=${event => setTargetAgentID(event.currentTarget.value)}>
+                                    ${onWithdraw && html`<option value="">Choose an active local agent…</option>`}
                                     ${(inventory.agents || []).map(agent => html`
-                                        <option value=${agent.agent_id}>${agent.name || agent.agent_id.slice(0, 12)}</option>
+                                        <option value=${agent.agent_id}>${onWithdraw ? [agent.name, agent.agent_id].filter(Boolean).join(" · ") : agent.name || agent.agent_id.slice(0, 12)}</option>
                                     `)}
                                 </select>
                             </label>
@@ -617,10 +642,13 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                 onClick=${assignSelected}>
                                 ${submitting === 'assign' ? 'Associating…' : 'Associate selected'}
                             </button>
+                            ${onWithdraw && targetAgentID && html`<div>Agent ID: ${targetAgentID}</div>`}
                         </div>
+                        <details class="mx-repair-authority" open=${!onWithdraw}>
+                        <summary>Domain access and ownership</summary>
                         <div class="cerebrum-recovery-assignment">
                             <div>
-                                <strong>Grant access again or point ownership</strong>
+                                <strong>${onWithdraw ? 'Access is separate from record association' : 'Grant access again or point ownership'}</strong>
                                 <p class="cerebrum-recovery-note">This is separate from principal repair. Choose one exact domain and target, then use the existing governed per-domain matrix to grant Read, Read + write, or Read + write + modify without changing ownership. Access Groups are a separate group-wide option: their chosen authority applies across members’ owned domains, not just this one. Whole-domain ownership transfer has its own explicit all-record confirmation. Historical authorship does not change.</p>
                             </div>
                             <label>
@@ -639,10 +667,11 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                     onChange=${event => setAuthorityTargetAgentID(event.currentTarget.value)}>
                                     <option value="">Choose an active local agent…</option>
                                     ${(inventory.agents || []).map(agent => html`
-                                        <option value=${agent.agent_id}>${agent.name || agent.agent_id.slice(0, 12)}</option>
+                                        <option value=${agent.agent_id}>${onWithdraw ? [agent.name, agent.agent_id].filter(Boolean).join(" · ") : agent.name || agent.agent_id.slice(0, 12)}</option>
                                     `)}
                                 </select>
                             </label>
+                            ${onWithdraw && authorityTargetAgentID && html`<div>Agent ID: ${authorityTargetAgentID}</div>`}
                             <button type="button" class="btn"
                                 disabled=${!!submitting || !inventory.assignment_active || !authorityDomain || !authorityTargetAgentID}
                                 onClick=${openGovernedDomainAuthority}>
@@ -662,6 +691,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                 <p class="cerebrum-recovery-note">Some preserved records name an ownerless domain. CEREBRUM will not silently claim it from this screen; establish ownership explicitly before granting access.</p>
                             `}
                         </div>
+                        </details>
                         ${!inventory.assignment_active && html`<p class="cerebrum-recovery-note">Assignment becomes available when governed app-v26 is active. Retry and deprecation remain available.</p>`}
                     </section>
 
@@ -694,7 +724,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                             ${submitting === 'deprecate' ? 'Deprecating records…' : selectedIDs.length ? 'Deprecate selected records' : 'Deprecate all remaining records'}
                         </button>
                     </section>
-                </div>
+                </fieldset>
                 <footer class="cerebrum-repair-footer">
                     <button type="button" class="btn" disabled=${!!submitting} onClick=${requestClose}>Close</button>
                 </footer>
@@ -14361,7 +14391,7 @@ function ExplorerPage({ sse, healthOpen }) {
     const close = () => setSetup(null);
     return html`
         <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
-        <${MemoryExplorer} paused=${healthOpen} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
+        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${healthOpen} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>

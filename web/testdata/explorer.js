@@ -20,6 +20,13 @@
   try {
     (await until("Home", () => button("Try v12"))).click();
     await until("memory graph", () => find(".mx-list button"));
+    await until("aggregate historical repair", () =>
+      find(".mx-repair")?.textContent.includes(
+        "78 restored · 4 remaining · 1 preserved",
+      ),
+    );
+    if (button("Review records"))
+      throw Error("Cannot resolve an active migration");
     const healthButton = find('[aria-label="Node health"]');
     healthButton.click();
     await until("node health from dashboard", () =>

@@ -36,6 +36,9 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	seedCorroboration(t, db, "two", "Atlas", time.Now().UTC())
 	insertTestTask(t, db, "handoff", "review", "codex")
 	taskCtx := context.Background()
+	require.NoError(t, db.PublishLegacyMemoryAdoptionProgress(taskCtx, store.LegacyMemoryAdoptionProgress{
+		State: "migrating", Discovered: 83, Converted: 78, Remaining: 4, Recovery: 1, Revision: 11,
+	}))
 	require.NoError(t, db.LinkMemories(taskCtx, "one", "two", "supports"))
 	for _, id := range []string{"Aster", "Birch"} {
 		require.NoError(t, db.CreateAgent(taskCtx, &store.AgentEntry{AgentID: id, Name: id, Status: "active"}))
@@ -171,7 +174,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
-		case "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/stats", "/v1/dashboard/federation/connections",
+		case "/v1/dashboard/memory/adoption-progress", "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/stats", "/v1/dashboard/federation/connections",
 			"/v1/dashboard/pipeline/fixture-000/completion",
 			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send", "/v1/dashboard/pipeline/stats":
 			r.Host = "localhost:8080"

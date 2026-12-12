@@ -82,8 +82,8 @@ export async function fetchStats() {
     return res.json();
 }
 
-export async function fetchMemoryAdoptionProgress() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-progress`);
+export async function fetchMemoryAdoptionProgress(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-progress`, { signal, cache: "no-store" });
     if (!res.ok) throw new Error('automatic memory repair status is temporarily unavailable');
     return res.json();
 }
@@ -91,7 +91,7 @@ export async function fetchMemoryAdoptionProgress() {
 export async function fetchMemoryAdoptionInventory({ after = '', limit = 50 } = {}) {
     const query = new URLSearchParams({ limit: String(limit) });
     if (after) query.set('after', after);
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-inventory?${query}`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-inventory?${query}`, { cache: "no-store" });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(payload.error || 'historical memory inventory is temporarily unavailable');
     return payload;
@@ -105,7 +105,7 @@ async function postMemoryAdoptionResolution(path, body) {
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(payload.error || 'automatic memory repair could not be updated');
+        throw Object.assign(new Error(payload.error || 'automatic memory repair could not be updated'), { status: res.status });
     }
     return payload;
 }

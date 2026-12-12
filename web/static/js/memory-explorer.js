@@ -1,3 +1,4 @@
+import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=1";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
@@ -760,39 +761,52 @@ function MemoryExplorer({ renderLibrary, ...props }) {
     : html`<${ExplorerMap} ...${props} forget=${forget} />`;
 }
 
-function ExplorerMap({ paused, connect, library, initial, sse, forget }) {
+function ExplorerMap({
+  repair,
+  paused,
+  connect,
+  library,
+  initial,
+  sse,
+  forget,
+}) {
   const { snapshot, connected, busy, reload } = useGraph(sse);
+  const { notice, modal } = useHistoricalRepair(sse, repair, reload);
   useLayoutEffect(() => {
     forget.refresh.current = reload;
     return () => {
       forget.refresh.current = null;
     };
   }, [forget.refresh, reload]);
-  return html`<div class="memory-explorer">
-    ${forget.notice((id) => snapshot?.entries?.some((n) => n.id === id))}
-    ${
-      snapshot === null
-        ? html`<p role="status">Loading committed memories…</p>`
-        : snapshot === false
-          ? html`<p role="alert">
-                Couldn’t load memories. Check your connection and dashboard
-                access.
-              </p>
-              <button onClick=${reload}>Try again</button>`
-          : html`<${Workspace}
-              paused=${paused}
-              forget=${forget}
-              sse=${sse}
-              snapshot=${snapshot}
-              connect=${connect}
-              library=${library}
-              initial=${initial}
-              busy=${busy}
-              connection=${sse ? connected : null}
-              reload=${reload}
-            />`
-    }
-  </div>`;
+  return [
+    html`<div class="memory-explorer">
+      ${notice}
+      ${forget.notice((id) => snapshot?.entries?.some((n) => n.id === id))}
+      ${
+        snapshot === null
+          ? html`<p role="status">Loading committed memories…</p>`
+          : snapshot === false
+            ? html`<p role="alert">
+                  Couldn’t load memories. Check your connection and dashboard
+                  access.
+                </p>
+                <button onClick=${reload}>Try again</button>`
+            : html`<${Workspace}
+                paused=${paused || !!modal}
+                forget=${forget}
+                sse=${sse}
+                snapshot=${snapshot}
+                connect=${connect}
+                library=${library}
+                initial=${initial}
+                busy=${busy}
+                connection=${sse ? connected : null}
+                reload=${reload}
+              />`
+      }
+    </div>`,
+    modal,
+  ];
 }
 
 export { MemoryExplorer };
