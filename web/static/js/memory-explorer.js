@@ -1,3 +1,4 @@
+import { Evidence } from "./memory-evidence.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
 import { sampleSurface, mountAtlas } from "./memory-atlas.js?v=1";
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
@@ -183,7 +184,7 @@ function Brain({ records, active, select }) {
     }
   </div>`;
 }
-function Inspector({ record: n, scope, select, trace, toggle }) {
+function Inspector({ record: n, scope, select, trace, toggle, inspect }) {
   if (!n)
     return html`<aside>
       <h2>No matching memories</h2>
@@ -213,6 +214,16 @@ function Inspector({ record: n, scope, select, trace, toggle }) {
       <dt>Memory ID</dt>
       <dd>${n.id}</dd>
     </dl>
+    ${
+      inspect
+        ? html`<div class="mx-actions">
+            ${n.memory_type?.toLowerCase() === "task" && html`<button onClick=${() => inspect("task", n)}>Task ownership</button>`}
+            <button onClick=${() => inspect("messages", n)}>
+              Find message references
+            </button>
+          </div>`
+        : html`<p>Choose Latest to inspect current tasks and messages.</p>`
+    }
     <h3>Recorded links · ${links.length}</h3>
     ${
       links.length
@@ -230,6 +241,11 @@ function Inspector({ record: n, scope, select, trace, toggle }) {
 }
 
 function Workspace({ snapshot, navigate, reload }) {
+  const [request, setRequest] = useState(null);
+  function inspect(kind, record) {
+    setPlay(false);
+    setRequest({ kind, record });
+  }
   const { entries, loadedAt, partial, more } = snapshot;
   const [query, setQuery] = useState(""),
     [domain, setDomain] = useState(""),
@@ -310,6 +326,9 @@ function Workspace({ snapshot, navigate, reload }) {
       </div>
       <div class="mx-row">
         <button onClick=${reload}>Refresh</button>
+        <button disabled=${cut !== null} onClick=${() => inspect("messages")}>
+          Search messages
+        </button>
         <button onClick=${() => navigate("network?connect=1")}>
           Connect agent
         </button>
@@ -412,6 +431,7 @@ function Workspace({ snapshot, navigate, reload }) {
       </section>
       <${Inspector}
         record=${active}
+        inspect=${cut === null ? inspect : null}
         scope=${scope}
         select=${select}
         trace=${!!anchor}
@@ -422,7 +442,8 @@ function Workspace({ snapshot, navigate, reload }) {
         }}
       />
     </div>
-    <${Tour} />`;
+    <${Tour} />
+    ${request && html`<${Evidence} request=${request} records=${records} select=${select} close=${() => setRequest(null)} />`}`;
 }
 
 function Tour() {

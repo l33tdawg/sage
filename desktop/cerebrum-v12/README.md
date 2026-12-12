@@ -6,7 +6,11 @@ In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`.
 
 Select a point or list item, then **Follow thread**. The map draws only recorded links involving the selection. Position is for orientation; proximity and same-domain layout edges are not evidence. Playback filters by creation time within the current snapshot. It does not reconstruct historical link or permission changes. **Filed by** identifies the submitting agent, not a task owner.
 
-The explorer shares its renderer with the offline study below. Message citations, task handoffs and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
+At **Latest**, select a task → **Task ownership** for an on-demand board snapshot. The explorer checks the exact task ID, domain and author within up to 500 board records. Pickup and last assignee do not prove who closed a task. A missing match is not an unassigned task.
+
+**Search messages** searches up to 100 recent messages from the operator feed. **Find message references** starts with the selected record. Expand a result to follow a reference back into the filtered memory view. A stored local completion journal can resolve to a visible committed system observation. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
+
+The explorer shares its renderer with the offline study below. Decision citations, handoff history and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
 
 ## Offline design study
 

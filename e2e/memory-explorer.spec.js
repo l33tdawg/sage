@@ -35,7 +35,7 @@ const graph = {
   ],
   continuation_required: true,
 };
-async function open(page) {
+async function open(page, snapshot = graph) {
   page.setDefaultTimeout(8000);
   let denied = false;
   await page.route("**/*", (route) => {
@@ -48,7 +48,7 @@ async function open(page) {
     )
       return denied
         ? route.fulfill({ status: 403 })
-        : route.fulfill({ json: graph });
+        : route.fulfill({ json: snapshot });
     if (
       !/^\/ui\/(js\/(vendor\/)?[\w.-]+\.js|css\/[\w.-]+\.css|assets\/brain\.obj)$/.test(
         pathname,
@@ -134,4 +134,172 @@ test("keyboard camera settles, reduced motion responds without inertia, and tour
   await page.keyboard.press("Escape");
   await page.getByText("Connect agent", { exact: true }).first().click();
   await expect(page).toHaveURL(/network\?connect=1/);
+});
+
+const taskId = "a27fda6a-b651-4d68-9f0a-c989179aa41d";
+const pipeId = "pipe-2168de01-c597-402b-8fec-b40f56f22d99";
+const evidenceGraph = {
+  ...graph,
+  nodes: graph.nodes.map((n, i) =>
+    i === 3
+      ? { ...n, id: taskId, memory_type: "task" }
+      : i === 0
+        ? { ...n, tags: [pipeId] }
+        : n,
+  ),
+};
+test("task authorship, pickup and last assignment remain distinct; revoked board removes details", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  let denied = false;
+  await page.route("**/dashboard/tasks?**", (route) =>
+    denied
+      ? route.fulfill({ status: 403 })
+      : route.fulfill({
+          json: {
+            tasks: [
+              {
+                memory_id: "wrong",
+                domain_tag: "Design",
+                submitting_agent: "Lin",
+                assignee: "Unrelated agent",
+              },
+              {
+                memory_id: taskId,
+                domain_tag: "Design",
+                submitting_agent: "Lin",
+                task_status: "done",
+                assignee: "Mira",
+                task_picked_up_by: "Iris",
+                task_picked_up_at: "2026-01-04T02:00:00Z",
+                task_status_updated_at: "2026-01-05T01:00:00Z",
+              },
+            ],
+          },
+        }),
+  );
+  await page.getByText("Task ownership", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Filed by Lin");
+  await expect(dialog.locator("dd")).toHaveText([
+    "Done",
+    "Mira",
+    /^Iris/,
+    /2026/,
+  ]);
+  await expect(dialog).not.toContainText("Unrelated agent");
+  await expect(dialog).not.toContainText("Completed by");
+  denied = true;
+  await dialog.getByText("Refresh records").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Iris");
+  await page.keyboard.press("Escape");
+  await page.getByRole("slider").fill("0");
+  await expect(page.getByText("Search messages")).toBeDisabled();
+  await expect(page.getByText("Find message references")).toHaveCount(0);
+});
+test("message lookup uses whole IDs, supports reply search and reverse navigation, and clears denied content", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  let denied = false;
+  await page.route("**/dashboard/pipeline?**", (route) =>
+    denied
+      ? route.fulfill({ status: 403 })
+      : route.fulfill({
+          json: {
+            items: [
+              {
+                pipe_id: pipeId,
+                from_name: "Rivet",
+                to_name: "Mira",
+                payload: "Please review " + taskId,
+                result: "Both trials passed",
+                status: "completed",
+              },
+              {
+                pipe_id: pipeId + "2",
+                from_name: "Other",
+                payload: "Similar " + taskId + "4",
+                status: "pending",
+              },
+            ],
+          },
+        }),
+  );
+  await page.getByText("Find message references").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("summary")).toHaveCount(1);
+  await dialog.getByRole("checkbox").uncheck();
+  await expect(dialog.locator("summary")).toHaveCount(2);
+  await dialog.getByRole("searchbox").fill("Mira trials");
+  await dialog.locator("summary").click();
+  await expect(dialog).toContainText("Both trials passed");
+  await expect(dialog).toContainText("Message or reply mentions memory ID");
+  await dialog.getByText("First observation").click();
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "First observation",
+  );
+  await page.getByText("Search messages").click();
+  await dialog.locator("summary").first().click();
+  denied = true;
+  await dialog.getByText("Refresh records").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Both trials passed");
+});
+
+test("completion journals resolve only to visible system observations", async ({
+  page,
+}) => {
+  const journal = {
+    ...graph.nodes[0],
+    id: taskId,
+    agent: "sage-system",
+    domain: "agent-pipeline",
+    memory_type: "observation",
+    content: "Completion journal",
+  };
+  await open(page, { ...graph, nodes: [journal, ...graph.nodes] });
+  await page.route("**/dashboard/pipeline?**", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: pipeId,
+            from_name: "Rivet",
+            status: "completed",
+            journal_id: taskId,
+          },
+          {
+            pipe_id: pipeId + "2",
+            from_name: "Mira",
+            status: "completed",
+            journal_id: "hidden-id",
+          },
+          {
+            pipe_id: pipeId + "3",
+            from_name: "Iris",
+            status: "completed",
+            journal_id: "3",
+          },
+        ],
+      },
+    }),
+  );
+  await page.getByText("Search messages").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("summary")).toHaveCount(3);
+  for (const row of await dialog.locator("summary").all()) await row.click();
+  await expect(dialog.locator(".mx-item")).toHaveCount(1);
+  await expect(dialog).not.toContainText("hidden-id");
+  await dialog
+    .getByText("Recorded completion journal", { exact: false })
+    .click();
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "Completion journal",
+  );
+  await page.getByText("Find message references").click();
+  await expect(dialog.locator("summary")).toHaveCount(1);
+  await expect(dialog.locator("summary")).toContainText("Rivet");
 });

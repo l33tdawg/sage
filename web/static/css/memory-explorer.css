@@ -28,7 +28,10 @@
     justify-content: flex-start;
     gap: 11px;
     padding: 0 12px;
-    font: 500 14px/1.3 -apple-system, BlinkMacSystemFont, sans-serif;
+    font:
+      500 14px/1.3 -apple-system,
+      BlinkMacSystemFont,
+      sans-serif;
     color: var(--text);
   }
   .mx-sidebar .sidebar-btn::after {
@@ -281,4 +284,53 @@
   .mx-map {
     height: 310px;
   }
+}
+
+.mx-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.memory-explorer dialog.mx-evidence {
+  width: min(640px, 94vw);
+  max-height: 85dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.mx-evidence .mx-row {
+  position: sticky;
+  top: -20px;
+  padding-block: 12px;
+  background: var(--bg-elevated);
+}
+.mx-evidence input[type="search"] {
+  width: 100%;
+  margin-block: 16px;
+}
+.mx-evidence label,
+.mx-evidence small {
+  display: block;
+  margin-bottom: 8px;
+}
+.mx-evidence details {
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+.mx-evidence summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.mx-evidence p {
+  white-space: pre-wrap;
+}
+.mx-evidence dl {
+  display: grid;
+  grid-template-columns: 36% 1fr;
+  gap: 12px;
+  margin-block: 20px;
+}
+.mx-evidence dd {
+  margin: 0;
+  font-weight: 600;
 }
