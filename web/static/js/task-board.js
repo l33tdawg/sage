@@ -1,5 +1,7 @@
 import { fetchTasks } from "./api.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
+import { TaskOrder } from "./task-order.js?v=1";
+import { BulkForgetReview } from "./memory-forget.js?v=1";
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
@@ -49,12 +51,14 @@ function checked(data) {
   return rows;
 }
 
-export function TaskBoard({ close, records, select, sse }) {
+export function TaskBoard({ close, records, select, sse, forget }) {
   const dialog = useRef(),
     reload = useRef();
   const [state, set] = useState({});
   const [filters, filter] = useState({});
   const [record, inspect] = useState(null);
+  const [action, review] = useState(null);
+  const [result, report] = useState("");
   useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
@@ -87,6 +91,7 @@ export function TaskBoard({ close, records, select, sse }) {
       } catch {
         if (current !== c) return;
         inspect(null);
+        review(null);
         filter({});
         set({ failed: true });
       } finally {
@@ -144,6 +149,24 @@ export function TaskBoard({ close, records, select, sse }) {
     (t) => filters.status === undefined || t.task_status === filters.status,
   );
   const old = matches.length - recent.length;
+  const column = filters.status;
+  const eligible = column
+    ? shown.filter((t) => t.memory_status === "committed")
+    : [];
+  const terminal = ["done", "dropped"].includes(column);
+  const clearable = eligible.filter((t) => !forget.previous(t.memory_id));
+  const changed = action?.clear?.some(
+    (r) =>
+      !rows.some(
+        (t) =>
+          t.memory_id === r.id &&
+          t.memory_status === "committed" &&
+          t.task_status === r.terminal_status &&
+          t.content === r.content &&
+          t.submitting_agent === r.agent &&
+          t.domain_tag === r.domain,
+      ),
+  );
   return html`<dialog
     ref=${dialog}
     class="mx-evidence mx-task-board"
@@ -210,11 +233,34 @@ export function TaskBoard({ close, records, select, sse }) {
                 >
                 <button onClick=${() => filter({})}>Reset filters</button>
               </div>
+              ${
+                column &&
+                eligible.length > 0 &&
+                html`<div class="mx-task-tabs">
+                  ${
+                    eligible.length > 1 &&
+                    html`<button
+                      disabled=${state.loading}
+                      onClick=${() => {
+                        report("");
+                        review({ order: eligible });
+                      }}
+                    >
+                      Arrange ${eligible.length} visible tasks
+                    </button>`
+                  }
+                  ${terminal && html`<button disabled=${state.loading || forget.sending || !clearable.length} onClick=${() => review({ clear: clearable.map((t) => ({ id: t.memory_id, agent: t.submitting_agent, domain: t.domain_tag, content: t.content, memory_type: "task", terminal_status: column })) })}>Review clear · ${clearable.length}</button>`}
+                </div>`
+              }
+              ${!column && shown.length > 0 && html`<small>Choose a status to arrange tasks or clear completed work.</small>`}
+              ${result && html`<p role="status">${result}</p>`}
               ${!shown.length && html`<p>${rows.length ? "No tasks match this view." : "No tasks on the board yet."}</p>`}
               ${shown.map(
                 (t) =>
                   html`<article key=${t.memory_id}>
-                    <strong>${statuses.get(t.task_status)}</strong>${taskDate(t)}
+                    ${forget.previous(t.memory_id) && html`<small>${forget.previous(t.memory_id)}</small>`}
+                    <strong>${statuses.get(t.task_status)}</strong
+                    >${taskDate(t)}
                     <p>${t.content.replace(/^\[TASK\] /, "")}</p>
                     <small
                       >${"Filed by " + (t.submitting_agent || "Unknown")}${t.provider ? " · " + t.provider : ""}<br />
@@ -224,6 +270,31 @@ export function TaskBoard({ close, records, select, sse }) {
                   </article>`,
               )}
             `
+    }
+    ${
+      action?.order &&
+      html`<${TaskOrder}
+        items=${action.order}
+        title=${statuses.get(column)}
+        live=${rows}
+        close=${(message) => {
+          review(null);
+          report(message);
+          if (message) reload.current();
+        }}
+      />`
+    }
+    ${
+      action?.clear &&
+      html`<${BulkForgetReview}
+        records=${action.clear}
+        changed=${changed}
+        close=${() => review(null)}
+        send=${(items) => {
+          dialog.current.close();
+          forget.sendBatch(items);
+        }}
+      />`
     }
     ${
       record &&

@@ -5968,7 +5968,7 @@ func (s *SQLiteStore) GetAllTasks(ctx context.Context, domain string, limit int)
 		WHEN 'dropped' THEN 4
 		ELSE 0 END,
 		CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
-		task_board_position ASC, created_at DESC LIMIT ?`
+		task_board_position ASC, created_at DESC, memory_id ASC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := s.conn.QueryContext(ctx, query, args...)
@@ -5999,28 +5999,30 @@ func (s *SQLiteStore) GetAllTasks(ctx context.Context, domain string, limit int)
 // Cards not present in orderedIDs retain their relative order after the supplied
 // cards, which keeps a bounded UI request from losing older history.
 func (s *SQLiteStore) ReorderTasks(ctx context.Context, taskStatus memory.TaskStatus, orderedIDs []string) error {
+	return s.ReorderTaskSlots(ctx, taskStatus, nil, orderedIDs)
+}
+
+func (s *SQLiteStore) ReorderTaskSlots(ctx context.Context, taskStatus memory.TaskStatus, expected, orderedIDs []string) error {
 	if s.db != nil {
 		return s.RunInTx(ctx, func(tx OffchainStore) error {
-			return tx.(*SQLiteStore).ReorderTasks(ctx, taskStatus, orderedIDs)
+			return tx.(*SQLiteStore).ReorderTaskSlots(ctx, taskStatus, expected, orderedIDs)
 		})
 	}
 	rows, err := s.conn.QueryContext(ctx, `SELECT memory_id FROM memories
 		WHERE memory_type = 'task' AND status != 'deprecated' AND task_status = ?
 		ORDER BY CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
-		         task_board_position ASC, created_at DESC`, string(taskStatus))
+		         task_board_position ASC, created_at DESC, memory_id ASC`, string(taskStatus))
 	if err != nil {
 		return fmt.Errorf("read task board order: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	all := make([]string, 0)
-	valid := make(map[string]struct{})
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return fmt.Errorf("scan task board order: %w", err)
 		}
 		all = append(all, id)
-		valid[id] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read task board order: %w", err)
@@ -6028,22 +6030,9 @@ func (s *SQLiteStore) ReorderTasks(ctx context.Context, taskStatus memory.TaskSt
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("close task board order rows: %w", err)
 	}
-	seen := make(map[string]struct{}, len(orderedIDs))
-	final := make([]string, 0, len(all))
-	for _, id := range orderedIDs {
-		if _, ok := valid[id]; !ok {
-			return fmt.Errorf("task %s is not a board card in %s", id, taskStatus)
-		}
-		if _, duplicate := seen[id]; duplicate {
-			return fmt.Errorf("duplicate task in board order: %s", id)
-		}
-		seen[id] = struct{}{}
-		final = append(final, id)
-	}
-	for _, id := range all {
-		if _, included := seen[id]; !included {
-			final = append(final, id)
-		}
+	final, err := taskSlotOrder(all, expected, orderedIDs, taskStatus)
+	if err != nil {
+		return err
 	}
 	for i, id := range final {
 		if _, err := s.conn.ExecContext(ctx, `UPDATE memories SET task_board_position = ? WHERE memory_id = ?`, i+1, id); err != nil {

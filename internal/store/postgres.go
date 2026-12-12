@@ -3025,7 +3025,7 @@ func (s *PostgresStore) GetAllTasks(ctx context.Context, domain string, limit in
 		WHEN 'dropped' THEN 4
 		ELSE 0 END,
 		CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
-		task_board_position ASC, created_at DESC`
+		task_board_position ASC, created_at DESC, memory_id ASC`
 	query += fmt.Sprintf(" LIMIT $%d", argN)
 	args = append(args, limit)
 
@@ -3060,49 +3060,38 @@ func (s *PostgresStore) GetAllTasks(ctx context.Context, domain string, limit in
 }
 
 func (s *PostgresStore) ReorderTasks(ctx context.Context, taskStatus memory.TaskStatus, orderedIDs []string) error {
+	return s.ReorderTaskSlots(ctx, taskStatus, nil, orderedIDs)
+}
+
+func (s *PostgresStore) ReorderTaskSlots(ctx context.Context, taskStatus memory.TaskStatus, expected, orderedIDs []string) error {
 	if s.pool != nil {
 		return s.RunInTx(ctx, func(tx OffchainStore) error {
-			return tx.(*PostgresStore).ReorderTasks(ctx, taskStatus, orderedIDs)
+			return tx.(*PostgresStore).ReorderTaskSlots(ctx, taskStatus, expected, orderedIDs)
 		})
 	}
-	rows, err := s.db.Query(ctx, `SELECT memory_id::text FROM memories
-		WHERE memory_type = 'task' AND status != 'deprecated' AND task_status = $1
+	rows, err := s.db.Query(ctx, `SELECT memory_id::text FROM (SELECT memory_id, task_board_position, created_at FROM memories
+		WHERE memory_type = 'task' AND status != 'deprecated' AND task_status = $1 ORDER BY memory_id FOR UPDATE) AS locked_cards
 		ORDER BY CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
-		         task_board_position ASC, created_at DESC`, string(taskStatus))
+		         task_board_position ASC, created_at DESC, memory_id ASC`, string(taskStatus))
 	if err != nil {
 		return fmt.Errorf("read task board order: %w", err)
 	}
 	defer rows.Close()
 	all := make([]string, 0)
-	valid := make(map[string]struct{})
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return fmt.Errorf("scan task board order: %w", err)
 		}
 		all = append(all, id)
-		valid[id] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read task board order: %w", err)
 	}
 	rows.Close()
-	seen := make(map[string]struct{}, len(orderedIDs))
-	final := make([]string, 0, len(all))
-	for _, id := range orderedIDs {
-		if _, ok := valid[id]; !ok {
-			return fmt.Errorf("task %s is not a board card in %s", id, taskStatus)
-		}
-		if _, duplicate := seen[id]; duplicate {
-			return fmt.Errorf("duplicate task in board order: %s", id)
-		}
-		seen[id] = struct{}{}
-		final = append(final, id)
-	}
-	for _, id := range all {
-		if _, included := seen[id]; !included {
-			final = append(final, id)
-		}
+	final, err := taskSlotOrder(all, expected, orderedIDs, taskStatus)
+	if err != nil {
+		return err
 	}
 	for i, id := range final {
 		if _, err := s.db.Exec(ctx, `UPDATE memories SET task_board_position = $2 WHERE memory_id = $1`, id, i+1); err != nil {

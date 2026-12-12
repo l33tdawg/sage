@@ -3710,15 +3710,15 @@ func (h *DashboardHandler) handleDeleteMemory(w http.ResponseWriter, r *http.Req
 			// never as proof that "nothing changed": a second click can otherwise
 			// open a duplicate challenge or make a board card appear to resurrect.
 			if isIndeterminateCommitError(err) {
-				if record, getErr := h.store.GetMemory(r.Context(), id); getErr == nil && record != nil && record.Status == memory.StatusDeprecated {
+				if record, getErr := h.store.GetMemory(r.Context(), id); getErr == nil && record != nil && record.MemoryID == id && record.Status == memory.StatusDeprecated {
 					if h.SSE != nil {
 						h.SSE.Broadcast(SSEEvent{Type: EventForget, MemoryID: id})
 					}
-					writeJSONResp(w, http.StatusOK, map[string]string{"status": "deprecated"})
+					writeJSONResp(w, http.StatusOK, map[string]string{"memory_id": id, "status": "deprecated"})
 					return
 				}
 				writeJSONResp(w, http.StatusAccepted, map[string]string{
-					"status":  "confirmation_pending",
+					"memory_id": id, "status": "confirmation_pending",
 					"message": "SAGE is still confirming this change. The board will refresh automatically.",
 				})
 				return
@@ -3741,7 +3741,7 @@ func (h *DashboardHandler) handleDeleteMemory(w http.ResponseWriter, r *http.Req
 				h.SSE.Broadcast(SSEEvent{Type: EventForget, MemoryID: id})
 			}
 		}
-		writeJSONResp(w, http.StatusOK, map[string]string{"status": status})
+		writeJSONResp(w, http.StatusOK, map[string]string{"memory_id": id, "status": status})
 		return
 	}
 	if err := h.store.DeleteMemory(r.Context(), id); err != nil {
@@ -4228,6 +4228,8 @@ func (h *DashboardHandler) handleReorderTasksDashboard(w http.ResponseWriter, r 
 	var body struct {
 		TaskStatus string   `json:"task_status"`
 		TaskIDs    []string `json:"task_ids"`
+		Expected   []string `json:"expected_ids"`
+		Slots      []string `json:"slot_ids"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -4239,18 +4241,28 @@ func (h *DashboardHandler) handleReorderTasksDashboard(w http.ResponseWriter, r 
 		writeError(w, http.StatusBadRequest, "task_status must be one of: planned, in_progress, done, dropped")
 		return
 	}
-	if len(body.TaskIDs) == 0 || len(body.TaskIDs) > 500 {
+	if body.Expected != nil || body.Slots != nil {
+		if body.TaskIDs != nil || len(body.Slots) < 2 || len(body.Slots) > 500 || len(body.Expected) != len(body.Slots) {
+			writeError(w, http.StatusBadRequest, "expected_ids and slot_ids must describe the same 2 to 500 cards")
+			return
+		}
+		if !h.reorderVisibleSlots(w, r, ts, body.Expected, body.Slots) {
+			return
+		}
+		body.TaskIDs = body.Slots
+	} else if len(body.TaskIDs) == 0 || len(body.TaskIDs) > 500 {
 		writeError(w, http.StatusBadRequest, "task_ids must contain between 1 and 500 cards")
 		return
-	}
-	orderStore, ok := h.store.(store.TaskBoardOrderStore)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "task ordering is not available on this datastore")
-		return
-	}
-	if err := orderStore.ReorderTasks(r.Context(), ts, body.TaskIDs); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	} else {
+		orderStore, ok := h.store.(store.TaskBoardOrderStore)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "task ordering is not available on this datastore")
+			return
+		}
+		if err := orderStore.ReorderTasks(r.Context(), ts, body.TaskIDs); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if h.SSE != nil {
 		h.SSE.Broadcast(SSEEvent{Type: EventTask})

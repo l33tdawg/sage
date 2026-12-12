@@ -1,5 +1,6 @@
 import { fetchLineage } from "./api.js?v=1";
 import { checkTrail } from "./memory-lineage.js?v=1";
+import { taskSnapshot } from "./memory-evidence.js?v=1";
 
 const { useLayoutEffect, useState, useRef } = preactHooks;
 const html = window.html;
@@ -40,6 +41,8 @@ async function submit(id, review) {
     if (res.status === 403 || res.status === 401) return "denied";
     if (res.status === 412) return "stale";
     const data = await res.json();
+    if (review.terminal_status && res.ok && data.memory_id !== id)
+      return "unknown";
     if (res.status === 503 && data.error?.startsWith("Not sent:"))
       return "held";
     if (
@@ -167,19 +170,30 @@ function useForget(sse) {
 }
 
 async function verify(record, signal) {
+  let root = record.agent_is_root;
+  if (record.terminal_status) {
+    const card = await taskSnapshot(
+      { ...record, expectedContent: record.content },
+      true,
+      signal,
+    );
+    if (card.task_status !== record.terminal_status) throw Error();
+    root = card.agent_is_root === true;
+  }
   const data = await fetchLineage(record.id, signal);
   const { record: m, chain_id } = checkTrail(data, { id: record.id });
   if (
     typeof chain_id !== "string" ||
     m.status !== "committed" ||
     m.domain !== record.domain ||
-    m.author !== (record.agent_is_root ? "CEREBRUM Root" : record.agent)
+    (record.terminal_status && m.content !== record.content) ||
+    m.author !== (root ? "CEREBRUM Root" : record.agent)
   )
     throw Error();
   return { m, chain_id };
 }
 
-function BulkForgetReview({ records, close, send }) {
+function BulkForgetReview({ records, close, send, changed = false }) {
   const dialog = useRef();
   const [verified, setVerified] = useState(null),
     [count, setCount] = useState(0),
@@ -222,47 +236,59 @@ function BulkForgetReview({ records, close, send }) {
       <button onClick=${() => dialog.current.close()}>Cancel</button>
     </div>
     ${
-      verified === false
+      changed
         ? html`<p role="alert">
-            Could not verify every selected memory. Nothing was sent. Refresh
-            and check access.
+            The task list changed. Nothing was sent. Cancel and review the board
+            again.
           </p>`
-        : !verified
-          ? html`<p role="status">
-              Checking the ledger · ${count} of ${records.length}
+        : verified === false
+          ? html`<p role="alert">
+              Could not verify every selected memory. Nothing was sent. Refresh
+              and check access.
             </p>`
-          : html` <p>
-                Only these selected memories will be submitted, in order.
-                Deprecation removes them from normal recall and search but
-                preserves audit history. Another reviewer may need to confirm.
-              </p>
-              <small>Chain ${verified[0].chain_id}</small>
-              <ol aria-label="Selected memories">
-                ${verified.map(
-                  ({ m }, i) =>
-                    html`<li>
-                      <strong>${m.domain} · ${records[i].memory_type}</strong>
-                      <small>Filed by ${m.author} · ${m.id}</small>
-                      <p class="mx-tag-content" tabindex="0">${m.content}</p>
-                    </li>`,
-                )}
-              </ol>
-              ${facts > 0 && html`<label><input type="checkbox" checked=${ack} onChange=${(e) => setAck(e.target.checked)} /> Include ${facts} durable ${facts === 1 ? "fact" : "facts"} in this request</label>`}
-              <button
-                class="mx-submit-forget"
-                disabled=${facts > 0 && !ack}
-                onClick=${() => {
-                  dialog.current.close();
-                  send(
-                    verified.map(({ m, chain_id }) => ({
-                      id: m.id,
-                      review: { chain_id, content_hash: m.content_hash },
-                    })),
-                  );
-                }}
-              >
-                ${`Submit ${records.length} forget ${records.length === 1 ? "request" : "requests"}`}
-              </button>`
+          : !verified
+            ? html`<p role="status">
+                Checking the ledger · ${count} of ${records.length}
+              </p>`
+            : html` <p>
+                  Only these selected memories will be submitted, in order.
+                  Deprecation removes them from normal recall and search but
+                  preserves audit history. Another reviewer may need to confirm.
+                </p>
+                <small>Chain ${verified[0].chain_id}</small>
+                <ol aria-label="Selected memories">
+                  ${verified.map(
+                    ({ m }, i) =>
+                      html`<li>
+                        <strong
+                          >${m.domain} ·
+                          ${records[i].memory_type}${records[i].terminal_status ? " · " + records[i].terminal_status : ""}</strong
+                        >
+                        <small>Filed by ${m.author} · ${m.id}</small>
+                        <p class="mx-tag-content" tabindex="0">${m.content}</p>
+                      </li>`,
+                  )}
+                </ol>
+                ${facts > 0 && html`<label><input type="checkbox" checked=${ack} onChange=${(e) => setAck(e.target.checked)} /> Include ${facts} durable ${facts === 1 ? "fact" : "facts"} in this request</label>`}
+                <button
+                  class="mx-submit-forget"
+                  disabled=${facts > 0 && !ack}
+                  onClick=${() => {
+                    dialog.current.close();
+                    send(
+                      verified.map(({ m, chain_id }, i) => ({
+                        id: m.id,
+                        review: {
+                          chain_id,
+                          content_hash: m.content_hash,
+                          terminal_status: records[i].terminal_status,
+                        },
+                      })),
+                    );
+                  }}
+                >
+                  ${`Submit ${records.length} forget ${records.length === 1 ? "request" : "requests"}`}
+                </button>`
     }
   </dialog>`;
 }

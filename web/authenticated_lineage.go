@@ -22,8 +22,9 @@ const lineageChildWindow = 32
 // response is not enough to authorize a challenge against the current record.
 func (h *DashboardHandler) matchesForgetReview(r *http.Request, id string) bool {
 	var reviewed struct {
-		Chain string `json:"chain_id"`
-		Hash  string `json:"content_hash"`
+		Chain    string             `json:"chain_id"`
+		Hash     string             `json:"content_hash"`
+		Terminal *memory.TaskStatus `json:"terminal_status"`
 	}
 	if h.LineageChainID == "" || h.BadgerStore == nil || h.AppV30ActiveFn == nil || !h.AppV30ActiveFn() ||
 		json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&reviewed) != nil ||
@@ -33,6 +34,10 @@ func (h *DashboardHandler) matchesForgetReview(r *http.Request, id string) bool 
 	m, err := h.store.GetMemory(r.Context(), id)
 	if err != nil || m == nil || m.MemoryID != id || m.Status != memory.StatusCommitted ||
 		isCerebrumInternalMemoryDomain(m.DomainTag) || len(m.ContentHash) != 32 || reviewed.Hash != hex.EncodeToString(m.ContentHash) {
+		return false
+	}
+	if status := reviewed.Terminal; status != nil && (m.MemoryType != memory.TypeTask ||
+		(*status != memory.TaskStatusDone && *status != memory.TaskStatusDropped) || m.TaskStatus != *status) {
 		return false
 	}
 	disposition, err := h.classifyAppV23DashboardRecord(m)

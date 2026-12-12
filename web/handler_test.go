@@ -1145,6 +1145,33 @@ func TestTaskBoardReturnsStatusTransitionClock(t *testing.T) {
 	require.NotEmpty(t, payload.Tasks[0].TaskStatusUpdatedAt)
 }
 
+func TestTaskBoardSlotMovePreservesHiddenRanks(t *testing.T) {
+	h, s := newTestHandler(t)
+	ctx := context.Background()
+	for _, id := range []string{"a", "hidden", "b", "tail"} {
+		insertTestTask(t, s, id, "work", "codex")
+	}
+	require.NoError(t, s.ReorderTasks(ctx, memory.TaskStatusPlanned, []string{"a", "hidden", "b", "tail"}))
+	move := func(ids string) int {
+		req := httptest.NewRequest(http.MethodPut, "/v1/dashboard/tasks/order", strings.NewReader(`{"task_status":"planned","expected_ids":["a","b"],"slot_ids":`+ids+`}`))
+		markLocalCEREBRUM(h, req)
+		w := httptest.NewRecorder()
+		h.handleReorderTasksDashboard(w, req)
+		return w.Code
+	}
+	require.Equal(t, 409, move(`["b","hidden"]`))
+	require.Equal(t, 409, move(`["b","b"]`))
+	require.Equal(t, 200, move(`["b","a"]`))
+	require.Equal(t, 409, move(`["b","a"]`))
+	rows, err := s.GetAllTasks(ctx, "", 10)
+	require.NoError(t, err)
+	var ids []string
+	for _, row := range rows {
+		ids = append(ids, row.MemoryID)
+	}
+	require.Equal(t, []string{"b", "hidden", "a", "tail"}, ids)
+}
+
 func TestTaskBoardReorderPersistsForLocalOperator(t *testing.T) {
 	h, s := newTestHandler(t)
 	insertTestTask(t, s, "order-a", "work", "codex")

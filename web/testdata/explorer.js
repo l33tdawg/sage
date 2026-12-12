@@ -177,6 +177,21 @@
         !find(".mx-task-board dialog") &&
         document.activeElement === item.querySelector("button"),
     );
+    (await until("planned tasks", () => button("Planned · 2"))).click();
+    (
+      await until("arrange tasks", () => button("Arrange 2 visible tasks"))
+    ).click();
+    (await until("move a card", () => button("Move down"))).click();
+    (await until("save order", () => button("Save order"))).click();
+    await until("order receipt", () => find(".mx-task-board > p[role=status]"));
+    await until(
+      "confirmed task order",
+      () =>
+        find(".mx-task-board")?.textContent.includes(
+          "Order saved and verified.",
+        ) &&
+        find(".mx-task-board article")?.textContent.includes("second-card"),
+    );
     find(".mx-task-board").close();
     await until(
       "board keyboard return",

@@ -76,6 +76,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	require.NoError(t, db.CompletePipeline(taskCtx, "fixture-000", "Birch", "Reviewed", "legacy-journal"))
 	// Project a signed task into this fixture only. The frozen map does not
 	// include it, so opening the new card requires the returned memory ID.
+	insertTestTask(t, db, "second-card", "work", "codex")
 	_, key, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	h.SigningKey = key
@@ -103,7 +104,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	ui := testRouter(h)
 	var inspections atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
+		order := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/order"
+		if r.Method != http.MethodGet && !order && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return

@@ -553,6 +553,7 @@ function Workspace({
           />`
         : request.kind === "board"
           ? html`<${TaskBoard}
+              forget=${forget}
               sse=${sse}
               records=${records}
               select=${select}

@@ -52,12 +52,20 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 	// The exact card can be older than the bounded board. ReadTaskOwnership
 	// ties its mutable workflow fields to this verified record's identity.
 	if r.URL.Query().Get("card") == "true" {
+		rootAuthor := false
+		if h.appV23IsActive() && h.BadgerStore != nil {
+			root, rootErr := h.BadgerStore.GetAppV23Root()
+			wasRoot, markerErr := h.BadgerStore.IsAppV23RootCredential(task.SubmittingAgent)
+			rootAuthor = rootErr == nil && root != nil && markerErr == nil &&
+				(wasRoot || task.SubmittingAgent == root.CredentialID || task.SubmittingAgent == root.PrincipalID)
+		}
 		writeJSONResp(w, http.StatusOK, struct {
 			*store.TaskOwnership
-			Content   string    `json:"content"`
-			Provider  string    `json:"provider"`
-			CreatedAt time.Time `json:"created_at"`
-		}{snapshot, task.Content, task.Provider, task.CreatedAt})
+			Content     string    `json:"content"`
+			Provider    string    `json:"provider"`
+			CreatedAt   time.Time `json:"created_at"`
+			AgentIsRoot bool      `json:"agent_is_root,omitempty"`
+		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor})
 		return
 	}
 	writeJSONResp(w, http.StatusOK, snapshot)

@@ -377,6 +377,26 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+.mx-order ol {
+  padding-inline-start: 2em;
+}
+@media (max-width: 540px) {
+  .mx-order > .mx-row h2 {
+    width: 100%;
+    margin: 0;
+  }
+}
+.mx-order li {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 140px;
+}
+.mx-order li button {
+  margin-right: 8px;
+}
+.mx-order > .mx-row {
+  z-index: 1;
+}
 .mx-task-board input[type="checkbox"] {
   margin-right: 6px;
 }

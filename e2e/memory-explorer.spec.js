@@ -3278,3 +3278,172 @@ test("board refresh drops denied rows, closes evidence and ignores a late feed a
   await late.fulfill({ json: { tasks: [boardTask], total: 1 } });
   await expect(page.locator("body")).not.toContainText("Review Atlas");
 });
+async function filteredBoard(page) {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const rows = ["first", "hidden", "last", "older"].map((memory_id, i) => ({
+    ...boardTask,
+    memory_id,
+    domain_tag: i === 1 ? "Private" : "Design",
+    task_status: "done",
+    task_status_updated_at:
+      i === 3 ? boardTask.created_at : new Date().toISOString(),
+  }));
+  await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
+    r.fulfill({ json: { tasks: rows, total: rows.length } }),
+  );
+  await page.route("**/tasks/*/ownership*", (r) =>
+    r.fulfill({
+      json: rows.find((t) =>
+        r
+          .request()
+          .url()
+          .includes("/" + t.memory_id + "/"),
+      ),
+    }),
+  );
+  await page.route("**/memory/*/lineage", (r) => {
+    const row = rows.find((t) =>
+      r
+        .request()
+        .url()
+        .includes("/" + t.memory_id + "/"),
+    );
+    return r.fulfill({
+      json: {
+        chain_id: "local",
+        sources: [],
+        derivatives: [],
+        signers: [],
+        record: {
+          id: row.memory_id,
+          domain: row.domain_tag,
+          author: row.submitting_agent,
+          status: "committed",
+          content: row.content,
+          content_hash: "a".repeat(64),
+        },
+      },
+    });
+  });
+  const btn = (name) => page.getByRole("button", { name, exact: true });
+  await btn("Task board").click();
+  const board = page.locator(".mx-task-board");
+  await board.getByLabel("Domain").selectOption({ label: "Design" });
+  await btn("Done · 2").click();
+  return { send, rows, btn, board };
+}
+for (const mode of ["verified", "stale", "lost", "denied", "unchanged"]) {
+  test("reviewed slot order: " + mode, async ({ page }) => {
+    const { send, rows, btn, board } = await filteredBoard(page);
+    const writes = [];
+    await page.route("**/tasks/order", (r) => {
+      const data = r.request().postDataJSON();
+      writes.push(data);
+      if (mode === "lost") return r.abort();
+      if (mode === "denied") return r.fulfill({ status: 403 });
+      if (mode === "verified") [rows[0], rows[2]] = [rows[2], rows[0]];
+      return r.fulfill({
+        json: { task_status: "done", task_ids: data.slot_ids },
+      });
+    });
+    await btn("Arrange 2 visible tasks").click();
+    await expect(btn("Save order")).toBeDisabled();
+    const down = page.getByRole("button", { name: /Move down:.*first/ });
+    await down.focus();
+    await page.keyboard.press("Enter");
+    const order = page.locator(".mx-order");
+    await expect(order.locator("li").last()).toBeFocused();
+    await expect(order.locator("li").first()).toContainText("last");
+    if (mode === "stale") {
+      rows[0].task_status = "planned";
+      await send("task");
+      await expect(order).toContainText("Board changed");
+      await expect(order.locator("li")).toHaveCount(0);
+      await expect(btn("Cancel")).toBeFocused();
+      await expect(btn("Save order")).toBeDisabled();
+      await btn("Cancel").click();
+      expect(writes).toEqual([]);
+      return;
+    }
+    await btn("Save order").click();
+    await expect(board).toContainText(
+      mode === "verified"
+        ? "Order saved and verified"
+        : mode === "denied"
+          ? "Access denied"
+          : "Order not confirmed",
+    );
+    expect(writes).toEqual([
+      {
+        task_status: "done",
+        expected_ids: ["first", "last"],
+        slot_ids: ["last", "first"],
+      },
+    ]);
+    await expect(board.locator("article").first()).toContainText(
+      mode === "verified" ? "last" : "first",
+    );
+  });
+}
+for (const mode of ["pending", "reopened", "cancel", "partial", "mismatch"]) {
+  test("reviewed board clear: " + mode, async ({ page }) => {
+    const { rows, board, btn, send } = await filteredBoard(page);
+    const writes = [];
+    await page.route("**/memory/*/forget", (r) => {
+      writes.push([
+        r.request().url().split("/").at(-2),
+        r.request().postDataJSON(),
+      ]);
+      if (mode === "partial")
+        return writes.length === 1
+          ? r.fulfill({ json: { memory_id: "first", status: "deprecated" } })
+          : r.fulfill({ status: 412 });
+      if (mode === "mismatch")
+        return r.fulfill({
+          json: { memory_id: "hidden", status: "deprecated" },
+        });
+      return r.fulfill({
+        status: 202,
+        json: { memory_id: "first", status: "confirmation_pending" },
+      });
+    });
+    await btn("Review clear · 2").click();
+    const submit = btn("Submit 2 forget requests");
+    await expect(submit).toBeVisible();
+    await expect(board.locator(".mx-forget")).not.toContainText("hidden");
+    if (mode === "reopened" || mode === "cancel") {
+      if (mode === "reopened") {
+        rows[0].task_status = "planned";
+        await send("task");
+        await expect(board.locator(".mx-forget")).toContainText(
+          "Nothing was sent",
+        );
+        await expect(submit).toHaveCount(0);
+      }
+      await btn("Cancel").click();
+      await expect(board).toBeVisible();
+      expect(writes).toEqual([]);
+      return;
+    }
+    await submit.click();
+    await expect(board).toHaveCount(0);
+    const receipt = page.locator(".mx-receipt");
+    await expect(receipt).toContainText(
+      mode === "partial" ? "1 of 2 confirmed deprecated" : "1 skipped",
+    );
+    if (mode === "mismatch")
+      await expect(receipt).toContainText("Outcome unknown");
+    if (mode === "pending")
+      await expect(receipt).toContainText("Confirmation pending");
+    expect(writes).toEqual(
+      (mode === "partial" ? ["first", "last"] : ["first"]).map((id) => [
+        id,
+        {
+          chain_id: "local",
+          content_hash: "a".repeat(64),
+          terminal_status: "done",
+        },
+      ]),
+    );
+  });
+}

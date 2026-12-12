@@ -114,7 +114,7 @@ func TestPostgresReorderTasksPersistsRequestedThenRemainingCards(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(mock.Close)
 	store := &PostgresStore{db: mock}
-	mock.ExpectQuery(`(?s)SELECT memory_id::text FROM memories.*task_status = \$1.*task_board_position ASC`).
+	mock.ExpectQuery(`(?s)SELECT memory_id::text FROM .*FROM memories.*task_status = \$1.*FOR UPDATE.*task_board_position ASC`).
 		WithArgs(string(memory.TaskStatusDone)).
 		WillReturnRows(pgxmock.NewRows([]string{"memory_id"}).AddRow("done-a").AddRow("done-b").AddRow("done-c"))
 	mock.ExpectExec(regexp.QuoteMeta(`UPDATE memories SET task_board_position = $2 WHERE memory_id = $1`)).

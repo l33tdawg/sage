@@ -52,9 +52,20 @@ func TestAppV23CerebrumForgetReviewedMemory(t *testing.T) {
 	}
 	require.Equal(t, http.StatusPreconditionFailed, submit("other", hash).Code)
 	require.Equal(t, http.StatusPreconditionFailed, submit("sage", strings.Repeat("0", 64)).Code)
+	clearTask := func(status string) int {
+		return appV23CanonicalMutationRequest(t, f, http.MethodPost, "/v1/dashboard/memory/reviewed/forget",
+			[]byte(`{"chain_id":"sage","content_hash":"`+hash+`","terminal_status":"`+status+`"}`)).Code
+	}
+	require.Equal(t, 412, clearTask("planned"))
+	require.NoError(t, f.sql.UpdateTaskStatus(context.Background(), "reviewed", memory.TaskStatusDone))
+	require.Equal(t, 412, clearTask("dropped"))
+	require.Equal(t, 200, clearTask("done"))
+	require.NoError(t, f.sql.UpdateTaskStatus(context.Background(), "reviewed", memory.TaskStatusPlanned))
+	require.Equal(t, 412, clearTask("done"))
 	rec := submit("sage", hash)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "challenge_opened")
+	require.Contains(t, rec.Body.String(), `"memory_id":"reviewed"`)
 }
 
 func TestAppV23CerebrumForgetBroadcastsConsensusWithoutMutatingSQLite(t *testing.T) {
