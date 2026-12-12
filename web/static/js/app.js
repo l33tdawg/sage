@@ -1273,231 +1273,156 @@ function MriView({ sse }) {
 const TooltipsContext = createContext(false);
 function useTooltips() { return useContext(TooltipsContext); }
 
-// HelpTip — contextual help tooltip, only visible when tooltips are enabled in settings
-function HelpTip({ text, align }) {
-    const enabled = useTooltips();
-    const [show, setShow] = useState(false);
-    const [below, setBelow] = useState(false);
-    const rootRef = useRef(null);
-    const popupRef = useRef(null);
-
-    // Viewport checks alone are insufficient here: Settings lives below fixed
-    // chrome inside scroll/clipping containers, so a popup can be geometrically
-    // inside the window yet still lose its first lines at an ancestor's top edge.
-    // Measure the rendered popup and every clipping ancestor, then flip it below
-    // the trigger whenever its top would be obscured.
-    useLayoutEffect(() => {
-        if (!enabled || !show || below) return;
-        const root = rootRef.current;
-        const popup = popupRef.current;
-        if (!root || !popup) return;
-        let visibleTop = 8;
-        for (let node = root.parentElement; node; node = node.parentElement) {
-            const style = window.getComputedStyle(node);
-            const overflow = `${style.overflow} ${style.overflowX} ${style.overflowY}`;
-            if (/\b(auto|scroll|hidden|clip)\b/.test(overflow)) {
-                visibleTop = Math.max(visibleTop, node.getBoundingClientRect().top);
-            }
-        }
-        if (popup.getBoundingClientRect().top < visibleTop + 8) setBelow(true);
-    }, [enabled, show, below, text, align]);
-
-    if (!enabled) return null;
-    const open = () => {
-        // The popup renders above the trigger by default; triggers living in
-        // the top chrome (top bar, health strip) have no room above, so flip
-        // the popup underneath before showing it.
-        const r = rootRef.current && rootRef.current.getBoundingClientRect();
-        setBelow(!!r && r.top < 200);
-        setShow(true);
-    };
-    return html`<span class="help-tip" ref=${rootRef}
-        onMouseEnter=${open} onMouseLeave=${() => setShow(false)}>
-        <span class="help-tip-trigger" tabIndex="0" role="button" aria-label="More information"
-            onFocus=${open} onBlur=${() => setShow(false)}
-            onKeyDown=${(e) => { if (e.key === 'Escape') setShow(false); }}>?</span>
-        ${show && html`<span ref=${popupRef} class="help-tip-popup ${align ? 'align-' + align : ''} ${below ? 'below' : ''}">${text}</span>`}
+// A single delegated layer handles dynamic controls and explicit help buttons.
+// Keep the popup in the active dialog's accessibility tree. A manual popover
+// lifts it above scroll containers without moving focus or opening a modal.
+function HelpTip({ text }) {
+    if (!useTooltips()) return null;
+    return html`<span class="help-tip">
+        <button type="button" class="help-tip-trigger" aria-label="More information"
+                data-tooltip=${text}>?</button>
     </span>`;
 }
 
-// SmartTooltipLayer upgrades every existing `title` and every richer
-// `data-tooltip` annotation into one consistent, instant, keyboard-accessible
-// tooltip. Event delegation keeps the 11k-line dashboard maintainable: newly
-// rendered controls automatically inherit the treatment without one component
-// and one state hook per button. Native titles remain the no-JS / tooltips-off
-// fallback; while enabled we move them to data-sage-native-title before the
-// browser's delayed yellow tooltip can appear.
+function positionTip(node, target) {
+    const edge = 10, gap = 8;
+    const rect = target.getBoundingClientRect();
+    const { width, height } = node.getBoundingClientRect();
+    const w = window.innerWidth, h = window.innerHeight;
+    const room = {
+        top: rect.top, bottom: h - rect.bottom,
+        left: rect.left, right: w - rect.right,
+    };
+    const fits = side => room[side] >= gap + edge +
+        (side === 'left' || side === 'right' ? width : height);
+    const preferred = target.dataset.tooltipPlacement;
+    const side = [preferred, 'top', 'bottom', 'right', 'left'].find(fits)
+        || (room.top > room.bottom ? 'top' : 'bottom');
+    let x = rect.left + (rect.width - width) / 2;
+    let y = rect.top + (rect.height - height) / 2;
+    if (side === 'top') y = rect.top - gap - height;
+    if (side === 'bottom') y = rect.bottom + gap;
+    if (side === 'left') x = rect.left - gap - width;
+    if (side === 'right') x = rect.right + gap;
+    node.style.left = Math.max(edge, Math.min(w - width - edge, x)) + 'px';
+    node.style.top = Math.max(edge, Math.min(h - height - edge, y)) + 'px';
+}
+
 function SmartTooltipLayer() {
     const enabled = useTooltips();
-    const [tip, setTip] = useState(null);
-    const timerRef = useRef(null);
-    const activeRef = useRef(null);
-    const tipRef = useRef(null);
-
     useEffect(() => {
-        const selector = '[data-tooltip], [data-sage-native-title], [title], button[aria-label], [role="button"][aria-label], .detail-close, .toast-close';
-        const clearTimer = () => {
-            if (timerRef.current) clearTimeout(timerRef.current);
-            timerRef.current = null;
-        };
+        if (!enabled) return;
+        const selector = '[data-tooltip], [title], button[aria-label], [role="button"][aria-label], .detail-close, .toast-close';
+        const popup = document.createElement('div');
+        popup.id = 'sage-control-tip';
+        popup.setAttribute('role', 'tooltip');
+        if (popup.showPopover) popup.popover = 'manual';
+        let active, timer, nativeTitle;
         const hide = () => {
-            clearTimer();
-            activeRef.current = null;
-            setTip(null);
+            clearTimeout(timer);
+            if (!active) return;
+            changes.disconnect();
+            size.disconnect();
+            const ids = active.getAttribute('aria-describedby')?.split(/\s+/);
+            if (ids?.includes(popup.id)) {
+                const remaining = ids.filter(id => id !== popup.id).join(' ');
+                if (remaining) active.setAttribute('aria-describedby', remaining);
+                else active.removeAttribute('aria-describedby');
+            }
+            if (nativeTitle && !active.hasAttribute('title')) active.title = nativeTitle;
+            nativeTitle = null;
+            active = null;
+            popup.remove();
         };
-        if (!enabled) {
-            document.querySelectorAll('[data-sage-native-title]').forEach((el) => {
-                if (!el.hasAttribute('title')) el.setAttribute('title', el.getAttribute('data-sage-native-title') || '');
-                el.removeAttribute('data-sage-native-title');
-            });
+        const changes = new MutationObserver(hide);
+        const size = new ResizeObserver(() => {
+            if (active && !active.getClientRects().length) hide();
+        });
+        const show = (el, immediate) => {
+            if (el === active && popup.isConnected) {
+                clearTimeout(timer);
+                return;
+            }
             hide();
-            return undefined;
-        }
-
-        const tooltipTarget = (node) => {
-            const el = node && node.closest ? node.closest(selector) : null;
-            // HelpTip already renders its own contextual popup. Letting the
-            // delegated layer also consume its aria-label would show two
-            // overlapping tooltips for the same question-mark control.
-            // The library disclosure already displays its action; a delayed
-            // tooltip can name the previous state after the card toggles.
-            return el && !el.matches('.help-tip-trigger, .library-inspect') ? el : null;
-        };
-        const copyFor = (el) => {
-            const native = el.getAttribute('title');
-            if (native) {
-                el.setAttribute('data-sage-native-title', native);
+            if (!el || el.matches(':disabled, .library-inspect')) return;
+            const title = el.dataset.tooltipTitle;
+            const text = el.dataset.tooltip || el.title || el.getAttribute('aria-label') ||
+                (el.matches('.detail-close') ? 'Close this panel' :
+                    el.matches('.toast-close') ? 'Dismiss notification' : '');
+            if (!text && !title) return;
+            const explicit = el.matches('.help-tip-trigger');
+            const dialog = el.closest('dialog');
+            if (dialog && !el.dataset.tooltip && !el.title) return;
+            active = el;
+            // Never remove the only accessible name of an icon button.
+            if (el.title && (el.hasAttribute('aria-label') || el.textContent.trim())) {
+                nativeTitle = el.title;
                 el.removeAttribute('title');
             }
-            let fallback = '';
-            if (el.classList.contains('detail-close')) fallback = 'Close this panel';
-            else if (el.classList.contains('toast-close')) fallback = 'Dismiss notification';
-            return {
-                title: el.getAttribute('data-tooltip-title') || '',
-                text: el.getAttribute('data-tooltip') || el.getAttribute('data-sage-native-title') || el.getAttribute('aria-label') || fallback,
-            };
+            changes.observe(el, { attributes: true, attributeFilter: ['aria-label', 'title', 'data-tooltip', 'data-tooltip-title', 'disabled'] });
+            timer = setTimeout(() => {
+                if (!el.isConnected || !el.getClientRects().length || (dialog && !dialog.open)) return hide();
+                popup.className = explicit ? 'help-tip-popup' : 'smart-tooltip';
+                popup.textContent = '';
+                if (title) {
+                    const heading = document.createElement('strong');
+                    heading.textContent = title;
+                    popup.append(heading);
+                }
+                popup.append(document.createTextNode(text));
+                (dialog || document.body).append(popup);
+                popup.showPopover?.();
+                positionTip(popup, el);
+                const previous = el.getAttribute('aria-describedby');
+                el.setAttribute('aria-describedby', previous ? previous + ' ' + popup.id : popup.id);
+                size.observe(el);
+            }, immediate || explicit ? 0 : 220);
         };
-        const schedule = (el, immediate) => {
-            if (!el || el.hasAttribute('disabled')) return;
-            const copy = copyFor(el);
-            if (!copy.text && !copy.title) return;
-            clearTimer();
-            activeRef.current = el;
-            const rect = el.getBoundingClientRect();
-            let placement = el.getAttribute('data-tooltip-placement') || '';
-            if (!placement) {
-                if (rect.left < 88) placement = 'right';
-                else if (window.innerWidth - rect.right < 160) placement = 'left';
-                else if (rect.top > 110) placement = 'top';
-                else placement = 'bottom';
+        const enter = e => {
+            if (popup.contains(e.target)) {
+                clearTimeout(timer);
+                return;
             }
-            timerRef.current = setTimeout(() => {
-                if (activeRef.current !== el) return;
-                setTip({ ...copy, rect, placement });
-            }, immediate ? 40 : 220);
+            const target = e.target.closest?.(selector);
+            if (target && (target !== active || e.type !== 'mouseover')) show(target, e.type !== 'mouseover');
         };
-        const onMouseOver = (e) => {
-            const el = tooltipTarget(e.target);
-            if (!el || el === activeRef.current) return;
-            schedule(el, false);
+        const leave = e => {
+            if (!active || active.contains(e.relatedTarget) || popup.contains(e.relatedTarget)) return;
+            if (!active.contains(e.target) && !popup.contains(e.target)) return;
+            clearTimeout(timer);
+            if (e.type === 'focusout' || !popup.isConnected) hide();
+            else timer = setTimeout(hide, 140);
         };
-        const onMouseOut = (e) => {
-            const active = activeRef.current;
-            if (!active) return;
-            if (e.relatedTarget && active.contains(e.relatedTarget)) return;
-            hide();
+        const key = e => {
+            if (e.key === 'Escape' && active) {
+                if (popup.isConnected) e.preventDefault();
+                hide();
+            }
         };
-        const onFocusIn = (e) => schedule(tooltipTarget(e.target), true);
-        const onFocusOut = (e) => {
-            const active = activeRef.current;
-            if (!active || (e.relatedTarget && active.contains(e.relatedTarget))) return;
-            hide();
+        const click = e => {
+            const target = e.target.closest?.('.help-tip-trigger');
+            if (target) show(target, true);
+            // A keyboard activation has no pointerdown. Retire its hint just
+            // like a click, so Escape still closes the panel it opened.
+            else if (active?.contains(e.target)) hide();
         };
-        const onKeyDown = (e) => { if (e.key === 'Escape') hide(); };
-
-        document.addEventListener('mouseover', onMouseOver);
-        document.addEventListener('mouseout', onMouseOut);
-        document.addEventListener('focusin', onFocusIn);
-        document.addEventListener('focusout', onFocusOut);
-        document.addEventListener('pointerdown', hide, true);
-        document.addEventListener('keydown', onKeyDown);
-        window.addEventListener('scroll', hide, true);
-        window.addEventListener('resize', hide);
+        const dismiss = e => {
+            if (e.target !== popup) hide();
+        };
+        const listeners = [
+            [document, 'mouseover', enter], [document, 'mouseout', leave],
+            [document, 'focusin', enter], [document, 'focusout', leave],
+            [document, 'pointerdown', dismiss, true], [document, 'click', click],
+            [document, 'keydown', key], [window, 'scroll', dismiss, true],
+            [window, 'resize', hide],
+        ];
+        for (const [node, ...args] of listeners) node.addEventListener(...args);
         return () => {
-            clearTimer();
-            document.removeEventListener('mouseover', onMouseOver);
-            document.removeEventListener('mouseout', onMouseOut);
-            document.removeEventListener('focusin', onFocusIn);
-            document.removeEventListener('focusout', onFocusOut);
-            document.removeEventListener('pointerdown', hide, true);
-            document.removeEventListener('keydown', onKeyDown);
-            window.removeEventListener('scroll', hide, true);
-            window.removeEventListener('resize', hide);
+            hide();
+            for (const [node, ...args] of listeners) node.removeEventListener(...args);
         };
     }, [enabled]);
-
-    // Controls near the top of the page (the top bar, the health strip, the MRI
-    // toolbar) sit far enough down that the auto-placer picks "top", yet a tall
-    // tooltip rendered above them can spill over the fixed top bar or off the top
-    // of the viewport, where it is clipped and unreadable. The real tooltip height
-    // is only known once it is in the DOM, so measure it after layout and, if a
-    // top-placed tooltip has run past the top edge, flip it below the control
-    // instead. tip.flipped guards against re-running (and any placement loop).
-    useLayoutEffect(() => {
-        if (!tip || tip.flipped) return;
-        const node = tipRef.current;
-        if (!node || node.dataset.tipSide !== 'top') return;
-        const topSafe = 56; // clear the 52px fixed top bar
-        const box = node.getBoundingClientRect();
-        if (box.top < topSafe) {
-            // Flip below only when the underside can actually hold the tooltip
-            // (or at least beats the space above) - on a very short viewport an
-            // unconditional flip would just trade a top clip for a bottom clip.
-            const roomBelow = window.innerHeight - tip.rect.bottom - 12;
-            const roomAbove = tip.rect.top - topSafe;
-            if (roomBelow >= box.height || roomBelow > roomAbove) {
-                setTip((t) => (t && !t.flipped) ? { ...t, placement: 'bottom', flipped: true } : t);
-            }
-        }
-    }, [tip]);
-
-    if (!enabled || !tip) return null;
-    const gap = 12;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const cx = tip.rect.left + tip.rect.width / 2;
-    const cy = tip.rect.top + tip.rect.height / 2;
-    let placement = tip.placement;
-    const horizontalNeed = Math.min(300, Math.max(0, vw - 32));
-    const leftRoom = tip.rect.left - gap - 16;
-    const rightRoom = vw - tip.rect.right - gap - 16;
-    if (placement === 'right' && rightRoom < horizontalNeed && leftRoom > rightRoom) placement = 'left';
-    if (placement === 'left' && leftRoom < horizontalNeed && rightRoom > leftRoom) placement = 'right';
-    if (!tip.flipped) {
-        if (placement === 'top' && tip.rect.top < 100) placement = 'bottom';
-        if (placement === 'bottom' && vh - tip.rect.bottom < 100) placement = 'top';
-    }
-    const halfTooltip = Math.min(150, Math.max(0, (vw - 32) / 2));
-    let left = vw > 32 ? Math.max(16 + halfTooltip, Math.min(vw - 16 - halfTooltip, cx)) : vw / 2;
-    let top = tip.rect.top - gap;
-    let transform = 'translate(-50%, -100%)';
-    if (placement === 'bottom') {
-        top = tip.rect.bottom + gap;
-        transform = 'translate(-50%, 0)';
-    } else if (placement === 'right') {
-        left = tip.rect.right + gap;
-        top = Math.max(16, Math.min(vh - 16, cy));
-        transform = 'translate(0, -50%)';
-    } else if (placement === 'left') {
-        left = tip.rect.left - gap;
-        top = Math.max(16, Math.min(vh - 16, cy));
-        transform = 'translate(-100%, -50%)';
-    }
-    return html`<div class="smart-tooltip smart-tooltip-${placement}" role="tooltip" ref=${tipRef} data-tip-side=${placement}
-        style=${`left:${left}px;top:${top}px;transform:${transform};`}>
-        ${tip.title && html`<div class="smart-tooltip-title">${tip.title}</div>`}
-        ${tip.text && html`<div class="smart-tooltip-copy">${tip.text}</div>`}
-    </div>`;
+    return null;
 }
 
 // statusDot — the small green/grey liveness dot used across status rows.
@@ -1512,7 +1437,7 @@ function statusDot(active) {
 // Place this in any page header to give users one-click access to relevant help.
 function PageHelp({ section, label }) {
     return html`<button class="page-help-btn" onClick=${() => window.__sageOpenHelp && window.__sageOpenHelp(section)}
-        title=${label || 'Help for this page'}>
+        title=${label || 'Help for this page'} aria-label=${label || 'Help for this page'}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
     </button>`;
 }

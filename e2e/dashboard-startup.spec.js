@@ -212,3 +212,86 @@ test("guide opens on memory evidence and stays usable with keyboard, zoom and re
   await dialog.getByRole("button", { name: "Got it" }).press("Enter");
   await expect(menu).toBeFocused();
 });
+
+test("keyboard help fits compact menus and clears when its control changes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 540 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const tip = page.getByRole("tooltip");
+  const inside = async () => {
+    await expect(tip).toBeVisible();
+    expect(
+      await tip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.left >= 0 &&
+          r.top >= 0 &&
+          r.right <= innerWidth &&
+          r.bottom <= innerHeight
+        );
+      }),
+    ).toBe(true);
+  };
+  await menu.press("Enter");
+  const health = page.getByRole("button", { name: "Node health", exact: true });
+  await health.focus();
+  await expect(health).toHaveAccessibleDescription(/consensus/);
+  await inside();
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await expect(health).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  const theme = page.getByRole("button", { name: "Switch to light theme" });
+  await theme.evaluate((el) => {
+    const hint = document.createElement("span");
+    hint.id = "theme-scope";
+    hint.hidden = true;
+    hint.textContent = "Applies to this device";
+    document.body.append(hint);
+    el.setAttribute("aria-describedby", hint.id);
+  });
+  await theme.focus();
+  await inside();
+  await expect(theme).toHaveAccessibleDescription(
+    /Applies to this device.*Switch to light theme/,
+  );
+  await theme.press("Enter");
+  await expect(tip).toHaveCount(0);
+  const dark = page.getByRole("button", { name: "Switch to dark theme" });
+  await expect(dark).toBeFocused();
+  await expect(dark).toHaveAccessibleDescription("Applies to this device");
+});
+
+test("question mark help and the Settings switch work by keyboard across reload", async ({
+  page,
+}) => {
+  await open(page, "#/settings", (r) => r.fulfill({ json: { done: true } }));
+  const trigger = page.locator(".settings-page .help-tip-trigger").first();
+  await trigger.focus();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toHaveCount(1);
+  await expect(trigger).toHaveAccessibleDescription(/consensus chain/);
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await trigger.press("Space");
+  await expect(tip).toBeVisible();
+  const maintenance = page.getByRole("button", {
+    name: "Maintenance",
+    exact: true,
+  });
+  await maintenance.press("Enter");
+  const toggle = page.getByLabel("Enable contextual tooltips");
+  await toggle.press("Space");
+  await expect(toggle).not.toBeChecked();
+  await expect(page.locator(".help-tip-trigger")).toHaveCount(0);
+  await page.reload();
+  await maintenance.press("Enter");
+  await expect(toggle).not.toBeChecked();
+  await expect(page.locator(".help-tip-trigger")).toHaveCount(0);
+  await toggle.press("Space");
+  await expect(toggle).toBeChecked();
+  await expect(trigger).toBeVisible();
+});

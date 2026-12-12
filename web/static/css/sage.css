@@ -2000,139 +2000,41 @@ body {
     border-color: var(--primary);
     transform: scale(1.1);
 }
-.help-tip-popup {
-    position: absolute;
-    bottom: calc(100% + 8px);
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-light);
-    border-radius: var(--radius);
-    padding: 10px 14px;
-    font-size: 12px;
-    color: var(--text-dim);
-    line-height: 1.5;
-    max-width: 260px;
-    min-width: 180px;
-    white-space: normal;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
-    z-index: 400;
-    pointer-events: none;
-    animation: fade-in 0.15s ease-out;
+.help-tip-trigger:focus-visible,
+.toggle-switch input:focus-visible + .toggle-slider {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
 }
-.help-tip-popup::after {
-    content: '';
-    position: absolute;
-    top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 6px solid transparent;
-    border-top-color: var(--border-light);
-}
-/* Flipped variant for triggers in the top chrome (top bar, health strip):
-   render the popup underneath so it is not clipped by the viewport top */
-.help-tip-popup.below {
-    bottom: auto;
-    top: calc(100% + 8px);
-}
-.help-tip-popup.below::after {
-    top: auto;
-    bottom: 100%;
-    border-top-color: transparent;
-    border-bottom-color: var(--border-light);
-}
-/* Right-aligned variant for elements near the right edge */
-.help-tip-popup.align-right {
-    left: auto;
-    right: -8px;
-    transform: none;
-}
-.help-tip-popup.align-right::after {
-    left: auto;
-    right: 12px;
-    transform: none;
-}
-/* Left-aligned variant */
-.help-tip-popup.align-left {
-    left: -8px;
-    transform: none;
-}
-.help-tip-popup.align-left::after {
-    left: 12px;
-    transform: none;
-}
-
-/* Polished delegated tooltips for icon controls, sidebar navigation, stats,
-   and any existing title annotation. Fixed positioning escapes clipped cards
-   and scroll containers; the JS layer chooses a viewport-safe side. */
-.smart-tooltip {
+#sage-control-tip {
     position: fixed;
+    inset: auto;
+    margin: 0;
     z-index: 5000;
     width: max-content;
-    max-width: min(300px, calc(100vw - 32px));
-    padding: 10px 12px;
-    border: 1px solid rgba(139, 92, 246, 0.42);
+    max-width: min(320px, calc(100vw - 20px));
+    max-height: calc(100dvh - 20px);
+    padding: 10px 13px;
+    border: 1px solid var(--border-light);
     border-radius: 10px;
     background: var(--bg-elevated);
-    background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.025) inset;
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    pointer-events: none;
-    animation: smart-tooltip-in 0.14s ease-out;
-}
-.smart-tooltip-title {
-    margin-bottom: 3px;
     color: var(--text);
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.01em;
-}
-.smart-tooltip-copy {
-    color: var(--text-dim);
-    font-size: 11px;
-    line-height: 1.45;
+    box-shadow: 0 8px 26px rgb(0 0 0 / 24%);
+    font: 400 13px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
+    text-align: left;
+    white-space: normal;
     overflow-wrap: anywhere;
+    overflow-y: auto;
 }
-.smart-tooltip::after {
-    content: '';
-    position: absolute;
-    width: 9px;
-    height: 9px;
-    background: var(--bg-elevated);
-    border: solid rgba(139, 92, 246, 0.42);
-    transform: rotate(45deg);
+#sage-control-tip strong {
+    display: block;
+    margin-bottom: 3px;
 }
-.smart-tooltip-top::after {
-    left: 50%;
-    bottom: -5px;
-    margin-left: -5px;
-    border-width: 0 1px 1px 0;
-}
-.smart-tooltip-bottom::after {
-    left: 50%;
-    top: -5px;
-    margin-left: -5px;
-    border-width: 1px 0 0 1px;
-}
-.smart-tooltip-right::after {
-    left: -5px;
-    top: 50%;
-    margin-top: -5px;
-    border-width: 0 0 1px 1px;
-}
-.smart-tooltip-left::after {
-    right: -5px;
-    top: 50%;
-    margin-top: -5px;
-    border-width: 1px 1px 0 0;
+@media (prefers-reduced-motion: no-preference) {
+    #sage-control-tip { animation: smart-tooltip-in 0.12s ease-out; }
 }
 @keyframes smart-tooltip-in {
-    from { opacity: 0; filter: blur(2px); }
-    to { opacity: 1; filter: blur(0); }
-}
-@media (prefers-reduced-motion: reduce) {
-    .smart-tooltip { animation: none; }
+    from { opacity: 0; }
+    to { opacity: 1; }
 }
 .help-footer {
     display: flex;

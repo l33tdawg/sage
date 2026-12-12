@@ -18,7 +18,32 @@
     throw Error("Timed out: " + label + " at " + location.hash);
   }
   try {
-    if (sessionStorage.getItem("check-display-reload")) {
+    async function tooltipSetting() {
+      (
+        await until("Maintenance settings", () => button("Maintenance"))
+      ).click();
+      return until("tooltip preference", () =>
+        find('[aria-label="Enable contextual tooltips"]'),
+      );
+    }
+    const stage = sessionStorage.getItem("check-display-reload");
+    if (stage === "tooltips") {
+      const preference = await tooltipSetting();
+      if (preference.checked || find(".help-tip-trigger"))
+        throw Error("Tooltip preference lost on reload");
+      preference.click();
+      await until(
+        "contextual help enabled again",
+        () => preference.checked && find(".settings-page .help-tip-trigger"),
+      );
+      report(
+        window.reportExplorer
+          ? "PASS: Explorer Chromium"
+          : "PASS: Explorer WebKit",
+      );
+      return;
+    }
+    if (stage === "1") {
       await until("reopened Explorer", () => find(".mx-list button"));
       if (
         document.documentElement.dataset.theme !== "light" ||
@@ -41,11 +66,17 @@
           find('.mx-options [aria-label="Memory colors"]')?.value === "domain",
       );
       if (find(".display-save-status")) throw Error("Display save failed");
-      report(
-        window.reportExplorer
-          ? "PASS: Explorer Chromium"
-          : "PASS: Explorer WebKit",
+      find(".mx-menu")?.click();
+      find('[aria-label^="Settings -"]').click();
+      const preference = await tooltipSetting();
+      if (!preference.checked) throw Error("Missing default help");
+      preference.click();
+      await until(
+        "hide contextual help",
+        () => !preference.checked && !find(".help-tip-trigger"),
       );
+      sessionStorage.setItem("check-display-reload", "tooltips");
+      location.reload();
       return;
     }
     (await until("Home", () => button("Try v12"))).click();
@@ -121,6 +152,29 @@
     const menu = find(".mx-menu");
     menu?.click();
     const healthButton = find('[aria-label="Node health"]');
+    healthButton.focus({ preventScroll: true });
+    const hint = await until("node health keyboard hint", () =>
+      find("#sage-control-tip"),
+    );
+    const bounds = hint.getBoundingClientRect();
+    if (
+      !hint.textContent.includes("consensus") ||
+      healthButton.getAttribute("aria-describedby") !== hint.id ||
+      !bounds.width ||
+      bounds.left < 0 ||
+      bounds.top < 0 ||
+      bounds.right > innerWidth ||
+      bounds.bottom > innerHeight ||
+      !hint.contains(
+        document.elementFromPoint(bounds.left + 10, bounds.top + 10),
+      )
+    )
+      throw Error("Node health explanation obscured or disconnected");
+    healthButton.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    if (hint.isConnected || healthButton.hasAttribute("aria-describedby"))
+      throw Error("Dismissed explanation still attached");
     healthButton.click();
     await until("node health from dashboard", () =>
       [
@@ -198,8 +252,11 @@
     }
     find(".mx-options-toggle").click();
     const surface = await until("brain options", () =>
-      find(".mx-options input"),
+      find('.mx-options [aria-label="Brain surface opacity"]'),
     );
+    // At 200% zoom the options can push the whole canvas below the fold.
+    // Bring it back into the paintable region before sampling changed pixels.
+    canvas.scrollIntoView({ block: "center", behavior: "instant" });
     function opacity(value) {
       surface.value = value;
       surface.dispatchEvent(new Event("input", { bubbles: true }));
