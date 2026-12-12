@@ -7303,18 +7303,14 @@ const pipelineHistoryTime = `(substr(created_at,1,19)||'.'||substr(rtrim(substr(
 // PipelineHistoryReader is a passive operator view. Visibility is checked before
 // decryption and before selecting the continuation, including the lookahead row.
 type PipelineHistoryReader interface {
-	ListPipelineHistory(context.Context, int, string, func(string, string) bool) ([]*PipelineMessage, string, error)
-	ListAgentPipelineHistory(context.Context, int, string, func(string, string) bool, PipelineParticipant) ([]*PipelineMessage, string, error)
+	ReadPipelineHistory(context.Context, int, string, func(string, string) bool, *PipelineParticipant, string) ([]*PipelineMessage, string, error)
 	VisiblePipelineStats(context.Context, func(string, string) bool) (map[string]int, error)
 }
 
 var ErrPipelineHistoryCursor = errors.New("invalid message history cursor")
 
 func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool) ([]*PipelineMessage, string, error) {
-	if limit < 1 || limit > 100 || visible == nil {
-		return nil, "", errors.New("invalid message history request")
-	}
-	return s.pipelinePage(ctx, "", limit, cursor, visible, nil)
+	return s.ReadPipelineHistory(ctx, limit, cursor, visible, nil, "")
 }
 
 type PipelineParticipant struct {
@@ -7323,11 +7319,16 @@ type PipelineParticipant struct {
 }
 
 func (s *SQLiteStore) ListAgentPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool, participant PipelineParticipant) ([]*PipelineMessage, string, error) {
-	if limit < 1 || limit > 100 || visible == nil || participant.AgentID == "" ||
-		(participant.Direction != "sent" && participant.Direction != "received") {
-		return nil, "", errors.New("invalid agent history request")
+	return s.ReadPipelineHistory(ctx, limit, cursor, visible, &participant, "")
+}
+
+// ReadPipelineHistory applies delivery and local endpoint filters before paging.
+func (s *SQLiteStore) ReadPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool, participant *PipelineParticipant, status string) ([]*PipelineMessage, string, error) {
+	if limit < 1 || limit > 100 || visible == nil || (participant != nil &&
+		(participant.AgentID == "" || (participant.Direction != "sent" && participant.Direction != "received"))) {
+		return nil, "", errors.New("invalid message history request")
 	}
-	return s.pipelinePage(ctx, "", limit, cursor, visible, &participant)
+	return s.pipelinePage(ctx, status, limit, cursor, visible, participant)
 }
 
 func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int, cursor string, visible func(string, string) bool, participant *PipelineParticipant) ([]*PipelineMessage, string, error) {

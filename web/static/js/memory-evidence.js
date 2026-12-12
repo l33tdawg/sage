@@ -356,6 +356,7 @@ async function messagePage(
     const {
       items,
       participant: returned,
+      status: returnedStatus,
       next_cursor: next = "",
       has_more: more,
     } = await fetchPipeline({
@@ -364,11 +365,16 @@ async function messagePage(
       cursor,
       signal,
       participant,
+      status: attempt.status,
     });
     if (
       !Array.isArray(items) ||
       items.length > limit ||
       items.some((m) => !m || typeof m.pipe_id !== "string" || !m.pipe_id) ||
+      (attempt.status &&
+        (returnedStatus !== attempt.status ||
+          typeof more !== "boolean" ||
+          items.some((m) => m.status !== attempt.status))) ||
       (participant &&
         (returned?.agent_id !== participant.agent_id ||
           returned?.direction !== participant.direction ||
@@ -410,6 +416,7 @@ async function messagePage(
         checked,
         path: [...path.slice(0, -1), cursor],
         legacy: more === undefined,
+        focusFilter: attempt.focusFilter,
       };
     }
     visited.add(next);
@@ -832,6 +839,18 @@ function DeliveryMonitor({ sse, newest, refresh, unavailable, paused, pause }) {
   </section>`;
 }
 
+function ResetDelivery({ status, setStatus, load }) {
+  if (!status) return null;
+  return html`<button
+    onClick=${() => {
+      setStatus("");
+      load([""], false, "", true);
+    }}
+  >
+    Clear delivery filter
+  </button>`;
+}
+
 function MessageSearch({
   paused,
   pause,
@@ -852,21 +871,28 @@ function MessageSearch({
   load,
 }) {
   const { index, next, path, checked, legacy } = page;
-  const matches = matching(index, record, query, only);
-  const results = status
-    ? matches.filter(({ message }) => message.status === status)
-    : matches;
-  const filtered = !!page.pair || only || !!query.trim() || !!status;
+  const results = matching(index, record, query, only, status);
+  const filtered = !!page.pair || only || !!query.trim();
+  const filter = useRef();
+  useLayoutEffect(() => {
+    if (page.focusFilter) filter.current?.focus();
+  }, []);
+  function changeStatus(value) {
+    setStatus(value);
+    if (!legacy) load([""], false, value, true);
+  }
   return html`
     ${!record && !page.pair && !page.participant && html`<${DeliveryMonitor} paused=${paused} pause=${pause} sse=${sse} newest=${path.length === 1} refresh=${refresh} unavailable=${unavailable} />`}
     <div class="mx-delivery">
       <select
+        title="Filter retained messages by delivery status"
         aria-label="Delivery status"
         value=${status}
-        onChange=${(e) => setStatus(e.target.value)}
+        ref=${filter}
+        onChange=${(e) => changeStatus(e.target.value)}
       >
-        <option value="">All statuses · ${matches.length}</option>
-        ${deliveryStates.map((s) => html`<option value=${s}>${s[0].toUpperCase() + s.slice(1)} · ${matches.filter(({ message }) => message.status === s).length}</option>`)}
+        <option value="">All delivery statuses</option>
+        ${deliveryStates.map((s) => html`<option value=${s}>${s[0].toUpperCase() + s.slice(1)}</option>`)}
       </select>
       ${
         !record &&
@@ -876,7 +902,7 @@ function MessageSearch({
           find=${(id) => {
             setStatus("");
             setQuery(id);
-            load();
+            load([""], false, "");
           }}
         />`
       }
@@ -890,7 +916,8 @@ function MessageSearch({
     />
     ${record && !sourceScope && (!taskScope || page.pair) && html`<label><input type="checkbox" checked=${only} onChange=${(e) => setOnly(e.target.checked)} /> Only references to this memory</label>`}
     <small role="status"
-      >${results.length} of ${index.length} on this
+      >${status && !legacy ? "Retained history · " + status + " · " : ""}${results.length}
+      of ${index.length} on this
       page${path.length === 1 ? " · Newest messages" : " · Older messages"}${checked > index.length ? " · Checked " + checked + " messages" : ""}</small
     >
     <div class="mx-message-pages">
@@ -988,13 +1015,23 @@ function Evidence({ request, records, close, select, sse }) {
   const [paused, pause] = useState(false);
   const [attempt, retry] = useState({ path: [""] });
   async function refresh(signal, canReplace) {
-    const data = await messagePage(records, null, { path: [""] }, signal);
+    const data = await messagePage(
+      records,
+      null,
+      { path: [""], status },
+      signal,
+    );
     if (!signal.aborted && canReplace())
       setState((current) => (current.data ? { data } : current));
   }
-  function load(path = [""], scan = false) {
+  function load(
+    path = [""],
+    scan = false,
+    delivery = status,
+    focusFilter = false,
+  ) {
     setState({ loading: true });
-    retry({ path, scan, query, only, status });
+    retry({ path, scan, query, only, status: delivery, focusFilter });
     dialog.current.scrollTop = 0;
     dialog.current.querySelector("h2").focus({ preventScroll: true });
   }
@@ -1046,7 +1083,7 @@ function Evidence({ request, records, close, select, sse }) {
     setQuery("");
     setOnly(!event);
     setScope({ event });
-    load();
+    load([""], false, "");
   }
   function backToHistory() {
     restore.current = scope.event?.sequence || "task";
@@ -1130,6 +1167,7 @@ function Evidence({ request, records, close, select, sse }) {
           ? html`<p role="status">Loading…</p>`
           : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
+              ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
               <button onClick=${() => load()}>
                 ${state.failed ? "Try again" : "Refresh records"}
               </button>`
@@ -1144,9 +1182,14 @@ export function TrailMessages({ target, read, focus }) {
     [status, setStatus] = useState("");
   const [attempt, retry] = useState({ path: [""] });
   const [state, set] = useState(null);
-  function load(path = [""], scan = false) {
+  function load(
+    path = [""],
+    scan = false,
+    delivery = status,
+    focusFilter = false,
+  ) {
     set(null);
-    retry({ path, scan, query, status, only: true });
+    retry({ path, scan, query, status: delivery, only: true, focusFilter });
     focus();
   }
   useLayoutEffect(() => {
@@ -1188,6 +1231,7 @@ export function TrailMessages({ target, read, focus }) {
     return html`<p role="alert">
         Couldn’t verify the source or its messages. Check access and try again.
       </p>
+      <${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />
       <button onClick=${() => load()}>Try again</button>`;
   return html`<p>
       <strong

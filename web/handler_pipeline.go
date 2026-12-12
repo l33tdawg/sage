@@ -227,7 +227,9 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 	q := r.URL.Query()
 	scoped := q.Has("agent_id") || q.Has("direction")
 	if q.Has("history") || q.Has("cursor") || scoped {
-		if q.Get("history") != "1" || q.Has("status") {
+		status := q.Get("status")
+		if q.Get("history") != "1" || (q.Has("status") && (len(q["status"]) != 1 ||
+			!slices.Contains([]string{"pending", "claimed", "completed", "expired", "failed"}, status))) {
 			writeError(w, http.StatusBadRequest, "Invalid history request")
 			return
 		}
@@ -244,8 +246,10 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 		response := map[string]any{}
-		var items []*store.PipelineMessage
-		var next string
+		var participant *store.PipelineParticipant
+		if status != "" {
+			response["status"] = status
+		}
 		if scoped {
 			p := store.PipelineParticipant{AgentID: q.Get("agent_id"), Direction: q.Get("direction")}
 			if len(q["agent_id"]) != 1 || len(q["direction"]) != 1 || strings.TrimSpace(p.AgentID) == "" ||
@@ -268,11 +272,10 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 				writeError(w, http.StatusNotFound, "Agent unavailable")
 				return
 			}
-			items, next, err = pager.ListAgentPipelineHistory(ctx, limit, q.Get("cursor"), h.pipelineVisibility(), p)
+			participant = &p
 			response["participant"] = p
-		} else {
-			items, next, err = pager.ListPipelineHistory(ctx, limit, q.Get("cursor"), h.pipelineVisibility())
 		}
+		items, next, err := pager.ReadPipelineHistory(ctx, limit, q.Get("cursor"), h.pipelineVisibility(), participant, status)
 		if errors.Is(err, store.ErrPipelineHistoryCursor) {
 			writeError(w, http.StatusBadRequest, "Invalid history cursor")
 			return

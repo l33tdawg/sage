@@ -2576,10 +2576,11 @@ test("delivery status follows the query across older pages and survives cancelle
         items: [
           {
             pipe_id: "example-" + n,
-            status: n === 1 ? "claimed" : "pending",
-            payload: n === 0 ? "Other" : "Review",
+            status: params.get("status") || "claimed",
+            payload: n === 2 ? "Review" : "Other",
           },
         ],
+        status: params.get("status"),
         has_more: n < 2,
         next_cursor: n < 2 ? String(n + 1) : "",
       },
@@ -2592,15 +2593,18 @@ test("delivery status follows the query across older pages and survives cancelle
   );
   await page.getByText("Search messages", { exact: true }).click();
   const status = page.getByLabel("Delivery status");
-  await status.selectOption("pending");
   const search = page.getByRole("dialog").getByRole("searchbox");
   await search.fill("Review");
+  await status.selectOption("pending");
+  await expect(status).toBeFocused();
+  await expect(search).toHaveValue("Review");
   await page.getByText("Search older messages", { exact: true }).click();
   await expect(page.locator(".mx-evidence summary")).toHaveCount(1);
   expect(seen).toEqual([
     { history: "1", limit: "100" },
-    { history: "1", limit: "25", cursor: "1" },
-    { history: "1", limit: "25", cursor: "2" },
+    { history: "1", limit: "100", status: "pending" },
+    { history: "1", limit: "25", cursor: "1", status: "pending" },
+    { history: "1", limit: "25", cursor: "2", status: "pending" },
   ]);
   const start = page.getByRole("button", { name: "New note" });
   await start.click();
@@ -2901,6 +2905,7 @@ test("agent history preserves direction, identity, keyboard return and remote pr
     if (failure === "denied") return r.fulfill({ status: 403 });
     return r.fulfill({
       json: {
+        status: params.status,
         participant:
           failure === "legacy"
             ? undefined
@@ -2921,6 +2926,8 @@ test("agent history preserves direction, identity, keyboard return and remote pr
   await expect(dialog.locator(".mx-totals")).toHaveCount(0);
   await expect(dialog.getByText("New note")).toHaveCount(0);
   await dialog.getByRole("searchbox").fill("North previous");
+  await dialog.getByLabel("Delivery status").selectOption("pending");
+  await expect(dialog.getByLabel("Delivery status")).toBeFocused();
   await dialog.getByText("Search older messages").click();
   await dialog.locator("summary").click();
   await expect(dialog).toContainText("Previous evaluation");
@@ -2929,6 +2936,14 @@ test("agent history preserves direction, identity, keyboard return and remote pr
     { history: "1", limit: "100", agent_id: "Lin", direction: "sent" },
     {
       history: "1",
+      limit: "100",
+      agent_id: "Lin",
+      direction: "sent",
+      status: "pending",
+    },
+    {
+      history: "1",
+      status: "pending",
       limit: "25",
       agent_id: "Lin",
       direction: "sent",
@@ -5620,10 +5635,12 @@ test("source trail searches full off-map text and replies, rechecks pages and re
   });
   await page.route("**/dashboard/pipeline?**", (r) => {
     pages++;
-    const older = new URL(r.request().url()).searchParams.has("cursor");
+    const params = new URL(r.request().url()).searchParams;
+    const older = params.has("cursor") || params.get("status") === "completed";
     return r.fulfill({
       json: older
         ? {
+            status: params.get("status"),
             items: [
               {
                 pipe_id: "reply-message-id-1",
@@ -5675,13 +5692,18 @@ test("source trail searches full off-map text and replies, rechecks pages and re
     await expect(d.locator("details[open]").getByText(label)).toBeVisible();
   await expect(d.getByRole("searchbox")).toHaveValue("Follow");
   expect(reads).toBe(5);
+  await d.getByLabel("Delivery status").selectOption("completed");
+  await expect(d.getByLabel("Delivery status")).toBeFocused();
+  await expect(d.getByRole("searchbox")).toHaveValue("Follow");
+  await expect(d.locator("summary")).toHaveCount(1);
+  expect(reads).toBe(7);
   await d.getByText("Back to source trail").click();
   await expect(search).toBeFocused();
   await expect(d.locator(".mx-full-record")).toContainText(pipeId);
   denied = true;
   await search.click();
   await expect(d.getByRole("alert")).toBeVisible();
-  expect(pages).toBe(2);
+  expect(pages).toBe(3);
   await d.getByText("Back to source trail").click();
   await expect(d.getByRole("alert")).toContainText("source trail");
   await expect(d).not.toContainText(pipeId);
@@ -7115,4 +7137,36 @@ test("library on a narrow screen exposes scope, clears filters independently and
   await expect(page.locator("aside blockquote")).toHaveText(
     "First observation",
   );
+});
+
+test("delivery filter never presents an unconfirmed or mixed history page", async ({
+  page,
+}) => {
+  await open(page);
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    const status = new URL(r.request().url()).searchParams.get("status");
+    return r.fulfill({
+      json: {
+        status: status === "failed" ? undefined : status,
+        has_more: false,
+        items: [
+          {
+            pipe_id: "message-1",
+            status: status === "failed" ? "failed" : "pending",
+            payload: status ? "Unverified result" : "Original message",
+          },
+        ],
+      },
+    });
+  });
+  await page.getByText("Search messages", { exact: true }).click();
+  const d = page.locator("dialog.mx-evidence");
+  for (const state of ["failed", "completed"]) {
+    await d.getByLabel("Delivery status").selectOption(state);
+    await expect(d.getByRole("alert")).toBeVisible();
+    await expect(d).not.toContainText("Unverified result");
+    await d.getByText("Clear delivery filter").click();
+    await expect(d.getByLabel("Delivery status")).toBeFocused();
+    await expect(d.locator("details")).toContainText("Original message");
+  }
 });

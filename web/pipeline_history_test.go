@@ -234,10 +234,12 @@ func TestPipelineParticipantHistory(t *testing.T) {
 		}
 		var body struct {
 			Participant store.PipelineParticipant
+			Status      string
 			Items       []pipelineItemView
 			Next        string `json:"next_cursor"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		require.Equal(t, req.URL.Query().Get("status"), body.Status)
 		require.Equal(t, agent, body.Participant.AgentID)
 		require.Equal(t, req.URL.Query().Get("direction"), body.Participant.Direction)
 		require.Len(t, body.Items, 1)
@@ -261,6 +263,22 @@ func TestPipelineParticipantHistory(t *testing.T) {
 			require.Empty(t, first.FromName)
 			require.Equal(t, "a", last.PipeID)
 		}
+	}
+	// Claim the two oldest local messages. Newer pending messages and
+	// federated ID collisions must not consume the requested slot.
+	require.NoError(t, f.sql.ClaimPipeline(context.Background(), "a", agent))
+	require.NoError(t, f.sql.ClaimPipeline(context.Background(), "b", peer))
+	for direction, id := range map[string]string{"received": "a", "sent": "b"} {
+		q := "agent_id=" + agent + "&direction=" + direction + "&status=claimed"
+		got, next := read("current-root", q, 200)
+		require.Equal(t, id, got.PipeID)
+		require.Equal(t, "claimed", got.Status)
+		require.Empty(t, next)
+		read("member", q, 403)
+		read("current-root", q+"&status=pending", 400)
+	}
+	for _, invalid := range []string{"", "unknown", "PENDING"} {
+		read("current-root", "status="+invalid, 400)
 	}
 	read("current-root", "agent_id="+agent, 400)
 	read("current-root", "direction=received", 400)

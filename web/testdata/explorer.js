@@ -593,23 +593,30 @@
       .close();
     await until("closed history", () => !find(".mx-changes"));
     button("Search messages").click();
-    const lookup = await until("message lookup", () =>
+    let lookup = await until("message lookup", () =>
       find('.mx-evidence input[type="search"]'),
     );
     await until("visible totals beyond the first page", () =>
       find(".mx-totals")?.textContent.includes("101 retained"),
     );
     lookup.value = "Original evaluation";
-    const status = find('.mx-evidence select[aria-label="Delivery status"]');
-    status.value = "completed";
-    status.dispatchEvent(new Event("change", { bubbles: true }));
     lookup.dispatchEvent(new Event("input", { bubbles: true }));
-    (
-      await until("older search", () => button("Search older messages"))
-    ).click();
-    const older = await until("older match", () =>
+    await until("no match on the unfiltered first page", () =>
+      !find(".mx-evidence details") && button("Search older messages"),
+    );
+    const delivery = () =>
+      find('.mx-evidence select[aria-label="Delivery status"]');
+    delivery().value = "completed";
+    delivery().dispatchEvent(new Event("change", { bubbles: true }));
+    const older = await until("completed match beyond the newest 100", () =>
       find(".mx-evidence details"),
     );
+    const status = delivery();
+    lookup = find('.mx-evidence input[type="search"]');
+    if (document.activeElement !== status || button("Search older messages"))
+      throw Error(
+        "Expected the first completed page with delivery filter focused",
+      );
     if (
       !older.textContent.includes("fixture-000") ||
       !older.textContent.includes("Original evaluation")
