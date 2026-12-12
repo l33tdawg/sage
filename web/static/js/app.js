@@ -1,6 +1,8 @@
 import { MemoryExplorer } from './memory-explorer.js?v=2';
 import { Evidence } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
+import { ForgetReview } from './memory-forget.js?v=1';
+import { MemoryTags } from './memory-tags.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
@@ -1320,7 +1322,9 @@ function SmartTooltipLayer() {
             // HelpTip already renders its own contextual popup. Letting the
             // delegated layer also consume its aria-label would show two
             // overlapping tooltips for the same question-mark control.
-            return el && !el.classList.contains('help-tip-trigger') ? el : null;
+            // The library disclosure already displays its action; a delayed
+            // tooltip can name the previous state after the card toggles.
+            return el && !el.matches('.help-tip-trigger, .library-inspect') ? el : null;
         };
         const copyFor = (el) => {
             const native = el.getAttribute('title');
@@ -2926,7 +2930,7 @@ function TagEditor({ memoryId }) {
     `;
 }
 
-function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline }) {
+function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline, governed }) {
     const [agentInfo, setAgentInfo] = useState(null);
     const [visible, setVisible] = useState(false);
     const [lastMemory, setLastMemory] = useState(null);
@@ -3045,8 +3049,8 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
                         ` : html`
                             <span style="display:inline-flex;align-items:center;gap:8px;">
                                 <span class="domain-badge" style=${inline ? '' : `background: ${color}20; color: ${color};`}>${domainOverride || m.domain}</span>
-                                <button class="btn-link" style="background:none;border:none;color:var(--primary);cursor:pointer;font-size:11px;padding:0;" title="Move this memory to a different domain"
-                                    onClick=${() => { setDomainInput(domainOverride || m.domain || ''); setEditingDomain(true); }}>Change</button>
+                                ${!governed && html`<button class="btn-link" style="background:none;border:none;color:var(--primary);cursor:pointer;font-size:11px;padding:0;" title="Move this memory to a different domain"
+                                    onClick=${() => { setDomainInput(domainOverride || m.domain || ''); setEditingDomain(true); }}>Change</button>`}
                             </span>
                         `}
                     </div>
@@ -3113,14 +3117,14 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
                     `}
                 </div>
 
-                <div class="detail-section" style="margin-top: 16px;">
+                ${!governed && html`<div class="detail-section" style="margin-top: 16px;">
                     <label>Tags</label>
                     ${html`<${TagEditor} memoryId=${m.id || m.memory_id} />`}
                 </div>
 
                 <div class="detail-section" style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border);">
                     <button class="btn btn-danger" onClick=${handleDelete}>Forget memory…</button>
-                </div>
+                </div>`}
     `;
 
     // Inline mode: render the detail body directly inside an expanded search card
@@ -3824,11 +3828,11 @@ function Combobox({ value, onInput, onSelect, options, placeholder, onEnter, sty
 
 // Inspect a library record by identity, even when it is outside the map.
 // Keep the dialog inside its result so discarding results also drops evidence.
-function LibraryEvidence({ memory }) {
+function LibraryEvidence({ memory, forget, reload }) {
     const [request, setRequest] = useState(null);
     const record = {
         id: memory.memory_id, domain: memory.domain_tag, agent: memory.submitting_agent,
-        agent_label: memory.agent_label, memory_type: memory.memory_type,
+        agent_label: memory.agent_label, agent_is_root: memory.agent_is_root, memory_type: memory.memory_type,
         content: memory.content, tags: Array.isArray(memory.tags) ? memory.tags : [],
     };
     const inspect = kind => event => {
@@ -3840,15 +3844,25 @@ function LibraryEvidence({ memory }) {
         <button class="btn" onClick=${inspect('sources')}>View source trail</button>
         ${record.memory_type === 'task' && html`<button class="btn" onClick=${inspect('task')}>Task ownership</button>`}
         <button class="btn" onClick=${inspect('messages')}>Find message references</button>
+        ${forget && html`<div class="library-manage" role="group" aria-label="Manage memory">
+            <button class="btn" onClick=${inspect('tags')}>Edit tags</button>
+            ${forget.previous(record.id)
+                ? html`<small>Forget request · ${forget.previous(record.id)}</small>`
+                : html`<button class="btn" disabled=${forget.sending} onClick=${inspect('forget')}>Review forget request</button>`}
+        </div>`}
         ${request && html`<div class="memory-explorer mx-board-overlay">
-            ${request.kind === 'sources'
+            ${request.kind === 'tags'
+                ? html`<${MemoryTags} record=${request.record} close=${changed => { close(); if (changed) reload(); }} />`
+                : request.kind === 'forget'
+                ? html`<${ForgetReview} record=${request.record} close=${close} send=${forget.send} />`
+                : request.kind === 'sources'
                 ? html`<${SourceTrail} record=${request.record} close=${close} />`
                 : html`<${Evidence} request=${request} records=${[request.record]} close=${close} select=${close} />`}
         </div>`}
     </div>`;
 }
 
-function SearchPage({ initial, back }) {
+function SearchPage({ initial, back, forget, sse }) {
     const [query, setQuery] = useState(initial?.query || '');
     const [results, setResults] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -3908,7 +3922,9 @@ function SearchPage({ initial, back }) {
     }
     const bulkMoveDomain = () => { const d = bulkDomain.trim(); if (!d) return; runBulk(ids => bulkUpdateMemories(ids, { domain: d }), `Moved %n memories to ${d}`); };
     const bulkAddTag = () => { const t = bulkTag.trim(); if (!t) return; runBulk(ids => bulkUpdateMemories(ids, { addTags: [t] }), `Tagged %n memories "${t}"`); };
+    const forgetBlocked = forget && (forget.sending || [...selected].some(id => forget.previous(id)));
     const bulkForget = async () => {
+        if (forgetBlocked) return;
         const ids = Array.from(selected);
         if (!ids.length) return;
         // Double-confirm when any selected memory is a durable fact.
@@ -3986,9 +4002,33 @@ function SearchPage({ initial, back }) {
         loadMemories(query, initialAgent, domainFilter);
         fetchAgents().then(data => setAgents(data.agents || [])).catch(() => {});
         fetchStats().then(data => { if (data.by_domain) setDomains(Object.keys(data.by_domain).sort()); }).catch(() => {});
-        fetchTags().then(data => setAllTags(data.tags || [])).catch(() => {});
+        refreshTags();
         return () => clearTimeout(searchTimer.current); // drop any pending debounced search on unmount
     }, []);
+
+    function reloadLibrary() {
+        loadMemories(query, agentFilter, domainFilter, tagFilter);
+        refreshTags();
+    }
+    const tagSeq = useRef(0);
+    function refreshTags() {
+        const seq = ++tagSeq.current;
+        setAllTags([]);
+        fetchTags().then(data => {
+            if (seq === tagSeq.current) setAllTags(data.tags || []);
+        }).catch(() => {});
+    }
+    useLayoutEffect(() => {
+        if (!forget) return;
+        forget.refresh.current = reloadLibrary;
+        return () => { forget.refresh.current = null; };
+    });
+    useLayoutEffect(() => {
+        if (!sse || !forget) return;
+        const off = ['access', 'forget', 'recovery'].map(name =>
+            sse.on(name, () => forget.refresh.current?.()));
+        return () => off.forEach(unsubscribe => unsubscribe());
+    }, [sse, forget?.refresh]);
 
     async function loadMemories(search, agent, domain, tag, status = statusFilter, from = dateRange.from, to = dateRange.to, sort = sortOrder, cursor = '') {
         clearTimeout(searchTimer.current);
@@ -4203,6 +4243,9 @@ function SearchPage({ initial, back }) {
                 <h2>Memory library <${PageHelp} section="search" label="Search & Import guide" /></h2>
                 ${back && html`<button class="btn" onClick=${back}>Back to map</button>`}
             </div>
+            ${forget && html`<div class="memory-explorer mx-board-overlay">
+                ${forget.notice(id => results.some(m => m.memory_id === id))}
+            </div>`}
             ${back && html`<p class="library-scope">Search beyond the map by content or domain. The map’s timeline and thread filters don’t apply here.</p>`}
             <input class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search by content or domain"
                    value=${query} onInput=${handleSearch} />
@@ -4217,9 +4260,10 @@ function SearchPage({ initial, back }) {
                     <option value="proposed">Proposed</option>
                     <option value="deprecated">Deprecated (audit)</option>
                 </select>
-                ${allTags.length > 0 && html`
+                ${(allTags.length > 0 || tagFilter) && html`
                     <select class="filter-select" aria-label="Filter memories by tag" value=${tagFilter} onChange=${handleTagFilter}>
                         <option value="">All tags</option>
+                        ${tagFilter && !allTags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>${tagFilter}</option>`}
                         ${allTags.map(t => html`<option value=${t.tag}>${t.tag} (${t.count})</option>`)}
                     </select>
                 `}
@@ -4280,7 +4324,8 @@ function SearchPage({ initial, back }) {
                         <input class="filter-select" style="min-width:110px;" placeholder="Add tag..." value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') bulkAddTag(); }} />
                         <button class="btn" disabled=${bulkBusy || !bulkTag.trim()} onClick=${bulkAddTag}>Tag</button>
                         <button class="btn" disabled=${bulkBusy || xferring} title="Transfer the full RBAC ownership of the selected memories' domain(s) to another agent (moves the whole domain, not just the selection)" onClick=${startSelectionTransfer}>Transfer to agent…</button>
-                        <button class="btn btn-danger" disabled=${bulkBusy} onClick=${bulkForget}>Forget</button>
+                        <button class="btn btn-danger" disabled=${bulkBusy || forgetBlocked} onClick=${bulkForget}>Forget</button>
+                        ${forgetBlocked && html`<small>Check the existing forget request before submitting another.</small>`}
                         <button class="btn btn-secondary" style="margin-left:auto;" onClick=${clearSelection}>Clear</button>
                     </div>
                 `}
@@ -4311,8 +4356,8 @@ function SearchPage({ initial, back }) {
                         </div>
                         ${isOpen && html`
                             <div class="memory-card-detail" onClick=${e => e.stopPropagation()}>
-                                ${m.status === 'committed' && html`<${LibraryEvidence} memory=${m} />`}
-                                <${MemoryDetail} inline=${true} memory=${{
+                                ${m.status === 'committed' && html`<${LibraryEvidence} memory=${m} forget=${forget} reload=${reloadLibrary} />`}
+                                <${MemoryDetail} inline=${true} governed=${!!forget} memory=${{
                                     id: m.memory_id,
                                     content: m.content,
                                     domain: m.domain_tag,
@@ -14202,10 +14247,10 @@ function ExplorerPage({ sse }) {
     const [setup, setSetup] = useState(null);
     const [library, setLibrary] = useState(false);
     const [initial, setInitial] = useState(null);
-    if (library) return html`<${SearchPage} initial=${initial} back=${() => setLibrary(false)} />`;
     const close = () => setSetup(null);
     return html`
         <${MemoryExplorer} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
+            renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         ${setup === 'choose' && html`<${ConnectToolModal}
             onOpenChatGPT=${() => setSetup('chatgpt')} onClose=${close} />`}

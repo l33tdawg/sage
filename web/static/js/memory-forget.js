@@ -64,7 +64,10 @@ async function submit(id, review) {
 
 // Keep receipts above Workspace: a forget event can clear it before the
 // HTTP response arrives. Never deduce a verdict from a missing map node.
-function useForget(snapshot, reload) {
+function useForget() {
+  // Resolve the refresh target at completion, not at submission. The user
+  // may have navigated between the library and the map while awaiting consensus.
+  const refresh = useRef();
   const locks = useRef(new Map());
   const [notice, setNotice] = useState(null);
   const [sending, setSending] = useState(false);
@@ -83,20 +86,21 @@ function useForget(snapshot, reload) {
     else locks.current.set(id, status);
     setSending(false);
     setNotice({ id, status });
-    reload();
+    refresh.current?.();
   }
   return {
     send,
+    refresh,
     sending,
     previous: (id) => messages[locks.current.get(id)],
-    notice:
+    notice: (visible) =>
       notice &&
       html`<section class="mx-receipt" aria-label="Forget request">
         <div class="mx-row">
           <strong tabindex="-1" ref=${title}>Forget request</strong
           >${!sending && html`<button onClick=${() => setNotice(null)}>Dismiss</button>`}
         </div>
-        ${snapshot?.entries?.some((n) => n.id === notice.id) && html`<small>Memory ${notice.id}</small>`}
+        ${visible(notice.id) && html`<small>Memory ${notice.id}</small>`}
         <p role="status">${messages[notice.status]}</p>
       </section>`,
   };
@@ -144,7 +148,7 @@ function ForgetReview({ record, send, close }) {
         ? html`<p role="status">Checking the ledger…</p>`
         : !review
           ? html`<p role="alert">
-              Could not verify a committed memory. Refresh the map and check
+              Could not verify a committed memory. Refresh the view and check
               access.
             </p>`
           : html` <small

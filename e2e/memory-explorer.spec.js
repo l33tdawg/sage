@@ -1870,3 +1870,107 @@ for (const [status, json, expected] of [
     await expect(page.locator(".mx-receipt")).toContainText(expected);
   });
 }
+
+test("off-map governance survives navigation and clears the open editor on access loss", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  let denied = false,
+    pending,
+    tags = ["archive"],
+    writes = [];
+  await page.route("**/memory/list?**", (r) =>
+    denied
+      ? r.fulfill({ status: 403 })
+      : r.fulfill({ json: { memories: [libraryTask] } }),
+  );
+  await page.route(`**/memory/${taskId}/lineage`, (r) =>
+    r.fulfill({
+      json: {
+        chain_id: "local",
+        record: {
+          id: taskId,
+          domain: "Design",
+          author: "Atlas",
+          content: libraryTask.content,
+          status: "committed",
+          content_hash: "b".repeat(64),
+        },
+        sources: [],
+        derivatives: [],
+        signers: [],
+      },
+    }),
+  );
+  await page.route(`**/memory/${taskId}/tags`, (r) => {
+    if (r.request().method() === "PUT") {
+      const body = r.request().postDataJSON();
+      writes.push(body);
+      tags = body.tags;
+    }
+    return r.fulfill({ json: { memory_id: taskId, tags, status: "updated" } });
+  });
+  await page.route(`**/memory/${taskId}/forget`, (r) => {
+    pending = r;
+    writes.push(r.request().postDataJSON());
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await page.setViewportSize({ width: 390, height: 820 });
+  await button("Search library").click();
+  await button("Inspect details").click();
+  await expect(button("Forget memory…")).toHaveCount(0);
+  await expect(button("Change")).toHaveCount(0);
+  await button("Edit tags").click();
+  await page.getByLabel("Memory tags").fill("verified");
+  await button("Add").click();
+  await button("Save tags").click();
+  await expect(page.getByRole("dialog")).toContainText("Tags saved.");
+  await button("Close").click();
+  await button("Inspect details").click();
+  await button("Review forget request").click();
+  await expect(page.getByRole("dialog")).toContainText(libraryTask.content);
+  expect(
+    await page
+      .getByRole("dialog")
+      .evaluate((d) => d.scrollWidth <= d.clientWidth),
+  ).toBe(true);
+  await button("Submit forget request").click();
+  await expect(page.locator(".mx-receipt")).toContainText("Submitting");
+  await button("Back to map").click();
+  await expect(page.locator(".mx-list button")).toHaveCount(4);
+  await expect(page.locator(".mx-receipt")).not.toContainText(taskId);
+  await pending.fulfill({
+    status: 202,
+    json: { status: "confirmation_pending" },
+  });
+  await expect(page.locator(".mx-receipt")).toContainText(
+    "Confirmation pending",
+  );
+  await button("Search library").click();
+  await expect(page.locator(".mx-receipt")).toContainText(taskId);
+  await button("Dismiss").click();
+  await button("Inspect details").click();
+  await expect(page.locator(".library-evidence")).toContainText(
+    "Confirmation pending",
+  );
+  await expect(button("Review forget request")).toHaveCount(0);
+  await page.getByLabel("Select all loaded results").check();
+  await expect(button("Forget")).toBeDisabled();
+  await button("Edit tags").click();
+  await expect(button("Remove tag verified")).toBeVisible();
+  denied = true;
+  await send("access");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".search-page")).not.toContainText(
+    libraryTask.content,
+  );
+  await expect(page.locator(".search-page").getByRole("alert")).toBeVisible();
+  expect(writes).toEqual([
+    {
+      tags: ["archive", "verified"],
+      expected_tags: ["archive"],
+      content_hash: "b".repeat(64),
+    },
+    { chain_id: "local", content_hash: "b".repeat(64) },
+  ]);
+});

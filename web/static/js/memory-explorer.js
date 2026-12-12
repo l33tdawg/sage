@@ -641,11 +641,23 @@ function useGraph(sse) {
   return { snapshot, connected, busy, reload: () => refresh.current?.() };
 }
 
-function MemoryExplorer({ connect, library, initial, sse }) {
+function MemoryExplorer({ renderLibrary, ...props }) {
+  const forget = useForget();
+  return renderLibrary
+    ? renderLibrary(forget)
+    : html`<${ExplorerMap} ...${props} forget=${forget} />`;
+}
+
+function ExplorerMap({ connect, library, initial, sse, forget }) {
   const { snapshot, connected, busy, reload } = useGraph(sse);
-  const forget = useForget(snapshot, reload);
+  useLayoutEffect(() => {
+    forget.refresh.current = reload;
+    return () => {
+      forget.refresh.current = null;
+    };
+  }, [forget.refresh, reload]);
   return html`<div class="memory-explorer">
-    ${forget.notice}
+    ${forget.notice((id) => snapshot?.entries?.some((n) => n.id === id))}
     ${
       snapshot === null
         ? html`<p role="status">Loading committed memories…</p>`

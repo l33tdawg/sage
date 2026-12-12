@@ -1262,6 +1262,17 @@ body {
 }
 .search-page .memory-card .confidence-value { color: var(--text) !important; }
 .library-evidence { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.library-manage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 4px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+.library-manage small { flex: 1 1 180px; line-height: 1.5; }
 .library-count, .library-author {
     font-size: 13px;
     color: var(--text-dim);
