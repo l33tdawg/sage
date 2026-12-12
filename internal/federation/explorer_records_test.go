@@ -89,26 +89,52 @@ func (f *ExplorerRecords) Check(t *testing.T, ctx context.Context, stage string)
 	t.Log("Record checks:", stage)
 	source, dest := f.host.syncStore(), f.guest.syncStore()
 	chain := f.host.localChainID
+	if stage == "resubscribed" || stage == "repaired" {
+		published, err := source.GetDirectionalSyncDomains(ctx, f.guest.localChainID, store.SyncDirectionLocalPublish)
+		require.NoError(t, err)
+		subscribed, err := dest.GetDirectionalSyncDomains(ctx, chain, store.SyncDirectionLocalSubscribe)
+		require.NoError(t, err)
+		if stage == "resubscribed" {
+			require.Equal(t, []string{"reports"}, published)
+			require.Equal(t, []string{"reports"}, subscribed)
+			// Leave reports-later eligible but undelivered when the operator revokes.
+			return
+		}
+		require.Empty(t, published)
+		require.Empty(t, subscribed)
+	}
+	if stage == "suspended" {
+		seedPublishedCommitted(t, source, f.host.badger, "reports-held", "reports", "Report filed during pause")
+	}
 	if stage == "withdrawn" {
 		seedPublishedCommitted(t, source, f.host.badger, "reports-later", "reports", "Later report after withdrawal")
 	}
 	if stage != "revoked" {
-		f.checkRead(t, ctx, "research", stage != "paired" && stage != "paused")
-		f.checkRead(t, ctx, "reports", stage == "offered" || stage == "subscribed")
+		f.checkRead(t, ctx, "research", stage != "paired" && stage != "repaired" && stage != "paused" && stage != "suspended")
+		f.checkRead(t, ctx, "reports", stage == "offered" || stage == "subscribed" || stage == "resumed")
 	}
 	f.guest.syncTick(ctx, dest)
 	f.host.syncTick(ctx, source)
-	for _, id := range []string{"research-first", "reports-first", "reports-later"} {
+	expected := map[string]string{}
+	switch stage {
+	case "resumed", "withdrawn", "revoked", "repaired":
+		expected["reports-held"] = "Report filed during pause"
+		fallthrough
+	case "subscribed", "suspended":
+		expected["reports-first"] = "Orchid findings for reports"
+	}
+	for _, id := range []string{"research-first", "reports-first", "reports-held", "reports-later"} {
 		local := syncMemoryID(chain, id)
 		row, err := dest.GetMemory(ctx, local)
-		if id != "reports-first" || (stage != "subscribed" && stage != "withdrawn" && stage != "revoked") {
+		content, want := expected[id]
+		if !want {
 			require.ErrorIs(t, err, store.ErrMemoryNotFound, id)
 			_, err = dest.GetSyncOrigin(ctx, chain, id)
 			require.ErrorIs(t, err, sql.ErrNoRows, id)
 			continue
 		}
 		require.NoError(t, err)
-		require.Equal(t, "Orchid findings for reports", row.Content)
+		require.Equal(t, content, row.Content)
 		require.Equal(t, f.guest.TransportAgentPub(), row.SubmittingAgent)
 		origin, err := dest.GetSyncOriginByLocalMemoryID(ctx, local)
 		require.NoError(t, err)
@@ -117,7 +143,7 @@ func (f *ExplorerRecords) Check(t *testing.T, ctx context.Context, stage string)
 		require.Equal(t, f.host.TransportAgentPub(), origin.OriginAgentPubkey)
 		require.Equal(t, hex.EncodeToString(row.ContentHash), origin.ContentHash)
 		require.Equal(t, row.DomainTag, origin.DomainTag)
-		if stage == "subscribed" {
+		if (stage == "subscribed" && id == "reports-first") || (stage == "resumed" && id == "reports-held") {
 			require.Equal(t, memory.StatusProposed, row.Status)
 			require.NoError(t, dest.UpdateStatus(ctx, local, memory.StatusCommitted, time.Now()))
 			row.Status = memory.StatusCommitted

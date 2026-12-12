@@ -18293,7 +18293,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			${roleKnown ? html`<strong>Connected to ${peerName}.</strong> Choose agent visibility here, then open memory settings when you want to share more.` : 'Pair this connection again to restore its role and enable sharing controls.'}
         </div>
         ${conn.sharing_paused && html`<div class="fed-perm-pause-note">
-            <strong>Sharing is paused on this SAGE.</strong> Live Read, Copy and agent work requests are stopped. You can still save changes. Resume uses your latest saved choices.
+            <strong>Sharing is paused on this SAGE.</strong> Live Read, Copy and agent work requests are stopped. Review and save changes before resuming. Eligible memories filed during the pause may be copied when sharing resumes.
         </div>`}
 
 		${roleKnown && html`<${FederationDirectory} key=${chain}
@@ -18409,7 +18409,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 ${syncStatus && syncStatus.last_reconcile && html`<span class="muted">Last checked ${new Date(syncStatus.last_reconcile).toLocaleString()}</span>`}
             </div>
             ${remotePaused && html`<div class="fed-perm-pause-note">
-                <strong>${peerName} paused sharing.</strong> Effective Read and Copy access is off now. Their saved choices stay private on their SAGE and can resume when they turn sharing back on.
+                <strong>${peerName} paused sharing.</strong> Effective Read and Copy access is off now. Your copy choices stay saved. When sharing resumes, you may receive eligible memories filed during the pause.
             </div>`}
             ${!remoteKnown && html`<div class="fed-perm-empty muted">Their SAGE has not reported its permission set yet.</div>`}
             ${remoteKnown && !remotePaused && remoteRows.length === 0 && html`<div class="fed-perm-empty muted">${peerName} is not sharing any domains with this SAGE.</div>`}
@@ -19201,8 +19201,12 @@ function FederationPage({ navigation } = {}) {
     const [fedOn, setFedOn] = useState(null); // master switch: null=unknown, then bool
     const pause = async (conn, paused) => {
         if (paused && !await showConfirmation(
-            `Pause sharing with ${conn.peer_name || 'Other SAGE'}? Live Read, Copy, and agent work requests stop immediately. Your trusted pairing, selected domains, and per-agent work-request switches stay saved, so Resume is one click.`,
+            `Pause sharing with ${conn.peer_name || 'Other SAGE'}? Live Read, Copy, and agent work requests stop immediately. Your pairing and permissions stay saved. When sharing resumes, eligible memories filed during the pause can still be copied.`,
             { title: 'Pause sharing?', confirmLabel: 'Pause sharing', tone: 'primary' }
+        )) return;
+        if (!paused && !await showConfirmation(
+            `Resume sharing with ${conn.peer_name || 'Other SAGE'}? Read, Copy and agent work requests will use your last saved permissions. Eligible memories filed during the pause may be copied automatically. To review or change permissions first, keep sharing paused.`,
+            { title: 'Resume sharing?', confirmLabel: 'Resume sharing', cancelLabel: 'Keep paused', tone: 'primary' }
         )) return;
         setBusyChain(conn.remote_chain_id);
         try {

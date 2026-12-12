@@ -133,12 +133,20 @@ func TestExplorerPairing(t *testing.T) {
 		}
 	}()
 	lines := bufio.NewScanner(out)
-	for _, stage := range []string{"paired", "read", "paused", "offered", "subscribed", "withdrawn", "revoked"} {
+	for _, stage := range []string{"paired", "read", "paused", "offered", "subscribed", "suspended", "resumed", "withdrawn", "resubscribed", "revoked", "repaired"} {
 		if !lines.Scan() {
 			_ = cmd.Wait()
 			t.Fatalf("Browser stopped before %s: %s", stage, log.String())
 		}
 		require.Equal(t, stage, lines.Text())
+		if stage == "revoked" {
+			for i, registry := range registries {
+				_, _, _, _, domains, _, status, err := registry.GetCrossFed(chains[1-i])
+				require.NoError(t, err)
+				require.Equal(t, "revoked", status)
+				require.Empty(t, domains)
+			}
+		}
 		records.Check(t, ctx, stage)
 		_, err = fmt.Fprintln(in, "continue")
 		require.NoError(t, err)
@@ -147,10 +155,4 @@ func TestExplorerPairing(t *testing.T) {
 	passed := lines.Scan() && lines.Text() == "PASS: pairing"
 	require.NoError(t, cmd.Wait(), "%s", log.String())
 	require.True(t, passed)
-	for i, registry := range registries {
-		_, _, _, _, domains, _, status, err := registry.GetCrossFed(chains[1-i])
-		require.NoError(t, err)
-		require.Equal(t, "revoked", status)
-		require.Empty(t, domains)
-	}
 }

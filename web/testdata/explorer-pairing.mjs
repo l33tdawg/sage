@@ -47,6 +47,20 @@ async function compare(from, to, name) {
   );
   await approve.click();
 }
+async function completePairing(host, guest) {
+  await button(host, "Show connection code").click();
+  await transfer(host, guest);
+  await transfer(guest, host);
+  await host.getByText(/Waiting for their request/).waitFor();
+  await button(guest, /They used my code/).click();
+  await compare(guest, host, /Yes, they match/);
+  await compare(host, guest, /Yes - connect/);
+  for (const page of [host, guest]) {
+    await button(page, "Explore federation").click();
+    await expect(page.locator(".fed-conn-expand")).toHaveCount(1);
+  }
+  await host.locator(".fed-conn-expand").click();
+}
 async function checkSharing(host, guest) {
   const settings = (page) => page.locator(".fed-memory-settings");
   const save = button(host, "Save what I share").first();
@@ -98,7 +112,11 @@ async function checkSharing(host, guest) {
   await expect(incoming).toContainText("paused sharing");
   await expect(incoming.getByText("reports", { exact: true })).toHaveCount(0);
   await checkpoint("paused");
-  await button(host, /Resume sharing with/).click();
+  const resume = button(host, /Resume sharing with/);
+  const dialog = host.getByRole("alertdialog");
+  await resume.click();
+  await expect(dialog).toContainText("last saved permissions");
+  await button(dialog, "Resume sharing").click();
   await expect(button(host, /Pause sharing with/)).toBeVisible();
   await refresh();
   const keep = incoming.getByRole("checkbox", { name: /of reports / });
@@ -114,6 +132,26 @@ async function checkSharing(host, guest) {
   await expect(read).toBeChecked();
   await expect(copy).toBeChecked();
   await checkpoint("subscribed");
+  await button(host, /Pause sharing with/).click();
+  await button(host.getByRole("alertdialog"), "Pause sharing").click();
+  await expect(button(host, /Resume sharing with/)).toBeVisible();
+  await refresh();
+  await expect(incoming).toContainText("paused sharing");
+  await expect(keep).toBeChecked();
+  await expect(incoming).not.toContainText("copy no longer offered");
+  await expect(incoming).toContainText("Your copy choices stay saved");
+  await resume.click();
+  await expect(dialog).toContainText("filed during the pause");
+  await button(dialog, "Keep paused").click();
+  await expect(resume).toBeFocused();
+  await checkpoint("suspended");
+  await resume.click();
+  await button(dialog, "Resume sharing").click();
+  await expect(button(host, /Pause sharing with/)).toBeVisible();
+  await refresh();
+  await expect(incoming).not.toContainText("paused sharing");
+  await expect(keep).toBeChecked();
+  await checkpoint("resumed");
   await host.getByRole("checkbox", { name: /to read reports$/ }).uncheck();
   await expect(copy).not.toBeChecked();
   await expect(preview).toContainText("Read + Copy → Off");
@@ -134,24 +172,27 @@ async function checkSharing(host, guest) {
   ).toHaveCount(0);
   await refresh();
   await expect(keep).toHaveCount(0);
+
+  // Revoke with an active subscription, before the next sync tick.
+  await copy.check();
+  await save.click();
+  await expect(preview).toHaveCount(0);
+  await refresh();
+  await keep.check();
+  await subscribe.click();
+  await expect(
+    incoming.getByRole("region", { name: "Unsaved changes" }),
+  ).toHaveCount(0);
+  await refresh();
+  await expect(keep).toBeChecked();
+  await checkpoint("resubscribed");
 }
 try {
   const host = await open(process.argv[2]);
   const guest = await open(process.argv[3]);
   await button(host, /Create a connection code/).click();
   await button(guest, /I have a connection code/).click();
-  await button(host, "Show connection code").click();
-  await transfer(host, guest);
-  await transfer(guest, host);
-  await host.getByText(/Waiting for their request/).waitFor();
-  await button(guest, /They used my code/).click();
-  await compare(guest, host, /Yes, they match/);
-  await compare(host, guest, /Yes - connect/);
-  for (const page of [host, guest]) {
-    await button(page, "Explore federation").click();
-    await expect(page.locator(".fed-conn-expand")).toHaveCount(1);
-  }
-  await host.locator(".fed-conn-expand").click();
+  await completePairing(host, guest);
   await checkpoint("paired");
   await checkSharing(host, guest);
   const revoke = button(host, "Revoke trust…");
@@ -190,6 +231,23 @@ try {
   await expect(origin).toContainText("explorer-host");
   await expect(origin).toContainText("reports-first");
   await expect(guest.locator(".mx-trail")).toContainText("Filed locally by");
+  for (const page of [host, guest]) {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await button(page, "Connect agent").click();
+    await button(page, /Pair independent SAGE networks/).click();
+  }
+  await button(host, /Create a connection code/).click();
+  await button(guest, "Pair again…").click();
+  await expect(guest.locator(".fed-recovery-lead")).toBeVisible();
+  await completePairing(host, guest);
+  await host.locator(".fed-memory-settings summary").first().click();
+  await expect(
+    host.getByRole("checkbox", { name: /to read research$/ }),
+  ).not.toBeChecked();
+  await expect(
+    host.getByRole("checkbox", { name: /to copy reports$/ }),
+  ).not.toBeChecked();
+  await checkpoint("repaired");
   expect(errors).toEqual([]);
   console.log("PASS: pairing");
 } finally {
