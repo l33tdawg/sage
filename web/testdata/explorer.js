@@ -520,6 +520,30 @@
     )
       throw Error("Message outside the latest 100 missing");
     older.querySelector("summary").click();
+    (
+      await until("find citations", () => button("Find citing memories"))
+    ).click();
+    const filing = await until("older reply citation", () =>
+      older.querySelector(".mx-citation button.mx-item"),
+    );
+    if (!filing.textContent.includes("Cited the reply"))
+      throw Error("Wrong cited part");
+    filing.click();
+    (
+      await until(
+        "full off-map filing",
+        () =>
+          older.textContent.includes("Accepted the historical review") &&
+          button("Back to citing memories"),
+      )
+    ).click();
+    await until(
+      "refreshed citations",
+      () =>
+        document.activeElement ===
+        older.querySelector(".mx-citation button.mx-item"),
+    );
+    button("Hide citing memories").click();
     const inspect = await until("inspect completion", () =>
       button("Inspect completion"),
     );

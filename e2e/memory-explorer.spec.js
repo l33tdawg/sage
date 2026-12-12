@@ -5824,3 +5824,97 @@ test("source trail separates a cited reply from mentions and clears it if direct
   await expect(d).not.toContainText("Do not render");
   await expect(d).not.toContainText("Ari");
 });
+
+for (const outcome of [
+  "withdrawn",
+  "changed reply",
+  "changed author",
+  "denied",
+  "duplicate",
+]) {
+  test(
+    "message citations recheck the filing and clear stale data: " + outcome,
+    async ({ page }) => {
+      await open(page, evidenceGraph);
+      const m = {
+        pipe_id: pipeId,
+        from_agent: "Rivet",
+        to_agent: "Mira",
+        payload: "Review this",
+        result: "Verified response",
+        status: "completed",
+        created_at: "2026-11-01T12:00:00Z",
+        completed_at: "2026-11-01T13:00:00Z",
+      };
+      const n = {
+        id: "outside-map",
+        author: "Rivet",
+        domain: "Design",
+        status: "challenged",
+        content: "Cited finding",
+        content_hash: "b".repeat(64),
+        created_at: "2026-11-01T14:00:00Z",
+      };
+      const item = { part: "reply", record: n };
+      let reads = 0;
+      await page.route("**/dashboard/pipeline?**", (r) =>
+        r.fulfill({ json: { items: [m] } }),
+      );
+      await page.route("**/dashboard/pipeline/*/citations", (r) =>
+        r.fulfill({
+          json: {
+            ...m,
+            window: 64,
+            chain_id: "local",
+            items:
+              ++reads > 1
+                ? []
+                : outcome === "duplicate"
+                  ? [item, item]
+                  : [item],
+          },
+        }),
+      );
+      await page.route("**/dashboard/memory/*/lineage?message=1", (r) =>
+        outcome === "denied"
+          ? r.fulfill({ status: 403 })
+          : r.fulfill({
+              json: {
+                chain_id: "local",
+                record: {
+                  ...n,
+                  content: "Full cited finding",
+                  author: outcome === "changed author" ? "Unknown" : n.author,
+                },
+                message_citation: {
+                  part: "reply",
+                  message_id: pipeId,
+                  from: "Mira",
+                  to: "Rivet",
+                  sent_at: m.completed_at,
+                  text: outcome === "changed reply" ? "Replaced" : m.result,
+                },
+              },
+            }),
+      );
+      await page.getByText("Search messages").click();
+      const d = page.getByRole("dialog");
+      await d.locator("summary").click();
+      await d.getByText("Find citing memories").click();
+      if (outcome !== "duplicate")
+        await d.getByText("Cited the reply · challenged").click();
+      if (outcome === "withdrawn") {
+        await expect(d).toContainText("Full cited finding");
+        await d.getByText("Back to citing memories").click();
+        await expect(d).toContainText("No visible citations");
+        await expect(d).not.toContainText("outside-map");
+        expect(reads).toBe(2);
+      } else {
+        await expect(d.getByRole("alert")).toBeVisible();
+        await expect(d).not.toContainText("Verified response");
+        await expect(d).not.toContainText("Full cited finding");
+      }
+      await expect(d).not.toContainText("Cited finding");
+    },
+  );
+}

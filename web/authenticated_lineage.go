@@ -54,6 +54,10 @@ type lineageRecord struct {
 	Content   string    `json:"content"`
 	CreatedAt time.Time `json:"created_at"`
 }
+type messageCitationReader interface {
+	ReadMessageCitation(context.Context, string, string, []byte, func(string, string) bool) (*store.MessageCitation, error)
+}
+
 type lineageView struct {
 	MessageCitation *store.MessageCitation `json:"message_citation,omitempty"`
 	ChainID         string                 `json:"chain_id"`
@@ -85,21 +89,8 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 	unavailable := func() { writeError(w, http.StatusNotFound, "Record unavailable") }
 	failed := func() { writeError(w, http.StatusServiceUnavailable, "Cannot verify source trail") }
 	ctx := r.Context()
-	load := func(id string) (*memory.MemoryRecord, error) {
-		m, err := h.store.GetMemory(ctx, id)
-		if errors.Is(err, store.ErrMemoryNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if m == nil || m.MemoryID != id || isCerebrumInternalMemoryDomain(m.DomainTag) || (m.Status != memory.StatusCommitted && m.Status != memory.StatusChallenged) {
-			return nil, nil
-		}
-		return m, nil
-	}
 	id := chi.URLParam(r, "id")
-	anchor, err := load(id)
+	anchor, err := h.lineageMemory(ctx, id)
 	if err != nil {
 		failed()
 		return
@@ -130,7 +121,7 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 		if ref.SourceChainID != chain || ref.MemoryID == id {
 			continue
 		}
-		m, err := load(ref.MemoryID)
+		m, err := h.lineageMemory(ctx, ref.MemoryID)
 		if err != nil {
 			failed()
 			return
@@ -155,7 +146,7 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 			if ref != self {
 				continue
 			}
-			m, err := load(child)
+			m, err := h.lineageMemory(ctx, child)
 			if err != nil {
 				failed()
 				return
@@ -232,9 +223,7 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 	}
 	// Both this route and message history require the operator gate. Never
 	// use a reference to bypass the current history visibility rules.
-	if reader, ok := h.store.(interface {
-		ReadMessageCitation(context.Context, string, string, []byte, func(string, string) bool) (*store.MessageCitation, error)
-	}); ok {
+	if reader, ok := h.store.(messageCitationReader); ok {
 		if c, err := reader.ReadMessageCitation(r.Context(), id, anchor.SubmittingAgent, anchor.ContentHash, h.pipelineVisibility()); err == nil && c != nil {
 			if r.URL.Query().Get("message") != "1" {
 				c.Text = ""
@@ -243,4 +232,18 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 		}
 	}
 	writeJSONResp(w, http.StatusOK, view)
+}
+
+func (h *DashboardHandler) lineageMemory(ctx context.Context, id string) (*memory.MemoryRecord, error) {
+	m, err := h.store.GetMemory(ctx, id)
+	if errors.Is(err, store.ErrMemoryNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if m == nil || m.MemoryID != id || isCerebrumInternalMemoryDomain(m.DomainTag) || (m.Status != memory.StatusCommitted && m.Status != memory.StatusChallenged) {
+		return nil, nil
+	}
+	return m, nil
 }

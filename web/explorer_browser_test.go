@@ -131,6 +131,21 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	h.CometBFTRPC = rpc.URL
 	publish := make(chan struct{})
 	var published atomic.Bool
+	// Exercise off-map citations with app-v30 active on the two real routes.
+	cf := newAppV23DashboardRouteFixture(t)
+	cf.handler.LineageChainID = "fixture"
+	cf.handler.AppV30ActiveFn = func() bool { return true }
+	original, err := db.GetPipeline(taskCtx, "fixture-000")
+	require.NoError(t, err)
+	// Use the same message database for both views; only the cited memory
+	// needs a canonical projection in this fixture.
+	cf.handler.store = db
+	cited := insertLineageMemory(t, db, "off-map-filing", "Aster", "Accepted the historical review", "review", "")
+	publishAppV23DashboardRecord(t, db, cf.badger, cited.MemoryID, uint8(store.ClearancePublic), true)
+	token, err := db.StageMessageCitation(taskCtx, "Aster", original.PipeID, "reply", cf.handler.pipelineVisibility())
+	require.NoError(t, err)
+	require.NoError(t, db.ClaimMessageCitation(taskCtx, token, "Aster", cited.MemoryID, cited.ContentHash, cf.handler.pipelineVisibility()))
+	citations := testRouter(cf.handler)
 	ui := testRouter(h)
 	var inspections atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +191,9 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				close(publish)
 			}
 			w.WriteHeader(http.StatusNoContent)
+		case "/v1/dashboard/pipeline/fixture-000/citations", "/v1/dashboard/memory/off-map-filing/lineage":
+			signAgentGET(t, r, cf.keys["current-root"])
+			citations.ServeHTTP(w, r)
 		case "/v1/dashboard/pipeline":
 			h.handlePipelineList(w, r)
 		case "/v1/dashboard/network/synapses":

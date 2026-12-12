@@ -833,6 +833,12 @@ export async function fetchPipeline(params = {}) {
     return res.json();
 }
 
+export async function fetchCitingMemories(id, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/${encodeURIComponent(id)}/citations`, { cache: 'no-store', signal });
+    if (!res.ok) throw Object.assign(new Error('Cannot check citations'), {status: res.status});
+    return res.json();
+}
+
 export async function fetchCompletion(id, signal) {
     const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/${encodeURIComponent(id)}/completion`, { cache: 'no-store', signal });
     if (!res.ok) throw new Error('Completion unavailable');

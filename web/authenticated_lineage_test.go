@@ -67,6 +67,29 @@ func TestDashboardMemoryLineage(t *testing.T) {
 		}
 		return result
 	}
+	reverse := func(actor string, status int) string {
+		req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/pipeline/local-source/citations", nil)
+		signAgentGET(t, req, f.keys[actor])
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		if status == 200 {
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		}
+		return w.Body.String()
+	}
+	require.NotContains(t, reverse("member", 403), "retained text")
+	// A second real claim for this message must not leak an ID or
+	// excerpt once its ledger disclosure no longer matches.
+	other := seed("private-filing")
+	hiddenToken, err := f.sql.StageMessageCitation(ctx, m.SubmittingAgent, msg.PipeID, "request", f.handler.pipelineVisibility())
+	require.NoError(t, err)
+	require.NoError(t, f.sql.ClaimMessageCitation(ctx, hiddenToken, m.SubmittingAgent, other.MemoryID, other.ContentHash[:], f.handler.pipelineVisibility()))
+	require.NoError(t, f.badger.SetMemoryDomain(other.MemoryID, "withheld"))
+	list := reverse("current-root", 200)
+	require.NotContains(t, list, "private-filing")
+	require.Contains(t, list, `"part":"request"`)
+	require.Contains(t, list, `"id":"decision"`)
 	get("decision", "member", 403)
 	get("decision", "member", 403, "?message=1")
 	v := get("decision", "current-root", 200)
@@ -92,6 +115,9 @@ func TestDashboardMemoryLineage(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, get("source", "current-root", 200).Derivatives)
 	get("decision", "current-root", 404)
+	removed := reverse("current-root", 200)
+	require.NotContains(t, removed, "decision")
+	require.Contains(t, removed, `"items":[]`)
 	f.handler.AppV30ActiveFn = func() bool { return false }
 	get("source", "current-root", 503)
 }

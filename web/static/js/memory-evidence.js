@@ -4,6 +4,8 @@ import {
   fetchPipeline,
   fetchPipelineStats,
   fetchCompletion,
+  fetchLineage,
+  fetchCitingMemories,
 } from "./api.js?v=1";
 
 const { useEffect, useLayoutEffect, useRef, useState } = preactHooks;
@@ -415,6 +417,183 @@ async function messagePage(
   }
 }
 
+function sameFields(a, b, keys) {
+  return keys.every((k) => (a[k] ?? "") === (b[k] ?? ""));
+}
+
+function checkCitingList(d, m) {
+  if (
+    !sameFields(d, m, [
+      "pipe_id",
+      "from_agent",
+      "to_agent",
+      "created_at",
+      "completed_at",
+      "status",
+      "payload",
+      "result",
+    ]) ||
+    typeof d.chain_id !== "string" ||
+    !d.chain_id ||
+    !Number.isInteger(d.window) ||
+    d.window < 1 ||
+    !Array.isArray(d.items) ||
+    d.items.length > d.window
+  )
+    throw Error("Message changed");
+  const seen = new Set();
+  for (const { part, record: n } of d.items) {
+    if (
+      !["request", "reply"].includes(part) ||
+      (part === "reply" &&
+        (!m.result || !m.completed_at || m.status !== "completed")) ||
+      !n ||
+      !n.id ||
+      typeof n.id !== "string" ||
+      seen.has(n.id) ||
+      ![m.from_agent, m.to_agent].includes(n.author) ||
+      (part === "reply" && n.author !== m.from_agent) ||
+      !["committed", "challenged"].includes(n.status) ||
+      typeof n.content !== "string" ||
+      !/^[0-9a-f]{64}$/.test(n.content_hash)
+    )
+      throw Error("Invalid citation");
+    seen.add(n.id);
+  }
+  return d;
+}
+
+async function inspectFiling(target, m, signal) {
+  const { record: n, part, chain } = target;
+  const d = await fetchLineage(n.id, signal, true);
+  const c = d.message_citation;
+  const reply = part === "reply";
+  if (
+    d.chain_id !== chain ||
+    !d.record ||
+    !sameFields(n, d.record, [
+      "id",
+      "content_hash",
+      "status",
+      "domain",
+      "author",
+      "created_at",
+    ]) ||
+    typeof d.record.content !== "string" ||
+    !c ||
+    c.message_id !== m.pipe_id ||
+    c.part !== part ||
+    c.from !== (reply ? m.to_agent : m.from_agent) ||
+    c.to !== (reply ? m.from_agent : m.to_agent) ||
+    c.text !== (reply ? m.result : m.payload) ||
+    !Number.isFinite(Date.parse(c.sent_at)) ||
+    c.sent_at !== (reply ? m.completed_at : m.created_at)
+  )
+    throw Error("Filing changed");
+  return d.record;
+}
+
+function CitingMemories({ message: m, unavailable }) {
+  const trigger = useRef(),
+    panel = useRef(),
+    restore = useRef();
+  const [target, setTarget] = useState(null),
+    [data, setData] = useState(null);
+  function move(next) {
+    setData(null);
+    setTarget(next);
+  }
+  useLayoutEffect(() => {
+    if (!target) return;
+    const parent = trigger.current.closest("details");
+    const collapse = () => {
+      if (!parent.open) move(null);
+    };
+    parent.addEventListener("toggle", collapse);
+    panel.current.focus();
+    const controller = new AbortController(),
+      { signal } = controller;
+    const lookup = target.record
+      ? inspectFiling(target, m, signal)
+      : fetchCitingMemories(m.pipe_id, signal).then((d) =>
+          checkCitingList(d, m),
+        );
+    lookup
+      .then((d) => {
+        if (!signal.aborted) setData(d);
+      })
+      .catch((err) => {
+        if (signal.aborted) return;
+        if (err.status === 503 || err.status === 501) setData(false);
+        else unavailable();
+      });
+    return () => {
+      controller.abort();
+      parent.removeEventListener("toggle", collapse);
+    };
+  }, [target, m]);
+  useLayoutEffect(() => {
+    if (data && target?.back) restore.current?.focus();
+  }, [data, target]);
+  return html`<button
+      ref=${trigger}
+      aria-expanded=${!!target}
+      onClick=${() => move(target ? null : {})}
+    >
+      ${target ? "Hide citing memories" : "Find citing memories"}
+    </button>
+    ${
+      target &&
+      html`<section
+        ref=${panel}
+        tabindex="-1"
+        class="mx-citation"
+        aria-label="Citing memories"
+      >
+        ${
+          data === null
+            ? html`<p role="status">Checking citations…</p>`
+            : !data
+              ? html`<p role="alert">
+                  Citation lookup unavailable on this node.
+                </p>`
+              : target.record
+                ? html`<h3>Cited the ${target.part}</h3>
+                    <small
+                      >${data.status} · Filed by ${data.author} ·
+                      ${time(data.created_at)}</small
+                    >
+                    <p class="mx-full-record">${data.content}</p>
+                    <small>Memory ID · ${data.id}</small>
+                    <button onClick=${() => move({ back: data.id })}>
+                      Back to citing memories
+                    </button>`
+                : html`<h3>Citing memories</h3>
+                    <small
+                      >Checks up to ${data.window} recent local filings for this
+                      message. ID mentions are separate.</small
+                    >
+                    ${!data.items.length && html`<p>No visible citations in this window.</p>`}
+                    ${data.items.map(
+                      ({ record: n, part }) =>
+                        html`<button
+                          key=${n.id}
+                          ref=${target.back === n.id ? restore : null}
+                          class="mx-item"
+                          onClick=${() => move({ record: n, part, chain: data.chain_id })}
+                        >
+                          <b>Cited the ${part} · ${n.status}</b
+                          ><span>${n.content}</span
+                          ><small
+                            >Filed by ${n.author} · ${time(n.created_at)}</small
+                          ><small>${n.id}</small>
+                        </button>`,
+                    )}`
+        }
+      </section>`
+    }`;
+}
+
 function Completion({ message: m, unavailable }) {
   const [open, show] = useState(false);
   const [data, setData] = useState(null);
@@ -754,6 +933,7 @@ function MessageSearch({
             html`<b>Result</b>
               <p>${m.result}</p>`
           }
+          ${m.from_agent && m.to_agent && m.from_agent !== m.to_agent && !m.source_chain_id && !m.source_pipe_id && !m.destination_chain_id && html`<${CitingMemories} message=${m} unavailable=${unavailable} />`}
           ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} unavailable=${unavailable} />`}
           ${taskScope && !references.length && html`<small>Participant match only · No task reference found</small>`}
           ${references.map(({ record: n, label }) => (taskScope || sourceScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
@@ -1016,7 +1196,9 @@ export function TrailMessages({ target, read, focus }) {
       · Filed by ${state.author || "Unknown"}
     </p>
     <small>Memory ID · ${target.id}</small>
-    <p>${"Matches use full IDs in the record, message or reply. A mention alone doesn’t prove a citation."}</p>
+    <p>
+      ${"Matches use full IDs in the record, message or reply. A mention alone doesn’t prove a citation."}
+    </p>
     <${MessageSearch}
       page=${state.page}
       record=${target}

@@ -146,3 +146,23 @@ func (s *SQLiteStore) ReadMessageCitation(ctx context.Context, memoryID, agent s
 	row := s.conn.QueryRowContext(ctx, `SELECT pipe_id,part,fingerprint FROM memory_message_citations WHERE memory_id=? AND agent_id=? AND memory_hash=?`, memoryID, agent, hash)
 	return s.resolveCitation(ctx, row, agent, visible)
 }
+
+// MessageCitationCandidates returns untrusted local IDs only. The operator
+// projection must recheck each memory and its binding before displaying it.
+func (s *SQLiteStore) MessageCitationCandidates(ctx context.Context, id string, limit int) ([]string, error) {
+	rows, err := s.conn.QueryContext(ctx, `SELECT memory_id FROM memory_message_citations
+ WHERE pipe_id=? AND memory_id IS NOT NULL ORDER BY claimed_at DESC, citation_id LIMIT ?`, id, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		ids = append(ids, key)
+	}
+	return ids, rows.Err()
+}
