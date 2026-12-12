@@ -336,3 +336,71 @@ func TestReviewedHandoff(t *testing.T) {
 	require.Len(t, final.Changes, 5)
 	require.Equal(t, int64(4), final.Changes[0].Version)
 }
+
+func TestReviewedTransition(t *testing.T) {
+	h, s := newTestHandler(t)
+	ctx := context.Background()
+	insertTestTask(t, s, "state", "work", "codex")
+	require.NoError(t, s.CreateAgent(ctx, &store.AgentEntry{AgentID: "agent", Name: "agent", Status: "active"}))
+	r := testRouter(h)
+	const path = "/v1/dashboard/tasks/state/"
+	type card struct {
+		store.TaskOwnership
+		Review string `json:"status_review"`
+		Drop   string `json:"drop_review"`
+	}
+	read := func() card {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path+"ownership?card=true", nil))
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var c card
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &c))
+		require.Len(t, c.Review, 64)
+		return c
+	}
+	put := func(before card, target string, code int) {
+		b, _ := json.Marshal(map[string]string{"status_review": before.Review, "task_status": target})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("PUT", path+"transition", strings.NewReader(string(b))))
+		require.Equal(t, code, w.Code, w.Body.String())
+		if code != 200 {
+			return
+		}
+		after := read()
+		require.Equal(t, target, after.Status)
+		require.NotEmpty(t, after.Changes)
+		c := after.Changes[0]
+		require.Equal(t, "board_status", c.Operation)
+		require.Empty(t, c.Actor)
+		require.Equal(t, before.Status, c.PriorStatus)
+		require.Equal(t, before.Assignee, c.PriorAssignee)
+		require.Equal(t, before.PickedUpBy, c.PriorPickup)
+		require.JSONEq(t, `{"memory_id":"state","task_status":"`+target+`","sequence":"`+strconv.FormatInt(c.Sequence, 10)+`"}`, w.Body.String())
+	}
+	initial := read()
+	put(initial, "planned", 409)
+	put(initial, "in_progress", 409)
+	put(initial, "bad", 400)
+	_, err := s.AssignTaskAndNotify(ctx, "state", "agent")
+	require.NoError(t, err)
+	assigned := read()
+	claimed, err := s.ClaimTask(ctx, "state", "agent")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	put(assigned, "done", 409)
+	put(read(), "done", 200)
+	done := read()
+	require.Empty(t, done.Drop)
+	require.Equal(t, "agent", done.Assignee)
+	require.Equal(t, "agent", done.PickedUpBy)
+	put(done, "in_progress", 409)
+	put(done, "planned", 200)
+	reopened := read()
+	require.Empty(t, reopened.Assignee)
+	claimed, err = s.ClaimTask(ctx, "state", "agent")
+	require.NoError(t, err)
+	require.False(t, claimed)
+	put(reopened, "done", 200)
+	put(done, "planned", 409)
+	put(read(), "dropped", 200)
+}

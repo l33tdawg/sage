@@ -1,3 +1,4 @@
+import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
 import { MemoryExplorer } from './memory-explorer.js?v=2';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
@@ -3278,23 +3279,6 @@ function TasksPage({ sse, focusRecord }) {
         return () => clearInterval(id);
     }, [tab]);
 
-    const [cardBusy, setCardBusy] = useState(false);
-    const [cardNote, setCardNote] = useState('');
-    async function updateFocusedCard(write, matches) {
-        if (cardBusy) return;
-        setCardBusy(true);
-        setCardNote('Saving…');
-        try {
-            const result = await write();
-            const latest = await loadTasks();
-            setCardNote(!result?.error && latest?.length === 1 && matches(latest[0])
-                ? 'Board updated.' : 'Change not confirmed. Check the current card.');
-        } catch {
-            setCardNote('Change not confirmed. Check the current card.');
-            await loadTasks();
-        } finally { setCardBusy(false); }
-    }
-
     async function doAssign(taskId, assignee) {
         setTasks(prev => prev.map(t => t.memory_id === taskId
             ? { ...t, assignee, task_status: assignee ? 'in_progress' : t.task_status, task_picked_up_by: '', task_picked_up_at: '' }
@@ -3410,7 +3394,6 @@ function TasksPage({ sse, focusRecord }) {
     }
 
     async function moveTask(taskId, newStatus) {
-        if (focusRecord) return updateFocusedCard(() => updateTaskStatus(taskId, newStatus), t => t.task_status === newStatus);
         if (newStatus === 'done' || newStatus === 'dropped') movedThisSession.current.add(taskId);
         // Optimistic update
         setTasks(prev => prev.map(t => t.memory_id === taskId ? { ...t, task_status: newStatus } : t));
@@ -3649,11 +3632,11 @@ function TasksPage({ sse, focusRecord }) {
                         </select>
                     </div>
                 `}
-                <div class="kanban-card-actions">
-                    ${!focusRecord && html`<button class="kanban-action kanban-order-action" title="Move task up" aria-label=${`Move ${taskSummary(task)} up`}
+                ${!focusRecord && html`<div class="kanban-card-actions">
+                    <button class="kanban-action kanban-order-action" title="Move task up" aria-label=${`Move ${taskSummary(task)} up`}
                         disabled=${taskIndex === 0 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, -1, colTasks); }}>↑</button>
                     <button class="kanban-action kanban-order-action" title="Move task down" aria-label=${`Move ${taskSummary(task)} down`}
-                        disabled=${taskIndex === colTasks.length - 1 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, 1, colTasks); }}>↓</button>`}
+                        disabled=${taskIndex === colTasks.length - 1 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, 1, colTasks); }}>↓</button>
                     <span style="font-size:10px;color:var(--text-muted);">Status:</span>
                     <select class="kanban-status-select"
                         value=${task.task_status}
@@ -3663,13 +3646,14 @@ function TasksPage({ sse, focusRecord }) {
                         ${task.task_status === '' && html`<option disabled value="">Needs status</option>`}
                         ${TASK_COLUMNS.map(status => html`<option value=${status.key}>${status.label}</option>`)}
                     </select>
-                </div>
+                </div>`}
             </div>
                 `;
     }
 
     if (focusRecord) {
         const task = tasks[0];
+        const refresh = () => loadTasks({silent:true}).catch(() => {});
         return html`<section class="mx-board-card">
             ${error ? html`<p role="alert">${error}</p>`
                 : loading || !task ? html`<p role="status">Loading board card…</p>`
@@ -3678,13 +3662,14 @@ function TasksPage({ sse, focusRecord }) {
                     <small>Memory ID: ${task.memory_id}</small>
                     <small>Filed by ${task.submitting_agent}</small>
                     ${!['done','dropped'].includes(task.task_status) && html`<small>${task.assignee ? 'Assigned to ' + task.assignee : 'Unassigned'}</small>`}
-                    <fieldset disabled=${cardBusy}>${renderCard(task, 0, tasks)}</fieldset>
-                    <${TaskHandoff} task=${task} record=${focusRecord} disabled=${cardBusy}
-                        refresh=${() => { setCardNote(''); loadTasks({silent:true}).catch(() => {}); }} />
+                    ${renderCard(task, 0, tasks)}
+                    <div class="mx-delivery">
+                        <${TaskStatus} task=${task} record=${focusRecord} refresh=${refresh} />
+                        <${TaskHandoff} task=${task} record=${focusRecord} refresh=${refresh} />
+                    </div>
                     ${['done','dropped'].includes(task.task_status) && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
                 `}
-            <span role="status">${cardNote}</span>
-            <button disabled=${loading || cardBusy} onClick=${() => { setCardNote(''); loadTasks(); }}>Refresh card</button>
+            <button disabled=${loading} onClick=${() => loadTasks()}>Refresh card</button>
         </section>`;
     }
 

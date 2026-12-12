@@ -1495,6 +1495,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			r.Post("/v1/dashboard/tasks", h.handleCreateTaskDashboard)
 			r.Put("/v1/dashboard/tasks/order", h.handleReorderTasksDashboard)
 			r.Put("/v1/dashboard/tasks/{id}/status", h.handleUpdateTaskStatusDashboard)
+			r.Put("/v1/dashboard/tasks/{id}/transition", h.handleReviewedTransition)
 			r.Put("/v1/dashboard/tasks/{id}/drop", h.handleReviewedDrop)
 			r.Put("/v1/dashboard/tasks/{id}/replace", h.handleReviewedReplacement)
 			r.Put("/v1/dashboard/tasks/{id}/assign", h.handleAssignTask)

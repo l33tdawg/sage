@@ -2282,8 +2282,15 @@ test("exact board card reopens old work without guessing by title and returns to
     created_at: "2024-01-01T01:00:00Z",
   };
   const send = await liveShell(page, (r) => r.fulfill({ json: tasks }));
-  let state = "done",
-    mode = "ok",
+  const current = {
+    memory_id: taskId,
+    task_status: "done",
+    assignee: "Mira",
+    task_picked_up_by: "Mira",
+    status_review: "a".repeat(64),
+    changes: [],
+  };
+  let mode = "ok",
     reads = 0;
   const writes = [];
   await page.route(`**/tasks/${taskId}/ownership*`, (r) => {
@@ -2292,11 +2299,11 @@ test("exact board card reopens old work without guessing by title and returns to
     if (mode === "missing") return r.fulfill({ status: 404 });
     return r.fulfill({
       json: {
+        ...current,
         memory_id: mode === "wrong" ? "other" : taskId,
         submitting_agent: "Lin",
         domain_tag: "Design",
-        task_status: state,
-        assignee: "Mira",
+
         notices: [],
         ...(card
           ? {
@@ -2308,10 +2315,9 @@ test("exact board card reopens old work without guessing by title and returns to
       },
     });
   });
-  await page.route("**/tasks/*/status", (r) => {
+  await page.route("**/tasks/*/transition", (r) => {
     writes.push(new URL(r.request().url()).pathname);
-    state = r.request().postDataJSON().task_status;
-    return r.fulfill({ json: { task_status: state } });
+    return statusChange(r, current);
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.getByRole("searchbox").fill("Same title");
@@ -2327,10 +2333,17 @@ test("exact board card reopens old work without guessing by title and returns to
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );
-  await dialog.getByLabel(/Change status for/).selectOption("planned");
-  await expect(dialog).toContainText("Board updated.");
+  await button("Change status").click();
+  const change = page.locator(".mx-transition");
+  await expect(change.locator('option[value="in_progress"]')).toHaveCount(0);
+  await change.getByLabel("New status").selectOption("planned");
+  await expect(change).toContainText("Reopens without an assignee");
+  await button("Reopen as Planned").click();
+  await expect(change).toContainText("Board updated.");
+  await button("Back to card").click();
+  await expect(button("Change status")).toBeFocused();
   await expect(dialog.locator(".kanban-card.status-planned")).toBeVisible();
-  expect(writes).toEqual([`/v1/dashboard/tasks/${taskId}/status`]);
+  expect(writes).toEqual([`/v1/dashboard/tasks/${taskId}/transition`]);
   await button("Back to ownership").click();
   await expect(dialog.locator("dd").first()).toHaveText("Planned");
   expect(reads).toBe(2);
@@ -3209,7 +3222,7 @@ test("board separates ledger state from work status, uses transition time and re
   await page.keyboard.press("Enter");
   await board.getByText("Open board card").click();
   await expect(board.locator(".mx-board-card")).toContainText(taskId);
-  await expect(board.locator(".kanban-status-select")).toHaveValue("");
+  await expect(board.locator(".mx-board-card h3")).toHaveText("Needs status");
   await page.keyboard.press("Escape");
   await expect(inspect).toBeFocused();
   await expect(board.getByRole("searchbox")).toHaveValue("review atlas");
@@ -3217,30 +3230,72 @@ test("board separates ledger state from work status, uses transition time and re
   await page.keyboard.press("Escape");
   await expect(launch).toBeFocused();
 });
+
+function statusChange(route, row) {
+  const { task_status } = route.request().postDataJSON();
+  const next =
+    ["done", "dropped"].includes(row.task_status) && task_status === "planned"
+      ? ""
+      : row.assignee;
+  row.changes = [
+    {
+      sequence: "15",
+      recorded_at: new Date().toISOString(),
+      version: 1,
+      operation: "board_status",
+      prior_status: row.task_status,
+      next_status: task_status,
+      prior_pickup: row.task_picked_up_by,
+      next_pickup: row.task_picked_up_by,
+      prior_assignee: row.assignee,
+      next_assignee: next,
+    },
+  ];
+  Object.assign(row, {
+    task_status,
+    assignee: next,
+    status_review: "b".repeat(64),
+  });
+  return route.fulfill({
+    json: { memory_id: row.memory_id, task_status, sequence: "15" },
+  });
+}
 test("classifying an older task verifies the status and reloads the board", async ({
   page,
 }) => {
   await liveShell(page, (r) => r.fulfill({ json: graph }));
-  const row = { ...boardTask };
+  const row = {
+    ...boardTask,
+    task_picked_up_by: "",
+    changes: [],
+    status_review: "a".repeat(64),
+  };
   const changes = [];
   await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
     r.fulfill({ json: { tasks: [row], total: 1 } }),
   );
   await page.route("**/tasks/*/ownership*", (r) => r.fulfill({ json: row }));
-  await page.route("**/tasks/" + taskId + "/status", (r) => {
+  await page.route("**/tasks/" + taskId + "/transition", (r) => {
     changes.push(r.request().postDataJSON());
-    row.task_status = "planned";
-    return r.fulfill({ json: row });
+    return statusChange(r, row);
   });
   await page.getByRole("button", { name: "Task board", exact: true }).click();
   const board = page.locator(".mx-task-board");
   await board.getByText("View ownership").click();
   await board.getByText("Open board card").click();
-  await board.locator(".kanban-status-select").selectOption("planned");
+  await board.getByText("Change status").click();
+  await board.getByLabel("New status").selectOption("planned");
+  await board.getByText("Move to Planned").click();
+  await expect(board.locator(".mx-transition")).toContainText(
+    "Status verified",
+  );
+  await board.getByText("Back to card").click();
   await expect(board.locator(".mx-board-card h3")).toHaveText("Planned");
   await page.keyboard.press("Escape");
   await expect(board.locator("article strong")).toHaveText("Planned");
-  expect(changes).toEqual([{ task_status: "planned" }]);
+  expect(changes).toEqual([
+    { task_status: "planned", status_review: "a".repeat(64) },
+  ]);
 });
 test("board refresh drops denied rows, closes evidence and ignores a late feed after access changes", async ({
   page,
@@ -3941,4 +3996,62 @@ for (const notice of [true, false]) {
       );
     },
   );
+}
+
+for (const mode of ["stale", "conflict", "wrong receipt", "lost", "access"]) {
+  test("reviewed status: " + mode, async ({ page }) => {
+    const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+    const row = {
+      ...boardTask,
+      task_status: "in_progress",
+      task_picked_up_by: "Birch",
+      status_review: "a".repeat(64),
+      changes: [],
+    };
+    await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
+      r.fulfill({ json: { tasks: [row], total: 1 } }),
+    );
+    await page.route("**/tasks/*/ownership*", (r) => r.fulfill({ json: row }));
+    let writes = 0;
+    await page.route("**/tasks/*/transition", (r) => {
+      writes++;
+      if (mode === "lost") return r.abort();
+      if (mode === "wrong receipt") {
+        row.task_status = "done";
+        return r.fulfill({
+          json: { memory_id: taskId, task_status: "done", sequence: "9" },
+        });
+      }
+      return r.fulfill({ status: 409 });
+    });
+    await page.getByRole("button", { name: "Task board", exact: true }).click();
+    const board = page.locator(".mx-task-board");
+    await board.getByText("View ownership").click();
+    await board.getByText("Open board card").click();
+    const trigger = board.getByText("Change status");
+    await trigger.click();
+    const review = board.locator(".mx-transition");
+    await review.getByLabel("New status").selectOption("done");
+    await expect(review).toContainText("Last pickup: Birch");
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    expect(writes).toBe(0);
+    await trigger.click();
+    await review.getByLabel("New status").selectOption("done");
+    if (mode === "access") {
+      await send("access");
+      await expect(review).toHaveCount(0);
+      expect(writes).toBe(0);
+      return;
+    }
+    if (mode === "stale") {
+      row.status_review = "c".repeat(64);
+      await send("task");
+    } else await review.getByText("Mark as Done").click();
+    await expect(review.getByRole("alert")).toContainText(
+      ["stale", "conflict"].includes(mode) ? "changed" : "unconfirmed",
+    );
+    await expect(review.getByText("Mark as Done")).toHaveCount(0);
+    expect(writes).toBe(mode === "stale" ? 0 : 1);
+  });
 }

@@ -320,6 +320,30 @@
         !find(".mx-handoff") &&
         find(".mx-board-card").textContent.includes("Assigned to Aster"),
     );
+    for (const [target, label, expected] of [
+      ["done", "Mark as Done", "Done"],
+      ["planned", "Reopen as Planned", "Planned"],
+    ]) {
+      button("Change status").click();
+      const status = await until("review " + target, () =>
+        find(".mx-transition select"),
+      );
+      status.value = target;
+      status.dispatchEvent(new Event("change", { bubbles: true }));
+      (await until("confirm " + target, () => button(label))).click();
+      await until("verified " + target, () =>
+        find(".mx-transition")?.textContent.includes("Status verified"),
+      );
+      button("Back to card").click();
+      await until(
+        "refreshed " + target,
+        () =>
+          !find(".mx-transition") &&
+          find(".mx-board-card h3")?.textContent === expected,
+      );
+    }
+    if (!find(".mx-board-card").textContent.includes("Unassigned"))
+      throw Error("Reopening retained assignment");
     button("Back to ownership").click();
     const history = await until("revalidated history", () =>
       find(".mx-changes"),

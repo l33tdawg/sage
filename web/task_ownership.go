@@ -90,37 +90,55 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 			CreatedAt        time.Time `json:"created_at"`
 			AgentIsRoot      bool      `json:"agent_is_root,omitempty"`
 			AssignmentReview string    `json:"assignment_review,omitempty"`
+			StatusReview     string    `json:"status_review"`
 			DropReview       string    `json:"drop_review,omitempty"`
-		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, review})
+		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, snapshot.StatusReview(task), review})
 		return
 	}
 	writeJSONResp(w, http.StatusOK, snapshot)
 }
 
 func (h *DashboardHandler) handleReviewedDrop(w http.ResponseWriter, r *http.Request) {
-	h.retireReviewedTask(w, r, false)
+	h.applyTaskReview(w, r, "drop")
 }
 
 func (h *DashboardHandler) handleReviewedReplacement(w http.ResponseWriter, r *http.Request) {
-	h.retireReviewedTask(w, r, true)
+	h.applyTaskReview(w, r, "replace")
 }
 
-func (h *DashboardHandler) retireReviewedTask(w http.ResponseWriter, r *http.Request, replacement bool) {
+func (h *DashboardHandler) handleReviewedTransition(w http.ResponseWriter, r *http.Request) {
+	h.applyTaskReview(w, r, "transition")
+}
+
+func (h *DashboardHandler) applyTaskReview(w http.ResponseWriter, r *http.Request, action string) {
 	if !h.isCEREBRUMOperatorRequest(r) {
-		writeCEREBRUMOperatorForbidden(w, "Dropping reviewed work requires operator authority.")
+		writeCEREBRUMOperatorForbidden(w, "Updating reviewed work requires operator authority.")
 		return
 	}
 	db, ok := h.store.(store.OffchainStore)
 	if !ok {
-		writeError(w, http.StatusNotImplemented, "Reviewed drops unavailable")
+		writeError(w, http.StatusNotImplemented, "Reviewed updates unavailable")
 		return
 	}
 	var body struct {
-		Review            string `json:"drop_review"`
-		ReplacementID     string `json:"replacement_id"`
-		ReplacementReview string `json:"replacement_review"`
+		Review            string            `json:"drop_review"`
+		StatusReview      string            `json:"status_review"`
+		Target            memory.TaskStatus `json:"task_status"`
+		ReplacementID     string            `json:"replacement_id"`
+		ReplacementReview string            `json:"replacement_review"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil || len(body.Review) != 64 {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil {
+		writeError(w, 400, "Invalid task review")
+		return
+	}
+	target := memory.TaskStatusDropped
+	if action == "transition" {
+		if len(body.StatusReview) != 64 || !memory.IsValidTaskStatus(body.Target) || body.Review != "" || body.ReplacementID != "" || body.ReplacementReview != "" {
+			writeError(w, http.StatusBadRequest, "Review a task and choose its next status")
+			return
+		}
+		target = body.Target
+	} else if len(body.Review) != 64 || body.StatusReview != "" || body.Target != "" {
 		writeError(w, http.StatusBadRequest, "Task review required")
 		return
 	}
@@ -136,7 +154,7 @@ func (h *DashboardHandler) retireReviewedTask(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var seq int64
-	if replacement {
+	if action == "replace" {
 		if body.ReplacementID == "" || body.ReplacementID == id || len(body.ReplacementReview) != 64 {
 			writeError(w, http.StatusBadRequest, "Review both tasks")
 			return
@@ -147,6 +165,8 @@ func (h *DashboardHandler) retireReviewedTask(w http.ResponseWriter, r *http.Req
 			return
 		}
 		seq, err = store.ReplaceReviewedTask(ctx, db, task, next, body.Review, body.ReplacementReview)
+	} else if action == "transition" {
+		seq, err = store.SetReviewedTaskStatus(ctx, db, task, body.StatusReview, target)
 	} else {
 		if body.ReplacementID != "" || body.ReplacementReview != "" {
 			writeError(w, http.StatusBadRequest, "Use the replacement action")
@@ -165,8 +185,8 @@ func (h *DashboardHandler) retireReviewedTask(w http.ResponseWriter, r *http.Req
 	if h.SSE != nil {
 		h.SSE.Broadcast(SSEEvent{Type: EventTask, MemoryID: id})
 	}
-	result := map[string]string{"memory_id": id, "task_status": "dropped", "sequence": strconv.FormatInt(seq, 10)}
-	if replacement {
+	result := map[string]string{"memory_id": id, "task_status": string(target), "sequence": strconv.FormatInt(seq, 10)}
+	if action == "replace" {
 		result["replacement_id"] = body.ReplacementID
 	}
 	writeJSONResp(w, http.StatusOK, result)

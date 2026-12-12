@@ -148,7 +148,7 @@ function Review({ before, live, record, close }) {
           <strong
             >${current ? describe(current) : before.assignee || "Nobody"}</strong
           ><br />
-          ${before.task_picked_up_by ? "Picked up by " + before.task_picked_up_by : "No pickup recorded"}
+          ${before.task_picked_up_by ? (before.assignee ? "Picked up by " : "Previous pickup: ") + before.task_picked_up_by : "No pickup recorded"}
         </p>`
     }
     ${
@@ -177,7 +177,9 @@ function Review({ before, live, record, close }) {
               : before.task_status === "planned"
                 ? "Stays Planned."
                 : "Stays In progress.",
-            before.task_picked_up_by && "Clears the current pickup.",
+            before.assignee &&
+              before.task_picked_up_by &&
+              "Clears the current pickup.",
             before.assignee && "Supersedes any unread assignment notice.",
             release
               ? "No new notice will be sent."

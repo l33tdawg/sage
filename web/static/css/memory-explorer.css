@@ -4,14 +4,7 @@
 .kanban-card .kanban-card-meta {
   flex-wrap: wrap;
 }
-.mx-board-card fieldset {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-}
-.mx-board-card .kanban-card-meta > span,
-.mx-board-card .kanban-card-actions span {
+.mx-board-card .kanban-card-meta > span {
   font-size: 12px !important;
   color: var(--muted) !important;
   overflow-wrap: anywhere;
@@ -28,10 +21,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.mx-board-card > [role="status"]:not(:empty) {
-  display: block;
-  margin-bottom: 10px;
-}
 .mx-board-card .kanban-card {
   cursor: auto;
   margin-block: 16px;
@@ -39,17 +28,6 @@
 .mx-board-card .kanban-card-content {
   font-size: 16px;
   line-height: 1.5;
-}
-.mx-board-card .kanban-card-actions {
-  flex-wrap: wrap;
-}
-.mx-board-card .kanban-card select {
-  font-size: 14px !important;
-  min-height: 36px;
-  max-width: 100%;
-}
-.mx-board-card .kanban-card-assign {
-  flex-wrap: wrap;
 }
 .mx-ownership {
   background: transparent;
@@ -1492,7 +1470,7 @@
   color: var(--muted);
 }
 
-.mx-handoff .mx-note-body {
+:is(.mx-transition, .mx-handoff) .mx-note-body {
   max-height: 22dvh;
   overflow: auto;
   white-space: pre-wrap;

@@ -181,7 +181,9 @@ function TaskDetails({ task: t, search }) {
       <dd>
         ${terminal ? t.assignee || t.task_picked_up_by || "Not recorded" : t.assignee || "Unassigned"}
       </dd>
-      <dt>Picked up by</dt>
+      <dt>
+        ${!terminal && !t.assignee && t.task_picked_up_by ? "Previous pickup" : "Picked up by"}
+      </dt>
       <dd>
         ${t.task_picked_up_by || "Not recorded"}${t.task_picked_up_at && html`<small>${time(t.task_picked_up_at)}</small>`}
       </dd>

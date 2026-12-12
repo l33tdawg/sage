@@ -107,7 +107,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		order := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/order"
 		drop := r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") && strings.HasSuffix(r.URL.Path, "/drop")
 		edit := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/second-card/replace"
-		handoff := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/handoff/handoff"
+		handoff := r.Method == http.MethodPut && (r.URL.Path == "/v1/dashboard/tasks/handoff/handoff" || r.URL.Path == "/v1/dashboard/tasks/handoff/transition")
 		if r.Method != http.MethodGet && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
