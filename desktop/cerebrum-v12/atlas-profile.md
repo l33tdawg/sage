@@ -87,6 +87,48 @@ startup evidence, not a pass for the 1% gate or a populated workspace.
 The [Chromium checks](../../e2e/dashboard-startup.spec.js) cover opening
 Home after setup, direct Explorer navigation, and a late setup response.
 
+### First-run interaction
+
+Run the dedicated build above with `startup` instead of a graph size:
+
+```sh
+node web/testdata/atlas-native.mjs "desktop/sage-shell/target/aarch64-apple-darwin/release/bundle/macos/SAGE Native Preview.app" startup
+```
+
+This mode keeps the dashboard entry page and real API responses. The runner
+adds a [probe](../../web/testdata/atlas-startup.mjs) to a temporary UI copy.
+It polls the fresh home's shell control socket every 10 ms until ready on
+the expected origin. The setup bound starts at the **start of the preceding
+poll** and ends when the runner receives confirmation that clicking **Start
+my own SAGE** reached **Smart search**. This includes polling uncertainty
+and the loopback report. The probe closes setup without installing a model,
+clicks **Try v12**, then **Browse domains**. Each action requires a visible,
+enabled target under its center point. Response times end on the first
+animation callback with the expected control available; the last also
+requires focus in the domain filter.
+
+**December 13, 2026** · Same Mac and app hashes as the idle follow-up, Node
+24.22.0, checkout UI at `e6b57a0f`. Three consecutive batches of 20 fresh
+homes. [Raw observations](mac-startup-a1bd716e.csv). Each cell is median /
+nearest-rank p95 in ms. The widest readiness observation was 13 ms.
+
+| Batch | Launch to observed ready | Ready to setup response (upper bound) | Setup click | Open Explorer | Focus domain filter |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 393.5 / 431 | 396.5 / 424 | 9.5 / 12 | 17 / 20 | 48.5 / 58 |
+| 2 | 401 / 465 | 405 / 439 | 10 / 15 | 17 / 19 | 49 / 58 |
+| 3 | 359 / 398 | 403 / 416 | 8 / 12 | 17 / 18 | 40 / 53 |
+
+This covers first-run setup and a fresh Explorer with synthetic DOM clicks.
+It does not measure native input, display composition, returning users with
+populated stores, or an installed release with embedded assets.
+
+Separate 500-memory motion checks after the startup batches exposed one
+unresolved four-second timeout waiting for the first surface draw. Two
+subsequent runs completed (17 ms median draw gap, 18 ms maximum). A timeout
+now reports visibility, Explorer mount, record count, canvas, alert and draw
+state without including memory text. The startup results do not test that
+surface.
+
 ## Matched WebKit and Chromium runs
 
 Run these separately from the checkout on an idle Mac with the console unlocked, Swift available and Playwright Chromium installed:

@@ -34,7 +34,8 @@
   async function until(test, label) {
     const end = performance.now() + 4000;
     while (!test()) {
-      assert(performance.now() < end, label);
+      if (performance.now() >= end)
+        throw Error(typeof label === "function" ? label() : label);
       await wait(40);
     }
   }
@@ -50,7 +51,16 @@
       Number(new URLSearchParams(location.search).get("size"));
     await until(
       () => window.framesDrawn > 0,
-      "surface unavailable: " + document.visibilityState,
+      () =>
+        "surface unavailable: " +
+        JSON.stringify({
+          visibility: document.visibilityState,
+          explorer: !!find(".memory-explorer"),
+          records: document.querySelectorAll(".mx-list button").length,
+          canvas: !!find(".mx-map canvas"),
+          alert: !!find('[role="alert"]'),
+          draws: window.framesDrawn,
+        }),
     );
     const canvas = find(".mx-map canvas");
     const results = {

@@ -259,9 +259,9 @@ from daemon boot, model boot, consensus, and queries.
 | Settled shell idle CPU | <= 1% p95 | first distribution (v12) | yes — sampled over the settle window |
 | Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — handoff is timable, "focused" needs a frontmost-window check |
 | Cold launch to bundled recovery paint | <= 1,000 ms p95 | first distribution (v12) | no — needs a paint signal |
-| Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | no — needs an interactive signal |
+| Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | partly — staged first-run setup responds to a click; returning users still need coverage |
 | Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | no — needs a recovery-shown signal |
-| Shell/navigation input response | <= 100 ms p95 | first distribution (v12) | no — needs UI automation and marks |
+| Shell/navigation input response | <= 100 ms p95 | first distribution (v12) | partly — staged setup, Explorer and domain filter DOM response; native input and presentation outstanding |
 | Native overhead over same browser action | <= 25 ms p95 | first distribution (v12) | no — needs both paths instrumented |
 | MRI frame pacing | >= 55 FPS median; no recurring >100 ms stalls | first distribution (v12) | no — needs frame timing and a real GPU |
 
@@ -273,10 +273,12 @@ the promoted foundation measured 128,448 KiB. If the shipped shell drifts past
 Electron's stronger tooling and accessibility — for a benefit it no longer has.
 That makes RSS the one performance number with a decision riding on it today.
 
-Six of the nine measures are **not** blocked on hardware. They are blocked on
-instrumentation that does not exist yet: the shell emits no paint, interactive,
-recovery-shown, or frame-timing signal, so they cannot be observed from outside
-the process at all. Building that instrumentation is the v11.14 hardening work.
+The [Mac startup probe](../web/testdata/atlas-startup.mjs) observes the
+SSCP status transition and a response to the first setup action in a staged
+WebView. It also times navigation to Explorer and opening a focused domain
+filter. See [method and samples](../desktop/cerebrum-v12/atlas-profile.md#first-run-interaction).
+These are synthetic clicks in a disposable first-run profile. A successful
+bootstrap, daemon status or animation callback alone cannot prove interaction.
 
 macOS now measures the two rows that are observable without shell-side
 instrumentation. `native-shell-macos-perf-smoke.sh` launches the staged app
@@ -303,11 +305,10 @@ ceiling, exactly at it, with zero samples, and with two shell processes whose
 sum breaches it. A harness whose failure path has never executed is not
 evidence.
 
-The remaining seven rows are still unmeasured, and are blocked on
-instrumentation rather than hardware — the shell emits no paint, interactive,
-recovery-shown or frame-timing signal, so they cannot be observed from outside
-the process at all. Until that exists those rows are set budgets, not measured
-ones, and nothing here should be read as evidence that they have been met.
+The seven latency and frame budgets still need release evidence. Repeat
+the interaction measurements on installed builds with representative data,
+native input and a matched browser comparison. Verify window focus, recovery
+paint, visible daemon loss handling and frame presentation independently.
 
 For the first distributed native shell in v12, three consecutive benchmark runs must pass. A regression of more
 than 10% against the last published release fails even when the absolute ceiling
