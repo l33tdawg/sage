@@ -12,6 +12,7 @@ for required in \
   'ALL_PROXY' \
   'SSCP daemon is not renderable offline' \
   'non-loopback socket' \
+  'SAGE_TLS_ADDR=' \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'socket-samples.txt'; do
@@ -74,10 +75,14 @@ SAGE_SMOKE_HOME=$2
 SHELL_LOG=${SAGE_SMOKE_HOME}/shell.log
 SAMPLES=${SAGE_SMOKE_HOME}/socket-samples.txt
 EXIT_MARKER=${SAGE_SMOKE_HOME}/exit
-REST_PORT=0 RPC_PORT=0 P2P_PORT=0
+REST_PORT=0 RPC_PORT=0 P2P_PORT=0 TLS_PORT=0
 TRACKED_PIDS=""
 mkdir -p "${SAGE_SMOKE_HOME}"
-: > "${SAMPLES}"
+if [ "${scenario}" = unsampled ]; then
+  : > "${SAMPLES}"
+else
+  echo "fixture TCP 127.0.0.1:5000 (LISTEN)" > "${SAMPLES}"
+fi
 cleanup_children() {
   local pid
   for pid in ${TRACKED_PIDS}; do
@@ -86,7 +91,7 @@ cleanup_children() {
   done
 }
 trap cleanup_children EXIT
-if [ "${scenario}" = alive ]; then
+if [ "${scenario}" = alive ] || [ "${scenario}" = unsampled ]; then
   STUB_EXECUTABLE=/bin/sleep
   launch_shell /bin/sleep 30
 else
@@ -140,6 +145,12 @@ case "${scenario}" in shutdown-*)
 esac
 ''' + tail)
 PY
+
+if bash "${fixture}/liveness.sh" unsampled "${fixture}/unsampled" >"${fixture}/empty.out" 2>&1; then
+  echo "offline harness accepted a run without socket evidence" >&2
+  exit 1
+fi
+grep -Fq 'observed no sockets' "${fixture}/empty.out"
 
 for scenario in settle-134 settle-0 shutdown-134; do
   if bash "${fixture}/liveness.sh" "${scenario}" "${fixture}/${scenario}" \

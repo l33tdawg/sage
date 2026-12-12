@@ -21,6 +21,7 @@ for required in \
   'instance_generation' \
   'require_relaunch_exit' \
   'require_socket_gone' \
+  'SAGE_TLS_ADDR=' \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'refusing to signal pid' \

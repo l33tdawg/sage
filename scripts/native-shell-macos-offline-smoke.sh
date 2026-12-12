@@ -6,8 +6,8 @@
 # this harness does not kernel-block egress. Instead it (a) points every proxy
 # variable at a dead loopback port so any proxy-respecting client fails fast,
 # and (b) continuously samples the shell's and daemon's own internet sockets
-# from launch through settle, failing on any non-loopback endpoint. A one-shot
-# end-state check would miss a transient boot-time request; sampling does not.
+# from launch through settle, failing on any non-loopback endpoint. Sampling can
+# still miss requests that finish between observations.
 # Written for bash 3.2 so it runs against the system bash on an Apple runner.
 set -euo pipefail
 
@@ -173,12 +173,12 @@ cleanup() {
 trap 'cleanup $?' EXIT
 trap 'exit 130' INT TERM
 
-read -r REST_PORT RPC_PORT P2P_PORT < <(python3 - <<'PY'
+read -r REST_PORT RPC_PORT P2P_PORT TLS_PORT < <(python3 - <<'PY'
 import socket
 
 sockets = []
 try:
-    for _ in range(3):
+    for _ in range(4):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
         sockets.append(listener)
@@ -304,6 +304,7 @@ launch_shell() {
     SAGE_HOME="${SAGE_SMOKE_HOME}" \
     SAGE_NO_BROWSER=1 \
     REST_ADDR="127.0.0.1:${REST_PORT}" \
+    SAGE_TLS_ADDR="127.0.0.1:${TLS_PORT}" \
     SAGE_CMT_RPC_ADDR="tcp://127.0.0.1:${RPC_PORT}" \
     SAGE_CMT_P2P_ADDR="tcp://127.0.0.1:${P2P_PORT}" \
     HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1" \
@@ -380,6 +381,8 @@ with open(sys.argv[1]) as handle:
                 offenders.append(line)
                 break
 
+if not seen:
+    raise SystemExit("offline sampler observed no sockets; cannot verify loopback startup")
 if offenders:
     print(f"native-shell made or exposed {len(offenders)} non-loopback socket(s) while offline:", file=sys.stderr)
     for entry in sorted(set(offenders))[:20]:

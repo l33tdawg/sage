@@ -172,12 +172,24 @@ The exact OS build, architecture, and WebKit/WebView version observed on each ru
 are recorded in the uploaded runtime diagnostics so the constraint above is
 checkable rather than asserted.
 
+Local lifecycle check, December 13, 2026: arm64 11.26.1 preview at
+`3b9b48f4`, macOS 27.2.1 (26B131), isolated profiling identifier and scheme.
+The Tauri Finder layout step stalled, so the test used a plain unsigned
+`hdiutil` DMG containing the built app. In the temporary install root,
+the second launch handed off to the existing instance, the daemon survived
+shell shutdown and removal, and the staged app and reinstall each started a
+distinct generation. The preservation marker survived both removals. This
+does not verify the release DMG, the contents of every data file, signing,
+or LaunchServices.
+
 ### Offline startup (macOS)
 
 macOS additionally runs an offline startup smoke. It launches the shell with
 every proxy variable pointed at a dead loopback port, waits for the daemon to
-report a renderable SSCP state, and holds a settle window after ready — proving
-the app boots and becomes usable with no reachable external service.
+report a renderable SSCP state, and holds a five-second settle window after
+ready. This measures daemon readiness and shell liveness, not a visible paint.
+The offline, runtime and performance harnesses allocate separate loopback
+ports for REST, HTTPS, RPC and P2P so a running personal node can keep its ports.
 
 Throughout, it **continuously samples** the internet sockets of every process
 running the exact staged shell executable or the exact bundled daemon path, and
@@ -187,15 +199,19 @@ request. Wildcard binds are reported as well as outbound connections. As
 everywhere else, processes are matched on absolute executable path, never name.
 
 Enforcement limit, stated plainly: macOS has no unprivileged per-process network
-namespace, so this harness does **not** kernel-block egress. It proves *no
-external socket was observed and startup did not require one* — not *egress was
-impossible*. The Linux `unshare -n` approach would be strictly stronger, but
+namespace, so this harness does **not** kernel-block egress. It can miss brief
+connections between samples and does not include separate WebKit processes.
+The Linux `unshare -n` approach would be strictly stronger, but
 Linux is not a distributed platform for this release.
 
 The detector is verified in both directions against a synthetic bundle: a
 deliberate outbound connection is caught and reported with the offending socket,
-and a realistic loopback-only topology passes. A run that observes zero sockets
-is not by itself evidence.
+and a realistic loopback-only topology passes. Zero observed sockets fail the run.
+
+December 13, 2026: the staged arm64 11.26.1 preview at `3b9b48f4` (isolated
+profiling identifier and URL scheme) reached a renderable state on macOS
+27.2.1 (26B131). The offline harness recorded 238 loopback socket observations
+and no external endpoints. The blocked DNS/HTTP release check remains open.
 
 ## Supported matrix
 
