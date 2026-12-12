@@ -14,6 +14,7 @@ type TaskOwnershipReader interface {
 }
 
 type TaskOwnership struct {
+	Replacements     []TaskReplacement  `json:"replacements,omitempty"`
 	Changes          []TaskChange       `json:"changes"`
 	ChangesTruncated bool               `json:"changes_truncated"`
 	MemoryID         string             `json:"memory_id"`

@@ -3611,3 +3611,201 @@ for (const mode of [
     await expect(board.getByLabel("Domain")).toHaveValue("=Design");
   });
 }
+for (const mode of [
+  "verified",
+  "pending",
+  "reassigned",
+  "before",
+  "picked up",
+  "denied",
+  "lost",
+  "conflict",
+  "keep both",
+  "access",
+  "wrong link",
+]) {
+  test("planned replacement: " + mode, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 820 });
+    const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+    const original = {
+      ...boardTask,
+      task_status: "planned",
+      task_picked_up_by: "",
+      drop_review: "a".repeat(64),
+      changes: [],
+    };
+    const replacement = {
+      ...original,
+      memory_id: "b27fda6a-b651-4d68-9f0a-c989179aa41d",
+      submitting_agent: "Robin",
+      assignee: "",
+      content: "[TASK] Revised",
+      drop_review: "b".repeat(64),
+    };
+    const rows = [original, { ...original, memory_id: "duplicate" }];
+    const creates = [],
+      retirements = [];
+    let waiting = mode === "pending";
+    await page.route("**/dashboard/tasks?all=true&limit=500", (r) =>
+      r.fulfill({ json: { tasks: rows, total: rows.length } }),
+    );
+    await page.route("**/tasks/*/ownership*", (r) => {
+      const id = r.request().url().split("/").at(-2);
+      if (id === replacement.memory_id && waiting)
+        return r.fulfill({ status: 404 });
+      const task = rows.find((t) => t.memory_id === id);
+      return task ? r.fulfill({ json: task }) : r.fulfill({ status: 404 });
+    });
+    await page.route("**/dashboard/tasks", (r) => {
+      creates.push(r.request().postDataJSON());
+      if (mode === "denied") return r.fulfill({ status: 403 });
+      rows.push(replacement);
+      if (mode === "reassigned") original.drop_review = "c".repeat(64);
+      if (mode === "picked up") replacement.task_status = "in_progress";
+      return r.fulfill({
+        status: 201,
+        json: {
+          memory_id: replacement.memory_id,
+          task_status: "planned",
+          domain: "Design",
+          submitting_agent: "Robin",
+        },
+      });
+    });
+    await page.route("**/tasks/*/replace", (r) => {
+      retirements.push([
+        r.request().url().split("/").at(-2),
+        r.request().postDataJSON(),
+      ]);
+      if (mode === "lost") return r.abort();
+      if (mode === "conflict") return r.fulfill({ status: 409 });
+      const recorded_at = new Date().toISOString();
+      original.task_status = "dropped";
+      original.task_status_updated_at = recorded_at;
+      original.changes = [
+        {
+          operation: "board_status",
+          recorded_at,
+          sequence: "18",
+          prior_status: "planned",
+          next_status: "dropped",
+          prior_assignee: "Birch",
+          next_assignee: "Birch",
+          prior_pickup: "",
+          next_pickup: "",
+          version: 2,
+        },
+      ];
+      original.replacements = replacement.replacements = [
+        {
+          sequence: "18",
+          recorded_at,
+          original_id: taskId,
+          replacement_id:
+            mode === "wrong link" ? "duplicate" : replacement.memory_id,
+        },
+      ];
+      return r.fulfill({
+        json: {
+          memory_id: taskId,
+          task_status: "dropped",
+          sequence: "18",
+          replacement_id: replacement.memory_id,
+        },
+      });
+    });
+    const board = page.locator(".mx-task-board"),
+      modal = board.locator(".mx-edit-task");
+    const btn = (name) => modal.getByRole("button", { name, exact: true });
+    await page.getByRole("button", { name: "Task board", exact: true }).click();
+    await board.getByRole("searchbox").fill("Atlas");
+    const edit = board
+      .locator("article")
+      .filter({ hasText: taskId })
+      .getByText("Edit task");
+    await edit.focus();
+    await page.keyboard.press("Enter");
+    const field = modal.getByLabel("New description");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Review Atlas");
+    await expect(btn("Review replacement")).toBeDisabled();
+    await field.fill("Revised");
+    await btn("Review replacement").click();
+    await expect(modal).toContainText("Assigned to Birch");
+    await expect(modal).toContainText(taskId);
+    expect(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+    if (mode === "before" || mode === "access") {
+      if (mode === "access") {
+        await send("access");
+        await expect(modal).toHaveCount(0);
+      } else {
+        original.assignee = "Other";
+        await send("task");
+        await expect(modal).toContainText("Nothing was submitted");
+      }
+      expect(creates).toHaveLength(0);
+      return;
+    }
+    await btn("Create replacement").evaluate((el) => {
+      el.click();
+      el.click();
+    });
+    if (mode === "denied") {
+      await expect(modal).toContainText("Access unavailable");
+      await expect(modal).not.toContainText(taskId);
+      expect(retirements).toHaveLength(0);
+      return;
+    }
+    await expect(modal).toContainText(replacement.memory_id);
+    if (waiting) {
+      await expect(btn("Retire original")).toHaveCount(0);
+      waiting = false;
+      await btn("Check again").click();
+    }
+    if (["picked up", "reassigned"].includes(mode)) {
+      await expect(modal).toContainText("Replacement saved separately");
+      expect(retirements).toHaveLength(0);
+      return;
+    }
+    await expect(btn("Retire original")).toBeVisible();
+    expect(creates).toEqual([{ domain: "Design", content: "Revised" }]);
+    expect(retirements).toHaveLength(0);
+    if (mode === "keep both") {
+      await page.keyboard.press("Escape");
+      await expect(modal).toHaveCount(0);
+      expect(retirements).toHaveLength(0);
+      return;
+    }
+    await btn("Retire original").evaluate((el) => {
+      el.click();
+      el.click();
+    });
+    await expect(modal.getByRole("heading")).toHaveText(
+      ["lost", "wrong link"].includes(mode)
+        ? "Retirement unconfirmed"
+        : mode === "conflict"
+          ? "Replacement saved separately"
+          : "Task replaced",
+    );
+    expect(retirements).toEqual([
+      [
+        taskId,
+        {
+          drop_review: "a".repeat(64),
+          replacement_id: replacement.memory_id,
+          replacement_review: "b".repeat(64),
+        },
+      ],
+    ]);
+    await btn("Close").click();
+    await expect(board.getByRole("searchbox")).toBeFocused();
+    await expect(board.getByRole("searchbox")).toHaveValue("Atlas");
+    if (mode === "verified") {
+      await board.getByRole("searchbox").fill("Revised");
+      await board.getByText("View ownership").click();
+      await expect(board.locator("dialog")).toContainText("Replaces " + taskId);
+    }
+  });
+}

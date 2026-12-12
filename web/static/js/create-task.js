@@ -2,7 +2,7 @@ import { TaskCardContext, taskSnapshot } from "./memory-evidence.js?v=1";
 const { useRef, useState, useLayoutEffect, useContext } = preactHooks;
 const html = window.html;
 
-async function submit(content, domain, signal) {
+export async function submitTask(content, domain, signal) {
   const response = await fetch("/v1/dashboard/tasks", {
     method: "POST",
     signal,
@@ -113,7 +113,7 @@ export function CreateTask({ initialDomain, domains, close }) {
     const timeout = setTimeout(() => c.abort(), 70000);
     set({ step: "sending" });
     try {
-      const result = await submit(content, tag, c.signal);
+      const result = await submitTask(content, tag, c.signal);
       if (c.signal.aborted) {
         set({ step: "unknown" });
         return;

@@ -88,7 +88,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		m := parsed.MemorySubmit
 		require.NotNil(t, m)
 		require.Equal(t, tx.MemoryTypeTask, m.MemoryType)
-		require.Equal(t, "[TASK] Review fixture", m.Content)
+		require.Contains(t, []string{"[TASK] Review fixture", "[TASK] Revised second card"}, m.Content)
 		require.NoError(t, db.InsertMemory(taskCtx, &memory.MemoryRecord{
 			MemoryID: m.MemoryID, SubmittingAgent: hex.EncodeToString(parsed.AgentPubKey),
 			MemoryType: memory.TypeTask, TaskStatus: memory.TaskStatusPlanned, DomainTag: m.DomainTag,
@@ -106,7 +106,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		order := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/order"
 		drop := r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") && strings.HasSuffix(r.URL.Path, "/drop")
-		if r.Method != http.MethodGet && !order && !drop && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
+		edit := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/second-card/replace"
+		if r.Method != http.MethodGet && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return

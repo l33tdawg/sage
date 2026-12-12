@@ -36,6 +36,22 @@ export async function taskSnapshot(record, card = false, signal) {
       (typeof t.content !== "string" ||
         (t.task_status !== "" && !labels.has(t.task_status)))) ||
     typeof t.assignee !== "string" ||
+    (t.replacements !== undefined &&
+      (!Array.isArray(t.replacements) ||
+        t.replacements.length > 100 ||
+        !t.replacements.every(
+          (link) =>
+            link &&
+            typeof link.original_id === "string" &&
+            !!link.original_id &&
+            typeof link.replacement_id === "string" &&
+            !!link.replacement_id &&
+            link.original_id !== link.replacement_id &&
+            [link.original_id, link.replacement_id].includes(record.id) &&
+            typeof link.sequence === "string" &&
+            /^[1-9]\d{0,18}$/.test(link.sequence) &&
+            Number.isFinite(Date.parse(link.recorded_at)),
+        ))) ||
     (t.changes !== undefined &&
       (!Array.isArray(t.changes) ||
         t.changes.length > 100 ||
@@ -173,6 +189,11 @@ function TaskDetails({ task: t, search }) {
       <dd>${time(t.task_status_updated_at)}</dd>
     </dl>
     ${terminal && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
+    ${
+      t.replacements?.length > 0 &&
+      html`<h3>Local task edits</h3>
+        ${t.replacements.map((link) => html`<p>${link.original_id === t.memory_id ? "Replaced by " + link.replacement_id : "Replaces " + link.original_id}<small>${time(link.recorded_at) + " · Local event " + link.sequence}</small></p>`)}`
+    }
     <button data-event="task" onClick=${() => search()}>
       Search task references
     </button>

@@ -935,7 +935,7 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 		return fmt.Errorf("migrate task assignment notifications: %w", err)
 	}
 
-	for _, stmt := range []string{sqliteTaskChanges, taskChangesIndex} {
+	for _, stmt := range []string{sqliteTaskChanges, taskChangesIndex, sqliteTaskReplacements} {
 		if _, err := s.writeExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("migrate task changes: %w", err)
 		}

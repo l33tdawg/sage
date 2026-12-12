@@ -447,7 +447,7 @@ func (s *PostgresStore) VaultGeneration() uint64 {
 const memoriesSchemaLockKey int64 = 0x5341_4745_4D45_4D53 // "SAGEMEMS"
 
 var postgresTaskAssignmentSchema = []string{
-	postgresTaskChanges, taskChangesIndex,
+	postgresTaskChanges, taskChangesIndex, postgresTaskReplacements,
 	`ALTER TABLE memories ADD COLUMN IF NOT EXISTS assignee TEXT NOT NULL DEFAULT ''`,
 	`ALTER TABLE memories ADD COLUMN IF NOT EXISTS task_picked_up_at TIMESTAMPTZ`,
 	`ALTER TABLE memories ADD COLUMN IF NOT EXISTS task_picked_up_by TEXT NOT NULL DEFAULT ''`,

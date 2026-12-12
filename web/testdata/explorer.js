@@ -192,6 +192,34 @@
         ) &&
         find(".mx-task-board article")?.textContent.includes("second-card"),
     );
+    button("Edit task").click();
+    const edit = await until("verify original", () =>
+      find(".mx-edit-task textarea"),
+    );
+    if (edit.value !== "second-card") throw Error("Wrong original task");
+    edit.value = "Revised second card";
+    edit.dispatchEvent(new Event("input", { bubbles: true }));
+    (
+      await until("review planned edit", () => button("Review replacement"))
+    ).click();
+    (
+      await until("create replacement", () => button("Create replacement"))
+    ).click();
+    (
+      await until("committed replacement", () => button("Retire original"))
+    ).click();
+    await until("replacement linked", () =>
+      find(".mx-edit-task h2")?.textContent.includes("Task replaced"),
+    );
+    find(".mx-edit-task").close();
+    await until(
+      "revised card",
+      () =>
+        !find(".mx-edit-task") &&
+        find(".mx-task-board article")?.textContent.includes(
+          "Revised second card",
+        ),
+    );
     (
       await until("review active column", () =>
         button("Review move to Dropped · 2"),
@@ -206,7 +234,7 @@
     button("Back to board").click();
     await until(
       "dropped column",
-      () => !find(".mx-drop") && button("Dropped · 2"),
+      () => !find(".mx-drop") && button("Dropped · 3"),
     );
     find(".mx-task-board").close();
     await until(

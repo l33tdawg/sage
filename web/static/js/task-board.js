@@ -2,6 +2,7 @@ import { fetchTasks } from "./api.js?v=1";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { TaskOrder } from "./task-order.js?v=1";
 import { TaskDrop } from "./task-drop.js?v=1";
+import { TaskEdit } from "./task-edit.js?v=1";
 import { BulkForgetReview } from "./memory-forget.js?v=1";
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
@@ -280,9 +281,35 @@ export function TaskBoard({ close, records, select, sse, forget }) {
                       ${t.assignee ? "Assignee: " + t.assignee : "Unassigned"}${" · " + t.memory_id}</small
                     >
                     ${t.memory_status === "committed" ? html`<button onClick=${() => inspect({ id: t.memory_id, domain: t.domain_tag, agent: t.submitting_agent, content: t.content })}>View ownership</button>` : html`<small>Ledger: ${t.memory_status || "unverified"} · Ownership requires a committed memory.</small>`}
+                    ${
+                      t.memory_status === "committed" &&
+                      t.task_status === "planned" &&
+                      html`<button
+                        onClick=${() => {
+                          report("");
+                          review({ edit: t });
+                        }}
+                      >
+                        Edit task
+                      </button>`
+                    }
                   </article>`,
               )}
             `
+    }
+    ${
+      action?.edit &&
+      html`<${TaskEdit}
+        item=${action.edit}
+        live=${rows.find((t) => t.memory_id === action.edit.memory_id)}
+        close=${(wrote) => {
+          review(null);
+          if (wrote) {
+            dialog.current.querySelector("input[type=search]").focus();
+            reload.current();
+          }
+        }}
+      />`
     }
     ${
       action?.drop &&

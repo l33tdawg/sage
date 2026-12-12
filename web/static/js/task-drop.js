@@ -2,7 +2,7 @@ import { taskSnapshot } from "./memory-evidence.js?v=1";
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 
-function sameTask(t, row) {
+export function sameTask(t, row) {
   return (
     t &&
     row &&
@@ -16,7 +16,7 @@ function sameTask(t, row) {
   );
 }
 
-function snapshot(row, signal) {
+export function snapshot(row, signal) {
   return taskSnapshot(
     {
       id: row.memory_id,
@@ -29,15 +29,21 @@ function snapshot(row, signal) {
   );
 }
 
-async function drop(row, signal) {
+export async function drop(row, signal, replacement) {
   const res = await fetch(
-    "/v1/dashboard/tasks/" + encodeURIComponent(row.memory_id) + "/drop",
+    "/v1/dashboard/tasks/" +
+      encodeURIComponent(row.memory_id) +
+      (replacement ? "/replace" : "/drop"),
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       redirect: "error",
       signal,
-      body: JSON.stringify({ drop_review: row.drop_review }),
+      body: JSON.stringify({
+        drop_review: row.drop_review,
+        replacement_id: replacement?.memory_id,
+        replacement_review: replacement?.drop_review,
+      }),
     },
   );
   if ([401, 403, 404].includes(res.status)) return "unavailable";
@@ -46,11 +52,22 @@ async function drop(row, signal) {
   const receipt = await res.json();
   if (
     receipt.memory_id !== row.memory_id ||
+    (replacement && receipt.replacement_id !== replacement.memory_id) ||
     receipt.task_status !== "dropped" ||
     typeof receipt.sequence !== "string"
   )
     return "unknown";
   const current = await snapshot(row, signal);
+  if (
+    replacement &&
+    !current.replacements?.some(
+      (link) =>
+        link.sequence === receipt.sequence &&
+        link.original_id === row.memory_id &&
+        link.replacement_id === replacement.memory_id,
+    )
+  )
+    return "unknown";
   const event = current.changes?.[0];
   if (
     current.task_status !== "dropped" ||

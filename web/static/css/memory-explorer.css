@@ -524,6 +524,12 @@
   font-size: 20px;
   margin: 0 0 14px;
 }
+.mx-task-board article button + button {
+  margin-left: 8px;
+}
+.mx-edit-task p:not(.mx-tag-content) {
+  white-space: normal;
+}
 .mx-note :is(input, select, textarea),
 .mx-create > label :is(input, textarea) {
   display: block;

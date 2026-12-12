@@ -54,6 +54,8 @@ At **Latest**, open **Task board** to search up to 500 tasks independently of th
 
 For Done or Dropped, **Review clear** lists eligible visible tasks without an outstanding request. Check the IDs and full memories before submitting. Clearing requests deprecation from normal recall and search; audit history remains. Review the individual outcomes in submission order. A pending confirmation stops the queue.
 
+For a committed Planned task, choose **Edit task**. Compare the descriptions and owner, then **Create replacement**. The new task stays in the same domain and starts unassigned. **Check again** reads the submitted ID without creating a duplicate. After confirmation, **Retire original** moves the original to Dropped and records the edit under **View ownership** on both cards. Close instead to keep both. If either task changes or confirmation is lost, check both IDs before doing anything else.
+
 For **Planned** or **In progress**, choose **Review move to Dropped**. Check the visible committed tasks, including their IDs, assignees and pickup details. The board verifies each change before moving the next task. **Stop after current** leaves the remaining tasks untouched. If an outcome is unconfirmed, inspect ownership before retrying. Dropped tasks retain their history. Reopening requires a new handoff.
 
 At **Latest**, select a task → **Task ownership**, or choose **Ownership** on the task board. The latest 100 local changes show assignments, pickup, completion, dropping and reopening in reverse event order. Agent actions identify the acting agent. Board actions don’t identify an individual operator. History starts with changes recorded by this build on this node. These are local records, not consensus proofs.

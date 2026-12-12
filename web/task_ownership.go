@@ -57,6 +57,21 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "Cannot load task")
 		return
 	}
+	links, err := store.TaskReplacements(ctx, h.store, task)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Cannot load task edits")
+		return
+	}
+	for _, link := range links {
+		peerID := link.Original
+		if peerID == id {
+			peerID = link.Replacement
+		}
+		peer, err := h.store.GetMemory(ctx, peerID)
+		if err == nil && h.visibleBoardCard(peer, peerID) && peer.DomainTag == task.DomainTag {
+			snapshot.Replacements = append(snapshot.Replacements, link)
+		}
+	}
 	// The exact card can be older than the bounded board. ReadTaskOwnership
 	// ties its mutable workflow fields to this verified record's identity.
 	if r.URL.Query().Get("card") == "true" {
@@ -81,6 +96,14 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 }
 
 func (h *DashboardHandler) handleReviewedDrop(w http.ResponseWriter, r *http.Request) {
+	h.retireReviewedTask(w, r, false)
+}
+
+func (h *DashboardHandler) handleReviewedReplacement(w http.ResponseWriter, r *http.Request) {
+	h.retireReviewedTask(w, r, true)
+}
+
+func (h *DashboardHandler) retireReviewedTask(w http.ResponseWriter, r *http.Request, replacement bool) {
 	if !h.isCEREBRUMOperatorRequest(r) {
 		writeCEREBRUMOperatorForbidden(w, "Dropping reviewed work requires operator authority.")
 		return
@@ -91,7 +114,9 @@ func (h *DashboardHandler) handleReviewedDrop(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var body struct {
-		Review string `json:"drop_review"`
+		Review            string `json:"drop_review"`
+		ReplacementID     string `json:"replacement_id"`
+		ReplacementReview string `json:"replacement_review"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil || len(body.Review) != 64 {
 		writeError(w, http.StatusBadRequest, "Task review required")
@@ -108,7 +133,25 @@ func (h *DashboardHandler) handleReviewedDrop(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, "Task unavailable")
 		return
 	}
-	seq, err := store.DropReviewedTask(ctx, db, task, body.Review)
+	var seq int64
+	if replacement {
+		if body.ReplacementID == "" || body.ReplacementID == id || len(body.ReplacementReview) != 64 {
+			writeError(w, http.StatusBadRequest, "Review both tasks")
+			return
+		}
+		next, readErr := db.GetMemory(ctx, body.ReplacementID)
+		if readErr != nil || !h.visibleBoardCard(next, body.ReplacementID) || next.DomainTag != task.DomainTag {
+			writeError(w, http.StatusNotFound, "Replacement unavailable")
+			return
+		}
+		seq, err = store.ReplaceReviewedTask(ctx, db, task, next, body.Review, body.ReplacementReview)
+	} else {
+		if body.ReplacementID != "" || body.ReplacementReview != "" {
+			writeError(w, http.StatusBadRequest, "Use the replacement action")
+			return
+		}
+		seq, err = store.DropReviewedTask(ctx, db, task, body.Review)
+	}
 	if errors.Is(err, store.ErrTaskReviewChanged) || errors.Is(err, store.ErrMemoryNotFound) {
 		writeError(w, http.StatusConflict, "Task changed; review again")
 		return
@@ -120,5 +163,9 @@ func (h *DashboardHandler) handleReviewedDrop(w http.ResponseWriter, r *http.Req
 	if h.SSE != nil {
 		h.SSE.Broadcast(SSEEvent{Type: EventTask, MemoryID: id})
 	}
-	writeJSONResp(w, http.StatusOK, map[string]string{"memory_id": id, "task_status": "dropped", "sequence": strconv.FormatInt(seq, 10)})
+	result := map[string]string{"memory_id": id, "task_status": "dropped", "sequence": strconv.FormatInt(seq, 10)}
+	if replacement {
+		result["replacement_id"] = body.ReplacementID
+	}
+	writeJSONResp(w, http.StatusOK, result)
 }

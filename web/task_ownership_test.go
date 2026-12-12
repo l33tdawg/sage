@@ -16,6 +16,89 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestReviewedReplacement(t *testing.T) {
+	h, s := newTestHandler(t)
+	ctx := context.Background()
+	for _, id := range []string{"first", "second", "third", "reopened"} {
+		insertTestTask(t, s, id, "work", "codex")
+	}
+	router := testRouter(h)
+	type card struct {
+		store.TaskOwnership
+		Review string `json:"drop_review"`
+	}
+	read := func(id string) card {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/v1/dashboard/tasks/"+id+"/ownership?card=true", nil))
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var result card
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		return result
+	}
+	replace := func(a, b card, code int) {
+		body, _ := json.Marshal(map[string]string{"drop_review": a.Review, "replacement_id": b.MemoryID, "replacement_review": b.Review})
+		req := httptest.NewRequest("PUT", "/v1/dashboard/tasks/"+a.MemoryID+"/replace", strings.NewReader(string(body)))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, code, w.Code, w.Body.String())
+	}
+	a, b, c := read("first"), read("second"), read("third")
+	replace(a, a, 400)
+	reopened := read("reopened")
+	require.NoError(t, s.UpdateTaskStatus(ctx, "reopened", memory.TaskStatusDone))
+	replace(a, reopened, 409)
+	require.NoError(t, s.UpdateTaskStatus(ctx, "reopened", memory.TaskStatusPlanned))
+	replace(a, reopened, 409)
+	replace(a, read("reopened"), 409)
+	require.Equal(t, a, read("first"))
+	replace(a, b, 200)
+	first, second := read("first"), read("second")
+	require.Equal(t, "dropped", first.Status)
+	require.Equal(t, "planned", second.Status)
+	require.Len(t, first.Replacements, 1)
+	require.Equal(t, first.Replacements, second.Replacements)
+	link := first.Replacements[0]
+	require.Equal(t, "first", link.Original)
+	require.Equal(t, "second", link.Replacement)
+	require.Equal(t, first.Changes[0].Sequence, link.Sequence)
+	replace(a, b, 409)
+	// A competing edit targeting the same replacement must roll back its
+	// drop and local history entry if linking fails.
+	replace(c, b, 409)
+	require.Equal(t, c, read("third"))
+}
+
+func TestReplacementHistoryHidesWithdrawnPeer(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	ctx := context.Background()
+	seed := func(id string) *memory.MemoryRecord {
+		insertTestTask(t, f.sql, id, "member.home", "codex")
+		publishAppV23DashboardRecord(t, f.sql, f.badger, id, uint8(store.ClearancePublic), true)
+		m, err := f.sql.GetMemory(ctx, id)
+		require.NoError(t, err)
+		return m
+	}
+	old, next := seed("before-edit"), seed("after-edit")
+	a, err := f.sql.ReadTaskOwnership(ctx, old)
+	require.NoError(t, err)
+	b, err := f.sql.ReadTaskOwnership(ctx, next)
+	require.NoError(t, err)
+	_, err = store.ReplaceReviewedTask(ctx, f.sql, old, next, a.DropReview(old), b.DropReview(next))
+	require.NoError(t, err)
+	get := func() string {
+		req := httptest.NewRequest("GET", "/v1/dashboard/tasks/before-edit/ownership", nil)
+		signAgentGET(t, req, f.keys["current-root"])
+		w := httptest.NewRecorder()
+		testRouter(f.handler).ServeHTTP(w, req)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		return w.Body.String()
+	}
+	require.Contains(t, get(), "after-edit")
+	_, err = f.badger.ApplyTaintDecision("sage", strings.Repeat("b", taint.DecisionIDBytes), appV30NoticeParent(next), sha256.Sum256([]byte("withdrawn")))
+	require.NoError(t, err)
+	require.NotContains(t, get(), "after-edit")
+}
+
 func TestReviewedDropRequiresCurrentHandoff(t *testing.T) {
 	h, s := newTestHandler(t)
 	ctx := context.Background()
