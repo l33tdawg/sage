@@ -95,6 +95,10 @@ function mountAtlas(canvas, points, onSelect, onProject) {
   const abort = new AbortController(),
     opts = { signal: abort.signal };
   const camera = { yaw: 0, pitch: 0, zoom: 1 };
+  let spin = false,
+    flow = "once",
+    opacity = 1,
+    onscreen = true;
   let yaw = 0,
     pitch = 0,
     zoom = 1,
@@ -122,6 +126,13 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     const dt = clamp(now - last, 0, 40);
     last = now;
     const still = motion.matches || paused;
+    const scanning = spin && !still && !drag && onscreen;
+    // Advance both angles together. Pausing must not undo an arrow-key
+    // rotation that was dispatched in the same frame.
+    if (scanning) {
+      camera.yaw += dt * 0.00011;
+      yaw += dt * 0.00011;
+    }
     if (still) vx = vy = 0;
     if (!drag) {
       camera.yaw += vx * dt;
@@ -160,7 +171,11 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     ctx.setTransform(r, 0, 0, r, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.globalCompositeOperation = "screen";
-    ctx.drawImage(surface(W, H, c, b, u, v, s * r), 0, 0, w, h);
+    if (opacity > 0) {
+      ctx.globalAlpha = opacity;
+      ctx.drawImage(surface(W, H, c, b, u, v, s * r), 0, 0, w, h);
+      ctx.globalAlpha = 1;
+    }
     positions = nodes.map((n) => {
       const [x, y, z] = n.point,
         depth = z * c - x * b;
@@ -172,13 +187,25 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     });
     const index = new Map(positions.map((n) => [n.id, n]));
     const focus = index.get(selected);
-    const phase = still ? 1 : clamp((now - birth) / 1050, 0, 1);
     const neighbors = new Set(
       focus?.links.map((e) => e.id).filter((id) => index.has(id)),
     );
     // Dense neighborhoods wash out the selected point when hundreds of
     // glows overlap. Stroke every arc in one pass and pulse the hub instead.
     const dense = neighbors.size > 32;
+    const repeat =
+      !still &&
+      onscreen &&
+      flow === "repeat" &&
+      focus?.links.some(
+        (link) => link.directed !== false && index.has(link.id),
+      );
+    const phase =
+      still || flow === "off"
+        ? 1
+        : repeat
+          ? (now % 2100) / 2100
+          : clamp((now - birth) / 1050, 0, 1);
     if (dense) {
       ctx.globalCompositeOperation = "source-over";
       ctx.strokeStyle = "#8ddcfa66";
@@ -229,7 +256,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
           ctx.stroke();
           ctx.restore();
         }
-        if (phase < 1) {
+        if (phase < 1 && link.directed !== false) {
           const t = phase * phase * (3 - 2 * phase),
             p = 1 - t;
           const coord = (k) =>
@@ -291,7 +318,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     for (const n of positions) if (n !== focus) drawNode(n);
     if (focus) drawNode(focus);
     onProject?.(positions);
-    if (moving || vx || vy || phase < 1) schedule();
+    if (moving || vx || vy || phase < 1 || scanning) schedule();
   }
   function rotate(dx, dy) {
     camera.yaw += dx;
@@ -382,8 +409,19 @@ function mountAtlas(canvas, points, onSelect, onProject) {
   );
   const observer = new ResizeObserver(schedule);
   observer.observe(canvas);
+  const visibility = new IntersectionObserver(([entry]) => {
+    onscreen = entry.isIntersecting;
+    if (onscreen && (spin || flow === "repeat")) schedule();
+  });
+  visibility.observe(canvas);
   return {
     camera,
+    configure(options) {
+      spin = options.spin;
+      opacity = options.opacity / 100;
+      flow = options.flow;
+      schedule();
+    },
     update(next, id, instant = false) {
       nodes = next;
       if (id !== selected) birth = performance.now();
@@ -407,6 +445,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       disposed = true;
       cancelAnimationFrame(raf);
       observer.disconnect();
+      visibility.disconnect();
       abort.abort();
     },
   };

@@ -962,3 +962,60 @@
   min-height: 2px;
   background: var(--line);
 }
+.memory-explorer button.mx-options-toggle {
+  padding-inline: 2px;
+  font-size: 14px;
+}
+.mx-options,
+.mx-map-state,
+.mx-map-key {
+  padding: 0 16px 12px;
+  font-size: 13px;
+}
+.mx-options .mx-row {
+  margin-bottom: 10px;
+}
+.mx-options label,
+.mx-map-state,
+.mx-map-key,
+.mx-map-key span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mx-options label {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.mx-options input {
+  accent-color: #1872d9;
+  max-width: 110px;
+  padding: 0;
+  flex: 1;
+}
+.mx-options b {
+  width: 40px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.memory-explorer .mx-options button[aria-pressed="true"] {
+  background: #145abe;
+  color: white;
+}
+.mx-map-state,
+.mx-map-key {
+  flex-wrap: wrap;
+}
+.mx-map-key {
+  padding-block: 9px;
+  border-bottom: 1px solid var(--line);
+  gap: 6px 16px;
+  color: var(--muted);
+}
+.mx-map-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0003;
+}

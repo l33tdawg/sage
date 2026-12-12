@@ -50,6 +50,25 @@
     await wait(250);
     if (!frame().every((value, i) => value === settled[i]))
       throw Error("Brain still moving after keyboard rotation");
+    find(".mx-options-toggle").click();
+    const surface = await until("brain options", () =>
+      find(".mx-options input"),
+    );
+    function opacity(value) {
+      surface.value = value;
+      surface.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    opacity(0);
+    await until("surface hidden", () =>
+      frame().some((value, i) => value !== settled[i]),
+    );
+    if (!frame().some((value) => value > 0))
+      throw Error("Hiding the surface hid memory points");
+    opacity(100);
+    await until("restored surface", () =>
+      frame().every((value, i) => value === settled[i]),
+    );
+    find(".mx-options-toggle").click();
     const search = find('[data-tour="search"]');
     search.value = "Atlas";
     search.dispatchEvent(new Event("input", { bubbles: true }));

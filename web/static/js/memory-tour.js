@@ -36,7 +36,7 @@ function buildSteps(root, { empty, partial, historical }) {
       title: "Choose a memory",
       body: root.querySelector(".mx-flat")
         ? "Read each link from the selected memory. Choose a linked record to make it the new selection. Switch to 3D brain for the wider map."
-        : "Drag or use the arrow keys to rotate. Choose a point or list item. Lines show recorded links; distance has no meaning. Switch to 2D links to read each relationship.",
+        : "Drag or use arrow keys to rotate. Select a point to see recorded links. Map options controls motion, surface and links. Switch to 2D links to read each relationship.",
     });
     add(
       "sources",

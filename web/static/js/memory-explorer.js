@@ -11,15 +11,18 @@ const html = window.html;
 // The dashboard graph is an authorized, bounded projection, not an event log.
 // Domain edges are synthetic layout hints, and must never appear as citations.
 const relations = new Map([
-  ["supports", ["Supports", "Supported by"]],
-  ["contradicts", ["Contradicts", "Contradicted by"]],
-  ["causes", ["Causes", "Caused by"]],
-  ["precedes", ["Precedes", "Preceded by"]],
-  ["refines", ["Refines", "Refined by"]],
-  ["related", ["Related to", "Related to"]],
-  ["supersedes", ["Supersedes", "Superseded by"]],
-  ["duplicates", ["Duplicates", "Duplicated by"]],
-  ["parent", ["Parent record · Legacy link", "Child record · Legacy link"]],
+  ["supports", ["Supports", "Supported by", "#5ee2a0"]],
+  ["contradicts", ["Contradicts", "Contradicted by", "#ff7582"]],
+  ["causes", ["Causes", "Caused by", "#5ab0ff"]],
+  ["precedes", ["Precedes", "Preceded by", "#ffd166"]],
+  ["refines", ["Refines", "Refined by", "#c0a3ff"]],
+  ["related", ["Related to", "Related to", "#9bb4ce"]],
+  ["supersedes", ["Supersedes", "Superseded by", "#ff8a3d"]],
+  ["duplicates", ["Duplicates", "Duplicated by", "#c1cadd"]],
+  [
+    "parent",
+    ["Parent record · Legacy link", "Child record · Legacy link", "#85b4cd"],
+  ],
 ]);
 function graphSnapshot(payload) {
   if (
@@ -55,8 +58,14 @@ function graphSnapshot(payload) {
       b = nodes.get(target),
       labels = relations.get(type);
     if (!a || !b || a === b || !labels) continue;
-    a.links.push({ id: target, label: labels[0], out: true });
-    b.links.push({ id: source, label: labels[1], out: false });
+    const style = {
+      type,
+      color: labels[2],
+      directed:
+        type !== "related" && type !== "duplicates" && type !== "contradicts",
+    };
+    a.links.push({ ...style, id: target, label: labels[0], out: true });
+    b.links.push({ ...style, id: source, label: labels[1], out: false });
   }
   const entries = [...nodes.values()].sort(
     (a, b) =>

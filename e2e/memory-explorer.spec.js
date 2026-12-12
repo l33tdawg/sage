@@ -1325,3 +1325,77 @@ test("a live projection cannot silently widen an empty hour or a missing thread"
   await page.getByText("Exit thread").click();
   await expect(page.locator(".mx-list button")).toHaveCount(2);
 });
+
+test("brain controls preserve link evidence while isolating typed relationships on both maps", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page);
+  await page.locator(".mx-list").getByText("Independent review").click();
+  const key = page.locator(".mx-map-key");
+  await expect(key).toContainText("Child record");
+  await expect(key).toContainText("Supported by");
+  await page.locator(".mx-options-toggle").click();
+  await expect(page.locator(".mx-options")).toContainText("Reduce Motion");
+  await page.getByLabel("Map links").selectOption("typed");
+  await expect(key).not.toContainText("Child record");
+  await expect(key).toContainText("Supported by");
+  await expect(page.locator("aside .mx-item")).toHaveCount(2);
+  await page.getByText("2D links", { exact: true }).click();
+  await expect(page.locator(".mx-diagram button")).toHaveCount(1);
+  await expect(page.locator(".mx-diagram")).toContainText("Supported by");
+  await page.locator(".mx-options-toggle").click();
+  await page.getByText("Typed only ×").click();
+  await expect(page.locator(".mx-diagram button")).toHaveCount(2);
+  await page.getByText("3D brain", { exact: true }).click();
+  await page.setViewportSize({ width: 350, height: 740 });
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Brain surface opacity").fill("0");
+  await expect(page.getByLabel("Brain surface opacity")).toHaveAttribute(
+    "aria-valuetext",
+    "0%",
+  );
+  expect(
+    await page
+      .locator(".mx-options")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+});
+test("continuous rotation and link flow stop on manual control or reduced motion", async ({
+  page,
+}) => {
+  await open(page);
+  const frames = () => page.evaluate(() => window.framesDrawn);
+  async function idle() {
+    await page.waitForTimeout(250);
+    const n = await frames();
+    await page.waitForTimeout(220);
+    expect(await frames()).toBe(n);
+  }
+  async function moving() {
+    await page.waitForFunction(
+      (n) => window.framesDrawn > n + 4,
+      await frames(),
+    );
+  }
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Link flow").selectOption("off");
+  await idle();
+  await page.getByText("Auto-rotate").click();
+  await moving();
+  await page.locator("canvas").press("ArrowLeft");
+  await expect(page.getByText("Auto-rotate")).toBeVisible();
+  // The key that stops the scan must also perform its own eased rotation.
+  await moving();
+  await page.waitForTimeout(800);
+  await idle();
+  await page.getByLabel("Link flow").selectOption("repeat");
+  await moving();
+  await page.getByText("Auto-rotate").click();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator(".mx-options")).toContainText("Reduce Motion");
+  await idle();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(page.getByLabel("Link flow")).toHaveValue("off");
+  await idle();
+});

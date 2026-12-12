@@ -11,7 +11,15 @@ async function surface() {
   }
   return mesh;
 }
-function Brain({ records, active, select, trail = false, highlight, hover }) {
+function Brain({
+  records,
+  active,
+  select,
+  trail = false,
+  highlight,
+  hover,
+  options,
+}) {
   const canvas = useRef(),
     pins = useRef(new Map()),
     atlas = useRef(),
@@ -52,6 +60,9 @@ function Brain({ records, active, select, trail = false, highlight, hover }) {
       atlas.current?.dispose();
     };
   }, []);
+  useLayoutEffect(() => {
+    if (ready && options) atlas.current.configure(options);
+  }, [ready, options]);
   useLayoutEffect(() => {
     if (ready) atlas.current.update(records, active);
   }, [ready, records, active]);
