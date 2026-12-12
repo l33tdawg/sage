@@ -114,12 +114,12 @@ function validChange(c, i, all) {
       return false;
   }
 }
-function changeTitle(c) {
+function changeTitle(c, label = (id) => id) {
   switch (c.operation) {
     case "pickup":
-      return `Picked up by ${c.actor}`;
+      return `Picked up by ${label(c.actor)}`;
     case "agent_status":
-      return `${c.next_status === "done" ? "Completed" : "Dropped"} by ${c.actor}`;
+      return `${c.next_status === "done" ? "Completed" : "Dropped"} by ${label(c.actor)}`;
     case "board_status":
       if (
         c.next_status === "planned" &&
@@ -141,7 +141,7 @@ function participants(c) {
   if (c.actor) return [c.actor];
   return [...new Set([c.prior_assignee, c.next_assignee].filter(Boolean))];
 }
-function ChangeHistory({ changes = [], truncated, search }) {
+function ChangeHistory({ changes = [], truncated, search, label }) {
   return html`<h3>Task history</h3>
     ${
       !changes.length
@@ -157,10 +157,10 @@ function ChangeHistory({ changes = [], truncated, search }) {
               ${changes.map(
                 (c) =>
                   html`<li key=${c.sequence}>
-                    <strong>${changeTitle(c)}</strong>
+                    <strong>${changeTitle(c, label)}</strong>
                     ${c.prior_status !== c.next_status && html`<div>${stateName(c.prior_status)} → ${stateName(c.next_status)}</div>`}
-                    ${c.prior_assignee !== c.next_assignee && html`<div>${c.operation === "board_status" && ["done", "dropped"].includes(c.next_status) ? "Attributed to " + c.next_assignee : (c.prior_assignee || "Unassigned") + " → " + (c.next_assignee || "Unassigned")}</div>`}
-                    ${c.prior_pickup && c.prior_pickup !== c.next_pickup && html`<div>Previous pickup: ${c.prior_pickup}</div>`}
+                    ${c.prior_assignee !== c.next_assignee && html`<div>${c.operation === "board_status" && ["done", "dropped"].includes(c.next_status) ? "Attributed to " + label(c.next_assignee) : (label(c.prior_assignee) || "Unassigned") + " → " + (label(c.next_assignee) || "Unassigned")}</div>`}
+                    ${c.prior_pickup && c.prior_pickup !== c.next_pickup && html`<div>Previous pickup: ${label(c.prior_pickup)}</div>`}
                     <small
                       ><time datetime=${c.recorded_at} title=${c.recorded_at}
                         >${time(c.recorded_at)}</time
@@ -175,19 +175,39 @@ function ChangeHistory({ changes = [], truncated, search }) {
     } `;
 }
 function TaskDetails({ task: t, search }) {
+  const names = new Map(
+    Object.entries(t.participant_names || {}).filter(
+      ([id, name]) => id && typeof name === "string" && name.trim(),
+    ),
+  );
+  const prefixes = new Map();
+  for (const id of names.keys()) {
+    const prefix = id.slice(0, 10);
+    prefixes.set(prefix, (prefixes.get(prefix) || 0) + 1);
+  }
+  const label = (id) => {
+    if (!names.has(id)) return id;
+    const prefix = id.slice(0, 10);
+    return (
+      names.get(id) +
+      " · " +
+      (id.length > 16 && prefixes.get(prefix) === 1 ? prefix + "…" : id)
+    );
+  };
+
   const terminal = ["done", "dropped"].includes(t.task_status);
   return html`<dl>
       <dt>Status</dt>
       <dd>${labels.get(t.task_status) || "Unclassified"}</dd>
       <dt>${terminal ? "Attributed to" : "Assigned to"}</dt>
       <dd>
-        ${terminal ? t.assignee || t.task_picked_up_by || "Not recorded" : t.assignee || "Unassigned"}
+        ${terminal ? label(t.assignee || t.task_picked_up_by) || "Not recorded" : label(t.assignee) || "Unassigned"}
       </dd>
       <dt>
         ${!terminal && !t.assignee && t.task_picked_up_by ? "Previous pickup" : "Picked up by"}
       </dt>
       <dd>
-        ${t.task_picked_up_by || "Not recorded"}${t.task_picked_up_at && html`<small>${time(t.task_picked_up_at)}</small>`}
+        ${label(t.task_picked_up_by) || "Not recorded"}${t.task_picked_up_at && html`<small>${time(t.task_picked_up_at)}</small>`}
       </dd>
       <dt>Status updated</dt>
       <dd>${time(t.task_status_updated_at)}</dd>
@@ -198,10 +218,22 @@ function TaskDetails({ task: t, search }) {
       html`<h3>Local task edits</h3>
         ${t.replacements.map((link) => html`<p>${link.original_id === t.memory_id ? "Replaced by " + link.replacement_id : "Replaces " + link.original_id}<small>${time(link.recorded_at) + " · Local event " + link.sequence}</small></p>`)}`
     }
+    ${
+      names.size > 0 &&
+      html`<details class="mx-task-identities">
+        <summary>Current agent names and full IDs</summary>
+        <small
+          >Names can change. The history below uses current names alongside the
+          recorded IDs.</small
+        >
+        ${[...names].map(([id, name]) => html`<p key=${id}><b>${name}</b><br /><code>${id}</code></p>`)}
+      </details>`
+    }
     <button data-event="task" onClick=${() => search()}>
       Search task references
     </button>
     <${ChangeHistory}
+      label=${label}
       changes=${t.changes}
       truncated=${t.changes_truncated}
       search=${search}
@@ -220,7 +252,7 @@ function TaskDetails({ task: t, search }) {
                   <small
                     >${"Version " + n.version + " · Notice created " + time(n.created_at)}</small
                   >
-                  <strong>${n.agent}</strong>
+                  <strong>${label(n.agent)}</strong>
                   <small
                     >${n.acknowledged_at ? "Acknowledged " + time(n.acknowledged_at) : "No acknowledgment recorded"}</small
                   >

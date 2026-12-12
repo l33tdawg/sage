@@ -149,6 +149,31 @@ func TestReviewedDropRequiresCurrentHandoff(t *testing.T) {
 	require.Contains(t, receipt, `"sequence":"`+strconv.FormatInt(snapshot.Changes[0].Sequence, 10)+`"`)
 }
 
+func TestTaskOwnershipNamesOnlyCurrentParticipants(t *testing.T) {
+	h, s := newTestHandler(t)
+	ctx := t.Context()
+	insertTestTask(t, s, "named", "work", "codex")
+	for _, id := range []string{"first", "second", "unrelated"} {
+		require.NoError(t, s.CreateAgent(ctx, &store.AgentEntry{AgentID: id, Name: "Display " + id, Status: "active"}))
+	}
+	for _, id := range []string{"first", "second"} {
+		_, err := s.AssignTaskAndNotify(ctx, "named", id)
+		require.NoError(t, err)
+	}
+	w := httptest.NewRecorder()
+	testRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/dashboard/tasks/named/ownership", nil))
+	require.Equal(t, 200, w.Code)
+	var result struct {
+		*store.TaskOwnership
+		Names map[string]string `json:"participant_names"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Equal(t, map[string]string{"first": "Display first", "second": "Display second"}, result.Names)
+	require.Equal(t, "first", result.Changes[0].PriorAssignee)
+	require.Equal(t, "second", result.Changes[0].NextAssignee)
+	require.Empty(t, result.Changes[0].Actor)
+}
+
 func TestTaskOwnershipNoticeHistory(t *testing.T) {
 	h, s := newTestHandler(t)
 	ctx := context.Background()

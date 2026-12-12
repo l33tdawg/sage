@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -70,7 +71,7 @@ async function waitForRecord(n, id) {
   }
   throw Error("No visible committed record on " + n.name);
 }
-async function file(binary, n, content) {
+async function mcp(binary, n, name, args, identity = {}) {
   const cp = spawn(binary, ["mcp"], {
     cwd: n.home,
     env: {
@@ -78,12 +79,12 @@ async function file(binary, n, content) {
       SAGE_PROVIDER: "mynah",
       SAGE_PROJECT: "voice-bridge-" + n.name,
       SAGE_IDENTITY_PATH: n.env.SAGE_VENDORED_AGENT_KEY_FILE,
+      ...identity,
     },
     stdio: ["pipe", "pipe", "ignore"],
     timeout: 90000,
   });
-  let out = "";
-  cp.stdout.on("data", (buf) => (out += buf));
+  const lines = createInterface({ input: cp.stdout })[Symbol.asyncIterator]();
   const done = once(cp, "close");
   const requests = [
     [
@@ -98,27 +99,41 @@ async function file(binary, n, content) {
     [
       "tools/call",
       {
-        name: "sage_remember",
-        arguments: {
-          content,
-          domain: n.domain,
-          type: "fact",
-          confidence: 0.97,
-        },
+        name,
+        arguments: args,
       },
     ],
   ];
-  cp.stdin.end(
-    requests
-      .map(
-        ([method, params], i) =>
-          JSON.stringify({ jsonrpc: "2.0", id: i + 1, method, params }) + "\n",
-      )
-      .join(""),
-  );
-  assert.equal((await done)[0], 0);
-  const reply = JSON.parse(out.trim().split("\n").at(-1));
-  const result = JSON.parse(reply.result.content[0].text);
+  let reply;
+  try {
+    for (const [i, [method, params]] of requests.entries()) {
+      const id = i + 1;
+      cp.stdin.write(
+        JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n",
+      );
+      do {
+        const line = await lines.next();
+        if (line.done) throw Error("MCP closed before " + method);
+        reply = JSON.parse(line.value);
+      } while (reply.id !== id);
+      if (reply.error) throw Error(name + ": " + reply.error.message);
+    }
+  } finally {
+    cp.stdin.end();
+    assert.equal((await done)[0], 0);
+  }
+  const text = reply.result.content[0].text;
+  if (reply.result.isError) throw Error(name + ": " + text.slice(0, 200));
+  return JSON.parse(text);
+}
+export { api, mcp, waitForRecord, openMap };
+async function file(binary, n, content) {
+  const result = await mcp(binary, n, "sage_remember", {
+    content,
+    domain: n.domain,
+    type: "fact",
+    confidence: 0.97,
+  });
   assert.equal(result.committed, true, result.error || "Missing source commit");
   assert.ok(result.memory_id);
   const trail = await waitForRecord(n, result.memory_id);

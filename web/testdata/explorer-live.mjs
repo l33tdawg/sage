@@ -15,7 +15,9 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
-if (process.argv.length !== 3) throw Error("Pass the path to a built sage-gui");
+const handoff = process.argv[3] === "--handoff";
+if (process.argv.length !== (handoff ? 4 : 3))
+  throw Error("Pass a built sage-gui path and optional --handoff");
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
 const nodes = [];
@@ -25,6 +27,39 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => shutdown.abort(new Error(signal)));
 }
 
+async function launch(home, env) {
+  const log = openSync(join(home, "node.log"), "a", 0o600);
+  const child = spawn(binary, ["serve"], {
+    cwd: home,
+    env,
+    stdio: ["ignore", log, log],
+  });
+  closeSync(log);
+  await once(child, "spawn");
+  return child;
+}
+async function stop(n) {
+  if (n.child.exitCode !== null || n.child.signalCode) return;
+  const done = once(n.child, "exit");
+  n.child.kill("SIGTERM");
+  const timer = setTimeout(() => n.child.kill("SIGKILL"), 10000);
+  await done;
+  clearTimeout(timer);
+}
+async function restart(n) {
+  await n.page.context().close();
+  await stop(n);
+  if (n.child.exitCode !== 0) throw Error("Node did not shut down cleanly");
+  n.child = await launch(n.home, n.env);
+  await warm(n);
+  await openPage(n);
+}
+async function openPage(n) {
+  n.page = await browser.newPage();
+  await n.page.goto(n.origin + "/ui/#/explore", {
+    waitUntil: "domcontentloaded",
+  });
+}
 async function start(name) {
   const home = join(root, name);
   mkdirSync(home);
@@ -77,14 +112,7 @@ network_name: explorer-${name}
 `,
     );
     for (const s of sockets.splice(0)) s.close();
-    const log = openSync(join(home, "node.log"), "w", 0o600);
-    const child = spawn(binary, ["serve"], {
-      cwd: home,
-      env,
-      stdio: ["ignore", log, log],
-    });
-    closeSync(log);
-    await once(child, "spawn");
+    const child = await launch(home, env);
     const node = {
       name,
       domain,
@@ -132,27 +160,21 @@ try {
   console.log("Temporary homes:", root);
   const a = await start("a");
   await warm(a);
-  const b = await start("b");
-  await warm(b);
   browser = await chromium.launch();
-  for (const n of nodes) {
-    n.page = await browser.newPage();
-    await n.page.goto(n.origin + "/ui/#/explore", {
-      waitUntil: "domcontentloaded",
-    });
-  }
+  await openPage(a);
   shutdown.signal.throwIfAborted();
-  await exercise(a, b, binary, shutdown.signal);
+  if (handoff) {
+    const { exerciseHandoff } = await import("./explorer-live-handoff.mjs");
+    await exerciseHandoff(a, binary, restart);
+  } else {
+    const b = await start("b");
+    await warm(b);
+    await openPage(b);
+    await exercise(a, b, binary, shutdown.signal);
+  }
 } finally {
   shutdown.abort();
   await browser?.close().catch(() => {});
-  for (const n of nodes) {
-    if (n.child.exitCode !== null || n.child.signalCode) continue;
-    const done = once(n.child, "exit");
-    n.child.kill("SIGTERM");
-    const timer = setTimeout(() => n.child.kill("SIGKILL"), 10000);
-    await done;
-    clearTimeout(timer);
-  }
+  for (const n of nodes) await stop(n);
   rmSync(root, { recursive: true, force: true });
 }

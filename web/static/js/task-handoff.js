@@ -183,7 +183,7 @@ function Review({ before, live, record, close }) {
             before.assignee && "Supersedes any unread assignment notice.",
             release
               ? "No new notice will be sent."
-              : "Creates an inbox notice. Pickup is recorded separately.",
+              : "Creates an inbox notice. Pickup is recorded separately. Assignment does not grant access. The agent needs read access to this task and write access to its domain to pick it up or complete it.",
           ]
             .filter(Boolean)
             .join(" ")}

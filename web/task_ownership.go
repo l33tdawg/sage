@@ -95,7 +95,43 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, snapshot.StatusReview(task), review})
 		return
 	}
-	writeJSONResp(w, http.StatusOK, snapshot)
+	// Names are current directory hints, never part of a change or its
+	// review token. Only include active local participants in this snapshot.
+	names := map[string]string{}
+	if agents, lookupErr := h.noteRecipients(ctx); lookupErr == nil {
+		ids := map[string]bool{snapshot.Author: true}
+		ids[snapshot.Assignee] = true
+		ids[snapshot.PickedUpBy] = true
+		for _, c := range snapshot.Changes {
+			for _, id := range []string{c.Actor, c.PriorAssignee, c.NextAssignee, c.PriorPickup, c.NextPickup} {
+				ids[id] = true
+			}
+		}
+		for _, notice := range snapshot.Notices {
+			ids[notice.Agent] = true
+		}
+		directory, _ := h.store.(store.AgentStore)
+		for _, a := range agents {
+			if a.ID == "" || !ids[a.ID] {
+				continue
+			}
+			name := a.Name
+			// A genesis companion may only have its display name in the
+			// local directory, as in the Access Controls roster.
+			if name == "" && directory != nil {
+				if local, e := directory.GetAgent(ctx, a.ID); e == nil && local != nil && local.Status == "active" && local.RemovedAt == nil && local.AgentID == a.ID {
+					name = local.Name
+				}
+			}
+			if name != "" && name != a.ID {
+				names[a.ID] = name
+			}
+		}
+	}
+	writeJSONResp(w, http.StatusOK, struct {
+		*store.TaskOwnership
+		Names map[string]string `json:"participant_names,omitempty"`
+	}{snapshot, names})
 }
 
 func (h *DashboardHandler) handleReviewedDrop(w http.ResponseWriter, r *http.Request) {
