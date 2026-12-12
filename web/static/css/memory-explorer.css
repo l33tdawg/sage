@@ -2175,6 +2175,7 @@
   padding-inline: 5px;
   color: var(--muted);
 }
+.mx-detail-jumps,
 .memory-explorer .mx-jump {
   display: none;
 }
@@ -2183,6 +2184,11 @@
     display: flex;
     margin-inline: auto;
     min-height: 40px;
+  }
+  .mx-detail-jumps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 18px;
   }
   .mx-layout aside .mx-jump {
     margin: 0;

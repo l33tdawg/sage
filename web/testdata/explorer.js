@@ -864,7 +864,32 @@
         b.textContent.includes("Original finding"),
       ),
     );
+    const firstRow = find(".mx-list button");
+    const lastRow = find(".mx-list button:last-child");
+    const selected = find('.mx-list [aria-pressed="true"]');
+    firstRow.focus();
+    firstRow.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+    if (
+      firstRow === lastRow ||
+      document.activeElement !== lastRow ||
+      find('.mx-list [aria-pressed="true"]') !== selected
+    )
+      throw Error(
+        "List navigation changed the inspected memory or missed the last row",
+      );
     original.click();
+    if (matchMedia("(max-width: 940px)").matches) {
+      await until(
+        "stacked list opens details",
+        () =>
+          document.activeElement === find("aside[aria-label='Memory details']"),
+      );
+      button("Show in list").click();
+      if (document.activeElement !== original)
+        throw Error("The inspector did not restore the selected memory");
+    }
     (await until("thread", () => button("Follow thread"))).click();
     const review = await until("linked review", () =>
       [...document.querySelectorAll(".mx-strip button")].find((b) =>

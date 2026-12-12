@@ -4270,6 +4270,45 @@ for (const mode of ["stale", "conflict", "wrong receipt", "lost", "access"]) {
   });
 }
 
+test("narrow inspector returns to the exact memory deep in a long rewound list", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, denseScene(250));
+  const timeline = page.getByRole("slider", { name: "Creation time" });
+  await timeline.fill("199");
+  const rows = page.locator(".mx-list button");
+  const row = rows.last();
+  await rows.first().focus();
+  await page.keyboard.press("End");
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("ArrowUp");
+  await expect(rows.nth(198)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(row).toBeFocused();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("complementary", { name: "Memory details" });
+  await expect(panel).toBeFocused();
+  await expect(panel.locator("blockquote")).toHaveText("Finding 0");
+  await expect(panel.locator("blockquote")).toBeInViewport();
+  const reveal = panel.getByRole("button", { name: "Show in list" });
+  await reveal.press("Enter");
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveAttribute("aria-pressed", "true");
+  await expect(timeline).toHaveValue("199");
+  await row.press("Enter");
+  await expect(panel).toBeFocused();
+  await page.setViewportSize({ width: 1180, height: 768 });
+  await expect(reveal).toBeHidden();
+  await row.click();
+  await expect(row).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(rows.first()).toBeFocused();
+  await expect(row).toHaveAttribute("aria-pressed", "true");
+});
+
 test("narrow inspector keyboard round trip preserves the selected time and hides current actions", async ({
   page,
 }) => {

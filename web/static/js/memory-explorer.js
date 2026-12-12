@@ -185,12 +185,40 @@ function jump(ref) {
   ref.current?.scrollIntoView({ block: "start" });
 }
 
+// Move focus independently of selection. Enter and Space retain native
+// button activation; modifiers and keys in other controls keep their defaults.
+function browseRows(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const row = event.target.closest("button.mx-item");
+  if (!row) return;
+  let next;
+  switch (event.key) {
+    case "ArrowDown":
+      next = row.nextElementSibling;
+      break;
+    case "ArrowUp":
+      next = row.previousElementSibling;
+      break;
+    case "Home":
+      next = event.currentTarget.querySelector("button.mx-item");
+      break;
+    case "End":
+      next = event.currentTarget.lastElementChild;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  if (next?.matches("button.mx-item")) next.focus();
+}
+
 function Inspector({
   disputes,
   loadedAt,
   colors,
   inspector,
   map,
+  list,
   forget,
   record: n,
   utc,
@@ -217,7 +245,19 @@ function Inspector({
       <h2>Memory details</h2>
       <small class="mx-committed">Committed</small>
     </div>
-    <button class="mx-jump" onClick=${() => jump(map)}>Back to map</button>
+    <div class="mx-detail-jumps">
+      <button class="mx-jump" onClick=${() => jump(map)}>Back to map</button>
+      <button
+        class="mx-jump"
+        onClick=${() => {
+          const row = list.current?.querySelector('[aria-pressed="true"]');
+          row?.focus({ preventScroll: true });
+          row?.scrollIntoView({ block: "center" });
+        }}
+      >
+        Show in list
+      </button>
+    </div>
     <p>
       ${colors && swatch(n.domain)}${n.domain || "No domain"} ·
       ${n.memory_type || "Memory"}
@@ -496,6 +536,7 @@ function Workspace({
   // out of the bounded graph, don't silently widen to unrelated records.
   const missingStart = anchor && !matches.some((n) => n.id === anchor.id);
   const inspector = useRef(),
+    list = useRef(),
     map = useRef();
   useLayoutEffect(() => {
     const panel = inspector.current;
@@ -523,6 +564,13 @@ function Workspace({
     setPlay(false);
     setChosen(id);
   };
+  function selectRow(id) {
+    select(id);
+    // On stacked layouts the inspector precedes the list and may be
+    // hundreds of rows away. Keep map and link selection in place.
+    if (matchMedia("(max-width: 940px)").matches)
+      requestAnimationFrame(() => jump(inspector));
+  }
   const domains = [
     ...new Set([...entries.map((n) => n.domain), domain].filter(Boolean)),
   ].sort();
@@ -760,12 +808,12 @@ function Workspace({
             >
           </div>
         </div>
-        <div class="mx-panel mx-list">
+        <div class="mx-panel mx-list" ref=${list} onKeyDown=${browseRows}>
           <h3>
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => selectRow(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
         </div>
       </section>
       <${PanelDivider} display=${display} details=${true} />
@@ -774,6 +822,7 @@ function Workspace({
         loadedAt=${loadedAt}
         colors=${display.value.colors}
         inspector=${inspector}
+        list=${list}
         map=${map}
         forget=${forget}
         utc=${utc}
