@@ -218,9 +218,11 @@ function Connections({ sse, records, scope, initial, close, select }) {
   const valid =
     agent &&
     detail &&
-    (detail.pair
-      ? rows.some((r) => r.peer_id === detail.pair[1])
-      : authored?.engrams?.some((n) => n.id === detail.id));
+    (detail.participant
+      ? detail.participant.agent_id === id
+      : detail.pair
+        ? rows.some((r) => r.peer_id === detail.pair[1])
+        : authored?.engrams?.some((n) => n.id === detail.id));
   useLayoutEffect(() => {
     if (detail && !valid) open(null);
   }, [graph, authored]);
@@ -259,13 +261,17 @@ function Connections({ sse, records, scope, initial, close, select }) {
           ? html`<${Directory} graph=${graph} visit=${visit} />`
           : html`<div class="mx-channel-grid">
               <div>
-                <h3>Local messages</h3>
+                <h3>Message history</h3>
+                <div class="mx-actions">
+                  ${["received", "sent"].map((direction) => html`<button onClick=${() => open({ kind: "messages", participant: { agent_id: id, direction } })}>${direction === "sent" ? "Sent messages" : "Received messages"}</button>`)}
+                </div>
+                <h3>Local peer traffic</h3>
                 <small
                   >${agent._outgoing + " sent · " + agent._incoming + " received · " + rows.length + (rows.length === 1 ? " peer" : " peers")}</small
                 >
                 <small
-                  >Retained traffic only. A message count does not establish a
-                  memory’s source.</small
+                  >Peer counts exclude operator notes and remote traffic. Both
+                  appear in message history.</small
                 >
                 ${!rows.length && html`<p>No visible peer traffic returned.</p>`}
                 ${rows.map(
@@ -371,7 +377,7 @@ function Connections({ sse, records, scope, initial, close, select }) {
     </dialog>`;
   }
   return html`${inspector()}
-  ${valid && (detail.pair ? html`<${Evidence} request=${detail} records=${records} close=${() => open(null)} select=${go} />` : html`<${SourceTrail} record=${detail} close=${() => open(null)} />`)}`;
+  ${valid && (detail.kind === "messages" ? html`<${Evidence} request=${detail} records=${records} close=${() => open(null)} select=${go} />` : html`<${SourceTrail} record=${detail} close=${() => open(null)} />`)}`;
 }
 
 export { Connections };

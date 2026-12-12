@@ -813,6 +813,10 @@ export async function fetchPipeline(params = {}) {
     if (params.status) q.set('status', params.status);
     if (params.limit) q.set('limit', params.limit);
     if (params.history) q.set('history', '1');
+    if (params.participant) {
+        q.set('agent_id', params.participant.agent_id);
+        q.set('direction', params.participant.direction);
+    }
     if (params.cursor) q.set('cursor', params.cursor);
     const res = await fetch(`${API_BASE}/v1/dashboard/pipeline?${q}`, { cache: 'no-store', signal: params.signal });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);

@@ -94,7 +94,7 @@ function buildSteps(root, { empty, partial, historical }) {
       add(
         "mentions",
         "Find the conversation",
-        "Find ID references to this memory, or use Agent connections to search a pair’s messages. A mention is a lead, not a verified citation.",
+        "Find ID references to this memory. In Agent connections, check what one agent sent or received, or search a pair’s conversation. A mention alone doesn’t verify a citation.",
         "Find references",
       );
     else

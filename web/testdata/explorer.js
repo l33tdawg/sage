@@ -401,6 +401,40 @@
         '.mx-network button[aria-label="Inspect agent Birch"]:not([hidden])',
       ),
     );
+    const sent = button("Sent messages");
+    sent.focus();
+    sent.click();
+    const historyDialog = () => find(".mx-evidence:not(.mx-channels)");
+    await until(
+      "sent page for Aster",
+      () => historyDialog()?.querySelectorAll("details").length === 100,
+    );
+    button("Older messages").click();
+    await until("original sent message", () =>
+      historyDialog()?.textContent.includes("Original evaluation"),
+    );
+    historyDialog().close();
+    await until(
+      "return to sender",
+      () => document.activeElement === sent && picker.value === "Aster",
+    );
+    picker.value = "Birch";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("recipient selected", () =>
+      find(".mx-agent-id")?.textContent.includes("Birch"),
+    );
+    button("Received messages").click();
+    await until(
+      "note visible in recipient history",
+      () =>
+        historyDialog()?.textContent.includes("Disposable fixture note") &&
+        historyDialog()?.textContent.includes("Local operator note"),
+    );
+    historyDialog().close();
+    await until(
+      "recipient restored",
+      () => !historyDialog() && picker.value === "Birch",
+    );
     button("Search conversation").click();
     await until("exact local pair", () =>
       find(".mx-evidence:not(.mx-channels) details")?.textContent.includes(

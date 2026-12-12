@@ -199,3 +199,70 @@ func TestPipelineNoteRecipientReview(t *testing.T) {
 	require.Equal(t, "Check revision", items[0].Payload)
 	require.Equal(t, "pending", items[0].Status)
 }
+
+func TestPipelineParticipantHistory(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	router := testRouter(f.handler)
+	agent, peer := f.ids["member"], f.ids["manager"]
+	now := time.Now().UTC()
+	for _, row := range []store.PipelineMessage{
+		{PipeID: "a", FromAgent: "operator", ToAgent: agent},
+		{PipeID: "b", FromAgent: agent, ToAgent: peer},
+		{PipeID: "c", FromAgent: peer, ToAgent: agent, SourceChainID: "foreign", SourcePipeID: "original"},
+		{PipeID: "d", FromAgent: agent, ToAgent: peer, DestinationChainID: "foreign"},
+		{PipeID: "e", FromAgent: peer, ToAgent: agent, DestinationChainID: "elsewhere"},
+		{PipeID: "f", FromAgent: agent, ToAgent: peer, SourceChainID: "elsewhere", SourcePipeID: "other"},
+		{PipeID: "g", FromAgent: agent + "2", ToAgent: peer},
+		{PipeID: "h", FromAgent: peer, ToProvider: agent},
+		{PipeID: "i", FromAgent: f.ids["historical-root"], ToAgent: agent},
+	} {
+		row.Status = "pending"
+		row.Payload = "retained " + row.PipeID
+		row.CreatedAt = now
+		row.ExpiresAt = now.Add(time.Hour)
+		require.NoError(t, f.sql.InsertPipeline(context.Background(), &row))
+	}
+	read := func(actor, query string, want int) (pipelineItemView, string) {
+		req := httptest.NewRequest("GET", "/v1/dashboard/pipeline?history=1&limit=1&"+query, nil)
+		signAgentGET(t, req, f.keys[actor])
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, want, w.Code, w.Body.String())
+		if want != 200 {
+			require.NotContains(t, w.Body.String(), "retained")
+			return pipelineItemView{}, ""
+		}
+		var body struct {
+			Participant store.PipelineParticipant
+			Items       []pipelineItemView
+			Next        string `json:"next_cursor"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		require.Equal(t, agent, body.Participant.AgentID)
+		require.Equal(t, req.URL.Query().Get("direction"), body.Participant.Direction)
+		require.Len(t, body.Items, 1)
+		return body.Items[0], body.Next
+	}
+	for _, direction := range []string{"sent", "received"} {
+		q := "agent_id=" + agent + "&direction=" + direction
+		first, cursor := read("current-root", q, 200)
+		require.NotEmpty(t, cursor)
+		read("member", q+"&cursor="+cursor, 403)
+		read("current-root", "agent_id="+f.ids["inactive"]+"&direction="+direction+"&cursor="+cursor, 404)
+		last, end := read("current-root", q+"&cursor="+cursor, 200)
+		require.Empty(t, end)
+		if direction == "sent" {
+			require.Equal(t, "d", first.PipeID)
+			require.Empty(t, first.ToName)
+			require.Equal(t, "b", last.PipeID)
+			require.NotEmpty(t, last.ToName)
+		} else {
+			require.Equal(t, "c", first.PipeID)
+			require.Empty(t, first.FromName)
+			require.Equal(t, "a", last.PipeID)
+		}
+	}
+	read("current-root", "agent_id="+agent, 400)
+	read("current-root", "direction=received", 400)
+	read("current-root", "agent_id="+agent+"&direction=sent&direction=received", 400)
+}

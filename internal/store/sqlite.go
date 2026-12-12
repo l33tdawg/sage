@@ -7268,7 +7268,7 @@ func (s *SQLiteStore) ListPipelines(ctx context.Context, status string, limit in
 	if limit <= 0 {
 		limit = 50
 	}
-	items, _, err := s.pipelinePage(ctx, status, limit, "", nil)
+	items, _, err := s.pipelinePage(ctx, status, limit, "", nil, nil)
 	return items, err
 }
 
@@ -7280,6 +7280,7 @@ const pipelineHistoryTime = `(substr(created_at,1,19)||'.'||substr(rtrim(substr(
 // decryption and before selecting the continuation, including the lookahead row.
 type PipelineHistoryReader interface {
 	ListPipelineHistory(context.Context, int, string, func(string, string) bool) ([]*PipelineMessage, string, error)
+	ListAgentPipelineHistory(context.Context, int, string, func(string, string) bool, PipelineParticipant) ([]*PipelineMessage, string, error)
 	VisiblePipelineStats(context.Context, func(string, string) bool) (map[string]int, error)
 }
 
@@ -7289,19 +7290,42 @@ func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor
 	if limit < 1 || limit > 100 || visible == nil {
 		return nil, "", errors.New("invalid message history request")
 	}
-	return s.pipelinePage(ctx, "", limit, cursor, visible)
+	return s.pipelinePage(ctx, "", limit, cursor, visible, nil)
 }
 
-func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int, cursor string, visible func(string, string) bool) ([]*PipelineMessage, string, error) {
+type PipelineParticipant struct {
+	AgentID   string `json:"agent_id"`
+	Direction string `json:"direction"`
+}
+
+func (s *SQLiteStore) ListAgentPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool, participant PipelineParticipant) ([]*PipelineMessage, string, error) {
+	if limit < 1 || limit > 100 || visible == nil || participant.AgentID == "" ||
+		(participant.Direction != "sent" && participant.Direction != "received") {
+		return nil, "", errors.New("invalid agent history request")
+	}
+	return s.pipelinePage(ctx, "", limit, cursor, visible, &participant)
+}
+
+func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int, cursor string, visible func(string, string) bool, participant *PipelineParticipant) ([]*PipelineMessage, string, error) {
 	query := `SELECT pipe_id, from_agent, from_provider, to_agent, to_provider, intent, payload,
 		                 COALESCE(result, ''), status, created_at, claimed_at, completed_at, expires_at, COALESCE(journal_id, ''),
 		                 source_chain_id, source_pipe_id, destination_chain_id, federation_policy_epoch, federation_agreement_id, federation_contact_id, federation_contact_revision,
 		                 federation_authorization_mode, federation_linked_relation, CASE WHEN EXISTS (SELECT 1 FROM message_closures c WHERE c.message_id=pipeline_messages.pipe_id) THEN 'closed_without_reply' ELSE '' END
-	          FROM pipeline_messages`
+	          FROM pipeline_messages WHERE 1=1`
 	var args []any
 	if status != "" {
-		query += ` WHERE status = ?`
+		query += ` AND status = ?`
 		args = append(args, status)
+	}
+	// Scope the local endpoint only. Imported work can be received here;
+	// outbound work can be sent here, even if a remote ID collides locally.
+	if participant != nil {
+		if participant.Direction == "sent" {
+			query += ` AND from_agent = ? AND source_chain_id = '' AND source_pipe_id = ''`
+		} else {
+			query += ` AND to_agent = ? AND destination_chain_id = '' AND (source_pipe_id = '' OR source_chain_id != '')`
+		}
+		args = append(args, participant.AgentID)
 	}
 	if cursor != "" {
 		if len(cursor) > 1024 {
@@ -7313,7 +7337,7 @@ func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int
 		if err != nil || parseErr != nil || !ok || id == "" || len(id) > 512 {
 			return nil, "", ErrPipelineHistoryCursor
 		}
-		query += ` WHERE (` + pipelineHistoryTime + `,pipe_id)<(?,?)`
+		query += ` AND (` + pipelineHistoryTime + `,pipe_id)<(?,?)`
 		args = append(args, at.UTC().Format("2006-01-02T15:04:05.000000000Z"), id)
 	}
 	query += ` ORDER BY ` + pipelineHistoryTime + ` DESC,pipe_id DESC`

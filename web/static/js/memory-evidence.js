@@ -207,6 +207,23 @@ function TaskDetails({ task: t, search }) {
 function ids(text) {
   return new Set(text.match(/[a-zA-Z0-9_-]+/g)?.filter((s) => s.length >= 16));
 }
+function matchesParticipant(m, participant) {
+  const { agent_id, direction } = participant;
+  if (m.source_pipe_id && !m.source_chain_id) return false;
+  return direction === "sent"
+    ? !m.source_chain_id && m.from_agent === agent_id
+    : direction === "received" &&
+        !m.destination_chain_id &&
+        m.to_agent === agent_id;
+}
+function messageRoute(m) {
+  if (m.source_chain_id) return "Received from chain " + m.source_chain_id;
+  if (m.destination_chain_id) return "Sent to chain " + m.destination_chain_id;
+  if (m.source_pipe_id) return "Origin unavailable";
+  return m.from_agent === "operator" && m.from_provider === "operator"
+    ? "Local operator note"
+    : "Local message";
+}
 function localCompletion(m) {
   return (
     m.status === "completed" &&
@@ -264,9 +281,12 @@ function matching(index, record, query, only, status) {
     const content = [
       ...references.map((r) => r.record.id),
       m.pipe_id,
-      m.from_name,
+      m.source_chain_id,
+      m.destination_chain_id,
+      m.source_pipe_id,
+      !m.source_chain_id && !m.source_pipe_id ? m.from_name : "",
       m.from_agent,
-      m.to_name,
+      !m.destination_chain_id ? m.to_name : "",
       m.to_agent,
       m.to_provider,
       m.intent,
@@ -281,7 +301,14 @@ function matching(index, record, query, only, status) {
 
 // Hand back only the current page. Earlier pages are positions, not cached
 // payloads. Search terms and memory IDs never have to travel with the cursor.
-async function messagePage(records, record, attempt, signal, pair) {
+async function messagePage(
+  records,
+  record,
+  attempt,
+  signal,
+  pair,
+  participant,
+) {
   const { path, query, only, scan } = attempt;
   let cursor = path.at(-1);
   const visited = new Set(path);
@@ -290,13 +317,24 @@ async function messagePage(records, record, attempt, signal, pair) {
     const limit = cursor ? 25 : 100;
     const {
       items,
+      participant: returned,
       next_cursor: next = "",
       has_more: more,
-    } = await fetchPipeline({ history: true, limit, cursor, signal });
+    } = await fetchPipeline({
+      history: true,
+      limit,
+      cursor,
+      signal,
+      participant,
+    });
     if (
       !Array.isArray(items) ||
       items.length > limit ||
       items.some((m) => !m || typeof m.pipe_id !== "string" || !m.pipe_id) ||
+      (participant &&
+        (returned?.agent_id !== participant.agent_id ||
+          returned?.direction !== participant.direction ||
+          items.some((m) => !matchesParticipant(m, participant)))) ||
       typeof next !== "string" ||
       next.length > 1024 ||
       (next && visited.has(next)) ||
@@ -311,6 +349,7 @@ async function messagePage(records, record, attempt, signal, pair) {
       ? items.filter(
           (m) =>
             !m.source_chain_id &&
+            !m.source_pipe_id &&
             !m.destination_chain_id &&
             (pair.length === 1
               ? m.from_agent === pair[0] || m.to_agent === pair[0]
@@ -328,6 +367,7 @@ async function messagePage(records, record, attempt, signal, pair) {
       return {
         index,
         pair,
+        participant,
         next,
         checked,
         path: [...path.slice(0, -1), cursor],
@@ -602,7 +642,7 @@ function MessageSearch({
     : matches;
   const filtered = !!page.pair || only || !!query.trim() || !!status;
   return html`
-    ${!record && !page.pair && html`<${DeliveryMonitor} paused=${paused} pause=${pause} sse=${sse} newest=${path.length === 1} refresh=${refresh} unavailable=${unavailable} />`}
+    ${!record && !page.pair && !page.participant && html`<${DeliveryMonitor} paused=${paused} pause=${pause} sse=${sse} newest=${path.length === 1} refresh=${refresh} unavailable=${unavailable} />`}
     <div class="mx-delivery">
       <select
         aria-label="Delivery status"
@@ -615,6 +655,7 @@ function MessageSearch({
       ${
         !record &&
         !page.pair &&
+        !page.participant &&
         html`<${OperatorNote}
           find=${(id) => {
             setStatus("");
@@ -626,7 +667,7 @@ function MessageSearch({
     </div>
     <input
       type="search"
-      placeholder="Search agents, text, replies or IDs"
+      placeholder=${page.participant ? "Search text, replies, chains or IDs" : "Search agents, text, replies or IDs"}
       aria-label="Search loaded messages"
       value=${query}
       onInput=${(e) => setQuery(e.target.value)}
@@ -645,19 +686,27 @@ function MessageSearch({
       >${legacy ? "This node returned recent messages only." : !next ? "End of retained messages." : filtered ? "Search checks up to 100 older messages, stopping at the first page with matches." : "Open the next 25 older messages."}</small
     >
     <p>
-      ${taskScope ? "An ID match alone doesn’t verify a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
+      ${taskScope || page.participant ? "An ID match alone doesn’t verify a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
     </p>
     ${!results.length && html`<p>No matching messages in this view.</p>`}
     ${results.map(
       ({ message: m, references }) =>
         html`<details key=${m.pipe_id}>
           <summary>
-            ${m.from_name || m.from_agent || "Unknown sender"}${" → "}${m.to_name || m.to_agent || m.to_provider || "Unknown recipient"}
+            ${(!m.source_chain_id && !m.source_pipe_id && m.from_name) || m.from_agent || "Unknown sender"}${" → "}${(!m.destination_chain_id && m.to_name) || m.to_agent || m.to_provider || "Unknown recipient"}
+            ${(page.participant || m.source_chain_id || m.destination_chain_id) && html`<small>${messageRoute(m)}</small>`}
             <small
               >${[m.intent, time(m.created_at), m.status].filter(Boolean).join(" · ")}</small
             >
           </summary>
           <small>Message ID · ${m.pipe_id}</small>
+          ${m.source_pipe_id && html`<small>Source message ID · ${m.source_pipe_id}</small>`}
+          ${
+            page.participant &&
+            html`<small>Delivery deadline · ${time(m.expires_at)}</small>
+              ${m.claimed_at && html`<small>Claimed · ${time(m.claimed_at)}</small>`}
+              ${m.completed_at && html`<small>${m.completion_kind === "closed_without_reply" ? "Closed without reply" : "Completed"} · ${time(m.completed_at)}</small>`}`
+          }
           <small
             >From · ${m.from_agent || "Unknown"}<br />
             ${"To · " + (m.to_agent || m.to_provider || "Unknown")}</small
@@ -715,7 +764,7 @@ function Evidence({ request, records, close, select, sse }) {
   const [scope, setScope] = useState(null);
   const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
-  const { kind, record, pair } = request;
+  const { kind, record, pair, participant } = request;
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(!!record);
@@ -745,7 +794,14 @@ function Evidence({ request, records, close, select, sse }) {
       ? taskMessages(record, scope, attempt, controller.signal)
       : kind === "task"
         ? taskSnapshot(record, false, controller.signal)
-        : messagePage(records, record, attempt, controller.signal, pair);
+        : messagePage(
+            records,
+            record,
+            attempt,
+            controller.signal,
+            pair,
+            participant,
+          );
     pending
       .then((data) => {
         if (live) setState({ data });
@@ -757,7 +813,7 @@ function Evidence({ request, records, close, select, sse }) {
       live = false;
       controller.abort();
     };
-  }, [attempt, kind, record, pair, card, scope]);
+  }, [attempt, kind, record, pair, participant, card, scope]);
   useLayoutEffect(() => {
     if (state.failed) dialog.current.querySelector("h2").focus();
     if (!restore.current || scope || state.loading) return;
@@ -798,7 +854,7 @@ function Evidence({ request, records, close, select, sse }) {
   >
     <div class="mx-row">
       <h2 id="mx-evidence-title" tabindex="-1">
-        ${scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
+        ${participant ? (participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
@@ -822,6 +878,15 @@ function Evidence({ request, records, close, select, sse }) {
                 Messages that mention this task’s ID or are named in the task.
               </p>`)
         } `
+    }
+    ${
+      participant &&
+      !state.failed &&
+      html`<p>Local agent · ${participant.agent_id}</p>
+        <small
+          >Retained history only. Opening a message doesn’t claim it or mark it
+          read.</small
+        >`
     }
     ${
       pair &&

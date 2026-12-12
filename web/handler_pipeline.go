@@ -225,7 +225,8 @@ func (h *DashboardHandler) pipelineVisibility() func(string, string) bool {
 func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
-	if q.Has("history") || q.Has("cursor") {
+	scoped := q.Has("agent_id") || q.Has("direction")
+	if q.Has("history") || q.Has("cursor") || scoped {
 		if q.Get("history") != "1" || q.Has("status") {
 			writeError(w, http.StatusBadRequest, "Invalid history request")
 			return
@@ -242,7 +243,36 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		items, next, err := pager.ListPipelineHistory(ctx, limit, q.Get("cursor"), h.pipelineVisibility())
+		response := map[string]any{}
+		var items []*store.PipelineMessage
+		var next string
+		if scoped {
+			p := store.PipelineParticipant{AgentID: q.Get("agent_id"), Direction: q.Get("direction")}
+			if len(q["agent_id"]) != 1 || len(q["direction"]) != 1 || strings.TrimSpace(p.AgentID) == "" ||
+				(p.Direction != "sent" && p.Direction != "received") {
+				writeError(w, http.StatusBadRequest, "Invalid agent history request")
+				return
+			}
+			if h.BadgerStore == nil {
+				writeError(w, http.StatusServiceUnavailable, "Agent registry unavailable")
+				return
+			}
+			agents, readErr := listCurrentConnectomeAgents(h.BadgerStore)
+			if readErr != nil {
+				writeError(w, http.StatusServiceUnavailable, "Agent registry unavailable")
+				return
+			}
+			allowed, all := h.resolveAgentRBAC(r)
+			if (!all && !slices.Contains(allowed, p.AgentID)) ||
+				!slices.ContainsFunc(agents, func(a store.OnChainAgent) bool { return a.AgentID == p.AgentID }) {
+				writeError(w, http.StatusNotFound, "Agent unavailable")
+				return
+			}
+			items, next, err = pager.ListAgentPipelineHistory(ctx, limit, q.Get("cursor"), h.pipelineVisibility(), p)
+			response["participant"] = p
+		} else {
+			items, next, err = pager.ListPipelineHistory(ctx, limit, q.Get("cursor"), h.pipelineVisibility())
+		}
 		if errors.Is(err, store.ErrPipelineHistoryCursor) {
 			writeError(w, http.StatusBadRequest, "Invalid history cursor")
 			return
@@ -251,7 +281,8 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusServiceUnavailable, "Message history unavailable")
 			return
 		}
-		h.writePipelineList(w, r, items, map[string]any{"has_more": next != "", "next_cursor": next})
+		response["has_more"], response["next_cursor"] = next != "", next
+		h.writePipelineList(w, r, items, response)
 		return
 	}
 	pipeStore, ok := h.store.(store.PipelineStore)
@@ -303,10 +334,10 @@ func (h *DashboardHandler) writePipelineList(w http.ResponseWriter, r *http.Requ
 	views := make([]pipelineItemView, len(items))
 	for i, item := range items {
 		views[i] = pipelineItemView{PipelineMessage: *item}
-		if name, ok := agentNames[item.FromAgent]; ok {
+		if name, ok := agentNames[item.FromAgent]; ok && item.SourceChainID == "" && item.SourcePipeID == "" {
 			views[i].FromName = name
 		}
-		if name, ok := agentNames[item.ToAgent]; ok {
+		if name, ok := agentNames[item.ToAgent]; ok && item.DestinationChainID == "" {
 			views[i].ToName = name
 		}
 	}
@@ -327,10 +358,10 @@ func (h *DashboardHandler) buildAgentNameMap(ctx context.Context, items []*store
 	// Collect unique agent IDs
 	seen := make(map[string]bool)
 	for _, item := range items {
-		if item.FromAgent != "" && !h.appV23IsRootIdentity(item.FromAgent) && !seen[item.FromAgent] {
+		if item.SourceChainID == "" && item.SourcePipeID == "" && item.FromAgent != "" && !h.appV23IsRootIdentity(item.FromAgent) && !seen[item.FromAgent] {
 			seen[item.FromAgent] = true
 		}
-		if item.ToAgent != "" && !h.appV23IsRootIdentity(item.ToAgent) && !seen[item.ToAgent] {
+		if item.DestinationChainID == "" && item.ToAgent != "" && !h.appV23IsRootIdentity(item.ToAgent) && !seen[item.ToAgent] {
 			seen[item.ToAgent] = true
 		}
 	}

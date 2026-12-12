@@ -2850,3 +2850,133 @@ test("polling pauses, handles unverified totals and drops a late refresh on insp
   await page.clock.fastForward(11000);
   await expect(dialog.locator("details")).toContainText("Version 3");
 });
+
+test("agent history preserves direction, identity, keyboard return and remote provenance across pages", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await open(page);
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", (r) =>
+    r.fulfill({ json: { agent_id: "Lin", engrams: [] } }),
+  );
+  const requests = [];
+  let failure = "";
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    const params = Object.fromEntries(new URL(r.request().url()).searchParams);
+    requests.push(params);
+    const sent = params.direction === "sent";
+    const m = {
+      pipe_id: "msg-" + (params.cursor || "first"),
+      from_agent: sent ? "Lin" : "Mira",
+      to_agent: sent ? "Mira" : "Lin",
+      status: "pending",
+      created_at: "2026-01-03T01:00:00Z",
+      expires_at: "2026-01-04T01:00:00Z",
+      payload: params.cursor ? "Previous evaluation" : "Review notes",
+      ...(sent
+        ? { destination_chain_id: "North", to_name: "Local lookalike" }
+        : {
+            source_chain_id: "South",
+            source_pipe_id: "original-4",
+            from_name: "Local lookalike",
+          }),
+    };
+    if (failure === "wrong side") m.source_chain_id = "Remote Lin";
+    if (failure === "lookalike") m.from_agent = "Lin2";
+    if (failure === "denied") return r.fulfill({ status: 403 });
+    return r.fulfill({
+      json: {
+        participant:
+          failure === "legacy"
+            ? undefined
+            : { agent_id: "Lin", direction: params.direction },
+        items: [m],
+        has_more: !params.cursor,
+        next_cursor: params.cursor ? "" : "more",
+      },
+    });
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  const panel = page.locator(".mx-channels"),
+    dialog = page.locator(".mx-evidence:not(.mx-channels)");
+  const sent = panel.getByRole("button", { name: "Sent messages" });
+  await sent.press("Enter");
+  await expect(dialog.locator("summary")).toContainText("Sent to chain North");
+  await expect(dialog).not.toContainText("Local lookalike");
+  await expect(dialog.locator(".mx-totals")).toHaveCount(0);
+  await expect(dialog.getByText("New note")).toHaveCount(0);
+  await dialog.getByRole("searchbox").fill("North previous");
+  await dialog.getByText("Search older messages").click();
+  await dialog.locator("summary").click();
+  await expect(dialog).toContainText("Previous evaluation");
+  await expect(dialog).toContainText("Delivery deadline");
+  expect(requests).toEqual([
+    { history: "1", limit: "100", agent_id: "Lin", direction: "sent" },
+    {
+      history: "1",
+      limit: "25",
+      agent_id: "Lin",
+      direction: "sent",
+      cursor: "more",
+    },
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(sent).toBeFocused();
+  await expect(panel.getByLabel("Inspect agent", { exact: true })).toHaveValue(
+    "Lin",
+  );
+  await panel.getByText("Received messages").click();
+  await dialog.locator("summary").click();
+  await expect(dialog).toContainText("Received from chain South");
+  await expect(dialog).toContainText("Source message ID · original-4");
+  await expect(dialog).not.toContainText("Local lookalike");
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await dialog.getByText("Close", { exact: true }).click();
+  for (failure of ["wrong side", "lookalike", "legacy", "denied"]) {
+    await sent.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog).not.toContainText("Review notes");
+    await dialog.getByText("Close", { exact: true }).click();
+  }
+});
+test("agent withdrawal closes directional history even when a page is in flight", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const roster = structuredClone(channels);
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: roster }));
+  await page.route("**/memory/engrams?**", (r) =>
+    r.fulfill({ json: { agent_id: "Lin", engrams: [] } }),
+  );
+  let pending;
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    pending = r;
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  await page.getByText("Received messages", { exact: true }).click();
+  await expect.poll(() => !!pending).toBe(true);
+  roster.neurons = roster.neurons.filter((a) => a.agent_id !== "Lin");
+  await send("connectome");
+  await expect(page.locator(".mx-evidence:not(.mx-channels)")).toHaveCount(0);
+  await pending.fulfill({
+    json: {
+      participant: { agent_id: "Lin", direction: "received" },
+      items: [
+        {
+          pipe_id: "late",
+          to_agent: "Lin",
+          from_agent: "Mira",
+          payload: "Removed agent evidence",
+        },
+      ],
+      has_more: false,
+    },
+  });
+  await expect(page.locator(".mx-directory")).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(
+    "Removed agent evidence",
+  );
+});

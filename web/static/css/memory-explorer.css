@@ -1178,6 +1178,9 @@
 .mx-channel-grid .mx-actions {
   margin: 12px 0 0;
 }
+.mx-channel-grid .mx-actions + h3 {
+  margin-top: 22px;
+}
 .memory-explorer .mx-peer {
   border: none;
   padding: 0;
