@@ -2,6 +2,7 @@
 // count callbacks which actually drew the brain surface.
 (() => {
   const send = (text) => {
+    if (window.atlasReport) return window.atlasReport(text);
     const bridge = window.webkit?.messageHandlers?.result;
     if (bridge) bridge.postMessage(text);
     else console.log(text);
@@ -44,7 +45,9 @@
     assert(window.framesDrawn === n, label + " still drawing");
   }
   async function run() {
-    const size = Number(new URLSearchParams(location.search).get("size"));
+    const size =
+      window.atlasSize ??
+      Number(new URLSearchParams(location.search).get("size"));
     await until(
       () => window.framesDrawn > 0,
       "surface unavailable: " + document.visibilityState,

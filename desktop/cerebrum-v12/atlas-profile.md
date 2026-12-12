@@ -1,5 +1,46 @@
 # Brain view: browser motion profile
 
+## Staged macOS shell
+
+Build from a disposable checkout with the matching daemon staged in
+`desktop/sage-shell/binaries`. In `desktop/sage-shell`, use a distinct app
+identifier and URL scheme so the installed preview cannot receive the run:
+
+```sh
+cargo tauri build --ci --target aarch64-apple-darwin --bundles app --config '{"identifier":"com.sage.explorer.profile","plugins":{"deep-link":{"desktop":{"schemes":["sage-explorer-profile"]}}}}'
+```
+
+From the repository root, with Node 24 and the window visible:
+
+```sh
+node web/testdata/atlas-native.mjs "desktop/sage-shell/target/aarch64-apple-darwin/release/bundle/macos/SAGE Native Preview.app" 250
+node web/testdata/atlas-native.mjs "desktop/sage-shell/target/aarch64-apple-darwin/release/bundle/macos/SAGE Native Preview.app" 500
+```
+
+The [runner](../../web/testdata/atlas-native.mjs) starts the bundled daemon with
+a fresh SAGE home and four private loopback ports. It serves a temporary copy
+of the checkout UI via `SAGE_UI_DIR`, replacing the entry page and graph response
+for the same synthetic workload used below. This exercises the actual shell
+window, not the installed dashboard entry point or a production data set.
+
+**December 13, 2026 · arm64 preview 11.26.1 at `497ccbde`** · M5 Max,
+macOS 27.2.1, 1180 × 768 viewport, scale 2, 1492 × 600 canvas. Median draw
+interval was 17 ms throughout. Maximum interval was 19 ms at 250 memories and
+20 ms at 500. Both stopped drawing after simulated Reduce Motion, redrew once
+on keyboard input and picked the expected point.
+
+An 8 s Animation Hitches trace attached to the 500-record shell matched 94 of
+544 frame lifetimes to shell updates by display, swap ID and surface ID.
+That does not identify a continuous stream of presented WebKit frames.
+The 55 FPS gate remains open. Repeat with attributable presentation timing,
+real pointer input and the system Reduce Motion setting before switching.
+
+Two separate 12 s runs of `scripts/native-shell-macos-perf-smoke.sh` used
+the bundled dashboard, without the synthetic workload. Shell RSS p95 was
+109,776 and 110,944 KiB (limit 204,800); CPU p95 was 3.3% and 4.7% (target
+≤1%). The second run followed trace completion. Investigate idle work on the
+release baseline; these measurements do not isolate the Explorer's cost.
+
 ## Matched WebKit and Chromium runs
 
 Run these separately from the checkout on an idle Mac with the console unlocked, Swift available and Playwright Chromium installed:
