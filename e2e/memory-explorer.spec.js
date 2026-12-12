@@ -1974,3 +1974,141 @@ test("off-map governance survives navigation and clears the open editor on acces
     { chain_id: "local", content_hash: "b".repeat(64) },
   ]);
 });
+
+async function batchLibrary(page, { mismatch = false } = {}) {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const memories = Array.from({ length: 5 }, (_, i) => ({
+    ...libraryTask,
+    memory_id: `selected-${i}`,
+    content: `Evidence ${i}`,
+    memory_type: i === 0 ? "fact" : "task",
+  }));
+  await page.route("**/memory/list?**", (r) =>
+    r.fulfill({ json: { memories } }),
+  );
+  await page.route("**/memory/selected-*/lineage", (r) => {
+    const i = Number(
+      r
+        .request()
+        .url()
+        .match(/selected-(\d+)/)[1],
+    );
+    return r.fulfill({
+      json: {
+        chain_id: "local",
+        signers: [],
+        sources: [],
+        derivatives: [],
+        record: {
+          id: mismatch && i === 4 ? "wrong" : memories[i].memory_id,
+          domain: "Design",
+          author: "Atlas",
+          content: memories[i].content,
+          status: "committed",
+          content_hash: String(i).repeat(64),
+        },
+      },
+    });
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Search library").click();
+  await page.getByLabel("Select all loaded results").check();
+  await button("Forget").click();
+  return {
+    send,
+    button,
+    submit: button("Submit 5 forget requests"),
+    receipt: page.locator(".mx-receipt"),
+  };
+}
+test("bulk review verifies every item and cancels before writes on a mismatched last record", async ({
+  page,
+}) => {
+  const writes = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/forget")) writes.push(r.url());
+  });
+  const { submit } = await batchLibrary(page, { mismatch: true });
+  await expect(page.getByRole("dialog")).toContainText("Nothing was sent");
+  await expect(submit).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+test("bulk review sends in order, distinguishes verdicts and stops on pending confirmation", async ({
+  page,
+}) => {
+  const { submit, receipt, button } = await batchLibrary(page);
+  await page.setViewportSize({ width: 390, height: 820 });
+  await expect(submit).toBeDisabled();
+  await expect(page.getByRole("dialog")).toContainText("Evidence 4");
+  expect(
+    await page
+      .getByRole("dialog")
+      .evaluate((d) => d.scrollWidth <= d.clientWidth),
+  ).toBe(true);
+  const writes = [];
+  let first;
+  await page.route("**/memory/selected-*/forget", (r) => {
+    const i = writes.length;
+    writes.push([
+      r.request().url().split("/").at(-2),
+      r.request().postDataJSON().content_hash,
+    ]);
+    if (!i) {
+      first = r;
+      return;
+    }
+    if (i === 2)
+      return r.fulfill({
+        status: 409,
+        json: { error: "memory deprecation was rejected: refused" },
+      });
+    return r.fulfill({
+      status: i === 1 ? 200 : 202,
+      json: { status: i === 1 ? "challenge_opened" : "confirmation_pending" },
+    });
+  });
+  await page.getByLabel(/Include 1 durable fact/).check();
+  await submit.click();
+  await expect.poll(() => !!first).toBe(true);
+  await expect(receipt).toContainText("Sending 1 of 5");
+  expect(writes).toHaveLength(1);
+  await first.fulfill({ json: { status: "deprecated" } });
+  await expect(receipt).toContainText(
+    "1 of 5 confirmed deprecated · 1 skipped",
+  );
+  for (const [i, verdict] of [
+    "Deprecation confirmed",
+    "Challenge opened",
+    "ledger rejected",
+    "Confirmation pending",
+    "Skipped",
+  ].entries())
+    await expect(receipt.locator("li").nth(i)).toContainText(verdict);
+  expect(writes).toEqual(
+    [0, 1, 2, 3].map((i) => [`selected-${i}`, String(i).repeat(64)]),
+  );
+  await button("Back to map").click();
+  await expect(receipt).not.toContainText("selected-");
+  await expect(receipt).toContainText("1 skipped");
+});
+for (const stop of ["access change", "manual stop"]) {
+  test(`${stop} during bulk forget cancels queued requests but keeps the in-flight result`, async ({
+    page,
+  }) => {
+    const { send, submit, receipt } = await batchLibrary(page);
+    const writes = [];
+    await page.route("**/memory/selected-*/forget", (r) => {
+      writes.push(r);
+    });
+    await page.getByLabel(/Include 1 durable fact/).check();
+    await submit.click();
+    await expect.poll(() => writes.length).toBe(1);
+    if (stop === "manual stop")
+      await receipt.getByText("Stop after current").click();
+    else await send("access");
+    await writes[0].fulfill({ json: { status: "consensus_submitted" } });
+    await expect(receipt).toContainText("4 skipped");
+    await expect(receipt).toContainText("Submitted to consensus");
+    expect(writes).toHaveLength(1);
+  });
+}

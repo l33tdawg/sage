@@ -1,7 +1,7 @@
 import { MemoryExplorer } from './memory-explorer.js?v=2';
 import { Evidence } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=1';
-import { ForgetReview } from './memory-forget.js?v=1';
+import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
@@ -3923,10 +3923,21 @@ function SearchPage({ initial, back, forget, sse }) {
     const bulkMoveDomain = () => { const d = bulkDomain.trim(); if (!d) return; runBulk(ids => bulkUpdateMemories(ids, { domain: d }), `Moved %n memories to ${d}`); };
     const bulkAddTag = () => { const t = bulkTag.trim(); if (!t) return; runBulk(ids => bulkUpdateMemories(ids, { addTags: [t] }), `Tagged %n memories "${t}"`); };
     const forgetBlocked = forget && (forget.sending || [...selected].some(id => forget.previous(id)));
+    const [reviewBatch, setReviewBatch] = useState(null);
+    const needsCommitted = forget && results.some(m => selected.has(m.memory_id) && m.status !== 'committed');
     const bulkForget = async () => {
-        if (forgetBlocked) return;
+        if (forgetBlocked || needsCommitted) return;
         const ids = Array.from(selected);
         if (!ids.length) return;
+        if (forget) {
+            const records = results.filter(m => selected.has(m.memory_id));
+            if (records.length !== ids.length) return;
+            setReviewBatch(records.map(m => ({
+                id: m.memory_id, agent: m.submitting_agent, agent_is_root: m.agent_is_root,
+                domain: m.domain_tag, memory_type: m.memory_type,
+            })));
+            return;
+        }
         // Double-confirm when any selected memory is a durable fact.
         const factCount = results.filter(m => selected.has(m.memory_id) && m.memory_type === 'fact').length;
         // Be honest when the result set is capped: bulk actions only touch the loaded page.
@@ -4078,6 +4089,7 @@ function SearchPage({ initial, back, forget, sse }) {
     }
 
     function resetResults() {
+        setReviewBatch(null);
         setSearchCursor('');
         setResults([]);
         setPartial(false);
@@ -4245,6 +4257,12 @@ function SearchPage({ initial, back, forget, sse }) {
             </div>
             ${forget && html`<div class="memory-explorer mx-board-overlay">
                 ${forget.notice(id => results.some(m => m.memory_id === id))}
+                ${reviewBatch && html`<${BulkForgetReview} records=${reviewBatch}
+                    close=${() => setReviewBatch(null)} send=${items => {
+                        setReviewBatch(null);
+                        clearSelection();
+                        forget.sendBatch(items);
+                    }} />`}
             </div>`}
             ${back && html`<p class="library-scope">Search beyond the map by content or domain. The map’s timeline and thread filters don’t apply here.</p>`}
             <input class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search by content or domain"
@@ -4324,7 +4342,8 @@ function SearchPage({ initial, back, forget, sse }) {
                         <input class="filter-select" style="min-width:110px;" placeholder="Add tag..." value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') bulkAddTag(); }} />
                         <button class="btn" disabled=${bulkBusy || !bulkTag.trim()} onClick=${bulkAddTag}>Tag</button>
                         <button class="btn" disabled=${bulkBusy || xferring} title="Transfer the full RBAC ownership of the selected memories' domain(s) to another agent (moves the whole domain, not just the selection)" onClick=${startSelectionTransfer}>Transfer to agent…</button>
-                        <button class="btn btn-danger" disabled=${bulkBusy || forgetBlocked} onClick=${bulkForget}>Forget</button>
+                        <button class="btn btn-danger" disabled=${bulkBusy || forgetBlocked || needsCommitted || loadingOlderSearch} onClick=${bulkForget}>Forget</button>
+                        ${needsCommitted && html`<small>Select only committed memories to request deprecation.</small>`}
                         ${forgetBlocked && html`<small>Check the existing forget request before submitting another.</small>`}
                         <button class="btn btn-secondary" style="margin-left:auto;" onClick=${clearSelection}>Clear</button>
                     </div>

@@ -1178,6 +1178,21 @@
   }
 }
 
+.mx-forget ol,
+.mx-receipt ol {
+  padding-left: 24px;
+  list-style: decimal;
+}
+.mx-receipt ol {
+  max-height: 22dvh;
+  overflow: auto;
+}
+.mx-receipt li {
+  margin-block: 8px;
+}
+.mx-receipt small {
+  display: block;
+}
 .mx-forget p:not(.mx-tag-content) {
   white-space: normal;
 }

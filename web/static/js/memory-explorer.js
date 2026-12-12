@@ -642,7 +642,7 @@ function useGraph(sse) {
 }
 
 function MemoryExplorer({ renderLibrary, ...props }) {
-  const forget = useForget();
+  const forget = useForget(props.sse);
   return renderLibrary
     ? renderLibrary(forget)
     : html`<${ExplorerMap} ...${props} forget=${forget} />`;
