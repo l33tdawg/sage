@@ -303,6 +303,13 @@ achievable, and must not ship anything that forecloses them.
 The screen-reader matrix cannot be automated on hosted runners and needs a
 manual pass on a named machine regardless of release.
 
+In a macOS GUI session, run `go test ./web -tags=webkit -run '^TestExplorerMacWebKit$' -count=1 -v`.
+The native shell workflow runs this check in a temporary WKWebView at 200% zoom.
+It loads the embedded dashboard, projects two committed SQLite fixtures, and checks
+camera rotation and settling, the guided tour, local setup cancellation, focus return
+and clearing of source details on a simulated denial. It uses scripted DOM events
+and fixture services. It does not launch the packaged shell or register an agent.
+
 Automated semantic checks supplement, never replace, the OS smoke matrix:
 
 - all actions are keyboard-complete with visible focus and logical order;

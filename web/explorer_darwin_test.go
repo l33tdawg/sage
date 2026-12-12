@@ -1,0 +1,68 @@
+//go:build darwin && webkit
+
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Run in a macOS GUI session with go test ./web -tags=webkit -run TestExplorerMacWebKit.
+// Exercise the embedded dashboard and real graph projection. Only the fixture
+// database is visible to the web view. No daemon, provider or enrollment needed.
+func TestExplorerMacWebKit(t *testing.T) {
+	t.Setenv("SAGE_UI_DIR", "")
+	h, db := newTestHandler(t)
+	record := insertLineageMemory(t, db, "one", "Atlas", "Original finding", "review", "")
+	insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
+	graph, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
+	require.NoError(t, err)
+	ui := testRouter(h)
+	var inspections atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected %s %s during read-only tour", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/ui/") {
+			ui.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/dashboard/memory/graph":
+			_, _ = w.Write(graph)
+		case "/v1/dashboard/memory/one/lineage":
+			if inspections.Add(1) > 1 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(lineageView{
+				ChainID: "fixture", Record: makeLineageRecord(record, "Atlas", true),
+				Sources: []lineageRecord{}, Derivatives: []lineageRecord{},
+				Signers: []string{"Fixture reviewer"}, ChildWindow: lineageChildWindow,
+			})
+		default:
+			// Suppress first-run prompts and leave background panels empty.
+			_, _ = w.Write([]byte(`{"authenticated":true,"auth_required":true,"completed":true,"done":true}`))
+		}
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "swift", "testdata/explorer.swift", server.URL+"/ui/#/brain").CombinedOutput()
+	t.Log(string(out))
+	require.NoError(t, err)
+	require.Contains(t, string(out), "PASS: Explorer WebKit")
+	require.EqualValues(t, 2, inspections.Load())
+}

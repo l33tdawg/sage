@@ -1,0 +1,128 @@
+(async () => {
+  const report = (text) =>
+    window.webkit.messageHandlers.result.postMessage(text);
+  const find = (selector) => document.querySelector(selector);
+  const button = (label) =>
+    [...document.querySelectorAll("button")].find(
+      (el) => el.textContent.trim() === label && !el.disabled,
+    );
+  async function until(label, condition) {
+    for (let i = 0; i < 160; i++) {
+      const value = condition();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw Error("Timed out: " + label + " at " + location.hash);
+  }
+  try {
+    (await until("Home", () => button("Try v12"))).click();
+    await until("memory graph", () => find(".mx-list button"));
+    const canvas = await until("brain canvas", () => find(".mx-map canvas"));
+    // Read actual pixels rather than treating a mounted canvas as a frame.
+    const sample = document.createElement("canvas");
+    sample.width = sample.height = 64;
+    const ctx = sample.getContext("2d");
+    function frame() {
+      ctx.clearRect(0, 0, 64, 64);
+      ctx.drawImage(canvas, 0, 0, 64, 64);
+      return ctx.getImageData(0, 0, 64, 64).data;
+    }
+    await until("painted brain (" + document.visibilityState + ")", () =>
+      frame().some((value) => value > 0),
+    );
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await wait(1250);
+    const first = frame();
+    await wait(250);
+    if (!frame().every((value, i) => value === first[i]))
+      throw Error("Camera not idle before rotation");
+    canvas.focus();
+    canvas.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    await until("camera rotation", () =>
+      frame().some((value, i) => value !== first[i]),
+    );
+    await wait(1250);
+    const settled = frame();
+    await wait(250);
+    if (!frame().every((value, i) => value === settled[i]))
+      throw Error("Brain still moving after keyboard rotation");
+    const search = find('[data-tour="search"]');
+    search.value = "Atlas";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("selection", () =>
+      find("aside blockquote")?.textContent.includes("Original finding"),
+    );
+    button("Quick tour").focus();
+    button("Quick tour").click();
+    await until("guided map", () => find(".mx-tour[open] .mx-primary"));
+    for (let step = 0; step < 10; step++) {
+      const spot = find(".mx-spot").getBoundingClientRect();
+      const coach = find(".mx-coach").getBoundingClientRect();
+      if (find(".mx-coach").scrollWidth > find(".mx-coach").clientWidth)
+        throw Error("Horizontal scrolling in instructions " + step);
+      if (!spot.width || !spot.height)
+        throw Error(
+          "Missing spotlight " +
+            JSON.stringify({
+              step,
+              title: find("#mx-coach-title").textContent,
+              spot,
+              coach,
+              innerWidth,
+              innerHeight,
+              target: find('[data-tour="connect"]').getBoundingClientRect(),
+            }),
+        );
+      if (
+        coach.left < 0 ||
+        coach.top < 0 ||
+        coach.right > innerWidth ||
+        coach.bottom > innerHeight
+      )
+        throw Error("Clipped instructions " + step);
+      if (find("#mx-coach-title").textContent === "Connect an agent") break;
+      const current = find("#mx-coach-title").textContent;
+      find(".mx-tour .mx-primary").click();
+      await until(
+        "advance past " + current,
+        () => find("#mx-coach-title")?.textContent !== current,
+      );
+    }
+    find(".mx-try").click();
+    await until("setup focus", () =>
+      document.activeElement.matches(".wizard-modal"),
+    );
+    find(".setup-choice").click();
+    await until("provider choices", () => find(".setup-providers button"));
+    button("Close").click();
+    await until(
+      "focus return",
+      () => document.activeElement === find('[data-tour="connect"]'),
+    );
+    if (
+      search !== find('[data-tour="search"]') ||
+      search.value !== "Atlas" ||
+      !find("aside blockquote").textContent.includes("Original finding")
+    )
+      throw Error("Selection lost after setup");
+    find('[data-tour="sources"]').click();
+    await until("source details", () =>
+      find(".mx-trail")?.textContent.includes("Fixture reviewer"),
+    );
+    const trail = find(".mx-trail");
+    [...trail.querySelectorAll("button")]
+      .find((el) => el.textContent.trim() === "Refresh")
+      .click();
+    await until("denied refresh", () => trail.querySelector('[role="alert"]'));
+    if (
+      trail.textContent.includes("Fixture reviewer") ||
+      trail.querySelector(".mx-trail-grid")
+    )
+      throw Error("Stale evidence after access denial");
+    report("PASS: Explorer WebKit");
+  } catch (error) {
+    report("FAIL: " + error.message);
+  }
+})();

@@ -117,17 +117,26 @@ function place(dialog, element) {
   const w = dialog.clientWidth,
     h = dialog.clientHeight;
   const bounds = element.getBoundingClientRect();
+  const clamp = (v, limit) => Math.max(10, Math.min(v, limit - 10));
+  const left = clamp((bounds.left - frame.left) / scale - 5, w);
+  const right = clamp((bounds.right - frame.left) / scale + 5, w);
+  let top = clamp((bounds.top - frame.top) / scale - 5, h);
+  let bottom = clamp((bounds.bottom - frame.top) / scale + 5, h);
+  // At high zoom a centered control may have no room above or below.
+  // Reflow alongside it first. For large targets (e.g. the canvas) keep
+  // a strip visible and let the instructions scroll.
+  const gap = 14;
+  const side = Math.floor(Math.max(left, w - right) - gap - 10);
+  const reserve = Math.min(64, bottom - top);
+  const vertical = Math.floor(Math.max(bottom, h - top) - reserve - gap - 10);
+  const beside = side >= 260 && h <= 540;
+  card.style.maxWidth = beside ? side + "px" : "";
+  card.style.maxHeight = beside ? "" : Math.max(80, vertical) + "px";
   const box = card.getBoundingClientRect();
   const cw = box.width / scale,
     ch = box.height / scale;
-  const clamp = (v, limit) => Math.max(10, Math.min(v, limit - 10));
-  let left = clamp((bounds.left - frame.left) / scale - 5, w);
-  let right = clamp((bounds.right - frame.left) / scale + 5, w);
-  let top = clamp((bounds.top - frame.top) / scale - 5, h);
-  let bottom = clamp((bounds.bottom - frame.top) / scale + 5, h);
   const cx = clamp((left + right - cw) / 2, w - cw);
   const cy = clamp((top + bottom - ch) / 2, h - ch);
-  const gap = 14;
   let x = cx,
     y = cy;
   if (w - right >= cw + gap + 10) x = right + gap;
@@ -191,7 +200,8 @@ function ExplorerTour(props) {
     const card = dialog.querySelector(".mx-coach");
     card.scrollTop = 0;
     update();
-    dialog.querySelector(".mx-primary").focus({ preventScroll: true });
+    const focus = card.scrollHeight > card.clientHeight ? "h2" : ".mx-primary";
+    dialog.querySelector(focus).focus({ preventScroll: true });
     const observer = new ResizeObserver(update);
     for (const part of [dialog, card, element]) observer.observe(part);
     window.addEventListener("resize", update);
@@ -235,7 +245,7 @@ function ExplorerTour(props) {
           ${steps.map((_, j) => html`<i class=${j <= i ? "filled" : ""}></i>`)}
         </div>
         <div aria-live="polite" aria-atomic="true">
-          <h2 id="mx-coach-title">${step.title}</h2>
+          <h2 id="mx-coach-title" tabindex="-1">${step.title}</h2>
           <p id="mx-coach-body">${step.body}</p>
         </div>
         ${step.action && html`<button class="mx-try" onClick=${() => end(true)}>${step.action} <span aria-hidden="true">↗</span></button>`}
