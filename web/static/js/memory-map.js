@@ -1,15 +1,17 @@
+import { domainColor, DomainLegend, swatch } from "./map-display.js?v=1";
 import { Brain } from "./memory-brain.js?v=1";
 
 const { useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
 
-function caption(n) {
+function caption(n, colors) {
   return html`<strong>${n.content || "No excerpt"}</strong
     ><small
-      >${n.agent_label || n.agent || "Unknown author"} · ${n.domain}</small
+      >${colors && swatch(n.domain)}${n.agent_label || n.agent || "Unknown author"}
+      · ${n.domain || "No domain"}</small
     >`;
 }
-function Links({ typed, record, scope, select }) {
+function Links({ colors, typed, record, scope, select }) {
   const root = useRef();
   const list = useRef();
   const navigation = useRef(false);
@@ -29,7 +31,7 @@ function Links({ typed, record, scope, select }) {
     aria-label="Recorded relationships"
   >
     <article ref=${root} tabindex="-1" class="mx-hub">
-      <b>Selected memory</b>${caption(record)}
+      <b>Selected memory</b>${caption(record, colors)}
     </article>
     ${
       links.length
@@ -43,7 +45,7 @@ function Links({ typed, record, scope, select }) {
                       select(l.id);
                     }}
                   >
-                    <b>${l.label}</b>${caption(scope.get(l.id))}
+                    <b>${l.label}</b>${caption(scope.get(l.id), colors)}
                   </button>
                 </li>`,
             )}
@@ -56,13 +58,21 @@ function Links({ typed, record, scope, select }) {
   </div>`;
 }
 
-function MemoryMap({ records, record, scope, select }) {
-  const [flat, setFlat] = useState(false);
+function MemoryMap({ records, record, scope, select, display }) {
+  const { value, change, unsaved } = display;
+  const { flat, typed, opacity, colors, text } = value;
   const [open, show] = useState(false);
-  const [typed, filter] = useState(false);
-  const [opacity, setOpacity] = useState(100);
   const [spin, rotate] = useState(false);
-  const [flow, setFlow] = useState("once");
+  const [flow, setFlow] = useState(value.flowOff ? "off" : "once");
+  function chooseFlow(mode) {
+    setFlow(mode);
+    change({ flowOff: mode === "off" });
+  }
+  function reset() {
+    change(null);
+    rotate(false);
+    setFlow("once");
+  }
   const motion = useMemo(
     () => matchMedia("(prefers-reduced-motion: reduce)"),
     [],
@@ -90,13 +100,14 @@ function MemoryMap({ records, record, scope, select }) {
   // This is a display filter, never a change to thread membership or evidence.
   const visible = useMemo(
     () =>
-      typed
+      typed || colors
         ? records.map((n) => ({
             ...n,
-            links: n.links.filter((l) => l.type !== "parent"),
+            color: colors ? domainColor(n.domain) : n.color,
+            links: typed ? n.links.filter((l) => l.type !== "parent") : n.links,
           }))
         : records,
-    [records, typed],
+    [records, typed, colors],
   );
   const focus = visible.find((n) => n.id === record?.id);
   const key = new Map();
@@ -112,10 +123,10 @@ function MemoryMap({ records, record, scope, select }) {
         Map options ${open ? "▴" : "▾"}
       </button>
       <div role="group" aria-label="Memory map view">
-        <button aria-pressed=${!flat} onClick=${() => setFlat(false)}>
+        <button aria-pressed=${!flat} onClick=${() => change({ flat: false })}>
           3D brain
         </button>
-        <button aria-pressed=${flat} onClick=${() => setFlat(true)}>
+        <button aria-pressed=${flat} onClick=${() => change({ flat: true })}>
           2D links
         </button>
       </div>
@@ -129,7 +140,7 @@ function MemoryMap({ records, record, scope, select }) {
             <select
               aria-label="Map links"
               value=${typed ? "typed" : "all"}
-              onChange=${(e) => filter(e.target.value === "typed")}
+              onChange=${(e) => change({ typed: e.target.value === "typed" })}
             >
               <option value="all">All recorded links</option>
               <option value="typed">Typed links only</option>
@@ -146,7 +157,7 @@ function MemoryMap({ records, record, scope, select }) {
                 max="100"
                 value=${opacity}
                 aria-valuetext=${opacity + "%"}
-                onInput=${(e) => setOpacity(+e.target.value)}
+                onInput=${(e) => change({ opacity: +e.target.value })}
               />
               <b>${opacity}%</b></label
             >`
@@ -164,7 +175,7 @@ function MemoryMap({ records, record, scope, select }) {
                   >Link flow
                   <select
                     value=${flow}
-                    onChange=${(e) => setFlow(e.target.value)}
+                    onChange=${(e) => chooseFlow(e.target.value)}
                   >
                     <option value="once">On selection</option>
                     <option value="repeat">Repeat</option>
@@ -176,6 +187,34 @@ function MemoryMap({ records, record, scope, select }) {
                 </button>
               </div>`)
         }
+        <div class="mx-row">
+          <label
+            >Colors
+            <select
+              aria-label="Memory colors"
+              value=${colors ? "domain" : "uniform"}
+              onChange=${(e) => change({ colors: e.target.value === "domain" })}
+            >
+              <option value="uniform">Single color</option>
+              <option value="domain">By domain</option>
+            </select></label
+          >
+          <label
+            >Record text
+            <select
+              value=${text}
+              onChange=${(e) => change({ text: e.target.value })}
+            >
+              <option value="compact">Compact</option>
+              <option value="standard">Standard</option>
+              <option value="large">Large</option>
+            </select></label
+          >
+          <button onClick=${reset}>Reset display</button>
+        </div>
+        <small role="status"
+          >${unsaved ? "Can’t save display choices here. Changes apply to this session." : "Display choices are saved on this device. Continuous motion is temporary."}</small
+        >
         <small
           >Typed links exclude legacy parent links. Memory details still shows
           all recorded links.</small
@@ -189,10 +228,10 @@ function MemoryMap({ records, record, scope, select }) {
         options.flow === "repeat" ||
         (opacity !== 100 && !flat)) &&
       html`<div class="mx-map-state">
-        ${typed && html`<button onClick=${() => filter(false)}>Typed only ×</button>`}
+        ${typed && html`<button onClick=${() => change({ typed: false })}>Typed only ×</button>`}
         ${options.spin && html`<button onClick=${() => rotate(false)}>Pause rotation</button>`}
-        ${options.flow === "repeat" && html`<button onClick=${() => setFlow("off")}>Stop flow</button>`}
-        ${opacity !== 100 && !flat && html`<button onClick=${() => setOpacity(100)}>Surface ${opacity}% ×</button>`}
+        ${options.flow === "repeat" && html`<button onClick=${() => chooseFlow("off")}>Stop flow</button>`}
+        ${opacity !== 100 && !flat && html`<button onClick=${() => change({ opacity: 100 })}>Surface ${opacity}% ×</button>`}
       </div>`
     }
     <div
@@ -209,7 +248,8 @@ function MemoryMap({ records, record, scope, select }) {
         options=${options}
       />
     </div>
-    ${flat && html`<div class="mx-flat"><${Links} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    ${flat && html`<div class="mx-flat"><${Links} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    ${colors && html`<${DomainLegend} records=${visible} focus=${focus} scope=${scope} display=${display} />`}
     ${!flat && key.size > 0 && html`<div class="mx-map-key" aria-label="Links for selected memory">${[...key].map(([label, color]) => html`<span><i style=${{ background: color }}></i>${label}</span>`)}</div>`}
     ${!flat && typed && focus && !key.size && html`<small class="mx-map-key">No typed links visible for this memory.</small>`}
   </div>`;

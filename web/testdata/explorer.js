@@ -135,7 +135,17 @@
     );
     if (!frame().some((value) => value > 0))
       throw Error("Hiding the surface hid memory points");
-    opacity(100);
+    const singleColor = frame();
+    const colors = find('.mx-options [aria-label="Memory colors"]');
+    colors.value = "domain";
+    colors.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("domain colors in the map", () =>
+      find(".mx-domain-key li")?.textContent.includes("review"),
+    );
+    await until("domain points painted", () =>
+      frame().some((value, i) => value !== singleColor[i]),
+    );
+    button("Reset display").click();
     await until("restored surface", () =>
       frame().every((value, i) => value === settled[i]),
     );

@@ -11,6 +11,7 @@ import { SourceTrail } from "./memory-lineage.js?v=2";
 import { MemoryTags } from "./memory-tags.js?v=1";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
+import { useMapDisplay, swatch } from "./map-display.js?v=1";
 import { MemoryMap } from "./memory-map.js?v=1";
 const { useRef, useLayoutEffect, useEffect, useMemo, useState } = preactHooks;
 const html = window.html;
@@ -163,6 +164,7 @@ function jump(ref) {
 }
 
 function Inspector({
+  colors,
   inspector,
   map,
   forget,
@@ -192,7 +194,10 @@ function Inspector({
       <small class="mx-committed">Committed</small>
     </div>
     <button class="mx-jump" onClick=${() => jump(map)}>Back to map</button>
-    <p>${n.domain} · ${n.memory_type || "Memory"}</p>
+    <p>
+      ${colors && swatch(n.domain)}${n.domain || "No domain"} ·
+      ${n.memory_type || "Memory"}
+    </p>
     <small>Record excerpt</small>
     <blockquote>${n.content}</blockquote>
     ${start && html`<${ThreadPath} start=${start} record=${n} scope=${scope} select=${select} />`}
@@ -255,6 +260,7 @@ function Inspector({
 }
 
 function Workspace({
+  display,
   drill,
   navigate,
   view,
@@ -528,7 +534,7 @@ function Workspace({
     ${drill && html`<p class="mx-domain-scope"><strong>${snapshot.domains.rows.some((r) => r.name === drill) ? drill : "Selected domain"}</strong> · ${records.length} of ${entries.length} loaded committed records in view. The map requests up to 250 records for this domain.</p>`}
     ${missingStart && html`<p role="alert">The starting memory is no longer in this view. Exit the thread to return to the map.</p>`}
     ${!missingStart && hours.size > 0 && !thread.length && html`<p role="alert">No loaded records remain in the selected hours. <button onClick=${() => chooseHours(new Set())}>Show all hours</button></p>`}
-    <div class="mx-layout">
+    <div class="mx-layout" data-record-text=${display.value.text}>
       <section>
         <div
           class="mx-panel"
@@ -539,6 +545,7 @@ function Workspace({
         >
           ${anchor && html`<${ThreadRail} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
+            display=${display}
             records=${records}
             record=${active}
             scope=${scope}
@@ -609,10 +616,11 @@ function Workspace({
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${n.domain} · ${byline(n)} · ${when(n.time, utc)}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => select(n.id)}><span>${n.content}</span><small>${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}</small></button>`)}
         </div>
       </section>
       <${Inspector}
+        colors=${display.value.colors}
         inspector=${inspector}
         map=${map}
         forget=${forget}
@@ -656,6 +664,7 @@ function Workspace({
       request &&
       (request.kind === "domains"
         ? html`<${DomainBrowser}
+            colors=${display.value.colors}
             snapshot=${snapshot}
             choose=${(name) => navigate(name, { query, domain, hours, cut, anchor, id: active?.id })}
             close=${() => setRequest(null)}
@@ -825,12 +834,14 @@ function useGraph(sse, initial) {
 
 function MemoryExplorer({ renderLibrary, ...props }) {
   const forget = useForget(props.sse);
+  const display = useMapDisplay();
   return renderLibrary
     ? renderLibrary(forget)
-    : html`<${ExplorerMap} ...${props} forget=${forget} />`;
+    : html`<${ExplorerMap} display=${display} ...${props} forget=${forget} />`;
 }
 
 function ExplorerMap({
+  display,
   setupOpen,
   repair,
   paused,
@@ -880,6 +891,7 @@ function ExplorerMap({
                 <button onClick=${reload}>Try again</button>
                 ${route.drill && html`<button onClick=${() => navigate("", {})}>Back to overview</button>`}`
             : html`<${Workspace}
+                display=${display}
                 key=${route.drill}
                 drill=${route.drill}
                 navigate=${navigate}

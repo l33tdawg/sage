@@ -292,7 +292,7 @@
   margin: 14px 0;
 }
 .mx-layout blockquote {
-  font-size: 17px;
+  font-size: var(--mx-excerpt, 17px);
   line-height: 1.48;
   margin: 5px 0 18px;
   white-space: pre-wrap;
@@ -1187,6 +1187,84 @@
 }
 .mx-thread + .mx-views .mx-map {
   height: clamp(300px, 36vh, 520px);
+}
+.mx-swatch {
+  display: inline-block;
+  width: 0.78em;
+  height: 0.78em;
+  flex: none;
+  border-radius: 50%;
+  margin-inline-end: 0.5em;
+  box-shadow: inset 0 0 0 1px #0003;
+  vertical-align: baseline;
+}
+.mx-layout[data-record-text="compact"] {
+  --mx-excerpt: 14px;
+  --mx-label: 13px;
+}
+.mx-layout[data-record-text="large"] {
+  --mx-excerpt: 21px;
+  --mx-label: 18px;
+}
+.mx-layout[data-record-text]:not([data-record-text="standard"])
+  :is(
+    .mx-list .mx-item span,
+    .mx-diagram strong,
+    .mx-layout aside .mx-item span
+  ) {
+  font-size: var(--mx-label);
+}
+.mx-domain-key {
+  font-size: 13px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.memory-explorer .mx-domain-key button {
+  padding: 4px 0;
+  background: transparent;
+  border: 0;
+}
+.mx-domain-key ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 8px 20px;
+  list-style: none;
+  margin: 6px 0;
+  padding: 4px;
+  max-height: 144px;
+  overflow: auto;
+}
+.mx-domain-key li {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.mx-domain-key b {
+  margin-inline-start: 7px;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-hover);
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.mx-domain-key button span {
+  margin-inline-start: 4px;
+}
+.mx-domain-key li span {
+  min-width: 0;
+}
+.mx-domain-key button:focus-visible {
+  border-radius: 4px;
+}
+.mx-options small,
+.mx-domain-key small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.mx-options small + small {
+  margin-top: 4px;
 }
 .mx-viewbar {
   padding: 10px 16px;

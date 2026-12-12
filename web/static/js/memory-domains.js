@@ -1,3 +1,4 @@
+import { swatch } from "./map-display.js?v=1";
 import { buildBrainDomainInventory } from "./domain-inventory.js?v=1";
 import {
   fedConnections,
@@ -87,7 +88,7 @@ async function sharing(signal) {
   };
 }
 
-function DomainBrowser({ snapshot, choose, close }) {
+function DomainBrowser({ colors, snapshot, choose, close }) {
   const { rows, aggregate } = snapshot.domains;
   const dialog = useRef(),
     search = useRef();
@@ -191,7 +192,7 @@ function DomainBrowser({ snapshot, choose, close }) {
           ({ name, count, loaded, latest }) =>
             html`<button key=${name} onClick=${() => choose(name)}>
               <span
-                ><strong>${name}</strong>
+                >${colors && swatch(name)}<strong>${name}</strong>
                 ${latest != null && html`<small>${count == null ? "Latest loaded" : "Last activity"} · ${new Date(latest).toLocaleString()}</small>`}
                 ${remote?.copies?.get(name)?.map((source) => html`<small>Includes copies from ${source.peerName} · ${source.memoryCount}</small>`)}</span
               >

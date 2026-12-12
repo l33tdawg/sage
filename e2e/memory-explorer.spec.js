@@ -6550,3 +6550,193 @@ test("domain browser keeps scoped library navigation and rechecks the overview a
   await expect(page.locator("aside blockquote")).toHaveText("Unrelated note");
   await expect(page.locator(".mx-domain-scope")).toHaveCount(0);
 });
+
+const displayKey = "sage-explorer-display-v1";
+function coloredGraph() {
+  const copy = structuredClone(graph);
+  copy.nodes[0].domain = "Research";
+  copy.nodes[2].domain = "Delivery";
+  copy.edges.push({ source: "1", target: "0", type: "refines" });
+  return copy;
+}
+test("domain colors count distinct visible records, restore preferences and reset without losing evidence", async ({
+  page,
+}) => {
+  await open(page, coloredGraph());
+  const legend = page.getByRole("list", { name: "Visible memories by domain" });
+  const toggle = page.locator(".mx-options-toggle");
+  const color = page.getByLabel("Memory colors");
+  const linkMode = page.getByLabel("Map links");
+  await toggle.click();
+  await color.selectOption("domain");
+  const design = legend.locator("li").filter({ hasText: "Design" });
+  await expect(design.locator("b")).toHaveText("2");
+  const swatch = await design
+    .locator("i")
+    .evaluate((el) => el.style.backgroundColor);
+  expect(swatch).toBeTruthy();
+  await expect(page.locator("aside .mx-swatch")).toHaveCSS(
+    "background-color",
+    swatch,
+  );
+  await expect(legend.locator("li")).toHaveCount(3);
+  await page.getByLabel("Brain surface opacity").fill("31");
+  await page.getByLabel("Record text").selectOption("large");
+  await expect(page.locator("aside blockquote")).toHaveCSS("font-size", "21px");
+  await page.getByLabel("Link flow").selectOption("repeat");
+  await page.getByText("Auto-rotate").click();
+  await page.locator(".mx-list").getByText("Independent review").click();
+  await page.getByText("2D links", { exact: true }).click();
+  await expect(legend.locator("li")).toHaveCount(2);
+  await expect(
+    legend.locator("li").filter({ hasText: "Research" }).locator("b"),
+  ).toHaveText("1");
+  await expect(page.locator(".mx-diagram .mx-swatch")).toHaveCount(4);
+  await linkMode.selectOption("typed");
+  await expect(design.locator("b")).toHaveText("1");
+  await expect(page.locator("aside .mx-item")).toHaveCount(3);
+  await page.getByRole("button", { name: /Domains in diagram/ }).press("Enter");
+  await expect(legend).toHaveCount(0);
+  await page.getByRole("searchbox").fill("Independent");
+  const saved = await page.evaluate(
+    (key) => JSON.parse(localStorage.getItem(key)),
+    displayKey,
+  );
+  expect(saved).toEqual({
+    colors: true,
+    flat: true,
+    typed: true,
+    legend: false,
+    opacity: 31,
+    text: "large",
+    flowOff: false,
+  });
+  await page.reload();
+  await expect(page.getByText("2D links", { exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(
+    page.getByRole("button", { name: /Domains in diagram/ }),
+  ).toHaveAttribute("aria-expanded", "false");
+  await page.getByText("3D brain", { exact: true }).click();
+  await toggle.click();
+  await expect(page.getByLabel("Link flow")).toHaveValue("once");
+  await expect(page.getByText("Auto-rotate")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(page.getByLabel("Brain surface opacity")).toHaveValue("31");
+  await expect(linkMode).toHaveValue("typed");
+  await expect(color).toHaveValue("domain");
+  await expect(page.getByRole("searchbox")).toHaveValue("");
+  await page.getByText("Reset display").click();
+  await expect(color).toHaveValue("uniform");
+  await expect(linkMode).toHaveValue("all");
+  await expect(page.locator(".mx-map-key")).toContainText("Parent record");
+  await expect(page.locator("aside blockquote")).toHaveCSS("font-size", "17px");
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), displayKey),
+  ).toBeNull();
+});
+
+test("domain colors follow access, time and drill-down without keeping withdrawn labels", async ({
+  page,
+}) => {
+  let payload = coloredGraph();
+  const send = await liveShell(page, (r) => r.fulfill({ json: payload }));
+  const toggle = page.locator(".mx-options-toggle");
+  await toggle.click();
+  await page.getByLabel("Memory colors").selectOption("domain");
+  const key = page.locator(".mx-domain-key");
+  const research = key.locator("li").filter({ hasText: "Research" });
+  const color = await research
+    .locator("i")
+    .evaluate((i) => i.style.backgroundColor);
+  await toggle.click();
+  await page.getByLabel("Creation time", { exact: true }).fill("0");
+  await expect(key.locator("li")).toHaveCount(1);
+  await expect(research.locator("i")).toHaveCSS("background-color", color);
+  await page.getByText("Latest", { exact: true }).click();
+  await page.route("**/memory/graph?*&domain=Research", (r) =>
+    r.fulfill({ json: { ...payload, nodes: [payload.nodes[0]], edges: [] } }),
+  );
+  await page.getByText("Browse domains").click();
+  const row = page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Research/ });
+  await expect(row.locator("i")).toHaveCSS("background-color", color);
+  await row.click();
+  await expect(key.locator("li")).toHaveCount(1);
+  await expect(research.locator("i")).toHaveCSS("background-color", color);
+  await page.getByText("Back to overview").click();
+  await expect(key.locator("li")).toHaveCount(3);
+  payload = { ...payload, nodes: [payload.nodes[0], payload.nodes[1]] };
+  await send("access");
+  await expect(key.locator("li")).toHaveCount(2);
+  await expect(key).not.toContainText("Delivery");
+  await expect(research.locator("i")).toHaveCSS("background-color", color);
+});
+test("domain colors and map controls work without browser storage on a narrow display", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new Error("unavailable");
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 350, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const data = coloredGraph();
+  data.nodes[0].domain = "very-long-".repeat(15);
+  await open(page, data);
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Memory colors").selectOption("domain");
+  await expect(page.locator(".mx-options")).toContainText("Can’t save");
+  await expect(page.locator(".mx-options")).toContainText("Reduce Motion");
+  await expect(page.locator(".mx-domain-key")).toContainText(
+    data.nodes[0].domain,
+  );
+  expect(
+    await page
+      .locator(".mx-domain-key")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  ).toBeTruthy();
+  await page.getByText("Reset display").press("Enter");
+  await expect(page.locator(".mx-domain-key")).toHaveCount(0);
+});
+test("map preferences reject unsupported values and never start motion from stored data", async ({
+  page,
+}) => {
+  await page.addInitScript(
+    (key) =>
+      localStorage.setItem(
+        key,
+        JSON.stringify({
+          opacity: 300,
+          flat: "yes",
+          typed: 1,
+          colors: "true",
+          flow: "repeat",
+          spin: true,
+          text: "90px",
+          query: "unexpected",
+        }),
+      ),
+    displayKey,
+  );
+  await open(page);
+  await page.locator(".mx-options-toggle").click();
+  await expect(page.getByLabel("Memory colors")).toHaveValue("uniform");
+  await expect(page.getByLabel("Record text")).toHaveValue("standard");
+  await expect(page.getByLabel("Brain surface opacity")).toHaveValue("100");
+  await expect(page.getByLabel("Map links")).toHaveValue("all");
+  await expect(page.getByLabel("Link flow")).toHaveValue("once");
+  await expect(page.getByText("Auto-rotate")).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(page.getByRole("searchbox")).toHaveValue("");
+});
