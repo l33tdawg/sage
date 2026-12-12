@@ -1,3 +1,4 @@
+import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
 import { MemoryExplorer } from './memory-explorer.js?v=2';
@@ -14353,14 +14354,14 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
 }
 
 // Keep filters, camera and selection mounted beneath the existing setup dialogs.
-function ExplorerPage({ sse }) {
+function ExplorerPage({ sse, healthOpen }) {
     const [setup, setSetup] = useState(null);
     const [library, setLibrary] = useState(false);
     const [initial, setInitial] = useState(null);
     const close = () => setSetup(null);
     return html`
         <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
-        <${MemoryExplorer} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
+        <${MemoryExplorer} paused=${healthOpen} sse=${sse} connect=${() => setSetup('choose')} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>
@@ -15759,6 +15760,8 @@ function App() {
     const [authState, setAuthState] = useState('loading'); // loading | login | ready
     const [isEncrypted, setIsEncrypted] = useState(false);
     const [page, setPage] = useState('brain');
+    const [healthView, showHealth] = useState(null);
+    useEffect(() => { if (page !== 'explore' || authState !== 'ready') showHealth(null); }, [page, authState]);
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
     const [sseConnected, setSseConnected] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
@@ -16049,8 +16052,12 @@ function App() {
         ${showOnboarding && html`<${OnboardingWizard} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
         <div class=${page === 'explore' ? 'sidebar mx-sidebar' : 'sidebar'}>
             <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
-            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${() => navigate('overview')} title="Overview - node control board" aria-label="Overview - node control board"
-                data-tooltip-title="Overview" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
+            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${e => {
+                    if (page !== 'explore') return navigate('overview');
+                    e.currentTarget.focus({preventScroll:true});
+                    showHealth('readings');
+                }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
+                data-tooltip-title=${page === 'explore' ? 'Node health' : 'Overview'} data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
                 ${icons.overview}
             </button>
             ${page === 'explore' && html`<span class="sidebar-btn active" aria-current="page" data-tooltip-title="Memory explorer">
@@ -16133,7 +16140,13 @@ function App() {
             <${ChainActivityLog} sse=${sseRef.current} />
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
-            ${page === 'explore' && html`<${ExplorerPage} sse=${sseRef.current} />`}
+            ${page === 'explore' && html`
+                <${ExplorerPage} healthOpen=${!!healthView} sse=${sseRef.current} />
+                ${healthView === 'readings' && html`<${NodeHealth} sse=${sseRef.current} close=${()=>showHealth(null)}
+                    overview=${()=>{ showHealth(null); navigate('overview'); }} setup=${showHealth} />`}
+                ${healthView === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showHealth('readings')} />`}
+                ${healthView === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showHealth('readings')} />`}
+            `}
             ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
             ${page === 'search' && html`<${SearchPage} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}

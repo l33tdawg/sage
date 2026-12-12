@@ -20,6 +20,24 @@
   try {
     (await until("Home", () => button("Try v12"))).click();
     await until("memory graph", () => find(".mx-list button"));
+    const healthButton = find('[aria-label="Node health"]');
+    healthButton.click();
+    await until("node health from dashboard", () =>
+      [
+        "Node healthy",
+        "tour-chain",
+        "375",
+        "Single node",
+        "Aster",
+        "Federation is off",
+        "Keyword only",
+      ].every((label) => find(".mx-health")?.textContent.includes(label)),
+    );
+    find(".mx-health header button:last-child").click();
+    await until(
+      "node health focus return",
+      () => !find(".mx-health") && document.activeElement === healthButton,
+    );
     const canvas = await until("brain canvas", () => find(".mx-map canvas"));
     // Read actual pixels rather than treating a mounted canvas as a frame.
     const sample = document.createElement("canvas");

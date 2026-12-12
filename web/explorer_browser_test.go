@@ -81,6 +81,23 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	require.NoError(t, err)
 	h.SigningKey = key
 	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status":
+			fmt.Fprint(w, `{"result":{"node_info":{"network":"tour-chain","moniker":"Test node"},"sync_info":{"latest_block_height":"375","latest_block_time":"2025-12-01T00:00:00Z","latest_app_hash":"ffaf103124bc","catching_up":false}}}`)
+			return
+		case "/net_info":
+			fmt.Fprint(w, `{"result":{"n_peers":"0"}}`)
+			return
+		case "/abci_info":
+			fmt.Fprint(w, `{"result":{"response":{"app_version":"26"}}}`)
+			return
+		case "/num_unconfirmed_txs":
+			fmt.Fprint(w, `{"result":{"n_txs":"0"}}`)
+			return
+		case "/validators":
+			fmt.Fprint(w, `{"result":{"total":"1","validators":[{"pub_key":{"value":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"voting_power":"21"}]}}`)
+			return
+		}
 		raw, err := hex.DecodeString(strings.TrimPrefix(r.URL.Query().Get("tx"), "0x"))
 		require.NoError(t, err)
 		parsed, err := tx.DecodeTx(raw)
@@ -154,7 +171,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
-		case "/v1/dashboard/pipeline/fixture-000/completion",
+		case "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/stats", "/v1/dashboard/federation/connections",
+			"/v1/dashboard/pipeline/fixture-000/completion",
 			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send", "/v1/dashboard/pipeline/stats":
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")

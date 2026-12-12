@@ -251,6 +251,7 @@ function Inspector({
 }
 
 function Workspace({
+  paused,
   forget,
   sse,
   busy,
@@ -333,7 +334,7 @@ function Workspace({
     setDomain("");
   }
   useEffect(() => {
-    if (!play || tour) return;
+    if (!play || tour || paused) return;
     if (index >= dates.length - 1) {
       setPlay(false);
       return;
@@ -343,7 +344,7 @@ function Workspace({
       1200,
     );
     return () => clearTimeout(timer);
-  }, [index, dates, play, tour]);
+  }, [index, dates, play, tour, paused]);
   const scope = useMemo(
     () =>
       new Map(
@@ -759,7 +760,7 @@ function MemoryExplorer({ renderLibrary, ...props }) {
     : html`<${ExplorerMap} ...${props} forget=${forget} />`;
 }
 
-function ExplorerMap({ connect, library, initial, sse, forget }) {
+function ExplorerMap({ paused, connect, library, initial, sse, forget }) {
   const { snapshot, connected, busy, reload } = useGraph(sse);
   useLayoutEffect(() => {
     forget.refresh.current = reload;
@@ -779,6 +780,7 @@ function ExplorerMap({ connect, library, initial, sse, forget }) {
               </p>
               <button onClick=${reload}>Try again</button>`
           : html`<${Workspace}
+              paused=${paused}
               forget=${forget}
               sse=${sse}
               snapshot=${snapshot}

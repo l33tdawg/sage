@@ -1,0 +1,440 @@
+const { useLayoutEffect, useState, useRef } = preactHooks;
+const html = window.html;
+
+const paths = {
+  node: "health",
+  validators: "chain/validators",
+  agents: "network/agents",
+  stats: "stats",
+  links: "federation/connections",
+};
+const count = (v) =>
+  Number.isSafeInteger(v) && v >= 0
+    ? v
+    : typeof v === "string" &&
+        /^\d+$/.test(v) &&
+        Number.isSafeInteger(Number(v))
+      ? Number(v)
+      : null;
+const number = (v) => count(v)?.toLocaleString() ?? "—";
+const str = (v) => (typeof v === "string" && v.trim() ? v : null);
+function age(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const n = Math.floor(ms / 1000);
+  if (n >= 86400)
+    return Math.floor(n / 86400) + "d " + Math.floor((n % 86400) / 3600) + "h";
+  return n < 60
+    ? n + "s"
+    : n < 3600
+      ? Math.floor(n / 60) + "m " + (n % 60) + "s"
+      : Math.floor(n / 3600) + "h " + Math.floor((n % 3600) / 60) + "m";
+}
+
+// Keep only fields used in this view. In particular, never cache setup
+// metadata from the directory or endpoint details from federation.
+function project(key, d) {
+  if (!d || d.error) throw Error();
+  switch (key) {
+    case "agents":
+      return d.agents
+        .map((a) => {
+          if (!str(a.agent_id) || count(a.memory_count ?? 0) === null)
+            throw Error();
+          return {
+            id: a.agent_id,
+            name: str(a.name) || a.agent_id,
+            total: count(a.memory_count ?? 0),
+            last: Date.parse(a.last_seen),
+          };
+        })
+        .sort((a, b) => b.total - a.total || (b.last || 0) - (a.last || 0));
+    case "links":
+      return d.connections.map((c) => {
+        if (!str(c.remote_chain_id) || !str(c.status)) throw Error();
+        return {
+          id: c.remote_chain_id,
+          name: str(c.peer_name) || c.remote_chain_id,
+          status: c.expired ? "expired" : c.status,
+        };
+      });
+    case "validators":
+      if (!count(d.count) || !/^\d+$/.test(str(d.total_voting_power) || ""))
+        throw Error();
+      return { count: d.count, power: d.total_voting_power };
+    case "stats":
+      if (count(d.total_memories) === null) throw Error();
+      return {
+        total: d.total_memories,
+        partial: d.projection?.partial === true,
+      };
+    case "node": {
+      if (d.sage !== "running") throw Error();
+      const c = d.chain || {},
+        e = d.embedder || {};
+      return {
+        version: str(d.version),
+        uptime: str(d.uptime),
+        chain: str(c.chain_id),
+        name: str(c.moniker),
+        height: count(c.block_height),
+        block: Date.parse(c.block_time),
+        pending: count(c.mempool_txs),
+        peers: count(c.peers),
+        sync: typeof c.catching_up === "boolean" ? !c.catching_up : null,
+        protocol: count(c.app_version),
+        hash: str(c.app_hash),
+        provider: str(e.provider),
+        model: str(e.model),
+        online: typeof e.online === "boolean" ? e.online : null,
+        dimensions: count(e.dimension),
+        reranker:
+          e.reranker?.enabled === true
+            ? str(e.reranker.model) || "Enabled"
+            : e.reranker?.enabled === false
+              ? "Off"
+              : null,
+      };
+    }
+  }
+}
+
+// Each feed owns its deadline and next poll. Slow sources cannot block
+// healthy ones, or race a replacement request after refresh or withdrawal.
+function useReadings(sse, close) {
+  const [data, set] = useState({});
+  const [refresh, reload] = useState(0);
+  useLayoutEffect(() => {
+    let active = true;
+    const controllers = new Map(),
+      timers = new Map();
+    async function read(key) {
+      const controller = new AbortController();
+      controllers.set(key, controller);
+      const deadline = setTimeout(() => controller.abort(), 10000);
+      let reading;
+      try {
+        const response = await fetch("/v1/dashboard/" + paths[key], {
+          signal: controller.signal,
+          cache: "no-store",
+          redirect: "error",
+        });
+        if (key === "links" && response.status === 501)
+          reading = { disabled: true };
+        else if (response.status === 401 || response.status === 403)
+          reading = { error: "Access denied" };
+        else {
+          if (!response.ok) throw Error();
+          reading = {
+            value: project(key, await response.json()),
+            at: Date.now(),
+          };
+        }
+      } catch {
+        reading = { error: "Unavailable" };
+      } finally {
+        clearTimeout(deadline);
+      }
+      if (!active || controllers.get(key) !== controller) return;
+      controllers.delete(key);
+      set((last) => {
+        const old = last[key]?.value,
+          next = reading.value;
+        if (
+          key === "node" &&
+          old?.chain &&
+          next?.chain === old.chain &&
+          old.height != null &&
+          next.height != null
+        ) {
+          if (next.height > old.height && next.block > old.block)
+            next.rate =
+              (next.block - old.block) / (next.height - old.height) / 1000;
+          if (next.height === old.height && next.block === old.block)
+            next.rate = old.rate;
+        }
+        return { ...last, [key]: reading };
+      });
+      timers.set(
+        key,
+        setTimeout(() => read(key), 3000),
+      );
+    }
+    function pause() {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+      controllers.forEach((c) => c.abort());
+      controllers.clear();
+    }
+    function start() {
+      pause();
+      set({});
+      if (!document.hidden) Object.keys(paths).forEach(read);
+    }
+    start();
+    document.addEventListener("visibilitychange", start);
+    const off = ["access", "recovery", "forget"].map((name) =>
+      sse?.on(name, close),
+    );
+    return () => {
+      active = false;
+      pause();
+      off.forEach((f) => f?.());
+      document.removeEventListener("visibilitychange", start);
+    };
+  }, [refresh, sse]);
+  return [data, () => reload((v) => v + 1)];
+}
+
+function metrics(rows) {
+  return html`<dl>
+    ${rows.map(
+      ([label, value]) =>
+        html`<div>
+          <dt>${label}</dt>
+          <dd>${value ?? "—"}</dd>
+        </div>`,
+    )}
+  </dl>`;
+}
+function missing(r) {
+  return r?.error || "Checking…";
+}
+function uptime(raw, elapsed) {
+  if (!raw || !/^([0-9]+h)?([0-9]+m)?([0-9.]+s)?$/.test(raw)) return raw || "—";
+  const [, h, m, s] = raw.match(/^(?:(\d+)h)?(?:(\d+)m)?([\d.]+)?s?$/);
+  return age(
+    (Number(h || 0) * 3600 + Number(m || 0) * 60 + Number(s || 0)) * 1000 +
+      elapsed,
+  );
+}
+
+export function NodeHealth({ sse, close, overview, setup }) {
+  const dialog = useRef();
+  const [now, tick] = useState(Date.now());
+  const [readings, reload] = useReadings(sse, close);
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    el.showModal();
+    const timer = setInterval(() => tick(Date.now()), 1000);
+    return () => {
+      clearInterval(timer);
+      el.close();
+    };
+  }, []);
+  // Hide readings once two polling intervals have passed without an update.
+  const overdue = (r) => r?.at && now - r.at > 6500;
+  const pending = Object.values(readings).some(overdue);
+  function fresh(r) {
+    return overdue(r) ? { error: "Update overdue" } : r;
+  }
+  const { node, agents, validators, links, stats } = Object.fromEntries(
+    Object.entries(readings).map(([k, v]) => [k, fresh(v)]),
+  );
+  const n = node?.value,
+    v = validators?.value,
+    roster = agents?.value,
+    peers = links?.value;
+  const elapsed = now - n?.block;
+  const idle = elapsed > 30000 && n?.pending === 0 && n.sync === true;
+  const issue =
+    n?.sync === false
+      ? "Catching up"
+      : n?.pending > 50
+        ? "Transaction backlog"
+        : elapsed > 30000 && n?.pending > 0
+          ? "Waiting for a block"
+          : null;
+  const verified =
+    n?.chain &&
+    n.height != null &&
+    n.pending != null &&
+    n.sync != null &&
+    Number.isFinite(elapsed) &&
+    elapsed >= -5000;
+  const limited = ["hash", "none"].includes(n?.provider);
+  const offline = n?.provider && !limited && n.online === false;
+  const status = !n
+    ? missing(node)
+    : issue ||
+      (offline
+        ? "Embedding provider offline"
+        : validators?.error
+          ? "Validator check unavailable"
+          : !verified || !v || !n.provider || n.online == null
+            ? "Partial health data"
+            : "Node healthy");
+  const online = roster?.filter((a) => now - a.last < 300000).length;
+  const away = roster?.filter(
+    (a) => !Number.isFinite(a.last) || now - a.last > 3600000,
+  ).length;
+  const active = peers?.filter((c) => c.status === "active").length;
+  return html`<dialog
+    ref=${dialog}
+    class="mx-health"
+    aria-labelledby="node-heading"
+    onCancel=${(e) => {
+      e.preventDefault();
+      close();
+    }}
+  >
+    <header>
+      <h2 id="node-heading">Node health</h2>
+      <button onClick=${reload}>Refresh now</button>
+      <button onClick=${close}>Close</button>
+    </header>
+    <div class="nh-summary">
+      <div>
+        <strong role="status">${status}</strong>
+        <p>
+          ${[n?.name, n?.chain, n?.version && "SAGE " + n.version].filter(Boolean).join(" · ")}
+        </p>
+      </div>
+      <small
+        >${pending ? "Some updates overdue" : "Checks every 3 seconds"}${node?.at ? " · " + new Date(node.at).toLocaleTimeString() : ""}</small
+      >
+    </div>
+    <div class="nh-grid">
+      <section class="nh-chain">
+        <h3>Chain health</h3>
+        ${
+          n
+            ? html`${metrics([
+                ["Block height", number(n.height)],
+                ["Last block age", age(elapsed)],
+                [
+                  "Sync state",
+                  n.sync === null ? null : n.sync ? "In sync" : "Catching up",
+                ],
+                ["Pending transactions", number(n.pending)],
+                [
+                  "Time per block",
+                  idle ? "Idle" : n.rate ? n.rate.toFixed(1) + "s" : null,
+                ],
+                ["Node uptime", uptime(n.uptime, Math.max(0, now - node.at))],
+                ["App protocol", n.protocol ? "v" + n.protocol : null],
+                [
+                  "State fingerprint",
+                  n.hash &&
+                    html`<details>
+                      <summary>${n.hash.slice(0, 10)}…</summary>
+                      ${n.hash}
+                    </details>`,
+                ],
+              ])}
+              ${idle && html`<p>No pending transactions. An idle chain can go without new blocks.</p>`}
+              ${n.protocol > 0 && n.protocol < 15 && html`<p>Protocol predates the v11 baseline.</p>`}`
+            : html`<p>${missing(node)}</p>`
+        }
+      </section>
+
+      <section>
+        <h3>Quorum and nodes</h3>
+        ${
+          v
+            ? html`${metrics([
+                  ["Validators", number(v.count)],
+                  ["Voting power", v.power],
+                  ["Connected peers", number(n?.peers)],
+                ])}
+                <p>
+                  ${v.count === 1 && n?.peers === 0 ? "Single node. No peers required." : "Validator counts alone do not confirm a live quorum."}
+                </p>`
+            : html`<p>${missing(validators)}</p>`
+        }
+      </section>
+      <section>
+        <h3>Embeddings</h3>
+        ${
+          n
+            ? html`${metrics([
+                [
+                  "Provider",
+                  n.provider === "ollama"
+                    ? "Ollama"
+                    : n.provider === "hash"
+                      ? "Hash"
+                      : n.provider === "none"
+                        ? "None"
+                        : n.provider,
+                ],
+                [
+                  "Runtime",
+                  n.provider === "none"
+                    ? "Not configured"
+                    : n.online == null
+                      ? null
+                      : n.online
+                        ? "Online"
+                        : "Offline",
+                ],
+                ["Model", n.model],
+                ["Dimensions", n.dimensions || null],
+                ["Reranker configuration", n.reranker],
+              ])}
+              ${
+                limited
+                  ? html`<p>
+                        Keyword only. Set up embeddings for semantic search.
+                      </p>
+                      <button onClick=${() => setup("embed")}>
+                        Turn on smart memory
+                      </button>`
+                  : n.provider &&
+                    n.reranker === "Off" &&
+                    html`<button onClick=${() => setup("rank")}>
+                      Set up the reranker
+                    </button>`
+              }`
+            : html`<p>${missing(node)}</p>`
+        }
+      </section>
+      <section>
+        <h3>Agents</h3>
+        ${metrics([
+          [
+            stats?.value?.partial
+              ? "Visible memories · partial"
+              : "Stored memories",
+            stats?.value ? number(stats.value.total) : missing(stats),
+          ],
+          ["Registered", roster?.length ?? missing(agents)],
+          ["Seen within 5 min", online],
+          ["Over 1 h or never", away],
+        ])}
+        ${
+          roster?.length
+            ? html`<h4>Most memories · top five</h4>
+                <ol>
+                  ${roster.slice(0, 5).map((a) => html`<li><span>${a.name}</span><small>${number(a.total)} · ${Number.isFinite(a.last) ? age(Math.max(0, now - a.last)) + " ago" : "Never seen"}</small></li>`)}
+                </ol>`
+            : roster && html`<p>No agents registered.</p>`
+        }
+      </section>
+      <section>
+        <h3>Federation</h3>
+        ${
+          peers
+            ? html`${metrics([
+                ["Linked nodes", peers.length],
+                ["Active agreements", active],
+              ])}
+              ${
+                peers.length
+                  ? html`<ul>
+                        ${peers.map((c) => html`<li><span>${c.name}</span><small>${c.status}</small></li>`)}
+                      </ul>
+                      <p>
+                        Agreement status does not indicate reachability or the
+                        last exchange.
+                      </p>`
+                  : html`<p>No federated nodes.</p>`
+              }`
+            : html`<p>
+                ${links?.disabled ? "Federation is off." : missing(links)}
+              </p>`
+        }
+      </section>
+    </div>
+    <footer><button onClick=${overview}>Open full Overview</button></footer>
+  </dialog>`;
+}

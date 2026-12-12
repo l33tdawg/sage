@@ -1738,3 +1738,146 @@
     font-size: 12px;
   }
 }
+
+dialog.mx-health {
+  --rule: color-mix(in srgb, var(--text) 14%, transparent);
+  --secondary: color-mix(in srgb, var(--text) 74%, var(--bg-elevated));
+  margin: auto;
+  width: min(840px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  padding: 0;
+  font:
+    14px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+.mx-health::backdrop {
+  background: #06142799;
+}
+.mx-health header,
+.mx-health footer,
+.nh-summary,
+.mx-health li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.mx-health header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 16px 20px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--rule);
+}
+.mx-health h2 {
+  font-size: 19px;
+  margin: 0 auto 0 0;
+}
+.mx-health button {
+  font: inherit;
+  color: inherit;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: transparent;
+  cursor: pointer;
+  padding: 6px 12px;
+}
+.mx-health button:hover {
+  background: var(--bg-hover);
+}
+.mx-health summary {
+  cursor: pointer;
+}
+.mx-health :focus-visible {
+  outline: 3px solid #419afa;
+  outline-offset: 1px;
+}
+.mx-health :is(p, small, dt) {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.mx-health p {
+  margin: 5px 0 0;
+}
+.nh-summary {
+  padding: 18px 20px;
+  background: color-mix(in srgb, #2584f5 7%, transparent);
+}
+.nh-summary strong {
+  font-size: 17px;
+}
+.nh-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.nh-chain {
+  grid-column: 1/-1;
+}
+.mx-health section {
+  padding: 18px 20px;
+  border-top: 1px solid var(--rule);
+}
+.mx-health section:nth-child(odd):not(:first-child) {
+  border-left: 1px solid var(--rule);
+}
+.mx-health h3 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+.mx-health dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.nh-chain dl {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.mx-health dd {
+  margin: 0;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.mx-health :is(ul, ol) {
+  padding: 0;
+  margin: 10px 0 0;
+}
+.mx-health li {
+  padding-block: 7px;
+  border-top: 1px solid var(--rule);
+}
+.mx-health section :is(button, h4, p) {
+  margin-top: 14px;
+}
+.mx-health footer {
+  border-top: 1px solid var(--rule);
+  padding: 14px 20px;
+}
+@media (max-width: 720px) {
+  .nh-grid {
+    display: block;
+  }
+  .nh-chain dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mx-health header {
+    padding: 12px;
+  }
+  .mx-health button {
+    padding: 7px;
+    font-size: 13px;
+  }
+  .mx-health h2 {
+    font-size: 16px;
+  }
+}

@@ -4102,3 +4102,179 @@ test("narrow inspector keyboard round trip preserves the selected time and hides
   }
   await expect(jump).not.toBeVisible();
 });
+async function healthPanel(page) {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const data = {
+    health: {
+      sage: "running",
+      version: "12.0.0",
+      uptime: "2h20m14s",
+      chain: {
+        chain_id: "local-review",
+        moniker: "Test Mac",
+        block_height: "543",
+        block_time: "2025-01-01T00:00:00Z",
+        catching_up: false,
+        mempool_txs: "0",
+        peers: "0",
+        app_version: "26",
+        app_hash: "1234567890abcdef",
+      },
+      embedder: {
+        provider: "hash",
+        online: true,
+        reranker: { enabled: false },
+      },
+    },
+    stats: { total_memories: 72, projection: { partial: true } },
+    "network/agents": {
+      agents: [
+        {
+          name: "Atlas",
+          agent_id: "atlas",
+          last_seen: new Date().toISOString(),
+          memory_count: 42,
+        },
+        { name: "Birch", agent_id: "birch" },
+      ],
+    },
+    "chain/validators": { count: 1, total_voting_power: "9007199254740997" },
+    "federation/connections": {
+      connections: [
+        {
+          remote_chain_id: "peer",
+          peer_name: "Studio",
+          status: "active",
+          expired: true,
+        },
+      ],
+    },
+  };
+  for (const key of Object.keys(data))
+    await page.route("**/dashboard/" + key, (r) => {
+      const payload = data[key];
+      if (typeof payload === "function") return payload(r);
+      return typeof payload === "number"
+        ? r.fulfill({ status: payload })
+        : r.fulfill({ json: payload });
+    });
+  const trigger = page.getByRole("button", {
+    name: "Node health",
+    exact: true,
+  });
+  const panel = page.locator("dialog.mx-health");
+  const refresh = () => panel.getByText("Refresh now").click();
+  return { trigger, panel, data, refresh, send };
+}
+
+test("node health keeps the map date, distinguishes idle from pending and handles disabled federation", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { trigger, panel, data, refresh } = await healthPanel(page);
+  const timeline = page.getByRole("slider", { name: "Creation time" });
+  await timeline.fill("1");
+  await trigger.click();
+  for (const text of [
+    "Node healthy",
+    "Idle",
+    "Single node",
+    "9007199254740997",
+    "Atlas",
+    "Visible memories · partial",
+    "Studio",
+    "expired",
+    "Keyword only",
+  ])
+    await expect(panel).toContainText(text);
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  data.health.chain.mempool_txs = "1";
+  data["federation/connections"] = 501;
+  await refresh();
+  await expect(panel).toContainText("Waiting for a block");
+  await expect(panel).toContainText("Federation is off");
+  await expect(panel).not.toContainText("Studio");
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(timeline).toHaveValue("1");
+  await expect(page.locator("aside blockquote")).toHaveText(
+    "Independent review",
+  );
+});
+
+test("node health removes denied readings, reports validator errors and clears on access changes", async ({
+  page,
+}) => {
+  const { trigger, panel, data, refresh, send } = await healthPanel(page);
+  await trigger.click();
+  await expect(panel).toContainText("Atlas");
+  data["network/agents"] = 403;
+  data["chain/validators"] = {
+    error: "RPC details",
+    count: 0,
+    total_voting_power: "0",
+  };
+  data.stats = 503;
+  await refresh();
+  await expect(panel).toContainText("Access denied");
+  await expect(panel).toContainText("Validator check unavailable");
+  await expect(panel).not.toContainText("RPC details");
+  await expect(panel).not.toContainText("Atlas");
+  await expect(panel).toContainText("Studio");
+  data.health = 503;
+  await refresh();
+  await expect(panel.getByRole("status")).toHaveText("Unavailable");
+  await expect(panel).not.toContainText("Test Mac");
+  await send("access");
+  await expect(panel).toHaveCount(0);
+});
+test("node health opens existing model setup and returns to fresh readings", async ({
+  page,
+}) => {
+  const { trigger, panel, data } = await healthPanel(page);
+  await trigger.click();
+  await panel.getByText("Turn on smart memory").click();
+  await expect(page.locator("#embedding-setup-title")).toBeVisible();
+  data.health.embedder = {
+    provider: "ollama",
+    online: true,
+    model: "example",
+    reranker: { enabled: false },
+  };
+  await expect(page.locator(".wizard-modal:focus")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await panel.getByText("Set up the reranker").click();
+  await expect(page.locator(".wizard-modal:focus")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel).toContainText("example");
+  await panel.getByText("Open full Overview").click();
+  await expect(page).toHaveURL(/#\/overview$/);
+});
+
+test("node health drops overdue identities while other readings update independently", async ({
+  page,
+}) => {
+  const { trigger, panel, data, refresh } = await healthPanel(page);
+  await trigger.click();
+  await expect(panel).toContainText("Atlas");
+  const original = data["network/agents"];
+  let delayed;
+  data["network/agents"] = (r) => {
+    delayed = r;
+  };
+  data.health.chain.block_height = "589";
+  await expect(panel).toContainText("589", { timeout: 6000 });
+  await expect(panel).toContainText("Update overdue", { timeout: 6500 });
+  await expect(panel).not.toContainText("Atlas");
+  await expect(panel).toContainText("Node healthy");
+  data["network/agents"] = {
+    agents: [{ agent_id: "replacement", name: "New agent" }],
+  };
+  await refresh();
+  await expect(panel).toContainText("New agent");
+  await delayed.fulfill({ json: original }).catch(() => {});
+  await expect(panel).not.toContainText("Atlas");
+  await expect(panel).toContainText("New agent");
+});
