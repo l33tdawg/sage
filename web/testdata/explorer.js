@@ -213,6 +213,16 @@
     await until("verify committed activity", () =>
       find(".mx-channel-grid")?.textContent.includes("Original finding"),
     );
+    activity.value = "Aster";
+    activity.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("empty activity baseline", () =>
+      find(".mx-contact")?.textContent.includes("No activity recorded"),
+    );
+    await fetch("/fixture/contact");
+    button("Check again").click();
+    await until("later activity for Aster", () =>
+      find(".mx-contact")?.textContent.includes("New activity recorded"),
+    );
     find(".mx-channels .mx-row button").click();
     await until(
       "activity focus return",

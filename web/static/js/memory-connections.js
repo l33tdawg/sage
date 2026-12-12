@@ -1,3 +1,4 @@
+import { AgentActivity } from "./agent-activity.js?v=1";
 import { AgentNetwork, Directory } from "./memory-network.js?v=1";
 import { mapConnectome, agentConnections } from "./connectome-map.js";
 import { Evidence } from "./memory-evidence.js?v=1";
@@ -245,6 +246,7 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
           </button>
         </div>`
       }
+      ${verify && agent && html`<${AgentActivity} key=${id} id=${id} />`}
       <${AgentNetwork}
         graph=${graph}
         agent=${agent}
@@ -338,11 +340,12 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
       </div>
       ${
         verify &&
+        !agent &&
         html`<p class="mx-check-activity">
-          Select the agent by ID. Check <strong>Authored memories</strong> for a
-          committed record you recognize, or open
-          <strong>Sent messages</strong> to verify a specific exchange. Past
-          activity does not prove a live connection.
+          Select the exact agent ID to start an activity check. If the agent is
+          missing, check pending approvals in Access Controls. You can also
+          inspect <strong>Authored memories</strong> and
+          <strong>Sent messages</strong> for earlier activity.
         </p>`
       }
       ${

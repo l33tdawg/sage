@@ -106,6 +106,7 @@ func (h *DashboardHandler) RegisterNetworkRoutes(r chi.Router) {
 		return // Store doesn't support agent management
 	}
 
+	r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/network/activity", h.handleAgentActivity)
 	r.With(h.cerebrumOperatorGate).
 		Get("/v1/dashboard/network/agents", h.handleListAgents(agentStore))
 	r.With(h.cerebrumOperatorGate).

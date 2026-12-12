@@ -2232,3 +2232,63 @@ dialog.mx-import {
     font-size: 13px;
   }
 }
+
+.mx-channels .mx-contact {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  margin: 12px 0;
+  line-height: 1.5;
+}
+.mx-contact h3 {
+  margin: 0 0 8px;
+}
+.mx-contact [role="status"] strong {
+  color: var(--text);
+}
+.mx-contact dl {
+  grid-template-columns: max-content 1fr;
+  gap: 4px 20px;
+  margin: 10px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.mx-contact dt {
+  color: var(--muted);
+}
+.mx-contact p {
+  margin: 10px 0;
+}
+.mx-contact [role="status"] p {
+  margin: 4px 0;
+  font-size: 13px;
+}
+.mx-contact details {
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.mx-contact summary {
+  color: var(--muted);
+}
+.mx-contact [role="status"] strong {
+  display: block;
+  border-left: 3px solid #418cf5;
+  padding-left: 10px;
+}
+.mx-contact button[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: progress;
+}
+.mx-contact small {
+  display: block;
+  margin-top: 10px;
+}
+@container (max-width:460px) {
+  .mx-contact dl {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+  .mx-contact dd {
+    margin-bottom: 6px;
+  }
+}

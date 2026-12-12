@@ -4995,9 +4995,134 @@ test("explorer setup stops playback and keeps current activity out of historical
   await expect(page.getByRole("dialog")).toContainText(
     "Return to the latest date",
   );
-  await expect(page.getByRole("button", {name:"Check agent activity",exact:true})).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Check agent activity", exact: true }),
+  ).toHaveCount(0);
   await page.clock.runFor(2400);
   await page.keyboard.press("Escape");
   await page.clock.runFor(1600);
   await expect(page.getByRole("slider")).toHaveValue("0");
+});
+
+async function openActivity(page, read) {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", (r) =>
+    r.fulfill({
+      json: {
+        agent_id: new URL(r.request().url()).searchParams.get("agent"),
+        engrams: [],
+      },
+    }),
+  );
+  await page.route("**/network/activity?**", read);
+  await page
+    .getByRole("button", { name: "Connect agent", exact: true })
+    .click();
+  await page.getByText("Check agent activity").click();
+  const picker = page.getByLabel("Inspect agent", { exact: true });
+  await expect(picker).toHaveValue("");
+  return { picker, send, panel: page.locator(".mx-contact") };
+}
+const reading = (observed_at_ms, last_seen_ms, agent_id = "Mira") => ({
+  agent_id,
+  observed_at_ms,
+  last_seen_ms,
+});
+test("agent activity uses the node clock, not any change in the old timestamp", async ({
+  page,
+}) => {
+  const t = Date.UTC(2026, 0, 1);
+  const samples = [
+    reading(t, t - 2000),
+    reading(t + 2000, t - 500),
+    reading(t + 3000, t + 1500),
+    reading(t + 4000, t + 1500),
+  ];
+  const calls = [];
+  const { panel, picker } = await openActivity(page, (r) => {
+    calls.push([
+      r.request().method(),
+      new URL(r.request().url()).searchParams.get("agent"),
+    ]);
+    return r.fulfill({ json: samples.shift() });
+  });
+  expect(calls).toEqual([]);
+  await picker.selectOption("Mira");
+  await panel.locator("summary").click();
+  await expect(panel.getByText("2025-12-31 23:59:58.000 UTC")).toBeVisible();
+  const check = panel.getByRole("button", { name: "Check again", exact: true });
+  await check.press("Enter");
+  await expect(panel).toContainText("No newer activity recorded");
+  await check.press("Enter");
+  await expect(panel).toContainText("New activity recorded");
+  await expect(panel).toContainText("2026-01-01 00:00:01.500 UTC");
+  await panel.getByText("Start over").click();
+  await expect(panel).toContainText("2026-01-01 00:00:04.000 UTC");
+  await expect(panel).not.toContainText("New activity recorded");
+  await expect(check).toBeFocused();
+  expect(calls).toEqual(Array(4).fill(["GET", "Mira"]));
+});
+
+for (const kind of [
+  "denied",
+  "wrong ID",
+  "backwards",
+  "future",
+  "lost timestamp",
+  "stale sample",
+]) {
+  test(
+    "agent activity discards invalid readings: " + kind,
+    async ({ page }) => {
+      const t = Date.UTC(2026, 0, 1);
+      let calls = 0;
+      const { picker, panel } = await openActivity(page, (r) => {
+        calls++;
+        if (calls === 1) return r.fulfill({ json: reading(t, t - 1000) });
+        if (calls === 3) return r.fulfill({ json: reading(t + 3000, null) });
+        if (kind === "denied")
+          return r.fulfill({ status: 403, json: { error: "denied" } });
+        return r.fulfill({
+          json: {
+            "wrong ID": reading(t + 2000, t + 1000, "Lin"),
+            backwards: reading(t + 2000, t - 3000),
+            future: reading(t + 2000, t + 5000),
+            "lost timestamp": reading(t + 2000, null),
+            "stale sample": reading(t, t - 1000),
+          }[kind],
+        });
+      });
+      await picker.selectOption("Mira");
+      await panel
+        .getByRole("button", { name: "Check again", exact: true })
+        .click();
+      await expect(panel).toContainText("Activity unavailable");
+      await expect(panel).not.toContainText("UTC");
+      await panel.getByText("Retry activity check").click();
+      await expect(panel).toContainText("No activity recorded");
+      await expect(panel).not.toContainText("New activity recorded");
+    },
+  );
+}
+test("agent activity disposes delayed replies on ID changes and withdrawal", async ({
+  page,
+}) => {
+  const t = Date.UTC(2026, 0, 1);
+  let first;
+  const { picker, panel, send } = await openActivity(page, (r) => {
+    if (!first) {
+      first = r;
+      return;
+    }
+    return r.fulfill({ json: reading(t, null, "Atlas") });
+  });
+  await picker.selectOption("Mira");
+  await expect.poll(() => !!first).toBe(true);
+  await picker.selectOption("Atlas");
+  await expect(panel).toContainText("No activity recorded");
+  await first.fulfill({ json: reading(t, t - 1000) });
+  await expect(panel).toContainText("No activity recorded");
+  await send("access");
+  await expect(panel).toHaveCount(0);
 });

@@ -164,6 +164,9 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				<-r.Context().Done()
 			case <-r.Context().Done():
 			}
+		case "/fixture/contact":
+			require.NoError(t, db.UpdateAgentLastSeen(taskCtx, "Aster", time.Now()))
+			w.WriteHeader(http.StatusNoContent)
 		case "/fixture/publish":
 			if published.CompareAndSwap(false, true) {
 				close(publish)
@@ -181,7 +184,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
-		case "/v1/dashboard/memory/adoption-progress", "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/stats", "/v1/dashboard/federation/connections",
+		case "/v1/dashboard/memory/adoption-progress", "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/network/activity", "/v1/dashboard/stats", "/v1/dashboard/federation/connections",
 			"/v1/dashboard/pipeline/fixture-000/completion",
 			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send", "/v1/dashboard/pipeline/stats":
 			r.Host = "localhost:8080"
