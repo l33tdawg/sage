@@ -1,6 +1,7 @@
 // Run the same browser journey on the embedded Go fixture without a GUI.
 // This is a separate test, not a substitute for WKWebView acceptance.
 import { chromium } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 
 const browser = await chromium.launch();
 try {
@@ -21,11 +22,22 @@ try {
       if (step.startsWith("FAIL:")) reject(new Error(step));
     });
   });
-  await page.goto(process.argv[2], { waitUntil: "domcontentloaded" });
-  await page.evaluate(() => {
+  // Install on each document so the journey can verify a real reload.
+  const journey = await readFile(
+    new URL("./explorer.js", import.meta.url),
+    "utf8",
+  );
+  await page.addInitScript({
+    content: `
+    if (window === top) {
     window.reportExplorer = (text) => console.log("journey: " + text);
+    document.addEventListener("DOMContentLoaded", () => {
+      ${journey}
+    }, {once:true});
+    }
+  `,
   });
-  await page.addScriptTag({ path: "testdata/explorer.js" });
+  await page.goto(process.argv[2], { waitUntil: "domcontentloaded" });
   await result;
 } finally {
   await browser.close();

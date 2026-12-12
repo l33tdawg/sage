@@ -289,6 +289,27 @@ body {
     background: var(--primary-tint);
 }
 
+.display-save-status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 12px;
+    background: var(--bg-elevated);
+    color: var(--text);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    line-height: 1.4;
+}
+.display-save-status button {
+    background: none;
+    border: 0;
+    color: inherit;
+    padding: 6px;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
 .text-size-toggle {
     display: flex;
     align-items: center;

@@ -18,6 +18,36 @@
     throw Error("Timed out: " + label + " at " + location.hash);
   }
   try {
+    if (sessionStorage.getItem("check-display-reload")) {
+      await until("reopened Explorer", () => find(".mx-list button"));
+      if (
+        document.documentElement.dataset.theme !== "light" ||
+        !find('.zoom-large [aria-label="Large text"][aria-pressed="true"]') ||
+        !find('[aria-label="Switch to dark theme"]')
+      )
+        throw Error("Appearance changed on reload");
+      if (
+        find('[data-tour="search"]').value !== "" ||
+        document.querySelectorAll(".mx-list button").length !== 4
+      )
+        throw Error("The previous filter survived reload");
+      await until("stored domain colors", () =>
+        find(".mx-domain-key li")?.textContent.includes("review"),
+      );
+      find(".mx-options-toggle").click();
+      await until(
+        "reopened map settings",
+        () =>
+          find('.mx-options [aria-label="Memory colors"]')?.value === "domain",
+      );
+      if (find(".display-save-status")) throw Error("Display save failed");
+      report(
+        window.reportExplorer
+          ? "PASS: Explorer Chromium"
+          : "PASS: Explorer WebKit",
+      );
+      return;
+    }
     (await until("Home", () => button("Try v12"))).click();
     await until("memory graph", () => find(".mx-list button"));
     const counts = () => find(".mx-map-summary summary")?.textContent;
@@ -932,11 +962,30 @@
         "Project update",
       ),
     );
-    report(
-      window.reportExplorer
-        ? "PASS: Explorer Chromium"
-        : "PASS: Explorer WebKit",
+    historyDialog().close();
+    await until("conversation closed", () => !historyDialog());
+    find(".mx-channels .mx-row button").click();
+    await until("back to display controls", () => !find(".mx-channels"));
+    find('[aria-label="Large text"]').click();
+    find('[aria-label="Switch to light theme"]').click();
+    find(".mx-options-toggle").click();
+    const palette = await until("save map colors", () =>
+      find('.mx-options [aria-label="Memory colors"]'),
     );
+    palette.value = "domain";
+    palette.dispatchEvent(new Event("change", { bubbles: true }));
+    const filter = find('[data-tour="search"]');
+    filter.value = "Original finding";
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(
+      "filtered before reload",
+      () =>
+        document.querySelectorAll(".mx-list button").length === 1 &&
+        find(".mx-domain-key li") &&
+        find(".zoom-large"),
+    );
+    sessionStorage.setItem("check-display-reload", "1");
+    location.reload();
   } catch (error) {
     report("FAIL: " + error.message);
   }

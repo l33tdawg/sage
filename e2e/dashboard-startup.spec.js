@@ -114,3 +114,46 @@ test("compact Explorer preserves the reading across navigation, size and theme c
   await expect(button("Large text")).toHaveAttribute("aria-pressed", "true");
   await expect(record).toHaveText("Independent review");
 });
+
+test("invalid preferences fall back and failed saves stay visible until resolved", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    localStorage.setItem("sage-text-size", "large hidden");
+    localStorage.setItem("sage-theme", "sepia");
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "sage-text-size" || key === "sage-theme")
+        throw new DOMException("Storage unavailable", "QuotaExceededError");
+      return write.call(this, key, value);
+    };
+    window.allowWrites = () => {
+      Storage.prototype.setItem = write;
+    };
+  });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  const control = (name) => page.getByRole("button", { name, exact: true });
+  await expect(control("Medium text")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
+  await control("Switch to light theme").click();
+  await control("Large text").click();
+  const status = page.locator(".display-save-status");
+  await expect(status).toContainText("reset on reload");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(control("Large text")).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await status.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBeTruthy();
+  await page.evaluate(() => window.allowWrites());
+  await control("Switch to dark theme").click();
+  await expect(status).toBeVisible();
+  await control("Large text").click();
+  await expect(status).toHaveCount(0);
+  await page.reload();
+  await expect(control("Large text")).toHaveAttribute("aria-pressed", "true");
+});

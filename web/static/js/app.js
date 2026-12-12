@@ -16015,19 +16015,32 @@ function App() {
     });
     const sseRef = useRef(null);
     const hashNavigatorRef = useRef(null);
+    const [unsavedPreferences, setUnsavedPreferences] = useState([]);
+    function savePreference(key, value) {
+        try {
+            localStorage.setItem(key, value);
+            setUnsavedPreferences(keys => keys.includes(key) ? keys.filter(k => k !== key) : keys);
+        } catch {
+            setUnsavedPreferences(keys => keys.includes(key) ? keys : [...keys, key]);
+        }
+    }
     const [textSize, setTextSize] = useState(() => {
-        try { return localStorage.getItem('sage-text-size') || 'medium'; } catch (e) { return 'medium'; }
+        try {
+            const saved = localStorage.getItem('sage-text-size');
+            if (saved === 'small' || saved === 'large') return saved;
+        } catch {}
+        return 'medium';
     });
     const changeTextSize = (size) => {
         setTextSize(size);
-        try { localStorage.setItem('sage-text-size', size); } catch (e) {}
+        savePreference('sage-text-size', size);
     };
     const [theme, setTheme] = useState(() => {
         try { return localStorage.getItem('sage-theme') === 'light' ? 'light' : 'dark'; } catch (e) { return 'dark'; }
     });
     const changeTheme = (t) => {
         setTheme(t);
-        try { localStorage.setItem('sage-theme', t); } catch (e) {}
+        savePreference('sage-theme', t);
         // index.html stamps data-theme pre-paint; keep <html> in sync on toggle.
         try {
             if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
@@ -16044,11 +16057,8 @@ function App() {
 
     // Expose tooltip toggle for SettingsPage
     window.__sageTooltips = { enabled: tooltipsEnabled, toggle: () => {
-        setTooltipsEnabled(v => {
-            const next = !v;
-            try { localStorage.setItem('sage-tooltips', next ? '1' : '0'); } catch (e) {}
-            return next;
-        });
+        setTooltipsEnabled(!tooltipsEnabled);
+        savePreference('sage-tooltips', tooltipsEnabled ? '0' : '1');
     }};
 
     // sanitiseNextPath returns a same-origin relative path or null. It
@@ -16378,6 +16388,12 @@ function App() {
                     <${HelpTip} text="Real-time connection to your SAGE node via Server-Sent Events. When live, new memories appear automatically." align="right" />
                 </div>
             </div>
+            ${unsavedPreferences.length > 0 && html`
+                <div class="display-save-status" role="status">
+                    <span>Can’t save display changes on this device. They may reset on reload.</span>
+                    <button onClick=${() => setUnsavedPreferences([])}>Dismiss</button>
+                </div>
+            `}
             <${UpdateBanner} onOpenUpdates=${openUpdateSettings} />
             <${HealthBar} />
             <${ChainActivityLog} sse=${sseRef.current} />
