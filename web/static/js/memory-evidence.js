@@ -2,6 +2,7 @@ import { OperatorNote } from "./operator-note.js?v=1";
 import {
   fetchTaskOwnership,
   fetchPipeline,
+  fetchPipelineStats,
   fetchCompletion,
 } from "./api.js?v=1";
 
@@ -446,7 +447,141 @@ function Completion({ message: m, unavailable }) {
       </section>`
     }`;
 }
+
+const deliveryStates = ["pending", "claimed", "completed", "expired", "failed"];
+
+function visibleTotals(data) {
+  if (
+    data?.scope !== "visible_history" ||
+    !data.stats ||
+    Array.isArray(data.stats) ||
+    typeof data.stats !== "object" ||
+    Object.keys(data.stats).some((key) => !deliveryStates.includes(key)) ||
+    !Number.isSafeInteger(data.total) ||
+    Object.values(data.stats).some((n) => !Number.isSafeInteger(n) || n < 0) ||
+    Object.values(data.stats).reduce((sum, n) => sum + n, 0) !== data.total
+  )
+    throw Error("Unknown message totals");
+  return data;
+}
+
+// Events only wake the reader. Never substitute a stream payload for a
+// permitted history read or move the user's position while they inspect it.
+function DeliveryMonitor({ sse, newest, refresh, unavailable, paused, pause }) {
+  const root = useRef();
+  const callbacks = useRef();
+  callbacks.current = { refresh, unavailable };
+  const [totals, setTotals] = useState(null);
+  const started = useRef(false);
+
+  const [held, hold] = useState(false);
+  useLayoutEffect(() => {
+    const dialog = root.current.closest("dialog");
+    let stopped = false,
+      timer,
+      active,
+      dirty = false,
+      scheduled = false;
+    function canReplace() {
+      return (
+        !stopped &&
+        newest &&
+        !document.hidden &&
+        !paused &&
+        !dialog.querySelector(
+          "details[open],details:focus-within,.mx-note[open]",
+        ) &&
+        dialog.scrollTop < 20
+      );
+    }
+    function wake() {
+      if (stopped || document.hidden || paused) return;
+      if (active) {
+        dirty = true;
+        return;
+      }
+      if (scheduled) return;
+      scheduled = true;
+      clearTimeout(timer);
+      timer = setTimeout(read, 450);
+    }
+    async function read(initial = false) {
+      scheduled = false;
+      if (stopped || document.hidden || (paused && !initial)) return;
+      const c = (active = new AbortController());
+      const timeout = setTimeout(() => c.abort(), 15000);
+      const stats = fetchPipelineStats(c.signal)
+        .then(visibleTotals)
+        .then((data) => {
+          if (!stopped) setTotals(data);
+        })
+        .catch((err) => {
+          if (stopped) return;
+          if ([401, 403].includes(err.status)) callbacks.current.unavailable();
+          else setTotals(false);
+        });
+      const replace = canReplace();
+      hold(newest && !replace);
+      const messages =
+        !initial && replace
+          ? callbacks.current.refresh(c.signal, canReplace).catch(() => {
+              if (!stopped) callbacks.current.unavailable();
+            })
+          : null;
+      await Promise.all([stats, messages]);
+      clearTimeout(timeout);
+      active = null;
+      if (!stopped && !document.hidden && !paused)
+        timer = setTimeout(read, dirty ? 450 : 10000);
+      dirty = false;
+    }
+    const off = sse
+      ? [
+          sse.on("pipeline_send", wake),
+          sse.on("pipeline_complete", wake),
+          sse.on("connection", ({ connected }) => {
+            if (connected) wake();
+          }),
+        ]
+      : [];
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    read(!started.current);
+    started.current = true;
+    return () => {
+      stopped = true;
+      active?.abort();
+      clearTimeout(timer);
+      off.forEach((fn) => fn());
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [sse, newest, paused]);
+  return html`<section
+    ref=${root}
+    class="mx-totals"
+    aria-label="Retained messages"
+  >
+    <div class="mx-row">
+      <strong
+        >${totals ? totals.total + " retained" : totals === false ? "Totals unavailable" : "Checking totals…"}</strong
+      >
+      <button onClick=${() => pause(!paused)}>
+        ${paused ? "Resume updates" : "Pause updates"}
+      </button>
+    </div>
+    ${totals && html`<div class="mx-counts">${deliveryStates.map((s) => html`<span><b>${totals.stats[s] ?? 0}</b> ${s}</span>`)}</div>`}
+    <small
+      >${paused ? "Updates paused" : !newest ? "Older page · Only totals update" : held ? "Reading in place · Only totals update" : "Newest page · Checks every 10 seconds"}</small
+    >
+  </section>`;
+}
+
 function MessageSearch({
+  paused,
+  pause,
+  sse,
+  refresh,
   status,
   setStatus,
   unavailable,
@@ -467,6 +602,7 @@ function MessageSearch({
     : matches;
   const filtered = !!page.pair || only || !!query.trim() || !!status;
   return html`
+    ${!record && !page.pair && html`<${DeliveryMonitor} paused=${paused} pause=${pause} sse=${sse} newest=${path.length === 1} refresh=${refresh} unavailable=${unavailable} />`}
     <div class="mx-delivery">
       <select
         aria-label="Delivery status"
@@ -474,7 +610,7 @@ function MessageSearch({
         onChange=${(e) => setStatus(e.target.value)}
       >
         <option value="">All statuses · ${matches.length}</option>
-        ${["pending", "claimed", "completed", "expired", "failed"].map((s) => html`<option value=${s}>${s[0].toUpperCase() + s.slice(1)} · ${matches.filter(({ message }) => message.status === s).length}</option>`)}
+        ${deliveryStates.map((s) => html`<option value=${s}>${s[0].toUpperCase() + s.slice(1)} · ${matches.filter(({ message }) => message.status === s).length}</option>`)}
       </select>
       ${
         !record &&
@@ -572,7 +708,7 @@ async function taskMessages(record, scope, attempt, signal) {
   return page;
 }
 
-function Evidence({ request, records, close, select }) {
+function Evidence({ request, records, close, select, sse }) {
   const dialog = useRef();
   const renderCard = preactHooks.useContext(TaskCardContext);
   const [card, showCard] = useState(false);
@@ -583,7 +719,13 @@ function Evidence({ request, records, close, select }) {
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(!!record);
+  const [paused, pause] = useState(false);
   const [attempt, retry] = useState({ path: [""] });
+  async function refresh(signal, canReplace) {
+    const data = await messagePage(records, null, { path: [""] }, signal);
+    if (!signal.aborted && canReplace())
+      setState((current) => (current.data ? { data } : current));
+  }
   function load(path = [""], scan = false) {
     setState({ loading: true });
     retry({ path, scan, query, only, status });
@@ -704,7 +846,7 @@ function Evidence({ request, records, close, select }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               <button onClick=${() => load()}>
                 ${state.failed ? "Try again" : "Refresh records"}

@@ -217,6 +217,9 @@
     const lookup = await until("message lookup", () =>
       find('.mx-evidence input[type="search"]'),
     );
+    await until("visible totals beyond the first page", () =>
+      find(".mx-totals")?.textContent.includes("101 retained"),
+    );
     lookup.value = "Original evaluation";
     const status = find('.mx-evidence select[aria-label="Delivery status"]');
     status.value = "completed";

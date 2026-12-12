@@ -825,9 +825,9 @@ export async function fetchCompletion(id, signal) {
     return res.json();
 }
 
-export async function fetchPipelineStats() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/stats`);
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+export async function fetchPipelineStats(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/stats`, {cache: 'no-store', signal});
+    if (!res.ok) throw Object.assign(new Error('Message totals unavailable'), {status: res.status});
     return res.json();
 }
 

@@ -7280,6 +7280,7 @@ const pipelineHistoryTime = `(substr(created_at,1,19)||'.'||substr(rtrim(substr(
 // decryption and before selecting the continuation, including the lookahead row.
 type PipelineHistoryReader interface {
 	ListPipelineHistory(context.Context, int, string, func(string, string) bool) ([]*PipelineMessage, string, error)
+	VisiblePipelineStats(context.Context, func(string, string) bool) (map[string]int, error)
 }
 
 var ErrPipelineHistoryCursor = errors.New("invalid message history cursor")
@@ -7359,6 +7360,32 @@ func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int
 		items = append(items, &m)
 	}
 	return items, "", rows.Err()
+}
+
+// VisiblePipelineStats counts retained traffic without reading message bodies.
+// Keep the endpoints until after the dashboard's history visibility check.
+func (s *SQLiteStore) VisiblePipelineStats(ctx context.Context, visible func(string, string) bool) (map[string]int, error) {
+	if visible == nil {
+		return nil, errors.New("missing history visibility check")
+	}
+	rows, err := s.conn.QueryContext(ctx, `SELECT from_agent, to_agent, status, COUNT(*)
+		FROM pipeline_messages GROUP BY from_agent, to_agent, status`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	stats := make(map[string]int)
+	for rows.Next() {
+		var from, to, status string
+		var count int
+		if err := rows.Scan(&from, &to, &status, &count); err != nil {
+			return nil, err
+		}
+		if visible(from, to) {
+			stats[status] += count
+		}
+	}
+	return stats, rows.Err()
 }
 
 func (s *SQLiteStore) PipelineStats(ctx context.Context) (map[string]int, error) {

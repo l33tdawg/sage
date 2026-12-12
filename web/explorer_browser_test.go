@@ -116,7 +116,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			}
 			_, _ = w.Write(graph)
 		case "/v1/dashboard/tasks/handoff/ownership", "/v1/dashboard/pipeline/fixture-000/completion",
-			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send":
+			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send", "/v1/dashboard/pipeline/stats":
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")
 			r.Header.Set("Sec-Fetch-Site", "same-origin")

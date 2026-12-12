@@ -208,6 +208,19 @@ func (h *DashboardHandler) handlePipelineCompletion(w http.ResponseWriter, r *ht
 	writeJSONDash(w, http.StatusOK, view)
 }
 
+// Restrict counts and pages alike. Cache identity checks for this read only.
+func (h *DashboardHandler) pipelineVisibility() func(string, string) bool {
+	checked := make(map[string]bool)
+	visible := func(id string) bool {
+		if ok, seen := checked[id]; seen {
+			return ok
+		}
+		checked[id] = !h.appV23IsRootIdentity(id)
+		return checked[id]
+	}
+	return func(from, to string) bool { return visible(from) && visible(to) }
+}
+
 // handlePipelineList returns recent pipeline messages for the dashboard.
 func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -229,9 +242,7 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		items, next, err := pager.ListPipelineHistory(ctx, limit, q.Get("cursor"), func(from, to string) bool {
-			return !h.appV23IsRootIdentity(from) && !h.appV23IsRootIdentity(to)
-		})
+		items, next, err := pager.ListPipelineHistory(ctx, limit, q.Get("cursor"), h.pipelineVisibility())
 		if errors.Is(err, store.ErrPipelineHistoryCursor) {
 			writeError(w, http.StatusBadRequest, "Invalid history cursor")
 			return
@@ -335,20 +346,18 @@ func (h *DashboardHandler) buildAgentNameMap(ctx context.Context, items []*store
 
 // handlePipelineStats returns pipeline status counts for the dashboard.
 func (h *DashboardHandler) handlePipelineStats(w http.ResponseWriter, r *http.Request) {
-	pipeStore, ok := h.store.(store.PipelineStore)
+	w.Header().Set("Cache-Control", "no-store")
+	reader, ok := h.store.(store.PipelineHistoryReader)
 	if !ok {
-		writeJSONDash(w, http.StatusOK, map[string]any{
-			"stats": map[string]int{},
-			"total": 0,
-		})
+		writeError(w, http.StatusNotImplemented, "Message totals unavailable")
 		return
 	}
 
-	stats, err := pipeStore.PipelineStats(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	stats, err := reader.VisiblePipelineStats(ctx, h.pipelineVisibility())
 	if err != nil {
-		writeJSONDash(w, http.StatusInternalServerError, map[string]any{
-			"error": err.Error(),
-		})
+		writeError(w, http.StatusServiceUnavailable, "Message totals unavailable")
 		return
 	}
 
@@ -358,6 +367,7 @@ func (h *DashboardHandler) handlePipelineStats(w http.ResponseWriter, r *http.Re
 	}
 
 	writeJSONDash(w, http.StatusOK, map[string]any{
+		"scope": "visible_history",
 		"stats": stats,
 		"total": total,
 	})

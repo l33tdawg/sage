@@ -58,6 +58,22 @@ func TestPipelineHistoryRechecksAuthorityOnContinuation(t *testing.T) {
 	read("member", next, 403)
 	read("current-root", "invalid", 400)
 	require.Empty(t, read("current-root", next, 200))
+	totals := func(actor string, status int) string {
+		req := httptest.NewRequest("GET", "/v1/dashboard/pipeline/stats", nil)
+		signAgentGET(t, req, f.keys[actor])
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		if status == 200 {
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		}
+		return w.Body.String()
+	}
+	require.JSONEq(t, `{"scope":"visible_history","total":3,"stats":{"pending":3}}`, totals("current-root", 200))
+	require.NotContains(t, totals("member", 403), "pending")
+	require.NoError(t, f.sql.ClaimPipeline(ctx, "e", f.ids["manager"]))
+	require.NoError(t, f.sql.ClaimPipeline(ctx, "d", f.ids["member"]))
+	require.JSONEq(t, `{"scope":"visible_history","total":3,"stats":{"pending":2,"claimed":1}}`, totals("current-root", 200))
 	for _, id := range []string{"a", "c"} {
 		m, err := f.sql.GetPipeline(ctx, id)
 		require.NoError(t, err)

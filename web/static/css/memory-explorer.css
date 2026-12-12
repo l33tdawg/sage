@@ -383,6 +383,37 @@
   border-top: 1px solid var(--line);
   padding-block: 12px;
 }
+.mx-totals {
+  padding-block: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.mx-evidence .mx-totals .mx-row {
+  position: static;
+  padding-block: 0;
+}
+.mx-totals .mx-row button {
+  font-size: 13px;
+  padding: 5px 10px;
+}
+.mx-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr));
+  gap: 6px;
+  margin-block: 10px;
+  font-size: 13px;
+}
+.mx-counts span {
+  color: var(--muted);
+}
+.mx-counts b {
+  display: block;
+  font-size: 16px;
+  color: var(--text);
+}
+.mx-totals small {
+  margin: 6px 0 0;
+}
 .mx-delivery {
   display: flex;
   align-items: center;

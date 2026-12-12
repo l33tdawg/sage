@@ -2699,3 +2699,154 @@ for (const outcome of ["queued", "changed", "lost", "mismatch", "denied"]) {
     ]);
   });
 }
+
+test("delivery monitor rechecks after reconnect and never replaces a draft, open evidence or older page", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  let reads = 0,
+    total = 125,
+    denied = false,
+    status = "pending";
+  await page.route("**/dashboard/pipeline/stats", (r) =>
+    denied
+      ? r.fulfill({ status: 403 })
+      : r.fulfill({
+          json: {
+            scope: "visible_history",
+            total,
+            stats: { pending: total - 1, claimed: 1 },
+          },
+        }),
+  );
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    reads++;
+    const old = new URL(r.request().url()).searchParams.has("cursor");
+    return r.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: old ? "older" : "newer",
+            from_agent: "Mira",
+            to_agent: "Birch",
+            payload: "Review",
+            status,
+          },
+        ],
+        has_more: !old,
+        next_cursor: old ? "" : "more",
+      },
+    });
+  });
+  await page.route("**/pipeline/recipients", (r) =>
+    r.fulfill({
+      json: { agents: [{ name: "Mira", agent_id: "a", provider: "test" }] },
+    }),
+  );
+  await page.getByText("Search messages", { exact: true }).click();
+  const dialog = page.locator("dialog.mx-evidence");
+  const totals = dialog.locator(".mx-totals");
+  const row = dialog.locator("summary");
+  const query = dialog.getByRole("searchbox");
+  const btn = (name) => dialog.getByRole("button", { name, exact: true });
+  await expect(totals).toContainText("125 retained");
+  await expect(totals).toContainText("124 pending");
+  await expect(dialog.getByLabel("Delivery status")).toHaveValue("");
+  await query.fill("Review");
+  status = "claimed";
+  await page.evaluate(() => window.feed.onopen());
+  await expect(row).toContainText("claimed");
+  await expect(query).toHaveValue("Review");
+  await expect(query).toBeFocused();
+  await row.click();
+  const prior = reads;
+  status = "completed";
+  total++;
+  await send("pipeline_send", "pipeline_complete");
+  await expect(totals).toContainText("126 retained");
+  await expect(row).toContainText("claimed");
+  await expect(dialog.locator("details[open]")).toHaveCount(1);
+  await row.click();
+  await btn("New note").click();
+  await page.locator(".mx-note textarea").fill("Draft message");
+  total++;
+  await send("pipeline_complete");
+  await expect(totals).toContainText("127 retained");
+  await expect(page.locator(".mx-note textarea")).toHaveValue("Draft message");
+  expect(reads).toBe(prior);
+  await page.keyboard.press("Escape");
+  await btn("Pause updates").click();
+  await btn("Search older messages").click();
+  await expect(dialog.locator("details")).toContainText("older");
+  await expect(totals).toContainText("Updates paused");
+  await btn("Resume updates").click();
+  total++;
+  await send("pipeline_send");
+  await expect(totals).toContainText("128 retained");
+  expect(reads).toBe(prior + 1);
+  denied = true;
+  await send("pipeline_send");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await expect(totals).toHaveCount(0);
+});
+
+test("polling pauses, handles unverified totals and drops a late refresh on inspection", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  let reads = 0,
+    counts = 0;
+  let unblock;
+  const wait = new Promise((r) => {
+    unblock = r;
+  });
+  await page.route("**/dashboard/pipeline/stats", (r) =>
+    r.fulfill({
+      json: {
+        total: 444,
+        stats: { pending: 444 },
+        scope: ++counts === 1 ? "legacy" : "visible_history",
+      },
+    }),
+  );
+  await page.route("**/dashboard/pipeline?**", async (r) => {
+    const n = ++reads;
+    if (n === 2) await wait;
+    return r.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: "msg",
+            from_agent: "Mira",
+            payload: "Version " + n,
+            status: "pending",
+          },
+        ],
+        has_more: false,
+      },
+    });
+  });
+  await page.getByText("Search messages", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Totals unavailable");
+  await expect(dialog).not.toContainText("444");
+  await dialog.getByText("Pause updates").click();
+  await page.clock.fastForward(12000);
+  expect(reads).toBe(1);
+  await dialog.getByText("Resume updates").click();
+  await expect.poll(() => reads).toBe(2);
+  await dialog.locator("summary").click();
+  const returned = page.waitForResponse((r) => r.url().includes("/pipeline?"));
+  unblock();
+  await returned;
+  await expect(dialog).toContainText("444 retained");
+  await page.clock.fastForward(11000);
+  await expect(dialog).toContainText("Only totals update");
+  await expect(dialog.locator("details[open]")).toContainText("Version 1");
+  await dialog.locator("summary").click();
+  await dialog.getByRole("searchbox").focus();
+  await page.clock.fastForward(11000);
+  await expect(dialog.locator("details")).toContainText("Version 3");
+});

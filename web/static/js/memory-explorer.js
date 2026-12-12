@@ -547,6 +547,7 @@ function Workspace({
                   close=${() => setRequest(null)}
                 />`
               : html`<${Evidence}
+                  sse=${sse}
                   request=${request}
                   records=${records}
                   select=${select}

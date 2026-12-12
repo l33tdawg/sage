@@ -58,7 +58,9 @@ Each search checks access to the task and the selected event before fetching mes
 
 **Search messages** starts with the 100 most recent visible messages. **Find message references** starts with the selected record. With a search or reference filter, choose **Search older messages** to check up to four older pages of 25, stopping at the first page with matches. **Previous page** revisits the prior displayed page; **Newest messages** starts again from the latest records. Search terms stay in the browser. Only the current page of messages is displayed, and each page requires current operator access.
 
-**Delivery status** narrows the current page and older searches to pending, claimed, completed, expired or failed messages. Counts reflect the current page after text, participant and reference filters. A zero here does not rule out older matches.
+The main **Search messages** view shows totals for all retained messages visible to the operator. The **Delivery status** menu counts only the current page after text, participant and reference filters. A zero in this menu does not rule out older matches. Task, memory and agent-pair searches do not show global totals.
+
+The newest page checks for changes every ten seconds, after reconnecting and on message events. The search text and delivery filter stay in place. While reading an expanded message, composing a note, scrolling away from the top or browsing older pages, only the totals update. **Pause updates** stops automatic checks until you resume or leave the dialog. Access changes can still close the view.
 
 From the main **Search messages** view, choose **New note**. Select an active local agent, check the full ID and review the text. **Send note** queues only the reviewed note and intent as the operator. A changed recipient requires a new selection. **Pending** confirms submission, not pickup. **Find in history** searches fresh results using the returned message ID; **Back to messages** keeps the original search. If delivery is unconfirmed, check history before considering another send.
 
