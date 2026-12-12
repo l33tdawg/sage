@@ -2112,3 +2112,63 @@ for (const stop of ["access change", "manual stop"]) {
     expect(writes).toHaveLength(1);
   });
 }
+
+test("selection toolbar separates ownership and marks only failed tag additions", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  const memories = ["one", "two", "three"].map((memory_id) => ({
+    ...libraryTask,
+    memory_id,
+  }));
+  await page.route("**/memory/list?**", (r) =>
+    r.fulfill({ json: { memories } }),
+  );
+  const writes = [];
+  await page.route("**/memory/bulk", (r) => {
+    writes.push(r.request().postDataJSON());
+    return r.fulfill({
+      json: {
+        status: "partial",
+        total: 3,
+        updated: 2,
+        changed: 1,
+        unchanged: 1,
+        failed_ids: ["two"],
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.goto("http://explorer.test/ui/#/explore");
+  await page.getByText("Search library", { exact: true }).click();
+  await page.getByLabel("Select all loaded results").check();
+  const bar = page.getByRole("region", { name: "Selected memories" });
+  await expect(bar.getByText("Move", { exact: true })).toHaveCount(0);
+  await bar.getByText("Domain ownership").click();
+  await expect(bar).toContainText("including unselected records");
+  expect(
+    await bar.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth &&
+        el.getBoundingClientRect().right <= innerWidth,
+    ),
+  ).toBe(true);
+  await bar.getByText("Review whole-domain transfer").click();
+  await expect(page.getByText("Select the new owner")).toBeVisible();
+  await page.locator(".wizard-header .detail-close").last().click();
+  expect(writes).toEqual([]);
+  await bar.getByRole("textbox").fill("review");
+  await bar.getByRole("textbox").press("Enter");
+  await expect(page.locator(".mx-receipt")).toContainText(
+    "1 added · 1 already tagged · 1 not updated",
+  );
+  await expect(page.getByText("Tag not updated", { exact: true })).toHaveCount(
+    1,
+  );
+  await expect(page.locator(".memory-card").nth(1)).toContainText(
+    "Tag not updated",
+  );
+  expect(writes).toEqual([
+    { ids: ["one", "two", "three"], add_tags: ["review"] },
+  ]);
+});

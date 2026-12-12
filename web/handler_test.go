@@ -106,6 +106,31 @@ func insertTestTask(t *testing.T, s *store.SQLiteStore, id, domain, provider str
 	require.NoError(t, s.UpdateMemoryClassification(context.Background(), id, store.ClearancePublic))
 }
 
+func TestBulkTagAdditions(t *testing.T) {
+	h, db := newTestHandler(t)
+	router := testRouter(h)
+	ctx := context.Background()
+	for _, id := range []string{"first", "second"} {
+		insertTestTask(t, db, id, "review", "local")
+	}
+	require.NoError(t, db.SetTags(ctx, "first", []string{"another-editor"}))
+	require.NoError(t, db.SetTags(ctx, "second", []string{"checked"}))
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/v1/dashboard/memory/bulk", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := post(`{"ids":["first","missing","second"],"add_tags":["checked"]}`)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"status":"partial","updated":2,"changed":1,"unchanged":1,"failed_ids":["missing"],"total":3}`, rec.Body.String())
+	tags, err := db.GetTags(ctx, "first")
+	require.NoError(t, err)
+	require.Equal(t, []string{"another-editor", "checked"}, tags)
+	require.Equal(t, 409, post(`{"ids":["missing"],"add_tags":["checked"]}`).Code)
+	require.Equal(t, 400, post(`{"ids":["first"],"add_tags":[" "]}`).Code)
+}
+
 func TestConditionalMemoryTags(t *testing.T) {
 	h, db := newTestHandler(t)
 	insertTestTask(t, db, "tagged", "review", "local")

@@ -229,7 +229,27 @@ export async function bulkUpdateMemories(ids, { domain, addTags } = {}) {
         body: JSON.stringify(body),
     });
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || res.statusText); }
-    return res.json();
+    const result = await res.json();
+    const { total, updated, changed, unchanged, failed_ids } = result;
+    const validCount = n => Number.isInteger(n) && n >= 0;
+    if (total !== ids.length || !validCount(updated) || updated > total ||
+        !['updated', 'partial'].includes(result.status)) {
+        throw Error('Could not confirm the update. Refresh and review the selected memories.');
+    }
+    // Earlier servers only counted accepted records, including existing tags.
+    if (changed === undefined && unchanged === undefined && failed_ids === undefined) {
+        return { ...result, tone: 'warning', message: `${updated} of ${total} accepted. Refresh to check changes.` };
+    }
+    if (!validCount(changed) || !validCount(unchanged) || changed + unchanged !== updated ||
+        !Array.isArray(failed_ids) || failed_ids.length !== total - updated ||
+        new Set(failed_ids).size !== failed_ids.length || failed_ids.some(id => !ids.includes(id))) {
+        throw Error('Could not confirm individual results. Refresh and review the selected memories.');
+    }
+    const summary = addTags?.length && !domain
+        ? `Tag “${addTags[0]}” · ${changed} added · ${unchanged} already tagged`
+        : `${changed} changed · ${unchanged} unchanged`;
+    return { ...result, tone: failed_ids.length ? 'warning' : 'success',
+        message: failed_ids.length ? summary + ` · ${failed_ids.length} not updated` : summary };
 }
 
 export async function sendPipelineNote(toAgent, payload, intent) {

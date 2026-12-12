@@ -3842,64 +3842,68 @@ func (h *DashboardHandler) handleBulkUpdateMemories(w http.ResponseWriter, r *ht
 		return
 	}
 
-	ctx := r.Context()
-	updated := 0
-	var firstErr error
-	firstErrStatus := http.StatusInternalServerError
-
-	for _, id := range body.IDs {
-		if record, err := h.store.GetMemory(ctx, id); err == nil && record != nil && isCerebrumInternalMemoryDomain(record.DomainTag) {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("memory not found")
-				firstErrStatus = http.StatusNotFound
-			}
-			continue
+	db, ok := h.store.(store.OffchainStore)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "transactional metadata updates unavailable")
+		return
+	}
+	for i, tag := range body.AddTags {
+		body.AddTags[i] = strings.TrimSpace(tag)
+		if body.AddTags[i] == "" {
+			writeError(w, http.StatusBadRequest, "empty tag")
+			return
 		}
-		if body.Domain != "" {
-			if err := h.store.UpdateDomainTag(ctx, id, body.Domain); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-		}
-		if len(body.AddTags) > 0 {
-			existing, err := h.store.GetTags(ctx, id)
-			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			tagSet := make(map[string]bool, len(existing)+len(body.AddTags))
-			for _, t := range existing {
-				tagSet[t] = true
-			}
-			for _, t := range body.AddTags {
-				tagSet[t] = true
-			}
-			merged := make([]string, 0, len(tagSet))
-			for t := range tagSet {
-				merged = append(merged, t)
-			}
-			if err := h.store.SetTags(ctx, id, merged); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-		}
-		updated++
 	}
 
-	if firstErr != nil && updated == 0 {
-		writeError(w, firstErrStatus, firstErr.Error())
+	ctx := r.Context()
+	unavailable := errors.New("memory unavailable")
+	updated, unchanged := 0, 0
+	failed := make([]string, 0)
+	for _, id := range body.IDs {
+		changed := false
+		err := db.RunInTx(ctx, func(tx store.OffchainStore) error {
+			if locker, ok := tx.(interface {
+				LockMemoryForTagEdit(context.Context, string) error
+			}); ok {
+				if err := locker.LockMemoryForTagEdit(ctx, id); err != nil {
+					return err
+				}
+			}
+			m, err := tx.GetMemory(ctx, id)
+			if err != nil || m == nil || m.MemoryID != id || isCerebrumInternalMemoryDomain(m.DomainTag) ||
+				h.validateAppV23DashboardRecord(m) != nil {
+				return unavailable
+			}
+			if body.Domain != "" && body.Domain != m.DomainTag {
+				if err := tx.UpdateDomainTag(ctx, id, body.Domain); err != nil {
+					return err
+				}
+				changed = true
+			}
+			added, err := store.InsertMemoryTags(ctx, tx, id, body.AddTags)
+			changed = changed || added
+			return err
+		})
+		if err != nil {
+			failed = append(failed, id)
+			continue
+		}
+		updated++
+		if !changed {
+			unchanged++
+		}
+	}
+	status := "updated"
+	if len(failed) > 0 {
+		status = "partial"
+	}
+	if updated == 0 {
+		writeError(w, http.StatusConflict, "no selected memories could be updated")
 		return
 	}
 	writeJSONResp(w, http.StatusOK, map[string]any{
-		"status":  "updated",
-		"updated": updated,
-		"total":   len(body.IDs),
+		"status": status, "updated": updated, "total": len(body.IDs),
+		"changed": updated - unchanged, "unchanged": unchanged, "failed_ids": failed,
 	})
 }
 
