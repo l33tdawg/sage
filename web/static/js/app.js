@@ -1,3 +1,4 @@
+import { MemoryExplorer } from './memory-explorer.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
@@ -11341,7 +11342,7 @@ function NetworkPage({ sse, accessMode = false }) {
     const [showChatGPTWizard, setShowChatGPTWizard] = useState(false);
     const [showCursorPanel, setShowCursorPanel] = useState(false);
     // Same-machine connect entry (Phase 5b-1)
-    const [showConnectTool, setShowConnectTool] = useState(false);
+    const [showConnectTool, setShowConnectTool] = useState(() => !accessMode && location.hash === '#/network?connect=1');
     // LAN node-join guest entry (Phase 5b-3)
     const [showJoinGuest, setShowJoinGuest] = useState(false);
 
@@ -15745,6 +15746,7 @@ function App() {
         function applyHash(requestedHash) {
             const hash = (requestedHash.slice(1) || '/').split('?')[0]; // strip ?query (e.g. /search?agent=…) for page matching
             if (hash === '/overview') setPage('overview');
+            else if (hash === '/explore') setPage('explore');
             else if (hash === '/search') setPage('search');
             else if (hash === '/tasks') setPage('tasks');
             else if (hash === '/settings') setPage('settings');
@@ -15840,12 +15842,17 @@ function App() {
         <${ToastContainer} />
         <${ReembedBanner} />
         ${showOnboarding && html`<${OnboardingWizard} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
-        <div class="sidebar">
+        <div class=${page === 'explore' ? 'sidebar mx-sidebar' : 'sidebar'}>
             <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
             <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${() => navigate('overview')} title="Overview - node control board" aria-label="Overview - node control board"
                 data-tooltip-title="Overview" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
                 ${icons.overview}
             </button>
+            ${page === 'explore' && html`<span class="sidebar-btn active" aria-current="page" data-tooltip-title="Memory explorer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-4M9 13l6 4"/>
+                </svg>
+            </span>`}
             <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
                 data-tooltip-title="CEREBRUM" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
                 ${icons.brain}
@@ -15888,6 +15895,7 @@ function App() {
             <div class="top-bar">
                 <h1 aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
+                ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch" onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}
                 ${isEncrypted && html`
                     <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${async () => {
                         await lockSession();
@@ -15920,6 +15928,7 @@ function App() {
             <${ChainActivityLog} sse=${sseRef.current} />
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
+            ${page === 'explore' && html`<${MemoryExplorer} navigate=${navigate} />`}
             ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
             ${page === 'search' && html`<${SearchPage} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
@@ -18978,6 +18987,7 @@ function FederationPage() {
 // h1 aria-label, so the header orients the user instead of always reading
 // "CEREBRUM". Keyed by the same page ids used by navigate()/the sidebar.
 const PAGE_LABELS = {
+    explore: 'Memory explorer',
     overview: 'Overview',
     brain: 'Home',
     search: 'Search',

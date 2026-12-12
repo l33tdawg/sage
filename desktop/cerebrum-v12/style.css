@@ -355,21 +355,6 @@ canvas:active {
   width: 28px;
   border-radius: 50%;
 }
-.pin:before {
-  content: "";
-  background: var(--c);
-  border: 1px solid white;
-  box-shadow:
-    0 0 14px var(--c),
-    0 0 0 5px color-mix(in srgb, var(--c) 24%, transparent);
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-.pin.chosen {
-  outline: 1px solid white;
-  outline-offset: 2px;
-}
 .pin.chosen:after,
 .pin:hover:after {
   content: attr(aria-label);

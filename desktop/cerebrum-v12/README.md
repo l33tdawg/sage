@@ -1,5 +1,15 @@
 # CEREBRUM 12 · Memory, time and ownership
 
+## Dashboard preview
+
+In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`. **Home** returns to the current dashboard. The explorer requests up to 250 committed memories through the existing dashboard graph. Search covers loaded excerpts and metadata. **Connect agent** opens the existing setup assistant.
+
+Select a point or list item, then **Follow thread**. The map draws only recorded links involving the selection. Position is for orientation; proximity and same-domain layout edges are not evidence. Playback filters by creation time within the current snapshot. It does not reconstruct historical link or permission changes. **Filed by** identifies the submitting agent, not a task owner.
+
+The explorer shares its renderer with the offline study below. Message citations, task handoffs and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
+
+## Offline design study
+
 Run `node desktop/cerebrum-v12/build.mjs desktop/cerebrum-v12/preview.html` from the repo root, then open the generated file. No server, network requests or live writes. The build embeds the existing brain mesh. The names, study results, timestamps, evidence and permissions are fictitious. Refresh to reset.
 
 Start on **A dedicated inbox**. Open **Decision · D04** → **M23** → **Reading patterns**. Open **Audit trail**, drag the date to Dec 3 and compare it with Dec 12. T41 passes from Rivet to Iris. Iris completes it; the follow-up belongs to Mira under a different ID. Search Messages for “both trials” to enter from the opposite direction.

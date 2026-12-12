@@ -715,14 +715,7 @@ paths.play = "M6 4l13 8-13 8z";
 paths.pause = "M8 5v14M16 5v14";
 paths.expand = "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5";
 
-const points = atob("MESH_DATA"),
-  verts = [];
-for (let i = 0; i < points.length; i += 3)
-  verts.push([
-    points.charCodeAt(i) - 128,
-    points.charCodeAt(i + 1) - 128,
-    points.charCodeAt(i + 2) - 128,
-  ]);
+const verts = Int8Array.from(atob("MESH_DATA"), (c) => c.charCodeAt(0));
 const nodes = [
   [23, 29, 65],
   [-47, -18, 37],
@@ -737,60 +730,16 @@ const nodes = [
   [62, -28, 40],
   [-21, 54, 23],
 ];
+let atlas, atlasCanvas;
 function draw() {
   const canvas = $("canvas");
+  if (atlasCanvas !== canvas) {
+    atlas?.dispose();
+    atlas = null;
+    atlasCanvas = canvas;
+  }
   if (!canvas) return;
-  const ctx = canvas.getContext("2d"),
-    w = canvas.clientWidth,
-    h = canvas.clientHeight,
-    r = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = w * r;
-  canvas.height = h * r;
-  ctx.scale(r, r);
-  const s = Math.min(w / 310, h / 285) * zoom,
-    c = Math.cos(yaw),
-    b = Math.sin(yaw),
-    u = Math.cos(pitch),
-    v = Math.sin(pitch);
-  function project([x, y, z]) {
-    let depth = z * c - x * b;
-    return [
-      w / 2 + (x * c + z * b) * s,
-      h / 2 - (y * u - depth * v) * s,
-      (depth * u + y * v) / 125,
-    ];
-  }
-  ctx.globalCompositeOperation = "lighter";
-  for (const vert of verts) {
-    const [x, y, z] = project(vert);
-    ctx.fillStyle = z > 0 ? "#a4d7ea" : "#5596bf";
-    ctx.globalAlpha = 0.19 + (0.33 * (z + 1)) / 2;
-    ctx.fillRect(x, y, 1.12 * r ** 0.15, 1.12 * r ** 0.15);
-  }
-  ctx.globalAlpha = 1;
-  const coords = nodes.map(project);
   const ids = shown();
-
-  for (const i of ids) {
-    const [x, y] = coords[i],
-      col = colors[memories[i][1]];
-    let glow = ctx.createRadialGradient(x, y, 0, x, y, 46);
-    glow.addColorStop(0, col + "95");
-    glow.addColorStop(1, col + "00");
-    ctx.fillStyle = glow;
-    ctx.fillRect(x - 46, y - 46, 92, 92);
-    for (const [from, to] of edges) {
-      if (i !== from || !ids.includes(to)) continue;
-      const [endX, endY] = coords[to];
-      const active = i === selected || to === selected;
-      ctx.lineWidth = active ? 1.8 : 1;
-      ctx.strokeStyle = active ? "#e1f7ffde" : "#89b8d48e";
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.quadraticCurveTo((x + endX) / 2, (y + endY) / 2 - 38, endX, endY);
-      ctx.stroke();
-    }
-  }
   const pins = $("#pins");
   if (!pins.children.length)
     pins.innerHTML = ids
@@ -799,10 +748,37 @@ function draw() {
           `<button class="pin ${i === selected ? "chosen" : ""}" aria-label="${memories[i][0]}" data-do="memory:${i}" style="--c:${colors[memories[i][1]]}"></button>`,
       )
       .join("");
-  ids.forEach((i, k) => {
-    const [x, y] = coords[i];
-    Object.assign(pins.children[k].style, { left: x + "px", top: y + "px" });
-  });
+
+  if (!atlas) {
+    atlas = mountAtlas(
+      canvas,
+      verts,
+      (id) => run("memory:" + id),
+      (positions) => {
+        positions.forEach(({ x, y }, k) => {
+          if (pins.children[k])
+            Object.assign(pins.children[k].style, {
+              left: x + "px",
+              top: y + "px",
+            });
+        });
+        if (!tourView) ({ yaw, pitch, zoom } = atlas.camera);
+      },
+    );
+    Object.assign(atlas.camera, { yaw, pitch, zoom });
+  }
+  atlas.update(
+    ids.map((i) => ({
+      id: i,
+      point: nodes[i],
+      color: colors[memories[i][1]],
+      links: edges
+        .filter(([a, b]) => a === i || b === i)
+        .map(([a, b]) => ({ id: a === i ? b : a, out: a === i })),
+    })),
+    selected,
+    tourView !== null,
+  );
 }
 
 let read = false;
@@ -970,17 +946,13 @@ function run(a) {
       }
       break;
     case "in":
-      zoom = Math.min(1.6, zoom + 0.15);
-      draw();
+      atlas?.zoomBy(0.15);
       break;
     case "out":
-      zoom = Math.max(0.55, zoom - 0.15);
-      draw();
+      atlas?.zoomBy(-0.15);
       break;
     case "reset":
-      zoom = 1;
-      yaw = pitch = 0;
-      draw();
+      atlas?.reset();
       break;
     case "close":
       modal.close();
@@ -1258,25 +1230,6 @@ document.onkeydown = (e) => {
   }
   if (e.key === "Enter" && e.target.id === "quick")
     e.target.nextElementSibling.querySelector("button")?.click();
-  if (e.target.tagName === "CANVAS" && e.key.startsWith("Arrow")) {
-    e.preventDefault();
-    yaw += e.key === "ArrowLeft" ? -0.12 : e.key === "ArrowRight" ? 0.12 : 0;
-    pitch += e.key === "ArrowUp" ? 0.12 : e.key === "ArrowDown" ? -0.12 : 0;
-    draw();
-  }
-};
-document.onpointerdown = (e) => {
-  if (e.target.tagName === "CANVAS") e.target.setPointerCapture(e.pointerId);
-};
-document.onpointermove = (e) => {
-  if (
-    e.target.tagName === "CANVAS" &&
-    e.target.hasPointerCapture(e.pointerId)
-  ) {
-    yaw += e.movementX / 120;
-    pitch += e.movementY / 120;
-    draw();
-  }
 };
 window.onhashchange = () => {
   pause();
