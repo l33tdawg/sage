@@ -4372,11 +4372,11 @@ function SearchPage({ initial, back, forget, sse }) {
             <input class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search by content or domain"
                    value=${query} onInput=${handleSearch} />
             <div class="search-filters">
-                <select class="filter-select" aria-label="Filter memories by domain" value=${domainFilter} onChange=${handleDomainFilter}>
+                <select key="domain" class="filter-select" aria-label="Filter memories by domain" value=${domainFilter} onChange=${handleDomainFilter}>
                     <option value="">All domains</option>
                     ${[...new Set([...domains, domainFilter].filter(Boolean))].map(d => html`<option value=${d}>${d}</option>`)}
                 </select>
-                <select class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
+                <select key="lifecycle" class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
                     <option value="active">All (active)</option>
                     <option value="committed">Committed</option>
                     <option value="challenged">Challenged</option>
@@ -4384,25 +4384,27 @@ function SearchPage({ initial, back, forget, sse }) {
                     <option value="deprecated">Deprecated (audit)</option>
                 </select>
                 ${(allTags.length > 0 || tagFilter) && html`
-                    <select class="filter-select" aria-label="Filter memories by tag" value=${tagFilter} onChange=${handleTagFilter}>
+                    <select key="tag" class="filter-select" aria-label="Filter memories by tag" value=${tagFilter} onChange=${handleTagFilter}>
                         <option value="">All tags</option>
                         ${tagFilter && !allTags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>${tagFilter}</option>`}
                         ${allTags.map(t => html`<option value=${t.tag}>${t.tag} (${t.count})</option>`)}
                     </select>
                 `}
                 ${agents.length > 0 && html`
-                    <select class="filter-select" aria-label="Filter memories by agent" value=${agentFilter} onChange=${handleAgentFilter}>
+                    <select key="agent" class="filter-select" aria-label="Filter memories by agent" value=${agentFilter} onChange=${handleAgentFilter}>
                         <option value="">All agents</option>
                         ${agents.map(a => html`<option value=${a.agent_id}>${a.name} (${a.agent_id.slice(0, 8)}...)</option>`)}
                     </select>
-                    <button class="btn" style="align-self:center;"
-                        disabled=${!agentFilter || statusFilter === 'challenged'}
+                `}
+                ${agents.length > 0 && statusFilter !== 'challenged' && html`
+                    <button key="transfer" class="btn" style="align-self:center;"
+                        disabled=${!agentFilter}
                         title=${agentFilter ? 'Review current ownership of a domain where this agent filed memories' : 'Pick an agent first'}
                         onClick=${() => loadSourceDomains(agentFilter)}>
                         Transfer domain ownership
                     </button>
                 `}
-                <select class="filter-select" aria-label="Filter by when the memory was created" value=${datePreset} onChange=${handleDatePreset} title="Filter by when the memory was created">
+                <select key="created" class="filter-select" aria-label="Filter by when the memory was created" value=${datePreset} onChange=${handleDatePreset} title="Filter by when the memory was created">
                     <option value="">Any time</option>
                     <option value="1h">Last hour</option>
                     <option value="24h">Last 24 hours</option>
@@ -4417,7 +4419,8 @@ function SearchPage({ initial, back, forget, sse }) {
                     <input type="date" class="filter-select" aria-label="Created on or before" style="min-width:140px;" value=${customTo} title="To date"
                         onChange=${e => { setCustomTo(e.target.value); applyCustomRange(customFrom, e.target.value); }} />
                 `}
-                <select class="filter-select" aria-label="Sort memories" value=${sortOrder} onChange=${handleSort} title="Sort order (applies when not text-searching)">
+                <select key="sort" class="filter-select" aria-label="Sort memories" disabled=${!!query.trim()} value=${query.trim() ? 'search' : sortOrder} onChange=${handleSort} title="Clear the search text to sort memories">
+                    ${query.trim() && html`<option value="search">Search order</option>`}
                     <option value="newest">Newest first</option>
                     <option value="oldest">Oldest first</option>
                     <option value="confidence">Highest confidence</option>
@@ -4435,7 +4438,7 @@ function SearchPage({ initial, back, forget, sse }) {
                     <div class="info-banner" style="margin-bottom:12px;display:flex;align-items:center;gap:12px;">
                         <span style="flex:1;">More records are available to check.</span>
                         <button class="btn" disabled=${loadingOlderSearch} onClick=${loadOlderSearch}>
-                            ${loadingOlderSearch ? 'Searching…' : query.trim() ? 'Search older memories' : 'Load more memories'}
+                            ${loadingOlderSearch ? 'Searching…' : query.trim() ? 'Load more matches' : 'Load more memories'}
                         </button>
                     </div>
                 `}

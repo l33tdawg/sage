@@ -900,11 +900,11 @@ test("library discards late pages and clears selections after denial", async ({
   await page.getByLabel("Select all loaded results").check();
   await expect(page.getByText("1 selected")).toBeVisible();
   await expect(card).toHaveCount(1);
-  await page.getByText("Search older memories").click();
+  await page.getByText("Load more matches").click();
   await expect(page.getByRole("alert")).toContainText("Access changed");
   await expect(card).toHaveCount(0);
   await expect(page.getByText("1 selected")).toHaveCount(0);
-  await expect(page.getByText("Search older memories")).toHaveCount(0);
+  await expect(page.getByText("Load more matches")).toHaveCount(0);
 });
 
 test("ownership keeps an earlier closer distinct from the new assignee and rejects inconsistent changes", async ({
@@ -6968,4 +6968,76 @@ test("standalone library rechecks challenged records after an access event", asy
     page.getByText("No challenged memories match these filters."),
   ).toBeVisible();
   await expect(page.locator(".memory-card")).toHaveCount(0);
+});
+
+test("library keeps every filter across ranked pages and resets the cursor for a new author", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await libraryShell(page);
+  await page.route("**/network/agents", (r) =>
+    r.fulfill({
+      json: {
+        agents: ["Atlas", "Mira"].map((name) => ({ name, agent_id: name })),
+      },
+    }),
+  );
+  await page.route("**/dashboard/tags", (r) =>
+    r.fulfill({ json: { tags: [{ tag: "audit", count: 5 }] } }),
+  );
+  let params;
+  await page.route("**/memory/list?**", (r) => {
+    params = Object.fromEntries(new URL(r.request().url()).searchParams);
+    const name = params.agent || "Atlas",
+      more = params.q && !params.cursor;
+    return r.fulfill({
+      json: {
+        memories: [
+          {
+            ...libraryTask,
+            submitting_agent: name,
+            memory_id: name + (more ? "1" : "2"),
+            content: name + (more ? " first" : " second"),
+          },
+        ],
+        next_cursor: more ? "ranked-next" : "",
+      },
+    });
+  });
+  await page.goto("http://explorer.test/ui/#/explore");
+  await page.getByLabel("Domain", { exact: true }).selectOption("Design");
+  await page.getByText("Search library", { exact: true }).click();
+  const agent = page.getByLabel("Filter memories by agent");
+  const sort = page.getByLabel("Sort memories");
+  await sort.selectOption("oldest");
+  await agent.selectOption("Atlas");
+  await page.getByLabel("Filter memories by tag").selectOption("audit");
+  await page
+    .getByLabel("Filter by when the memory was created")
+    .selectOption("7d");
+  const query = page.getByLabel("Search memory library");
+  await query.fill("blueprint");
+  await expect(sort).toBeDisabled();
+  await expect(sort).toHaveValue("search");
+  await expect(page.locator(".memory-card")).toContainText("Atlas first");
+  expect(params).toMatchObject({
+    agent: "Atlas",
+    q: "blueprint",
+    tag: "audit",
+    domain: "Design",
+    status: "committed",
+    from: expect.any(String),
+  });
+  const first = params;
+  await page.getByText("Load more matches").click();
+  await expect(page.locator(".memory-card")).toHaveCount(2);
+  expect(params).toEqual({ ...first, cursor: "ranked-next" });
+  await agent.selectOption("Mira");
+  await expect(page.locator(".memory-card")).toContainText("Mira first");
+  expect(params).toEqual({ ...first, agent: "Mira" });
+  await query.fill("");
+  await expect(sort).toBeEnabled();
+  await expect(sort).toHaveValue("oldest");
+  expect(errors).toEqual([]);
 });

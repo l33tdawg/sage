@@ -1172,7 +1172,7 @@ func (h *DashboardHandler) appV23CanonicalDashboardPageObserved(
 func (h *DashboardHandler) appV23CanonicalKeywordPage(
 	ctx context.Context,
 	opts store.ListOptions,
-	keyword, continuation string,
+	keyword string, cursor appV23DashboardListCursor,
 ) ([]*memory.MemoryRecord, int, string, bool, int, error) {
 	visibleLimit := opts.Limit
 	if visibleLimit <= 0 {
@@ -1185,23 +1185,7 @@ func (h *DashboardHandler) appV23CanonicalKeywordPage(
 	if visibleOffset < 0 {
 		visibleOffset = 0
 	}
-	source, _, err := h.appV23ProjectionIsExactForCurrentSource(ctx)
-	if err != nil {
-		return nil, 0, "", false, 0, err
-	}
-	queryKey := appV23DashboardListQueryKey(opts) + "|keyword=" + keyword
-	rawOffset := 0
-	matchesSeen := 0
-	if continuation != "" {
-		cursor, cursorErr := decodeAppV23DashboardListCursor(continuation)
-		if cursorErr != nil || cursor.Source != source.cacheKey() ||
-			cursor.Query != queryKey {
-			return nil, 0, "", false, 0, errAppV23DashboardListCursorInvalid
-		}
-		rawOffset = cursor.RawOffset
-		matchesSeen = cursor.VisibleSeen
-	}
-
+	rawOffset, matchesSeen := cursor.RawOffset, cursor.VisibleSeen
 	const rawPageSize = appV23DashboardProjectionPageSize
 	needle := strings.ToLower(keyword)
 	page := make([]*memory.MemoryRecord, 0, appV23DashboardProjectionPageSize)
@@ -1268,7 +1252,7 @@ func (h *DashboardHandler) appV23CanonicalKeywordPage(
 	if !rawExhausted {
 		nextCursor = encodeAppV23DashboardListCursor(
 			appV23DashboardListCursor{
-				Source: source.cacheKey(), Query: queryKey,
+				Source: cursor.Source, Query: cursor.Query,
 				RawOffset: rawOffset, VisibleSeen: matchesSeen,
 			},
 		)

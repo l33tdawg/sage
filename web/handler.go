@@ -41,11 +41,6 @@ import (
 	"github.com/l33tdawg/sage/internal/voter"
 )
 
-// errDeprecatedNoFTS forces handleListMemories onto the keyword pool-scan path
-// for status=deprecated: deprecated rows are deliberately absent from the FTS
-// index, so an FTS MATCH can never serve that filter.
-var errDeprecatedNoFTS = errors.New("deprecated status uses keyword scan, not FTS")
-
 var errAppV23TaskAuthorizationUnavailable = errors.New(
 	"app-v23 task authorization state is unavailable",
 )
@@ -2271,7 +2266,7 @@ func (h *DashboardHandler) sealAppV23DashboardSource(
 // handleListMemories returns paginated, filterable memory list.
 func (h *DashboardHandler) handleListMemories(w http.ResponseWriter, r *http.Request) {
 	if !h.appV23IsActive() {
-		h.handleListMemoriesUnsealed(w, r)
+		h.handleListMemoriesUnsealed(w, r, "")
 		return
 	}
 
@@ -2299,7 +2294,7 @@ func (h *DashboardHandler) handleListMemories(w http.ResponseWriter, r *http.Req
 		}
 
 		sealed := newSealedDashboardResponse()
-		h.handleListMemoriesUnsealed(sealed, r)
+		h.handleListMemoriesUnsealed(sealed, r, source.cacheKey())
 		current, sealErr := h.sealAppV23DashboardSource(r.Context(), source)
 		if sealErr != nil {
 			if writeAppV23DashboardProjectionFailure(w, sealErr) {
@@ -2318,7 +2313,7 @@ func (h *DashboardHandler) handleListMemories(w http.ResponseWriter, r *http.Req
 		"memory list changed while it was being prepared; retry")
 }
 
-func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *http.Request) {
+func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *http.Request, revision string) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 200 {
@@ -2378,6 +2373,7 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 			DomainTag:        opts.DomainTag,
 			Provider:         opts.Provider,
 			StatusFilter:     opts.Status,
+			TextAuthor:       opts.SubmittingAgent,
 			TopK:             limit,
 			SubmittingAgents: opts.SubmittingAgents,
 			CreatedFrom:      opts.CreatedFrom,
@@ -2386,7 +2382,24 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 		if opts.Tag != "" {
 			qopts.Tags = []string{opts.Tag} // honor the tag filter on the FTS path too (the fallback already did)
 		}
-		if h.appV23IsActive() {
+		continuation := strings.TrimSpace(q.Get("cursor"))
+		var page appV23DashboardListCursor
+		var keywordPage bool
+		if revision != "" {
+			// Bind both orderings to the same snapshot the caller seals before
+			// publishing. A change to tags or access invalidates the old page.
+			key := appV23DashboardListQueryKey(opts)
+			page = appV23DashboardListCursor{Source: revision, Query: key + "|ranked=" + qStr}
+			if continuation != "" {
+				cursor, err := decodeAppV23DashboardListCursor(continuation)
+				keywordPage = cursor.Query == key+"|keyword="+strings.ToLower(qStr)
+				if err != nil || cursor.Source != revision || (!keywordPage && cursor.Query != page.Query) {
+					writeError(w, http.StatusBadRequest, "invalid or stale memory-search continuation")
+					return
+				}
+				page = cursor
+			}
+			qopts.TextPage = &store.RankedTextPage{Offset: page.RawOffset}
 			qopts.CandidateBatchFilter = func(
 				records []*memory.MemoryRecord,
 			) ([]*memory.MemoryRecord, error) {
@@ -2398,20 +2411,16 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 		}
 		var ftsRecs []*memory.MemoryRecord
 		var ferr error
-		if opts.Status == "deprecated" {
-			// Deprecated rows are deliberately absent from the FTS index
-			// (DeleteMemory drops them; BackfillFTS excludes them), so a MATCH
-			// can never serve status=deprecated - it would always return zero.
-			// Force the keyword pool-scan fallback below, which searches
-			// deprecated rows correctly on both encrypted and unencrypted nodes.
-			ferr = errDeprecatedNoFTS
-		} else {
+		// Deprecated rows are absent from the FTS index. Keep keyword
+		// continuations on their original ordering even if FTS is available.
+		useKeyword := opts.Status == "deprecated" || keywordPage
+		if !useKeyword {
 			ftsRecs, ferr = h.store.SearchByText(r.Context(), qStr, qopts)
 		}
 		if ferr != nil && writeAppV23DashboardProjectionFailure(w, ferr) {
 			return
 		}
-		if ferr == nil {
+		if !useKeyword && ferr == nil {
 			safeFTSRecs, projectionErr := h.filterAppV23BroadDashboardRecords(ftsRecs)
 			if projectionErr != nil {
 				if writeAppV23DashboardProjectionFailure(w, projectionErr) {
@@ -2421,19 +2430,21 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 				return
 			}
 			records, total = safeFTSRecs, len(safeFTSRecs)
-		} else if h.appV23IsActive() {
+			if qopts.TextPage != nil && qopts.TextPage.Next > 0 {
+				page.RawOffset = qopts.TextPage.Next
+				nextCursor = encodeAppV23DashboardListCursor(page)
+				continuationRequired = true
+			}
+		} else if revision != "" {
+			if continuation != "" && !keywordPage {
+				writeError(w, http.StatusServiceUnavailable, "ranked memory search unavailable; restart the search")
+				return
+			}
 			var keywordErr error
+			page.Query = appV23DashboardListQueryKey(opts) + "|keyword=" + strings.ToLower(qStr)
 			records, total, nextCursor, continuationRequired, observedHidden, keywordErr =
-				h.appV23CanonicalKeywordPage(
-					r.Context(), opts, strings.ToLower(qStr),
-					strings.TrimSpace(q.Get("cursor")),
-				)
+				h.appV23CanonicalKeywordPage(r.Context(), opts, strings.ToLower(qStr), page)
 			if keywordErr != nil {
-				if errors.Is(keywordErr, errAppV23DashboardListCursorInvalid) {
-					writeError(w, http.StatusBadRequest,
-						"invalid or stale memory-search continuation")
-					return
-				}
 				if writeAppV23DashboardProjectionFailure(w, keywordErr) {
 					return
 				}

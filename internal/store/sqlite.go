@@ -2384,6 +2384,10 @@ func (s *SQLiteStore) SearchByText(ctx context.Context, query string, opts Query
 		WHERE memories_fts MATCH ?`
 	args := []any{escapedQuery}
 
+	if opts.TextAuthor != "" {
+		sqlStr += " AND m.submitting_agent = ?"
+		args = append(args, opts.TextAuthor)
+	}
 	if opts.DomainTag != "" {
 		sqlStr += " AND f.domain_tag = ?"
 		args = append(args, opts.DomainTag)
@@ -2556,25 +2560,53 @@ func (s *SQLiteStore) SearchByText(ctx context.Context, query string, opts Query
 	// request force unbounded SQL + live-policy work.
 	const candidatePageSize = 128
 	results := make([]*memory.MemoryRecord, 0)
-	for offset := 0; len(results) < opts.TopK; offset += candidatePageSize {
-		if offset >= CandidateFilterScanBudget {
+	start, batchSize := 0, candidatePageSize
+	if opts.TextPage != nil {
+		start = opts.TextPage.Offset
+		opts.TextPage.Next = 0
+		batchSize++ // one lookahead row, never returned without a fresh check
+	}
+	for scanned := 0; len(results) < opts.TopK; scanned += candidatePageSize {
+		offset := start + scanned
+		if scanned >= CandidateFilterScanBudget {
+			if opts.TextPage != nil {
+				opts.TextPage.Next = offset
+				break
+			}
 			return nil, ErrCandidateFilterScanBudgetExceeded
 		}
-		page, fetchErr := fetchPage(candidatePageSize, offset)
+		page, fetchErr := fetchPage(batchSize, offset)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
 		rawCount := len(page)
+		var raw []*memory.MemoryRecord
+		if opts.TextPage != nil {
+			// A filter may compact the slice in place. Keep the raw order
+			// so omitted rows don't shift a continuation past a visible hit.
+			page = page[:min(rawCount, candidatePageSize)]
+			raw = append(raw, page...)
+		}
 		page, fetchErr = filterPage(page)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
 		remaining := opts.TopK - len(results)
+		if opts.TextPage != nil && len(page) >= remaining {
+			for i, rec := range raw {
+				if rec.MemoryID == page[remaining-1].MemoryID {
+					if i+1 < rawCount {
+						opts.TextPage.Next = offset + i + 1
+					}
+					break
+				}
+			}
+		}
 		if len(page) > remaining {
 			page = page[:remaining]
 		}
 		results = append(results, page...)
-		if rawCount < candidatePageSize {
+		if rawCount < batchSize {
 			break
 		}
 	}

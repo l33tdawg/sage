@@ -672,3 +672,59 @@ func TestAppV23EncryptedKeywordSearchContinuesPastBoundedPage(t *testing.T) {
 	require.NotEqual(t, first.Memories[0].MemoryID, second.Memories[0].MemoryID)
 	require.Empty(t, second.NextCursor)
 }
+
+func TestLibraryCombinedSearchAndContinuation(t *testing.T) {
+	for _, encrypted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("encrypted=%t", encrypted), func(t *testing.T) {
+			f := newAppV23ProjectionRouteFixture(t, encrypted)
+			ctx := context.Background()
+			for _, row := range []struct{ id, agent, domain string }{
+				{"00-hidden", "Atlas", "design"},
+				{"01-other-agent", "Mira", "design"},
+				{"02-other-domain", "Atlas", "other"},
+				{"03-untagged", "Atlas", "design"},
+				{"04-disputed", "Atlas", "design"},
+				{"05-first", "Atlas", "design"},
+				{"06-second", "Atlas", "design"},
+			} {
+				insertLineageMemory(t, f.sql, row.id, row.agent, "blueprint revision "+row.id, row.domain, "")
+				if row.id != "03-untagged" {
+					require.NoError(t, f.sql.SetTags(ctx, row.id, []string{"audit"}))
+				}
+				if row.id == "04-disputed" {
+					require.NoError(t, f.sql.MarkDisputed(ctx, row.id, 20, 2, time.Now()))
+				}
+				if row.id != "00-hidden" {
+					publishAppV23DashboardRecord(t, f.sql, f.badger, row.id, uint8(store.ClearanceInternal), true)
+				}
+			}
+			const base = "/v1/dashboard/memory/list?q=blueprint&domain=design&tag=audit&limit=1&status=committed&from=2000-01-01T00:00:00Z"
+			type page struct {
+				Memories []*memory.MemoryRecord `json:"memories"`
+				Next     string                 `json:"next_cursor"`
+			}
+			read := func(path string) page {
+				resp := requestLocalProjectionRoute(t, f, path)
+				require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+				var result page
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
+				return result
+			}
+			const query = base + "&agent=Atlas"
+			first := read(query)
+			require.Len(t, first.Memories, 1)
+			require.NotEmpty(t, first.Next)
+			cursor := "&cursor=" + url.QueryEscape(first.Next)
+			second := read(query + cursor)
+			require.Len(t, second.Memories, 1)
+			require.ElementsMatch(t, []string{"05-first", "06-second"}, []string{first.Memories[0].MemoryID, second.Memories[0].MemoryID})
+			require.Empty(t, read(query+"&to=2001-01-01T00:00:00Z").Memories)
+			other := read(base + "&agent=Mira")
+			require.Len(t, other.Memories, 1)
+			require.Equal(t, "01-other-agent", other.Memories[0].MemoryID)
+			require.Equal(t, http.StatusBadRequest, requestLocalProjectionRoute(t, f, base+"&agent=Mira"+cursor).Code)
+			require.NoError(t, f.sql.SetTags(ctx, "06-second", []string{"changed"}))
+			require.Equal(t, http.StatusBadRequest, requestLocalProjectionRoute(t, f, query+cursor).Code)
+		})
+	}
+}
