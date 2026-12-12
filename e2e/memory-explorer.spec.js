@@ -6141,3 +6141,162 @@ test("the same flick coasts the same distance across refresh rates", async ({
     expect(Math.abs(turn.angle - turns[0].angle)).toBeLessThan(0.003);
   }
 });
+
+for (const live of [false, true]) {
+  test(
+    "guided practice isolates sample evidence and " +
+      (live ? "explicitly opens setup" : "restores a filtered historical view"),
+    async ({ page }) => {
+      await page.setViewportSize(
+        live ? { width: 350, height: 690 } : { width: 1280, height: 820 },
+      );
+      await page.emulateMedia({
+        reducedMotion: live ? "reduce" : "no-preference",
+      });
+      await open(
+        page,
+        live ? { nodes: [], edges: [], continuation_required: true } : graph,
+        { missingSurface: live },
+      );
+      if (!live) {
+        await page.getByRole("searchbox").fill("Atlas");
+        await page.getByRole("slider").fill("0");
+      }
+      const requests = [];
+      await page.route("**/v1/**", (r) => {
+        requests.push(r.request().url());
+        return r.abort();
+      });
+      const start = page.getByRole("button", { name: "Quick tour" });
+      const d = page.getByRole("dialog");
+      const press = (name) => d.getByRole("button", { name }).click();
+      const next = async () => {
+        await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
+        await press("Continue");
+      };
+      await start.click();
+      await press("Practice with sample data");
+      await expect(d).toContainText("Practice · Sample data");
+      const heading = d.getByRole("heading", { level: 2 });
+      const check = async () => {
+        await expect(heading).toBeFocused();
+        expect(
+          await d.evaluate((el) =>
+            [el, el.querySelector(".mx-practice-body")].every(
+              (n) => n.scrollWidth <= n.clientWidth + 1,
+            ),
+          ),
+        ).toBeTruthy();
+      };
+      await check();
+      await expect(d.getByText("Continue")).toBeDisabled();
+      if (!live) await d.locator(".mx-pin").filter({ hasText: "D04" }).click();
+      else await press("D04 · Inbox decision");
+      await press("Continue");
+      await check();
+      await press("The decision is correct");
+      await expect(d.getByText("Continue")).toBeDisabled();
+      await press("The ledger accepted");
+      await press("Continue");
+      await check();
+      await press("View source trail");
+      await expect(d).toContainText("All five");
+      await press("Continue");
+      await check();
+      await press("Iris");
+      await press("Continue");
+      await check();
+      const slider = d.getByRole("slider");
+      await expect(d).not.toContainText("Mira completes");
+      await slider.press("ArrowRight");
+      await expect(slider).toHaveValue("4");
+      await slider.press("End");
+      await expect(d).toContainText("Mira completes T42");
+      await press("Continue");
+      await check();
+      const search = d.getByRole("searchbox");
+      await search.fill("no match");
+      await expect(d).toContainText("No matches");
+      await search.fill("Both Trials");
+      await search.press("ArrowLeft");
+      await expect(search).toBeFocused();
+      await press("M24");
+      await press("Continue");
+      await check();
+      await press("Back");
+      await expect(search).toHaveValue("Both Trials");
+      await next();
+      await press("Find citing memories");
+      await expect(d).toContainText("D04 · Cited the request");
+      await press("Continue");
+      await check();
+      await press("On this computer");
+      expect(await page.evaluate(() => window.setupRequested)).toBeFalsy();
+      if (live) {
+        await press("Leave practice and open live setup");
+        await page.waitForFunction(() => window.setupRequested);
+      } else {
+        await press("Finish practice");
+        await expect(start).toBeFocused();
+        await expect(page.getByRole("searchbox")).toHaveValue("Atlas");
+        await expect(page.getByRole("slider")).toHaveValue("0");
+        await expect(page.locator("aside blockquote")).toHaveText(
+          "First observation",
+        );
+        expect(await page.evaluate(() => window.setupRequested)).toBeFalsy();
+      }
+      await expect(d).toHaveCount(0);
+      expect(requests).toEqual([]);
+    },
+  );
+}
+
+test("guided practice keyboard exit clears the sample and opens the real setup chooser only by request", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const writes = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST") writes.push(r.url());
+  });
+  const start = page.getByRole("button", { name: "Quick tour" });
+  const d = page.getByRole("dialog");
+  const press = async (name) => d.getByRole("button", { name }).press("Enter");
+  async function practice() {
+    await start.press("Enter");
+    await press("Practice with sample data");
+    for (const answer of [
+      "D04 · Inbox decision",
+      "The ledger accepted",
+      "View source trail",
+      "Iris",
+    ]) {
+      await press(answer);
+      await press("Continue");
+    }
+    await d.getByRole("slider").press("End");
+    await press("Continue");
+  }
+  await practice();
+  await d.getByRole("searchbox").fill("temporary");
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  await practice();
+  await expect(d.getByRole("searchbox")).toHaveValue("");
+  await d.getByRole("searchbox").fill("both trials");
+  await press("M24");
+  await press("Continue");
+  await press("Find citing memories");
+  await press("Continue");
+  await press("Register a named agent");
+  await expect(d).toContainText("Review the exact agent ID");
+  await press("Leave practice and open live setup");
+  await expect(
+    page.getByRole("dialog", { name: "Connect an AI tool" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Connect agent", exact: true }),
+  ).toBeFocused();
+  expect(writes).toEqual([]);
+});

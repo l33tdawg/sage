@@ -750,6 +750,174 @@
   color: var(--text);
 }
 
+.memory-explorer dialog.mx-practice[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(810px, 94vw);
+  max-height: min(760px, 94dvh);
+  padding: 0;
+  box-shadow: 0 24px 72px #00153045;
+  overflow-wrap: anywhere;
+}
+.mx-case-top,
+.mx-case-nav {
+  padding: 14px 22px;
+}
+.mx-case-top {
+  border-bottom: 1px solid var(--line);
+}
+.mx-case-top strong {
+  font-size: 14px;
+}
+.mx-case-nav {
+  border-top: 1px solid var(--line);
+}
+.mx-practice-body {
+  display: grid;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+  grid-template-rows: auto 1fr;
+  padding: 24px;
+  gap: 14px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  line-height: 1.5;
+}
+.mx-case-guide progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 10px 0 20px;
+  accent-color: #2671cb;
+}
+.mx-case-guide h2 {
+  font-size: 23px;
+  line-height: 1.2;
+}
+.mx-case-guide h2:focus {
+  outline: none;
+}
+.mx-case-note {
+  font-size: 14px;
+  color: var(--muted);
+}
+.mx-case-note:not(:empty) {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.mx-case-example {
+  grid-area: 1 / 2 / 3 / 3;
+  background: var(--bg-hover);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  font-size: 14px;
+  min-width: 0;
+}
+.mx-case-example .mx-map {
+  height: clamp(190px, 29vh, 280px);
+  margin-bottom: 12px;
+}
+.mx-case-example .mx-map span {
+  top: 6px;
+  left: 10px;
+  font-size: 12px;
+}
+.mx-case-example .mx-map .mx-controls {
+  bottom: 6px;
+  right: 8px;
+}
+.mx-case-example .mx-pin[aria-pressed="true"] {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.mx-case-example h3 {
+  font-size: 17px;
+  margin: 6px 0 14px;
+}
+.mx-case-example input {
+  display: block;
+  width: 100%;
+  margin: 8px 0 16px;
+  accent-color: #2671cb;
+}
+.mx-case-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mx-case-choices button {
+  text-align: left;
+  flex: 1 1 auto;
+  padding: 10px 12px;
+}
+.mx-case-choices button[aria-pressed="true"] {
+  border-color: #3280e2;
+  box-shadow: inset 0 0 0 1px #3280e2;
+  background: color-mix(in srgb, #3280e2 12%, var(--bg-elevated));
+}
+.mx-case-example .mx-live-setup {
+  display: block;
+  margin-top: 14px;
+}
+.mx-case-history {
+  margin: 0 0 14px 5px;
+  list-style: none;
+  padding: 0;
+  border-left: 2px solid var(--line);
+}
+.mx-case-history li {
+  position: relative;
+  padding: 0 0 10px 16px;
+}
+.mx-case-history li:before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3280e2;
+}
+.mx-case-history strong {
+  display: block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mx-case-example {
+    animation: mx-arrive 160ms ease-out;
+  }
+}
+@media (max-width: 640px) {
+  .mx-practice-body {
+    display: flex;
+    flex-direction: column;
+    padding: 14px;
+    gap: 12px;
+  }
+  .mx-case-example {
+    padding: 10px;
+    flex-shrink: 0;
+  }
+  .mx-case-top,
+  .mx-case-nav {
+    padding: 10px 12px;
+  }
+  .mx-case-guide progress {
+    margin: 6px 0 12px;
+  }
+  .mx-case-guide h2 {
+    font-size: 19px;
+  }
+  .mx-case-guide #mx-coach-body {
+    margin: 6px 0 0;
+  }
+  .mx-case-choices button {
+    padding: 8px;
+  }
+  .mx-case-example .mx-trail + .mx-case-choices button:first-child {
+    flex-basis: 100%;
+  }
+}
 .memory-explorer dialog.mx-tour {
   position: fixed;
   inset: 0;

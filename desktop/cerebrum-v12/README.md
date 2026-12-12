@@ -16,6 +16,10 @@ On narrow screens, **Inspect selection** below the map pauses playback and moves
 
 **Live updates on** means the dashboard event stream is connected. Events prompt a fresh graph read; the explorer never adds records from event payloads. Routine updates and **Refresh** preserve the view, filters and selected memory when still visible. If an hour or thread falls outside the loaded window, choose **Show all hours** or **Exit thread**. Access, forget and recovery events clear the map and open evidence before reloading. A failed read clears the view; choose **Try again** once access or connectivity returns. While disconnected, use **Refresh** for a new snapshot. Reconnecting also requests a fresh graph. The stream is not an audit log and does not guarantee that every change has a corresponding event.
 
+For a hands-on introduction, choose **Quick tour → Practice with sample data**. Select D04 on the brain or in the list. Follow the trial records, identify who finished T41, move the cutoff to Dec 12 and search for “both trials”. Compare Mira’s message with the citation on Rivet’s decision. Back keeps your answers during this exercise. **Esc**, **End practice** and **Finish practice** discard them and restore your workspace.
+
+The sample works without live records. The tool choices at the end explain setup without applying anything. Only **Leave practice and open live setup** opens the actual chooser, with no sample choices carried over.
+
 Choose **Quick tour** to highlight the controls available in your current view. Use the left and right arrows or **Back** and **Next**. Playback pauses during the tour. **Esc** returns to your workspace with the filters intact. Opening evidence, looking up messages or starting agent setup takes a separate action.
 
 **Search library** sends your search text and domain to the dashboard’s content and domain search, starting with committed records. The map’s time and thread filters do not apply. Use the agent and tag filters for metadata. Choose **Inspect** for full text, editing and evidence, including records outside the map. If more results are available, continue with **Load more memories** or **Search older memories**. **Back to map** requests a fresh graph with the original text and domain, selecting the original record if still visible.
@@ -108,7 +112,7 @@ Expand a result to see the delivery deadline, claim and completion times when re
 
 Current governed nodes retain completion history without automatically creating journal memories. When a legacy message links to a visible committed system observation, the inspector shows its content, memory ID and hash. This link records completion. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
 
-The explorer shares its renderer with the offline study below. The live preview supports local direct message citations. Complete handoff history and the full guided practice flow still need verification before replacing the current dashboard.
+The explorer shares its renderer with the offline study below. The live preview supports local direct message citations. Verify complete handoff history and run the practice flow in the installed Mac app before replacing the current dashboard.
 
 ## Offline design study
 
@@ -150,7 +154,7 @@ The browser column maps to scenarios in [memory-explorer.spec.js](../../e2e/memo
 | Federation | Agent history identifies remote origins. [Onboarding](../../e2e/federation-onboarding.spec.js), [directory](../../e2e/federation-directory.spec.js) and [visibility](../../e2e/federation-visibility.spec.js) have separate component scenarios, not a live explorer pairing test. | Host and guest pairing, human trust comparison, Read/Copy, routing, pause, revoke, rejoin and reconnect on two nodes. |
 | Overview | Node health preserves the selected date. Tests cover partial failure, refresh, disabled federation and opening model setup. | Compare all existing health, validator, ledger, peer, runtime and model diagnostics against a running node. |
 | Settings | Existing SettingsPage remains the route. Model setup is reachable from node health. | Verify all seven sections: Overview, Connection, Recall, Security, Maintenance, Memory gate and Updates. Include backup, passphrase recovery, cleanup preview, setup and restart. |
-| Help and shell | Guided map and setup: keyboard return, narrow inspector, empty graph, historical view, pause and reduced motion. [Legacy dashboard cases](../../e2e/dashboard.spec.js) are a comparison list, not explorer acceptance. | Help and tooltips, theme and text size, login, lock/unlock, offline startup, browser fallback, update recovery, VoiceOver and zoom. |
+| Help and shell | Guided map, eight-step sample practice and setup: keyboard return, narrow inspector, empty graph, historical view, pause and reduced motion. [Legacy dashboard cases](../../e2e/dashboard.spec.js) are a comparison list, not explorer acceptance. | Help and tooltips, theme and text size, login, lock/unlock, offline startup, browser fallback, update recovery, VoiceOver and zoom. |
 
 **Replacement gate:** retain the current dashboard. For each row, record the build, data source, role and observed results for success, empty, offline, denied, keyboard-only and recovery paths. Run the shared journey in both engines and repeat in the installed Mac app. Exercise real providers and two-node operations only on isolated test systems. No row is signed off for installed replacement here.
 

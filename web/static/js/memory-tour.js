@@ -1,3 +1,5 @@
+import { Practice } from "./memory-practice.js?v=1";
+
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 
@@ -176,7 +178,7 @@ function ExplorerTour(props) {
   const ref = useRef();
   const [steps, setSteps] = useState([]);
   const [i, setIndex] = useState(0);
-  const step = steps[i];
+  const step = props.practice ? null : steps[i];
   const action = useRef(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -225,7 +227,16 @@ function ExplorerTour(props) {
   }, [step]);
   function end(tryStep = false) {
     if (tryStep) action.current = step.element;
-    ref.current.close();
+    // Unmount first. The layout cleanup closes the native dialog and
+    // restores focus; a queued close event must not dismiss a new tour.
+    props.close();
+  }
+  function practiceKey(e) {
+    // Search fields can consume Escape before the native dialog sees it.
+    if (e.key === "Escape" && !e.isComposing) {
+      e.preventDefault();
+      end();
+    }
   }
   function key(e) {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -239,14 +250,29 @@ function ExplorerTour(props) {
     }
   }
   return html`<dialog
-    class="mx-tour"
+    class=${props.practice ? "mx-practice" : "mx-tour"}
     ref=${ref}
-    onClose=${props.close}
-    onKeyDown=${key}
+    onCancel=${(e) => {
+      e.preventDefault();
+      end();
+    }}
+    onKeyDown=${props.practice ? practiceKey : key}
     aria-labelledby="mx-coach-title"
     aria-describedby="mx-coach-body"
   >
-    <div class="mx-spot" aria-hidden="true"></div>
+    ${
+      props.practice
+        ? html`<${Practice}
+            finish=${() => end()}
+            setup=${() => {
+              action.current = ref.current
+                .closest(".memory-explorer")
+                .querySelector('[data-tour="connect"]');
+              end();
+            }}
+          />`
+        : html`<div class="mx-spot" aria-hidden="true"></div>`
+    }
     ${
       step &&
       html`<div class="mx-coach">
@@ -261,6 +287,7 @@ function ExplorerTour(props) {
           <h2 id="mx-coach-title" tabindex="-1">${step.title}</h2>
           <p id="mx-coach-body">${step.body}</p>
         </div>
+        ${i === 0 && html`<button class="mx-try" onClick=${props.startPractice}>Practice with sample data →</button>`}
         ${step.action && html`<button class="mx-try" onClick=${() => end(true)}>${step.action} <span aria-hidden="true">↗</span></button>`}
         <div class="mx-row">
           <button disabled=${i === 0} onClick=${() => setIndex(i - 1)}>

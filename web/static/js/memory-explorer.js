@@ -264,7 +264,7 @@ function Workspace({
   library,
   initial,
 }) {
-  const [tour, setTour] = useState(false);
+  const [tour, setTour] = useState(null);
   const [request, setRequest] = useState(null);
   function inspect(kind, record) {
     setPlay(false);
@@ -381,7 +381,7 @@ function Workspace({
       if (!next || JSON.stringify(next) !== JSON.stringify(request.record))
         setRequest(null);
     }
-    if (tour && (missingStart || !active)) setTour(false);
+    if (tour === "quick" && (missingStart || !active)) setTour(null);
     if (missingStart) setPlay(false);
     // Keep empty hours selected: dropping the final hour would silently
     // switch the investigator to all dates when a record leaves the window.
@@ -397,7 +397,13 @@ function Workspace({
   return html`<div class="mx-workspace-head">
       <div class="mx-title">
         <h2>Explore memories</h2>
-        <button class="mx-guide" onClick=${() => setTour(true)}>
+        <button
+          class="mx-guide"
+          onClick=${(e) => {
+            e.currentTarget.focus({ preventScroll: true });
+            setTour("quick");
+          }}
+        >
           ${icon("tour")}Quick tour
         </button>
         <button data-tour="refresh" disabled=${busy} onClick=${reload}>
@@ -610,10 +616,12 @@ function Workspace({
     ${
       tour &&
       html`<${ExplorerTour}
+        practice=${tour === "practice"}
+        startPractice=${() => setTour("practice")}
         empty=${!entries.length}
         partial=${partial || more}
         historical=${cut !== null}
-        close=${() => setTour(false)}
+        close=${() => setTour(null)}
       />`
     }
     ${

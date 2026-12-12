@@ -1,0 +1,278 @@
+import { Brain } from "./memory-brain.js?v=1";
+
+const { useLayoutEffect, useRef, useState } = preactHooks;
+const html = window.html;
+
+// A self-contained case. Never pass these IDs or the search phrase to a
+// live inspector. Only the final setup action can leave the exercise.
+const pins = [
+  ["D04", "Inbox decision", [0, 16, 30]],
+  ["S1", "First trial", [-81, -23, 5]],
+  ["S2", "Retest", [81, -23, 5]],
+].map(([id, title, point], i) => ({
+  id,
+  title,
+  point,
+  label: id,
+  description: "Map point " + id + ": " + title,
+  color: i ? "#68d9bd" : "#76bdff",
+  links: i
+    ? [{ id: "D04", directed: true, out: true }]
+    : ["S1", "S2"].map((id) => ({ id, directed: true, out: false })),
+}));
+const messages = [
+  [
+    "M24",
+    "Mira → Rivet",
+    "Both trials are attached. Recommend a separate inbox, keeping links back to Tasks.",
+  ],
+  ["M23", "Iris → Mira", "All five found the reply. This was a small trial."],
+  [
+    "M21",
+    "Iris → Rivet",
+    "Four of five looked for an inbox. Two stopped before they found the reply.",
+  ],
+];
+const events = [
+  [1, "09:10", "Rivet takes T41", "Investigate missed replies."],
+  [3, "09:02", "Rivet hands T41 to Iris", "Iris takes over the study."],
+  [3, "16:15", "Iris completes T41", "Two of five people missed the reply."],
+  [6, "08:20", "Iris assigns T42 to Mira", "Try a separate inbox."],
+  [7, "16:30", "Mira completes T42", "All five found the reply in the retest."],
+];
+const steps = [
+  [
+    "Select the decision",
+    "Why did the team add an inbox? Choose D04 on the brain or in the list.",
+  ],
+  [
+    "Check the record",
+    "Rivet filed this decision. What does Committed tell you?",
+  ],
+  [
+    "Inspect the sources",
+    "Choose View source trail. Compare the observations Rivet cited.",
+  ],
+  ["Trace the handoff", "Rivet started the research. Who completed T41?"],
+  [
+    "Rewind the work",
+    "Move the date to Dec 12 to see who took the follow-up task.",
+  ],
+  [
+    "Find the recommendation",
+    "Search the sample messages for “both trials” and select Mira’s recommendation to Rivet.",
+  ],
+  [
+    "Check the citation",
+    "Choose Find citing memories to see whether the filer explicitly cited this message.",
+  ],
+  [
+    "Connect an agent",
+    "Choose how you would connect your tool. You’re still in practice.",
+  ],
+];
+
+function Practice({ finish, setup }) {
+  const [i, step] = useState(0),
+    [answers, set] = useState({});
+  const change = (key, value) => set((prev) => ({ ...prev, [key]: value }));
+  const title = useRef();
+  useLayoutEffect(() => {
+    const el = title.current;
+    el.closest(".mx-practice-body").scrollTop = 0;
+    el.focus({ preventScroll: true });
+  }, [i]);
+  function choice(key, value, text) {
+    return html`<button
+      aria-pressed=${answers[key] === value}
+      onClick=${() => change(key, value)}
+    >
+      ${text}
+    </button>`;
+  }
+  const ok = [
+    answers.pin === "D04",
+    answers.status === "ledger",
+    answers.sources,
+    answers.owner === "Iris",
+    answers.day === 12,
+    answers.message === "M24",
+    answers.citation,
+    answers.tool,
+  ][i];
+  const day = answers.day ?? 3;
+  const matches = messages.filter((row) =>
+    row
+      .join(" ")
+      .toLowerCase()
+      .includes((answers.search || "").trim().toLowerCase()),
+  );
+  function timeline(date) {
+    return html`<ol class="mx-case-history">
+      ${events.filter(([d]) => d <= date).map(([d, time, what, why]) => html`<li><small>Dec ${d} · ${time} UTC</small><strong>${what}</strong>${why}</li>`)}
+    </ol>`;
+  }
+  function exercise() {
+    switch (i) {
+      case 0:
+        return html`<div class="mx-trail">
+            <${Brain}
+              trail=${true}
+              records=${pins}
+              active=${answers.pin}
+              select=${(id) => change("pin", id)}
+            />
+          </div>
+          <div class="mx-case-choices">
+            ${pins.map((n) => choice("pin", n.id, n.id + " · " + n.title))}
+          </div>`;
+      case 1:
+        return html`<small>D04 · Design · Dec 12, 10:10 UTC</small>
+          <h3>Keep Messages separate from Tasks</h3>
+          <p>Filed by Rivet · Committed</p>
+          <div class="mx-case-choices">
+            ${choice("status", "truth", "The decision is correct")}${choice("status", "ledger", "The ledger accepted the record")}
+          </div>`;
+      case 2:
+        return html`<small>D04 · Filed by Rivet</small>
+          <h3>Keep Messages separate from Tasks</h3>
+          <button
+            aria-expanded=${!!answers.sources}
+            onClick=${() => change("sources", !answers.sources)}
+          >
+            View source trail
+          </button>
+          ${
+            answers.sources &&
+            html`<p>
+                <b>S1 · First trial</b><br />Iris observed two missed replies
+                among five participants.
+              </p>
+              <p>
+                <b>S2 · Retest</b><br />All five found the reply with the new
+                inbox.
+              </p>`
+          }`;
+      case 3:
+        return html`${timeline(3)}
+          <div class="mx-case-choices">
+            ${["Rivet", "Iris", "Mira"].map((name) => choice("owner", name, name))}
+          </div>`;
+      case 4:
+        return html`<label
+            >Through Dec ${day}<input
+              type="range"
+              min="3"
+              max="12"
+              value=${day}
+              aria-label="Sample cutoff"
+              aria-valuetext=${"Dec " + day}
+              onInput=${(e) => change("day", Number(e.target.value))} /></label
+          >${timeline(day)}`;
+      case 5:
+        return html`<label
+            >Search sample messages<input
+              type="search"
+              autocomplete="off"
+              value=${answers.search || ""}
+              placeholder="both trials"
+              onInput=${(e) => set({ ...answers, search: e.target.value, message: null })}
+          /></label>
+          <div class="mx-case-choices">
+            ${matches.map(([id, route, text]) => choice("message", id, html`<b>${id} · ${route}</b><br />${text}`))}
+          </div>
+          ${!matches.length && html`<p role="status">No matches. Try “both trials”.</p>`}`;
+      case 6:
+        return html`<small>M24 · Dec 12, 09:20 UTC</small>
+          <h3>${messages[0][1]}</h3>
+          <p>${messages[0][2]}</p>
+          <button
+            aria-expanded=${!!answers.citation}
+            onClick=${() => change("citation", !answers.citation)}
+          >
+            Find citing memories
+          </button>
+          ${answers.citation && html`<p><b>D04 · Cited the request</b><br />Filed by Rivet at 10:10 UTC. The decision followed Mira’s recommendation by 50 minutes.</p>`}`;
+      case 7:
+        return html`<div class="mx-case-choices">
+            ${choice("tool", "local", "On this computer")}${choice("tool", "remote", "Tool on another computer")}${choice("tool", "agent", "Register a named agent")}
+          </div>
+          ${
+            answers.tool &&
+            html`<p>
+                ${{ local: "Choose the app or project running alongside SAGE, then review its configuration.", remote: "Choose the remote client and check how it reaches this node before connecting.", agent: "Register a separate identity. Review the exact agent ID, role and access before approval." }[answers.tool]}
+              </p>
+              <small
+                >Opening live setup ends practice. It won’t connect a tool or
+                transfer these choices.</small
+              >
+              <button class="mx-live-setup" onClick=${setup}>
+                Leave practice and open live setup ↗
+              </button>`
+          }`;
+    }
+  }
+  const feedback = [
+    ok
+      ? "D04 is the decision. S1 and S2 are its sources."
+      : answers.pin
+        ? "That’s an observation. Select D04 to inspect the decision."
+        : "",
+    ok
+      ? "Committed tells you the filing was accepted. Check the evidence separately."
+      : answers.status
+        ? "The ledger records the claim. It can’t establish that the decision was right."
+        : "",
+    ok
+      ? "The two small trials support a design choice. They can’t tell us whether the label alone caused the improvement."
+      : "",
+    ok
+      ? "Iris completed T41 after Rivet handed it over."
+      : answers.owner
+        ? "Look for the completion event on Dec 3."
+        : "",
+    ok
+      ? "Mira completed T42, a separate follow-up. Iris still completed T41."
+      : "",
+    ok
+      ? "M24 is the recommendation. Now check whether Rivet cited it."
+      : answers.message
+        ? "Check who sent this message and who received it."
+        : "",
+    ok
+      ? "The citation records what Rivet used. An ID mention alone would only be a clue."
+      : "",
+    "Finishing returns you to your workspace without changing any settings.",
+  ][i];
+  return html`<div class="mx-row mx-case-top">
+      <strong>Practice · Sample data</strong
+      ><button onClick=${finish}>End practice</button>
+    </div>
+    <div class="mx-practice-body">
+      <div class="mx-case-guide">
+        <small>Inbox study · Step ${i + 1} of ${steps.length}</small>
+        <progress
+          max=${steps.length}
+          value=${i + 1}
+          aria-label="Practice progress"
+        ></progress>
+        <h2 tabindex="-1" id="mx-coach-title" ref=${title}>${steps[i][0]}</h2>
+        <p id="mx-coach-body">${steps[i][1]}</p>
+      </div>
+      <section class="mx-case-example" aria-label="Sample exercise" key=${i}>
+        ${exercise()}
+      </section>
+      <div role="status" class="mx-case-note">${feedback}</div>
+    </div>
+    <div class="mx-row mx-case-nav">
+      <button disabled=${!i} onClick=${() => step(i - 1)}>Back</button>
+      <button
+        class="mx-primary"
+        disabled=${!ok}
+        onClick=${i === steps.length - 1 ? finish : () => step(i + 1)}
+      >
+        ${i === steps.length - 1 ? "Finish practice" : "Continue"}
+      </button>
+    </div>`;
+}
+export { Practice };

@@ -148,6 +148,35 @@
     );
     button("Quick tour").focus();
     button("Quick tour").click();
+    (
+      await until("sample practice", () =>
+        button("Practice with sample data →"),
+      )
+    ).click();
+    const practice = await until("practice map", () =>
+      find(".mx-practice canvas"),
+    );
+    await until(
+      "sample pins",
+      () => practice.parentElement.querySelector(".mx-pin")?.style.transform,
+    );
+    button("D04 · Inbox decision").click();
+    (
+      await until("continue sample", () =>
+        find(".mx-practice .mx-primary:not(:disabled)"),
+      )
+    ).click();
+    await until("inspect sample status", () =>
+      find(".mx-practice")?.textContent.includes("Rivet filed"),
+    );
+    find(".mx-practice .mx-case-top button").click();
+    await until(
+      "leave practice",
+      () =>
+        document.activeElement === button("Quick tour") &&
+        search.value === "Atlas",
+    );
+    button("Quick tour").click();
     await until("guided map", () => find(".mx-tour[open] .mx-primary"));
     for (let step = 0; step < 10; step++) {
       const spot = find(".mx-spot").getBoundingClientRect();

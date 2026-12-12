@@ -120,6 +120,7 @@ function Brain({
                       data-highlight=${hover === n.id ? "yes" : "no"}
                       style=${{ "--pin": n.color }}
                       ref=${(el) => (el ? pins.current.set(n.id, el) : pins.current.delete(n.id))}
+                      aria-pressed=${n.id === active}
                       aria-label=${n.description}
                       title=${n.description}
                       onFocus=${() => highlight?.(n.id)}
