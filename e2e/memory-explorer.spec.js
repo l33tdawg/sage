@@ -153,29 +153,29 @@ test("task authorship, pickup and last assignment remain distinct; revoked board
 }) => {
   await open(page, evidenceGraph);
   let denied = false;
-  await page.route("**/dashboard/tasks?**", (route) =>
+  await page.route(`**/dashboard/tasks/${taskId}/ownership`, (route) =>
     denied
       ? route.fulfill({ status: 403 })
       : route.fulfill({
           json: {
-            tasks: [
+            memory_id: taskId,
+            domain_tag: "Design",
+            submitting_agent: "Lin",
+            task_status: "done",
+            assignee: "Mira",
+            task_picked_up_by: "Iris",
+            task_picked_up_at: "2026-01-04T02:00:00Z",
+            task_status_updated_at: "2026-01-05T01:00:00Z",
+            notices: [
+              { version: 3, agent: "Mira", created_at: "2026-01-04T00:00:00Z" },
               {
-                memory_id: "wrong",
-                domain_tag: "Design",
-                submitting_agent: "Lin",
-                assignee: "Unrelated agent",
-              },
-              {
-                memory_id: taskId,
-                domain_tag: "Design",
-                submitting_agent: "Lin",
-                task_status: "done",
-                assignee: "Mira",
-                task_picked_up_by: "Iris",
-                task_picked_up_at: "2026-01-04T02:00:00Z",
-                task_status_updated_at: "2026-01-05T01:00:00Z",
+                version: 1,
+                agent: "Rivet",
+                created_at: "2026-01-03T01:00:00Z",
+                acknowledged_at: "2026-01-03T03:00:00Z",
               },
             ],
+            truncated: false,
           },
         }),
   );
@@ -188,12 +188,15 @@ test("task authorship, pickup and last assignment remain distinct; revoked board
     /^Iris/,
     /2026/,
   ]);
-  await expect(dialog).not.toContainText("Unrelated agent");
+  await expect(dialog.locator("li strong")).toHaveText(["Mira", "Rivet"]);
+  await expect(dialog.locator("li").last()).toContainText("Acknowledged");
+  await expect(dialog).toContainText("Gap in the retained notices");
   await expect(dialog).not.toContainText("Completed by");
   denied = true;
   await dialog.getByText("Refresh records").click();
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog).not.toContainText("Iris");
+  await expect(dialog).not.toContainText("Rivet");
   await page.keyboard.press("Escape");
   await page.getByRole("slider").fill("0");
   await expect(page.getByText("Search messages")).toBeDisabled();
@@ -302,4 +305,49 @@ test("completion journals resolve only to visible system observations", async ({
   await page.getByText("Find message references").click();
   await expect(dialog.locator("summary")).toHaveCount(1);
   await expect(dialog.locator("summary")).toContainText("Rivet");
+});
+
+test("the task board uses the same evidence and never treats attribution as proof of completion", async ({
+  page,
+}) => {
+  const task = {
+    memory_id: taskId,
+    submitting_agent: "Lin",
+    domain_tag: "Design",
+    content: "[TASK] Check the handoff",
+    assignee: "Mira",
+    task_status: "done",
+    created_at: new Date().toISOString(),
+    notices: [],
+  };
+  await page.addInitScript(() =>
+    localStorage.setItem("sage-help-dismissed", "1"),
+  );
+  await page.route("**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.startsWith("/ui/") && !pathname.includes(".."))
+      return route.fulfill({
+        path: "web/static/" + (pathname.slice(4) || "index.html"),
+      });
+    if (pathname.endsWith("/auth/check"))
+      return route.fulfill({
+        json: { auth_required: true, authenticated: true },
+      });
+    if (pathname === "/v1/dashboard/tasks")
+      return route.fulfill({ json: { tasks: [task], total: 1 } });
+    if (pathname === `/v1/dashboard/tasks/${taskId}/ownership`)
+      return route.fulfill({ json: task });
+    return route.fulfill({ json: { completed: true, done: true } });
+  });
+  await page.goto("http://explorer.test/ui/#/tasks");
+  await expect(page.locator(".kanban-card-attribution")).toContainText(
+    "Attributed to Mira",
+  );
+  const button = page.getByRole("button", { name: /Inspect ownership/ });
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Task ownership" });
+  await expect(dialog).toContainText("No assignment notices retained");
+  await expect(dialog).toContainText("doesn’t identify who closed");
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
 });

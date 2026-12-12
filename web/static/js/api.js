@@ -742,6 +742,12 @@ export async function fetchTasks(params = {}) {
     return res.json();
 }
 
+export async function fetchTaskOwnership(id) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${encodeURIComponent(id)}/ownership`, { cache: 'no-store' });
+    if (!res.ok) throw new Error('Task ownership unavailable');
+    return res.json();
+}
+
 export async function updateTaskStatus(id, taskStatus) {
     const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${id}/status`, {
         method: 'PUT',

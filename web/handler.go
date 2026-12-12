@@ -1485,6 +1485,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 
 			// Task backlog
 			r.With(h.dashboardTaskListAccessGate).Get("/v1/dashboard/tasks", h.handleGetTasks)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/tasks/{id}/ownership", h.handleTaskOwnership)
 			r.Post("/v1/dashboard/tasks", h.handleCreateTaskDashboard)
 			r.Put("/v1/dashboard/tasks/order", h.handleReorderTasksDashboard)
 			r.Put("/v1/dashboard/tasks/{id}/status", h.handleUpdateTaskStatusDashboard)

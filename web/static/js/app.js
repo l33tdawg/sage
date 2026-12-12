@@ -1,4 +1,5 @@
 import { MemoryExplorer } from './memory-explorer.js?v=1';
+import { Evidence } from './memory-evidence.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
@@ -3238,6 +3239,7 @@ function TasksPage({ sse }) {
     const isMessagesHash = () => window.location.hash.startsWith('#/pipeline');
     const [tab, setTab] = useState(isMessagesHash() ? 'messages' : 'board');
     const [pipePending, setPipePending] = useState(0);
+    const [ownership, setOwnership] = useState(null);
     useEffect(() => {
         const onHash = () => setTab(isMessagesHash() ? 'messages' : 'board');
         window.addEventListener('hashchange', onHash);
@@ -3546,6 +3548,9 @@ function TasksPage({ sse }) {
 
     return html`
         <div class="tasks-page">
+            ${ownership && html`<div class="memory-explorer mx-board-overlay">
+                <${Evidence} request=${ownership} close=${() => setOwnership(null)} />
+            </div>`}
             <div class="settings-tabs tasks-tabs" role="tablist">
                 <button class="settings-tab ${tab === 'board' ? 'active' : ''}" role="tab" aria-selected=${tab === 'board'} onClick=${() => switchTab('board')}>
                     ${icons.tasks}<span>Board</span>
@@ -3714,13 +3719,18 @@ function TasksPage({ sse }) {
                                             ${task.provider
                                                 ? html`<span title="Created by an agent" style="font-size:10px;color:var(--text-dim);">🤖 ${task.provider}</span>`
                                                 : html`<span title="Created from the dashboard" style="font-size:10px;color:var(--primary);">You</span>`}
+                                            <button class="mx-ownership" aria-label=${`Inspect ownership of ${taskSummary(task)}`}
+                                                onClick=${() => setOwnership({ kind: 'task', record: {
+                                                    id: task.memory_id, agent: task.submitting_agent, domain: task.domain_tag,
+                                                    content: task.content, agent_label: agentList.find(a => a.agent_id === task.submitting_agent)?.name,
+                                                } })}>Ownership</button>
                                             <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${timeAgo(task.created_at)}</span>
                                         </div>
 										${(task.task_status === 'done' || task.task_status === 'dropped') ? html`
 											<div class="kanban-card-attribution ${task.assignee || task.task_picked_up_by ? '' : 'unknown'}">
 												<span aria-hidden="true">${task.task_status === 'done' ? '✓' : '✕'}</span>
 												<span>${task.assignee || task.task_picked_up_by
-													? `${task.task_status === 'done' ? 'Completed' : 'Dropped'} by ${agentName(task.assignee || task.task_picked_up_by)}`
+													? `Attributed to ${agentName(task.assignee || task.task_picked_up_by)}`
 													: 'No assignee was recorded'}</span>
 											</div>
 										` : agentList.length > 0 && html`

@@ -1,4 +1,4 @@
-import { fetchTasks, fetchPipeline } from "./api.js?v=1";
+import { fetchTaskOwnership, fetchPipeline } from "./api.js?v=1";
 
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
@@ -13,55 +13,71 @@ const time = (value) =>
     ? new Date(value).toLocaleString()
     : "Time not recorded";
 
-// Use only the board's attribution fields. An assignment, pickup and status
-// transition are separate facts; the board does not identify the closer.
+// Never merge a response with a different graph record. An assignment, an
+// acknowledgment and a pickup are distinct; none identifies the closer.
 async function taskSnapshot(record) {
-  const { tasks } = await fetchTasks({
-    all: true,
-    domain: record.domain,
-    limit: 500,
-  });
-  const matches = tasks.filter(
-    (t) =>
-      t.memory_id === record.id &&
-      t.domain_tag === record.domain &&
-      t.submitting_agent === record.agent,
-  );
-  if (matches.length !== 1) return null;
-  const t = matches[0];
-  return {
-    status: labels.get(t.task_status) || "Unclassified",
-    terminal: ["done", "dropped"].includes(t.task_status),
-    assignee: t.assignee,
-    pickup: t.task_picked_up_by,
-    pickedAt: t.task_picked_up_at,
-    updated: t.task_status_updated_at,
-  };
+  const t = await fetchTaskOwnership(record.id);
+  if (
+    t.memory_id !== record.id ||
+    t.domain_tag !== record.domain ||
+    t.submitting_agent !== record.agent ||
+    typeof t.assignee !== "string" ||
+    !Array.isArray(t.notices) ||
+    t.notices.some(
+      (n, i) =>
+        !Number.isSafeInteger(n.version) ||
+        n.version < 1 ||
+        !n.agent ||
+        typeof n.agent !== "string" ||
+        (i > 0 && n.version >= t.notices[i - 1].version),
+    )
+  )
+    throw Error("Inconsistent ownership record");
+  return t;
 }
-function TaskDetails({ task }) {
-  if (!task)
-    return html`<p>
-      No matching task returned in the loaded board. Older tasks may be outside
-      the 500-record window.
-    </p>`;
+function TaskDetails({ task: t }) {
+  const terminal = ["done", "dropped"].includes(t.task_status);
   return html`<dl>
       <dt>Status</dt>
-      <dd>${task.status}</dd>
-      <dt>${task.terminal ? "Last assignee" : "Assigned to"}</dt>
-      <dd>${task.assignee || "Unassigned"}</dd>
+      <dd>${labels.get(t.task_status) || "Unclassified"}</dd>
+      <dt>${terminal ? "Attributed to" : "Assigned to"}</dt>
+      <dd>
+        ${terminal ? t.assignee || t.task_picked_up_by || "Not recorded" : t.assignee || "Unassigned"}
+      </dd>
       <dt>Picked up by</dt>
       <dd>
-        ${task.pickup || "Not recorded"}${task.pickedAt && html`<small>${time(task.pickedAt)}</small>`}
+        ${t.task_picked_up_by || "Not recorded"}${t.task_picked_up_at && html`<small>${time(t.task_picked_up_at)}</small>`}
       </dd>
       <dt>Status updated</dt>
-      <dd>${time(task.updated)}</dd>
+      <dd>${time(t.task_status_updated_at)}</dd>
     </dl>
+    ${terminal && html`<small>The record doesn’t identify who closed the task.</small>`}
+    <h3>Assignment notices</h3>
     <small
-      >Current board snapshot. Earlier assignments and the person or agent who
-      changed the status aren’t shown.</small
-    >`;
+      >Newest version first. Notices can be added later, so their dates may
+      differ from assignment dates. Acknowledgment doesn’t prove pickup.</small
+    >
+    ${
+      t.notices.length
+        ? html`<ol class="mx-notices">
+            ${t.notices.map(
+              (n, i) =>
+                html`<li key=${n.version}>
+                  <small
+                    >${"Version " + n.version + " · Notice created " + time(n.created_at)}</small
+                  >
+                  <strong>${n.agent}</strong>
+                  <small
+                    >${n.acknowledged_at ? "Acknowledged " + time(n.acknowledged_at) : "No acknowledgment recorded"}</small
+                  >
+                  ${t.notices[i + 1]?.version < n.version - 1 && html`<div class="mx-gap">Gap in the retained notices</div>`}
+                </li>`,
+            )}
+          </ol>`
+        : html`<p>No assignment notices retained for this task.</p>`
+    }
+    ${t.truncated && html`<small>Only the 100 most recent notices are shown.</small>`}`;
 }
-
 // Match complete local identifiers only. Free text is a lead, never a
 // governed relationship. Do not add any of these to the graph.
 function ids(text) {
@@ -226,10 +242,11 @@ function Evidence({ request, records, close, select }) {
     </div>
     ${
       record &&
+      !state.failed &&
       html`<p>${record.content}</p>
         <small
-          >Filed by ${record.agent_label || record.agent || "Unknown"} ·
-          ${record.id}</small
+          >${"Filed by " + (record.agent_label || record.agent || "Unknown")}${record.agent_label && record.agent ? " (" + record.agent + ")" : ""}<br />
+          Memory ID: ${record.id}</small
         >`
     }
     ${

@@ -1,3 +1,21 @@
+.memory-explorer.mx-board-overlay {
+  display: contents;
+}
+.kanban-card .kanban-card-meta {
+  flex-wrap: wrap;
+}
+.mx-ownership {
+  background: transparent;
+  border: none;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  padding-block: 4px;
+}
+.mx-ownership:hover {
+  text-decoration: underline;
+}
 .mx-sidebar {
   overflow-y: auto;
 }
@@ -333,4 +351,37 @@
 .mx-evidence dd {
   margin: 0;
   font-weight: 600;
+}
+.mx-evidence h3 {
+  font-size: 16px;
+  margin-top: 22px;
+}
+.mx-notices {
+  list-style: none;
+  padding: 0 0 0 6px;
+  margin: 20px 0;
+}
+.mx-notices li {
+  position: relative;
+  padding: 0 0 12px 18px;
+  border-left: 2px solid var(--line);
+}
+.mx-notices li:last-child {
+  border-color: transparent;
+}
+.mx-notices li::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 4px;
+  background: #358bff;
+  border-radius: 50%;
+  width: 10px;
+  height: 10px;
+}
+.mx-notices .mx-gap {
+  font-size: 13px;
+  color: var(--muted);
+  border-block: 1px dashed var(--line);
+  padding: 7px 0;
 }
