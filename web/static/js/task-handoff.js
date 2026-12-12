@@ -4,12 +4,14 @@ import { taskSnapshot } from "./memory-evidence.js?v=1";
 const { useLayoutEffect, useState, useRef } = preactHooks;
 const html = window.html;
 
-async function submit(before, recipient, record, signal) {
+function handoff(before, recipient, record, signal, preview, access) {
   const id = recipient?.agent_id || "";
-  const res = await fetch(
-    "/v1/dashboard/tasks/" + encodeURIComponent(record.id) + "/handoff",
+  return fetch(
+    "/v1/dashboard/tasks/" +
+      encodeURIComponent(record.id) +
+      (preview ? "/handoff-preview" : "/handoff"),
     {
-      method: "PUT",
+      method: preview ? "POST" : "PUT",
       signal,
       redirect: "error",
       headers: { "Content-Type": "application/json" },
@@ -17,9 +19,14 @@ async function submit(before, recipient, record, signal) {
         assignee: id,
         assignment_review: before.assignment_review,
         reviewed_recipient: recipient,
+        reviewed_access: access,
       }),
     },
   );
+}
+async function submit(before, recipient, record, signal, access) {
+  const id = recipient?.agent_id || "";
+  const res = await handoff(before, recipient, record, signal, false, access);
   if (res.status === 409) return "changed";
   if ([400, 401, 403, 404].includes(res.status)) return "denied";
   if (res.status !== 200) throw Error();
@@ -74,10 +81,13 @@ function Review({ before, live, record, close }) {
     request = useRef();
   const [agents, list] = useState([]);
   const [choice, choose] = useState("");
+  const [access, showAccess] = useState(null);
   const [step, set] = useState("loading");
   const stale = live.assignment_review !== before.assignment_review;
   const state =
-    stale && ["loading", "choose", "review"].includes(step) ? "changed" : step;
+    stale && ["loading", "choose", "checking", "review"].includes(step)
+      ? "changed"
+      : step;
   const selected = agents.find((a) => a.agent_id === choice);
   const current = agents.find((a) => a.agent_id === before.assignee);
   const saving = state === "saving";
@@ -110,15 +120,66 @@ function Review({ before, live, record, close }) {
   useLayoutEffect(() => {
     dialog.current.querySelector("h3").focus();
   }, [state]);
+  useLayoutEffect(() => {
+    if (state !== "checking") return;
+    const c = new AbortController();
+    let active = true;
+    const deadline = setTimeout(() => c.abort(), 10000);
+    async function check() {
+      try {
+        const res = await handoff(before, selected, record, c.signal, true);
+        if (!active) return;
+        if (res.status === 409) {
+          set("changed");
+          return;
+        }
+        if (res.status !== 200) throw Error();
+        const { access } = await res.json();
+        if (!active) return;
+        if (!["read_write", "read_only", "legacy", "no_read"].includes(access))
+          throw Error();
+        showAccess(access);
+        set("review");
+      } catch {
+        if (active) {
+          showAccess("unavailable");
+          set("review");
+        }
+      } finally {
+        clearTimeout(deadline);
+      }
+    }
+    check();
+    return () => {
+      active = false;
+      clearTimeout(deadline);
+      c.abort();
+    };
+  }, [state]);
+  const canSubmit =
+    release || ["read_write", "read_only", "legacy"].includes(access);
   async function save() {
-    if (request.current || state !== "review" || (!release && !selected))
+    if (
+      !canSubmit ||
+      request.current ||
+      state !== "review" ||
+      (!release && !selected)
+    )
       return;
     const c = new AbortController();
     request.current = c;
     set("saving");
     const deadline = setTimeout(() => c.abort(), 20000);
     try {
-      set(await submit(before, selected, record, c.signal));
+      set(
+        await submit(
+          before,
+          selected,
+          record,
+          c.signal,
+          release ? undefined : access,
+        ),
+      );
     } catch {
       set("unknown");
     } finally {
@@ -140,7 +201,7 @@ function Review({ before, live, record, close }) {
     </h3>
     ${state === "loading" && html`<p role="status">Loading local agents…</p>`}
     ${
-      ["choose", "review"].includes(state) &&
+      ["choose", "checking", "review"].includes(state) &&
       html` <p class="mx-note-body">${before.content}</p>
         <small>${before.domain_tag} · ${before.memory_id}</small>
         <p>
@@ -164,36 +225,59 @@ function Review({ before, live, record, close }) {
         >
         ${selected ? html`<p>${describe(selected)}</p>` : html`<p>${agents.some((a) => a !== current) ? "The agent must have permission to read this task." : "No other local agents available."}</p>`}`
     }
+    ${state === "checking" && html`<p role="status">Checking task access…</p>`}
     ${
       state === "review" &&
       html`<p>
           New assignee:${" "}
           <strong>${release ? "Nobody" : describe(selected)}</strong>
         </p>
-        <p>
-          ${[
-            before.task_status === "planned" && !release
-              ? "Moves to In progress."
-              : before.task_status === "planned"
-                ? "Stays Planned."
-                : "Stays In progress.",
-            before.assignee &&
-              before.task_picked_up_by &&
-              "Clears the current pickup.",
-            before.assignee && "Supersedes any unread assignment notice.",
-            release
-              ? "No new notice will be sent."
-              : "Creates an inbox notice. Pickup is recorded separately. Assignment does not grant access. The agent needs read access to this task and write access to its domain to pick it up or complete it.",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-        </p>`
+        ${
+          !release &&
+          html`<p role=${canSubmit ? "status" : "alert"}>
+            ${
+              {
+                read_write:
+                  "This agent can read the task and has write access to pick it up and complete it.",
+                read_only:
+                  "Read only. This agent can acknowledge the notice but cannot pick up or complete the task without write access.",
+                legacy:
+                  "This agent can read the task. Pickup permissions are checked when the agent acts.",
+                no_read:
+                  "This agent cannot read the task. Choose another agent or review access to this domain.",
+                unavailable:
+                  "Couldn’t verify access. Edit the assignment and review it again.",
+              }[access]
+            }
+          </p>`
+        }
+        ${
+          canSubmit &&
+          html`<p>
+            ${[
+              before.task_status === "planned" && !release
+                ? "Moves to In progress."
+                : before.task_status === "planned"
+                  ? "Stays Planned."
+                  : "Stays In progress.",
+              before.assignee &&
+                before.task_picked_up_by &&
+                "Clears the current pickup.",
+              before.assignee && "Supersedes any unread assignment notice.",
+              release
+                ? "No new notice will be sent."
+                : "Creates an inbox notice. Pickup is recorded separately. Assignment does not grant access.",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          </p>`
+        }`
     }
     ${saving && html`<p role="status">Checking the assignment record…</p>`}
     ${state === "verified" && html`<p role="status">${release ? "Unassigned. No notice created." : "Assigned to " + describe(selected) + ". Inbox notice verified."}</p>`}
-    ${["unknown", "changed", "denied", "unavailable"].includes(state) && html`<p role="alert">${{ unknown: "Assignment unconfirmed. Check ownership before trying again.", changed: "The task or recipient changed. Review the current card.", denied: "Assignment declined. Check task and agent access.", unavailable: "Couldn’t load local agents." }[state]}</p>`}
+    ${["unknown", "changed", "denied", "unavailable"].includes(state) && html`<p role="alert">${{ unknown: "Assignment unconfirmed. Check ownership before trying again.", changed: "The task, recipient or access changed. Review the current card.", denied: "Assignment declined. Check task and agent access.", unavailable: "Couldn’t load local agents." }[state]}</p>`}
     <div class="mx-delivery">
-      ${!saving && html`<button onClick=${close}>${["choose", "review", "loading"].includes(state) ? "Cancel" : "Back to card"}</button>`}
+      ${!saving && html`<button onClick=${close}>${["choose", "checking", "review", "loading"].includes(state) ? "Cancel" : "Back to card"}</button>`}
       ${
         state === "choose" &&
         html` ${
@@ -210,12 +294,12 @@ function Review({ before, live, record, close }) {
           <button
             class="mx-primary"
             disabled=${!selected}
-            onClick=${() => set("review")}
+            onClick=${() => set("checking")}
           >
             Review assignment
           </button>`
       }
-      ${state === "review" && html`<button onClick=${() => set("choose")}>Edit</button><button class="mx-primary" onClick=${save}>${action}</button>`}
+      ${state === "review" && html`<button onClick=${() => set("choose")}>Edit</button>${canSubmit && html`<button class="mx-primary" onClick=${save}>${action}</button>`}`}
     </div>
   </dialog>`;
 }

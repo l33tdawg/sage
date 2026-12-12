@@ -339,7 +339,21 @@ func TestReviewedHandoff(t *testing.T) {
 			require.Contains(t, w.Body.String(), `"sequence":"`+strconv.FormatInt(current.Changes[0].Sequence, 10)+`"`)
 		}
 	}
+	preview := func(c card, id string, code int, access string) {
+		b, _ := json.Marshal(map[string]any{"assignment_review": c.Review, "assignee": id, "reviewed_recipient": noteRecipient{ID: id, Name: id}})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("POST", path+"handoff-preview", strings.NewReader(string(b))))
+		require.Equal(t, code, w.Code, w.Body.String())
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		if code == 200 {
+			require.JSONEq(t, `{"access":"`+access+`"}`, w.Body.String())
+		}
+	}
 	initial := read()
+	preview(initial, "restricted", 200, "no_read")
+	preview(initial, "a", 200, "legacy")
+	require.Equal(t, initial, read())
+
 	put(initial, "restricted", "restricted", 403)
 	put(initial, "a", "old", 409)
 	put(initial, "a", "a", 200)
@@ -349,6 +363,7 @@ func TestReviewedHandoff(t *testing.T) {
 	claimed, err := s.ClaimTask(ctx, "history", "a")
 	require.NoError(t, err)
 	require.True(t, claimed)
+	preview(first, "b", 409, "")
 	put(first, "b", "b", 409)
 	picked := read()
 	require.Equal(t, "a", picked.PickedUpBy)

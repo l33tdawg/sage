@@ -1448,6 +1448,7 @@ func runServe(startupProof string) (rerr error) {
 		logger.Warn().Err(err).Msg("legacy open-at-login registration could not be migrated")
 	}
 	dashboard := web.NewDashboardHandler(sqliteStore, version)
+	dashboard.TaskHandoffWriteAccess = restServer.TaskHandoffWriteAccess
 	// Two ways to judge memories, in this order: a judge SERVICE when SAGE_HUNCH_URL is set, else
 	// the model this node serves through its own managed Ollama (SAGE_LOCAL_JUDGE_MODEL). A node
 	// with neither runs with the built-in checks alone.

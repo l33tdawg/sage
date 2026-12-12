@@ -254,7 +254,9 @@ type DashboardHandler struct {
 	// grant lookups walk the dotted-domain path (HasAccessOrAncestor)
 	// instead of doing exact-match (HasAccess). nil keeps pre-fork
 	// (v7.1.1-equivalent) semantics.
-	PostV8ForkFn func() bool
+	PostV8ForkFn           func() bool
+	TaskHandoffWriteAccess func(context.Context, string, *memory.MemoryRecord) (bool, error)
+
 	// PostV22ForNextTxFn is the off-consensus advisory accessor for app-v22
 	// federation-scope enforcement. nil preserves the historical evaluator.
 	PostV22ForNextTxFn func() bool
@@ -1494,7 +1496,8 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			r.Put("/v1/dashboard/tasks/{id}/drop", h.handleReviewedDrop)
 			r.Put("/v1/dashboard/tasks/{id}/replace", h.handleReviewedReplacement)
 			r.Put("/v1/dashboard/tasks/{id}/assign", h.handleAssignTask)
-			r.Put("/v1/dashboard/tasks/{id}/handoff", func(w http.ResponseWriter, r *http.Request) { h.assignTask(w, r, true) })
+			r.Put("/v1/dashboard/tasks/{id}/handoff", func(w http.ResponseWriter, r *http.Request) { h.assignTask(w, r, reviewedAssignment) })
+			r.Post("/v1/dashboard/tasks/{id}/handoff-preview", func(w http.ResponseWriter, r *http.Request) { h.assignTask(w, r, previewAssignment) })
 			r.With(h.dashboardTaskNotificationAccessGate).
 				Get("/v1/dashboard/task-notifications", h.handleTaskNotifications)
 			r.With(h.dashboardTaskNotificationAccessGate).
@@ -4396,10 +4399,20 @@ func (h *DashboardHandler) handleUpdateTaskStatusDashboard(w http.ResponseWriter
 // specific agent from the dashboard. Assigning is treated as handing the job to
 // that agent now, so the card moves to In Progress immediately.
 func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Request) {
-	h.assignTask(w, r, false)
+	h.assignTask(w, r, directAssignment)
 }
 
-func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, reviewed bool) {
+type assignmentMode int
+
+const (
+	directAssignment assignmentMode = iota
+	reviewedAssignment
+	previewAssignment
+)
+
+func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, mode assignmentMode) {
+	reviewed := mode != directAssignment
+	w.Header().Set("Cache-Control", "no-store")
 	r = r.WithContext(withAppV30TaskReadScope(r.Context()))
 	// Assignment is a dashboard operator action. A caller presenting an agent
 	// identity cannot assign, reassign, or unassign work unless it is the exact
@@ -4418,6 +4431,7 @@ func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, re
 	var body struct {
 		Assignee  *string        `json:"assignee"`
 		Review    string         `json:"assignment_review"`
+		Access    string         `json:"reviewed_access"`
 		Recipient *noteRecipient `json:"reviewed_recipient"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -4428,6 +4442,10 @@ func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, re
 	assignee := ""
 	if body.Assignee != nil {
 		assignee = strings.TrimSpace(*body.Assignee)
+	}
+	if (mode == previewAssignment && assignee == "") || (body.Access != "" && (mode != reviewedAssignment || assignee == "")) {
+		writeError(w, 400, "Choose an agent to review")
+		return
 	}
 	var task *memory.MemoryRecord
 	var err error
@@ -4476,6 +4494,22 @@ func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, re
 			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
+		if mode == previewAssignment || body.Access != "" {
+			reader, ok := h.store.(store.TaskOwnershipReader)
+			if !ok {
+				writeError(w, 503, "Task history unavailable")
+				return
+			}
+			snapshot, e := reader.ReadTaskOwnership(r.Context(), task)
+			if e != nil || snapshot == nil {
+				writeError(w, 503, "Task history unavailable")
+				return
+			}
+			if snapshot.OpenTaskReview(task) != body.Review || snapshot.Assignee == assignee {
+				writeError(w, 409, "Task changed. Review again.")
+				return
+			}
+		}
 		allowed, definitive := h.agentTaskRecordReadDecision(
 			r.Context(), assignee, task,
 		)
@@ -4485,7 +4519,37 @@ func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, re
 			return
 		}
 		if !allowed {
+			if mode == previewAssignment {
+				writeJSONResp(w, 200, map[string]string{"access": "no_read"})
+				return
+			}
 			writeError(w, http.StatusForbidden, "that agent does not have permission to read this task")
+			return
+		}
+	}
+	if mode == previewAssignment || body.Access != "" {
+		access := "legacy"
+		if h.appV23IsActive() {
+			if h.TaskHandoffWriteAccess == nil {
+				writeError(w, 503, "Task access unavailable")
+				return
+			}
+			write, e := h.TaskHandoffWriteAccess(r.Context(), assignee, task)
+			if e != nil {
+				writeError(w, 503, "Task access unavailable")
+				return
+			}
+			access = "read_only"
+			if write {
+				access = "read_write"
+			}
+		}
+		if mode == previewAssignment {
+			writeJSONResp(w, 200, map[string]string{"access": access})
+			return
+		}
+		if access != body.Access {
+			writeError(w, 409, "Task access changed. Review again.")
 			return
 		}
 	}

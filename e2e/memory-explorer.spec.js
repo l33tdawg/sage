@@ -3913,7 +3913,7 @@ for (const mode of [
     }
   });
 }
-async function handoffCard(page, respond) {
+async function handoffCard(page, respond, preview = { access: "read_write" }) {
   await page.setViewportSize({ width: 390, height: 820 });
   const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
   const row = {
@@ -3933,6 +3933,9 @@ async function handoffCard(page, respond) {
   await page.route("**/pipeline/recipients", (r) =>
     r.fulfill({ json: { agents } }),
   );
+  await page.route("**/tasks/*/handoff-preview", (r) =>
+    r.fulfill({ json: preview }),
+  );
   await page.route("**/tasks/*/handoff", respond);
   await page.getByRole("button", { name: "Task board", exact: true }).click();
   const board = page.locator(".mx-task-board");
@@ -3946,6 +3949,18 @@ async function handoffCard(page, respond) {
   return { review, trigger, send, agents, row };
 }
 
+for (const [access, message] of [
+  ["no_read", "cannot read"],
+  ["unexpected", "Couldn’t verify"],
+]) {
+  test("handoff blocks submission on " + access, async ({ page }) => {
+    const { review } = await handoffCard(page, (r) => r.abort(), { access });
+    await expect(review.getByRole("alert")).toContainText(message);
+    await expect(review.getByText("Hand off task")).toHaveCount(0);
+    await review.getByText("Edit", { exact: true }).click();
+    await expect(review.getByRole("combobox")).toBeVisible();
+  });
+}
 test("reviewed handoff distinguishes duplicate names, restores focus and handles conflict", async ({
   page,
 }) => {
@@ -3986,6 +4001,7 @@ test("reviewed handoff never retries a lost receipt and removes evidence on with
     {
       assignee: agents[2].agent_id,
       reviewed_recipient: agents[2],
+      reviewed_access: "read_write",
       assignment_review: row.assignment_review,
     },
   ]);

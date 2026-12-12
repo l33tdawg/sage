@@ -58,12 +58,6 @@ export async function exerciseHandoff(n, binary, restart) {
   const assignment = await api(n, "assignTask", task.memory_id, reviewer);
   assert.match(assignment.error, /permission to read/);
   assert.equal((await ownership()).assignee, "");
-  await api(n, "putAppV23AccessGroup", "handoff-review", {
-    name: "Handoff review",
-    members: [task.assignee, reviewer].sort(),
-    member_authority: "read",
-    expected_revision: 0,
-  });
   // Reopening cleared the prior assignee. Restore A before reviewing a direct A → B handoff.
   assert.equal(
     (await api(n, "assignTask", task.memory_id, task.assignee)).changed,
@@ -79,11 +73,78 @@ export async function exerciseHandoff(n, binary, restart) {
       .click();
     await button("Task ownership").click();
   }
-  await inspect();
-  await button("Open board card").click();
-  await button("Change assignment").click();
-  await n.page.locator(".mx-handoff select").selectOption(reviewer);
-  await button("Review assignment").click();
+  await reviewRecipient();
+  const dialog = n.page.locator(".mx-handoff");
+  await expect(dialog).toContainText("cannot read the task");
+  await expect(button("Hand off task")).toHaveCount(0);
+  const unchanged = await ownership();
+  await button("Cancel").click();
+  await api(n, "putAppV23AccessGroup", "handoff-review", {
+    name: "Handoff review",
+    members: [task.assignee, reviewer].sort(),
+    member_authority: "read",
+    expected_revision: 0,
+  });
+  async function reviewRecipient() {
+    await inspect();
+    await button("Open board card").click();
+    await button("Change assignment").click();
+    await n.page.locator(".mx-handoff select").selectOption(reviewer);
+    await button("Review assignment").click();
+  }
+  async function authority(member_authority) {
+    const g = (await api(n, "fetchAppV23Access")).groups.find(
+      (g) => g.group_id === "handoff-review",
+    );
+    await api(n, "putAppV23AccessGroup", g.group_id, {
+      name: g.name,
+      members: [task.assignee, reviewer].sort(),
+      member_authority,
+      expected_revision: g.revision,
+    });
+  }
+  await reviewRecipient();
+  await expect(dialog).toContainText("Read only.");
+  const staleReview = await n.page.evaluate(
+    async ({ id, reviewer }) => {
+      const card = await (
+        await fetch("/v1/dashboard/tasks/" + id + "/ownership?card=true")
+      ).json();
+      const { agents } = await (
+        await fetch("/v1/dashboard/pipeline/recipients")
+      ).json();
+      return {
+        assignee: reviewer,
+        reviewed_recipient: agents.find((a) => a.agent_id === reviewer),
+        assignment_review: card.assignment_review,
+        reviewed_access: "read_only",
+      };
+    },
+    { id: task.memory_id, reviewer },
+  );
+  assert.ok(staleReview.reviewed_recipient && staleReview.assignment_review);
+  await authority("read_write");
+  // Access events may already have closed the dialog. Check the stale
+  // review at the server as well, independent of browser event timing.
+  const conflict = await n.page.evaluate(
+    async ({ id, body }) => {
+      const res = await fetch("/v1/dashboard/tasks/" + id + "/handoff", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, text: await res.text() };
+    },
+    { id: task.memory_id, body: staleReview },
+  );
+  assert.equal(conflict.status, 409);
+  assert.match(conflict.text, /access changed/);
+  assert.deepEqual(await ownership(), unchanged);
+  await reviewRecipient();
+  await expect(dialog).toContainText("has write access");
+  await authority("read");
+  await reviewRecipient();
+  await expect(dialog).toContainText("Read only.");
   await expect(n.page.locator(".mx-handoff")).toContainText(
     "Assignment does not grant access",
   );
@@ -147,16 +208,7 @@ export async function exerciseHandoff(n, binary, restart) {
     b("sage_task", { memory_id: task.memory_id, status: "in_progress" });
   await assert.rejects(pickup, /missing_write_grant/);
   assert.deepEqual(await ownership(), ack);
-  const group = (await api(n, "fetchAppV23Access")).groups.find(
-    (g) => g.group_id === "handoff-review",
-  );
-  assert.equal(group.member_authority, "read");
-  await api(n, "putAppV23AccessGroup", group.group_id, {
-    name: group.name,
-    members: [task.assignee, reviewer].sort(),
-    member_authority: "read_write",
-    expected_revision: group.revision,
-  });
+  await authority("read_write");
   await pickup();
   assert.equal((await ownership()).task_picked_up_by, reviewer);
   await b("sage_task", { memory_id: task.memory_id, status: "done" });
