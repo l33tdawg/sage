@@ -581,6 +581,78 @@ test("tour holds playback steady and resumes on Escape", async ({ page }) => {
   await expect(page.getByRole("slider")).toHaveValue("1");
 });
 
+test("local tool review keeps partial saves distinct from lost and mismatched receipts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 680 });
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  let calls = 0;
+  const file = { path: "/example/.cursor/mcp.json", action: "created" };
+  const replies = [
+    {
+      ok: true,
+      provider: "codex",
+      files: [{ ...file, path: "wrong-project" }],
+    },
+    { ok: true, provider: "cursor", files: [] },
+    { ok: true, provider: "cursor", files: [{ ...file, action: "unknown" }] },
+    {
+      ok: false,
+      provider: "cursor",
+      files: [file],
+      error: "Cannot finish setup",
+    },
+    null,
+    {
+      ok: true,
+      provider: "cursor",
+      files: [{ ...file, path: "/example/.codex/config.toml" }],
+    },
+    { ok: true, provider: "cursor", files: [file] },
+  ];
+  await page.route("**/connect/cursor", (r) => {
+    const json = replies[calls++];
+    return json ? r.fulfill({ json }) : r.abort();
+  });
+  await page
+    .getByRole("button", { name: "Connect agent", exact: true })
+    .click();
+  const d = page.getByRole("dialog", { name: "Connect an AI tool" });
+  const button = (name) => d.getByRole("button", { name });
+  await button(/On this computer/).click();
+  await button(/Cursor/).press("Enter");
+  await expect(d.getByRole("heading", { name: "Set up Cursor" })).toBeFocused();
+  await expect(d).toContainText(".cursor/mcp.json");
+  await button(/Back to tools/).press("Enter");
+  await expect(button(/Cursor/)).toBeFocused();
+  await button(/Cursor/).press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(d.getByLabel("Project folder")).toBeFocused();
+  await d.getByLabel("Project folder").fill("/example");
+  expect(calls).toBe(0);
+  for (let i = 0; i < replies.length; i++) {
+    await button(/^Connect Cursor$/).click();
+    const receipt = d.locator(".setup-receipt");
+    await expect(receipt).toBeFocused();
+    await expect(receipt).toBeInViewport();
+    expect(calls).toBe(i + 1);
+    if (i === 3) {
+      await expect(receipt).toContainText("Some files changed");
+      await expect(receipt).toContainText(file.path);
+      await expect(d.getByRole("alert")).toContainText("Cannot finish setup");
+    } else if (i === replies.length - 1) {
+      await expect(receipt).toContainText("Configuration saved");
+      await expect(button("Check agent activity")).toBeVisible();
+      break;
+    } else {
+      await expect(d.getByRole("alert")).toContainText("could not confirm");
+      await expect(d).not.toContainText("wrong-project");
+    }
+    await expect(d).not.toContainText("Configuration saved");
+    await expect(button("Check agent activity")).toHaveCount(0);
+  }
+});
+
 test("Home to guided setup keeps the filtered explorer mounted through cancellation, denial and local configuration", async ({
   page,
 }) => {
@@ -615,7 +687,13 @@ test("Home to guided setup keeps the filtered explorer mounted through cancellat
     }
     if (pathname.includes("/connect/") && request.method() === "POST") {
       writes.push([pathname, request.postDataJSON()]);
-      return route.fulfill({ json: { ok: true, files: [] } });
+      return route.fulfill({
+        json: {
+          ok: true,
+          provider: "claude-code",
+          files: [{ path: "/example/project/.mcp.json", action: "merged" }],
+        },
+      });
     }
     return route.fulfill({ json: { completed: true, done: true } });
   });

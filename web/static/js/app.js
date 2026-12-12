@@ -14523,8 +14523,40 @@ function RemoteSetup({ onOpenChatGPT }) {
     return html`<${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />`;
 }
 
+// A partial write can leave files in place. Show only results for this
+// request, and never present a lost or incomplete receipt as success.
+const unconfirmedSetup = 'SAGE could not confirm the save. Check the tool’s configuration before trying again.';
+function localSetupReceipt(data, provider) {
+    const primary = {
+        'claude-code': '/.mcp.json',
+        'codex': '/.codex/config.toml',
+        'chatgpt-desktop': '/.codex/config.toml',
+        'cursor': '/.cursor/mcp.json',
+        'windsurf': '/.codeium/windsurf/mcp_config.json',
+        'claude-desktop': '/claude_desktop_config.json',
+    }[provider];
+    if (!data || data.provider !== provider || typeof data.ok !== 'boolean' ||
+        !Array.isArray(data.files) ||
+        !data.files.every(f => f && typeof f.path === 'string' && f.path.trim() &&
+            ['created', 'merged'].includes(f.action)) ||
+        (data.error != null && typeof data.error !== 'string') ||
+        (data.ok && (data.error || !data.files.some(f => f.path.replaceAll('\\', '/').endsWith(primary))))) {
+        throw new Error(unconfirmedSetup);
+    }
+    return data;
+}
+
+const localSetupChanges = {
+    'claude-code': 'Adds SAGE to .mcp.json in this project. Also tries to install Claude Code hooks and update CLAUDE.md.',
+    'codex': 'Updates .codex/config.toml and installs lifecycle hooks in this project. Also tries to update AGENTS.md.',
+    'cursor': 'Adds SAGE to .cursor/mcp.json in this project. Other configured servers are preserved.',
+    'chatgpt-desktop': 'Updates ~/.codex/config.toml for Codex mode. Codex CLI and the IDE extension share this configuration. For ChatGPT Work, go back and choose ChatGPT Work.',
+    'windsurf': 'Adds SAGE to the Windsurf MCP configuration for all projects on this account.',
+    'claude-desktop': 'Adds SAGE to the Claude Desktop configuration for this account.',
+};
+
 function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, onFederate, sse }) {
-    const [view, setView] = useState('branch'); // 'branch' | 'flow1' | 'flow2' | 'flow3'
+    const [view, setView] = useState('branch');
     const [provider, setProvider] = useState('');
     const [projectPath, setProjectPath] = useState('');
     const [connecting, setConnecting] = useState(false);
@@ -14536,7 +14568,11 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
     const canConnect = !!selected && (!needsPath || projectPath.trim()) && !connecting && !result?.ok;
 
     const resetFlow1 = () => { setProvider(''); setProjectPath(''); setResult(null); setError(null); };
-    const pickProvider = (key) => { setProvider(key); setResult(null); setError(null); };
+    const pickProvider = (key) => {
+        if (key !== provider) resetFlow1();
+        setProvider(key);
+        setView('review');
+    };
 
     const doConnect = async () => {
         if (!canConnect) return;
@@ -14548,9 +14584,9 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
             const body = {};
             if (needsPath) body.path = projectPath.trim();
             const data = await connectProvider(selected.key, body);
-            setResult(data);
+            setResult(localSetupReceipt(data, selected.key));
         } catch (e) {
-            setError(e.message || 'Connection failed');
+            setError(e instanceof TypeError || e instanceof SyntaxError ? unconfirmedSetup : e.message || 'Connection failed');
         }
         setConnecting(false);
     };
@@ -14582,8 +14618,17 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
         previousView.current = view;
         const body = dialogRef.current.querySelector('.wizard-body');
         body.scrollTop = 0;
-        body.querySelector('button')?.focus({ preventScroll: true });
+        const target = view === 'review' ? body.querySelector('h3')
+            : view === 'flow1' && provider ? body.querySelector('[aria-pressed="true"]')
+            : body.querySelector('button');
+        target?.focus();
     }, [view]);
+    useLayoutEffect(() => {
+        if (!result && !error) return;
+        const receipt = dialogRef.current?.querySelector('.setup-receipt');
+        receipt?.focus({ preventScroll: true });
+        receipt?.scrollIntoView({ block: 'nearest' });
+    }, [result, error]);
 
     return html`
         <div class=${onEnroll ? 'wizard-overlay setup-overlay mx-setup' : 'wizard-overlay setup-overlay'} onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
@@ -14598,7 +14643,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
                         <div class="setup-choices">
                             ${choices.map(([key, title, detail, icon]) => html`
                                 ${key === 'enroll' && html`<h3>Manage this network</h3>`}
-                                <button class="setup-choice" onClick=${() => choose(key)}>
+                                <button class="setup-choice" data-setup=${key} onClick=${() => choose(key)}>
                                     <span aria-hidden="true">${icon}</span>
                                     <span><strong>${title}</strong><small>${detail}</small></span>
                                     <span aria-hidden="true">›</span>
@@ -14626,13 +14671,17 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
                         <h3 style="margin-top:0;">Which tool on this computer?</h3>
                         <div class="setup-providers">
                             ${SAME_MACHINE_PROVIDERS.map(p => html`
-                                <button class="setup-choice" aria-pressed=${provider === p.key}
+                                <button class="setup-choice" data-provider=${p.key} aria-pressed=${provider === p.key}
                                     disabled=${connecting} onClick=${() => pickProvider(p.key)}>
                                     <span><strong>${p.name}</strong><small>${p.detail || (p.folder ? 'This project only' : 'All projects in the app')}</small></span>
                                 </button>
                             `)}
                         </div>
-
+                    `}
+                    ${view === 'review' && selected && html`
+                        <button class="btn" disabled=${connecting} onClick=${() => setView('flow1')}>← Back to tools</button>
+                        <h3 tabindex="-1" style="margin:16px 0 6px;">Set up ${selected.name}</h3>
+                        <p>${localSetupChanges[selected.key]}</p>
                         ${needsPath && html`
                             <div class="wizard-field" style="margin-top:16px;">
                                 <label for="setup-project">Project folder</label>
@@ -14645,26 +14694,18 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
                             </div>
                         `}
 
-						${selected && html`
-							<div style="font-size:11px;color:var(--text-muted);margin:10px 0 4px;">
-								${selected.key === 'chatgpt-desktop'
-									? 'SAGE updates ~/.codex/config.toml for Codex mode in the ChatGPT desktop app; Codex CLI and the IDE extension share it. Restart ChatGPT, select Codex, and start a new task. Regular Chat remains supported through the Quick chat button; ChatGPT Work uses the plugin/tunnel setup.'
-									: 'Connect writes the configuration. The agent registers when it first connects. Review its identity and permissions in Agents.'}
-							</div>
-                        `}
+                        <p>Connect saves the configuration. The tool registers when it first connects. Review its identity and permissions in Agents.</p>
+                        <button class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;margin-top:8px;"
+                            onClick=${doConnect} disabled=${!canConnect}>
+                            ${connecting ? 'Saving configuration…' : result?.ok ? 'Configuration saved' : `Connect ${selected.name}`}
+                        </button>
 
-                        ${selected && html`
-                            <button class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;margin-top:8px;"
-                                onClick=${doConnect} disabled=${!canConnect}>
-                                ${connecting ? 'Saving configuration…' : result?.ok ? 'Configuration saved' : `Connect ${selected.name}`}
-                            </button>
-                        `}
-
-                        ${error && html`<div class="import-error" role="alert" style="margin-top:16px;">${error}</div>`}
+                        ${error && html`<div class="import-error setup-receipt" tabindex="-1" role="alert" style="margin-top:16px;">${error}</div>`}
 
                         ${result && html`
-                            <div style="margin-top:16px;">
-                                ${(result.files || []).map(f => html`
+                            <div class="setup-receipt" tabindex="-1" style="margin-top:16px;">
+                                <strong>${result.ok ? 'Files updated' : result.files.length ? 'Setup incomplete. Some files changed.' : 'Setup incomplete'}</strong>
+                                ${result.files.map(f => html`
                                     <div style="display:flex;align-items:center;gap:10px;background:var(--bg-elevated);border-radius:6px;padding:10px 12px;margin-bottom:8px;">
                                         <span style="color:var(--accent);font-weight:700;font-size:15px;">✓</span>
                                         <code style="flex:1;font-size:12px;word-break:break-all;">${f.path}</code>
@@ -14676,7 +14717,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
                                 `}
                                 ${result.ok && html`
                                     <div role="status" class="warning-banner" style="margin-top:8px;">
-                                        Configuration saved. Restart ${selected.name} and start a new session. Check the agent ID and review access before looking for a committed memory. Saving configuration does not confirm a connection.
+                                        Configuration saved. ${selected.key === 'chatgpt-desktop' ? 'Restart ChatGPT, select Codex and start a new task.' : `Restart ${selected.key === 'codex' ? 'Codex' : selected.name} and start a new session.`} Check the agent ID and review access before looking for a committed memory. Saving configuration does not confirm a connection.
                                     </div>
                                 `}
                             </div>
@@ -14684,10 +14725,10 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
                     `}
                 </div>
                 <div class="wizard-footer">
-                    ${onEnroll && (view === 'branch' || (view === 'flow1' && result?.ok)) && (onCheck
+                    ${onEnroll && (view === 'branch' || (view === 'review' && result?.ok)) && (onCheck
                         ? html`<button class="btn" onClick=${onCheck}>Check agent activity</button>`
                         : html`<small>Return to the latest date to check agent activity.</small>`)}
-                    <button class="btn" onClick=${onClose}>${result && result.ok ? 'Done' : 'Close'}</button>
+                    <button class="btn" onClick=${onClose}>${view === 'review' && result?.ok ? 'Done' : 'Close'}</button>
                 </div>
             </div>
         </div>

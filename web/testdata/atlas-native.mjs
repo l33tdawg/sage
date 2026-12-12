@@ -9,14 +9,15 @@ import { denseScene, fixture } from "./explorer-scene.mjs";
 import { observeReady, probe } from "./atlas-startup.mjs";
 
 const [, , bundle, count] = process.argv;
+const guide = count === "guide";
 const populated = count === "populated";
 const returning = count === "returning" || populated;
-const startup = count === "startup" || returning;
+const startup = count === "startup" || returning || guide;
 const size = Number(count);
 const controller = new AbortController();
 const stages = returning
   ? ["map", "ownership", "back"]
-  : ["setup", "explorer", "domains"];
+  : ["setup", "explorer", guide ? "guide" : "domains"];
 const seeded = Promise.withResolvers();
 let expectedID;
 let progress = "waiting for document";
@@ -27,7 +28,7 @@ if (
   (!startup && ![250, 500].includes(size))
 )
   throw Error(
-    "Expected profiling .app path and startup, returning, populated, 250 or 500 on macOS",
+    "Expected profiling .app path and startup, guide, returning, populated, 250 or 500 on macOS",
   );
 const contents = resolve(bundle, "Contents");
 const field = (key) =>
@@ -118,6 +119,8 @@ try {
   });
   await mkdir(root + "/home");
   await cp(new URL("../static/", import.meta.url), ui, { recursive: true });
+  const project = guide ? root + "/Test Project" : null;
+  if (project) await mkdir(project);
   async function installProbe(mode) {
     const source = await readFile(
       new URL("../static/index.html", import.meta.url),
@@ -128,7 +131,7 @@ try {
       source.replace(
         "</body>",
         () =>
-          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2})</script></body>`,
+          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)})</script></body>`,
       ),
     );
   }
@@ -182,7 +185,8 @@ try {
   }
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  const timeout = () => done.reject(Error("Native profile timeout: " + progress));
+  const timeout = () =>
+    done.reject(Error("Native profile timeout: " + progress));
   timer = setTimeout(timeout, populated ? 900000 : 45000);
   if (returning) {
     openShell();
@@ -211,6 +215,25 @@ try {
       ready = value;
     }, done.reject);
     const result = await done.promise;
+    if (guide) {
+      // Only inspect the file in this run's new temporary project. Never
+      // execute a command from the generated config or start a client.
+      const file = JSON.parse(
+        await readFile(project + "/.cursor/mcp.json", "utf8"),
+      );
+      const client = file.mcpServers?.sage;
+      if (
+        client?.env?.SAGE_PROVIDER !== "cursor" ||
+        client.env.SAGE_HOME !== root + "/home" ||
+        client.env.SAGE_API_URL !== "http://" + rest ||
+        client.command !== contents + "/Resources/binaries/sage-gui" ||
+        client.args?.length !== 1 ||
+        client.args[0] !== "mcp"
+      )
+        throw Error(
+          "Generated project configuration does not target this profile",
+        );
+    }
     const received = result[0].received;
     if (!ready || ready.observed > received)
       throw Error("Missed daemon readiness");

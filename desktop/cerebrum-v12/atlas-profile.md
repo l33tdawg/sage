@@ -129,6 +129,25 @@ now reports visibility, Explorer mount, record count, canvas, alert and draw
 state without including memory text. The startup results do not test that
 surface.
 
+### Guided local setup
+
+```sh
+node web/testdata/atlas-native.mjs "/path/to/Applications/SAGE Native Preview.app" guide
+```
+
+On December 13, 2026 the disposable installation described below ran
+**Home → Try v12 → Quick tour → Open setup → On this computer → Cursor**.
+The runner uses a new temporary project with a space in its name. It checks
+review focus, enters the project path, saves through the dashboard and checks
+the displayed receipt. **Done** must restore the Connect agent button and
+the same filtered search. Before removing the temporary home and project,
+the runner reads the generated `.cursor/mcp.json` and verifies the bundled
+daemon path, MCP invocation, Cursor provider, isolated home and API origin.
+
+The test used the checkout UI with the native probe. It did not run Cursor,
+enroll an agent or test VoiceOver. First contact and access approval require
+separate checks.
+
 ### Returning to a committed task
 
 ```sh

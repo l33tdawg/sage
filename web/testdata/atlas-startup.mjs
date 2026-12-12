@@ -64,7 +64,7 @@ export async function observeReady(home, origin, start, signal) {
 // Serialized into a temporary dashboard entry page. The returning-user
 // fixture uses the app's own submission and receipt checks in the first
 // launch. No endpoint overrides or production timing hooks.
-export async function probe(report, mode, count) {
+export async function probe(report, mode, count, project) {
   const post = (stage, ms, id) =>
     fetch(report, {
       method: "POST",
@@ -223,6 +223,72 @@ export async function probe(report, mode, count) {
     );
     await post(stage, performance.now() - before);
   }
+  async function setupGuide() {
+    stage = "tour";
+    const input = await wait(() => find('[data-tour="search"]'));
+    const type = (el, value) => {
+      el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    type(input, "inventory");
+    const began = performance.now();
+    (await wait(() => button("Quick tour"))).click();
+    for (let i = 0; i < 12; i++) {
+      const next = await wait(() => find(".mx-tour[open] .mx-primary"));
+      if (find("#mx-coach-title").textContent === "Connect an agent") break;
+      if (next.textContent.trim() !== "Next") throw Error("Missing setup");
+      next.click();
+    }
+    stage = "open setup";
+    (
+      await wait(
+        () =>
+          find(".mx-tour .mx-try")?.textContent.includes("Open setup") &&
+          find(".mx-tour .mx-try"),
+      )
+    ).click();
+    const choose = async (selector) => {
+      const target = await wait(() => {
+        const el = find(selector);
+        el?.scrollIntoView({ block: "nearest" });
+        return el;
+      });
+      target.click();
+    };
+    stage = "local";
+    await choose(".mx-setup .setup-choice[data-setup='flow1']");
+    stage = "Cursor review";
+    await choose(".mx-setup .setup-providers [data-provider='cursor']");
+    const folder = await wait(() => find("#setup-project"));
+    if (document.activeElement?.textContent !== "Set up Cursor")
+      throw Error("review focus");
+    type(folder, project);
+    stage = "save";
+    const connect = await wait(() => button("Connect Cursor"));
+    connect.click();
+    stage = "receipt";
+    await wait(() => {
+      const receipt = find(".setup-receipt");
+      return (
+        receipt === document.activeElement &&
+        receipt?.querySelector("code")?.textContent ===
+          project + "/.cursor/mcp.json" &&
+        receipt.querySelector('[role="status"]') &&
+        button("Done")
+      );
+    });
+    button("Done").click();
+    stage = "return";
+    await wait(
+      () =>
+        find('[data-tour="connect"]') === document.activeElement &&
+        find('[data-tour="search"]') === input &&
+        input.value === "inventory" &&
+        document.activeElement,
+    );
+    await post("guide", performance.now() - began);
+  }
+
   try {
     if (mode === "seed") return await seed();
     if (mode !== "startup") return await reopen(mode);
@@ -249,6 +315,7 @@ export async function probe(report, mode, count) {
       ),
     );
     await post(stage, performance.now() - switched);
+    if (project) return await setupGuide();
     stage = "domains";
     const action = performance.now();
     domains.click();
