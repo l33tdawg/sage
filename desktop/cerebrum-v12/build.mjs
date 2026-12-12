@@ -44,7 +44,9 @@ const packed = Buffer.from(
 );
 const html = read("shell.html")
   .replace("/*STYLE*/", () => read("style.css"))
-  .replace("/*APP*/", () => read("app.js"))
+  .replace("/*APP*/", () =>
+    read("app.js").replace("/*GUIDE*/", () => read("guide.js")),
+  )
   .replace("MESH_DATA", () => packed.toString("base64"));
 if (!process.argv[2]) throw Error("Pass an output HTML path.");
 writeFileSync(process.argv[2], html);

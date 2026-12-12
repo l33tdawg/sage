@@ -3,30 +3,30 @@
 }
 :root {
   color-scheme: light;
-  --bg: #fcfcfd;
-  --side: #f2f2f6;
-  --fg: #20212a;
-  --muted: #656777;
-  --line: #e3e3eb;
-  --accent: #6647ce;
-  --wash: #e7e3fa;
+  --bg: #ffffff;
+  --side: #f3f5f7;
+  --fg: #192128;
+  --muted: #596673;
+  --line: #e0e5e9;
+  --accent: #005ebd;
+  --wash: #deecfb;
   --good: #137653;
   --panel: white;
-  --hover: #edecf2;
+  --hover: #e8edf1;
   --shadow: 0 10px 40px #18163412;
 }
 .dark {
   color-scheme: dark;
-  --bg: #15151e;
-  --side: #191923;
-  --fg: #f2f1fa;
-  --muted: #adaebe;
-  --line: #31313e;
-  --accent: #b39bff;
-  --wash: #383052;
+  --bg: #131719;
+  --side: #181d20;
+  --fg: #f1f5f8;
+  --muted: #a8b6bf;
+  --line: #354047;
+  --accent: #7ebfff;
+  --wash: #193851;
   --good: #77ddbc;
-  --panel: #1d1e29;
-  --hover: #282835;
+  --panel: #1d2327;
+  --hover: #283338;
 }
 body {
   margin: 0;
@@ -69,7 +69,7 @@ button:hover {
   background: var(--hover);
 }
 :focus-visible {
-  outline: 3px solid #9981f9;
+  outline: 3px solid #1584ee;
   outline-offset: 2px;
 }
 button:disabled {
@@ -258,12 +258,12 @@ select {
   border-radius: 8px;
 }
 .primary {
-  background: #6847d4;
+  background: #0066ce;
   color: white;
-  border-color: #6847d4;
+  border-color: #0066ce;
 }
 .primary:hover {
-  background: #5533bd;
+  background: #004eac;
 }
 .seg {
   padding: 3px;
@@ -295,9 +295,9 @@ select {
   border-radius: 16px;
   background: radial-gradient(
     ellipse at 50% 48%,
-    #2b2252,
-    #17152e 57%,
-    #100f20
+    #17364a,
+    #102232 57%,
+    #0b1722
   );
   color: white;
   isolation: isolate;
@@ -306,7 +306,7 @@ select {
   content: "";
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(#beb4ff30 0.8px, transparent 0.9px);
+  background-image: radial-gradient(#a0cede22 0.8px, transparent 0.9px);
   background-size: 21px 21px;
   mask-image: linear-gradient(110deg, black, transparent, black);
 }
@@ -324,7 +324,7 @@ canvas:active {
 .map select,
 .tools {
   border: 1px solid #ffffff26;
-  background: #211f39de;
+  background: #162c3dde;
   color: #fafaff;
   backdrop-filter: blur(9px);
   border-radius: 9px;
@@ -376,7 +376,7 @@ canvas:active {
   position: absolute;
   top: -36px;
   background: #faf9ff;
-  color: #17152e;
+  color: #102232;
   white-space: nowrap;
   padding: 5px 9px;
   border-radius: 6px;
@@ -392,7 +392,7 @@ canvas:active {
   position: absolute;
   bottom: 21px;
   left: 19px;
-  color: #eae6fe;
+  color: #e5f3ff;
   gap: 14px;
   font-size: 12px;
 }
@@ -489,7 +489,7 @@ dialog {
   max-height: 86dvh;
 }
 dialog::backdrop {
-  background: #0c0a274f;
+  background: #0c19255c;
   backdrop-filter: blur(4px);
 }
 input,
@@ -766,5 +766,180 @@ body.focus {
   }
   .handoff:nth-child(odd):before {
     content: none;
+  }
+}
+
+/* Record review and onboarding */
+.recordTop {
+  gap: 12px;
+}
+.mapHint {
+  position: absolute;
+  z-index: 1;
+  top: 15px;
+  left: 18px;
+  font-size: 12px;
+  color: #cfdeeb;
+  pointer-events: none;
+}
+.map .pin.chosen:after {
+  pointer-events: none;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0 20px;
+  margin: 0;
+  padding: 6px 14px;
+  background: var(--side);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.facts dt,
+.facts dd {
+  padding: 9px 0;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+#coach {
+  position: fixed;
+  inset: auto;
+  width: min(360px, 94vw);
+  margin: 0;
+  box-shadow: 0 20px 80px #04162440;
+  max-height: calc(100dvh - 24px);
+  padding: 21px;
+}
+#coach::backdrop {
+  background: rgba(10, 24, 36, 0.56);
+  backdrop-filter: none;
+  clip-path: var(--hole);
+}
+#coach p {
+  line-height: 1.6;
+}
+#coach .between > button:not(.primary) {
+  padding: 5px 0;
+  font-size: 13px;
+  color: var(--accent);
+}
+body:has(#coach[open]) {
+  overflow: hidden;
+}
+#rail .brand {
+  min-height: 63px;
+}
+#rail .cap {
+  padding-top: 20px;
+}
+#bar .tourBtn {
+  margin: 0 6px;
+}
+.tag {
+  font-weight: 550;
+}
+.heading .seg {
+  border: 1px solid var(--line);
+}
+.panel,
+.map {
+  border-radius: 12px;
+}
+#rail .node {
+  padding-bottom: 4px;
+}
+#rail button {
+  font-size: 14px;
+}
+#bar .search {
+  max-width: 405px;
+}
+#bar .sample {
+  color: var(--muted);
+  background: transparent;
+}
+@media (max-width: 760px) {
+  #bar .sample {
+    position: absolute;
+    top: 70px;
+    right: 10px;
+  }
+  #bar .search {
+    min-width: 45px;
+    gap: 5px;
+  }
+  #bar .tourBtn {
+    white-space: nowrap;
+  }
+  .heading .actions {
+    gap: 8px;
+  }
+  .heading .seg button {
+    padding: 6px 8px;
+  }
+  .heading .seg svg {
+    display: none;
+  }
+  .mapHint {
+    font-size: 11px;
+    left: 12px;
+  }
+  .focus #bar .sample {
+    display: none;
+  }
+}
+@media (max-width: 470px) {
+  .heading .actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .heading .seg button {
+    padding: 6px;
+  }
+  #bar .tourBtn svg {
+    display: none;
+  }
+  .heading .primary {
+    padding: 8px;
+  }
+  .heading .primary svg {
+    display: none;
+  }
+}
+#coach label {
+  font-weight: 550;
+  font-size: 13px;
+}
+#coach input {
+  margin-top: 7px;
+  accent-color: var(--accent);
+  font-weight: 400;
+}
+#coach input[type="range"] {
+  padding: 0;
+  cursor: ew-resize;
+}
+#coach .cap {
+  font-size: 10px;
+}
+#coach .btn {
+  flex-shrink: 0;
+}
+@media (max-height: 650px) {
+  #coach {
+    padding: 14px;
+  }
+  #coach .stack {
+    gap: 8px;
+  }
+  #coach p {
+    font-size: 13px;
   }
 }

@@ -2,7 +2,13 @@
 
 Run `node desktop/cerebrum-v12/build.mjs desktop/cerebrum-v12/preview.html` from the repo root, then open the generated file. No server, network requests or live writes. The build embeds the existing brain mesh. The names, study results, timestamps, evidence and permissions are fictitious. Refresh to reset.
 
-Start on **A dedicated inbox**. Open **Decision · D04** → **M23** → **Reading patterns**. Open **Trail**, drag the date to Dec 3 and compare it with Dec 12. T41 passes from Rivet to Iris. Iris completes it; the follow-up belongs to Mira under a different ID. Search Messages for “both trials” to enter from the opposite direction.
+Start on **A dedicated inbox**. Open **Decision · D04** → **M23** → **Reading patterns**. Open **Audit trail**, drag the date to Dec 3 and compare it with Dec 12. T41 passes from Rivet to Iris. Iris completes it; the follow-up belongs to Mira under a different ID. Search Messages for “both trials” to enter from the opposite direction.
+
+## Guided walkthrough
+
+Use **Guided tour** in the toolbar. The eight steps demonstrate the selected point, record status, source decision, handoff, time cutoff, message search, citation and setup. Drag the practice slider to Dec 12 and search for “both trials”. Back revisits a step; Escape or End tour restores your previous view. Try setup opens a separate simulation.
+
+**Connect agent** distinguishes local tools, remote clients and separate SAGE nodes. The local and remote examples show identity, scope and proposed access before adding Atlas to the in-memory roster. No tool is configured and no credentials are requested. **Inspect record** explains confidence separately from commitment. Sample sharing is a domain-level illustration, not an effective permission calculation.
 
 ## Evidence model for the live build
 
@@ -23,11 +29,11 @@ Baseline: [dashboard router](../../web/static/js/app.js#L15843), [native attachm
 | Tasks | Tasks | Inspect, complete, reopen a sample | Board, create, assign, claim, filter, historical event receipts |
 | Pipeline | Messages | Search sender, recipient, text and ID; open citations and trail | Inbox/outbox, send, reply, close, session claim, handoff, receipt and retention behavior |
 | Import | Import | Seven source entries | Parse, preview, validate, progress, errors, restore and deduplication |
-| Network | Agents | Author drill-down | Enrollment, provider wizards, connection tests, remote setup, activity, recovery, removal |
+| Network | Agents | Author drill-down and local / remote setup simulation | Enrollment, provider wizards, connection tests, remote setup, activity, recovery, removal |
 | Access | Access controls | Preview a sample domain grant and revoke | Agent matrix, groups, federation permissions, review queue, pending edits and effective permission checks |
 | Federation | Sharing & sync | Entry points, sample shared domain | Host/join, identity checks, grants, Copy, groups, routing, revocation, offline reconnect |
 | Overview | My Mac → Node health | Entry points | Live health, ledger, agents, chain activity, recovery and updates |
 | Settings | Settings | Appearance and seven original sections represented | Connection, recall, encryption, maintenance, gate, updates, all model and accessibility controls |
-| Cross-cutting | Help, startup, recovery | Navigation, sample theme switch | Help content, lock/unlock, setup, permissions, login, updates, fallback, VoiceOver, motion and zoom |
+| Cross-cutting | Help, startup, recovery | Navigation, theme switch, guided tour | Help content, lock/unlock, setup, permissions, login, updates, fallback, VoiceOver, motion and zoom |
 
 The source uses fixed, trusted sample strings. Do not substitute remote HTML or agent content into these templates. Port approved interactions to the application renderer with text escaping and existing authorization checks.

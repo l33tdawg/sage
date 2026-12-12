@@ -33,9 +33,9 @@ const ic = (a, i, name) =>
   `<button class="ico" data-do="${a}" title="${name}" aria-label="${name}">${icon(i)}</button>`;
 const dot = (c) => `<i class="dot" style="--c:${c}"></i>`;
 const colors = {
-  Design: "#aa89ff",
-  Engineering: "#47cabb",
-  Research: "#ffad68",
+  Design: "#58aaff",
+  Engineering: "#43c6a5",
+  Research: "#f5aa46",
 };
 const memories = [
   [
@@ -207,7 +207,7 @@ let selected = 0,
   yaw = 0,
   pitch = 0,
   zoom = 1;
-const page = () => location.hash.slice(2).split("?")[0] || "brain";
+const page = () => tourView || location.hash.slice(2).split("?")[0] || "brain";
 const rail = $("#rail"),
   main = $("#main"),
   modal = $("dialog");
@@ -559,11 +559,10 @@ function navigation() {
   const nav = (k) =>
     `<button data-do="go:${k}" ${page() === k ? 'aria-current="page"' : ""}>${icon(k)}${names[k]}${k === "pipeline" && !read ? '<span class="count">1</span>' : ""}</button>`;
   rail.innerHTML =
-    `<div class="brand row"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#6945d6"/><g transform="translate(4 4)" stroke="white" fill="none" stroke-width="1.65"><path d="${paths.federation}"/></g></svg>SAGE<span>12</span></div>` +
+    `<div class="brand row"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#17324b"/><g transform="translate(4 4)" stroke="white" fill="none" stroke-width="1.65"><path d="${paths.federation}"/></g></svg>SAGE<span>12</span></div>` +
     Object.entries({
-      Workspace: ["brain", "search", "import"],
-      Work: ["tasks", "pipeline"],
-      Manage: ["network", "access", "federation"],
+      Workspace: ["brain", "search", "tasks", "pipeline", "import"],
+      Governance: ["network", "access", "federation"],
     })
       .map(
         ([name, keys]) =>
@@ -572,7 +571,7 @@ function navigation() {
       .join("") +
     `<div style="flex:1;min-height:28px"></div>${nav("settings")}${nav("help")}<button class="node" data-do="go:overview">${dot("#32b687")}<span class="grow">My Mac<br><small>Node health</small></span>${icon("right", 15)}</button>`;
   $("#bar").innerHTML =
-    `<span id="menu">${ic("menu", "list", "Menu")}</span>${ic("back", "back", "Go back")}${ic("forward", "right", "Go forward")}<button class="search" data-do="find">${icon("search", 16)}Find anything<kbd>⌘ K</kbd></button><span class="chip">Sample data</span>${ic("theme", "theme", "Switch theme")}`;
+    `<span id="menu">${ic("menu", "list", "Menu")}</span>${ic("back", "back", "Go back")}${ic("forward", "right", "Go forward")}<button class="search" data-do="find">${icon("search", 16)}<span>Search<span class="wide"> memories & messages</span></span><kbd>⌘ K</kbd></button><span class="chip sample">Sample data</span>${btn("tour", icon("guide", 16) + "Guided tour", "btn tourBtn")}${ic("theme", "theme", "Switch theme")}`;
 }
 function entry(
   action,
@@ -617,15 +616,16 @@ function inspector() {
   const ev = records.filter((e) => e.supports === selected);
   const backlinks = records.filter((e) => e.refs?.includes(selected));
   return `<section class="panel stack inspector" aria-label="Selected memory">
- <div class="between"><span class="cap">R${100 - selected} · ${type}</span><span class="tag">✓ Committed</span></div>
+ <div class="recordTop stack"><div class="between"><span class="cap">R${100 - selected} · ${type}</span><span class="tag">● Committed</span></div>
  <div class="row"><span class="chip">${dot(colors[d])} &nbsp;${d}</span><small>${time} · ${conf}% confidence</small></div><h2>${title}</h2><p class="detail">${body}</p>
  <div class="between">${btn("agent:" + a, `<span class="badge">${a[0]}</span>By ${a}`, "link")}
  ${btn("scope:" + d, icon(allowed.has(d) ? "federation" : "lock", 14) + (allowed.has(d) ? "Studio Mac" : "Local only"), "btn")}</div>
- <hr><div class="cap">Subject thread</div>
+ ${btn("record", icon("note", 15) + "Inspect record", "btn")}
+ </div><hr><div class="cap">Subject thread</div>
  <h3>${threads[th]}</h3><div class="row">${people.map((p) => btn("person:" + p, p, "chip")).join("")}</div>
- ${btn("trace:" + selected, icon("overview", 16) + "Audit trail · " + records.length + " events", "btn primary")}
+ ${btn("trace:" + selected, icon("overview", 16) + "Trace history · " + records.length + " events", "btn primary")}
  ${mode === "trace" ? btn("focusThread:" + th, "Show thread on brain", "btn") : ""}
- ${ev.length ? `<div><div class="cap">Supporting records</div>${ev.map((e) => entry("event:" + ledger.indexOf(e), e.kind + " · " + e.id, eventLabel(e), icon(e.to ? "pipeline" : "note", 16))).join("")}</div>` : ""}
+ ${ev.length ? `<div class="sources"><div class="cap">Supporting records</div>${ev.map((e) => entry("event:" + ledger.indexOf(e), e.kind + " · " + e.id, eventLabel(e), icon(e.to ? "pipeline" : "note", 16))).join("")}</div>` : ""}
  ${backlinks.length ? `<div><div class="cap">Cited by</div>${backlinks.map((e) => entry("event:" + ledger.indexOf(e), e.kind + " · " + e.id, eventLabel(e), icon(e.to ? "pipeline" : "note", 16))).join("")}</div>` : ""}
  <div><div class="cap">Connected memories</div>${
    links
@@ -686,7 +686,7 @@ function transport() {
  <div class="timebar">
  <div class="ticks">${seq.map((n, j) => `<i style="--x:${(100 * j) / Math.max(1, seq.length - 1)}%;--n:${ledger.filter((e) => e.day === n).length};--c:${j <= i ? "var(--accent)" : "var(--line)"}"></i>`).join("")}</div>
  <input type="range" id="scrub" min="0" max="${seq.length - 1}" value="${i}" aria-label="Explore through date" aria-valuetext="${dates[cut]}">
- <div class="between"><small>${dates[seq[0]]}</small><small>Scroll to travel through time</small><small>${dates[seq.at(-1)]}</small></div></div>`;
+ <div class="between"><small>${dates[seq[0]]}</small><small>Drag to see earlier records</small><small>${dates[seq.at(-1)]}</small></div></div>`;
 }
 function legend() {
   return `<div class="row legend">${[...new Set(shown().map((i) => memories[i][1]))].map((d) => `<span>${dot(colors[d])} &nbsp;${d}</span>`).join("")}</div>`;
@@ -694,15 +694,15 @@ function legend() {
 function home() {
   return (
     heading(
-      "Cerebrum",
-      `<div class="seg">${["brain", "list", "trace"].map((k) => btn("mode:" + k, icon(k === "trace" ? "overview" : k, 16) + { brain: "Brain", list: "List", trace: "Trail" }[k], mode === k ? "on" : "")).join("")}</div>` +
-        btn("go:import", icon("import", 15) + "Import"),
+      "Memory",
+      `<div class="seg">${["brain", "list", "trace"].map((k) => btn("mode:" + k, icon(k === "trace" ? "overview" : k, 16) + { brain: "Brain", list: "List", trace: "Audit trail" }[k], mode === k ? "on" : "")).join("")}</div>` +
+        btn("connect", icon("plus", 15) + "Connect agent", "btn primary"),
     ) +
     `<div class="layout"><div class="grow">
  <div class="toolbar row actions"><select id="thread" aria-label="Subject thread"><option value="-1">All threads</option>${threads.map((t, i) => `<option value="${i}" ${thread === i ? "selected" : ""}>${t}</option>`).join("")}</select>${filter()}${btn("resetAll", "Reset", "link")}</div>
  ${
    mode === "brain"
-     ? `<div class="map"><canvas aria-label="Rotatable memory map. Use arrow keys to turn the model." tabindex="0"></canvas><div id="pins"></div>
+     ? `<div class="map"><canvas aria-label="Rotatable memory map. Use arrow keys to turn the model." tabindex="0"></canvas><div class="mapHint">Select a point to inspect · Drag to rotate</div><div id="pins"></div>
  <div id="legend">${legend()}</div><div class="tools row">${ic("out", "minus", "Zoom out")}${ic("in", "plus", "Zoom in")}${ic("reset", "reset", "Reset view")}${ic("expand", "expand", "Toggle focus view")}</div></div>`
      : ""
  }
@@ -763,7 +763,7 @@ function draw() {
   ctx.globalCompositeOperation = "lighter";
   for (const vert of verts) {
     const [x, y, z] = project(vert);
-    ctx.fillStyle = z > 0 ? "#ad90ff" : "#7964eb";
+    ctx.fillStyle = z > 0 ? "#a4d7ea" : "#5596bf";
     ctx.globalAlpha = 0.19 + (0.33 * (z + 1)) / 2;
     ctx.fillRect(x, y, 1.12 * r ** 0.15, 1.12 * r ** 0.15);
   }
@@ -784,7 +784,7 @@ function draw() {
       const [endX, endY] = coords[to];
       const active = i === selected || to === selected;
       ctx.lineWidth = active ? 1.8 : 1;
-      ctx.strokeStyle = active ? "#d5c8ffdc" : "#97a0f877";
+      ctx.strokeStyle = active ? "#e1f7ffde" : "#89b8d48e";
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.quadraticCurveTo((x + endX) / 2, (y + endY) / 2 - 38, endX, endY);
@@ -848,10 +848,11 @@ function show() {
   let k = page();
   if (!Object.hasOwn(names, k)) k = "brain";
   if (k === "brain") main.innerHTML = home();
+  else if (k === "network") main.innerHTML = agentPage();
   else if (k === "search")
     main.innerHTML =
       heading("Search") +
-      `<div class="layout"><div class="stack"><input type="search" id="query" aria-label="Search memories" placeholder="Search by text, domain, agent or type"><div id="results">${results("")}</div></div>${inspector()}</div>`;
+      `<div class="layout"><div class="stack"><input type="search" id="query" aria-label="Search memories" placeholder="Search memories and messages by text or agent"><div id="results">${results("")}</div></div>${inspector()}</div>`;
   else if (k === "tasks")
     main.innerHTML =
       heading("Tasks") +
@@ -878,10 +879,12 @@ function show() {
         .map(eventRow)
         .join("") +
       "</div></section>";
+
   draw();
 }
 function dialog(title, content) {
   modal.innerHTML = `<div class="stack"><div class="between"><h2>${title}</h2>${ic("close", "close", "Close")}</div>${content}</div>`;
+  modal.setAttribute("aria-label", title);
   if (!modal.open) modal.showModal();
   modal.querySelector("input, .primary")?.focus();
 }
@@ -923,6 +926,20 @@ function run(a) {
     document.body.classList.remove("focus");
   timelineAction(cmd, arg);
   switch (cmd) {
+    case "connect":
+      if (arg === "remove") {
+        sampleAgents.delete("Atlas");
+        go("network");
+        break;
+      }
+      connection(arg);
+      break;
+    case "tour":
+      startTour();
+      break;
+    case "record":
+      recordDetails();
+      break;
     case "order":
       newest = !newest;
       $('[data-do="order"]').textContent = newest
@@ -977,6 +994,8 @@ function run(a) {
       show();
       break;
     case "preview":
+      if (["Connect an AI tool", "Add an agent"].includes(arg))
+        return connection();
       if (arg === "Appearance") return run("theme");
       if (arg === "Search memories") return go("search");
       if (
@@ -997,6 +1016,14 @@ function run(a) {
       );
       break;
     case "agent":
+      if (arg === "Atlas")
+        return dialog(
+          "Atlas",
+          facts([
+            ["Sample identity", sampleAgents.get("Atlas")],
+            ["Real access", "None"],
+          ]) + btn("connect:remove", "Remove sample identity", "btn"),
+        );
       dialog(
         arg,
         `<p>Memories recorded by ${arg}</p><div>${memories.map((m, i) => (m[2] === arg ? row(i) : "")).join("")}</div>${btn("go:access", "Review access controls")}`,
@@ -1054,7 +1081,7 @@ document.addEventListener("click", (e) => {
   if (!action) return;
   const keyboard = !e.detail;
   run(action);
-  if (keyboard && !modal.open) {
+  if (keyboard && !modal.open && !coach.open) {
     const match = Array.from(document.querySelectorAll("button[data-do]")).find(
       (b) => b.dataset.do === action && b.offsetWidth,
     );
@@ -1156,7 +1183,7 @@ let wheelAt = 0;
 document.addEventListener(
   "wheel",
   (e) => {
-    if (!e.target.closest("#transport") || e.ctrlKey) return;
+    if (coach.open || !e.target.closest("#transport") || e.ctrlKey) return;
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
     if (!delta) return;
     e.preventDefault();
@@ -1219,6 +1246,7 @@ function timelineAction(cmd, arg) {
 
 document.onchange = filterChange;
 document.onkeydown = (e) => {
+  if (coach.open || modal.open) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     run("find");
@@ -1252,9 +1280,11 @@ document.onpointermove = (e) => {
 };
 window.onhashchange = () => {
   pause();
+  if (coach.open) exitGuide();
   document.body.classList.remove("focus");
   show();
   window.scrollTo(0, 0);
 };
+/*GUIDE*/
 window.onresize = draw;
 show();
