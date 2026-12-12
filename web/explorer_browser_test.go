@@ -66,6 +66,15 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			Payload: payload, Status: "pending", CreatedAt: stamp, ExpiresAt: stamp.Add(time.Hour),
 		}))
 	}
+	// These sort between fixture-review-100 and fixture-099. Neither
+	// Aster's task search nor the Aster/Birch conversation should page
+	// through this unrelated traffic.
+	for i := 0; i < 101; i++ {
+		require.NoError(t, db.InsertPipeline(taskCtx, &store.PipelineMessage{
+			PipeID: fmt.Sprintf("fixture-other-%03d", i), FromAgent: "Mira", ToAgent: "Atlas",
+			Payload: "Unrelated project", Status: "pending", CreatedAt: stamp, ExpiresAt: stamp.Add(time.Hour),
+		}))
+	}
 	graph, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
 	require.NoError(t, err)
 	insertLineageMemory(t, db, "live", "Cedar", "Live review arrived", "review", "")

@@ -597,12 +597,13 @@
       find('.mx-evidence input[type="search"]'),
     );
     await until("visible totals beyond the first page", () =>
-      find(".mx-totals")?.textContent.includes("101 retained"),
+      find(".mx-totals")?.textContent.includes("202 retained"),
     );
     lookup.value = "Original evaluation";
     lookup.dispatchEvent(new Event("input", { bubbles: true }));
-    await until("no match on the unfiltered first page", () =>
-      !find(".mx-evidence details") && button("Search older messages"),
+    await until(
+      "no match on the unfiltered first page",
+      () => !find(".mx-evidence details") && button("Search older messages"),
     );
     const delivery = () =>
       find('.mx-evidence select[aria-label="Delivery status"]');

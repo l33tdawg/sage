@@ -225,7 +225,7 @@ func (h *DashboardHandler) pipelineVisibility() func(string, string) bool {
 func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
-	scoped := q.Has("agent_id") || q.Has("direction")
+	scoped := q.Has("agent_id") || q.Has("direction") || q.Has("peer_id")
 	if q.Has("history") || q.Has("cursor") || scoped {
 		status := q.Get("status")
 		if q.Get("history") != "1" || (q.Has("status") && (len(q["status"]) != 1 ||
@@ -251,9 +251,9 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 			response["status"] = status
 		}
 		if scoped {
-			p := store.PipelineParticipant{AgentID: q.Get("agent_id"), Direction: q.Get("direction")}
-			if len(q["agent_id"]) != 1 || len(q["direction"]) != 1 || strings.TrimSpace(p.AgentID) == "" ||
-				(p.Direction != "sent" && p.Direction != "received") {
+			p := store.PipelineParticipant{AgentID: q.Get("agent_id"), Direction: q.Get("direction"), PeerID: q.Get("peer_id")}
+			if len(q["agent_id"]) != 1 || len(q["direction"]) != 1 || !p.Valid() ||
+				(q.Has("peer_id") && (len(q["peer_id"]) != 1 || p.Direction != "conversation")) {
 				writeError(w, http.StatusBadRequest, "Invalid agent history request")
 				return
 			}
@@ -267,8 +267,11 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 				return
 			}
 			allowed, all := h.resolveAgentRBAC(r)
-			if (!all && !slices.Contains(allowed, p.AgentID)) ||
-				!slices.ContainsFunc(agents, func(a store.OnChainAgent) bool { return a.AgentID == p.AgentID }) {
+			available := func(id string) bool {
+				return (all || slices.Contains(allowed, id)) &&
+					slices.ContainsFunc(agents, func(a store.OnChainAgent) bool { return a.AgentID == id })
+			}
+			if !available(p.AgentID) || (p.PeerID != "" && !available(p.PeerID)) {
 				writeError(w, http.StatusNotFound, "Agent unavailable")
 				return
 			}

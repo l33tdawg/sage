@@ -242,6 +242,7 @@ func TestPipelineParticipantHistory(t *testing.T) {
 		require.Equal(t, req.URL.Query().Get("status"), body.Status)
 		require.Equal(t, agent, body.Participant.AgentID)
 		require.Equal(t, req.URL.Query().Get("direction"), body.Participant.Direction)
+		require.Equal(t, req.URL.Query().Get("peer_id"), body.Participant.PeerID)
 		require.Len(t, body.Items, 1)
 		return body.Items[0], body.Next
 	}
@@ -264,10 +265,36 @@ func TestPipelineParticipantHistory(t *testing.T) {
 			require.Equal(t, "a", last.PipeID)
 		}
 	}
-	// Claim the two oldest local messages. Newer pending messages and
+	// Only the local direct exchange qualifies, including the reverse direction.
+	require.NoError(t, f.sql.InsertPipeline(context.Background(), &store.PipelineMessage{
+		PipeID: "0", FromAgent: peer, ToAgent: agent, Status: "pending", Payload: "retained reply", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}))
+	base := "agent_id=" + agent
+	pair := base + "&direction=conversation&peer_id=" + peer
+	first, next := read("current-root", pair, 200)
+	require.Equal(t, "b", first.PipeID)
+	require.NotEmpty(t, next)
+	read("member", pair+"&cursor="+next, 403)
+	read("current-root", base+"&direction=conversation&peer_id="+f.ids["inactive"]+"&cursor="+next, 404)
+	last, end := read("current-root", pair+"&cursor="+next, 200)
+	require.Equal(t, "0", last.PipeID)
+	require.Empty(t, end)
+	for _, invalid := range []string{base + "&direction=conversation", pair + "&peer_id=" + peer, base + "&direction=conversation&peer_id=" + agent, base + "&direction=local&peer_id=" + peer, "peer_id=" + peer} {
+		read("current-root", invalid, 400)
+	}
+	// Claim two local messages. Newer pending messages and
 	// federated ID collisions must not consume the requested slot.
 	require.NoError(t, f.sql.ClaimPipeline(context.Background(), "a", agent))
 	require.NoError(t, f.sql.ClaimPipeline(context.Background(), "b", peer))
+	local, localNext := read("current-root", base+"&direction=local&status=claimed", 200)
+	require.Equal(t, "b", local.PipeID)
+	require.NotEmpty(t, localNext)
+	local, end = read("current-root", base+"&direction=local&status=claimed&cursor="+localNext, 200)
+	require.Equal(t, "a", local.PipeID)
+	require.Empty(t, end)
+	claimed, end := read("current-root", pair+"&status=claimed", 200)
+	require.Equal(t, "b", claimed.PipeID)
+	require.Empty(t, end)
 	for direction, id := range map[string]string{"received": "a", "sent": "b"} {
 		q := "agent_id=" + agent + "&direction=" + direction + "&status=claimed"
 		got, next := read("current-root", q, 200)

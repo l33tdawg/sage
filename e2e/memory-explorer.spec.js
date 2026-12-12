@@ -1453,38 +1453,45 @@ test("connections separate peer direction, authorship and exact local message re
     payload: "Review " + taskId,
     result: "Confirmed",
   };
-  await page.route("**/dashboard/pipeline?**", (r) =>
-    r.fulfill({
+  const participant = {
+    agent_id: "Lin",
+    direction: "conversation",
+    peer_id: "Mira",
+  };
+  let fault = "wrong sender";
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    const params = Object.fromEntries(new URL(r.request().url()).searchParams);
+    expect(params).toMatchObject(participant);
+    const bad = { ...message, pipe_id: "other", payload: "unrelated content" };
+    if (fault === "wrong sender") bad.from_agent = "Mira2";
+    if (fault === "remote") bad.destination_chain_id = "other";
+    return r.fulfill({
       json: {
-        items: [
-          message,
-          {
-            ...message,
-            pipe_id: "other",
-            from_agent: "Mira2",
-            payload: "wrong sender",
-          },
-          {
-            ...message,
-            pipe_id: "remote",
-            destination_chain_id: "other",
-            payload: "remote copy",
-          },
-        ],
+        participant:
+          fault === "wrong peer"
+            ? { ...participant, peer_id: "Atlas" }
+            : participant,
+        items: fault ? [message, bad] : [message],
         has_more: false,
       },
-    }),
-  );
+    });
+  });
   await page.getByText("Agent connections", { exact: true }).click();
   const panel = page.locator(".mx-channels");
   await expect(panel).toContainText("3 sent · 1 received · 1 peer");
   await expect(panel).toContainText("Partial results");
   await expect(panel).not.toContainText("hidden");
   await expect(panel.getByText("Show on map")).toBeVisible();
-  await panel.getByText("Search conversation").click();
+  const conversation = panel.getByText("Search conversation");
+  await conversation.press("Enter");
   const dialog = page.locator(".mx-evidence:not(.mx-channels)");
+  for (const next of ["remote", "wrong peer", ""]) {
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.locator("details")).toHaveCount(0);
+    fault = next;
+    await dialog.getByRole("button", { name: "Try again" }).click();
+  }
   await expect(dialog.locator("details")).toHaveCount(1);
-  await expect(dialog).not.toContainText("remote copy");
   await dialog.getByRole("searchbox").fill("Confirmed");
   await dialog.locator("summary").click();
   await dialog.getByText(/mentions memory ID/).click();
@@ -2370,6 +2377,7 @@ test("exact board card reopens old work without guessing by title and returns to
 test("handoff message search separates local participants from task ID references and rechecks access", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
   await open(page, evidenceGraph);
   const event = {
     sequence: "123",
@@ -2411,6 +2419,8 @@ test("handoff message search separates local participants from task ID reference
       to_agent: "Atlas",
       pipe_id: "pipe-001",
       payload: "Unrelated discussion",
+      status: "completed",
+      completion_kind: "closed_without_reply",
     };
     const items =
       n === 0
@@ -2436,12 +2446,24 @@ test("handoff message search separates local participants from task ID reference
               pipe_id: "older-" + n,
               from_agent: "Atlas",
               to_agent: "Mira",
+              completion_kind: undefined,
               result: n === 2 ? `Final decision ${taskId}` : "Final decision",
             },
           ];
+    const scoped = params.has("agent_id");
+    const participant = scoped
+      ? { agent_id: "Atlas", direction: "conversation", peer_id: "Mira" }
+      : undefined;
     if (revokeDuringSearch) denied = true;
     return route.fulfill({
-      json: { items, has_more: n < 2, next_cursor: n < 2 ? String(n + 1) : "" },
+      json: {
+        participant,
+        items: scoped
+          ? items.filter((m) => m.from_agent !== "Mira-2" && !m.source_chain_id)
+          : items,
+        has_more: n < 2,
+        next_cursor: n < 2 ? String(n + 1) : "",
+      },
     });
   });
   const dialog = page.getByRole("dialog");
@@ -2451,19 +2473,31 @@ test("handoff message search separates local participants from task ID reference
   await expect(dialog).toContainText("Atlas ↔ Mira");
   await expect(dialog.locator("summary")).toHaveCount(2);
   await expect(dialog).not.toContainText("Private remote");
-  await dialog.locator("summary").first().click();
-  await expect(dialog).toContainText("Participant match only");
+  const first = dialog.locator("summary").first();
+  await expect(first).toContainText("Participant match only");
+  await expect(first).toContainText("Closed without reply");
+  await first.press("Enter");
+  await expect(dialog.getByText("Unrelated discussion").first()).toBeVisible();
   await dialog.getByRole("checkbox").check();
   await expect(dialog.locator("summary")).toHaveCount(0);
   await dialog.getByRole("searchbox").fill("Final decision");
   await button("Search older messages").click();
   await expect(dialog.locator("summary")).toHaveCount(1);
-  await dialog.locator("summary").click();
-  await expect(dialog).toContainText("Message or reply mentions memory ID");
+  await expect(first).toContainText("Message or reply mentions memory ID");
+  await expect(first).not.toContainText("Closed without reply");
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await first.press("Enter");
+  const pair = {
+    agent_id: "Atlas",
+    direction: "conversation",
+    peer_id: "Mira",
+  };
   expect(requests).toEqual([
-    { history: "1", limit: "100" },
-    { history: "1", limit: "25", cursor: "1" },
-    { history: "1", limit: "25", cursor: "2" },
+    { ...pair, history: "1", limit: "100" },
+    { ...pair, history: "1", limit: "25", cursor: "1" },
+    { ...pair, history: "1", limit: "25", cursor: "2" },
   ]);
   await button("Back to ownership").click();
   await expect(button("Search handoff messages")).toBeFocused();

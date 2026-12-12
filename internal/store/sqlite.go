@@ -7316,6 +7316,22 @@ func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor
 type PipelineParticipant struct {
 	AgentID   string `json:"agent_id"`
 	Direction string `json:"direction"`
+	PeerID    string `json:"peer_id,omitempty"`
+}
+
+// Valid keeps a missing conversation endpoint from widening into one-agent history.
+func (p PipelineParticipant) Valid() bool {
+	if strings.TrimSpace(p.AgentID) == "" {
+		return false
+	}
+	switch p.Direction {
+	case "sent", "received", "local":
+		return p.PeerID == ""
+	case "conversation":
+		return strings.TrimSpace(p.PeerID) != "" && p.AgentID != p.PeerID
+	default:
+		return false
+	}
 }
 
 func (s *SQLiteStore) ListAgentPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool, participant PipelineParticipant) ([]*PipelineMessage, string, error) {
@@ -7324,8 +7340,7 @@ func (s *SQLiteStore) ListAgentPipelineHistory(ctx context.Context, limit int, c
 
 // ReadPipelineHistory applies delivery and local endpoint filters before paging.
 func (s *SQLiteStore) ReadPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool, participant *PipelineParticipant, status string) ([]*PipelineMessage, string, error) {
-	if limit < 1 || limit > 100 || visible == nil || (participant != nil &&
-		(participant.AgentID == "" || (participant.Direction != "sent" && participant.Direction != "received"))) {
+	if limit < 1 || limit > 100 || visible == nil || (participant != nil && !participant.Valid()) {
 		return nil, "", errors.New("invalid message history request")
 	}
 	return s.pipelinePage(ctx, status, limit, cursor, visible, participant)
@@ -7345,12 +7360,24 @@ func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int
 	// Scope the local endpoint only. Imported work can be received here;
 	// outbound work can be sent here, even if a remote ID collides locally.
 	if participant != nil {
-		if participant.Direction == "sent" {
+		id, peer := participant.AgentID, participant.PeerID
+		switch participant.Direction {
+		case "sent":
 			query += ` AND from_agent = ? AND source_chain_id = '' AND source_pipe_id = ''`
-		} else {
+			args = append(args, id)
+		case "received":
 			query += ` AND to_agent = ? AND destination_chain_id = '' AND (source_pipe_id = '' OR source_chain_id != '')`
+			args = append(args, id)
+		case "local", "conversation":
+			query += ` AND source_chain_id = '' AND source_pipe_id = '' AND destination_chain_id = ''`
+			if participant.Direction == "conversation" {
+				query += ` AND ((from_agent = ? AND to_agent = ?) OR (from_agent = ? AND to_agent = ?))`
+				args = append(args, id, peer, peer, id)
+			} else {
+				query += ` AND (from_agent = ? OR to_agent = ?)`
+				args = append(args, id, id)
+			}
 		}
-		args = append(args, participant.AgentID)
 	}
 	if cursor != "" {
 		if len(cursor) > 1024 {

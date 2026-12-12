@@ -827,6 +827,7 @@ export async function fetchPipeline(params = {}) {
     if (params.participant) {
         q.set('agent_id', params.participant.agent_id);
         q.set('direction', params.participant.direction);
+        if (params.participant.peer_id) q.set('peer_id', params.participant.peer_id);
     }
     if (params.cursor) q.set('cursor', params.cursor);
     const res = await fetch(`${API_BASE}/v1/dashboard/pipeline?${q}`, { cache: 'no-store', signal: params.signal });

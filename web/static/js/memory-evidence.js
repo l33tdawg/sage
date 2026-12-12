@@ -238,7 +238,17 @@ function ids(text) {
   return new Set(text.match(/[a-zA-Z0-9_-]+/g)?.filter((s) => s.length >= 16));
 }
 function matchesParticipant(m, participant) {
-  const { agent_id, direction } = participant;
+  const { agent_id, direction, peer_id } = participant;
+  if (direction === "local" || direction === "conversation") {
+    if (m.source_chain_id || m.source_pipe_id || m.destination_chain_id)
+      return false;
+    if (direction === "local")
+      return m.from_agent === agent_id || m.to_agent === agent_id;
+    return (
+      (m.from_agent === agent_id && m.to_agent === peer_id) ||
+      (m.from_agent === peer_id && m.to_agent === agent_id)
+    );
+  }
   if (m.source_pipe_id && !m.source_chain_id) return false;
   return direction === "sent"
     ? !m.source_chain_id && m.from_agent === agent_id
@@ -348,6 +358,13 @@ async function messagePage(
   participant,
 ) {
   const { path, query, only, scan } = attempt;
+  const scope = pair
+    ? {
+        agent_id: pair[0],
+        direction: pair.length === 1 ? "local" : "conversation",
+        peer_id: pair[1],
+      }
+    : participant;
   let cursor = path.at(-1);
   const visited = new Set(path);
   let checked = 0;
@@ -364,7 +381,7 @@ async function messagePage(
       limit,
       cursor,
       signal,
-      participant,
+      participant: scope,
       status: attempt.status,
     });
     if (
@@ -375,10 +392,12 @@ async function messagePage(
         (returnedStatus !== attempt.status ||
           typeof more !== "boolean" ||
           items.some((m) => m.status !== attempt.status))) ||
-      (participant &&
-        (returned?.agent_id !== participant.agent_id ||
-          returned?.direction !== participant.direction ||
-          items.some((m) => !matchesParticipant(m, participant)))) ||
+      (scope &&
+        (returned?.agent_id !== scope.agent_id ||
+          returned?.direction !== scope.direction ||
+          returned?.peer_id !== scope.peer_id ||
+          typeof more !== "boolean" ||
+          items.some((m) => !matchesParticipant(m, scope)))) ||
       typeof next !== "string" ||
       next.length > 1024 ||
       (next && visited.has(next)) ||
@@ -387,21 +406,7 @@ async function messagePage(
     )
       throw Error("Invalid history page");
     checked += items.length;
-    // Match the local synapse aggregation, never provider names, payload
-    // mentions or a federated agent with the same identifier.
-    const channel = pair
-      ? items.filter(
-          (m) =>
-            !m.source_chain_id &&
-            !m.source_pipe_id &&
-            !m.destination_chain_id &&
-            (pair.length === 1
-              ? m.from_agent === pair[0] || m.to_agent === pair[0]
-              : (m.from_agent === pair[0] && m.to_agent === pair[1]) ||
-                (m.from_agent === pair[1] && m.to_agent === pair[0])),
-        )
-      : items;
-    const index = mentions(records, channel);
+    const index = mentions(records, items);
     if (
       !scan ||
       !next ||
@@ -872,7 +877,7 @@ function MessageSearch({
 }) {
   const { index, next, path, checked, legacy } = page;
   const results = matching(index, record, query, only, status);
-  const filtered = !!page.pair || only || !!query.trim();
+  const filtered = only || !!query.trim();
   const filter = useRef();
   useLayoutEffect(() => {
     if (page.focusFilter) filter.current?.focus();
@@ -942,8 +947,9 @@ function MessageSearch({
             ${(!m.source_chain_id && !m.source_pipe_id && m.from_name) || m.from_agent || "Unknown sender"}${" → "}${(!m.destination_chain_id && m.to_name) || m.to_agent || m.to_provider || "Unknown recipient"}
             ${(page.participant || m.source_chain_id || m.destination_chain_id) && html`<small>${messageRoute(m)}</small>`}
             <small
-              >${[m.intent, time(m.created_at), m.status].filter(Boolean).join(" · ")}</small
+              >${[m.intent, time(m.created_at), m.status === "completed" && m.completion_kind === "closed_without_reply" ? "Closed without reply" : m.status].filter(Boolean).join(" · ")}</small
             >
+            ${taskScope && html`<small>${references.length ? references[0].label : "Participant match only · No task reference found"}</small>`}
           </summary>
           <small>Message ID · ${m.pipe_id}</small>
           ${m.source_pipe_id && html`<small>Source message ID · ${m.source_pipe_id}</small>`}
@@ -962,7 +968,6 @@ function MessageSearch({
           }
           ${m.from_agent && m.to_agent && m.from_agent !== m.to_agent && !m.source_chain_id && !m.source_pipe_id && !m.destination_chain_id && html`<${CitingMemories} message=${m} unavailable=${unavailable} />`}
           ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} unavailable=${unavailable} />`}
-          ${taskScope && !references.length && html`<small>Participant match only · No task reference found</small>`}
           ${references.map(({ record: n, label }) => (taskScope || sourceScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
         </details>`,
     )}
