@@ -41,6 +41,35 @@ the bundled dashboard, without the synthetic workload. Shell RSS p95 was
 ≤1%). The second run followed trace completion. Investigate idle work on the
 release baseline; these measurements do not isolate the Explorer's cost.
 
+### Follow-up: launch versus sustained idle
+
+**December 13, 2026 · arm64 preview 11.26.1 at `a1bd716e`** · Apple M5 Max,
+128 GiB, macOS 27.2.1 (26B131). Three consecutive launches of the same staged
+app, each in a fresh home with the bundled dashboard and no synthetic workload.
+The [performance smoke](../../scripts/native-shell-macos-perf-smoke.sh) records
+12 seconds after the daemon becomes renderable, then another 30 seconds.
+[Raw shell samples](mac-idle-a1bd716e.csv) use elapsed time from each run’s
+first sample. Each observation contained one shell process.
+
+| Run | Window | Samples | CPU % p50 / p95 | RSS KiB p50 / p95 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | after_ready | 38 | 0.0 / 3.3 | 104,752 / 104,928 |
+| 1 | sustained | 95 | 0.0 / 0.0 | 98,672 / 98,720 |
+| 2 | after_ready | 38 | 0.0 / 4.1 | 104,800 / 105,072 |
+| 2 | sustained | 95 | 0.0 / 0.0 | 104,800 / 104,848 |
+| 3 | after_ready | 38 | 0.0 / 3.2 | 104,512 / 104,720 |
+| 3 | sustained | 96 | 0.0 / 0.1 | 104,480 / 104,528 |
+
+All readings above 1% fell within 1.032 s of the first sample. The 12 s
+p95 still exceeds 1% in all three runs. The sustained p95 is below 1% in
+each run; zero means below the resolution of `ps`. RSS stayed below
+204,800 KiB in both windows. These figures exclude the daemon and separate
+WebKit processes. They do not establish presented frames, dashboard readiness
+or the release baseline comparison required by the [quality gates](../../docs/native-shell-quality-gates.md).
+
+SHA-256: shell `b0c1d4860d40b6ad0755344a506e50eb40f901e0caaf98d3e3b1b527b72e5a97`;
+daemon `6a73a6567a88273998228a4b19ca310afd95cdd78a71ad72b5172aa543b3511a`.
+
 ### First-run CPU follow-up
 
 On the same machine, a static control initially reported 23.4%, 9.9% and

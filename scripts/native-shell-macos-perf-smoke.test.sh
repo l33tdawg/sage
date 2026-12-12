@@ -55,7 +55,7 @@ python3 - "${HARNESS}" <<'PY'
 import sys
 src = open(sys.argv[1]).read()
 ready = src.index('STATUS=$(query_status)')
-sampler = src.index('sample_processes &')
+sampler = src.index('measure_window 12 ')
 assert ready < sampler, "sampling must start after the daemon reports a renderable state"
 PY
 

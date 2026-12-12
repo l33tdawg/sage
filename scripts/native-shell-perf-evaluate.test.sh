@@ -101,4 +101,31 @@ if python3 "${EVAL}" "${WORK}/startup.txt" 204800 "${WORK}/lost.json" 14.8 23J a
   exit 1
 fi
 
+# Long gaps and late starts must not turn a partial observation into an
+# apparent sustained idle result, even when the remaining samples are quiet.
+python3 - "${WORK}" <<'PY'
+import pathlib, sys
+for mode in ("full", "gap", "short"):
+    with (pathlib.Path(sys.argv[1]) / (mode + ".txt")).open("w") as samples:
+        for i in range(120):
+            if (mode == "gap" and 40 <= i < 46) or (mode == "short" and i < 8):
+                continue
+            print(i / 4, "shell", 100, 1, 120000, 1.3 if i >= 110 else 0.2,
+                  sep="\t", file=samples)
+PY
+for partial in gap short; do
+  if python3 "${EVAL}" "${WORK}/${partial}.txt" 204800 "${WORK}/${partial}.json" 14.8 23J arm64 11.11.0 --sustained >"${WORK}/${partial}.out" 2>&1; then
+    echo "incomplete sustained sample passed: ${partial}" >&2
+    exit 1
+  fi
+  grep -Fq "incomplete sustained observation" "${WORK}/${partial}.out"
+done
+python3 "${EVAL}" "${WORK}/full.txt" 204800 "${WORK}/full.json" 14.8 23J arm64 11.11.0 --sustained >/dev/null
+python3 - "${WORK}/full.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["window"] == "sustained" and r["span_seconds"] == 29.75
+assert r["max_gap_seconds"] == 0.25 and r["shell_idle_cpu_percent"]["p95"] == 1.3
+PY
+
 echo "native-shell performance evaluator tests passed"

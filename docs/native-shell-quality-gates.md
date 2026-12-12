@@ -286,8 +286,15 @@ separately and excluded from the budget, but recorded for context. Sampling
 starts when the daemon reports ready. WebKit can still be loading then.
 `shell_cpu_windows` reports p95 and sample count in consecutive three-second
 intervals from the first observation to distinguish startup from ongoing work.
-The full-window CPU and RSS percentiles still include every sample. A sample
-with only the daemon is a measurement failure, not an idle shell.
+The original 12-second report (`performance.json`) keeps every sample. An
+independent 30-second follow-up (`sustained.json`) measures continued idle use
+with the same `ps` accounting and RSS ceiling. The raw files are
+`process-samples.txt` and `sustained-samples.txt`. Never pool the windows:
+later idle time could mask a launch regression. A daemon-only sample fails
+either window. The sustained observation requires at least 60 samples spanning
+29 seconds with no gap over one second. The same daemon PID and generation
+must be renderable at the end. This is a fixed observation period, not a
+WebKit readiness signal; it cannot prove that the dashboard is interactive.
 
 **Incremental shell RSS is enforced from v11.11**; settled idle CPU is recorded
 only. The threshold logic lives in `native-shell-perf-evaluate.py` so its

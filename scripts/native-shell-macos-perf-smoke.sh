@@ -230,8 +230,9 @@ PY
 # shell budget while still being recorded for context. Exact absolute executable
 # path only; never a process name.
 sample_processes() {
+  local samples_file=$1
   while :; do
-    python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${SAMPLES}" 2>/dev/null <<'PY' || true
+    python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY' || true
 import subprocess
 import sys
 import time
@@ -282,18 +283,37 @@ DAEMON_PID=$(printf '%s\n' "${STATUS}" | python3 -c 'import json,sys; print(json
 track_pid "${DAEMON_PID}"
 kill -0 "${SHELL_PID}"
 
-# Only sample once the app is renderable: the budget is a settled-state budget,
-# not a startup transient.
-sample_processes &
-SAMPLER_PID=$!
-sleep 12
-kill -TERM "${SAMPLER_PID}" 2>/dev/null || true
-wait "${SAMPLER_PID}" 2>/dev/null || true
-SAMPLER_PID=""
+# Keep the original 12 s evidence (including WebKit startup) and its RSS
+# ceiling independent of the longer observation. Never dilute an early spike
+# by pooling samples from the two runs.
+measure_window() {
+  local duration=$1 samples_file=$2 report=$3
+  shift 3
+  kill -0 "${SHELL_PID}"
+  sample_processes "${samples_file}" &
+  SAMPLER_PID=$!
+  sleep "${duration}"
+  kill -TERM "${SAMPLER_PID}" 2>/dev/null || true
+  wait "${SAMPLER_PID}" 2>/dev/null || true
+  SAMPLER_PID=""
+  kill -0 "${SHELL_PID}"
+  kill -0 "${DAEMON_PID}"
+  python3 scripts/native-shell-perf-evaluate.py \
+    "${samples_file}" "${RSS_CEILING_KIB}" "${report}" \
+    "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)" "$(uname -m)" "${EXPECTED_VERSION}" "$@"
+}
 
-python3 scripts/native-shell-perf-evaluate.py \
-  "${SAMPLES}" "${RSS_CEILING_KIB}" "${DIAGNOSTICS}/performance.json" \
-  "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)" "$(uname -m)" "${EXPECTED_VERSION}"
+measure_window 12 "${SAMPLES}" "${DIAGNOSTICS}/performance.json"
+measure_window 30 "${DIAGNOSTICS}/sustained-samples.txt" "${DIAGNOSTICS}/sustained.json" --sustained
+query_status | python3 -c '
+import json, sys
+with open(sys.argv[1]) as handle:
+    initial = json.load(handle)
+final = json.load(sys.stdin)
+if (initial["daemon_pid"] != final["daemon_pid"] or
+        initial["status"]["instance_generation"] != final["status"]["instance_generation"]):
+    raise SystemExit("daemon changed during the performance observation")
+' "${DIAGNOSTICS}/ready-status.json"
 
 stop_exact_pid "${SHELL_PID}" "${SHELL_EXECUTABLE}"
 wait "${SHELL_PID}" 2>/dev/null || true
