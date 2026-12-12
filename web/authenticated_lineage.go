@@ -87,6 +87,7 @@ func copyOrigin(ctx context.Context, reader lineageOriginReader, chain string, a
 }
 
 type lineageView struct {
+	LocalTask       bool                   `json:"local_task,omitempty"`
 	CopyOrigin      *lineageOrigin         `json:"copy_origin,omitempty"`
 	MessageCitation *store.MessageCitation `json:"message_citation,omitempty"`
 	ChainID         string                 `json:"chain_id"`
@@ -252,6 +253,9 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 	}
 	if reader, ok := h.store.(lineageOriginReader); ok {
 		view.CopyOrigin = copyOrigin(ctx, reader, chain, view.Record)
+		// Offer ownership only for a verified native task. The ownership
+		// endpoint independently checks access and the current card.
+		view.LocalTask = view.CopyOrigin == nil && anchor.MemoryType == memory.TypeTask && anchor.Status == memory.StatusCommitted
 	}
 	// Both this route and message history require the operator gate. Never
 	// use a reference to bypass the current history visibility rules.

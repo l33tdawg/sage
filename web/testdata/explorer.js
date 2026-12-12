@@ -650,9 +650,24 @@
     const restored = find('[data-tour="search"]');
     restored.value = "handoff";
     restored.dispatchEvent(new Event("input", { bubbles: true }));
-    (
-      await until("task history button", () => button("Task ownership"))
-    ).click();
+    await until("task history button", () => button("Task ownership"));
+    button("View source trail").click();
+    const trailTask = () =>
+      [...document.querySelectorAll(".mx-trail button")].find(
+        (el) => el.textContent.trim() === "Task ownership",
+      );
+    (await until("task source", trailTask)).click();
+    await until("history from source", () =>
+      find(".mx-trail .mx-changes")?.textContent.includes("Completed by Aster"),
+    );
+    button("Back to source trail").click();
+    await until(
+      "returned to task source",
+      () => document.activeElement === trailTask(),
+    );
+    find(".mx-trail").close();
+    await until("closed task source", () => !find(".mx-trail"));
+    button("Task ownership").click();
     const changes = await until("task history", () => find(".mx-changes"));
     const entries = changes.querySelectorAll("li");
     if (

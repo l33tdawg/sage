@@ -244,6 +244,16 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{record}, "total": 1})
+		case "/v1/dashboard/memory/handoff/lineage":
+			task, err := db.GetMemory(r.Context(), "handoff")
+			if err != nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(lineageView{
+				ChainID: "fixture", Record: makeLineageRecord(task, task.SubmittingAgent, true), LocalTask: true,
+				Sources: []lineageRecord{}, Derivatives: []lineageRecord{}, Signers: []string{},
+			})
 		case "/v1/dashboard/memory/one/lineage":
 			if inspections.Add(1) > 4 {
 				w.WriteHeader(http.StatusForbidden)

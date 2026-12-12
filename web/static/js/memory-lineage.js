@@ -1,4 +1,4 @@
-import { TrailMessages } from "./memory-evidence.js?v=1";
+import { Evidence, TrailMessages } from "./memory-evidence.js?v=1";
 import { Brain } from "./memory-brain.js?v=1";
 import { fetchLineage } from "./api.js?v=1";
 
@@ -221,7 +221,14 @@ function Citation({ data, unavailable }) {
     ${open && (text ? html`<blockquote>${text}</blockquote>` : html`<p role="status">Checking message access…</p>`)}
   </section>`;
 }
-function TrailBody({ data, follow, search, trigger, unavailable }) {
+function TrailBody({
+  data,
+  follow,
+  search,
+  trigger,
+  taskTrigger,
+  unavailable,
+}) {
   const { record: n, signers, sources, derivatives } = data;
   const [sourceStart, setSource] = useState(0),
     [derivedStart, setDerived] = useState(0),
@@ -295,7 +302,8 @@ function TrailBody({ data, follow, search, trigger, unavailable }) {
             </section>`)
       }
       ${data.message_citation && html`<${Citation} data=${data} unavailable=${unavailable} />`}
-      <button ref=${trigger} onClick=${search}>
+      ${localTask(data) && html`<button ref=${taskTrigger} onClick=${() => search("task")}>Task ownership</button>`}
+      <button ref=${trigger} onClick=${() => search("messages")}>
         Search messages for this record
       </button>
       <h3>Signing identities</h3>
@@ -349,16 +357,26 @@ function TrailBody({ data, follow, search, trigger, unavailable }) {
 
 // History holds identifiers only. Re-read on every step, even Back, so a
 // previous response cannot restore a source that is no longer visible.
+function localTask(data) {
+  return (
+    data.local_task === true &&
+    !data.copy_origin &&
+    data.record.status === "committed"
+  );
+}
 async function readSource(target, signal) {
   const data = checkTrail(await fetchLineage(target.id, signal), target);
+  if (target.kind === "task" && !localTask(data))
+    throw Error("Task unavailable");
   return data.record;
 }
 function SourceTrail({ record, close }) {
   const dialog = useRef(),
     title = useRef();
-  const [messages, search] = useState(null);
+  const [inspection, search] = useState(null);
+  const taskTrigger = useRef();
   const trigger = useRef(),
-    restore = useRef(false);
+    restore = useRef(null);
   const [path, setPath] = useState([{ id: record.id }]);
   const [state, setState] = useState({ loading: true });
   useLayoutEffect(() => {
@@ -368,8 +386,8 @@ function SourceTrail({ record, close }) {
   }, []);
   useLayoutEffect(() => {
     if (restore.current && !state.loading) {
-      restore.current = false;
-      trigger.current?.focus();
+      (restore.current.current || title.current)?.focus();
+      restore.current = null;
     }
   }, [state]);
   useEffect(() => {
@@ -391,21 +409,21 @@ function SourceTrail({ record, close }) {
   }, [path]);
   function focus() {
     dialog.current.scrollTop = 0;
-    title.current.focus();
+    title.current?.focus();
   }
   function move(next) {
     setState({ loading: true });
     setPath(next);
     focus();
   }
-  function openMessages() {
-    search(pin(state.data.record));
+  function inspect(kind) {
+    search({ ...pin(state.data.record), kind });
     setState({ loading: true });
     focus();
   }
   function back() {
-    restore.current = true;
-    move([...path.slice(0, -1), messages]);
+    restore.current = inspection.kind === "task" ? taskTrigger : trigger;
+    move([...path.slice(0, -1), inspection]);
     search(null);
   }
   function pin(n) {
@@ -416,6 +434,19 @@ function SourceTrail({ record, close }) {
     next.push(pin(state.data.record), pin(n));
     move(next);
   }
+  if (inspection?.kind === "task")
+    return html`<dialog
+      class="mx-evidence mx-trail"
+      aria-labelledby="mx-evidence-title"
+      ref=${dialog}
+      onClose=${close}
+    >
+      <${Evidence}
+        request=${{ kind: "task", record: inspection }}
+        trail=${{ dialog, read: readSource, back }}
+      />
+    </dialog>`;
+  const messages = inspection;
   return html`<dialog
     class="mx-evidence mx-trail"
     aria-labelledby="mx-source-title"
@@ -463,7 +494,8 @@ function SourceTrail({ record, close }) {
                   : html`<${TrailBody}
                       data=${state.data}
                       follow=${follow}
-                      search=${openMessages}
+                      search=${inspect}
+                      taskTrigger=${taskTrigger}
                       trigger=${trigger}
                       unavailable=${() => {
                         setState({ error: true });

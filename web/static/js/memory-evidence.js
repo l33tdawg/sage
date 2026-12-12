@@ -22,6 +22,9 @@ const time = (value) =>
     ? new Date(value).toLocaleString()
     : "Time not recorded";
 
+// Only the trail can supply a redacted author instead of a literal agent ID.
+const trailRoot = Symbol("trailRoot");
+
 // Never merge a response with a different graph record. An assignment, an
 // acknowledgment and a pickup are distinct; only an agent status event
 // can identify an agent who closed the work.
@@ -30,7 +33,9 @@ export async function taskSnapshot(record, card = false, signal) {
   if (
     t.memory_id !== record.id ||
     t.domain_tag !== record.domain ||
-    t.submitting_agent !== record.agent ||
+    (record[trailRoot]
+      ? !card || t.agent_is_root !== true
+      : t.submitting_agent !== record.agent) ||
     (card &&
       record.expectedContent !== undefined &&
       t.content !== record.expectedContent) ||
@@ -1038,17 +1043,42 @@ async function taskMessages(record, scope, attempt, signal) {
   return page;
 }
 
-function Evidence({ request, records, close, select, sse }) {
-  const dialog = useRef();
+async function trailEvidence(target, read, scope, attempt, signal) {
+  const source = await read(target, signal);
+  const record = {
+    id: source.id,
+    domain: source.domain,
+    agent: source.author,
+    [trailRoot]: source.author === "CEREBRUM Root",
+    content: source.content,
+    expectedContent: source.content,
+  };
+  const data = scope
+    ? await taskMessages(record, scope, attempt, signal)
+    : await taskSnapshot(record, true, signal);
+  const after = await read(target, signal);
+  if (
+    ["author", "domain", "content", "created_at"].some(
+      (k) => source[k] !== after[k],
+    )
+  )
+    throw Error("Source changed");
+  return { data, source: record };
+}
+
+function Evidence({ request, records, close, select, sse, trail }) {
+  const modal = useRef();
+  const dialog = trail?.dialog || modal;
   const renderCard = preactHooks.useContext(TaskCardContext);
   const [card, showCard] = useState(false);
   const [scope, setScope] = useState(null);
   const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
-  const { kind, record, pair, participant } = request;
+  const { kind, record: target, pair, participant } = request;
+  const record = trail ? state.source : target;
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
-  const [only, setOnly] = useState(!!record);
+  const [only, setOnly] = useState(!!target);
   const [paused, pause] = useState(false);
   const [attempt, retry] = useState({ path: [""] });
   async function refresh(signal, canReplace) {
@@ -1074,6 +1104,7 @@ function Evidence({ request, records, close, select, sse }) {
   }
   useLayoutEffect(() => {
     const el = dialog.current;
+    if (trail) return el.querySelector("h2").focus();
     el.showModal();
     return () => el.close();
   }, []);
@@ -1081,21 +1112,23 @@ function Evidence({ request, records, close, select, sse }) {
     if (card) return;
     let live = true;
     const controller = new AbortController();
-    const pending = scope
-      ? taskMessages(record, scope, attempt, controller.signal)
-      : kind === "task"
-        ? taskSnapshot(record, false, controller.signal)
-        : messagePage(
-            records,
-            record,
-            attempt,
-            controller.signal,
-            pair,
-            participant,
-          );
+    const pending = trail
+      ? trailEvidence(target, trail.read, scope, attempt, controller.signal)
+      : scope
+        ? taskMessages(record, scope, attempt, controller.signal)
+        : kind === "task"
+          ? taskSnapshot(record, false, controller.signal)
+          : messagePage(
+              records,
+              record,
+              attempt,
+              controller.signal,
+              pair,
+              participant,
+            );
     pending
       .then((data) => {
-        if (live) setState({ data });
+        if (live) setState(trail ? data : { data });
       })
       .catch(() => {
         if (live) setState({ failed: true });
@@ -1104,7 +1137,7 @@ function Evidence({ request, records, close, select, sse }) {
       live = false;
       controller.abort();
     };
-  }, [attempt, kind, record, pair, participant, card, scope]);
+  }, [attempt, kind, target, pair, participant, card, scope]);
   useLayoutEffect(() => {
     if (state.failed) dialog.current.querySelector("h2").focus();
     if (!restore.current || scope || state.loading) return;
@@ -1137,16 +1170,12 @@ function Evidence({ request, records, close, select, sse }) {
     dialog.current.close();
     select(id);
   }
-  return html`<dialog
-    class="mx-evidence"
-    ref=${dialog}
-    aria-labelledby="mx-evidence-title"
-    onClose=${close}
-  >
+  const body = html`
     <div class="mx-row">
       <h2 id="mx-evidence-title" tabindex="-1">
         ${participant ? (participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
+      ${trail && !scope && html`<button onClick=${trail.back}>Back to source trail</button>`}
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
     ${
@@ -1203,12 +1232,21 @@ function Evidence({ request, records, close, select, sse }) {
         : state.loading
           ? html`<p role="status">Loading…</p>`
           : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
-              ${kind === "task" && !scope && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
+              ${kind === "task" && !scope && !trail && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
               <button onClick=${() => load()}>
                 ${state.failed ? "Try again" : "Refresh records"}
               </button>`
     }
+  `;
+  if (trail) return body;
+  return html`<dialog
+    class="mx-evidence"
+    ref=${dialog}
+    aria-labelledby="mx-evidence-title"
+    onClose=${close}
+  >
+    ${body}
   </dialog>`;
 }
 

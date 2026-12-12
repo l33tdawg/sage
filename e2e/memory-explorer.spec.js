@@ -2478,23 +2478,25 @@ test("exact board card reopens old work without guessing by title and returns to
   await expect(dialog).toHaveCount(0);
 });
 
+const handoffEvent = {
+  sequence: "123",
+  version: 4,
+  recorded_at: "2026-01-05T00:00:00Z",
+  operation: "assignment",
+  prior_assignee: "Atlas",
+  next_assignee: "Mira",
+  prior_pickup: "",
+  next_pickup: "",
+  prior_status: "in_progress",
+  next_status: "in_progress",
+};
+
 test("handoff message search separates local participants from task ID references and rechecks access", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 820 });
   await open(page, evidenceGraph);
-  const event = {
-    sequence: "123",
-    version: 4,
-    recorded_at: "2026-01-05T00:00:00Z",
-    operation: "assignment",
-    prior_assignee: "Atlas",
-    next_assignee: "Mira",
-    prior_pickup: "",
-    next_pickup: "",
-    prior_status: "in_progress",
-    next_status: "in_progress",
-  };
+  const event = handoffEvent;
   let denied = false,
     revokeDuringSearch = false;
   const requests = [];
@@ -5942,6 +5944,108 @@ test("pending setup keeps edits until an explicit discard", async ({
   await expect(page).toHaveURL(/network\?review=Atlas/);
   await expect(home).not.toHaveValue("new-domain");
   expect(writes).toEqual([]);
+});
+
+test("source trail checks off-map task ownership before showing handoff messages and on return", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await open(page);
+  const main = {
+    id: "3",
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "[TASK] Decision",
+    content_hash: "a".repeat(64),
+  };
+  const task = {
+    ...main,
+    id: taskId,
+    content: "Review release",
+    content_hash: "b".repeat(64),
+  };
+  const base = { chain_id: "local", sources: [], derivatives: [], signers: [] };
+  let revoked = false,
+    revokeOnSearch = false,
+    wrongCard = false;
+  await page.route("**/dashboard/memory/*/lineage", (r) => {
+    if (r.request().url().endsWith("/3/lineage"))
+      return r.fulfill({ json: { ...base, record: main, sources: [task] } });
+    return r.fulfill({
+      json: {
+        ...base,
+        record: task,
+        local_task: true,
+        chain_id: revoked ? "other" : "local",
+      },
+    });
+  });
+  await page.route(`**/tasks/${taskId}/ownership?card=true`, (r) =>
+    r.fulfill({
+      json: {
+        memory_id: taskId,
+        domain_tag: task.domain,
+        submitting_agent: task.author,
+        task_status: "in_progress",
+        content: wrongCard ? "Other card" : task.content,
+        assignee: "Mira",
+        changes: [handoffEvent],
+        notices: [],
+      },
+    }),
+  );
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    if (revokeOnSearch) revoked = true;
+    return r.fulfill({
+      json: {
+        participant: {
+          agent_id: "Atlas",
+          direction: "conversation",
+          peer_id: "Mira",
+        },
+        items: [
+          {
+            from_agent: "Atlas",
+            to_agent: "Mira",
+            pipe_id: "pipe-001",
+            payload: "Review accepted " + taskId,
+            status: "pending",
+          },
+        ],
+        has_more: false,
+      },
+    });
+  });
+  await page.getByText("View source trail").click();
+  const d = page.getByRole("dialog");
+  const button = (name) => d.getByRole("button", { name, exact: true });
+  await expect(d.getByText(task.content)).toBeVisible();
+  await expect(button("Task ownership")).toHaveCount(0);
+  await d.getByText(task.content).click();
+  await button("Task ownership").click();
+  await button("Search handoff messages").click();
+  await expect(d).toContainText("Atlas ↔ Mira");
+  await expect(d.locator("summary")).toHaveCount(1);
+  await button("Back to ownership").click();
+  await expect(button("Search handoff messages")).toBeFocused();
+  await expect(button("Open board card")).toHaveCount(0);
+  await button("Back to source trail").click();
+  await expect(button("Task ownership")).toBeFocused();
+  wrongCard = true;
+  await button("Task ownership").click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Mira");
+  wrongCard = false;
+  await button("Try again").click();
+  revokeOnSearch = true;
+  await button("Search handoff messages").click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Review accepted");
+  await expect(d).not.toContainText(task.content);
+  await button("Back to ownership").click();
+  await button("Back to source trail").click();
+  await expect(d.getByRole("alert")).toContainText("source trail");
 });
 
 test("source trail searches full off-map text and replies, rechecks pages and restores the cited record", async ({

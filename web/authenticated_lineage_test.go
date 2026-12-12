@@ -105,9 +105,12 @@ func TestDashboardMemoryLineage(t *testing.T) {
 	require.ElementsMatch(t, []string{f.ids["member"], "CEREBRUM Root"}, v.Signers)
 	back := get("source", "current-root", 200)
 	require.Nil(t, back.CopyOrigin)
+	require.True(t, back.LocalTask)
 	// Even matching content cannot bind a foreign ID to an arbitrary local record.
 	require.NoError(t, f.sql.RecordSyncOrigin(ctx, store.SyncOrigin{LocalMemoryID: "source", OriginChainID: "private-chain", OriginMemoryID: "private-record", Outcome: store.SyncOutcomeAdmitted, DomainTag: back.Record.Domain, ContentHash: back.Record.Hash}))
-	require.Equal(t, &lineageOrigin{Unavailable: true}, get("source", "current-root", 200).CopyOrigin)
+	copyView := get("source", "current-root", 200)
+	require.Equal(t, &lineageOrigin{Unavailable: true}, copyView.CopyOrigin)
+	require.False(t, copyView.LocalTask)
 	get("source", "member", 403)
 	require.Len(t, back.Derivatives, 1)
 	require.Equal(t, "decision", back.Derivatives[0].ID)
