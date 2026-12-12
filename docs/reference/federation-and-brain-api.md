@@ -908,6 +908,24 @@ binding application listeners and refuses startup if cleanup cannot be confirmed
 
 ---
 
+## Source trail (v12 preview) — `GET /v1/dashboard/memory/{id}/lineage`
+
+The local CEREBRUM operator can inspect one record on an active app-v30 node.
+The response includes `chain_id`, the full `record`, available creation-time
+signing principal IDs in `signers` (Root is labeled), and excerpts in
+`sources` and `derivatives`. Every record includes `id`, `content_hash`,
+`author`, `domain`, `created_at`, `status`, and `content`. A challenged record
+is explicitly marked. A hash-only co-commit may have no text.
+
+Only canonical `derived_from` assertions matching the local chain, memory ID
+and SHA-256 hash qualify. Both endpoints must pass current projection checks.
+Reverse traversal checks the first `child_window` (32) reverse index entries
+against their forward assertions. No hidden counts or cursors are returned.
+An empty result does not establish that there were no other sources. Responses
+are not cached. Unavailable records return 404; unavailable verification or
+inactive lineage support returns 503. See `web/authenticated_lineage.go` and
+`internal/store/memory_graph_lineage.go`.
+
 ## 4. The brain as a tool - `GET /v1/dashboard/memory/{id}/related`
 
 Powers the MRI click-to-explore "train of thought" board. Cookie-authed dashboard route (`web/handler.go:328`), handler `handleMemoryRelated` (`web/memory_related.go:98-325`).

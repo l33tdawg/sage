@@ -1,0 +1,205 @@
+package web
+
+import (
+	"bytes"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/l33tdawg/sage/internal/memory"
+	"github.com/l33tdawg/sage/internal/store"
+	"github.com/l33tdawg/sage/internal/tx"
+)
+
+// Reverse fan-out is unbounded. Never expose a raw cursor or count: either
+// would reveal the existence of records withheld from this view.
+const lineageChildWindow = 32
+
+type lineageRecord struct {
+	ID        string    `json:"id"`
+	Hash      string    `json:"content_hash"`
+	Domain    string    `json:"domain"`
+	Author    string    `json:"author"`
+	Status    string    `json:"status"`
+	Content   string    `json:"content"`
+	CreatedAt time.Time `json:"created_at"`
+}
+type lineageView struct {
+	ChainID     string          `json:"chain_id"`
+	Record      lineageRecord   `json:"record"`
+	Sources     []lineageRecord `json:"sources"`
+	Derivatives []lineageRecord `json:"derivatives"`
+	Signers     []string        `json:"signers"`
+	ChildWindow int             `json:"child_window"`
+}
+
+func makeLineageRecord(m *memory.MemoryRecord, author string, full bool) lineageRecord {
+	content := m.Content
+	if !full && len(content) > 240 {
+		runes := []rune(content)
+		if len(runes) > 240 {
+			content = string(runes[:240]) + "…"
+		}
+	}
+	return lineageRecord{ID: m.MemoryID, Hash: hex.EncodeToString(m.ContentHash), Domain: m.DomainTag, Author: author, Status: string(m.Status), Content: content, CreatedAt: m.CreatedAt}
+}
+
+func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	chain, b := h.LineageChainID, h.BadgerStore
+	if chain == "" || b == nil || !h.appV23IsActive() || h.AppV30ActiveFn == nil || !h.AppV30ActiveFn() {
+		writeError(w, http.StatusServiceUnavailable, "Source trail unavailable")
+		return
+	}
+	unavailable := func() { writeError(w, http.StatusNotFound, "Record unavailable") }
+	failed := func() { writeError(w, http.StatusServiceUnavailable, "Cannot verify source trail") }
+	ctx := r.Context()
+	load := func(id string) (*memory.MemoryRecord, error) {
+		m, err := h.store.GetMemory(ctx, id)
+		if errors.Is(err, store.ErrMemoryNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if m == nil || m.MemoryID != id || isCerebrumInternalMemoryDomain(m.DomainTag) || (m.Status != memory.StatusCommitted && m.Status != memory.StatusChallenged) {
+			return nil, nil
+		}
+		return m, nil
+	}
+	id := chi.URLParam(r, "id")
+	anchor, err := load(id)
+	if err != nil {
+		failed()
+		return
+	}
+	if anchor == nil || h.validateAppV23DashboardRecord(anchor) != nil {
+		unavailable()
+		return
+	}
+	self := tx.ParentRef{SourceChainID: chain, MemoryID: id}
+	copy(self.ContentHash[:], anchor.ContentHash)
+	key, err := tx.ParentRefIDHex(self)
+	if err != nil {
+		failed()
+		return
+	}
+	parents, err := b.GetMemoryLineage(id)
+	if err != nil || len(parents) > tx.MaxDerivedFromParents {
+		failed()
+		return
+	}
+	children, err := b.ListLineageChildren(key, "", lineageChildWindow)
+	if err != nil {
+		failed()
+		return
+	}
+	records := []*memory.MemoryRecord{anchor}
+	for _, ref := range parents {
+		if ref.SourceChainID != chain || ref.MemoryID == id {
+			continue
+		}
+		m, err := load(ref.MemoryID)
+		if err != nil {
+			failed()
+			return
+		}
+		if m != nil && bytes.Equal(m.ContentHash, ref.ContentHash[:]) {
+			records = append(records, m)
+		}
+	}
+	firstChild := len(records)
+	for _, child := range children {
+		if child == id {
+			continue
+		}
+		// Reverse rows are lookup hints. Confirm the complete immutable tuple in
+		// the child's forward assertion before showing a relationship.
+		refs, err := b.GetMemoryLineage(child)
+		if err != nil {
+			failed()
+			return
+		}
+		for _, ref := range refs {
+			if ref != self {
+				continue
+			}
+			m, err := load(child)
+			if err != nil {
+				failed()
+				return
+			}
+			if m != nil {
+				records = append(records, m)
+			}
+			break
+		}
+	}
+
+	signers, _, err := b.GetAppV30Provenance(id)
+	if err != nil {
+		failed()
+		return
+	}
+	// Recheck the anchor and every candidate together, including the actual
+	// content bytes, author, domain, lifecycle and current taint disposition.
+	checks, err := b.ClassifyMemoryProjections(records)
+	if err != nil {
+		failed()
+		return
+	}
+	// A failed identity lookup must never attribute a submission to Root.
+	root, err := b.GetAppV23Root()
+	if err != nil || root == nil {
+		failed()
+		return
+	}
+	identity := func(id string) (string, error) {
+		wasRoot, err := b.IsAppV23RootCredential(id)
+		if wasRoot || id == root.CredentialID || id == root.PrincipalID {
+			return "CEREBRUM Root", err
+		}
+		return id, err
+	}
+	view := lineageView{ChainID: chain, Sources: []lineageRecord{}, Derivatives: []lineageRecord{}, Signers: []string{}, ChildWindow: lineageChildWindow}
+	for i, c := range checks {
+		if c.Err != nil || c.Disposition != store.MemoryProjectionExact {
+			if i == 0 {
+				unavailable()
+				return
+			}
+			continue
+		}
+		author, err := identity(records[i].SubmittingAgent)
+		if err != nil {
+			failed()
+			return
+		}
+		item := makeLineageRecord(records[i], author, i == 0)
+		switch {
+		case i == 0:
+			view.Record = item
+		case i < firstChild:
+			view.Sources = append(view.Sources, item)
+		default:
+			view.Derivatives = append(view.Derivatives, item)
+		}
+	}
+	for _, s := range signers {
+		if !s.Exact {
+			continue
+		}
+		label, err := identity(s.PrincipalID)
+		if err != nil {
+			failed()
+			return
+		}
+		if s.RootGeneration != 0 {
+			label = "CEREBRUM Root"
+		}
+		view.Signers = append(view.Signers, label)
+	}
+	writeJSONResp(w, http.StatusOK, view)
+}

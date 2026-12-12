@@ -1,4 +1,5 @@
 import { Evidence } from "./memory-evidence.js?v=1";
+import { SourceTrail } from "./memory-lineage.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
 import { sampleSurface, mountAtlas } from "./memory-atlas.js?v=1";
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
@@ -15,7 +16,7 @@ const relations = new Map([
   ["related", ["Related to", "Related to"]],
   ["supersedes", ["Supersedes", "Superseded by"]],
   ["duplicates", ["Duplicates", "Duplicated by"]],
-  ["parent", ["Parent record", "Child record"]],
+  ["parent", ["Parent record · Legacy link", "Child record · Legacy link"]],
 ]);
 function graphSnapshot(payload) {
   if (
@@ -217,12 +218,15 @@ function Inspector({ record: n, scope, select, trace, toggle, inspect }) {
     ${
       inspect
         ? html`<div class="mx-actions">
+            <button class="mx-primary" onClick=${() => inspect("sources", n)}>
+              View source trail
+            </button>
             ${n.memory_type?.toLowerCase() === "task" && html`<button onClick=${() => inspect("task", n)}>Task ownership</button>`}
             <button onClick=${() => inspect("messages", n)}>
               Find message references
             </button>
           </div>`
-        : html`<p>Choose Latest to inspect current tasks and messages.</p>`
+        : html`<p>Choose Latest to inspect sources, tasks and messages.</p>`
     }
     <h3>Recorded links · ${links.length}</h3>
     ${
@@ -443,7 +447,20 @@ function Workspace({ snapshot, navigate, reload }) {
       />
     </div>
     <${Tour} />
-    ${request && html`<${Evidence} request=${request} records=${records} select=${select} close=${() => setRequest(null)} />`}`;
+    ${
+      request &&
+      (request.kind === "sources"
+        ? html`<${SourceTrail}
+            record=${request.record}
+            close=${() => setRequest(null)}
+          />`
+        : html`<${Evidence}
+            request=${request}
+            records=${records}
+            select=${select}
+            close=${() => setRequest(null)}
+          />`)
+    }`;
 }
 
 function Tour() {
@@ -455,7 +472,7 @@ function Tour() {
     ],
     [
       "Follow the evidence",
-      "Check who filed the record and when. Select a link to inspect its other end, or follow a thread to read connected records in order. Nearby points alone mean nothing.",
+      "Choose View source trail to check the record, signing identities and sources declared when it was filed. Follow thread also includes editable links and older parent records.",
     ],
     [
       "Explore time",

@@ -385,3 +385,62 @@
   border-block: 1px dashed var(--line);
   padding: 7px 0;
 }
+.memory-explorer dialog.mx-trail {
+  width: min(940px, 94vw);
+}
+.mx-trail .mx-actions {
+  margin: 0;
+}
+.mx-trail .mx-row {
+  z-index: 1;
+}
+.mx-trail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 20px;
+}
+.mx-trail-grid .mx-full-record {
+  font-size: 17px;
+  line-height: 1.55;
+}
+.mx-trail-grid ul {
+  padding-left: 18px;
+  margin-bottom: 18px;
+}
+.mx-branches {
+  padding-left: 20px;
+  border-left: 1px solid var(--line);
+}
+.mx-branches section {
+  margin-bottom: 20px;
+}
+.mx-branches section:first-child h3 {
+  margin-top: 0;
+}
+.mx-branches .mx-item > span {
+  display: block;
+}
+.mx-trail .mx-item small {
+  margin: 4px 0;
+}
+.mx-trail-grid span.mx-committed,
+.mx-trail-grid span.mx-disputed {
+  display: inline;
+  font-weight: 600;
+}
+.mx-disputed {
+  background: #ffe2ac;
+  color: #603500;
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+@media (max-width: 720px) {
+  .mx-trail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mx-branches {
+    border: 0;
+    padding: 0;
+  }
+}

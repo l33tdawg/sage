@@ -1695,6 +1695,8 @@ func runServe(startupProof string) (rerr error) {
 	dashboard.AppV23ActiveFn = app.IsAppV23ActiveForNextTx
 	dashboard.AppV24ActiveFn = app.IsAppV24ActiveForNextTx
 	dashboard.AppV26ActiveFn = app.IsAppV26ActiveForNextTx
+	dashboard.AppV30ActiveFn = app.IsAppV30ActiveForNextTx
+	dashboard.LineageChainID = cfg.ChainID
 	if projectionBaselineRequired {
 		dashboard.CanonicalProjectionMissingAllowedFn = func(memoryID string) bool {
 			projectionBaselineMu.RLock()

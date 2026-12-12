@@ -351,3 +351,86 @@ test("the task board uses the same evidence and never treats attribution as proo
   await page.keyboard.press("Escape");
   await expect(button).toBeFocused();
 });
+
+test("source trail follows exact declared records beyond the map and rechecks access on Back", async ({
+  page,
+}) => {
+  await open(page);
+  const focus = {
+    id: "3",
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "Keep agent messages alongside their tasks.",
+    content_hash: "a".repeat(64),
+    created_at: "2026-01-04T00:00:00Z",
+  };
+  const source = {
+    ...focus,
+    id: "outside",
+    author: "Mira",
+    status: "challenged",
+    content_hash: "b".repeat(64),
+    content: "Two reviewers missed replies in their inbox.",
+  };
+  const trail = {
+    record: focus,
+    chain_id: "local",
+    child_window: 32,
+    sources: [source],
+    derivatives: [],
+    signers: ["Lin", "Rivet"],
+  };
+  let revoked = false,
+    changed = false;
+  await page.route("**/dashboard/memory/*/lineage", (route) => {
+    if (route.request().url().endsWith("/3/lineage"))
+      return revoked
+        ? route.fulfill({ status: 404 })
+        : route.fulfill({ json: trail });
+    return route.fulfill({
+      json: {
+        ...trail,
+        record: changed
+          ? {
+              ...source,
+              content_hash: "c".repeat(64),
+              content: "Changed record",
+            }
+          : source,
+        sources: [],
+        derivatives: [focus],
+        signers: [],
+      },
+    });
+  });
+  const entry = page.getByRole("button", { name: "View source trail" });
+  await entry.click();
+  const d = page.getByRole("dialog", { name: "Source trail" });
+  await expect(d.locator("li")).toHaveText(["Lin", "Rivet"]);
+  await d.locator("summary").click();
+  await expect(d.locator("code")).toHaveText(focus.content_hash);
+  await d.getByText(source.content).click();
+  await expect(d).toContainText("This record is disputed");
+  await expect(d).toContainText("No creation-time signer");
+  await expect(
+    d.getByRole("button", { name: /Keep agent messages/ }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 760 });
+  expect(
+    await d.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBeTruthy();
+  revoked = true;
+  await d.getByRole("button", { name: "Back" }).click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText(focus.content);
+  await expect(d).not.toContainText(source.content);
+  revoked = false;
+  await d.getByRole("button", { name: "Refresh" }).click();
+  changed = true;
+  await d.getByText(source.content).click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Changed record");
+  await page.keyboard.press("Escape");
+  await expect(entry).toBeFocused();
+});

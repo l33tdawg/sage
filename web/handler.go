@@ -335,6 +335,10 @@ type DashboardHandler struct {
 	// read, read+write, or read+write+modify member authority. Before activation
 	// historical role-derived group semantics remain byte-identical.
 	AppV26ActiveFn func() bool
+	// LineageChainID is the local consensus chain, not a federation peer
+	// or a caller-provided identifier.
+	LineageChainID string
+	AppV30ActiveFn func() bool
 	// GovernanceDomainFn returns the committed app-v20 chain authorization
 	// domain. Post-v20 dashboard governance fails closed when it is unavailable.
 	GovernanceDomainFn func() string
@@ -1387,6 +1391,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			r.With(h.cerebrumOperatorGate, h.appV23ProjectionBroadReadGate).
 				Get("/v1/dashboard/memory/review-queue", h.handleReviewQueue)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/memory/{id}/judgements", h.handleMemoryJudgements)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/memory/{id}/lineage", h.handleMemoryLineage)
 			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/memory/{id}/review", h.handleReviewDecision)
 			r.With(h.cerebrumOperatorGate).
 				Get("/v1/dashboard/memory/taint/evidence/config", h.handleGetTaintEvidenceConfig)

@@ -6,11 +6,13 @@ In a build of this branch, choose **Try v12** from Home or open `/ui/#/explore`.
 
 Select a point or list item, then **Follow thread**. The map draws only recorded links involving the selection. Position is for orientation; proximity and same-domain layout edges are not evidence. Playback filters by creation time within the current snapshot. It does not reconstruct historical link or permission changes. **Filed by** identifies the submitting agent, not a task owner.
 
+At **Latest**, choose **View source trail** to inspect the full record, creation-time signing identities when recorded, and sources declared with `derived_from`. Follow a source or a derived record beyond the graph window. Each step, including Back, checks the ledger again. Challenged records are marked. Reverse lookup checks up to 32 entries. A declared source documents a relationship; it does not prove the claim or supply a missing rationale.
+
 At **Latest**, select a task → **Task ownership**, or choose **Ownership** on the task board. Both read the selected committed task directly. The timeline shows up to 100 retained assignment notices in descending version order. Notice creation can occur after assignment. An acknowledgment is separate from pickup, and terminal attribution does not prove who closed a task. A gap may reflect an unassignment or other transition; it is not evidence of another owner.
 
 **Search messages** searches up to 100 recent messages from the operator feed. **Find message references** starts with the selected record. Expand a result to follow a reference back into the filtered memory view. A stored local completion journal can resolve to a visible committed system observation. An ID in a message, result, excerpt or tag is only a text mention. Neither establishes why an agent filed a fact. Refreshing reloads the selected feed and clears stale details on failure.
 
-The explorer shares its renderer with the offline study below. Decision citations, complete handoff history and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
+The explorer shares its renderer with the offline study below. Direct message citations, complete handoff history and the full guided practice flow are still study-only. Verify these against authorized event records before replacing the current dashboard.
 
 ## Offline design study
 
