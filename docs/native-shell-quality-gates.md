@@ -182,6 +182,28 @@ distinct generation. The preservation marker survived both removals. This
 does not verify the release DMG, the contents of every data file, signing,
 or LaunchServices.
 
+**12.0 compatibility rehearsal (December 13, 2026).** The shell still accepts
+the 11.10–11.26 bridge series. A 12.0 daemon must match the shell crate
+version exactly, including any prerelease and build suffix, after removing
+an optional leading `v`. The stager checks this before replacing resources.
+Protocol, API schema, origin and startup proof checks still apply.
+
+On arm64 macOS 27.2.1 (26B131), a disposable checkout of `c6180e53` plus
+the compatibility change used `12.0.0-rc.1` in Cargo, Tauri and the daemon,
+with a separate app identifier and URL scheme. This was a test version only.
+The bundle verifier checked the daemon in the locally assembled HFS+ image.
+The installed runtime harness passed in temporary Applications and data
+directories: second launch reused the service, closing and removing the app
+left it running, staged launch and reinstall produced fresh generations,
+and the preservation marker survived. All 228 socket observations in the
+staged offline check were loopback.
+
+- Unsigned test DMG SHA-256: `10a0ca820b07f4eea557955c0bbc57d21a03e3075e51f16f7ef9f536e49b9591`
+- Embedded daemon SHA-256: `f8884dd04fd56e9b0afbeef2544b3df1ddcba56402485c4db4100dee4a905f67`
+
+This does not qualify a signed install, blocked-network startup, visible
+Explorer paint, real data preservation, upgrade or rollback.
+
 ### Offline startup (macOS)
 
 macOS additionally runs an offline startup smoke. It launches the shell with

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 const workflowPath = new URL('../.github/workflows/release.yml', import.meta.url);
@@ -308,6 +311,32 @@ test('CI runs only the tagged canonical ladder helpers alongside the ordinary su
   assert.doesNotMatch(suite, /-run ['"]?\^?TestAppHashDeterminism_AppV30Activation/);
 });
 
+test('native daemon staging rejects unsupported pairs before replacing resources', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'sage-staging-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'scripts'));
+  mkdirSync(join(cwd, 'desktop/sage-shell'), { recursive: true });
+  writeFileSync(join(cwd, 'scripts/stage.sh'), daemonStager);
+  writeFileSync(join(cwd, 'desktop/sage-shell/Cargo.toml'), 'version = "12.0.0-rc.1"\n');
+  writeFileSync(join(cwd, 'git'), '#!/bin/sh\necho abc123\n', { mode: 0o755 });
+  writeFileSync(join(cwd, 'go'), '#!/bin/sh\nwhile [ "$1" != -o ]; do shift || exit 1; done\necho "$SAGE_DAEMON_VERSION" > "$2"\n', { mode: 0o755 });
+  const resource = join(cwd, 'desktop/sage-shell/binaries/sage-gui');
+  function stage(version, status) {
+    const result = spawnSync('bash', ['scripts/stage.sh', 'aarch64-apple-darwin'], {
+      cwd, env: { PATH: cwd + ':' + process.env.PATH, SAGE_DAEMON_VERSION: version },
+    });
+    assert.equal(result.status, status, version + ': ' + result.stderr);
+  }
+  for (const version of ['11.10.0', '11.26.1', 'v12.0.0-rc.1']) {
+    stage(version, 0);
+    assert.equal(readFileSync(resource, 'utf8').trim(), version);
+  }
+  for (const version of ['11.27.0', '12.0.0-rc.2', '12.0.0', '12.1.0', '12.0.01']) {
+    stage(version, 2);
+    assert.equal(readFileSync(resource, 'utf8').trim(), 'v12.0.0-rc.1');
+  }
+});
+
 test('native shell evidence is version-locked, private, and cannot promote an unsigned standalone release', () => {
   const metadata = job('release-metadata');
   const evidence = job('native-shell-release-evidence');
@@ -346,11 +375,6 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   // docs/native-shell-quality-gates.md being revisited.
   assert.doesNotMatch(evidence, /id: linux-x64/);
   assert.match(evidence, /SAGE_DAEMON_VERSION/);
-  assert.match(
-    daemonStager,
-    /SEMVER_PATTERN='\^11\\\.\(10\|11\|12\|13\|14\|15\|16\|17\|18\|19\|20\|21\|22\|23\|24\|25\|26\)\\\./,
-    'the tagged daemon stager must accept the current v11.26 release series',
-  );
   assert.match(evidence, /Repair v11\.12\.0 native staging helper for immutable-tag recovery/);
   assert.match(evidence, /github\.event_name == 'workflow_dispatch'.*RELEASE_TAG == 'v11\.12\.0'/);
   assert.match(evidence, /grep -Fq "SEMVER_PATTERN='\^11\\\\\.\(10\|11\)\\\\\."/);

@@ -173,6 +173,10 @@ fn supported_daemon_version(value: &str) -> bool {
     if cfg!(debug_assertions) && value == "dev" {
         return true;
     }
+    compatible_release(value, env!("CARGO_PKG_VERSION"))
+}
+
+fn compatible_release(value: &str, shell: &str) -> bool {
     let value = value.strip_prefix('v').unwrap_or(value);
     let (without_build, build) = value
         .split_once('+')
@@ -192,7 +196,9 @@ fn supported_daemon_version(value: &str) -> bool {
     }
     let major = parts[0].parse::<u64>().ok();
     let minor = parts[1].parse::<u64>().ok();
-    major == Some(11) && matches!(minor, Some(10..=26))
+    // Keep v11 bridge compatibility, but only qualify exact v12.0 pairs.
+    (major == Some(11) && matches!(minor, Some(10..=26)))
+        || (major == Some(12) && minor == Some(0) && value == shell)
 }
 
 fn valid_semver_number(value: &str) -> bool {
@@ -699,10 +705,23 @@ mod tests {
     }
 
     #[test]
-    fn release_11_26_preserves_protocol_validation() {
+    fn v12_requires_an_exact_supported_pair() {
+        let shell = "12.0.0-rc.1";
+        assert!(compatible_release("v12.0.0-rc.1", shell));
+        assert!(compatible_release("12.0.0", "12.0.0"));
+        assert!(compatible_release("11.26.1", shell));
+        assert!(!compatible_release(shell, "11.26.1"));
+        assert!(!compatible_release("12.0.0", shell));
+        assert!(!compatible_release("12.0.0-rc.2", shell));
+        assert!(!compatible_release("12.1.0", "12.1.0"));
+        assert!(!compatible_release("12.0.01", "12.0.01"));
+    }
+
+    #[test]
+    fn packaged_release_preserves_protocol_validation() {
         let status = || Status {
             control_protocol: 1,
-            daemon_version: "11.26.0".into(),
+            daemon_version: env!("CARGO_PKG_VERSION").into(),
             api_schema: 1,
             min_shell_protocol: 1,
             max_shell_protocol: 1,
