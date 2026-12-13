@@ -787,6 +787,16 @@
     await until("no grant to review", () =>
       find(".mx-read-preview")?.textContent.includes("Read not allowed"),
     );
+    const levels = [...document.querySelectorAll(".mx-read-preview dd")];
+    if (levels[0]?.textContent !== "Internal · Level 1" ||
+        levels[1]?.textContent !== "Confidential · Level 2")
+      throw Error("Read decision is missing the checked memory and agent levels");
+    const readGuide = find(".mx-read-preview .access-guide summary");
+    readGuide.click();
+    await until("local and shared access guide", () =>
+      find(".mx-read-preview details[open]")?.textContent.includes("What crosses networks?"),
+    );
+    readGuide.click();
     button("Hide read access").click();
     button("Check network sharing").click();
     await until("local topic rule for South", () => {

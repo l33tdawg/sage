@@ -895,10 +895,14 @@
 }
 .mx-topic-preview { font-size: 14px; line-height: 1.5; }
 .mx-topic-preview p { margin: 8px 0; white-space: normal; }
-.mx-read-preview p {
+.mx-read-preview p[role] {
   white-space: normal;
   margin: 8px 0 0;
   font-weight: 600;
+}
+.mx-read-preview .access-guide p {
+  white-space: normal;
+  margin: 6px 0;
 }
 .mx-citation {
   border-block: 1px solid var(--line);

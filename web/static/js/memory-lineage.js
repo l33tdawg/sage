@@ -5,6 +5,7 @@ import {
 } from "./memory-evidence.js?v=1";
 import { topicOffers } from "./memory-domains.js?v=4";
 import { Brain } from "./memory-brain.js?v=1";
+import { AccessGuide, classifications } from "./access-guide.js";
 import {
   fetchLineage,
   fetchAppV23Access,
@@ -268,6 +269,28 @@ async function localReaders() {
   );
 }
 
+function ReadDecision({ result }) {
+  const { allowed, classification, clearance } = result;
+  const above = classification > clearance;
+  return html`<p role="status">${allowed ? "Read allowed" : "Read not allowed"}</p>
+    ${classification === undefined
+      ? html`<small>This SAGE didn’t report the access levels.</small>`
+      : html`<dl>
+          <dt>Memory classification</dt>
+          <dd>${classifications[classification]} · Level ${classification}</dd>
+          <dt>Agent clearance</dt>
+          <dd>${classifications[clearance]} · Level ${clearance}</dd>
+        </dl>
+        <small>${above
+          ? allowed
+            ? "This agent can still read this memory under an earlier access rule. Its current clearance alone would not be enough."
+            : "This memory is above the agent’s clearance. A higher clearance alone wouldn’t guarantee access."
+          : allowed
+            ? "This agent can read this memory. This check doesn’t cover adding or changing memories."
+            : "The agent’s clearance covers this level, but it can’t read this memory. Check its profile, groups and permissions for this topic."}</small>`}
+    <${AccessGuide} />`;
+}
+
 function ReadPreview({ data, sse }) {
   const [open, expand] = useState(false);
   const [agents, roster] = useState(null);
@@ -318,7 +341,17 @@ function ReadPreview({ data, sse }) {
           !Number.isFinite(Date.parse(r.checked_at))
         )
           throw Error("Preview unavailable");
-        return r.allowed;
+        // Older nodes return the decision alone. Never fill in missing levels
+        // from the separately loaded roster or treat missing as Public.
+        const { allowed, classification, clearance } = r;
+        if (
+          (classification !== undefined || clearance !== undefined) &&
+          ![classification, clearance].every(
+            (n) => Number.isInteger(n) && n >= 0 && n < classifications.length,
+          )
+        )
+          throw Error("Invalid access levels");
+        return { allowed, classification, clearance };
       },
       show,
       () => show("unavailable"),
@@ -370,9 +403,9 @@ function ReadPreview({ data, sse }) {
                             ? html`<p role="alert">
                                 Access changed or couldn’t be verified.
                               </p>`
-                            : html`<p role="status">
-                                ${result === null ? "Checking this memory…" : result ? "Read allowed" : "Read not allowed"}
-                              </p>`
+                            : result === null
+                              ? html`<p role="status">Checking this memory…</p>`
+                              : html`<${ReadDecision} result=${result} />`
                         }`
                     }`
         }

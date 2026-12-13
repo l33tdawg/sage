@@ -180,12 +180,16 @@ func TestMemoryReadPreview(t *testing.T) {
 		require.NotContains(t, w.Body.String(), record.Content)
 		if status != 200 {
 			require.NotContains(t, w.Body.String(), `"allowed"`)
+			require.NotContains(t, w.Body.String(), `"classification"`)
+			require.NotContains(t, w.Body.String(), `"clearance"`)
 			return
 		}
 		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 		var result map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 		require.Equal(t, allowed, result["allowed"])
+		require.Equal(t, float64(store.ClearanceInternal), result["classification"])
+		require.Equal(t, float64(store.ClearanceConfidential), result["clearance"])
 		require.Equal(t, f.ids[agent], result["agent_id"])
 		require.Equal(t, record.MemoryID, result["memory_id"])
 		require.Equal(t, hash, result["content_hash"])

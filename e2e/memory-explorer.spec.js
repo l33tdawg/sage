@@ -11007,6 +11007,7 @@ test("source trail checks exact local read policy without stale decisions", asyn
   await open(page, evidenceGraph);
   const peer = "a".repeat(64);
   let allowed = true,
+    levels = { classification: 0, clearance: 2 },
     wrong = false,
     roster = [
       enrolled,
@@ -11044,6 +11045,7 @@ test("source trail checks exact local read policy without stale decisions", asyn
         ...body,
         agent_id: wrong ? "someone-else" : body.agent_id,
         memory_id: taskId,
+        ...levels,
         allowed,
         checked_at: "2026-12-10T10:00:00Z",
       },
@@ -11059,6 +11061,15 @@ test("source trail checks exact local read policy without stale decisions", asyn
   await expect(select.locator("option")).toHaveCount(3);
   await select.selectOption(peer);
   await expect(panel.getByRole("status")).toHaveText("Read allowed");
+  await expect(panel.locator("dd")).toHaveText([
+    "Public · Level 0",
+    "Confidential · Level 2",
+  ]);
+  const guide = panel.getByText("How access works");
+  await guide.press("Enter");
+  await expect(panel.getByText(/does not publish a memory/)).toBeVisible();
+  await expect(panel.getByText(/Private means keeping information here/)).toBeVisible();
+  await guide.press("Enter");
   const close = page
     .locator(".mx-trail")
     .getByRole("button", { name: "Close", exact: true });
@@ -11071,14 +11082,42 @@ test("source trail checks exact local read policy without stale decisions", asyn
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );
-  allowed = false;
+  // A changed clearance must clear the evidence even if Read stays allowed.
+  levels.clearance = 1;
   await page.clock.fastForward(15500);
   await expect(panel.getByRole("alert")).toBeVisible();
   await expect(panel).not.toContainText("Read allowed");
+  await expect(panel.locator("dd")).toHaveCount(0);
+  allowed = false;
   await panel.getByRole("button", { name: "Check again", exact: true }).click();
   await expect(select).toBeFocused();
   await select.selectOption("Mira");
   await expect(panel.getByRole("status")).toHaveText("Read not allowed");
+  await expect(panel).toContainText("clearance covers this level");
+  allowed = true;
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Read not allowed");
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect(select).toBeFocused();
+  allowed = false;
+  levels = { classification: 4, clearance: 1 };
+  await select.selectOption(peer);
+  await expect(panel).toContainText("above the agent’s clearance");
+  allowed = true;
+  await select.selectOption("Mira");
+  await expect(panel).toContainText("under an earlier access rule");
+  levels = {};
+  await select.selectOption(peer);
+  await expect(panel).toContainText("didn’t report the access levels");
+  await expect(panel.locator("dd")).toHaveCount(0);
+  levels = { classification: 2 };
+  await select.selectOption("Mira");
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Read allowed");
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect(select).toBeFocused();
+  levels = { classification: 0, clearance: 1 };
   wrong = true;
   allowed = true;
   await select.selectOption(peer);

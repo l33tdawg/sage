@@ -324,11 +324,19 @@ func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *htt
 		return
 	}
 	at := time.Now().UTC()
+	// Read both labels inside the decision snapshot, including on denial.
+	// The agent directory and the dashboard record can lag current policy.
+	var classification, clearance uint8
 	_, disposition, allowed, err := h.BadgerStore.ClassifyMemoryProjectionForRead(record, nil,
 		func(reader *store.BadgerStore, canonical *store.MemoryDisclosureState) (bool, error) {
 			if !currentLocalAgent(reader, req.Agent) {
 				return false, errors.New("agent unavailable")
 			}
+			enrollment, err := reader.GetAppV23Enrollment(req.Agent)
+			if err != nil || enrollment == nil || canonical.Classification > uint8(store.ClearanceTopSecret) {
+				return false, errors.New("access levels unavailable")
+			}
+			classification, clearance = canonical.Classification, enrollment.Clearance
 			return localRecordReadPolicy(reader, canonical, record, req.Agent, at)
 		})
 	if err != nil || disposition != store.MemoryProjectionExact {
@@ -338,5 +346,6 @@ func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *htt
 	writeJSONResp(w, http.StatusOK, map[string]any{
 		"chain_id": req.Chain, "memory_id": id, "content_hash": req.Hash, "agent_id": req.Agent,
 		"allowed": allowed, "checked_at": at,
+		"classification": classification, "clearance": clearance,
 	})
 }
