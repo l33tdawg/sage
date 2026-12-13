@@ -71,7 +71,7 @@ async function waitForRecord(n, id) {
   }
   throw Error("No visible committed record on " + n.name);
 }
-async function mcp(binary, n, name, args, identity = {}) {
+async function mcp(binary, n, name, args, identity = {}, afterClaim) {
   return runStdio(
     binary,
     n.home,
@@ -84,6 +84,9 @@ async function mcp(binary, n, name, args, identity = {}) {
     },
     name,
     args,
+    undefined,
+    undefined,
+    afterClaim,
   );
 }
 
@@ -95,6 +98,7 @@ export async function runStdio(
   args,
   signal,
   verifyBoot,
+  afterClaim,
 ) {
   const cp = spawn(binary, ["mcp"], {
     cwd,
@@ -138,6 +142,25 @@ export async function runStdio(
         reply = JSON.parse(line.value);
       } while (reply.id !== id);
       if (reply.error) throw Error(name + ": " + reply.error.message);
+      // A reply must come from the very process that claimed the message.
+      // Pause between calls so the dashboard can inspect the claimed state.
+      if (
+        afterClaim &&
+        params.name === "sage_message_claim" &&
+        !reply.result.isError
+      ) {
+        const claim = JSON.parse(reply.result.content[0].text);
+        assert.equal(claim.message_id, args.message_id);
+        assert.equal(claim.status, "claimed");
+        const result = await afterClaim(claim.item);
+        requests.push([
+          "tools/call",
+          {
+            name: "sage_message_reply",
+            arguments: { message_id: args.message_id, result },
+          },
+        ]);
+      }
       if (verifyBoot && params.name === "sage_inception") {
         if (reply.result.isError) throw Error("Inception failed");
         verifyBoot(JSON.parse(reply.result.content[0].text));

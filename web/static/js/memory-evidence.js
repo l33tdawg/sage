@@ -937,10 +937,18 @@ function visibleTotals(data) {
 
 // Events only wake the reader. Never substitute a stream payload for a
 // permitted history read or move the user's position while they inspect it.
-function DeliveryMonitor({ sse, newest, refresh, unavailable, paused, pause }) {
+function DeliveryMonitor({
+  sse,
+  newest,
+  refresh,
+  unavailable,
+  paused,
+  pause,
+  sameRows,
+}) {
   const root = useRef();
   const callbacks = useRef();
-  callbacks.current = { refresh, unavailable };
+  callbacks.current = { refresh, unavailable, sameRows };
   const [totals, setTotals] = useState(null);
   const started = useRef(false);
 
@@ -952,15 +960,24 @@ function DeliveryMonitor({ sse, newest, refresh, unavailable, paused, pause }) {
       active,
       dirty = false,
       scheduled = false;
-    function canReplace() {
+    function canReplace(next) {
+      // A collapsed summary can keep focus while its delivery state changes.
+      // Recheck the current search when the response arrives: neither move
+      // nor remove a focused row to make room for an incoming message.
+      if (
+        next &&
+        dialog.querySelector("details:focus-within") &&
+        !callbacks.current.sameRows(next)
+      ) {
+        hold(true);
+        return false;
+      }
       return (
         !stopped &&
         newest &&
         !document.hidden &&
         !paused &&
-        !dialog.querySelector(
-          "details[open],details:focus-within,.mx-note[open]",
-        ) &&
+        !dialog.querySelector("details[open],.mx-note[open]") &&
         dialog.scrollTop < 20
       );
     }
@@ -1082,6 +1099,15 @@ function MessageSearch({
 }) {
   const { index, next, path, checked, legacy } = page;
   const results = matching(index, record, query, only, status);
+  function sameRows(next) {
+    const rows = matching(next.index, record, query, only, status);
+    return (
+      rows.length === results.length &&
+      rows.every(
+        ({ message }, i) => message.pipe_id === results[i].message.pipe_id,
+      )
+    );
+  }
   const filtered = only || !!query.trim();
   // Keep a held page in place. New arrivals may coexist with the original
   // rows, but a changed or missing row invalidates the whole reading.
@@ -1114,7 +1140,7 @@ function MessageSearch({
     if (!legacy) load([""], false, value, true);
   }
   return html`
-    ${!record && !page.pair && !page.participant && html`<${DeliveryMonitor} paused=${paused} pause=${pause} sse=${sse} newest=${path.length === 1} refresh=${refresh} unavailable=${unavailable} />`}
+    ${!record && !page.pair && !page.participant && html`<${DeliveryMonitor} sameRows=${sameRows} paused=${paused} pause=${pause} sse=${sse} newest=${path.length === 1} refresh=${refresh} unavailable=${unavailable} />`}
     <div class="mx-delivery">
       <select
         title="Filter retained messages by delivery status"
@@ -1285,7 +1311,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       { path: [""], status },
       signal,
     );
-    if (!signal.aborted && canReplace())
+    if (!signal.aborted && canReplace(data))
       setState((current) => (current.data ? { data } : current));
   }
   function load(

@@ -22,9 +22,13 @@ const backup = process.argv[3] === "--backup";
 const cleanup = process.argv[3] === "--cleanup";
 const health = process.argv[3] === "--health";
 const handoff = process.argv[3] === "--handoff";
-if (process.argv.length !== (handoff || health || cleanup || backup ? 4 : 3))
+const messages = process.argv[3] === "--messages";
+if (
+  process.argv.length !==
+  (messages || handoff || health || cleanup || backup ? 4 : 3)
+)
   throw Error(
-    "Pass a built sage-gui path and optional --handoff, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --messages, --handoff, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -235,6 +239,9 @@ try {
   } else if (health) {
     const { exerciseHealth } = await import("./explorer-live-health.mjs");
     await exerciseHealth(a, restart);
+  } else if (messages) {
+    const { exerciseMessages } = await import("./explorer-live-messages.mjs");
+    await exerciseMessages(a, binary, restart);
   } else if (handoff) {
     const { exerciseHandoff } = await import("./explorer-live-handoff.mjs");
     await exerciseHandoff(a, binary, restart, recover);

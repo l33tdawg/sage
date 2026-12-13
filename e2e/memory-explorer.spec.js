@@ -3512,6 +3512,48 @@ test("polling pauses, handles unverified totals and drops a late refresh on insp
   await expect(dialog.locator("details")).toContainText("Version 4");
 });
 
+test("delivery monitor updates a focused collapsed message without moving it for a new arrival", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  let reads = 0;
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    reads++;
+    return r.fulfill({
+      json: {
+        items: [
+          ...(reads >= 3
+            ? [{ pipe_id: "arrival", from_agent: "Mira", status: "pending" }]
+            : []),
+          {
+            pipe_id: "original",
+            from_agent: "Atlas",
+            status: reads === 1 ? "pending" : "claimed",
+          },
+        ],
+        has_more: false,
+      },
+    });
+  });
+  await page.getByText("Search messages", { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const summary = dialog.locator("summary").filter({ hasText: "Atlas" });
+  await expect(summary).toContainText("pending");
+  await summary.press("Enter");
+  await summary.press("Enter");
+  await page.clock.fastForward(10500);
+  await expect(summary).toContainText("claimed");
+  await expect(summary).toBeFocused();
+  await page.clock.fastForward(10500);
+  await expect(dialog).toContainText("Reading in place");
+  await expect(dialog.locator("summary")).toHaveCount(1);
+  await expect(summary).toBeFocused();
+  await dialog.getByRole("searchbox").focus();
+  await page.clock.fastForward(10500);
+  await expect(dialog.locator("summary")).toHaveCount(2);
+});
+
 test("agent history preserves direction, identity, keyboard return and remote provenance across pages", async ({
   page,
 }) => {
