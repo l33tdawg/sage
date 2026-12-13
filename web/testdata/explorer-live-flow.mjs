@@ -406,14 +406,6 @@ export async function exerciseOverlap(a, b, binary) {
   const parent = a.domain;
   const child = parent + ".observatory";
   const seed = await file(binary, a, "The lunar survey starts in June", child);
-  const grants = [parent, child].map((domain) => ({
-    domain,
-    read: true,
-    copy: true,
-  }));
-  await api(a, "fedPermissionsSet", a.peer, grants);
-  await api(b, "fedSyncSet", b.peer, [parent, child]);
-  await verifyCopy(b, seed);
   await openMap(a);
   const page = a.page;
   await button(page, "Connect agent").click({ timeout: 10000 });
@@ -441,6 +433,31 @@ export async function exerciseOverlap(a, b, binary) {
       expected,
     );
   }
+  await field("copy", parent).check();
+  await expect(review).toContainText(child + " · Read + Copy through " + parent);
+  const dialog = page.getByRole("alertdialog");
+  const confirm = button(dialog, "Grant access");
+  const include = dialog.getByRole("checkbox", { name: /Include the additional/ });
+  const openReview = () => button(page, "Save what I share").first().click();
+  await openReview();
+  await expect(confirm).toBeDisabled();
+  await include.check();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  const unchanged = await api(a, "fedPermissionsGet", a.peer, false);
+  assert.equal(unchanged.local_permissions?.length ?? 0, 0);
+  await openReview();
+  await expect(include).not.toBeChecked();
+  await include.check();
+  await confirm.click();
+  await expect(review).toHaveCount(0, { timeout: 30000 });
+  const granted = await api(a, "fedPermissionsGet", a.peer, false);
+  assert.deepEqual(granted.local_permissions.map(r => r.domain), [parent]);
+  await field("copy", child).check();
+  await save([parent, child]);
+  await api(b, "fedSyncSet", b.peer, [parent, child]);
+  await verifyCopy(b, seed);
+  console.log("Verified broader sharing review, cancellation and delivery");
   await field("read", child).uncheck();
   await expect(review).toContainText("Broader rules after saving: " + parent);
   await save([parent]);

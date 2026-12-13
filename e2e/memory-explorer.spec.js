@@ -5909,7 +5909,12 @@ test("Explorer federation setup preserves the selected memory through code revie
   expect(errors).toEqual([]);
 });
 
-async function openSharingEditor(page, domains, rules = []) {
+async function openSharingEditor(
+  page,
+  domains,
+  rules = [],
+  topics = ["shared"],
+) {
   await liveShell(page, (r) => r.fulfill({ json: graph }));
   let offered = true;
   const writes = [];
@@ -5929,7 +5934,9 @@ async function openSharingEditor(page, domains, rules = []) {
           : { remote_chain_id: "south" },
       });
     }
-    const grant = offered ? [{ domain: "shared", read: true, copy: true }] : [];
+    const grant = offered
+      ? topics.map((domain) => ({ domain, read: true, copy: true }))
+      : [];
     return r.fulfill({
       json:
         {
@@ -5969,6 +5976,121 @@ async function openSharingEditor(page, domains, rules = []) {
   await page.locator(".fed-memory-settings > summary").click();
   return { button, writes, withdraw: () => (offered = false) };
 }
+
+test("broad sharing names hidden topics and needs fresh consent for inherited Copy", async ({
+  page,
+}) => {
+  const domains = [
+    "finance",
+    "finance.payroll",
+    "finance.payroll.staff",
+    "finance.training",
+    "finance.already",
+    "Finance.travel",
+    "finances.salary",
+    "*",
+    ...Array.from({ length: 80 }, (_, i) => "accounts-" + i),
+  ].map((domain) => ({ domain, can_share: true }));
+  const { button, writes } = await openSharingEditor(page, domains, [
+    { domain: "finance.training", read: true },
+    { domain: "finance.already", read: true, copy: true },
+  ]);
+  await expect(
+    page.getByLabel("Allow South to read *", { exact: true }),
+  ).toBeDisabled();
+  const filter = page.getByLabel("Filter existing domains");
+  await filter.fill("finance");
+  const read = page.getByLabel("Allow South to read finance", { exact: true });
+  const copy = page.getByLabel("Allow South to copy finance", { exact: true });
+  await read.check();
+  const scope = page.locator(".fed-extra-scope");
+  await expect(scope).toContainText("2 additional topics");
+  await expect(scope).not.toContainText("finance.training");
+  await copy.check();
+  await filter.fill("accounts-");
+  await expect(copy).toHaveCount(0);
+  await expect(scope).toContainText("3 additional topics");
+  await expect(scope).toContainText(
+    "finance.payroll.staff · Read + Copy through finance",
+  );
+  await expect(scope).toContainText(
+    "finance.training · Read + Copy through finance",
+  );
+  const dialog = page.getByRole("alertdialog");
+  const include = dialog.getByRole("checkbox", {
+    name: /Include the additional/,
+  });
+  const grant = dialog.getByRole("button", { name: "Grant access" });
+  const save = button("Save what I share");
+  await save.press("Enter");
+  await expect(dialog).toContainText(
+    "finance.payroll · Read + Copy through finance",
+  );
+  await expect(dialog).not.toContainText(
+    /finance\.already|Finance\.travel|finances\.salary/,
+  );
+  await expect(grant).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(include).toBeFocused();
+  await include.press("Space");
+  await expect(grant).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(save).toBeFocused();
+  await save.press("Enter");
+  await expect(include).not.toBeChecked();
+  await expect(grant).toBeDisabled();
+  expect(writes).toEqual([]);
+  await include.check();
+  await grant.click();
+  await expect.poll(() => writes).toEqual(["connections/south/permissions"]);
+});
+
+test("broad Save here reviews additional copies beyond the visible list without starting sync", async ({
+  page,
+}) => {
+  const topics = [
+    "finance",
+    "finances.records",
+    ...Array.from(
+      { length: 81 },
+      (_, i) => "finance.team" + String(i).padStart(2, "0"),
+    ),
+  ];
+  const { button, writes } = await openSharingEditor(page, [], [], topics);
+  await page.getByRole("tab", { name: /What I receive/ }).click();
+  await page
+    .getByLabel("Save synchronized copies of finance on this computer", {
+      exact: true,
+    })
+    .check();
+  const scope = page.locator(".fed-extra-scope");
+  await expect(scope).toContainText("81 additional topics");
+  await expect(scope.getByRole("listitem")).toHaveCount(10);
+  await button("Show more changes").press("Enter");
+  await expect(scope.getByRole("listitem")).toHaveCount(20);
+  await button("Save copy choices").press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText(
+    "finance.team80 · Save here through finance",
+  );
+  await expect(dialog).not.toContainText("finances.records");
+  await expect(
+    dialog.getByRole("button", { name: "Start sync" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  const details = dialog.locator("p");
+  await expect(details).toBeFocused();
+  await page.keyboard.press("End");
+  await expect
+    .poll(() => details.evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await button("Discard changes").click();
+  await expect(scope).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
 
 test("Explorer federation distinguishes removing a rule from ending access", async ({
   page,

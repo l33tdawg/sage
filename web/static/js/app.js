@@ -124,6 +124,7 @@ function showConfirmation(message, options = {}) {
         title: String(options.title || 'Are you sure?'),
         message: String(message || ''),
         confirmLabel: String(options.confirmLabel || 'Confirm'),
+        acknowledgement: String(options.acknowledgement || ''),
         cancelLabel: String(options.cancelLabel || 'Cancel'),
         tone: options.tone === 'danger' ? 'danger' : 'primary',
     });
@@ -147,6 +148,7 @@ function settleConfirmation(id, accepted) {
 }
 
 function ConfirmationDialogHost() {
+    const [acknowledged, setAcknowledged] = useState(null);
     const [request, setRequest] = useState(null);
     const dialogRef = useRef(null);
     const cancelRef = useRef(null);
@@ -242,11 +244,17 @@ function ConfirmationDialogHost() {
                 aria-labelledby=${titleID} aria-describedby=${bodyID} tabIndex="-1">
                 <div class="cerebrum-confirm-mark ${request.tone}" aria-hidden="true">!</div>
                 <h2 id=${titleID}>${request.title}</h2>
-                <p id=${bodyID}>${request.message}</p>
+                <p key=${bodyID} id=${bodyID} tabindex=${request.acknowledgement ? 0 : undefined}>${request.message}</p>
+                ${request.acknowledgement && html`<label class="confirm-scope">
+                    <input type="checkbox" checked=${acknowledged === request.id}
+                        onChange=${e => setAcknowledged(e.target.checked ? request.id : null)} />
+                    ${request.acknowledgement}
+                </label>`}
                 <div class="cerebrum-confirm-actions">
                     <button class="btn" ref=${cancelRef}
                         onClick=${() => settleConfirmation(request.id, false)}>${request.cancelLabel}</button>
                     <button class="btn ${request.tone === 'danger' ? 'btn-danger' : 'btn-primary'}"
+                        disabled=${!!request.acknowledgement && acknowledged !== request.id}
                         onClick=${() => settleConfirmation(request.id, true)}>${request.confirmLabel}</button>
                 </div>
             </div>
@@ -17676,10 +17684,48 @@ function broaderRules(domain, rules) {
         (name === '*' ? 'All topics' : name) + (rules[name].copy ? ' (Read + Copy)' : ' (Read)'));
 }
 
+// Compare configured coverage, not delivery or the visibility of any one
+// memory. Use the whole catalog, even when the user filtered the table.
+function additionalSharing(rows, before, after, copies = false) {
+    const level = rule => rule?.copy ? 2 : rule?.read ? 1 : 0;
+    const extra = [];
+    for (const { domain } of rows) {
+        let previous = level(before[domain]);
+        const direct = level(after[domain]);
+        if (direct === 2 || previous === 2) continue;
+        let next = direct;
+        let via;
+        for (const parent of broaderDomains(domain)) {
+            previous = Math.max(previous, level(before[parent]));
+            if (level(after[parent]) > next) {
+                next = level(after[parent]);
+                via = parent;
+            }
+        }
+        if (via && next > previous) {
+            const action = copies ? 'Save here' : next === 2 ? 'Read + Copy' : 'Read';
+            extra.push(`${domain} · ${action} through ${via}`);
+        }
+    }
+    return extra;
+}
+
+function additionalSummary(extra) {
+    return `${extra.length} additional ${extra.length === 1 ? 'topic' : 'topics'} covered by broader choices`;
+}
+
+function additionalNotice(extra) {
+    return extra.length ? '\n\n' + additionalSummary(extra) + ':\n' + extra.join('\n') : '';
+}
+
+function copyRules(values) {
+    return Object.fromEntries(values.map(d => [d, { copy: true }]));
+}
+
 // Compare the whole draft, including edits hidden by a filter or render limit.
-function SharingChanges({ before, after, copies = false, discard, busy }) {
+function SharingChanges({ before, after, copies = false, discard, busy, extra = [] }) {
     const [limit, setLimit] = useState(10);
-    const asRules = values => copies ? Object.fromEntries(values.map(d => [d, { copy: true }])) : values;
+    const asRules = values => copies ? copyRules(values) : values;
     const saved = asRules(before);
     const draft = asRules(after);
     const domains = [...Object.keys(saved), ...Object.keys(draft)];
@@ -17725,13 +17771,18 @@ function SharingChanges({ before, after, copies = false, discard, busy }) {
             }}>Discard changes</button>
         </div>
         ${!copies && html`<p>Only the rules listed here change. Check shared agents and groups separately. Copies already saved can remain.</p>`}
+        ${extra.length > 0 && html`<div class="fed-extra-scope">
+            <strong>${additionalSummary(extra)}</strong>
+            <span>${copies ? 'Save here includes these topics whenever Copy is offered.' : 'These rules include topics hidden by filters.'} To narrow your choice, clear the broader box and pick individual topics.</span>
+            <ol>${extra.slice(0, limit).map(line => html`<li key=${line}>${line}</li>`)}</ol>
+        </div>`}
         <ul>${changed.slice(0, limit).map(d => {
             const note = overlaps.get(d);
             return html`<li key=${d}><strong>${d === '*' ? 'All topics (*)' : d}</strong>
                 <span>${label(saved, d)} → ${label(draft, d)}</span>
                 ${note && html`<span class="fed-rule-note">${note}</span>`}</li>`;
         })}</ul>
-        ${limit < changed.length && html`<button class="btn" onClick=${() => setLimit(limit + 10)}>Show more changes</button>`}
+        ${limit < Math.max(changed.length, extra.length) && html`<button class="btn" onClick=${() => setLimit(limit + 10)}>Show more changes</button>`}
     </section>`;
 }
 
@@ -18000,7 +18051,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         ...Object.keys(draft),
     ])).sort((a, b) => a.localeCompare(b)).map(domain => {
         const meta = catalog[domain];
-        return { domain, meta, canShare: !!meta && meta.can_share !== false };
+        return { domain, meta, canShare: domain !== '*' && !!meta && meta.can_share !== false };
     });
     const parents = topicOnly ? new Set(broaderDomains(reviewTopic)) : null;
     const visibleRows = localRows.filter(row => topicOnly
@@ -18051,7 +18102,11 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     const renderedRemoteRows = orderedRemoteRows.slice(0, remoteRowLimit);
     const hiddenRemoteRowCount = Math.max(0, orderedRemoteRows.length - renderedRemoteRows.length);
     const dirty = !fedPermissionMapsEqual(saved, draft);
+    const extra = dirty ? additionalSharing(localRows, saved, draft) : [];
     const subscribeDirty = JSON.stringify(subscribeSaved) !== JSON.stringify(subscribeDraft);
+    const extraCopies = subscribeDirty ? additionalSharing(
+        remoteRows.map(([domain]) => ({ domain })), copyRules(subscribeSaved), copyRules(subscribeDraft), true
+    ) : [];
 	const peerAgentCompatibility = federationPeerAgentCompatibility(connectionStatus);
 
     const togglePermission = (row, field) => {
@@ -18098,8 +18153,9 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         const expanded = fedPermissionSnapshot(draft).filter(p =>
             !saved[p.domain]?.read || (p.copy && !saved[p.domain]?.copy));
         if (expanded.length && !await showConfirmation(
-            `${peerName} (${chain}) can choose which of its agents may read these topics. This includes everything grouped under them, now and in the future:\n\n${expanded.map(p => p.domain + (p.copy ? ' · Read + Copy' : ' · Read')).join('\n')}\n\nYou are sharing with a network, not one person. Hiding an agent does not hide these topics. ${expanded.some(p => p.copy) ? 'If they choose Save here for a Copy offer, they can keep and back up those copies even after you stop sharing.' : 'Read lets them look up memories without saving a copy to their SAGE.'}`,
-            { title: 'Extend network access?', confirmLabel: 'Grant access' }
+            `${peerName} (${chain}) can choose which of its agents may read these topics. This includes everything grouped under them, now and in the future:\n\n${expanded.map(p => p.domain + (p.copy ? ' · Read + Copy' : ' · Read')).join('\n')}${additionalNotice(extra)}\n\nYou are sharing with a network, not one person. Hiding an agent does not hide these topics. ${expanded.some(p => p.copy) ? 'If they choose Save here for a Copy offer, they can keep and back up those copies even after you stop sharing.' : 'Read lets them look up memories without saving a copy to their SAGE.'}`,
+            { title: 'Extend network access?', confirmLabel: 'Grant access',
+              acknowledgement: extra.length ? 'Include the additional topics listed above' : '' }
         )) return;
         const enabledWorkRequests = localPipeContacts && Array.isArray(localPipeContacts.contacts)
             ? localPipeContacts.contacts.filter(contact => contact && contact.accepting === true).length
@@ -18177,8 +18233,9 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     const saveSubscriptions = async () => {
         const additions = subscribeDraft.filter(d => !retained.has(d));
         if (additions.length && !await showConfirmation(
-            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}\n\nYou’ll also receive copies for topics grouped under these, now or later, whenever ${peerName} offers Copy.\n\n${peerName} owns the originals. Your backups can include copies saved here. Stopping sync won’t erase saved copies or earlier backups.`,
-            { title: 'Keep copies on this SAGE?', confirmLabel: 'Start sync' }
+            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}${additionalNotice(extraCopies)}\n\nYou’ll also receive copies for topics grouped under these, now or later, whenever ${peerName} offers Copy.\n\n${peerName} owns the originals. Your backups can include copies saved here. Stopping sync won’t erase saved copies or earlier backups.`,
+            { title: 'Keep copies on this SAGE?', confirmLabel: 'Start sync',
+              acknowledgement: extraCopies.length ? 'Include the additional topics listed above' : '' }
         )) return;
         setSyncBusy(true); setSyncSaveErr('');
         try {
@@ -18636,7 +18693,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
                 <span class="muted">${outgoingSaveStatus}</span>
             </div>
-            ${dirty && html`<${SharingChanges} before=${saved} after=${draft} busy=${busy} discard=${() => setDraft(saved)} />`}
+            ${dirty && html`<${SharingChanges} extra=${extra} before=${saved} after=${draft} busy=${busy} discard=${() => setDraft(saved)} />`}
             ${topicOnly ? html`<div class="fed-perm-toolbar">
                 <span>Showing <strong>${reviewTopic}</strong> and its saved broader rules. Changing a broader rule affects other topics too.</span>
                 <button type="button" class="btn" onClick=${event => {
@@ -18702,7 +18759,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 <span class="muted">${copySaveStatus}</span>
             </div>
             ${offerLost && html`<p role="alert">A new copy choice is no longer offered. Clear it or refresh the offer before saving.</p>`}
-            ${subscribeDirty && html`<${SharingChanges} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
+            ${subscribeDirty && html`<${SharingChanges} extra=${extraCopies} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
             ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
             <div class="fed-copy-provenance">
                 <strong>How do I stop receiving copies?</strong>
