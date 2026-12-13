@@ -352,7 +352,8 @@ function localCompletion(m) {
 function mentions(records, messages) {
   const sources = records.map((n) => ({
     record: n,
-    tokens: ids([n.content, ...(n.tags || [])].join(" ")),
+    tokens: n.sourceTokens || ids([n.content, ...(n.tags || [])].join(" ")),
+    tagTokens: n.sourceTokens && ids((n.tags || []).join(" ")),
   }));
   return messages.map((m) => {
     const tokens = ids([m.payload, m.result].join(" "));
@@ -375,15 +376,25 @@ function mentions(records, messages) {
       }
       const fromMessage = tokens.has(source.record.id),
         fromRecord = source.tokens.has(m.pipe_id);
-      const citation = source.record.citation;
+      const citation = source.record.sourceTokens && source.record.citation;
       const cited = citation && citation.message_id === m.pipe_id;
-      if (source.record.fullSource && (fromMessage || fromRecord || cited)) {
+      const tagged = source.tagTokens?.has(m.pipe_id);
+      if (
+        source.record.sourceTokens &&
+        (fromMessage || fromRecord || cited || tagged)
+      ) {
         const reasons = [];
         if (cited) reasons.push("Filer cited this " + citation.part);
         if (fromRecord) reasons.push("Record mentions message ID");
-        if (ids(m.payload || "").has(source.record.id))
+        if (tagged) reasons.push("Tag mentions message ID");
+        if (fromMessage && !source.record.fullSource)
+          reasons.push("Message or reply mentions memory ID");
+        else if (ids(m.payload || "").has(source.record.id))
           reasons.push("Request mentions memory ID");
-        if (ids(m.result || "").has(source.record.id))
+        if (
+          source.record.fullSource &&
+          ids(m.result || "").has(source.record.id)
+        )
           reasons.push("Reply mentions memory ID");
         references.push({ record: source.record, label: reasons.join(" · ") });
       } else if (fromMessage || fromRecord)
@@ -1114,7 +1125,7 @@ function MessageSearch({
     ${
       !sourceScope &&
       html`<p>
-        ${taskScope || page.participant ? "An ID match alone doesn’t verify a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
+        ${page.visibleOnly ? "Source trails aren’t active here. Only visible text, tags and completion journals are checked. Citations aren’t verified." : taskScope || page.participant ? "An ID match alone doesn’t verify a citation." : record ? "The selected memory is checked for citations and full IDs in its text and tags. A mention is a lead, not a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
       </p>`
     }
     ${!results.length && html`<p>No matching messages in this view.</p>`}
@@ -1127,7 +1138,7 @@ function MessageSearch({
             <small
               >${[m.intent, time(m.created_at), m.status === "completed" && m.completion_kind === "closed_without_reply" ? "Closed without reply" : m.status].filter(Boolean).join(" · ")}</small
             >
-            ${sourceScope && html`<small>${references[0].label}</small>`}
+            ${(sourceScope || (page.citation && page.citation.message_id === m.pipe_id)) && html`<small>${references[0].label}</small>`}
             ${taskScope && html`<small>${references.length ? references[0].label : "Participant match only · No task reference found"}</small>`}
           </summary>
           <small>Message ID · ${m.pipe_id}</small>
@@ -1208,7 +1219,7 @@ async function trailEvidence(target, read, scope, attempt, signal, boundaries) {
   return { data, source: record };
 }
 
-function Evidence({ request, records, close, select, sse, trail }) {
+function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const modal = useRef();
   const dialog = trail?.dialog || modal;
   const renderCard = preactHooks.useContext(TaskCardContext);
@@ -1228,6 +1239,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
   const [state, setState] = useState({ loading: true });
   const { kind, record: target, pair, participant } = request;
   const record = trail ? state.source : target;
+  const pin = useRef(null);
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(!!target);
@@ -1273,10 +1285,28 @@ function Evidence({ request, records, close, select, sse, trail }) {
       );
     if (scope) return taskMessages(record, scope, params, signal);
     if (kind === "task") return taskSnapshot(record, false, signal, boundaries);
+    if (record && readSource) {
+      return sourceMessages(
+        pin.current || { id: record.id, kind: "messages" },
+        readSource,
+        params,
+        signal,
+        record,
+        records,
+      ).then((result) => {
+        if (!signal.aborted) pin.current = result.pin;
+        return result.page;
+      });
+    }
     return messagePage(records, record, params, signal, pair, participant);
   }
   async function reread(params, signal) {
     const fresh = await readPage(params, signal);
+    if (
+      fresh.visibleOnly !== state.data?.visibleOnly ||
+      !sameCitation(fresh.citation, state.data?.citation)
+    )
+      throw Error("Citation changed");
     return trail ? fresh.data : fresh;
   }
   useEffect(() => {
@@ -1375,7 +1405,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
     ${
       record &&
       !card &&
-      (!scope || state.data) &&
+      (!(scope || (readSource && kind === "messages")) || state.data) &&
       !state.failed &&
       html`<p>${record.content}</p>
         <small
@@ -1434,6 +1464,75 @@ function Evidence({ request, records, close, select, sse, trail }) {
   </dialog>`;
 }
 
+async function sourceMessages(
+  target,
+  read,
+  attempt,
+  signal,
+  selected,
+  records,
+) {
+  let source;
+  try {
+    source = await read(target, signal);
+  } catch (error) {
+    if (!selected || target.hash || !error.lineageInactive) throw error;
+    const page = await messagePage(records, selected, attempt, signal);
+    page.visibleOnly = true;
+    return { page };
+  }
+  const pin = { ...target, chain: source.chain, hash: source.content_hash };
+  if (
+    selected &&
+    (source.status !== "committed" ||
+      source.domain !== selected.domain ||
+      source.author !==
+        (selected.agent_is_root ? "CEREBRUM Root" : selected.agent))
+  )
+    throw Error("Selected memory changed");
+  // Search the full verified text without replacing the visible map excerpt.
+  const record = {
+    ...(selected || { id: source.id, content: source.content }),
+    fullSource: !selected,
+    sourceTokens: ids(source.content),
+    citation: source.citation,
+  };
+  const candidates = [
+    record,
+    ...(records || []).filter((n) => n.id !== source.id),
+  ];
+  const page = await messagePage(candidates, record, attempt, signal);
+  // Require both independent reads. Only request the cited text when the
+  // authorized history page already contains that exact message.
+  const cited =
+    source.citation &&
+    page.index.filter(
+      ({ message }) => message.pipe_id === source.citation.message_id,
+    );
+  const after = await read(pin, signal, !!cited?.length);
+  if (
+    !sameCitation(source.citation, after.citation) ||
+    (cited?.length &&
+      (cited.length !== 1 ||
+        !citationMatches(after.citation, cited[0].message))) ||
+    ["author", "domain", "status", "content", "created_at"].some(
+      (k) => source[k] !== after[k],
+    )
+  )
+    throw Error("Source changed");
+  // The map can widen to all results; a source trail never does.
+  if (!selected)
+    page.index = page.index.filter((item) => item.references.length);
+  page.citation = source.citation;
+  return {
+    pin,
+    page,
+    author: source.author,
+    status: source.status,
+    citation: source.citation,
+  };
+}
+
 // The source may sit outside the map. Keep only the pinned identity between
 // searches and never display a page until the same source is still readable.
 export function TrailMessages({ target, read, focus, sse }) {
@@ -1451,41 +1550,8 @@ export function TrailMessages({ target, read, focus, sse }) {
     retry({ path, scan, query, status: delivery, only: true, focusFilter });
     focus();
   }
-  async function search(attempt, signal) {
-    const source = await read(target, signal);
-    const record = {
-      id: source.id,
-      content: source.content,
-      fullSource: true,
-      citation: source.citation,
-    };
-    const page = await messagePage([record], record, attempt, signal);
-    // Require both independent reads. Only request the cited text when the
-    // authorized history page already contains that exact message.
-    const cited =
-      source.citation &&
-      page.index.filter(
-        ({ message }) => message.pipe_id === source.citation.message_id,
-      );
-    const after = await read(target, signal, !!cited?.length);
-    if (
-      !sameCitation(source.citation, after.citation) ||
-      (cited?.length &&
-        (cited.length !== 1 ||
-          !citationMatches(after.citation, cited[0].message))) ||
-      ["author", "domain", "status", "content", "created_at"].some(
-        (k) => source[k] !== after[k],
-      )
-    )
-      throw Error("Source changed");
-    // Unrelated messages are not part of this view.
-    page.index = page.index.filter((item) => item.references.length);
-    return {
-      page,
-      author: source.author,
-      status: source.status,
-      citation: source.citation,
-    };
+  function search(attempt, signal) {
+    return sourceMessages(target, read, attempt, signal);
   }
   useLayoutEffect(() => {
     const controller = new AbortController();

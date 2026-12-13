@@ -59,7 +59,11 @@ export async function fetchMemories(params = {}) {
 
 export async function fetchLineage(id, signal, message = false) {
     const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/lineage${message ? '?message=1' : ''}`, {cache: 'no-store', signal});
-    if (!res.ok) throw new Error('Source trail unavailable');
+    if (!res.ok) {
+        const error = new Error('Source trail unavailable');
+        error.lineageInactive = res.status === 503 && res.headers.get('Sage-Lineage') === 'inactive';
+        throw error;
+    }
     return res.json();
 }
 

@@ -32,7 +32,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		require.NoError(t, h.BadgerStore.RegisterAgent(id, id, "member", "", "test", "", int64(i+1)))
 	}
 	record := insertLineageMemory(t, db, "one", "Atlas", "Original finding · see fixture-review-100", "review", "")
-	insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
+	second := insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
 	seedCorroboration(t, db, "two", "Atlas", time.Now().UTC())
 	insertTestTask(t, db, "handoff", "review", "codex")
 	taskCtx := context.Background()
@@ -167,6 +167,10 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	token, err = db.StageMessageCitation(taskCtx, "Aster", "fixture-review-100", "request", cf.handler.pipelineVisibility())
 	require.NoError(t, err)
 	require.NoError(t, db.ClaimMessageCitation(taskCtx, token, "Aster", dispute.MemoryID, dispute.ContentHash, cf.handler.pipelineVisibility()))
+	publishAppV23DashboardRecord(t, db, cf.badger, second.MemoryID, uint8(store.ClearancePublic), true)
+	token, err = db.StageMessageCitation(taskCtx, "Mira", "fixture-other-100", "request", cf.handler.pipelineVisibility())
+	require.NoError(t, err)
+	require.NoError(t, db.ClaimMessageCitation(taskCtx, token, "Mira", second.MemoryID, second.ContentHash, cf.handler.pipelineVisibility()))
 	citations := testRouter(cf.handler)
 	ui := testRouter(h)
 	var inspections atomic.Int32
@@ -242,7 +246,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				close(publish)
 			}
 			w.WriteHeader(http.StatusNoContent)
-		case "/v1/dashboard/pipeline/fixture-000/citations", "/v1/dashboard/memory/off-map-filing/lineage", "/v1/dashboard/memory/disputed/lineage":
+		case "/v1/dashboard/pipeline/fixture-000/citations", "/v1/dashboard/memory/off-map-filing/lineage", "/v1/dashboard/memory/disputed/lineage", "/v1/dashboard/memory/two/lineage":
 			signAgentGET(t, r, cf.keys["current-root"])
 			citations.ServeHTTP(w, r)
 		case "/v1/dashboard/pipeline":

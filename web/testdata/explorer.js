@@ -802,6 +802,26 @@
       () => find('[data-tour="search"]')?.value === "Original",
     );
     const restored = find('[data-tour="search"]');
+    restored.value = "Second review";
+    restored.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("map citation source", () =>
+      find("aside blockquote")?.textContent.includes("Second review"),
+    );
+    const directSearch = button("Find message references");
+    directSearch.focus();
+    directSearch.click();
+    const directHit = await until("citation directly from map", () =>
+      [...document.querySelectorAll(".mx-evidence summary")].find((row) =>
+        row.textContent.includes("Filer cited this request"),
+      ),
+    );
+    directHit.click();
+    if (!directHit.parentElement.textContent.includes("fixture-other-100"))
+      throw Error("Map opened the wrong citation");
+    directHit.closest("dialog").close();
+    await until("map citation focus return", () =>
+      document.activeElement === directSearch,
+    );
     restored.value = "handoff";
     restored.dispatchEvent(new Event("input", { bubbles: true }));
     await until("task history button", () => button("Task ownership"));

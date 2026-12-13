@@ -58,6 +58,11 @@ func TestDashboardMemoryLineage(t *testing.T) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		require.Equal(t, code, w.Code, w.Body.String())
+		if f.handler.AppV30ActiveFn != nil && !f.handler.AppV30ActiveFn() {
+			require.Equal(t, "inactive", w.Header().Get("Sage-Lineage"))
+		} else {
+			require.Empty(t, w.Header().Get("Sage-Lineage"))
+		}
 		require.NotContains(t, w.Body.String(), f.ids["current-root"])
 		require.NotContains(t, w.Body.String(), "private-chain")
 		require.NotContains(t, w.Body.String(), "private-record")
@@ -149,6 +154,8 @@ func TestDashboardMemoryLineage(t *testing.T) {
 	require.Equal(t, without, get(fact.MemoryID, "current-root", 200, "?message=1"))
 	require.Equal(t, without, get(fact.MemoryID, "current-root", 200))
 
+	f.handler.AppV30ActiveFn = nil
+	get("source", "current-root", 503)
 	f.handler.AppV30ActiveFn = func() bool { return false }
 	get("source", "current-root", 503)
 }

@@ -7,7 +7,7 @@ import { ExplorerTour } from "./memory-tour.js?v=3";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
 import { TaskBoard } from "./task-board.js?v=1";
-import { SourceTrail } from "./memory-lineage.js?v=3";
+import { SourceTrail, readSource } from "./memory-lineage.js?v=3";
 import { MemoryTags } from "./memory-tags.js?v=1";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
@@ -935,6 +935,7 @@ function Workspace({
                         close=${() => setRequest(null)}
                       />`
                     : html`<${Evidence}
+                        readSource=${readSource}
                         sse=${sse}
                         request=${request}
                         records=${records}

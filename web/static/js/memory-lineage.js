@@ -558,13 +558,17 @@ function localTask(data) {
     data.record.status === "committed"
   );
 }
-async function readSource(target, signal, reveal = false) {
+export async function readSource(target, signal, reveal = false) {
   const data = checkTrail(
     await fetchLineage(target.id, signal, reveal),
     target,
   );
   if (target.kind === "messages")
-    return { ...data.record, citation: data.message_citation };
+    return {
+      ...data.record,
+      chain: data.chain_id,
+      citation: data.message_citation,
+    };
   if (target.kind === "task" && !localTask(data))
     throw Error("Task unavailable");
   return data.record;

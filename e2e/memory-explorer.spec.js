@@ -119,6 +119,28 @@ const evidenceGraph = {
         : n,
   ),
 };
+async function mapFiling(page, record = evidenceGraph.nodes[3]) {
+  const filing = {
+    id: record.id,
+    author: record.agent,
+    domain: record.domain,
+    status: "committed",
+    content: record.content,
+    content_hash: "a".repeat(64),
+  };
+  await page.route(`**/dashboard/memory/${record.id}/lineage*`, (r) =>
+    r.fulfill({
+      json: {
+        record: filing,
+        chain_id: "local",
+        sources: [],
+        derivatives: [],
+        signers: [],
+      },
+    }),
+  );
+  return filing;
+}
 test("task authorship, pickup and last assignment remain distinct; revoked board removes details", async ({
   page,
 }) => {
@@ -177,6 +199,7 @@ test("message lookup uses whole IDs, supports reply search and reverse navigatio
   page,
 }) => {
   await open(page, evidenceGraph);
+  await mapFiling(page);
   let denied = false;
   await page.route("**/dashboard/pipeline?**", (route) =>
     denied
@@ -223,6 +246,102 @@ test("message lookup uses whole IDs, supports reply search and reverse navigatio
   await expect(dialog).not.toContainText("Both trials passed");
 });
 
+test("map message references check beyond the excerpt, preserve tags and reject a replaced filing", async ({
+  page,
+}) => {
+  const tag = "tag-message-0000001";
+  const prefix = "Project review. ".repeat(15);
+  const selected = {
+    ...evidenceGraph.nodes[3],
+    content: prefix.slice(0, 200) + "...",
+    tags: [tag],
+  };
+  await open(page, {
+    ...evidenceGraph,
+    nodes: [...evidenceGraph.nodes.slice(0, 3), selected],
+  });
+  const source = await mapFiling(page, selected);
+  source.content = prefix + "Full text only " + pipeId;
+  let pages = 0;
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    pages++;
+    return r.fulfill({
+      json: {
+        items: [
+          { pipe_id: pipeId, payload: "Beyond preview" },
+          { pipe_id: tag, payload: "Tagged request" },
+        ],
+        next_cursor: "older",
+        has_more: true,
+      },
+    });
+  });
+  await page.getByText("Find message references").click();
+  const d = page.getByRole("dialog");
+  await expect(d.locator("summary")).toHaveCount(2);
+  await expect(d).toContainText("Record mentions message ID");
+  await expect(d).toContainText("Tag mentions message ID");
+  await expect(d).not.toContainText("Full text only");
+  source.content_hash = "b".repeat(64);
+  await d.getByText("Search older messages", { exact: true }).click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Beyond preview");
+  expect(pages).toBe(1);
+});
+
+test("map message lookup only uses visible text on explicit pre-activation, never after a verified page", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  let mode = "unavailable",
+    reads = 0;
+  await page.route(`**/dashboard/memory/${taskId}/lineage*`, (r) =>
+    mode === "active"
+      ? r.fulfill({
+          json: {
+            chain_id: "local",
+            sources: [],
+            derivatives: [],
+            signers: [],
+            record: {
+              id: taskId,
+              author: "Lin",
+              domain: "Design",
+              content: evidenceGraph.nodes[3].content,
+              content_hash: "a".repeat(64),
+              status: "committed",
+            },
+          },
+        })
+      : r.fulfill({
+          status: 503,
+          headers: mode === "inactive" ? { "Sage-Lineage": "inactive" } : {},
+        }),
+  );
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    reads++;
+    return r.fulfill({
+      json: { items: [{ pipe_id: pipeId, payload: "Review " + taskId }] },
+    });
+  });
+  await page.getByText("Find message references").click();
+  const d = page.getByRole("dialog");
+  await expect(d.getByRole("alert")).toBeVisible();
+  expect(reads).toBe(0);
+  mode = "inactive";
+  await d.getByRole("button", { name: "Try again" }).click();
+  await expect(d).toContainText("Source trails aren’t active here");
+  await expect(d.locator("summary")).toHaveCount(1);
+  mode = "active";
+  await d.getByText("Refresh records").click();
+  await expect(d).toContainText("The selected memory is checked");
+  mode = "inactive";
+  await d.getByText("Refresh records").click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d.locator("summary")).toHaveCount(0);
+  expect(reads).toBe(2);
+});
+
 test("completion journals resolve only to visible system observations", async ({
   page,
 }) => {
@@ -235,6 +354,7 @@ test("completion journals resolve only to visible system observations", async ({
     content: "Completion journal",
   };
   await open(page, { ...graph, nodes: [journal, ...graph.nodes] });
+  await mapFiling(page, journal);
   await page.route("**/dashboard/pipeline?**", (route) =>
     route.fulfill({
       json: {
@@ -1036,6 +1156,7 @@ test("older message search keeps references and query local, bounds lookups and 
   page,
 }) => {
   await open(page, evidenceGraph);
+  await mapFiling(page);
   const requests = [];
   let denied = false;
   await page.route("**/dashboard/pipeline?**", (route) => {

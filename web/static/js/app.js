@@ -12,7 +12,7 @@ import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { MemoryExplorer } from './memory-explorer.js?v=12';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
-import { SourceTrail } from './memory-lineage.js?v=2';
+import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
 import { TransferReview } from './memory-transfer.js?v=1';
@@ -3862,7 +3862,7 @@ function LibraryEvidence({ memory, forget, reload, sse }) {
                 ? html`<${ForgetReview} record=${request.record} close=${close} send=${forget.send} />`
                 : request.kind === 'sources'
                 ? html`<${SourceTrail} sse=${sse} record=${request.record} close=${close} />`
-                : html`<${Evidence} sse=${sse} request=${request} records=${[request.record]} close=${close} select=${close} />`}
+                : html`<${Evidence} readSource=${readSource} sse=${sse} request=${request} records=${[request.record]} close=${close} select=${close} />`}
         </div>`}
     </div>`;
 }
@@ -8257,7 +8257,7 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
                 <ol class="guide-trace">
                     <li><strong>Find the record.</strong> Search the loaded map by text, agent or ID. Use <strong>Search library</strong> to look beyond the map.</li>
                     <li><strong>Check the evidence.</strong> Select a point or list item. <strong>View source trail</strong> shows the filed record and its declared sources. Nearby points alone don’t establish a relationship.</li>
-                    <li><strong>Follow the discussion.</strong> Use <strong>Find message references</strong> for mentions of this record. A mention alone doesn’t prove the sender authored or approved it.</li>
+                    <li><strong>Follow the discussion.</strong> Use <strong>Find message references</strong> to check recorded citations, ID mentions and tags. A mention alone doesn’t prove the sender authored or approved it.</li>
                     <li><strong>Trace responsibility.</strong> On a task, open <strong>Task ownership</strong>. Compare recorded handoffs and completion events with the current assignee.</li>
                     <li><strong>Go back in time.</strong> Move the creation time slider to narrow the map. Choose <strong>Latest</strong> to return to the newest records.</li>
                 </ol>

@@ -116,7 +116,14 @@ func makeLineageRecord(m *memory.MemoryRecord, author string, full bool) lineage
 func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	chain, b := h.LineageChainID, h.BadgerStore
-	if chain == "" || b == nil || !h.appV23IsActive() || h.AppV30ActiveFn == nil || !h.AppV30ActiveFn() {
+	if chain == "" || b == nil || !h.appV23IsActive() || h.AppV30ActiveFn == nil {
+		writeError(w, http.StatusServiceUnavailable, "Source trail unavailable")
+		return
+	}
+	if !h.AppV30ActiveFn() {
+		// Distinguish pre-activation from a failed verification. Only the
+		// former supports the explorer's original visible-text search.
+		w.Header().Set("Sage-Lineage", "inactive")
 		writeError(w, http.StatusServiceUnavailable, "Source trail unavailable")
 		return
 	}
