@@ -42,6 +42,7 @@ impl OriginPin {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RecoveryView {
     Starting,
+    SlowStart,
     Locked,
     Draining,
     Failed,
@@ -55,6 +56,7 @@ impl RecoveryView {
     fn fragment(self) -> &'static str {
         match self {
             Self::Starting => "starting",
+            Self::SlowStart => "slow-start",
             Self::Locked => "locked",
             Self::Draining => "draining",
             Self::Failed => "failed",
@@ -206,6 +208,38 @@ fn main() {
         .expect("SAGE native shell runtime failed");
 }
 
+// Presentation only. A missing status during launch is not a disconnect.
+// Keep the supervisor's launch and retry decisions independent of this timer.
+#[derive(Default)]
+enum StartupDisplay {
+    #[default]
+    Idle,
+    Pending(Instant),
+    Failed,
+}
+
+impl StartupDisplay {
+    fn contact(&mut self, state: control::DaemonState, now: Instant) {
+        match state {
+            control::DaemonState::Starting if matches!(self, Self::Pending(_)) => (),
+            control::DaemonState::Starting => *self = Self::Pending(now),
+            control::DaemonState::Failed => *self = Self::Failed,
+            _ => *self = Self::Idle,
+        }
+    }
+
+    fn waiting(&self, now: Instant) -> RecoveryView {
+        match self {
+            Self::Pending(start) if now.duration_since(*start) >= Duration::from_secs(30) => {
+                RecoveryView::SlowStart
+            }
+            Self::Pending(_) => RecoveryView::Starting,
+            Self::Failed => RecoveryView::Failed,
+            Self::Idle => RecoveryView::Unavailable,
+        }
+    }
+}
+
 fn supervise<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     sage_home: PathBuf,
@@ -213,6 +247,7 @@ fn supervise<R: tauri::Runtime>(
     mut initialized: Option<mpsc::SyncSender<()>>,
 ) {
     let mut launch_attempt = None;
+    let mut startup = StartupDisplay::Idle;
     let mut supervisor = restart::Supervisor::default();
     loop {
         let response = control::status(&sage_home);
@@ -226,6 +261,7 @@ fn supervise<R: tauri::Runtime>(
         }
         match response {
             Ok((status, _)) if status.state.can_render() => {
+                startup.contact(status.state, now);
                 if status_matches_launch_attempt(&status, &mut launch_attempt) {
                     if let Some(child) = launch_attempt.take().and_then(|attempt| attempt.child) {
                         supervisor.track(status.instance_generation.clone(), child);
@@ -237,8 +273,9 @@ fn supervise<R: tauri::Runtime>(
             }
             Ok((status, _)) => {
                 if status_matches_launch_attempt(&status, &mut launch_attempt) {
+                    startup.contact(status.state, now);
                     let view = match status.state {
-                        control::DaemonState::Starting => RecoveryView::Starting,
+                        control::DaemonState::Starting => startup.waiting(now),
                         control::DaemonState::Locked => RecoveryView::Locked,
                         control::DaemonState::Draining => RecoveryView::Draining,
                         control::DaemonState::Failed => RecoveryView::Failed,
@@ -253,7 +290,12 @@ fn supervise<R: tauri::Runtime>(
             }
             Err(error) => {
                 if let Some(attempt) = launch_attempt.as_mut() {
-                    let _ = attempt.observe_exit();
+                    if attempt.observe_exit().is_ok()
+                        && attempt.child.is_none()
+                        && !attempt.attach_existing
+                    {
+                        startup = StartupDisplay::Failed;
+                    }
                 }
                 let view = if error.is_incompatible() {
                     RecoveryView::Incompatible
@@ -261,14 +303,18 @@ fn supervise<R: tauri::Runtime>(
                     match supervisor.unavailable(now) {
                         restart::Action::Launch => match launch_bundled_daemon(&app, &sage_home) {
                             Ok(attempt) => {
+                                startup = StartupDisplay::Pending(now);
                                 launch_attempt = Some(attempt);
                                 RecoveryView::Starting
                             }
-                            Err(_) => RecoveryView::Failed,
+                            Err(_) => {
+                                startup = StartupDisplay::Failed;
+                                RecoveryView::Failed
+                            }
                         },
                         restart::Action::Waiting => RecoveryView::Retrying,
                         restart::Action::Exhausted => RecoveryView::Exhausted,
-                        restart::Action::Offline => RecoveryView::Unavailable,
+                        restart::Action::Offline => startup.waiting(now),
                     }
                 };
                 if view == RecoveryView::Incompatible {
@@ -709,6 +755,29 @@ fn valid_route(route: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_messages_survive_missed_polls_until_service_recovers() {
+        use control::DaemonState;
+        let now = Instant::now();
+        let later = now + Duration::from_secs(30);
+        let mut display = StartupDisplay::Pending(now);
+        assert_eq!(
+            display.waiting(now + Duration::from_millis(250)),
+            RecoveryView::Starting
+        );
+        display.contact(DaemonState::Starting, later);
+        assert_eq!(display.waiting(later), RecoveryView::SlowStart);
+        display.contact(DaemonState::Failed, later);
+        assert_eq!(
+            display.waiting(later + Duration::from_secs(60)),
+            RecoveryView::Failed
+        );
+        display.contact(DaemonState::Starting, later);
+        assert_eq!(display.waiting(later), RecoveryView::Starting);
+        display.contact(DaemonState::Ready, later);
+        assert_eq!(display.waiting(later), RecoveryView::Unavailable);
+    }
 
     #[test]
     fn deep_links_are_bounded_routes() {

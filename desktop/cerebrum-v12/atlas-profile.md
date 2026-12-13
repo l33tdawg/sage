@@ -190,6 +190,18 @@ despite the second service reaching ready in its log. Four diagnostic runs
 and the three standard repeats did not reproduce it. The cause remains open;
 repeat with the installed pair before relying on this handoff.
 
+**Before the dashboard opens.** On December 13, 2026, a disposable
+arm64 debug build with the same observer and a fresh data directory
+reported `starting → slow-start → failed` in order. For this case only,
+stage the instrumented executable in a temporary `Contents/MacOS` and
+substitute a test executable that runs `/bin/sleep 35` for the bundled
+`sage-gui` in `Contents/Resources/binaries`. Set `SAGE_HOME` to an empty
+temporary directory and `SAGE_NO_BROWSER=1`. Observe the shell for 40
+seconds, then close it. Expect one launch marker in the test log and no
+`unavailable` observation. The 30-second threshold changes the help text
+only. This tests the native window without a running service; it does not
+measure a real daemon's startup time or exercise an installed package.
+
 **Shell crash and shutdown samples**
 
 | Scenario | Expected behavior | Mac observation, December 13, 2026 |

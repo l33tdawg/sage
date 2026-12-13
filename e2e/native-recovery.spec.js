@@ -18,6 +18,7 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText("Connecting to SAGE");
   for (const [state, title] of [
+    ["slow-start", "SAGE is taking longer to start"],
     ["unavailable", "Waiting for SAGE to reconnect"],
     ["retrying", "SAGE stopped unexpectedly"],
     ["exhausted", "SAGE keeps stopping"],
@@ -32,21 +33,25 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
     await expect(heading).toHaveText(title);
     await expect(heading).toBeFocused();
     await expect(page).toHaveTitle(title + " · SAGE");
+    if (state === "slow-start" || state === "unavailable")
+      await expect(page.locator("#" + state)).toContainText("Don’t start a second copy.");
     if (state === "unavailable") {
       await expect(page.getByText(/SAGE is running outside this app/)).toBeVisible();
-      await expect(page.getByText(/Don’t start a second copy/)).toBeVisible();
     }
     await expect(page.locator("details[open], input, a:visible")).toHaveCount(
       0,
     );
     if (
-      ["unavailable", "failed", "locked", "retrying", "exhausted"].includes(
+      ["slow-start", "unavailable", "failed", "locked", "retrying", "exhausted"].includes(
         state,
       )
     ) {
       await page.keyboard.press("Tab");
       await expect(page.locator("summary:visible")).toBeFocused();
       await page.keyboard.press("Enter");
+      if (state === "slow-start") {
+        await expect(page.getByText(/close and reopen the preview once/)).toBeHidden();
+      }
       await expect(page.locator("details[open]")).toContainText(
         state === "locked"
           ? "Use recovery key"

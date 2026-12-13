@@ -133,7 +133,8 @@ await writeFile(
       match title.as_str() {
           "PROFILE:settings" |
           "PROFILE:retrying" | "PROFILE:exhausted" |
-          "PROFILE:starting" | "PROFILE:unavailable" | "PROFILE:explorer" |
+          "PROFILE:starting" | "PROFILE:slow-start" | "PROFILE:failed" |
+          "PROFILE:unavailable" | "PROFILE:explorer" |
           "PROFILE:restored" => println!("{}", title),
           _ => (),
       }

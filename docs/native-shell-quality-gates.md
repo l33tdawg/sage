@@ -360,7 +360,11 @@ at the locked screen, changes states and checks heading focus, help and
 horizontal fit. From the repo root, run
 `node_modules/.bin/playwright test e2e/native-recovery.spec.js` to check
 offline keyboard navigation at 320 CSS pixels and the conditional browser
-link. These checks simulate all eight views. They do not prove that a running
+link. These checks simulate all nine views. A pending launch should keep the
+connecting screen across missed checks, show local help after 30 seconds,
+and retain a startup failure until another service state is observed. A
+disconnection after a successful start should show reconnect guidance.
+These checks do not prove that a running
 node emits each state, time a real outage or verify VoiceOver. In particular,
 the current daemon can report ready while the dashboard itself handles
 unlocking. Test that path separately from the shell's locked view.

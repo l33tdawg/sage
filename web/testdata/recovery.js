@@ -7,6 +7,7 @@ window.addEventListener("load", async () => {
     for (const state of [
       "locked",
       "draining",
+      "slow-start",
       "unavailable",
       "retrying",
       "exhausted",
