@@ -5967,7 +5967,11 @@ async function openSharingEditor(
             remote_known: true,
             remote_permissions: grant,
           },
-          "connections/south/sync": { subscribe_domains: [] },
+          "connections/south/sync": {
+            remote_chain_id: "south",
+            subscription_version: "initial",
+            subscribe_domains: [],
+          },
         }[path] || {},
     });
   });
@@ -6014,6 +6018,80 @@ test("copy delivery retry uses the saved review and does not grant access twice"
   await expect(button("Save what I share")).toBeDisabled();
   expect(versions).toEqual(["original", "after-save"]);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});
+
+test("outdated copy choices reload independently and preserve the outgoing draft", async ({
+  page,
+}) => {
+  const { button } = await openSharingEditor(
+    page,
+    [{ domain: "training", can_share: true }],
+    [],
+    ["budget", "reports"],
+  );
+  const outgoing = page.getByRole("tab", { name: /What I share/ });
+  const incoming = page.getByRole("tab", { name: /What I receive/ });
+  const training = page.getByLabel("Allow South to read training");
+  await training.check();
+  await incoming.click();
+  const budget = page.getByLabel(/Save synchronized copies of budget/);
+  const reports = page.getByLabel(/Save synchronized copies of reports/);
+  await budget.check();
+  const writes = [];
+  let reloads = 0;
+  await page.route("**/connections/south/sync", (r) => {
+    if (r.request().method() === "GET") {
+      if (++reloads === 1)
+        return r.fulfill({
+          status: 503,
+          json: { error: "Copy choices unavailable" },
+        });
+      return r.fulfill({
+        json: {
+          remote_chain_id: "south",
+          subscription_version: "current",
+          subscribe_domains: ["reports"],
+        },
+      });
+    }
+    const body = r.request().postDataJSON();
+    writes.push(body);
+    if (writes.length === 1)
+      return r.fulfill({ status: 412, json: { error: "Changed" } });
+    return r.fulfill({
+      json: {
+        remote_chain_id: "south",
+        subscription_version: "cleared",
+        subscribe_domains: null,
+      },
+    });
+  });
+  const save = button("Save copy choices");
+  await save.click();
+  await button("Start sync").click();
+  const reload = button("Discard incoming draft and reload");
+  await expect(reload).toBeFocused();
+  await expect(save).toBeDisabled();
+  await reload.press("Enter");
+  await expect(page.getByText("Copy choices unavailable")).toBeVisible();
+  await expect(budget).toBeChecked();
+  await expect(save).toBeDisabled();
+  await reload.press("Enter");
+  await expect(incoming).toBeFocused();
+  await expect(reports).toBeChecked();
+  await expect(budget).not.toBeChecked();
+  await outgoing.click();
+  await expect(training).toBeChecked();
+  await incoming.click();
+  await reports.uncheck();
+  await save.click();
+  await expect(
+    page.getByRole("region", { name: "Unsaved changes" }),
+  ).toHaveCount(0);
+  expect(writes).toEqual([
+    { subscribe_domains: ["budget"], expected_version: "initial" },
+    { subscribe_domains: [], expected_version: "current" },
+  ]);
 });
 
 test("outdated sharing review reloads only outgoing rules before a fresh save", async ({

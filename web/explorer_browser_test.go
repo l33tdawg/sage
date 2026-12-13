@@ -270,7 +270,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		case "/v1/dashboard/federation/shareable-domains":
 			_, _ = w.Write([]byte(`{"domains":[{"domain":"review"}]}`))
 		case "/v1/dashboard/federation/connections/south/sync":
-			_, _ = w.Write([]byte(`{"remote_publish_domains":[],"subscribe_domains":[]}`))
+			_, _ = w.Write([]byte(`{"remote_chain_id":"south","subscription_version":"initial","remote_publish_domains":[],"subscribe_domains":[]}`))
 		case "/v1/dashboard/federation/connections/south/status":
 			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))
 		case "/v1/dashboard/federation/connections/south/permissions":

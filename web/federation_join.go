@@ -469,8 +469,10 @@ func (h *DashboardHandler) handleFedSyncGet(w http.ResponseWriter, r *http.Reque
 		fedWriteErr(w, http.StatusNotImplemented, "Domain sync requires the SQLite store backend.")
 		return
 	}
+	unlock := ss.LockSyncPolicyRead()
 	domains, err := ss.GetSyncDomains(r.Context(), chain)
 	if err != nil {
+		unlock()
 		fedWriteErr(w, http.StatusInternalServerError, "Failed to read sync domains.")
 		return
 	}
@@ -483,6 +485,7 @@ func (h *DashboardHandler) handleFedSyncGet(w http.ResponseWriter, r *http.Reque
 	delivered := int64(0)
 	control, controlErr := ss.GetSyncControl(r.Context(), chain)
 	if controlErr != nil {
+		unlock()
 		fedWriteErr(w, http.StatusInternalServerError, "Failed to read sync policy ownership.")
 		return
 	}
@@ -497,6 +500,7 @@ func (h *DashboardHandler) handleFedSyncGet(w http.ResponseWriter, r *http.Reque
 		control.RemotePolicyVersion >= federation.SyncPolicyVersionPeerRBAC)
 	if v3Marker && (control.BindingState != "active" || control.PeerAgentID == "" ||
 		control.PolicyEpoch == "" || control.RemoteCAPin == "") {
+		unlock()
 		fedWriteErr(w, http.StatusConflict, "This v3 sync binding is incomplete; re-pair before reading it.")
 		return
 	}
@@ -513,10 +517,12 @@ func (h *DashboardHandler) handleFedSyncGet(w http.ResponseWriter, r *http.Reque
 			remoteSubscribe, readErr = ss.GetDirectionalSyncDomains(r.Context(), chain, store.SyncDirectionRemoteSubscribe)
 		}
 		if readErr != nil {
+			unlock()
 			fedWriteErr(w, http.StatusInternalServerError, "Failed to read directional sync policy.")
 			return
 		}
 	}
+	unlock()
 	for _, values := range []*[]string{&publish, &subscribe, &remotePublish, &remoteSubscribe} {
 		if *values == nil {
 			*values = []string{}
@@ -525,6 +531,7 @@ func (h *DashboardHandler) handleFedSyncGet(w http.ResponseWriter, r *http.Reque
 	response := map[string]any{
 		"remote_chain_id": chain,
 		"publish_domains": publish, "subscribe_domains": subscribe,
+		"subscription_version":   federation.SubscriptionVersion(control, subscribe),
 		"remote_publish_domains": remotePublish, "remote_subscribe_domains": remoteSubscribe,
 		"sync_role": role, "policy_version": policyVersion, "revision": revision, "delivered_revision": delivered,
 	}
@@ -561,6 +568,7 @@ func (h *DashboardHandler) handleFedSyncSet(w http.ResponseWriter, r *http.Reque
 	}
 	var body struct {
 		Domains          *[]string `json:"domains"`
+		ExpectedVersion  string    `json:"expected_version"`
 		PublishDomains   *[]string `json:"publish_domains"`
 		SubscribeDomains *[]string `json:"subscribe_domains"`
 	}
@@ -626,14 +634,22 @@ func (h *DashboardHandler) handleFedSyncSet(w http.ResponseWriter, r *http.Reque
 			fedWriteErr(w, http.StatusConflict, "This legacy connection has no frozen peer identity; re-pair before using directional sync.")
 			return
 		}
+		if body.SubscribeDomains != nil && body.ExpectedVersion == "" {
+			fedWriteErr(w, http.StatusPreconditionRequired, "Reload saved copy choices before making changes.")
+			return
+		}
 		driver, ok := h.Federation.(interface {
-			UpdateDirectionalSyncPolicy(context.Context, string, *[]string, *[]string) (*federation.DirectionalSyncPolicyResult, error)
+			UpdateReviewedSyncPolicy(context.Context, string, *[]string, *[]string, string) (*federation.DirectionalSyncPolicyResult, error)
 		})
 		if !ok {
 			fedWriteErr(w, http.StatusNotImplemented, "Directional sync policy is unavailable.")
 			return
 		}
-		result, err := driver.UpdateDirectionalSyncPolicy(r.Context(), chain, body.PublishDomains, body.SubscribeDomains)
+		result, err := driver.UpdateReviewedSyncPolicy(r.Context(), chain, body.PublishDomains, body.SubscribeDomains, body.ExpectedVersion)
+		if errors.Is(err, federation.ErrSubscriptionChanged) {
+			fedWriteErr(w, http.StatusPreconditionFailed, "Copy choices changed since you opened this review. Your changes were not saved.")
+			return
+		}
 		if err != nil {
 			fedWriteErr(w, http.StatusConflict, err.Error())
 			return
@@ -647,8 +663,9 @@ func (h *DashboardHandler) handleFedSyncSet(w http.ResponseWriter, r *http.Reque
 			remoteSubscribe = []string{}
 		}
 		response := map[string]any{
-			"remote_chain_id": chain,
-			"publish_domains": result.PublishDomains, "subscribe_domains": result.SubscribeDomains,
+			"remote_chain_id":      chain,
+			"subscription_version": result.SubscriptionVersion,
+			"publish_domains":      result.PublishDomains, "subscribe_domains": result.SubscribeDomains,
 			"remote_publish_domains": remotePublish, "remote_subscribe_domains": remoteSubscribe,
 			"sync_role": control.Role, "policy_version": result.Version,
 			"revision": result.Revision, "state": result.State,

@@ -331,7 +331,13 @@ export async function exercise(a, b, binary, signal, restart) {
     grant,
     (await api(a, "fedPermissionsGet", a.peer, false)).sharing_version,
   );
-  await api(b, "fedSyncSet", b.peer, [a.domain]);
+  await api(
+    b,
+    "fedSyncSet",
+    b.peer,
+    [a.domain],
+    (await api(b, "fedSyncGet", b.peer)).subscription_version,
+  );
   await checkTaskCopy();
   await domains(b, a.domain, 1, "active");
   await openMap(a);
@@ -488,7 +494,13 @@ export async function exerciseOverlap(a, b, binary) {
   await field("copy", parent).check();
   await field("copy", child).check();
   await save([parent, child]);
-  await api(b, "fedSyncSet", b.peer, [parent, child]);
+  await api(
+    b,
+    "fedSyncSet",
+    b.peer,
+    [parent, child],
+    (await api(b, "fedSyncGet", b.peer)).subscription_version,
+  );
   await verifyCopy(b, seed);
   console.log("Verified broader sharing review, cancellation and delivery");
   await field("read", child).uncheck();
@@ -522,13 +534,39 @@ export async function exerciseOverlap(a, b, binary) {
   await expect(
     incoming.getByRole("region", { name: "Unsaved changes" }),
   ).toContainText("Save here still covers this topic through: " + parent);
+  // Another editor stops all copies. The open draft still includes the parent.
+  const snapshot = await api(b, "fedSyncGet", b.peer);
+  await api(b, "fedSyncSet", b.peer, [], snapshot.subscription_version);
   await button(incoming, "Save copy choices").first().click();
+  const reloadIncoming = button(incoming, "Discard incoming draft and reload");
+  await expect(reloadIncoming).toBeFocused();
+  const stopped = await api(b, "fedSyncGet", b.peer);
+  assert.deepEqual(stopped.subscribe_domains, []);
+  await reloadIncoming.press("Enter");
+  const saveParent = incoming.getByLabel(
+    "Save synchronized copies of " + parent + " on this computer",
+  );
+  await expect(saveParent).not.toBeChecked();
+  await expect(reloadIncoming).toHaveCount(0);
+  await verifyCopy(b, seed);
+  const duringStop = await file(
+    binary,
+    a,
+    "A new observation arrived while copies were stopped",
+    child,
+  );
+  await checkAbsent(b, duringStop);
+  console.log("Verified stale incoming draft cannot restart stopped copies");
+  await saveParent.check();
+  await button(incoming, "Save copy choices").first().click();
+  await button(b.page.getByRole("alertdialog"), "Start sync").click();
   await expect(button(incoming, "Save copy choices").first()).toBeDisabled();
   await expect
     .poll(async () => (await api(b, "fedSyncGet", b.peer)).subscribe_domains, {
       timeout: 20000,
     })
     .toEqual([parent]);
+  await verifyCopy(b, duringStop);
   console.log(
     "Child rule and child subscription removed; checking parent coverage",
   );

@@ -1276,8 +1276,9 @@ export function fedPipeContactSet(chainId, agentId, contactId, accepting) {
 export function fedSyncGet(chainId, options) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`, options); }
 // A source's Copy grant is permission; subscribe_domains is this receiver's
 // independent choice to actually retain the offered domains locally.
-export function fedSyncSet(chainId, subscribeDomains) {
-    return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`, { subscribe_domains: subscribeDomains });
+export function fedSyncSet(chainId, subscribeDomains, expectedVersion) {
+    if (!expectedVersion) throw new Error('Reload saved copy choices before making changes.');
+    return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`, { subscribe_domains: subscribeDomains, expected_version: expectedVersion });
 }
 export function fedSyncStatus(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync/status`); }
 export function fedSyncResend(chainId, memoryId) { return fedPost(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync/resend`, memoryId ? { memory_id: memoryId } : {}); }

@@ -246,14 +246,24 @@ if [ "$MODE" = full ]; then
   }
   offer_copy node-a "$chain_a" mynah-a-home
   offer_copy node-b "$chain_b" mynah-b-home
-  subscribe_a='{"subscribe_domains":["mynah-b-home"]}'
-  subscribe_b='{"subscribe_domains":["mynah-a-home"]}'
+  subscription_body() {
+    snapshot=$(api "$1" GET "/v1/dashboard/federation/connections/$2/sync")
+    version=$(jfield "$snapshot" subscription_version)
+    node -e 'process.stdout.write(JSON.stringify({expected_version:process.argv[1],subscribe_domains:[process.argv[2]]}))' "$version" "$3"
+  }
+  subscribe_a=$(subscription_body node-a "$chain_a" mynah-b-home)
+  subscribe_b=$(subscription_body node-b "$chain_b" mynah-a-home)
+  has_a="" has_b=""
   i=0
   while :; do
-    saved_a=$(api node-a PUT "/v1/dashboard/federation/connections/$chain_a/sync" "$subscribe_a" 2>/dev/null || true)
-    saved_b=$(api node-b PUT "/v1/dashboard/federation/connections/$chain_b/sync" "$subscribe_b" 2>/dev/null || true)
-    has_a=$(jfield "$saved_a" subscribe_domains.0 2>/dev/null || true)
-    has_b=$(jfield "$saved_b" subscribe_domains.0 2>/dev/null || true)
+    if [ "$has_a" != mynah-b-home ]; then
+      saved_a=$(api node-a PUT "/v1/dashboard/federation/connections/$chain_a/sync" "$subscribe_a" 2>/dev/null || true)
+      has_a=$(jfield "$saved_a" subscribe_domains.0 2>/dev/null || true)
+    fi
+    if [ "$has_b" != mynah-a-home ]; then
+      saved_b=$(api node-b PUT "/v1/dashboard/federation/connections/$chain_b/sync" "$subscribe_b" 2>/dev/null || true)
+      has_b=$(jfield "$saved_b" subscribe_domains.0 2>/dev/null || true)
+    fi
     [ "$has_a" = mynah-b-home ] && [ "$has_b" = mynah-a-home ] && break
     i=$((i + 1)); [ "$i" -lt 60 ] || die "bidirectional receiver Copy consent did not become active"
     sleep 2

@@ -27,7 +27,7 @@ deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPre
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
 joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
-fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=3';
+fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=4';
 
 import { mountMriBrain } from './mri-brain.js';
 import {
@@ -17832,7 +17832,23 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
 	const [copiedContact, setCopiedContact] = useState('');
     const [subscribeSaved, setSubscribeSaved] = useState([]);
     const [subscribeDraft, setSubscribeDraft] = useState([]);
-    const [syncKnown, setSyncKnown] = useState(false);
+    const [copyVersion, setCopyVersion] = useState('');
+    const [copiesOutdated, setCopiesOutdated] = useState(false);
+    const reloadCopies = useRef(null);
+    const syncKnown = !!copyVersion;
+    function adoptCopies(response, expected) {
+        const rows = response?.subscribe_domains === null && expected ? [] : response?.subscribe_domains;
+        const domains = normalizeFedDomainList(rows);
+        if (response?.remote_chain_id !== chain || typeof response.subscription_version !== 'string' ||
+            !response.subscription_version || !Array.isArray(rows) || rows.length !== domains.length ||
+            rows.some(d => typeof d !== 'string' || d.trim() !== d) ||
+            (expected && JSON.stringify(domains) !== JSON.stringify(expected))) {
+            throw new Error('Could not confirm the saved copy choices. Reopen this connection to check before retrying.');
+        }
+        setCopyVersion(response.subscription_version);
+        setSubscribeSaved(domains); setSubscribeDraft(domains);
+        setCopiesOutdated(false);
+    }
     const [syncStatus, setSyncStatus] = useState(null);
     const [filter, setFilter] = useState('');
     const [directionView, setDirectionView] = useState('outgoing');
@@ -17888,12 +17904,12 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 setSaved(null); setDraft(null);
                 errors.push(`permissions: ${permissionsResult.reason && permissionsResult.reason.message ? permissionsResult.reason.message : permissionsResult.reason}`);
             }
-            if (syncResult.status === 'fulfilled') {
-                const domains = normalizeFedDomainList(syncResult.value && syncResult.value.subscribe_domains);
-                setSubscribeSaved(domains); setSubscribeDraft(domains); setSyncKnown(true);
-            } else {
-                setSubscribeSaved([]); setSubscribeDraft([]); setSyncKnown(false);
-                setSyncErr(`Couldn't load copy choices: ${syncResult.reason && syncResult.reason.message ? syncResult.reason.message : syncResult.reason}`);
+            try {
+                if (syncResult.status !== 'fulfilled') throw syncResult.reason;
+                adoptCopies(syncResult.value);
+            } catch (e) {
+                setSubscribeSaved([]); setSubscribeDraft([]); setCopyVersion('');
+                setSyncErr(`Couldn't load copy choices: ${e?.message || e}`);
             }
             if (syncStatusResult.status === 'fulfilled') setSyncStatus(syncStatusResult.value || {});
             else setSyncStatus(null);
@@ -18266,7 +18282,19 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         });
     };
 
+    async function reloadIncoming() {
+        setSyncBusy(true); setSyncSaveErr('');
+        try {
+            adoptCopies(await fedSyncGet(chain));
+            setSyncErr('');
+            settingsRef.current?.querySelector('[aria-selected="true"]')?.focus();
+            showToast('Latest copy choices loaded. Review them before making changes.', 'success');
+        } catch (e) { setSyncSaveErr(String(e.message || e)); }
+        finally { setSyncBusy(false); }
+    }
+
     const saveSubscriptions = async () => {
+        if (copySaveDisabled) return;
         const additions = subscribeDraft.filter(d => !retained.has(d));
         if (additions.length && !await showConfirmation(
             `Source: ${peerName} (${chain})\n\n${additions.join('\n')}${additionalNotice(extraCopies)}\n\nYou’ll also receive copies for topics grouped under these, now or later, whenever ${peerName} offers Copy.\n\n${peerName} owns the originals. Your backups can include copies saved here. Stopping sync won’t erase saved copies or earlier backups.`,
@@ -18275,17 +18303,15 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         )) return;
         setSyncBusy(true); setSyncSaveErr('');
         try {
-            const response = await fedSyncSet(chain, subscribeDraft);
-            // A cleared Go slice may round-trip as JSON null, never as an omitted field.
-            const rows = response?.subscribe_domains === null ? [] : response?.subscribe_domains;
-            const savedDomains = normalizeFedDomainList(rows);
-            if (response?.remote_chain_id !== chain || !Array.isArray(rows) ||
-                rows.length !== savedDomains.length || JSON.stringify(savedDomains) !== JSON.stringify(subscribeDraft)) {
-                throw new Error('Could not confirm the saved copy choices. Reopen this connection to check before retrying.');
-            }
-            setSubscribeSaved(savedDomains); setSubscribeDraft(savedDomains); setSyncKnown(true);
+            const response = await fedSyncSet(chain, subscribeDraft, copyVersion);
+            adoptCopies(response, subscribeDraft);
             showToast(`Local copy choices updated for ${peerName}`, 'success');
-        } catch (e) { setSyncSaveErr(String(e.message || e)); }
+        } catch (e) {
+            if (e.status === 412 || e.status === 428) {
+                setCopiesOutdated(true);
+                requestAnimationFrame(() => reloadCopies.current?.focus());
+            } else setSyncSaveErr(String(e.message || e));
+        }
         setSyncBusy(false);
     };
 
@@ -18534,10 +18560,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             ]);
             setCatalog(fedCatalogMap(catalogResponse));
             setAlignmentPending(permissionResponse.copy_alignment_pending === true);
-            if (!subscribeDirty) {
-                const domains = normalizeFedDomainList(syncResponse && syncResponse.subscribe_domains);
-                setSubscribeSaved(domains); setSubscribeDraft(domains); setSyncKnown(true);
-            }
+            if (!subscribeDirty && !copiesOutdated && !syncBusy) adoptCopies(syncResponse);
             setSyncStatus(syncStatusResponse || {});
             // A manual refresh may adopt server-side local changes only when it
             // cannot discard edits made in this panel.
@@ -18615,9 +18638,9 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy delivery' : 'Save what I share');
     const outgoingSaveStatus = outdated ? 'Review required' : dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
     const offerLost = subscribeDraft.some(domain => !retained.has(domain) && (!remoteKnown || remotePaused || !incomingOffer(domain).copy));
-    const copySaveDisabled = !syncKnown || !subscribeDirty || syncBusy || offerLost;
+    const copySaveDisabled = copiesOutdated || refreshing || !syncKnown || !subscribeDirty || syncBusy || offerLost;
     const copySaveLabel = syncBusy ? 'Saving…' : 'Save copy choices';
-    const copySaveStatus = !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
+    const copySaveStatus = copiesOutdated ? 'Review required' : !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
     const renderLocalPermissionRow = row => {
         const permission = draft[row.domain] || { read: false, write: false, copy: false };
         const parents = broaderRules(row.domain, draft);
@@ -18794,8 +18817,12 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                     <h4>${peerName} → this SAGE</h4>
                     <p>${peerName} chooses what to offer. <strong>Read</strong> lets you look up memories without adding them to your backup. When ${peerName} offers Copy, choose <strong>Save here</strong> to keep copies you can back up. <${HelpTip} label="Which memories will I save?" text="Choosing Finance also covers Payroll if it sits under Finance and they offer Copy for it. To save only the training budget, choose that topic instead of Finance." /></p>
                 </div>
-                <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
+                <button class="btn" disabled=${refreshing || busy || syncBusy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
             </div>
+            ${copiesOutdated && html`<div class="fed-changes">
+                <p role="alert">Copy choices changed while you were reviewing them. Your changes were not saved. Reload to see which topics you’re saving here. Your changes in What I share will stay as they are.</p>
+                <button class="btn" ref=${reloadCopies} disabled=${syncBusy || refreshing} onClick=${reloadIncoming}>Discard incoming draft and reload</button>
+            </div>`}
             <div class="fed-perm-actions fed-perm-actions-top">
                 <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
                 <span class="muted">${copySaveStatus}</span>
@@ -18845,7 +18872,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                             aria-label="Save synchronized copies of ${domain} on this computer"
                             aria-describedby=${offers.length || parents.length || partial ? noteID : undefined}
                             checked=${subscribed}
-                            disabled=${!syncKnown || syncBusy || (!permission.copy && !subscribed && !retained.has(domain))}
+                            disabled=${!syncKnown || syncBusy || refreshing || (!permission.copy && !subscribed && !retained.has(domain))}
                             onChange=${() => toggleSubscription(domain, permission.copy)} />
                     </label>
                 </div>`;})}

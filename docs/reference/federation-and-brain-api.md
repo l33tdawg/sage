@@ -774,7 +774,7 @@ Every route 501s when the transport is not wired (`fedReady`,
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/agent-exports` | `handleFedAgentExportsGet/Put` (`web/federation_agent_exports.go`) | List or CAS-mutate (`active`/`paused`) the exact active ordinary local agents exported into this pairwise federation. Current owned domains are derived live; classification ceiling and domain exclusions may narrow them. Pause removes the derived memory Read grant. On peers using `node-messaging-v1`, discovery and messaging are independent of exports; legacy contacts still require an export. Revocation is reserved for internal generation retirement. |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/reader-restrictions` | `handleFedReaderRestrictionsGet/Put` (`web/federation_reader_restrictions.go`) | List or CAS-mutate receiver-local per-agent deny-all/domain-subtree exceptions. Absent/revoked means default allow; ceremony binding is server-derived and cannot be supplied by the browser. |
 | `PUT /v1/dashboard/federation/connections/{chain_id}/pause` | `handleFedPause` (`web/federation_permissions.go:369-406`) | Set `{"paused":true|false}` for this node's directional grant without deleting trust or saved domains. |
-| `GET/PUT /v1/dashboard/federation/connections/{chain_id}/sync` | `handleFedSyncGet/Set` (`web/federation_join.go:344-579`) | Read or change directional copy lanes; current UI changes only the receiver's `subscribe_domains` choice. |
+| `GET/PUT /v1/dashboard/federation/connections/{chain_id}/sync` | `handleFedSyncGet/Set` (`web/federation_join.go:462-729`) | Read or change directional copy lanes; current UI changes only the receiver's `subscribe_domains` choice. |
 | `GET /v1/dashboard/federation/connections/{chain_id}/pipe-contacts` | `handleFedPipeContactsGet` (`web/federation_pipe_contacts.go:34-119`) | Return the explicit memory-export projection as `local_contacts`, automatic messaging membership as `local_node_contacts`, and the peer's authenticated contacts. `local_cursor` and `remote_cursor` continue bounded node-agent pages. Manual domain-only policy never creates a legacy contact. `?live=0` skips the peer probe and reports `remote_known:false`. |
 | `PUT /v1/dashboard/federation/connections/{chain_id}/pipe-contacts` | `handleFedPipeContactsPut` (`web/federation_pipe_contacts.go:145-192`) | Legacy exact-contact acceptance control. Current exported agents accept messaging by membership unless `DenyFederatedPipe`; this route never creates export membership or memory authority. |
 | `POST /v1/dashboard/federation/connections/{chain_id}/revoke` | `handleFedRevoke` (`web/federation_join.go`) | Commit local tx-34, best-effort notify the peer with the retained exact old credentials, purge locally, and return notification status. |
@@ -1104,14 +1104,22 @@ recorded there and remain eligible after permissions change
 
 | Route | Purpose |
 |---|---|
-| `GET /v1/dashboard/federation/connections/{chain_id}/sync` | Return local/remote Publish and Subscribe lanes plus revision state. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/sync` | For v3, replace `publish_domains` and/or `subscribe_domains`; omitted lanes are preserved. The current UI sends only `subscribe_domains` for the receiver's “Save here” choices. |
+| `GET /v1/dashboard/federation/connections/{chain_id}/sync` | Return local/remote Publish and Subscribe lanes plus revision state and `subscription_version`. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/sync` | For v3, replace `publish_domains` and/or `subscribe_domains`; omitted lanes are preserved. When changing `subscribe_domains`, send `expected_version` from the reviewed `subscription_version`. The dashboard never replaces Publish when saving “Save here”. |
 | `GET .../sync/status` | Outbox counts per state, rejected rows with reasons, pending retry schedule, last anti-entropy run, peer consent, and unsupported-peer state. |
 | `GET/PUT /v1/federation/cross/{chain_id}/sync` | Signed operator surface for the same v3 directional lanes; true legacy v1/v2 links retain the old host-controlled `{"domains": [...]}` model. |
 
+For receiver edits the opaque version covers the pairing and current local
+subscription list. It is independent of the delivery revision: changing an
+outgoing offer alone does not invalidate an incoming review. Missing versions
+return 428; stale versions return 412 without replacing either direction.
+Fetch the latest choices and have the operator review again before applying a
+new selection. Use the version returned by the successful save for later edits
+(`internal/federation/sync_policy.go`, `UpdateReviewedSyncPolicy`).
+
 The v3 dashboard and signed REST GET/PUT response fields include
 `publish_domains`, `subscribe_domains`, `remote_publish_domains`, and
-`remote_subscribe_domains` (`web/federation_join.go:344-527`;
+`remote_subscribe_domains` (`web/federation_join.go:462-680`;
 `api/rest/federation_handler.go:447-518`, `676-719`). The signed PUT accepts
 either or both directional fields, preserves an omitted lane, and clears an
 explicit empty lane. It rejects the legacy `domains` field on v3; legacy links
