@@ -70,9 +70,9 @@ const contacts = agents.map(item => ({ ...item, display_name: item.name, availab
 window.exportsSent = [];
 const fedAgentExportSet = async (chain, body) => {
     window.exportsSent.push({ chain, ...body });
-    return { export: { local_agent_id: body.agent_id, ...body } };
+    return { remote_chain_id: chain, export: { ...binding, local_agent_id: window.wrongOwner ? id('b') : body.agent_id, revision: body.expected_revision + 1, ...body } };
 };
-const fedPipeContactsGet = async () => ({ agent_owned_shareable_domains: ['design.mobile'], local_node_contacts: { contacts: exposure.mode === 'none' ? [] : contacts.filter(item => exposure.mode === 'all' || exposure.agent_ids.includes(item.agent_id)).slice(0, 20) }, local_contacts: { contacts: contacts.filter(a => window.exportsSent.some(x => x.agent_id === a.agent_id)) }, remote_known: true, remote_contacts: { contacts: [{ ...contacts[0], display_name: 'Amy helper', address: id('d') + '@amy' }] } });
+const fedPipeContactsGet = async chain => ({ remote_chain_id: chain, owner_review: window.noReview ? '' : 'review-1', agent_owned_shareable_domains: ['design.mobile'], local_node_contacts: { contacts: exposure.mode === 'none' ? [] : contacts.filter(item => exposure.mode === 'all' || exposure.agent_ids.includes(item.agent_id)).slice(0, 20) }, local_contacts: { contacts: contacts.filter(a => window.exportsSent.some(x => x.agent_id === a.agent_id)) }, remote_known: true, remote_contacts: { contacts: [{ ...contacts[0], display_name: 'Amy helper', address: id('d') + '@amy' }] } });
 ${app.slice(start, end)}
 preact.render(html\`<\${FedPermissionsPanel}
     conn=\${{ remote_chain_id: 'amy-chain', peer_name: 'Aimee MAir', local_role: new URLSearchParams(location.search).get('role') || 'host' }}
@@ -213,11 +213,25 @@ test('visibility and domain drafts stay separate from an agent export with a pub
     await level.selectOption('2');
     await page.getByLabel('Choose an agent to review its topics').selectOption('a'.repeat(64));
     await expect.poll(() => page.evaluate(() => window.exportsSent)).toHaveLength(1);
-    expect(await page.evaluate(() => window.exportsSent[0])).toMatchObject({ chain: 'amy-chain', agent_id: 'a'.repeat(64), max_classification: 2 });
+    expect(await page.evaluate(() => window.exportsSent[0])).toMatchObject({ chain: 'amy-chain', agent_id: 'a'.repeat(64), max_classification: 2, owner_review: 'review-1' });
     expect(await page.evaluate(() => window.reviews[0])).toContain('Confidential');
     await expect(level).toHaveValue('0');
     await expect(page.getByRole('region', { name: 'Unsaved changes' })).toContainText('research');
     expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+});
+
+test('owner sharing requires a current review and a receipt for the right agent', async ({ page }) => {
+    await openVisibility(page);
+    await page.getByRole('button', { name: 'Manage sharing' }).click();
+    const picker = page.getByLabel('Choose an agent to review its topics');
+    await page.evaluate(() => { window.noReview = true; });
+    await picker.selectOption('a'.repeat(64));
+    await expect(page.getByText(/Could not verify which topics/)).toBeVisible();
+    expect(await page.evaluate(() => window.exportsSent)).toEqual([]);
+    await page.evaluate(() => { window.noReview = false; window.wrongOwner = true; });
+    await picker.selectOption('a'.repeat(64));
+    await expect(page.getByText(/Could not confirm what was shared/)).toBeVisible();
+    await expect(page.locator('.fed-agent-row')).not.toContainText(['Read through Public']);
 });
 
 async function readers(page) {

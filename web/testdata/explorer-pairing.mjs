@@ -132,6 +132,10 @@ async function checkOwnerSharing(host, guest) {
   const confirm = host.getByRole("alertdialog");
   await expect(confirm).toContainText("research");
   await expect(confirm).toContainText("reports");
+  await expect(confirm).toContainText("chooses which of its agents");
+  await expect(confirm).toContainText("future topics");
+  await expect(button(confirm, "Share memory")).toBeDisabled();
+  await confirm.getByRole("checkbox").check();
   await button(confirm, "Share memory").click();
   await expect(host.locator(".fed-agent-row").filter({ hasText: "Orchid desk" }))
     .toContainText("Read through Confidential");

@@ -18507,37 +18507,47 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 				setPipeContactLookupStatus('Agent access changed while SAGE was checking. Choose the agent again.');
 				return;
 			}
-			let targeted = normalizeFedPipeContactGrant(result && result.local_contacts);
+			if (result?.remote_chain_id !== chain || fedFriendlyLocalAgentLabel(currentAgent) !== fedFriendlyLocalAgentLabel(selectedAgent))
+				throw Error('The agent or connection changed. Choose the agent again.');
+			let targeted = normalizeFedPipeContactGrant(result.local_contacts);
 			if (!targeted.contacts.some(contact => contact.agent_id === agentID)) {
-				const ownedDomains = normalizeFedDomainList(result && result.agent_owned_shareable_domains);
-				if (ownedDomains.length === 0) {
-					setPipeContactLookupStatus('');
-					setPipeContactErr(`${selectedName} does not own a local domain that this connection can share.`);
-					return;
-				}
-				if (!await showConfirmation(
-					`${peerName} (${chain}) can read eligible memories owned by ${selectedName} (${agentID}) through ${classifications[exportLevel]}. This includes future memories and new topics under the ones listed below. Existing exclusions still apply. The network will also see how to address messages to this agent.\n\n${ownedDomains.join('\n')}\n\nOther topic rules may allow more access. Your other edits won’t be saved.`,
-					{ title: 'Share owned memory?', confirmLabel: 'Share memory' }
-				)) return;
+				const ownedDomains = result.agent_owned_shareable_domains;
+				if (!Array.isArray(ownedDomains) || !ownedDomains.length)
+					throw Error(`${selectedName} has no topics available to share.`);
+				if (!reviewVersion(result.owner_review) || ownedDomains.some(topic => typeof topic !== 'string' || !topic.trim() || topic === '*'))
+					throw Error('Could not verify which topics would be shared. Refresh the connection and try again.');
 				const currentExport = agentExports[agentID];
+				const exclusions = currentExport?.domain_exclusions ?? [];
+				const revision = currentExport?.revision ?? 0;
+				if (!Array.isArray(exclusions) || !Number.isSafeInteger(revision) || revision < 0 ||
+					(currentExport && (currentExport.remote_chain_id !== chain || currentExport.state !== 'paused' || !revision)))
+					throw Error('Could not verify the previous sharing rule. Refresh the connection and check again.');
+				const excluded = exclusions.length ? `\n\nExcluded from this rule:\n${exclusions.join('\n')}` : '';
+				if (!await showConfirmation(
+					`${peerName} (${chain}) chooses which of its agents can read these memories. This rule allows live reading up to ${classifications[exportLevel]}. It does not allow saving copies to their SAGE or changing your originals.\n\nTopics owned by ${selectedName} (${agentID}):\n${ownedDomains.join('\n')}${excluded}\n\nThis includes future memories and other topics this agent comes to own. The network will also see how to address messages to the agent. Other topic rules may allow more access. No other drafts will be saved.`,
+					{ title: 'Share with this network?', confirmLabel: 'Share memory',
+					  acknowledgement: `I understand this shares with ${peerName}, including future topics owned by ${selectedName}.` }
+				)) return;
 				const exportResponse = await fedAgentExportSet(chain, {
 					agent_id: agentID,
 					state: 'active',
 					max_classification: exportLevel,
-					domain_exclusions: currentExport && Array.isArray(currentExport.domain_exclusions) ? currentExport.domain_exclusions : [],
-					expected_revision: Number(currentExport && currentExport.revision || 0),
+					domain_exclusions: exclusions,
+					expected_revision: revision,
+					owner_review: result.owner_review,
 				});
-				if (exportResponse && exportResponse.export) {
-					setAgentExports(current => ({ ...current, [agentID]: exportResponse.export }));
-				}
+				const saved = exportResponse?.export;
+				if (exportResponse?.remote_chain_id !== chain || saved?.remote_chain_id !== chain ||
+					saved.local_agent_id !== agentID || saved.revision !== revision + 1 || saved.state !== 'active' ||
+					saved.max_classification !== exportLevel ||
+					JSON.stringify(saved.domain_exclusions ?? []) !== JSON.stringify(exclusions))
+					throw Error('Could not confirm what was shared. Refresh this connection and check the saved rule before trying again.');
+				setAgentExports(current => ({ ...current, [agentID]: saved }));
 				result = await fedPipeContactsGet(chain, false, agentID);
-				targeted = normalizeFedPipeContactGrant(result && result.local_contacts);
-				if (!targeted.contacts.some(contact => contact.agent_id === agentID)) {
-					setPipeContactLookupStatus('');
-					setPipeContactErr(`${selectedName} was exported, but its contact did not become available. Refresh the connection and try again.`);
-					return;
-				}
-				showToast(`${selectedName} and ${ownedDomains.length} ${ownedDomains.length === 1 ? 'owned domain' : 'owned domains'} are now shared with ${peerName}`, 'success');
+				targeted = normalizeFedPipeContactGrant(result?.local_contacts);
+				if (result?.remote_chain_id !== chain || !targeted.contacts.some(contact => contact.agent_id === agentID))
+					throw Error(`The rule was saved, but access could not be confirmed. Refresh this connection to check ${selectedName}.`);
+				showToast(`Saved a rule for ${selectedName} with ${peerName}`, 'success');
 			}
 			// Accepted/recent contacts naturally enter the bounded base sample.
 			// Retain only a few newly selected out-of-sample contacts meanwhile,
@@ -18552,7 +18562,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 			pinnedLocalAgentGenerationRef.current += 1;
 			setLocalPipeContacts(current => mergeFedPipeContactGrant(current, [{ agentID, grant: targeted }]));
 			setLocalPipeContactsKnown(true);
-			setPipeContactLookupStatus(`${selectedName}’s owned memory is now shared for live Read.${evictedSelection ? ' The oldest unenabled selection was hidden to keep background checks bounded.' : ''}`);
+			setPipeContactLookupStatus(`${selectedName}’s saved sharing rule allows live reading when sharing is on.${evictedSelection ? ' The oldest unenabled selection was hidden to keep background checks bounded.' : ''}`);
 		} catch (e) {
 			if (lookupGeneration !== pinnedLocalAgentGenerationRef.current) return;
 			setPipeContactLookupStatus('');
@@ -18938,8 +18948,8 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 		${roleKnown && html`<section class="fed-perm-section fed-agent-section">
 			<div class="fed-perm-section-head">
 				<div>
-					<h4>Share an agent’s memory <${HelpTip} text="This shares memories in domains the agent owns, not just memories it wrote. The highest classification affects only this export." /></h4>
-					<p>Export an agent to let ${peerName} read its owned domains, including future child domains.</p>
+					<h4>Share an agent’s memory <${HelpTip} text="If this agent owns Finance, the network can read eligible memories in Finance even when another agent wrote them. The level you choose limits only this rule. Other rules can still allow more access." /></h4>
+					<p>This covers topics the agent owns now and topics it takes over later. ${peerName} decides which of its agents can read them.</p>
 				</div>
 			</div>
 			${peerAgentCompatibility.observed && !peerAgentCompatibility.fullySupported && html`
@@ -18952,7 +18962,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 			<div class="fed-agent-columns">
 				<div class="fed-agent-column">
 					<h5>Agents on this SAGE</h5>
-					<p class="muted">Share by topic owner to let this network read memories without saving copies to its SAGE. To change which agents it can find, open Your agents.</p>
+					<p class="muted">This rule allows reading, not saving copies or changing your originals. To change which agents this network can find, open Your agents.</p>
 					<div class="fed-agent-picker">
 						<label for=${`fed-export-level-${chain}`}>Highest level this network can read through the agent</label>
                         <select id=${`fed-export-level-${chain}`} disabled=${pipeContactLookupBusy} value=${exportLevel}

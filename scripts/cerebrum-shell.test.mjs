@@ -1223,12 +1223,12 @@ test('federation agent membership stays administrative and message RBAC remains 
     assert.match(apiSource, /connections\/\$\{encodeURIComponent\(chainId\)\}\/pipe-contacts/);
     assert.match(apiSource, /agent_id: agentId, contact_id: contactId, accepting: !!accepting/,
         'a toggle must carry the exact agent and contact revision instead of a display handle');
-    assert.match(panel, /<h4>Share an agent’s memory <\$\{HelpTip\} text="This shares memories in domains the agent owns/);
+    assert.match(panel, /<h4>Share an agent’s memory <\$\{HelpTip\} text="If this agent owns Finance, .*even when another agent wrote them/);
     assert.match(panel, /<\$\{FederationDirectory}/,
         'CEREBRUM must remain the administrative surface, not become a second inbox');
     assert.match(panel, /class="fed-memory-settings"/,
         'optional memory controls must remain separate from agent visibility');
-    assert.match(panel, /messages blocked by Agent RBAC/,
+    assert.match(panel, /Messages blocked by agent permissions/,
         'message delivery must remain visibly governed separately from exported Read membership');
     assert.match(panel, /contact\.contact_id/,
         'acceptance mutations must use the opaque contact identity');
@@ -1271,7 +1271,7 @@ test('federation agent membership stays administrative and message RBAC remains 
         'manual Refresh must retry the friendly agent directory');
     assert.match(panel, /fed-agent-lookup-status" role="status" aria-live="polite"/,
         'exact-agent access checks must be visibly announced');
-    assert.match(panel, /owned memory is now shared for live Read/,
+    assert.match(panel, /saved sharing rule allows live reading when sharing is on/,
         'explicit memory exports must announce Read access separately from messaging');
     assert.match(panel, /pinnedLocalAgentGenerationRef/,
         'older polls must not overwrite an agent selected while they were in flight');

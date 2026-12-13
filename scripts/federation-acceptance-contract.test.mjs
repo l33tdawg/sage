@@ -121,12 +121,17 @@ assert.match(runner, /shared_read_domains/);
 assert.doesNotMatch(runner, /echo "\$exported" \| grep -q 'mynah-a-home'/,
   'a candidate-only domain string must not satisfy peer-export acceptance');
 assert.match(runner, /ordinary node B companion could not read node A's export without a mirrored group/);
-assert.match(runner, /node-a PUT "\/v1\/dashboard\/federation\/connections\/\$chain_a\/permissions" "\$permission_a"/);
-assert.match(runner, /node-b PUT "\/v1\/dashboard\/federation\/connections\/\$chain_b\/permissions" "\$permission_b"/);
-assert.equal((runner.match(/"copy":true/g) || []).length, 2,
-  'both source nodes must explicitly offer Copy for their own domain');
-assert.match(runner, /subscribe_a='\{"subscribe_domains":\["mynah-b-home"\]\}'/);
-assert.match(runner, /subscribe_b='\{"subscribe_domains":\["mynah-a-home"\]\}'/);
+for (const side of ['a', 'b']) {
+  const peer = side === 'a' ? 'b' : 'a';
+  assert.ok(runner.includes(`review_${side}=$(jfield "$(api node-${side} GET "/v1/dashboard/federation/connections/$chain_${side}/pipe-contacts?live=0&agent_id=$agent_${side}")" owner_review)`));
+  assert.ok(runner.includes(`"$agent_${side}" "$rev_${side}" "$review_${side}"`));
+  assert.ok(runner.includes(`offer_copy node-${side} "$chain_${side}" mynah-${side}-home`));
+  assert.ok(runner.includes(`subscribe_${side}=$(subscription_body node-${side} "$chain_${side}" mynah-${peer}-home)`));
+}
+assert.equal((runner.match(/owner_review:process.argv\[3\]/g) || []).length, 2);
+assert.ok(runner.includes('expected_version:process.argv[1],permissions:[{domain:process.argv[2],read:true,copy:true}]'));
+assert.ok(runner.includes('api "$1" PUT "/v1/dashboard/federation/connections/$2/permissions" "$permission"'));
+assert.ok(runner.includes('expected_version:process.argv[1],subscribe_domains:[process.argv[2]]'));
 assert.match(runner, /scope:\"local\"/,
   'mirroring must be verified from receiver-local storage, not live federation recall');
 for (const call of [

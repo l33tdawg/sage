@@ -189,8 +189,10 @@ if [ "$MODE" = full ]; then
   exports_b=$(api node-b GET "/v1/dashboard/federation/connections/$chain_b/agent-exports")
   rev_a=$(node -e 'const x=JSON.parse(process.argv[1]); const a=(x.exports||[]).find(v=>v.local_agent_id===process.argv[2]); process.stdout.write(String(a?a.revision:0))' "$exports_a" "$agent_a")
   rev_b=$(node -e 'const x=JSON.parse(process.argv[1]); const a=(x.exports||[]).find(v=>v.local_agent_id===process.argv[2]); process.stdout.write(String(a?a.revision:0))' "$exports_b" "$agent_b")
-  export_a=$(node -e 'process.stdout.write(JSON.stringify({agent_id:process.argv[1],state:"active",max_classification:4,domain_exclusions:[],expected_revision:Number(process.argv[2])}))' "$agent_a" "$rev_a")
-  export_b=$(node -e 'process.stdout.write(JSON.stringify({agent_id:process.argv[1],state:"active",max_classification:4,domain_exclusions:[],expected_revision:Number(process.argv[2])}))' "$agent_b" "$rev_b")
+  review_a=$(jfield "$(api node-a GET "/v1/dashboard/federation/connections/$chain_a/pipe-contacts?live=0&agent_id=$agent_a")" owner_review)
+  export_a=$(node -e 'process.stdout.write(JSON.stringify({agent_id:process.argv[1],state:"active",owner_review:process.argv[3],max_classification:4,domain_exclusions:[],expected_revision:Number(process.argv[2])}))' "$agent_a" "$rev_a" "$review_a")
+  review_b=$(jfield "$(api node-b GET "/v1/dashboard/federation/connections/$chain_b/pipe-contacts?live=0&agent_id=$agent_b")" owner_review)
+  export_b=$(node -e 'process.stdout.write(JSON.stringify({agent_id:process.argv[1],state:"active",owner_review:process.argv[3],max_classification:4,domain_exclusions:[],expected_revision:Number(process.argv[2])}))' "$agent_b" "$rev_b" "$review_b")
   api node-a PUT "/v1/dashboard/federation/connections/$chain_a/agent-exports" "$export_a" >/dev/null
   api node-b PUT "/v1/dashboard/federation/connections/$chain_b/agent-exports" "$export_b" >/dev/null
 

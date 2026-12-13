@@ -40,7 +40,8 @@ func (h *DashboardHandler) handleFedPipeContactsGet(w http.ResponseWriter, r *ht
 		return
 	}
 	chain := chi.URLParam(r, "chain_id")
-	if h.findAgreement(chain) == nil {
+	agreement := h.findAgreement(chain)
+	if agreement == nil {
 		fedWriteErr(w, http.StatusConflict, "No active agreement for this connection.")
 		return
 	}
@@ -104,7 +105,9 @@ func (h *DashboardHandler) handleFedPipeContactsGet(w http.ResponseWriter, r *ht
 			}
 		}
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	fedWriteJSON(w, http.StatusOK, map[string]any{
+		"owner_review":                  h.ownerReview(r.Context(), agreement, requestedAgentID, ownedShareableDomains),
 		"remote_chain_id":               chain,
 		"local_contacts":                local,
 		"local_node_contacts":           localNodes,
