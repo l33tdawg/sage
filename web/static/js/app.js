@@ -10,7 +10,7 @@ import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
-import { MemoryExplorer } from './memory-explorer.js?v=10';
+import { MemoryExplorer } from './memory-explorer.js?v=11';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';

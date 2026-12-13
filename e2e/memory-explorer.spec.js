@@ -7554,7 +7554,7 @@ test("domain browser separates copy origins, live grants and last-known routes, 
     if (path.endsWith("/connections"))
       return r.fulfill({
         json: {
-          connections: ["east", "west", "expired"].map((id) => ({
+          connections: ["east", "west", "north", "expired"].map((id) => ({
             status: "active",
             peer_name: "Node " + id,
             remote_chain_id: id,
@@ -7576,10 +7576,31 @@ test("domain browser separates copy origins, live grants and last-known routes, 
     if (path.endsWith("/east/permissions"))
       return r.fulfill({
         json: {
+          remote_chain_id: "east",
+          local_paused: true,
+          copy_alignment_pending: true,
+          local_permissions: [
+            { domain: "Design", read: true, write: false, copy: true },
+            { domain: "Designer", read: true, write: false, copy: false },
+            { domain: "*", read: true, write: false, copy: false },
+          ],
           remote_known: true,
           remote_permissions: [
             { domain: "remote-only", read: true },
             { domain: "not-granted" },
+          ],
+        },
+      });
+    if (path.endsWith("/north/permissions"))
+      return r.fulfill({
+        json: {
+          remote_chain_id: "wrong-network",
+          remote_known: true,
+          remote_permissions: [{ domain: "wrong-offer", read: true }],
+          local_paused: false,
+          copy_alignment_pending: false,
+          local_permissions: [
+            { domain: "wrong-rule", read: true, write: false, copy: false },
           ],
         },
       });
@@ -7602,6 +7623,30 @@ test("domain browser separates copy origins, live grants and last-known routes, 
   await expect(d).toContainText("Node east · Read");
   await expect(d).not.toContainText("not-granted");
   await expect(d.locator(".mx-domain-list")).not.toContainText("remote-only");
+  const outgoing = d.getByRole("region", { name: "What you offer other networks" });
+  await expect(outgoing).toContainText("Network ID · east");
+  await expect(outgoing).toContainText("Sharing paused");
+  await expect(outgoing).toContainText("Delivery is unconfirmed");
+  await expect(outgoing).toContainText("Couldn’t verify outgoing rules");
+  await expect(outgoing).not.toContainText("remote-only");
+  await expect(d).not.toContainText("wrong-offer");
+  await expect(d).not.toContainText("wrong-rule");
+  await outgoing.locator("summary").click();
+  await expect(outgoing.getByText(/Clear Read/)).toBeVisible();
+  await d.getByLabel("Filter domains").fill("Design.payroll");
+  await expect(outgoing).toContainText("Includes this topic");
+  await expect(outgoing).toContainText("Read and copy offered");
+  await expect(outgoing).toContainText("All topics, including future ones");
+  await expect(outgoing).not.toContainText("Designer");
+  await d.getByLabel("Filter domains").fill("design.payroll");
+  await expect(outgoing).toContainText("Design · Check capitalization");
+  await expect(outgoing).not.toContainText("Includes this topic");
+  await d.getByLabel("Filter domains").fill("remote-only.team");
+  await expect(d).toContainText("remote-only · Includes this topic");
+  await d.getByLabel("Filter domains").fill("Designs.payroll");
+  await expect(outgoing).not.toContainText("Read and copy offered");
+  await expect(outgoing).toContainText("All topics, including future ones");
+  await d.getByLabel("Filter domains").fill("");
   expect(checks.some((p) => p.includes("expired"))).toBe(false);
   denied = true;
   await d.getByText("Refresh sharing").click();

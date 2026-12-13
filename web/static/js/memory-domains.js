@@ -59,6 +59,104 @@ function domainIndex(payload, entries) {
   return { rows, aggregate, total };
 }
 
+// These are saved offers from this node, not a prediction of whether
+// another node can retrieve a particular record or has kept a copy.
+function outgoingOffer(peer, policy) {
+  const id = peer.remote_chain_id;
+  const network = { id, name: peer.peer_name || id };
+  if (
+    policy?.remote_chain_id !== id ||
+    typeof policy.local_paused !== "boolean" ||
+    typeof policy.copy_alignment_pending !== "boolean" ||
+    !Array.isArray(policy.local_permissions) ||
+    !policy.local_permissions.every(
+      (r) =>
+        typeof r?.domain === "string" &&
+        r.domain.trim() &&
+        r.read === true &&
+        typeof r.copy === "boolean" &&
+        r.write === false,
+    )
+  )
+    return network;
+  return {
+    ...network,
+    paused: policy.local_paused || peer.sharing_paused === true,
+    pending: policy.copy_alignment_pending,
+    grants: policy.local_permissions,
+  };
+}
+
+// Search is case-insensitive; only the exact spelling proves inheritance.
+function matchesRule(domain, needle) {
+  const name = domain.toLowerCase();
+  return (
+    domain === "*" || name.includes(needle) || needle.startsWith(name + ".")
+  );
+}
+
+function ruleName(domain, topic) {
+  if (domain === "*") return "All topics, including future ones";
+  if (topic.startsWith(domain + ".")) return domain + " · Includes this topic";
+  if (topic.toLowerCase().startsWith(domain.toLowerCase() + "."))
+    return domain + " · Check capitalization";
+  return domain;
+}
+
+function OutgoingOffers({ networks, query }) {
+  const topic = query.trim();
+  const needle = topic.toLowerCase();
+  return html`<section aria-label="What you offer other networks">
+    <h3>What you offer other networks</h3>
+    <small
+      >Saved rules for connected networks. Read allows lookups. Copy lets the
+      other network keep eligible memories if it accepts. Neither lets it edit
+      your originals.</small
+    >
+    <details>
+      <summary>How do I check or stop sharing a topic?</summary>
+      <p>
+        Enter the full topic above. A rule for <strong>finance</strong> includes
+        <strong>finance.payroll</strong> and future topics under finance. Check
+        every broader rule too.
+      </p>
+      <p>
+        Open Federated networks, choose the network and select Manage sharing.
+        Clear Read and save to stop that rule without disconnecting. Check group
+        sharing and agent exports separately. Copies already saved elsewhere may
+        remain.
+      </p>
+    </details>
+    ${!networks.length && html`<p>No active connections.</p>`}
+    ${networks.map((n) => {
+      const grants = n.grants?.filter(({ domain }) =>
+        matchesRule(domain, needle),
+      );
+      return html`<div class="mx-domain-peer" key=${n.id}>
+        <strong>${n.name}</strong>
+        ${n.name !== n.id && html`<small>Network ID · ${n.id}</small>`}
+        ${n.paused && html`<strong>Sharing paused · Rules saved</strong>`}
+        ${n.pending && html`<small>Copy settings are still being applied. Delivery is unconfirmed.</small>`}
+        ${
+          !grants
+            ? html`<p>Couldn’t verify outgoing rules.</p>`
+            : !grants.length
+              ? html`<small
+                  >${needle ? "No matching direct rules." : "No direct rules."}</small
+                >`
+              : grants.map(
+                  ({ domain, copy }) =>
+                    html`<small>
+                      <strong>${ruleName(domain, topic)}</strong>
+                      · ${copy ? "Read and copy offered" : "Read only"}
+                    </small>`,
+                )
+        }
+      </div>`;
+    })}
+  </section>`;
+}
+
 async function sharing(signal) {
   const options = { signal, cache: "no-store" };
   const [catalogue, connections] = await Promise.allSettled([
@@ -80,7 +178,10 @@ async function sharing(signal) {
         fedPermissionsGet(id, true, options),
         fedSyncGet(id, options),
       ]);
-      return [id, { permissions: permissions.value, sync: sync.value }];
+      const policy = permissions.value;
+      if (policy?.remote_chain_id != null && policy.remote_chain_id !== id)
+        return [id, { sync: sync.value }];
+      return [id, { permissions: policy, sync: sync.value }];
     }),
   );
   const inventory = buildBrainDomainInventory({
@@ -91,6 +192,9 @@ async function sharing(signal) {
   });
   return {
     ...inventory,
+    outgoing: active.map((peer, i) =>
+      outgoingOffer(peer, states[i][1].permissions),
+    ),
     peerError: !Array.isArray(peers),
     copyError: !Array.isArray(catalogue.value?.domains),
     copies: new Map(
@@ -158,16 +262,15 @@ function DomainBrowser({ colors, snapshot, choose, close }) {
   const needle = query.trim().toLowerCase();
   const inactive =
     remote?.inactiveSubscriptions?.filter((row) =>
-      row.domain.toLowerCase().includes(needle),
+      matchesRule(row.domain, needle),
     ) || [];
   const matches = useMemo(
     () => rows.filter((row) => row.name.toLowerCase().includes(needle)),
     [rows, needle],
   );
   const shared =
-    remote?.sharedDomains?.filter((row) =>
-      row.domain.toLowerCase().includes(needle),
-    ) || [];
+    remote?.sharedDomains?.filter((row) => matchesRule(row.domain, needle)) ||
+    [];
   return html`<dialog
     class="mx-domains"
     ref=${dialog}
@@ -229,8 +332,8 @@ function DomainBrowser({ colors, snapshot, choose, close }) {
       html`<section>
         <h3>Shared domains</h3>
         <small
-          >Check other nodes’ permissions and the origin of local copies. Shared
-          domains don’t add points to this map.</small
+          >Compare what you offer, what others offer and where saved copies came
+          from. Shared domains don’t add points to this map.</small
         >
         <button
           disabled=${attempt > 0 && remote === null}
@@ -248,16 +351,23 @@ function DomainBrowser({ colors, snapshot, choose, close }) {
           ${
             remote.peerError
               ? html`<p>Shared domains unavailable.</p>`
-              : html` ${inactive.map((s) => html`<div class="mx-domain-peer"><strong>${s.domain}</strong><small>${s.peerName} · ${s.paused ? "Sharing paused · Subscription saved" : "Copy no longer offered · Subscription saved"}</small></div>`)}
-                ${!shared.length && !inactive.length && !remote.unavailablePeers.length && html`<p>No matching shared domains.</p>`}
-                ${shared.map(
-                  (row) =>
-                    html`<div class="mx-domain-peer">
-                      <strong>${row.domain}</strong>
-                      ${row.sources.map((s) => html`<small>${s.peerName} · ${s.lastKnown ? "Last-known copy route" : s.copy ? "Read and copy" : "Read"}${s.paused ? " · Paused" : ""}${s.savedHere ? " · Subscribed" : ""}</small>`)}
-                    </div>`,
-                )}
-                ${remote.unavailablePeers.map((peer) => html`<p>${peer.peerName} · Couldn’t verify permissions.</p>`)}`
+              : html`<${OutgoingOffers}
+                    networks=${remote.outgoing}
+                    query=${query}
+                  />
+                  <section>
+                    <h3>What other networks offer you</h3>
+                    ${inactive.map((s) => html`<div class="mx-domain-peer"><strong>${s.domain}</strong><small>${s.peerName} · ${s.paused ? "Sharing paused · Subscription saved" : "Copy no longer offered · Subscription saved"}</small></div>`)}
+                    ${!shared.length && !inactive.length && !remote.unavailablePeers.length && html`<p>No matching shared domains.</p>`}
+                    ${shared.map(
+                      (row) =>
+                        html`<div class="mx-domain-peer">
+                          <strong>${ruleName(row.domain, query.trim())}</strong>
+                          ${row.sources.map((s) => html`<small>${s.peerName} · ${s.lastKnown ? "Last-known copy route" : s.copy ? "Read and copy" : "Read"}${s.paused ? " · Paused" : ""}${s.savedHere ? " · Subscribed" : ""}</small>`)}
+                        </div>`,
+                    )}
+                    ${remote.unavailablePeers.map((peer) => html`<p>${peer.peerName} · Couldn’t verify permissions.</p>`)}
+                  </section>`
           }`
         }
       </section>`

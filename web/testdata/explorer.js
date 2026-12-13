@@ -344,6 +344,14 @@
     );
     if (!domain.textContent.includes("review"))
       throw Error("Review domain missing");
+    button("Check sharing").click();
+    await until("separate incoming and outgoing sharing", () => {
+      const offer = find('[aria-label="What you offer other networks"]');
+      return offer?.textContent.includes("South") &&
+        offer.textContent.includes("review") &&
+        offer.textContent.includes("Read only") &&
+        find(".mx-domains").textContent.includes("finance");
+    });
     domain.click();
     (
       await until(

@@ -259,10 +259,14 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			_, _ = w.Write(graph)
 		case "/v1/dashboard/federation/connections":
 			_, _ = w.Write([]byte(`{"connections":[{"remote_chain_id":"south","peer_name":"South","status":"active","local_role":"host"}],"local_chain_id":"north"}`))
+		case "/v1/dashboard/federation/shareable-domains":
+			_, _ = w.Write([]byte(`{"domains":[{"domain":"review"}]}`))
+		case "/v1/dashboard/federation/connections/south/sync":
+			_, _ = w.Write([]byte(`{"remote_publish_domains":[],"subscribe_domains":[]}`))
 		case "/v1/dashboard/federation/connections/south/status":
 			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))
 		case "/v1/dashboard/federation/connections/south/permissions":
-			_, _ = w.Write([]byte(`{"local_permissions":[],"remote_known":true,"remote_permissions":[{"domain":"finance","read":true}]}`))
+			_, _ = w.Write([]byte(`{"remote_chain_id":"south","local_paused":false,"copy_alignment_pending":false,"local_permissions":[{"domain":"review","read":true,"write":false,"copy":false}],"remote_known":true,"remote_permissions":[{"domain":"finance","read":true}]}`))
 		case "/v1/dashboard/federation/connections/south/agent-exposure":
 			_, _ = fmt.Fprintf(w, `{"remote_chain_id":"south","exposure":{"remote_chain_id":"south","peer_agent_id":"operator","policy_epoch":"first","remote_ca_pin":"fixture","mode":"none","revision":1},"agents":[{"agent_id":"%s","display_name":"Research desk"}]}`, cf.ids["manager"])
 		case "/v1/dashboard/federation/connections/south/reader-restrictions":
