@@ -8594,9 +8594,22 @@ function LoginScreen({ onSuccess, nextHint }) {
     const [newPassphrase, setNewPassphrase] = useState('');
     const [recoverySuccess, setRecoverySuccess] = useState(false);
 
+    const firstField = useRef(null);
+    useLayoutEffect(() => {
+        firstField.current?.focus();
+    }, [showRecovery]);
+    function switchForm(recovering) {
+        setPassphrase('');
+        setRecoveryKey('');
+        setNewPassphrase('');
+        setRecoverySuccess(false);
+        setError('');
+        setShowRecovery(recovering);
+    }
+
     async function handleSubmit(e) {
         e.preventDefault();
-        if (!passphrase) return;
+        if (loading || !passphrase) return;
         setLoading(true);
         setError('');
         try {
@@ -8614,7 +8627,7 @@ function LoginScreen({ onSuccess, nextHint }) {
 
     async function handleRecover(e) {
         e.preventDefault();
-        if (!recoveryKey || !newPassphrase) return;
+        if (loading || !recoveryKey.trim() || !newPassphrase) return;
         if (newPassphrase.length < 8) { setError('New passphrase must be at least 8 characters'); return; }
         setLoading(true);
         setError('');
@@ -8622,12 +8635,15 @@ function LoginScreen({ onSuccess, nextHint }) {
             const res = await recoverVault(recoveryKey.trim(), newPassphrase);
             if (res.ok) {
                 setRecoverySuccess(true);
+                setRecoveryKey('');
+                setNewPassphrase('');
                 setShowRecovery(false);
-                setPassphrase(newPassphrase);
                 // Auto-login with the new passphrase.
                 const loginRes = await login(newPassphrase);
                 if (loginRes.ok) {
                     onSuccess();
+                } else {
+                    setError('Enter your new passphrase to unlock CEREBRUM.');
                 }
             } else {
                 setError(res.error || 'Recovery failed — check your recovery key');
@@ -8650,29 +8666,27 @@ function LoginScreen({ onSuccess, nextHint }) {
                     <h2 class="login-title">Vault Recovery</h2>
                     <p class="login-subtitle">Enter your recovery key to reset your passphrase.</p>
                     <form onSubmit=${handleRecover}>
-                        <textarea
-                            class="login-input"
-                            placeholder="Paste your recovery key (base64)"
+                        <label for="login-key">Recovery key</label>
+                        <textarea ref=${firstField} id="login-key"
+                            class="login-input" spellcheck="false" autocomplete="off"
+                            readonly=${loading}
                             value=${recoveryKey}
                             onInput=${e => setRecoveryKey(e.target.value)}
                             rows="2"
                             style="resize: vertical; font-family: monospace; font-size: 0.85em;"
-                            autofocus
-                        />
-                        <input
-                            type="password"
-                            class="login-input"
-                            placeholder="New passphrase (min 8 characters)"
+                            />
+                        <label for="login-new">New passphrase · at least 8 characters</label>
+                        <input id="login-new" type="password" autocomplete="new-password"
+                            class="login-input" readonly=${loading}
                             value=${newPassphrase}
                             onInput=${e => setNewPassphrase(e.target.value)}
-                            style="margin-top: 8px;"
                         />
-                        ${error && html`<div class="login-error">${error}</div>`}
-                        <button type="submit" class="login-btn" disabled=${loading || !recoveryKey || !newPassphrase}>
+                        ${error && html`<div class="login-error" role="alert">${error}</div>`}
+                        <button type="submit" class="login-btn" disabled=${loading || !recoveryKey.trim() || !newPassphrase}>
                             ${loading ? 'Recovering...' : 'Reset Passphrase'}
                         </button>
                     </form>
-                    <button class="login-recover-link" onClick=${() => { setShowRecovery(false); setError(''); }}>
+                    <button class="login-recover-link" disabled=${loading} onClick=${() => switchForm(false)}>
                         Back to login
                     </button>
                 </div>
@@ -8693,21 +8707,20 @@ function LoginScreen({ onSuccess, nextHint }) {
                 <h2 class="login-title">SAGE is Encrypted</h2>
                 <p class="login-subtitle">Enter your vault passphrase to unlock CEREBRUM.</p>
                 <form onSubmit=${handleSubmit}>
-                    <input
-                        type="password"
-                        class="login-input"
-                        placeholder="Vault passphrase"
+                    <label for="login-passphrase">Vault passphrase</label>
+                    <input ref=${firstField} id="login-passphrase"
+                        type="password" autocomplete="current-password"
+                        class="login-input" readonly=${loading}
                         value=${passphrase}
                         onInput=${e => setPassphrase(e.target.value)}
-                        autofocus
                     />
-                    ${error && html`<div class="login-error">${error}</div>`}
+                    ${error && html`<div class="login-error" role="alert">${error}</div>`}
                     <button type="submit" class="login-btn" disabled=${loading || !passphrase}>
                         ${loading ? 'Unlocking...' : 'Unlock'}
                     </button>
                 </form>
-                ${recoverySuccess && html`<div class="login-success">Passphrase reset successfully!</div>`}
-                <button class="login-recover-link" onClick=${() => { setShowRecovery(true); setError(''); }}>
+                ${recoverySuccess && html`<div class="login-success" role="status">Passphrase reset successfully!</div>`}
+                <button class="login-recover-link" disabled=${loading} onClick=${() => switchForm(true)}>
                     Lost your passphrase? Use recovery key
                 </button>
             </div>
@@ -16026,11 +16039,23 @@ function UpdateBanner({ onOpenUpdates }) {
     `;
 }
 
-function StartupStatus({ failed, retry }) {
+function StartupStatus({ failed, retry, locking = false }) {
     const retryButton = useRef(null);
     useLayoutEffect(() => {
         if (failed) retryButton.current?.focus();
     }, [failed]);
+    if (locking) return html`<main class="startup-status" aria-labelledby="lock-heading">
+        <section>
+            <div class="startup-brand">SAGE / CEREBRUM</div>
+            <div role=${failed ? 'alert' : 'status'}>
+                <h1 id="lock-heading">${failed ? 'Lock not confirmed' : 'Locking CEREBRUM…'}</h1>
+                <p id="lock-detail">${failed
+                    ? 'Your dashboard is hidden, but SAGE may still be unlocked. Check that SAGE is running and try locking again.'
+                    : 'Your dashboard is hidden while SAGE confirms the lock.'}</p>
+            </div>
+            ${failed && html`<div class="startup-actions"><button ref=${retryButton} aria-describedby="lock-detail" onClick=${retry}>Try locking again</button></div>`}
+        </section>
+    </main>`;
     return html`<main class="startup-status" aria-labelledby="startup-heading">
         <section>
             <div class="startup-brand">SAGE / CEREBRUM</div>
@@ -16138,12 +16163,32 @@ function App() {
         } catch (e) {}
     };
 
-    // Expose lock function for SynapticLedger (called after enabling encryption)
-    window.__sageLock = async () => {
-        await lockSession();
+    // Hide the workspace immediately, even when the node is restarting.
+    const requestLock = useCallback(() => {
         setIsEncrypted(true);
-        setAuthState('login');
-    };
+        setShowHelp(false);
+        setAuthState('locking');
+    }, []);
+    window.__sageLock = requestLock;
+    useEffect(() => {
+        if (authState !== 'locking') return;
+        const request = new AbortController();
+        const deadline = setTimeout(() => {
+            request.abort();
+            setAuthState('lock-error');
+        }, 10000);
+        lockSession(request.signal).then(result => {
+            if (!request.signal.aborted) {
+                setAuthState(result?.ok === true && result.locked === true ? 'login' : 'lock-error');
+            }
+        }).catch(() => {
+            if (!request.signal.aborted) setAuthState('lock-error');
+        }).finally(() => clearTimeout(deadline));
+        return () => {
+            clearTimeout(deadline);
+            request.abort();
+        };
+    }, [authState]);
 
     // Expose tooltip toggle for SettingsPage
     window.__sageTooltips = { enabled: tooltipsEnabled, toggle: () => {
@@ -16259,14 +16304,10 @@ function App() {
     useEffect(() => {
         if (!isEncrypted || authState !== 'ready') return;
         const AUTO_LOCK_MS = 30 * 60 * 1000; // 30 minutes
-        let timer = setTimeout(() => {
-            lockSession().then(() => setAuthState('login'));
-        }, AUTO_LOCK_MS);
+        let timer = setTimeout(requestLock, AUTO_LOCK_MS);
         const resetTimer = () => {
             clearTimeout(timer);
-            timer = setTimeout(() => {
-                lockSession().then(() => setAuthState('login'));
-            }, AUTO_LOCK_MS);
+            timer = setTimeout(requestLock, AUTO_LOCK_MS);
         };
         const events = ['mousedown', 'keydown', 'scroll', 'touchstart'];
         events.forEach(e => window.addEventListener(e, resetTimer, { passive: true }));
@@ -16332,6 +16373,9 @@ function App() {
         };
     }, [authState]);
 
+    if (authState === 'locking' || authState === 'lock-error') {
+        return html`<${StartupStatus} locking=${true} failed=${authState === 'lock-error'} retry=${requestLock} />`;
+    }
     if (authState === 'loading' || authState === 'error') {
         return html`<${StartupStatus} failed=${authState === 'error'} retry=${() => setAuthState('loading')} />`;
     }
@@ -16457,10 +16501,7 @@ function App() {
                 <div class="spacer"></div>
                 ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch" onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}
                 ${isEncrypted && html`
-                    <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${async () => {
-                        await lockSession();
-                        setAuthState('login');
-                    }}>
+                    <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${requestLock}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="16" height="16" aria-hidden="true" focusable="false">
                             <rect x="3" y="11" width="18" height="11" rx="2"/>
                             <path d="M7 11V7a5 5 0 0110 0v4"/>

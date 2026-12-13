@@ -60,6 +60,105 @@ test("a direct Explorer link skips the Home renderer", async ({ page }) => {
   expect(await page.evaluate(() => window.homeMounts)).toBe(0);
 });
 
+test("lock hides the workspace before confirmation and keeps retry separate from unlock", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (r) => r.fulfill({ json: { auth_required: true, authenticated: true } }),
+  );
+  const pending = Promise.withResolvers();
+  let locks = 0;
+  await page.route("**/dashboard/auth/lock", (r) => {
+    locks++;
+    if (locks === 1) return pending.resolve(r);
+    return r.fulfill({ json: { ok: true, locked: locks === 3 } });
+  });
+  const search = page.getByRole("searchbox");
+  await search.fill("private draft");
+  await page.getByRole("button", { name: "Lock CEREBRUM" }).press("Enter");
+  const request = await pending.promise;
+  await expect(search).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("dashboard is hidden");
+  await request.abort();
+  const retry = page.getByRole("button", { name: "Try locking again" });
+  await expect(retry).toBeFocused();
+  await retry.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Lock not confirmed");
+  await expect(retry).toBeFocused();
+  await expect(search).toHaveCount(0);
+  await retry.press("Enter");
+  await expect(page.getByLabel("Vault passphrase")).toBeFocused();
+  expect(locks).toBe(3);
+});
+
+test("inactivity hides the dashboard and a stalled lock never reports success", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (r) => r.fulfill({ json: { auth_required: true, authenticated: true } }),
+  );
+  const pending = Promise.withResolvers();
+  await page.route("**/dashboard/auth/lock", (r) => pending.resolve(r));
+  const search = page.getByRole("searchbox");
+  await expect(search).toBeVisible();
+  await page.clock.fastForward("29:00");
+  await search.press("a");
+  await page.clock.fastForward("02:00");
+  await expect(search).toHaveValue("a");
+  await page.clock.fastForward("28:01");
+  const request = await pending.promise;
+  await expect(search).toHaveCount(0);
+  await page.clock.fastForward(11000);
+  await expect(
+    page.getByRole("button", { name: "Try locking again" }),
+  ).toBeFocused();
+  await request.fulfill({ json: { ok: true, locked: true } });
+  await expect(page.getByRole("alert")).toContainText("Lock not confirmed");
+  await expect(page.getByLabel("Vault passphrase")).toHaveCount(0);
+});
+
+test("narrow unlock and recovery forms keep keyboard focus and discard abandoned inputs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 340 });
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (r) => r.fulfill({ json: { auth_required: true, authenticated: false } }),
+  );
+  const field = page.getByLabel("Vault passphrase");
+  await expect(field).toBeFocused();
+  await field.fill("example");
+  const recover = page.getByRole("button", { name: /Use recovery key/ });
+  await recover.press("Enter");
+  const key = page.getByLabel("Recovery key", { exact: true });
+  await expect(key).toBeFocused();
+  await key.fill("sample");
+  const next = page.getByLabel(/New passphrase/);
+  await next.fill("short");
+  await next.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("at least 8");
+  const back = page.getByRole("button", { name: "Back to login" });
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  await expect(back).toBeInViewport();
+  await back.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  await recover.press("Enter");
+  await expect(key).toHaveValue("");
+  await expect(next).toHaveValue("");
+});
+
 test("Home opens even if first-run status stalls", async ({ page }) => {
   const pending = Promise.withResolvers();
   await open(page, "", (route) => pending.resolve(route));

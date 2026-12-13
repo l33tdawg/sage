@@ -12,7 +12,7 @@ export async function unlock(node) {
   expect((await api(node, "fetchLedgerStatus")).enabled).toBe(true);
 }
 
-export async function exerciseEncryptedTags(node, restart, seed) {
+async function enableEncryption(node) {
   await openMap(node);
   node.env.SAGE_PASSPHRASE = randomBytes(32).toString("hex");
   const enabled = await node.page.evaluate(async (password) => {
@@ -20,6 +20,41 @@ export async function exerciseEncryptedTags(node, restart, seed) {
     return (await enableLedger(password)).ok;
   }, node.env.SAGE_PASSPHRASE);
   expect(enabled).toBe(true);
+}
+
+export async function exerciseLock(node, restart) {
+  await enableEncryption(node);
+  const page = node.page;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const search = page.getByRole("searchbox");
+  const passphrase = page.getByLabel("Vault passphrase", { exact: true });
+  const enter = async () => {
+    await expect(passphrase).toBeFocused();
+    await expect(page.locator(".memory-explorer")).toHaveCount(0);
+    await passphrase.fill(node.env.SAGE_PASSPHRASE);
+    await passphrase.press("Enter");
+    await expect(search).toHaveValue("");
+    await expect(button("Large text")).toHaveAttribute("aria-pressed", "true");
+    await expect(button("Switch to dark theme")).toBeVisible();
+    await expect(button("Lock CEREBRUM")).toBeVisible();
+  };
+  await button("Large text").click();
+  await button("Switch to light theme").click();
+  await search.fill("temporary search");
+  await button("Lock CEREBRUM").press("Enter");
+  await enter();
+  await search.fill("another search");
+  await restart(node, undefined, { keepPage: true });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await enter();
+  console.log(
+    "PASS: keyboard lock, unlock and display preferences across daemon restart",
+  );
+}
+
+export async function exerciseEncryptedTags(node, restart, seed) {
+  await enableEncryption(node);
   await seed();
   const list = async () =>
     (

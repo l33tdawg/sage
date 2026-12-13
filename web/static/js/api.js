@@ -14,8 +14,9 @@ export async function checkAuth(signal) {
 }
 
 // Lock — invalidates session, returns to lock screen
-export async function lockSession() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/auth/lock`, { method: 'POST' });
+export async function lockSession(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/auth/lock`, { method: 'POST', signal });
+    if (!res.ok) throw new Error('Lock not confirmed');
     return res.json();
 }
 
