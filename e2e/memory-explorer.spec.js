@@ -10171,7 +10171,11 @@ test("explorer import separates task labels from new IDs and withholds inconsist
     },
   };
   const links = [
-    { file_id: "A".repeat(128), observation_id: "b".repeat(32) },
+    {
+      file_id: "A".repeat(128),
+      observation_id: "b".repeat(32),
+      content_hash: "f".repeat(64),
+    },
     { observation_id: "c".repeat(32) },
   ];
   await page.route("**/dashboard/import/preview", (r) =>
@@ -10204,6 +10208,27 @@ test("explorer import separates task labels from new IDs and withholds inconsist
   }
   await restore();
   const mapping = panel.locator(".mi-task-ids");
+  const reads = [];
+  await page.route("**/dashboard/memory/*/lineage", (r) => {
+    reads.push(r.request().url().split("/").at(-2));
+    return r.fulfill({
+      json: {
+        chain_id: "local",
+        sources: [],
+        derivatives: [],
+        signers: [],
+        record: {
+          id: links[0].observation_id,
+          content_hash:
+            reads.length === 1 ? "e".repeat(64) : links[0].content_hash,
+          status: "committed",
+          domain: "Sales",
+          author: "Local",
+          content: reads.length === 1 ? "Wrong content" : "Check invoices",
+        },
+      },
+    });
+  });
   await mapping.locator("summary").click();
   await expect(mapping.locator("dd")).toHaveText([
     links[0].file_id,
@@ -10211,6 +10236,22 @@ test("explorer import separates task labels from new IDs and withholds inconsist
     "ID unavailable",
     links[1].observation_id,
   ]);
+  const button = mapping.getByRole("button", {
+    name: "Check restored memory 1",
+  });
+  await expect(mapping.getByRole("button")).toHaveCount(1);
+  expect(reads).toHaveLength(0);
+  await button.press("Enter");
+  await expect(mapping).toContainText("Couldn’t verify this memory");
+  await expect(mapping).not.toContainText("Wrong content");
+  await mapping.getByRole("button", { name: "Check again" }).press("Enter");
+  await expect(
+    mapping.getByRole("button", { name: "Hide restored memory 1" }),
+  ).toBeFocused();
+  await expect(mapping).toContainText("Check invoices");
+  expect(reads).toEqual([links[0].observation_id, links[0].observation_id]);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(mapping).not.toContainText("Check invoices");
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );

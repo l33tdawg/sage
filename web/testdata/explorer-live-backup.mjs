@@ -69,8 +69,8 @@ export async function exerciseBackup(a, b, binary, restart) {
   const vaultPath = join(a.home, "local.vault");
   await promisify(execFile)(binary, ["export", vaultPath], { env: a.env });
   const vault = JSON.parse(await readFile(vaultPath, "utf8"));
-  expect(vault.memories.map(row => row.memory_id).sort()).toEqual(
-    sources.map(s => s.id).sort(),
+  expect(vault.memories.map((row) => row.memory_id).sort()).toEqual(
+    sources.map((s) => s.id).sort(),
   );
   console.log("Verified vault and dashboard contain the same local records");
   console.log("Verified cancelled download and exported two active memories");
@@ -128,7 +128,22 @@ export async function exerciseBackup(a, b, binary, restart) {
   const pairs = panel.locator(".mi-task-ids");
   await pairs.locator("summary").click();
   await expect(pairs.locator("dd")).toHaveText([task, restored[1][0]]);
+  await pairs
+    .getByRole("button", { name: "Check restored memory 1" })
+    .press("Enter");
+  await expect(pairs.locator(".mi-observation")).toContainText("Committed");
+  await expect(pairs.locator(".mi-observation")).toContainText(
+    sources[1].content,
+  );
+  await pairs.getByRole("button", { name: "Hide restored memory 1" }).click();
+  await expect(pairs.locator(".mi-observation")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Close", exact: true }).click();
   async function verifyBoundary() {
+    await b.page.getByRole("button", { name: "Task board", exact: true }).click();
+    const board = b.page.locator(".mx-task-board");
+    await expect(board).toContainText("No tasks on the board yet.");
+    await expect(board.locator("article")).toHaveCount(0);
+    await board.getByRole("button", { name: "Close", exact: true }).click();
     expect(await history()).toEqual(original);
     for (const id of [task, restored[1][0]]) {
       const status = await b.page.evaluate(

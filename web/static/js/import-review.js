@@ -1,3 +1,7 @@
+import { watchEvidence } from "./memory-evidence.js?v=1";
+import { checkTrail } from "./memory-lineage.js?v=3";
+import { fetchLineage } from "./api.js?v=1";
+
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 const guides = [
@@ -118,9 +122,59 @@ function receiptRows(d) {
     [d.skipped - rejected - unknown, "Skipped or not attempted"],
   ].filter(([n]) => n > 0);
 }
-function TaskReceipt({ result, review }) {
+function RestoredObservation({ link, sse, trigger }) {
+  const [record, show] = useState(null);
+  const [attempt, retry] = useState(0);
+  useLayoutEffect(() => {
+    const target = { id: link.observation_id, hash: link.content_hash };
+    return watchEvidence(
+      sse,
+      async (signal) => {
+        const data = checkTrail(await fetchLineage(target.id, signal), target);
+        if (data.local_task || data.copy_origin || !text(data.record.content))
+          throw Error("Unexpected restore");
+        return data.record;
+      },
+      show,
+      () => show(false),
+    );
+  }, [attempt, link, sse]);
+  return html`<div class="mi-observation" aria-live="polite">
+    ${
+      record === null
+        ? "Checking this memory…"
+        : record === false
+          ? html`<p>
+                Couldn’t verify this memory. It may still be awaiting a vote, or
+                access may have changed. Check again before repeating the
+                import.
+              </p>
+              <button
+                onClick=${() => {
+                  trigger.current?.focus();
+                  show(null);
+                  retry(attempt + 1);
+                }}
+              >
+                Check again
+              </button>`
+          : html`<strong
+                >${record.status === "committed" ? "Committed" : "Challenged"} ·
+                ${record.domain}</strong
+              >
+              <p>${record.content}</p>
+              <small
+                >Saved as an observation. This does not create a task on this
+                board.</small
+              >`
+    }
+  </div>`;
+}
+function TaskReceipt({ result, review, sse }) {
   const links = result.task_restores;
   const [limit, show] = useState(20);
+  const [selected, select] = useState(null);
+  const trigger = useRef();
   if (!links || review.source !== "sage-backup") return null;
   const ids = new Set();
   if (
@@ -147,7 +201,12 @@ function TaskReceipt({ result, review }) {
     return html`<p role="alert">
       Couldn’t verify the task ID list. Check the library before retrying.
     </p>`;
-  return html`<details class="mi-task-ids">
+  return html`<details
+    class="mi-task-ids"
+    onToggle=${(e) => {
+      if (!e.currentTarget.open) select(null);
+    }}
+  >
     <summary>Restored task IDs (${links.length.toLocaleString()})</summary>
     <p>
       These tasks were submitted as observations. Check the original node for
@@ -155,13 +214,31 @@ function TaskReceipt({ result, review }) {
     </p>
     <p>Copy any pairs you need before closing this receipt.</p>
     ${links.slice(0, limit).map(
-      (link) =>
-        html`<dl>
-          <dt>Task in file</dt>
-          <dd>${link.file_id || "ID unavailable"}</dd>
-          <dt>New observation</dt>
-          <dd>${link.observation_id}</dd>
-        </dl>`,
+      (link, i) =>
+        html`<div key=${link.observation_id}>
+          <dl>
+            <dt>Task in file</dt>
+            <dd>${link.file_id || "ID unavailable"}</dd>
+            <dt>New observation</dt>
+            <dd>${link.observation_id}</dd>
+          </dl>
+          ${
+            typeof link.content_hash === "string" &&
+            /^[a-f0-9]{64}$/.test(link.content_hash) &&
+            html`
+              <button
+                aria-expanded=${selected === link}
+                onClick=${(event) => {
+                  trigger.current = event.currentTarget;
+                  select(selected === link ? null : link);
+                }}
+              >
+                ${(selected === link ? "Hide restored memory " : "Check restored memory ") + (i + 1)}
+              </button>
+              ${selected === link && html`<${RestoredObservation} link=${link} sse=${sse} trigger=${trigger} />`}
+            `
+          }
+        </div>`,
     )}
     ${links.length > limit && html`<button onClick=${() => show(limit + 20)}>Show more task IDs</button>`}
   </details>`;
@@ -446,7 +523,7 @@ export function ImportReview({ sse, close, legacy }) {
           </p>
           <p>Leaving this view won’t undo submitted memories.</p>`
       }
-      ${result && html`<${Receipt} result=${result} /><${TaskReceipt} result=${result} review=${review} />`}
+      ${result && html`<${Receipt} result=${result} /><${TaskReceipt} result=${result} review=${review} sse=${sse} />`}
       ${
         !waiting &&
         issues?.length > 0 &&

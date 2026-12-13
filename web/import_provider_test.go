@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -100,6 +101,8 @@ func TestImportProviderRoundTrip(t *testing.T) {
 				require.NotEqual(t, link.FileID, link.ObservationID)
 				row, err := db.GetMemory(ctx, link.ObservationID)
 				require.NoError(t, err)
+				require.Len(t, link.ContentHash, 64)
+				require.Equal(t, hex.EncodeToString(row.ContentHash), link.ContentHash)
 				require.Equal(t, "review", row.DomainTag, "identical text in travel is not the task")
 			} else {
 				require.Empty(t, result.TaskRestores)

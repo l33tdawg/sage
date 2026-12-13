@@ -58,6 +58,7 @@ type importOutcomes struct {
 type taskRestore struct {
 	FileID        string `json:"file_id,omitempty"`
 	ObservationID string `json:"observation_id"`
+	ContentHash   string `json:"content_hash"`
 }
 
 var portableTaskID = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
@@ -563,7 +564,9 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 			outcomes.Local++
 		}
 		if id, ok := pending.taskIDs[i]; ok {
-			restored = append(restored, taskRestore{FileID: id, ObservationID: rec.MemoryID})
+			restored = append(restored, taskRestore{
+				FileID: id, ObservationID: rec.MemoryID, ContentHash: fmt.Sprintf("%x", rec.ContentHash),
+			})
 		}
 		imported++
 
