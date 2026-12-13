@@ -4,7 +4,11 @@ import {
   watchEvidence,
 } from "./memory-evidence.js?v=1";
 import { Brain } from "./memory-brain.js?v=1";
-import { fetchLineage } from "./api.js?v=1";
+import {
+  fetchLineage,
+  fetchAppV23Access,
+  previewMemoryRead,
+} from "./api.js?v=1";
 
 const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
@@ -236,6 +240,158 @@ function Citation({ data, unavailable, sse }) {
     ${open && (text ? html`<blockquote>${text}</blockquote>` : html`<p role="status">Checking message access…</p>`)}
   </section>`;
 }
+async function localReaders() {
+  const data = await fetchAppV23Access();
+  if (data?.ok !== true || data.active !== true || !Array.isArray(data.agents))
+    throw Error("Roster unavailable");
+  const seen = new Set();
+  const agents = [];
+  for (const a of data.agents) {
+    const id = a?.agent_id;
+    if (typeof id !== "string" || !id.trim() || seen.has(id))
+      throw Error("Invalid agent");
+    seen.add(id);
+    if (
+      a.enrollment_active === true &&
+      a.needs_approval === false &&
+      a.needs_reauthorization === false &&
+      a.status !== "removed"
+    )
+      agents.push({
+        id,
+        name: a.name?.trim() || a.registered_name?.trim() || "Unnamed agent",
+      });
+  }
+  return agents.sort(
+    (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+  );
+}
+
+function ReadPreview({ data, sse }) {
+  const [open, expand] = useState(false);
+  const [agents, roster] = useState(null);
+  const [agent, select] = useState("");
+  const [result, show] = useState(null);
+  const [revision, check] = useState(0);
+  const trigger = useRef();
+  const field = useRef();
+  function reset() {
+    roster(null);
+    select("");
+    show(null);
+  }
+  useLayoutEffect(() => {
+    if (!open) return;
+    function unavailable() {
+      reset();
+      roster(false);
+    }
+    reset();
+    const off = sse?.on("agent", () => {
+      reset();
+      expand(false);
+      trigger.current?.focus();
+    });
+    const stop = watchEvidence(sse, localReaders, roster, unavailable);
+    return () => {
+      stop();
+      off?.();
+    };
+  }, [open, sse, data, revision]);
+  useLayoutEffect(() => {
+    if (agents?.length && document.activeElement === trigger.current)
+      field.current.focus();
+  }, [agents]);
+  useLayoutEffect(() => {
+    if (!open || !agent || !agents) return;
+    const { id, content_hash } = data.record;
+    const request = { agent_id: agent, chain_id: data.chain_id, content_hash };
+    return watchEvidence(
+      sse,
+      async (signal) => {
+        const r = await previewMemoryRead(id, request, signal);
+        if (
+          r?.memory_id !== id ||
+          Object.keys(request).some((k) => r[k] !== request[k]) ||
+          typeof r.allowed !== "boolean" ||
+          !Number.isFinite(Date.parse(r.checked_at))
+        )
+          throw Error("Preview unavailable");
+        return r.allowed;
+      },
+      show,
+      () => show("unavailable"),
+    );
+  }, [open, agent, agents, sse, data, revision]);
+  return html`<section class="mx-read-preview">
+    <button
+      ref=${trigger}
+      aria-expanded=${open}
+      onClick=${() => {
+        reset();
+        expand(!open);
+      }}
+    >
+      ${open ? "Hide read access" : "Check read access"}
+    </button>
+    ${
+      open &&
+      html`<div>
+        <small
+          >Check one local agent’s permission to read this memory. This doesn’t
+          grant access or show who has read it.</small
+        >
+        ${
+          agents === null
+            ? html`<p role="status">Checking local agents…</p>`
+            : agents === false
+              ? html`<p role="alert">Couldn’t verify the local agents.</p>`
+              : !agents.length
+                ? html`<p role="status">No active local agents to check.</p>`
+                : html`<label
+                      >Local agent
+                      <select
+                        ref=${field}
+                        value=${agent}
+                        onChange=${(e) => {
+                          show(null);
+                          select(e.target.value);
+                        }}
+                      >
+                        <option value="">Choose an agent</option>
+                        ${agents.map((a) => html`<option value=${a.id}>${a.name} · ${a.id}</option>`)}
+                      </select>
+                    </label>
+                    ${
+                      agent &&
+                      html`<small>Agent ID · <code>${agent}</code></small> ${
+                          result === "unavailable"
+                            ? html`<p role="alert">
+                                Access changed or couldn’t be verified.
+                              </p>`
+                            : html`<p role="status">
+                                ${result === null ? "Checking this memory…" : result ? "Read allowed" : "Read not allowed"}
+                              </p>`
+                        }`
+                    }`
+        }
+        ${
+          (agents === false || result === "unavailable") &&
+          html`<button
+            onClick=${() => {
+              reset();
+              check(revision + 1);
+              trigger.current.focus();
+            }}
+          >
+            Check again
+          </button>`
+        }
+      </div>`
+    }
+  </section>`;
+}
+
 function TrailBody({
   sse,
   data,
@@ -296,7 +452,9 @@ function TrailBody({
         </dt>
         <dd>${n.author || "Not recorded"}</dd>
         <dt>Created</dt>
-        <dd>${new Date(n.created_at).toLocaleString()}</dd>
+        <dd>
+          ${Number.isFinite(Date.parse(n.created_at)) ? new Date(n.created_at).toLocaleString() : "Not recorded"}
+        </dd>
       </dl>
       ${
         data.copy_origin &&
@@ -334,6 +492,7 @@ function TrailBody({
               a citation.
             </p>`
       }
+      ${n.status === "committed" && html`<${ReadPreview} key=${data.record.id} data=${data} sse=${sse} />`}
       ${localTask(data) && html`<button ref=${taskTrigger} onClick=${() => search("task")}>Task ownership</button>`}
       <button ref=${trigger} onClick=${() => search("messages")}>
         ${data.copy_origin?.task_copy ? "Search local messages for this copy" : "Search messages for this record"}

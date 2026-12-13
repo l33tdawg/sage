@@ -934,35 +934,27 @@ func isRemoteSignedAgentDashboardRoute(r *http.Request) bool {
 	}
 }
 
-func (h *DashboardHandler) isActiveRegisteredDashboardAgent(ctx context.Context, agentID string) bool {
-	agentStore, ok := h.store.(store.AgentStore)
-	if !ok || strings.TrimSpace(agentID) == "" {
+// currentLocalAgent checks consensus without materializing or repairing a SQL agent.
+func currentLocalAgent(reader *store.BadgerStore, agentID string) bool {
+	if reader == nil {
 		return false
 	}
-	if !h.appV23IsActive() {
-		agent, err := agentStore.GetAgent(ctx, agentID)
-		return err == nil && agent != nil &&
-			agent.Status == "active" && agent.RemovedAt == nil
-	}
-	if h.BadgerStore == nil {
-		return false
-	}
-	root, err := h.BadgerStore.GetAppV23Root()
+	root, err := reader.GetAppV23Root()
 	if err != nil || root == nil {
 		return false
 	}
-	wasRoot, err := h.BadgerStore.IsAppV23RootCredential(agentID)
+	wasRoot, err := reader.IsAppV23RootCredential(agentID)
 	if err != nil || wasRoot ||
 		agentID == root.PrincipalID || agentID == root.CredentialID {
 		return false
 	}
-	enrollment, err := h.BadgerStore.GetAppV23Enrollment(agentID)
+	enrollment, err := reader.GetAppV23Enrollment(agentID)
 	if err != nil || enrollment == nil || !enrollment.Active ||
 		enrollment.AgentID != agentID ||
 		enrollment.Profile == store.AppV23ProfileRoot {
 		return false
 	}
-	role, err := h.BadgerStore.GetAppV23Role(agentID)
+	role, err := reader.GetAppV23Role(agentID)
 	if err != nil || role == nil || role.AgentID != agentID {
 		return false
 	}
@@ -984,11 +976,28 @@ func (h *DashboardHandler) isActiveRegisteredDashboardAgent(ctx context.Context,
 	) != nil {
 		return false
 	}
-	registered, err := h.BadgerStore.GetRegisteredAgent(agentID)
+	registered, err := reader.GetRegisteredAgent(agentID)
 	if err != nil || registered == nil || registered.AgentID != agentID ||
 		registered.Role != role.Role ||
 		registered.Clearance != enrollment.Clearance ||
 		registered.Capabilities != enrollment.Capabilities {
+		return false
+	}
+
+	return true
+}
+
+func (h *DashboardHandler) isActiveRegisteredDashboardAgent(ctx context.Context, agentID string) bool {
+	agentStore, ok := h.store.(store.AgentStore)
+	if !ok || strings.TrimSpace(agentID) == "" {
+		return false
+	}
+	if !h.appV23IsActive() {
+		agent, err := agentStore.GetAgent(ctx, agentID)
+		return err == nil && agent != nil &&
+			agent.Status == "active" && agent.RemovedAt == nil
+	}
+	if !currentLocalAgent(h.BadgerStore, agentID) {
 		return false
 	}
 
@@ -1390,6 +1399,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 				Get("/v1/dashboard/memory/review-queue", h.handleReviewQueue)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/memory/{id}/judgements", h.handleMemoryJudgements)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/memory/{id}/lineage", h.handleMemoryLineage)
+			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/memory/{id}/read-preview", h.handleMemoryReadPreview)
 			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/memory/{id}/review", h.handleReviewDecision)
 			r.With(h.cerebrumOperatorGate).
 				Get("/v1/dashboard/memory/taint/evidence/config", h.handleGetTaintEvidenceConfig)
@@ -4688,6 +4698,31 @@ func (h *DashboardHandler) agentTaskReadDecision(ctx context.Context, agentID, m
 	return allowed, true
 }
 
+// Evaluate only inside the canonical record's read snapshot.
+func localRecordReadPolicy(reader *store.BadgerStore, canonical *store.MemoryDisclosureState, record *memory.MemoryRecord, agentID string, at time.Time) (bool, error) {
+	domain := record.DomainTag
+	if canonical.DomainRecorded {
+		domain = canonical.Domain
+	}
+	if domainErr := store.ValidateAppV23DomainName(domain); domainErr != nil {
+		return false, fmt.Errorf("%w: invalid canonical memory domain: %w",
+			store.ErrMemoryProjectionQuarantined, domainErr)
+	}
+	author := record.SubmittingAgent
+	if canonical.AuthorRecorded {
+		author = canonical.Author
+	}
+	decision, policyErr := appv23disclosure.Evaluate(
+		reader, agentID,
+		appv23disclosure.Record{
+			SubmittingAgent: author,
+			Domain:          domain,
+			Classification:  canonical.Classification,
+		}, at,
+	)
+	return decision.Allowed, policyErr
+}
+
 func (h *DashboardHandler) agentTaskRecordReadDecision(
 	ctx context.Context,
 	agentID string,
@@ -4709,27 +4744,7 @@ func (h *DashboardHandler) agentTaskRecordReadDecision(
 	_, disposition, policyAllowed, err := h.BadgerStore.ClassifyMemoryProjectionForRead(
 		task, scope.taint,
 		func(reader *store.BadgerStore, canonical *store.MemoryDisclosureState) (bool, error) {
-			domain := task.DomainTag
-			if canonical.DomainRecorded {
-				domain = canonical.Domain
-			}
-			if domainErr := store.ValidateAppV23DomainName(domain); domainErr != nil {
-				return false, fmt.Errorf("%w: invalid canonical task domain: %w",
-					store.ErrMemoryProjectionQuarantined, domainErr)
-			}
-			author := task.SubmittingAgent
-			if canonical.AuthorRecorded {
-				author = canonical.Author
-			}
-			decision, policyErr := appv23disclosure.Evaluate(
-				reader, agentID,
-				appv23disclosure.Record{
-					SubmittingAgent: author,
-					Domain:          domain,
-					Classification:  canonical.Classification,
-				}, scope.at,
-			)
-			return decision.Allowed, policyErr
+			return localRecordReadPolicy(reader, canonical, task, agentID, scope.at)
 		},
 	)
 	if err != nil {

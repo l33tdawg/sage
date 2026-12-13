@@ -666,6 +666,23 @@
       !trail.textContent.includes("Fixture sender") &&
       !trail.textContent.includes("fixture-citation"),
     );
+    const accessButton = button("Check read access");
+    accessButton.focus();
+    accessButton.click();
+    const readers = await until("local readers", () =>
+      find(".mx-read-preview select"),
+    );
+    if (document.activeElement !== readers) throw Error("Agent picker lost focus");
+    const manager = [...readers.options].find((o) =>
+      o.textContent.startsWith("manager ·"),
+    );
+    if (!manager) throw Error("Missing active manager: " + readers.textContent);
+    readers.value = manager.value;
+    readers.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("no grant to review", () =>
+      find(".mx-read-preview")?.textContent.includes("Read not allowed"),
+    );
+    button("Hide read access").click();
     button("Search messages for this record").click();
     const reference = await until("full record message match", () =>
       [...trail.querySelectorAll("details")].find((row) =>

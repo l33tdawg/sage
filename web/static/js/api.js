@@ -63,6 +63,16 @@ export async function fetchLineage(id, signal, message = false) {
     return res.json();
 }
 
+export async function previewMemoryRead(id, request, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/read-preview`, {
+        method: 'POST', cache: 'no-store', signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+    });
+    if (!res.ok) throw new Error('Read preview unavailable');
+    return res.json();
+}
+
 export async function fetchGraph(limit = 500, status = '', signal, domain = '') {
     const q = status ? `?limit=${limit}&status=${encodeURIComponent(status)}` : `?limit=${limit}`;
     const drill = domain ? '&domain=' + encodeURIComponent(domain) : '';

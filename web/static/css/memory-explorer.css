@@ -864,6 +864,7 @@
   z-index: 1;
 }
 .mx-trail-grid {
+  isolation: isolate;
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 24px;
@@ -872,6 +873,28 @@
 .mx-trail-grid .mx-full-record {
   font-size: 17px;
   line-height: 1.55;
+}
+.mx-read-preview {
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.mx-read-preview > div {
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.mx-read-preview select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  font: inherit;
+}
+.mx-read-preview p {
+  white-space: normal;
+  margin: 8px 0 0;
+  font-weight: 600;
 }
 .mx-citation {
   border-block: 1px solid var(--line);

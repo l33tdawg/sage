@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -150,4 +151,47 @@ func TestDashboardMemoryLineage(t *testing.T) {
 
 	f.handler.AppV30ActiveFn = func() bool { return false }
 	get("source", "current-root", 503)
+}
+
+func TestMemoryReadPreview(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	f.handler.LineageChainID = "fixture"
+	f.handler.AppV30ActiveFn = func() bool { return true }
+	router := testRouter(f.handler)
+	record := insertLineageMemory(t, f.sql, "report", f.ids["manager"], "private report text", "member.home", "")
+	publishAppV23DashboardRecord(t, f.sql, f.badger, record.MemoryID, 1, true)
+	hash := hex.EncodeToString(record.ContentHash)
+	check := func(actor, agent, digest string, status int, allowed bool) {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"agent_id": f.ids[agent], "chain_id": "fixture", "content_hash": digest})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", "/v1/dashboard/memory/report/read-preview", strings.NewReader(string(body)))
+		signAgentRequest(t, req, f.keys[actor], body)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, status, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), record.Content)
+		if status != 200 {
+			require.NotContains(t, w.Body.String(), `"allowed"`)
+			return
+		}
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		var result map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Equal(t, allowed, result["allowed"])
+		require.Equal(t, f.ids[agent], result["agent_id"])
+		require.Equal(t, record.MemoryID, result["memory_id"])
+		require.Equal(t, hash, result["content_hash"])
+		require.NotEmpty(t, result["checked_at"])
+	}
+	check("member", "manager", hash, 403, false)
+	check("current-root", "member", hash, 200, true)
+	// Authorship alone is not a grant.
+	check("current-root", "manager", hash, 200, false)
+	check("current-root", "member", strings.Repeat("b", 64), 404, false)
+	for _, agent := range []string{"current-root", "historical-root", "pending", "inactive", "stale-admin"} {
+		check("current-root", agent, hash, 503, false)
+	}
+	require.NoError(t, f.badger.SetMemoryDomain(record.MemoryID, "moved"))
+	check("current-root", "member", hash, 404, false)
 }

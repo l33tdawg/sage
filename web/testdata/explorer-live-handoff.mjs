@@ -64,6 +64,24 @@ export async function exerciseHandoff(n, binary, restart, recover) {
     true,
   );
   const button = (name) => n.page.getByRole("button", { name, exact: true });
+  async function checkReader(expected) {
+    await openMap(n);
+    await n.page
+      .locator(".mx-list")
+      .getByText(/Review the cobalt ledger/)
+      .click();
+    await button("View source trail").click();
+    await button("Check read access").press("Enter");
+    const panel = n.page.locator(".mx-read-preview");
+    const agents = panel.getByRole("combobox");
+    await expect(agents).toBeFocused();
+    await agents.selectOption(reviewer);
+    await expect(panel.getByRole("status")).toHaveText(expected);
+    await expect(panel.locator("code")).toHaveText(reviewer);
+    await button("Close").click();
+    console.log("Reviewer:", expected);
+  }
+  await checkReader("Read not allowed");
   async function inspect() {
     n.page.setDefaultTimeout(8000);
     await openMap(n);
@@ -85,6 +103,7 @@ export async function exerciseHandoff(n, binary, restart, recover) {
     member_authority: "read",
     expected_revision: 0,
   });
+  await checkReader("Read allowed");
   async function reviewRecipient() {
     await inspect();
     await button("Open board card").click();

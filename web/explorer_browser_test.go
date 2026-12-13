@@ -151,9 +151,10 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	cf.handler.AppV30ActiveFn = func() bool { return true }
 	original, err := db.GetPipeline(taskCtx, "fixture-000")
 	require.NoError(t, err)
-	// Use the same message database for both views; only the cited memory
-	// needs a canonical projection in this fixture.
+	// Use the same message database for both views; publish both the inspected
+	// record and the cited memory for canonical policy checks.
 	cf.handler.store = db
+	publishAppV23DashboardRecord(t, db, cf.badger, record.MemoryID, uint8(store.ClearanceInternal), true)
 	cited := insertLineageMemory(t, db, "off-map-filing", "Aster", "Accepted the historical review", "review", "")
 	publishAppV23DashboardRecord(t, db, cf.badger, cited.MemoryID, uint8(store.ClearancePublic), true)
 	token, err := db.StageMessageCitation(taskCtx, "Aster", original.PipeID, "reply", cf.handler.pipelineVisibility())
@@ -172,7 +173,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		drop := r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") && strings.HasSuffix(r.URL.Path, "/drop")
 		edit := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/second-card/replace"
 		handoff := r.Method == http.MethodPut && (r.URL.Path == "/v1/dashboard/tasks/handoff/handoff" || r.URL.Path == "/v1/dashboard/tasks/handoff/transition")
-		if r.Method != http.MethodGet && !upload && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/fixture/purge-completed" || r.URL.Path == "/v1/dashboard/tasks/handoff/handoff-preview" || r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
+		readPreview := r.Method == http.MethodPost && r.URL.Path == "/v1/dashboard/memory/one/read-preview"
+		if !readPreview && r.Method != http.MethodGet && !upload && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/fixture/purge-completed" || r.URL.Path == "/v1/dashboard/tasks/handoff/handoff-preview" || r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -182,6 +184,13 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if readPreview || r.URL.Path == "/v1/dashboard/network/access" {
+			r.Host = "localhost:8080"
+			r.Header.Set("Origin", "http://localhost:8080")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			citations.ServeHTTP(w, r)
+			return
+		}
 		if upload || r.URL.Path == "/v1/dashboard/tasks" || strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") {
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")

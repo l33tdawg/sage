@@ -287,3 +287,49 @@ func (h *DashboardHandler) lineageMemory(ctx context.Context, id string) (*memor
 	}
 	return m, nil
 }
+
+// Only the operator can ask about another agent. Return no body, directory
+// fields or grants, and never treat an unavailable policy as a denial.
+func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var req struct {
+		Agent string `json:"agent_id"`
+		Chain string `json:"chain_id"`
+		Hash  string `json:"content_hash"`
+	}
+	if decodeAppV23AccessJSON(w, r, &req) != nil || req.Agent == "" || len(req.Agent) > 256 || req.Chain == "" || len(req.Hash) != 64 {
+		writeError(w, http.StatusBadRequest, "Invalid read preview")
+		return
+	}
+	if h.LineageChainID == "" || h.BadgerStore == nil || !h.appV23IsActive() || h.AppV30ActiveFn == nil || !h.AppV30ActiveFn() {
+		writeError(w, http.StatusServiceUnavailable, "Read preview unavailable")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	record, err := h.lineageMemory(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Read preview unavailable")
+		return
+	}
+	if req.Chain != h.LineageChainID || record == nil || record.Status != memory.StatusCommitted ||
+		req.Hash != hex.EncodeToString(record.ContentHash) || h.validateAppV23DashboardRecord(record) != nil {
+		writeError(w, http.StatusNotFound, "Record unavailable")
+		return
+	}
+	at := time.Now().UTC()
+	_, disposition, allowed, err := h.BadgerStore.ClassifyMemoryProjectionForRead(record, nil,
+		func(reader *store.BadgerStore, canonical *store.MemoryDisclosureState) (bool, error) {
+			if !currentLocalAgent(reader, req.Agent) {
+				return false, errors.New("agent unavailable")
+			}
+			return localRecordReadPolicy(reader, canonical, record, req.Agent, at)
+		})
+	if err != nil || disposition != store.MemoryProjectionExact {
+		writeError(w, http.StatusServiceUnavailable, "Read preview unavailable")
+		return
+	}
+	writeJSONResp(w, http.StatusOK, map[string]any{
+		"chain_id": req.Chain, "memory_id": id, "content_hash": req.Hash, "agent_id": req.Agent,
+		"allowed": allowed, "checked_at": at,
+	})
+}

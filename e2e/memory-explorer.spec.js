@@ -9173,3 +9173,93 @@ for (const state of ["collapsed", "hidden again", "reading", "denied"]) {
     },
   );
 }
+
+test("source trail checks exact local read policy without stale decisions", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page, evidenceGraph);
+  const peer = "a".repeat(64);
+  let allowed = true,
+    wrong = false,
+    roster = [
+      enrolled,
+      { ...enrolled, agent_id: peer },
+      { ...enrolled, agent_id: "waiting", needs_approval: true },
+    ];
+  const record = {
+    id: taskId,
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "Report",
+    content_hash: "b".repeat(64),
+  };
+  await page.route("**/dashboard/memory/*/lineage", (r) =>
+    r.fulfill({
+      json: {
+        chain_id: "local",
+        record,
+        signers: [],
+        sources: [],
+        derivatives: [],
+      },
+    }),
+  );
+  await page.route("**/dashboard/network/access", (r) =>
+    r.fulfill({ json: accessState(...roster) }),
+  );
+  const requests = [];
+  await page.route("**/dashboard/memory/*/read-preview", (r) => {
+    const body = r.request().postDataJSON();
+    requests.push(body);
+    return r.fulfill({
+      json: {
+        ...body,
+        agent_id: wrong ? "someone-else" : body.agent_id,
+        memory_id: taskId,
+        allowed,
+        checked_at: "2026-12-10T10:00:00Z",
+      },
+    });
+  });
+  await page.getByText("View source trail").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = page.locator(".mx-read-preview");
+  const toggle = panel.getByRole("button", { name: "Check read access" });
+  await toggle.press("Enter");
+  const select = panel.getByRole("combobox");
+  await expect(select).toBeFocused();
+  await expect(select.locator("option")).toHaveCount(3);
+  await select.selectOption(peer);
+  await expect(panel.getByRole("status")).toHaveText("Read allowed");
+  const close = page
+    .locator(".mx-trail")
+    .getByRole("button", { name: "Close", exact: true });
+  await close.click({ trial: true, timeout: 2000 });
+  await expect(page.locator(".mx-trail")).not.toContainText("Invalid Date");
+  expect(requests).toEqual([
+    { chain_id: "local", agent_id: peer, content_hash: record.content_hash },
+  ]);
+  await expect(panel.locator("code")).toHaveText(peer);
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  allowed = false;
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Read allowed");
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect(select).toBeFocused();
+  await select.selectOption("Mira");
+  await expect(panel.getByRole("status")).toHaveText("Read not allowed");
+  wrong = true;
+  allowed = true;
+  await select.selectOption(peer);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Read allowed");
+  await panel.getByText("Hide read access").click();
+  roster = [];
+  await toggle.click();
+  await expect(panel).toContainText("No active local agents");
+});
