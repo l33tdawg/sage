@@ -9090,3 +9090,86 @@ test("Explorer federation camera releases late streams, ignores canceled codes a
   ).toEqual(["ended", "ended", "ended", "ended", "ended"]);
   expect(writes).toEqual([]);
 });
+
+for (const state of ["collapsed", "hidden again", "reading", "denied"]) {
+  test(
+    "source trail rechecks cited message access: " + state,
+    async ({ page }) => {
+      await page.clock.install();
+      await open(page, evidenceGraph);
+      let phase = "available";
+      const reads = [];
+      await page.route("**/dashboard/memory/*/lineage*", (r) => {
+        const reveal = new URL(r.request().url()).searchParams.has("message");
+        reads.push(reveal);
+        if (phase === "denied") return r.fulfill({ status: 403 });
+        const available = phase === "available";
+        return r.fulfill({
+          json: {
+            chain_id: "local",
+            record: {
+              id: taskId,
+              domain: "Design",
+              author: "Lin",
+              status: "committed",
+              content:
+                phase === "replaced" ? "Changed source" : "Shipment report",
+              content_hash: (phase === "replaced" ? "b" : "a").repeat(64),
+            },
+            sources: [],
+            derivatives: [],
+            signers: available ? ["Earlier signer"] : [],
+            ...(available
+              ? {
+                  message_citation: {
+                    message_id: pipeId,
+                    part: "request",
+                    from: "Earlier sender",
+                    to: "Lin",
+                    sent_at: "2026-11-01T12:00:00Z",
+                    ...(reveal ? { text: "Private note" } : {}),
+                  },
+                }
+              : {}),
+          },
+        });
+      });
+      await page.getByText("View source trail").click();
+      const d = page.getByRole("dialog");
+      const read = d.getByRole("button", { name: "Read cited request" });
+      await read.focus();
+      if (state === "reading" || state === "hidden again") {
+        await read.press("Enter");
+        await expect(d.locator("blockquote")).toHaveText("Private note");
+        if (state === "hidden again")
+          await d.getByText("Hide cited request").press("Enter");
+      }
+      phase = state === "denied" ? "denied" : "absent";
+      await page.clock.fastForward(15500);
+      if (state === "denied") {
+        await expect(d.getByRole("alert")).toContainText("Couldn’t recheck");
+        await expect(d).not.toContainText("Shipment report");
+        phase = "replaced";
+        await d.getByText("Refresh", { exact: true }).click();
+        await expect(d.getByRole("alert")).toContainText("Couldn’t verify");
+        await expect(d).not.toContainText("Changed source");
+      } else {
+        await expect(
+          d.getByText(/No message citation is visible/),
+        ).toBeFocused();
+        await expect(d).toContainText("Shipment report");
+        await expect(d.getByRole("alert")).toHaveCount(0);
+      }
+      for (const stale of [
+        "Private note",
+        "Earlier sender",
+        "Earlier signer",
+        pipeId,
+      ])
+        await expect(d).not.toContainText(stale);
+      expect(reads.filter(Boolean)).toHaveLength(
+        state === "reading" ? 2 : state === "hidden again" ? 1 : 0,
+      );
+    },
+  );
+}

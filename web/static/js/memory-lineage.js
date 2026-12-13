@@ -167,34 +167,44 @@ function Citation({ data, unavailable, sse }) {
   const [open, toggle] = useState(false);
   const [text, show] = useState(null);
   useLayoutEffect(() => {
-    if (!open) return;
+    // A collapsed citation still discloses the participants, date and ID.
+    // Recheck that header without requesting the body until the user asks.
     const n = data.record;
+    let replacement;
     return watchEvidence(
       sse,
       async (signal) => {
-        const body = await fetchLineage(n.id, signal, true);
+        const body = await fetchLineage(n.id, signal, open);
         const fresh = checkTrail(body, {
           id: n.id,
           hash: n.content_hash,
           chain: data.chain_id,
         });
-        const link = fresh.message_citation;
         if (
-          !link ||
-          typeof link.text !== "string" ||
-          !link.text ||
-          ["message_id", "part", "from", "to", "sent_at"].some(
-            (k) => link[k] !== c[k],
-          ) ||
           ["status", "author", "domain", "content", "created_at"].some(
             (k) => fresh.record[k] !== n[k],
           )
         )
+          throw Error("Source changed");
+        const link = fresh.message_citation;
+        if (!link) {
+          // Replace the entire trail with the newly authorized projection,
+          // including any changes to which neighbors are still visible.
+          replacement = fresh;
+          throw Error("Citation unavailable");
+        }
+        if (
+          ["message_id", "part", "from", "to", "sent_at"].some(
+            (k) => link[k] !== c[k],
+          ) ||
+          (open && (typeof link.text !== "string" || !link.text))
+        )
           throw Error("Citation changed");
-        return link.text;
+        return open ? link.text : true;
       },
       show,
-      () => unavailable(),
+      () => unavailable(replacement),
+      open ? undefined : true,
     );
   }, [open, data, sse]);
   const label = c.part === "reply" ? "reply" : "request";
@@ -233,6 +243,7 @@ function TrailBody({
   search,
   trigger,
   taskTrigger,
+  citationNote,
   unavailable,
 }) {
   const { record: n, signers, sources, derivatives } = data;
@@ -310,7 +321,19 @@ function TrailBody({
               >
             </section>`)
       }
-      ${data.message_citation && html`<${Citation} sse=${sse} data=${data} unavailable=${unavailable} />`}
+      ${
+        data.message_citation
+          ? html`<${Citation}
+              sse=${sse}
+              data=${data}
+              unavailable=${unavailable}
+            />`
+          : !localTask(data) &&
+            html`<p ref=${citationNote} role="status" tabindex="-1">
+              No message citation is visible on this node. An ID mention is not
+              a citation.
+            </p>`
+      }
       ${localTask(data) && html`<button ref=${taskTrigger} onClick=${() => search("task")}>Task ownership</button>`}
       <button ref=${trigger} onClick=${() => search("messages")}>
         ${data.copy_origin?.task_copy ? "Search local messages for this copy" : "Search messages for this record"}
@@ -383,7 +406,8 @@ function SourceTrail({ record, close, sse }) {
   const dialog = useRef(),
     title = useRef();
   const [inspection, search] = useState(null);
-  const taskTrigger = useRef();
+  const taskTrigger = useRef(),
+    citationNote = useRef();
   const trigger = useRef(),
     restore = useRef(null);
   const [path, setPath] = useState([{ id: record.id }]);
@@ -424,6 +448,10 @@ function SourceTrail({ record, close, sse }) {
     setState({ loading: true });
     setPath(next);
     focus();
+  }
+  function refresh() {
+    const target = state.data ? pin(state.data.record) : state.retry;
+    move(target ? [...path.slice(0, -1), target] : [...path]);
   }
   function inspect(kind) {
     search({ ...pin(state.data.record), kind });
@@ -472,10 +500,7 @@ function SourceTrail({ record, close, sse }) {
           messages
             ? html`<button onClick=${back}>Back to source trail</button>`
             : html` ${path.length > 1 && html`<button onClick=${() => move(path.slice(0, -1))}>Back</button>`}
-                <button
-                  onClick=${() => move(state.data ? [...path.slice(0, -1), pin(state.data.record)] : [...path])}
-                  disabled=${state.loading}
-                >
+                <button onClick=${refresh} disabled=${state.loading}>
                   Refresh
                 </button>`
         }
@@ -499,9 +524,8 @@ function SourceTrail({ record, close, sse }) {
                 ? html`<p role="status">Checking source records…</p>`
                 : state.error
                   ? html`<p role="alert">
-                      Couldn’t verify this source trail. Check the connection
-                      and access, then refresh. Cited messages may no longer be
-                      retained.
+                      ${state.retry ? "Couldn’t recheck the citation and its source." : "Couldn’t verify this source trail."}
+                      Check the connection and access, then refresh.
                     </p>`
                   : html`<${TrailBody}
                       sse=${sse}
@@ -509,9 +533,23 @@ function SourceTrail({ record, close, sse }) {
                       follow=${follow}
                       search=${inspect}
                       taskTrigger=${taskTrigger}
+                      citationNote=${citationNote}
                       trigger=${trigger}
-                      unavailable=${() => {
-                        setState({ error: true });
+                      unavailable=${(fresh) => {
+                        if (fresh) {
+                          if (
+                            dialog.current
+                              .querySelector(".mx-citation")
+                              ?.contains(document.activeElement)
+                          )
+                            restore.current = citationNote;
+                          setState({ data: fresh });
+                          return;
+                        }
+                        setState({
+                          error: true,
+                          retry: pin(state.data.record),
+                        });
                         focus();
                       }}
                     />`

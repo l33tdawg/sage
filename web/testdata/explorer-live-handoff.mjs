@@ -281,6 +281,24 @@ export async function exerciseHandoff(n, binary, restart, recover) {
   await button("Newer changes").click();
   await expect(old.locator("li")).toHaveCount(100);
   assert.deepEqual(await ownership(), head);
+  await button("Close").click();
+  await n.page
+    .locator(".mx-list")
+    .getByText("The cobalt shipment total is 417.")
+    .click();
+  await button("View source trail").click();
+  const citation = n.page.locator(".mx-trail .mx-citation");
+  await expect(citation).toContainText(msg.message_id);
+  await expect(citation).toContainText(task.assignee);
+  await expect(citation).toContainText(reviewer);
+  await expect(citation.locator("blockquote")).toHaveCount(0);
+  await button("Read cited request").press("Enter");
+  await expect(citation.locator("blockquote")).toHaveText(
+    "Cobalt audit for " + task.memory_id + ": shipment total is 417.",
+  );
+  await button("Hide cited request").press("Enter");
+  await expect(citation.locator("blockquote")).toHaveCount(0);
+  await expect(button("Read cited request")).toBeFocused();
   console.log(
     "PASS: handoff, both completions, older notices and message evidence after two restarts and full recovery",
   );

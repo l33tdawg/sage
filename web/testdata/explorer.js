@@ -657,6 +657,15 @@
       find(".mx-trail")?.textContent.includes("Fixture reviewer"),
     );
     const trail = find(".mx-trail");
+    const cited = button("Read cited request");
+    cited.focus();
+    cited.click();
+    await until("citation unavailable but source still visible", () =>
+      document.activeElement.textContent.includes("No message citation is visible") &&
+      trail.textContent.includes("Fixture reviewer") &&
+      !trail.textContent.includes("Fixture sender") &&
+      !trail.textContent.includes("fixture-citation"),
+    );
     button("Search messages for this record").click();
     const reference = await until("full record message match", () =>
       [...trail.querySelectorAll("details")].find((row) =>

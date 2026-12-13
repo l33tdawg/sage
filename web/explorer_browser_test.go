@@ -281,12 +281,19 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				Sources: []lineageRecord{}, Derivatives: []lineageRecord{}, Signers: []string{},
 			})
 		case "/v1/dashboard/memory/one/lineage":
-			if inspections.Add(1) > 4 {
+			inspection := inspections.Add(1)
+			if inspection > 5 {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
+			// The citation disappears before reveal, but the source remains visible.
+			var citation *store.MessageCitation
+			if inspection == 1 {
+				citation = &store.MessageCitation{MessageID: "fixture-citation", Part: "request", From: "Fixture sender", To: "Atlas", SentAt: record.CreatedAt}
+			}
 			_ = json.NewEncoder(w).Encode(lineageView{
-				ChainID: "fixture", Record: makeLineageRecord(record, "Atlas", true),
+				MessageCitation: citation,
+				ChainID:         "fixture", Record: makeLineageRecord(record, "Atlas", true),
 				Sources: []lineageRecord{}, Derivatives: []lineageRecord{},
 				Signers: []string{"Fixture reviewer"}, ChildWindow: lineageChildWindow,
 			})
@@ -302,5 +309,5 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	t.Log(string(out))
 	require.NoError(t, err)
 	require.Contains(t, string(out), success)
-	require.EqualValues(t, 5, inspections.Load())
+	require.EqualValues(t, 6, inspections.Load())
 }

@@ -128,6 +128,26 @@ func TestDashboardMemoryLineage(t *testing.T) {
 	removed := reverse("current-root", 200)
 	require.NotContains(t, removed, "decision")
 	require.Contains(t, removed, `"items":[]`)
+	// Once retention removes the cited request, even an explicit reveal
+	// should look exactly like a filing with no visible citation.
+	fact := insertLineageMemory(t, f.sql, "retained-fact", m.SubmittingAgent, "A retained finding", "work", "")
+	publishAppV23DashboardRecord(t, f.sql, f.badger, fact.MemoryID, uint8(store.ClearancePublic), true)
+	without := get(fact.MemoryID, "current-root", 200, "?message=1")
+	require.Nil(t, without.MessageCitation)
+	token, err = f.sql.StageMessageCitation(ctx, fact.SubmittingAgent, msg.PipeID, "request", f.handler.pipelineVisibility())
+	require.NoError(t, err)
+	require.NoError(t, f.sql.ClaimMessageCitation(ctx, token, fact.SubmittingAgent, fact.MemoryID, fact.ContentHash, f.handler.pipelineVisibility()))
+	cited := get(fact.MemoryID, "current-root", 200, "?message=1")
+	require.NotNil(t, cited.MessageCitation)
+	require.Equal(t, msg.Payload, cited.MessageCitation.Text)
+	require.NoError(t, f.sql.ClaimPipeline(ctx, msg.PipeID, msg.ToAgent))
+	require.NoError(t, f.sql.CompletePipeline(ctx, msg.PipeID, msg.ToAgent, "Reviewed", ""))
+	purged, err := f.sql.PurgePipelines(ctx, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, purged)
+	require.Equal(t, without, get(fact.MemoryID, "current-root", 200, "?message=1"))
+	require.Equal(t, without, get(fact.MemoryID, "current-root", 200))
+
 	f.handler.AppV30ActiveFn = func() bool { return false }
 	get("source", "current-root", 503)
 }
