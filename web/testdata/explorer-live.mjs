@@ -19,6 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
 const overlap = process.argv[3] === "--overlap";
+const ranked = process.argv[3] === "--search";
 const backup = process.argv[3] === "--backup";
 const cleanup = process.argv[3] === "--cleanup";
 const health = process.argv[3] === "--health";
@@ -26,10 +27,12 @@ const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
 if (
   process.argv.length !==
-  (overlap || messages || handoff || health || cleanup || backup ? 4 : 3)
+  (ranked || overlap || messages || handoff || health || cleanup || backup
+    ? 4
+    : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --overlap, --messages, --handoff, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --search, --overlap, --messages, --handoff, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -172,7 +175,7 @@ voter:
 data_dir: ${home}/data
 rest_addr: ${rest}
 agent_key_file: ${home}/agent.key
-block_time: 500ms
+block_time: ${ranked ? "100ms" : "500ms"}
 network_name: explorer-${name}
 `,
     );
@@ -228,7 +231,10 @@ try {
   browser = await chromium.launch();
   await openPage(a);
   shutdown.signal.throwIfAborted();
-  if (backup) {
+  if (ranked) {
+    const { exerciseSearch } = await import("./explorer-live-search.mjs");
+    await exerciseSearch(a, restart);
+  } else if (backup) {
     const { exerciseBackup } = await import("./explorer-live-backup.mjs");
     const b = await start("restored");
     await warm(b);
