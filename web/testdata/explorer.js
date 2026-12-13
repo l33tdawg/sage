@@ -444,6 +444,27 @@
     await until("local note review is ready", () => tool("Send note"));
     tool("Cancel").click();
     await until("return to selected local contact", () => document.activeElement === composeLocal);
+    tool("Received messages").click();
+    const inboxSearch = await until("Birch inbox", () => networkBoard.querySelector('.mx-evidence input[type="search"]'));
+    inboxSearch.value = "Southern report";
+    inboxSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    (await until("older network delivery", () => tool("Search older messages"))).click();
+    const incoming = await until("retained network message", () => networkBoard.querySelector(".mx-evidence details"));
+    incoming.querySelector("summary").click();
+    const exchange = tool("View network conversation");
+    exchange.focus();
+    exchange.click();
+    const pairDialog = await until("network exchange from inbox", () => {
+      const panel = networkBoard.querySelector('dialog[aria-labelledby="mx-network-history-title"]');
+      return panel?.textContent.includes("Southern report") && panel;
+    });
+    if (pairDialog.querySelectorAll("details").length !== 1 || !pairDialog.textContent.includes("Network · south"))
+      throw Error("Unrelated deliveries in network exchange");
+    pairDialog.close();
+    await until("return to filtered older inbox", () => document.activeElement === exchange &&
+      incoming.open && networkBoard.querySelector('.mx-evidence input[type="search"]').value === "Southern report");
+    incoming.closest("dialog").close();
+    await until("return to local inbox control", () => !networkBoard.querySelector(".mx-evidence"));
     button("Return to map").click();
     await until("return to domain controls", () =>
       document.activeElement === button("Browse domains"),

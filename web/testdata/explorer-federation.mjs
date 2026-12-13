@@ -1,6 +1,6 @@
 import { chromium, expect } from "@playwright/test";
 
-const [, , url, direction, agent, other, chain] = process.argv;
+const [, , url, direction, agent, other, chain, stage] = process.argv;
 const browser = await chromium.launch();
 const page = await browser.newPage();
 page.setDefaultTimeout(5000);
@@ -12,6 +12,31 @@ try {
     localStorage.setItem("sage-help-dismissed", "1"),
   );
   await page.goto(url, { waitUntil: "domcontentloaded" });
+  await button("Federated networks").click();
+  const explore = page.locator("summary").filter({ hasText: "Explore agents" });
+  if (stage === "reconnected") {
+    await explore.press("Enter");
+    const board = page.locator(".fed-connectome");
+    await board.getByRole("button", { name: "List", exact: true }).click();
+    const remote = board.locator(".fc-list section").filter({ hasText: chain });
+    await remote.locator(".fc-list-agent").filter({ hasText: direction === "sent" ? "target-agent" : "source-agent" }).press("Enter");
+    await expect(board.getByLabel("Exact message address")).toHaveValue(other + "@" + chain);
+    await board.locator(".fc-contacts > summary").press("Enter");
+    const local = board.locator(".fc-contacts li").filter({ hasText: agent });
+    await local.getByRole("button", { name: "View conversation" }).press("Enter");
+    const history = board.locator(".mx-evidence");
+    await expect(history).toContainText("Network · " + chain);
+    await expect(history.locator("summary")).toHaveCount(1);
+    await history.locator("summary").press("Enter");
+    await expect(history).toContainText("completed exactly once after restart");
+    await expect(history).not.toContainText("local discussion");
+    await page.keyboard.press("Escape");
+    await expect(local.getByRole("button")).toBeFocused();
+  } else {
+    await expect(page.getByText("Your federation starts here")).toBeVisible();
+    await expect(explore).toHaveCount(0);
+  }
+  await button("Return to map").click();
   await button("Agent connections").click();
   await page.getByLabel("Inspect agent", { exact: true }).selectOption(agent);
   await button(
@@ -31,6 +56,20 @@ try {
   await rows.press("Enter");
   await expect(dialog).toContainText("survive transport restart exactly once");
   await expect(dialog.getByText("Inspect completion")).toHaveCount(0);
+  const openNetwork = dialog.getByRole("button", { name: "View network conversation" });
+  await openNetwork.press("Enter");
+  const conversation = page.getByRole("dialog", { name: "Network conversation" });
+  await expect(conversation).toContainText("Local agent · " + agent);
+  await expect(conversation).toContainText("Remote agent · " + other);
+  await expect(conversation).toContainText("Network · " + chain);
+  await expect(conversation.locator("summary")).toHaveCount(1);
+  await conversation.locator("summary").press("Enter");
+  await expect(conversation).toContainText("completed exactly once after restart");
+  await expect(conversation).not.toContainText("local discussion");
+  await expect(conversation.getByText("View network conversation")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(openNetwork).toBeFocused();
+  await expect(search).toHaveValue("completed exactly once after restart");
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await button("Search conversation").click();
   await expect(rows).toHaveCount(1);

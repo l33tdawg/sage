@@ -433,6 +433,21 @@ function matchesParticipant(m, participant) {
         !m.destination_chain_id &&
         m.to_agent === agent_id;
 }
+// A retained exchange outlives the directory entry. Use only the recorded
+// endpoints and network; the history read rechecks the local roster.
+function networkHistoryLink(m, sse) {
+  const incoming = m.source_chain_id;
+  const network = incoming || m.destination_chain_id;
+  if (![network, m.from_agent, m.to_agent].every(id => typeof id === "string" && id.trim()))
+    return null;
+  const agentID = incoming ? m.to_agent : m.from_agent;
+  const remote = { peer_id: incoming ? m.from_agent : m.to_agent, remote_chain_id: network };
+  if (!matchesParticipant(m, { ...remote, direction: "network", agent_id: agentID }))
+    return null;
+  return html`<${LocalAgentMessages} agentID=${agentID} sse=${sse}
+    remote=${remote} label="View network conversation" />`;
+}
+
 function messageRoute(m) {
   if (m.source_chain_id) return "Received from chain " + m.source_chain_id;
   if (m.destination_chain_id) return "Sent to chain " + m.destination_chain_id;
@@ -1346,6 +1361,7 @@ function MessageSearch({
             html`<b>Result</b>
               <p>${m.result}</p>`
           }
+          ${!legacy && !sourceScope && !taskScope && page.participant?.direction !== "network" && networkHistoryLink(m, sse)}
           ${m.from_agent && m.to_agent && m.from_agent !== m.to_agent && !m.source_chain_id && !m.source_pipe_id && !m.destination_chain_id && html`<${CitingMemories} message=${m} sse=${sse} unavailable=${unavailable} />`}
           ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} sse=${sse} unavailable=${unavailable} />`}
           ${!sourceScope && references.map(({ record: n, label }) => (taskScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
@@ -1410,7 +1426,7 @@ async function trailEvidence(target, read, scope, attempt, signal, boundaries) {
 }
 
 // Network conversations read local history only. Only a local selection can compose a note.
-export function LocalAgentMessages({ agentID, sse, remote }) {
+export function LocalAgentMessages({ agentID, sse, remote, label = "View conversation" }) {
   const [mode, open] = useState(null);
   const opener = useRef();
   function begin(event, direction) {
@@ -1430,7 +1446,7 @@ export function LocalAgentMessages({ agentID, sse, remote }) {
     return () => off.forEach(stop => stop?.());
   }, [sse, mode]);
   return html`<div class="fc-local-messages">
-    ${remote ? html`<button class="btn" onClick=${e => begin(e, "network")}>View conversation</button>` : html`
+    ${remote ? html`<button class="btn" onClick=${e => begin(e, "network")}>${label}</button>` : html`
     <button class="btn btn-primary" onClick=${e => begin(e, "note")}>Message local agent</button>
     <button class="btn" onClick=${e => begin(e, "received")}>Received messages</button>
     <button class="btn" onClick=${e => begin(e, "sent")}>Sent messages</button>`}
@@ -1465,6 +1481,8 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
   const { kind, record: target, pair, participant } = request;
+  const network = participant?.direction === "network";
+  const titleID = network ? "mx-network-history-title" : "mx-evidence-title";
   const record = trail ? state.source : target;
   const pin = useRef(null);
   const [status, setStatus] = useState("");
@@ -1596,8 +1614,8 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   }
   const body = html`
     <div class="mx-row">
-      <h2 id="mx-evidence-title" tabindex="-1">
-        ${participant ? (participant.direction === "network" ? "Network conversation" : participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
+      <h2 id=${titleID} tabindex="-1">
+        ${participant ? (network ? "Network conversation" : participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
       ${trail && !scope && html`<button onClick=${trail.back}>Back to source trail</button>`}
       <button onClick=${() => dialog.current.close()}>Close</button>
@@ -1641,7 +1659,8 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       participant &&
       !state.failed &&
       html`<p>Local agent · ${participant.agent_id}</p>
-        ${participant.direction === "network" && html`<p>Remote agent · ${participant.peer_id}<br/>Network · ${participant.remote_chain_id}</p>`}
+        ${network && html`<p>Remote agent · ${participant.peer_id}<br/>Network · ${participant.remote_chain_id}</p>
+          <small>Both directions on this SAGE, including earlier exchanges. This history doesn’t tell you whether the networks are still connected.</small>`}
         <small
           >Retained history only. Opening a message doesn’t claim it or mark it
           read.</small
@@ -1696,7 +1715,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   return html`<dialog
     class="mx-evidence"
     ref=${dialog}
-    aria-labelledby="mx-evidence-title"
+    aria-labelledby=${titleID}
     onClose=${(event) => {
       // An interrupted board unmounts its child dialog. Its queued close
       // must not trigger a new read before the connection is restored.

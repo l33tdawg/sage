@@ -34,6 +34,9 @@ func TestExplorerFederatedHistory(t *testing.T) {
 			t.Run(direction+"/"+stage, func(t *testing.T) {
 				h := web.NewDashboardHandler(peer.DB, "test")
 				h.BadgerStore = peer.Registry
+				h.FederationEnabled = true
+				h.NodeOperatorAgentID = peer.Manager.TransportAgentPub()
+				h.SetFederation(peer.Manager)
 				h.AdminSigningKey = peer.Operator
 				h.AppV23ActiveFn = func() bool { return true }
 				r := chi.NewRouter()
@@ -56,7 +59,7 @@ func TestExplorerFederatedHistory(t *testing.T) {
 				t.Cleanup(server.Close)
 				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 				defer cancel()
-				out, err := exec.CommandContext(ctx, "node", "../../web/testdata/explorer-federation.mjs", server.URL+"/ui/#/explore", direction, peer.Agent, peer.RemoteAgent, peer.RemoteChain).CombinedOutput()
+				out, err := exec.CommandContext(ctx, "node", "../../web/testdata/explorer-federation.mjs", server.URL+"/ui/#/explore", direction, peer.Agent, peer.RemoteAgent, peer.RemoteChain, stage).CombinedOutput()
 				require.NoError(t, err, "%s", out)
 				require.Contains(t, string(out), "PASS: retained history")
 			})

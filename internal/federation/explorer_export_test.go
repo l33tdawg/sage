@@ -14,6 +14,7 @@ import (
 // Expose the test stores to the external browser test without importing web
 // into federation. Both operators and both peers exist only in t.TempDir.
 type ExplorerPeer struct {
+	Manager                         *Manager
 	DB                              *store.SQLiteStore
 	Registry                        *store.BadgerStore
 	Operator                        ed25519.PrivateKey
@@ -41,7 +42,7 @@ func ExplorerRestartPair(t *testing.T) []ExplorerPeer {
 			PipeID: "local-only", FromAgent: m.FromAgent, ToAgent: m.ToAgent,
 			Payload: "local discussion", Status: "pending", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 		}))
-		return ExplorerPeer{DB: db, Registry: local.badger, Operator: local.agentKey,
+		return ExplorerPeer{Manager: local.mgr, DB: db, Registry: local.badger, Operator: local.agentKey,
 			Agent: agent, RemoteAgent: other, RemoteChain: remote.chainID, Withdraw: func() {
 				_, err := local.mgr.ActiveAgreement(remote.chainID)
 				require.NoError(t, err)
