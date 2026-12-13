@@ -339,7 +339,7 @@ from daemon boot, model boot, consensus, and queries.
 |---|---:|---|---|
 | Incremental shell RSS, daemon excluded | <= 200 MiB p95 | **v11.11** | yes — process RSS |
 | Settled shell idle CPU | <= 1% p95 | first distribution (v12) | yes — sampled over the settle window |
-| Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — handoff is timable, "focused" needs a frontmost-window check |
+| Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — [minimized window](#warm-window-focus) measured via Accessibility; signed candidate outstanding |
 | Cold launch to bundled recovery paint | <= 1,000 ms p95 | first distribution (v12) | partly — [staged recovery](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss) checks visible controls across animation callbacks; installed paint outstanding |
 | Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | partly — setup and 250-task relaunch with instrumented UI; embedded release assets outstanding |
 | Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | partly — staged Mac interruption with focused heading, visible help and route restoration; installed timing outstanding |
@@ -354,6 +354,37 @@ the promoted foundation measured 128,448 KiB. If the shipped shell drifts past
 200 MiB, SAGE has taken on Rust and a per-platform WebView matrix — and given up
 Electron's stronger tooling and accessibility — for a benefit it no longer has.
 That makes RSS the one performance number with a decision riding on it today.
+
+### Warm window focus
+
+On an unlocked Mac with Accessibility already enabled for the runner, use
+a disposable DMG with a unique application identifier and URL scheme:
+
+```sh
+SAGE_CHECK_WARM_FOCUS=1 bash scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version"
+```
+
+The check minimizes the installed window, waits 600 ms and confirms it is
+still minimized. Timing starts immediately before launching the installed
+executable again. It ends when the original process is frontmost and its
+focused window is the same, no longer minimized, Accessibility element.
+The runner polls at approximately 10 ms intervals. It requires a successful
+second-process exit and repeats 20 times. The diagnostics directory contains
+`warm-focus.json` with elapsed milliseconds for each milestone and nearest-rank
+focus p50/p95. A p95 above 500 ms fails the run before uninstall. This
+measures direct executable relaunch including macOS window restoration,
+not Dock activation, first paint or a user input response.
+
+**December 13, 2026 · failed rehearsal.** On the M5 Max running macOS
+27.2.1, the unsigned arm64 12.0.0 rehearsal from `ff4f0e34` restored the
+original window in all [40 observations](../desktop/cerebrum-v12/mac-focus-ff4f0e34.json).
+Focus p50/p95 was 704/716 ms in the first batch. The second batch added
+exit and restoration observations. Exit was 48/62 ms, restoration 580/593 ms
+and focus 581/593 ms. Both batches exceeded the target. Investigate the
+restore interval separately from foregrounding a background window.
+These timings include Accessibility calls and do not isolate the cause.
+
+### Startup and idle measurements
 
 The [Mac startup probe](../web/testdata/atlas-startup.mjs) observes the
 SSCP status transition and a response to the first setup action in a staged

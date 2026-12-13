@@ -9,7 +9,7 @@ func fail(_ message: String) -> Never {
 }
 
 let args = CommandLine.arguments
-guard args.count == 4, ["install", "reinstall"].contains(args[3]), let pid = pid_t(args[1]), pid > 0,
+guard args.count == 4, ["install", "reinstall", "focus"].contains(args[3]), let pid = pid_t(args[1]), pid > 0,
       args[2].contains("/sage-native-shell-macos-runtime."),
       args[2].hasSuffix(".app/Contents/MacOS/sage-shell")
 else { fail("Expected the temporary installed shell process") }
@@ -26,12 +26,81 @@ _ = app.activate(options: [])
 let root = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(root, 2)
 // Ask only this disposable app to expose its full WebKit accessibility tree.
-AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+if args[3] != "focus" { AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
 
 func attribute(_ element: AXUIElement, _ key: String) -> AnyObject? {
     var result: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success else { return nil }
     return result
+}
+
+if args[3] == "focus" {
+    let rootPath = NSString.path(withComponents: Array(expected.pathComponents.dropLast(5)))
+    guard let supplied = ProcessInfo.processInfo.environment["SAGE_HOME"],
+          URL(fileURLWithPath: supplied).resolvingSymlinksInPath().path == rootPath + "/home",
+          FileManager.default.fileExists(atPath: rootPath + "/home/preserve.sentinel")
+    else { fail("Expected isolated home under \(rootPath)") }
+    func now() -> Double { ProcessInfo.processInfo.systemUptime }
+    func observe(_ condition: () -> Bool) -> Bool {
+        let deadline = now() + 5
+        repeat {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        } while now() < deadline
+        return false
+    }
+    func focusedWindow() -> AXUIElement? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let window = attribute(root, kAXFocusedWindowAttribute),
+              CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        return (window as! AXUIElement)
+    }
+    guard observe({ focusedWindow() != nil }), let window = focusedWindow() else { fail("No initial focus") }
+    func minimized() -> Bool? { attribute(window, kAXMinimizedAttribute) as? Bool }
+    var samples = [Double]()
+    var exits = [Double]()
+    var restores = [Double]()
+    for _ in 0..<20 {
+        guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success,
+              observe({ minimized() == true }) else { fail("Could not minimize original window") }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        guard minimized() == true else { fail("Window restored before launch") }
+        let launch = Process()
+        launch.executableURL = expected
+        launch.standardOutput = FileHandle.nullDevice
+        launch.standardError = FileHandle.nullDevice
+        let start = now()
+        try launch.run()
+        var exited: Double?
+        var restored: Double?
+        var focused: Double?
+        let complete = observe {
+            if exited == nil, !launch.isRunning { exited = (now() - start) * 1000 }
+            if focused == nil, minimized() == false {
+                if restored == nil { restored = (now() - start) * 1000 }
+                if let active = focusedWindow(), CFEqual(active, window) {
+                    focused = (now() - start) * 1000
+                }
+            }
+            return exited != nil && focused != nil
+        }
+        guard complete, let elapsed = focused, let exitTime = exited, let restoreTime = restored,
+              launch.terminationStatus == 0 else {
+            if launch.isRunning { launch.terminate() }
+            fail("Warm launch failed to exit or restore existing window")
+        }
+        exits.append(exitTime)
+        restores.append(restoreTime)
+        samples.append(elapsed)
+    }
+    let sorted = samples.sorted()
+    let report: [String: Any] = [
+        "samples_ms": samples, "exit_ms": exits, "unminimized_ms": restores,
+        "p50_ms": sorted[9], "p95_ms": sorted[18]
+    ]
+    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: report))
+    if sorted[18] > 500 { fail("Warm focus exceeds 500 ms p95") }
+    exit(0)
 }
 
 var roles = Set<String>()

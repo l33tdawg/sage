@@ -298,8 +298,8 @@ status_daemon_pid() {
   python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon_pid"])'
 }
 
-launch_shell() {
-  env \
+with_shell_env() {
+  exec env \
     SAGE_UI_DIR="" \
     SAGE_HOME="${SAGE_SMOKE_HOME}" \
     SAGE_NO_BROWSER=1 \
@@ -307,7 +307,12 @@ launch_shell() {
     SAGE_TLS_ADDR="127.0.0.1:${TLS_PORT}" \
     SAGE_CMT_RPC_ADDR="tcp://127.0.0.1:${RPC_PORT}" \
     SAGE_CMT_P2P_ADDR="tcp://127.0.0.1:${P2P_PORT}" \
-    "$@" >> "${SHELL_LOG}" 2>&1 &
+    "$@"
+}
+
+launch_shell() {
+  # Keep the tracked PID on the actual binary, not a background function.
+  ( with_shell_env "$@" ) >> "${SHELL_LOG}" 2>&1 &
   LAUNCHED_PID=$!
   track_pid "${LAUNCHED_PID}"
 }
@@ -568,6 +573,12 @@ if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
 fi
 
 check_explorer install
+if [ "${SAGE_CHECK_WARM_FOCUS:-0}" = 1 ]; then
+  test -z "${BRIDGE_APP}"
+  swiftc "$(dirname "$0")/native-shell-macos-explorer.swift" -o "${SMOKE_ROOT}/warm-focus"
+  ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" focus ) \
+    > "${DIAGNOSTICS}/warm-focus.json"
+fi
 launch_shell "${INSTALLED_EXECUTABLE}"
 require_relaunch_exit "${LAUNCHED_PID}"
 SECOND_GENERATION=$(query_status | status_generation)
