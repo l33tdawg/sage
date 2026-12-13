@@ -783,6 +783,17 @@
           "Original estimate under review",
         ),
     );
+    button("Search messages for this record").click();
+    const filingRequest = await until("recorded citation without an ID mention", () =>
+      [...document.querySelectorAll(".mx-trail summary")].find((row) =>
+        row.textContent.includes("Filer cited this request"),
+      ),
+    );
+    filingRequest.click();
+    await until("exact cited request", () =>
+      filingRequest.parentElement.textContent.includes("fixture-review-100") &&
+      filingRequest.parentElement.textContent.includes("Project update"),
+    );
     find(".mx-trail").close();
     await until("closed dispute", () => !find(".mx-trail"));
     button("Back to map").click();

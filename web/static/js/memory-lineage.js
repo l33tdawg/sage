@@ -477,7 +477,8 @@ function TrailBody({
               </dl>
               <small
                 >The original belongs to the other network. Changes here do not
-                edit it. This copy can remain in local backups after sync stops.</small
+                edit it. This copy can remain in local backups after sync
+                stops.</small
               >
             </section>`)
       }
@@ -557,8 +558,13 @@ function localTask(data) {
     data.record.status === "committed"
   );
 }
-async function readSource(target, signal) {
-  const data = checkTrail(await fetchLineage(target.id, signal), target);
+async function readSource(target, signal, reveal = false) {
+  const data = checkTrail(
+    await fetchLineage(target.id, signal, reveal),
+    target,
+  );
+  if (target.kind === "messages")
+    return { ...data.record, citation: data.message_citation };
   if (target.kind === "task" && !localTask(data))
     throw Error("Task unavailable");
   return data.record;
@@ -654,7 +660,7 @@ function SourceTrail({ record, close, sse }) {
   >
     <div class="mx-row">
       <h2 tabindex="-1" id="mx-source-title" ref=${title}>
-        ${messages ? "Messages linked by ID" : "Source trail"}
+        ${messages ? "Citations and message mentions" : "Source trail"}
       </h2>
       <div class="mx-actions">
         ${

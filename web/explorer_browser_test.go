@@ -163,6 +163,10 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	dispute := insertLineageMemory(t, db, "disputed", "Aster", "Original estimate under review", "review", "")
 	require.NoError(t, db.MarkDisputed(taskCtx, dispute.MemoryID, 312, 2, stamp))
 	publishAppV23DashboardRecord(t, db, cf.badger, dispute.MemoryID, uint8(store.ClearancePublic), true)
+	// No ID in either text: the search must use the actual filing citation.
+	token, err = db.StageMessageCitation(taskCtx, "Aster", "fixture-review-100", "request", cf.handler.pipelineVisibility())
+	require.NoError(t, err)
+	require.NoError(t, db.ClaimMessageCitation(taskCtx, token, "Aster", dispute.MemoryID, dispute.ContentHash, cf.handler.pipelineVisibility()))
 	citations := testRouter(cf.handler)
 	ui := testRouter(h)
 	var inspections atomic.Int32

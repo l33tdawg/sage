@@ -6613,6 +6613,98 @@ test("source trail searches full off-map text and replies, rechecks pages and re
   await expect(d.getByRole("alert")).toContainText("source trail");
   await expect(d).not.toContainText(pipeId);
 });
+test("source trail searches older cited replies and drops the result if the citation disappears", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page, evidenceGraph);
+  let linked = true,
+    reveals = 0,
+    altered = false;
+  const sent = "2026-01-01T12:00:00Z";
+  await page.route("**/dashboard/memory/*/lineage*", (r) => {
+    const reveal = r.request().url().endsWith("?message=1");
+    if (reveal) reveals++;
+    return r.fulfill({
+      json: {
+        chain_id: "local",
+        record: {
+          id: taskId,
+          domain: "Design",
+          author: "Lin",
+          status: "committed",
+          content: "The design was accepted.",
+          content_hash: "a".repeat(64),
+        },
+        sources: [],
+        derivatives: [],
+        signers: [],
+        ...(linked && {
+          message_citation: {
+            message_id: pipeId,
+            part: "reply",
+            from: "Mira",
+            to: "Lin",
+            sent_at: sent,
+            ...(reveal && {
+              text: altered ? "Different response" : "Approved by the team",
+            }),
+          },
+        }),
+      },
+    });
+  });
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    const older = new URL(r.request().url()).searchParams.has("cursor");
+    return r.fulfill({
+      json: older
+        ? {
+            items: [
+              {
+                pipe_id: pipeId,
+                from_agent: "Lin",
+                to_agent: "Mira",
+                status: "completed",
+                completed_at: sent,
+                payload: "Ready?",
+                result: "Approved by the team",
+              },
+            ],
+            has_more: false,
+          }
+        : {
+            items: [{ pipe_id: "other", payload: "Unrelated" }],
+            has_more: true,
+            next_cursor: "older",
+          },
+    });
+  });
+  await page.getByText("View source trail").click();
+  const d = page.locator("dialog.mx-trail");
+  await d.getByText("Search messages for this record").click();
+  await expect(d.getByText("No matching messages in this view.")).toBeVisible();
+  expect(reveals).toBe(0);
+  await d.getByRole("searchbox").fill("Approved");
+  await d.getByText("Search older messages").click();
+  const hit = d
+    .locator("summary")
+    .filter({ hasText: "Filer cited this reply" });
+  await expect(hit).toHaveCount(1);
+  expect(reveals).toBe(1);
+  await hit.click();
+  await expect(d.getByText("Approved by the team")).toBeVisible();
+  linked = false;
+  await page.clock.fastForward(15500);
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Approved by the team");
+  linked = true;
+  altered = true;
+  await d.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => reveals).toBe(2);
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Filer cited");
+});
+
 test("source trail drops message results when the pinned source changes during search", async ({
   page,
 }) => {
@@ -6764,7 +6856,10 @@ test("revealed citation expires in place, cancels a late read on disconnect and 
   await expect(d.locator("blockquote")).toHaveText("Evidence under review");
   expired = true;
   await page.clock.fastForward(15500);
-  await expect(d.getByRole("alert")).toBeVisible();
+  // The fresh read still authorizes the filing, but no longer its citation.
+  await expect(d.getByText(/No message citation is visible/)).toBeFocused();
+  await expect(d).toContainText("Cited finding");
+  await expect(d.locator("blockquote")).toHaveCount(0);
   await expect(d).not.toContainText("Evidence under review");
   await expect(d).not.toContainText(pipeId);
   await refresh.click();
@@ -7722,7 +7817,9 @@ test("domain browser opens only the selected network and rejects changed connect
       await expect(dialog.locator("#fed-connection-west")).toBeVisible();
       peers = [east, { ...west, peer_agent_id: "replacement" }];
       await page.clock.fastForward(11000);
-      await expect(dialog.getByText(/connection to west changed/)).toBeFocused();
+      await expect(
+        dialog.getByText(/connection to west changed/),
+      ).toBeFocused();
       await expect(dialog.locator(".fed-permissions-panel")).toHaveCount(0);
       peers = [east, west];
       await page.clock.fastForward(11000);

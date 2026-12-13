@@ -375,8 +375,11 @@ function mentions(records, messages) {
       }
       const fromMessage = tokens.has(source.record.id),
         fromRecord = source.tokens.has(m.pipe_id);
-      if (source.record.fullSource && (fromMessage || fromRecord)) {
+      const citation = source.record.citation;
+      const cited = citation && citation.message_id === m.pipe_id;
+      if (source.record.fullSource && (fromMessage || fromRecord || cited)) {
         const reasons = [];
+        if (cited) reasons.push("Filer cited this " + citation.part);
         if (fromRecord) reasons.push("Record mentions message ID");
         if (ids(m.payload || "").has(source.record.id))
           reasons.push("Request mentions memory ID");
@@ -553,11 +556,39 @@ function checkCitingList(d, m) {
   return d;
 }
 
+function sameCitation(a, b) {
+  return sameFields(a || {}, b || {}, [
+    "message_id",
+    "part",
+    "from",
+    "to",
+    "sent_at",
+  ]);
+}
+
+function citationMatches(c, m) {
+  const reply = c.part === "reply";
+  return (
+    !m.source_chain_id &&
+    !m.source_pipe_id &&
+    !m.destination_chain_id &&
+    c.message_id === m.pipe_id &&
+    c.from === (reply ? m.to_agent : m.from_agent) &&
+    c.to === (reply ? m.from_agent : m.to_agent) &&
+    !!c.text &&
+    c.text === (reply ? m.result : m.payload) &&
+    Number.isFinite(Date.parse(c.sent_at)) &&
+    c.sent_at === (reply ? m.completed_at : m.created_at) &&
+    (!reply ||
+      (m.status === "completed" &&
+        m.completion_kind !== "closed_without_reply"))
+  );
+}
+
 async function inspectFiling(target, m, signal) {
   const { record: n, part, chain } = target;
   const d = await fetchLineage(n.id, signal, true);
   const c = d.message_citation;
-  const reply = part === "reply";
   if (
     d.chain_id !== chain ||
     !d.record ||
@@ -571,13 +602,8 @@ async function inspectFiling(target, m, signal) {
     ]) ||
     typeof d.record.content !== "string" ||
     !c ||
-    c.message_id !== m.pipe_id ||
     c.part !== part ||
-    c.from !== (reply ? m.to_agent : m.from_agent) ||
-    c.to !== (reply ? m.from_agent : m.to_agent) ||
-    c.text !== (reply ? m.result : m.payload) ||
-    !Number.isFinite(Date.parse(c.sent_at)) ||
-    c.sent_at !== (reply ? m.completed_at : m.created_at)
+    !citationMatches(c, m)
   )
     throw Error("Filing changed");
   return d.record;
@@ -1101,6 +1127,7 @@ function MessageSearch({
             <small
               >${[m.intent, time(m.created_at), m.status === "completed" && m.completion_kind === "closed_without_reply" ? "Closed without reply" : m.status].filter(Boolean).join(" · ")}</small
             >
+            ${sourceScope && html`<small>${references[0].label}</small>`}
             ${taskScope && html`<small>${references.length ? references[0].label : "Participant match only · No task reference found"}</small>`}
           </summary>
           <small>Message ID · ${m.pipe_id}</small>
@@ -1120,7 +1147,7 @@ function MessageSearch({
           }
           ${m.from_agent && m.to_agent && m.from_agent !== m.to_agent && !m.source_chain_id && !m.source_pipe_id && !m.destination_chain_id && html`<${CitingMemories} message=${m} sse=${sse} unavailable=${unavailable} />`}
           ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} sse=${sse} unavailable=${unavailable} />`}
-          ${references.map(({ record: n, label }) => (taskScope || sourceScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
+          ${!sourceScope && references.map(({ record: n, label }) => (taskScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
         </details>`,
     )}
   `;
@@ -1430,10 +1457,22 @@ export function TrailMessages({ target, read, focus, sse }) {
       id: source.id,
       content: source.content,
       fullSource: true,
+      citation: source.citation,
     };
     const page = await messagePage([record], record, attempt, signal);
-    const after = await read(target, signal);
+    // Require both independent reads. Only request the cited text when the
+    // authorized history page already contains that exact message.
+    const cited =
+      source.citation &&
+      page.index.filter(
+        ({ message }) => message.pipe_id === source.citation.message_id,
+      );
+    const after = await read(target, signal, !!cited?.length);
     if (
+      !sameCitation(source.citation, after.citation) ||
+      (cited?.length &&
+        (cited.length !== 1 ||
+          !citationMatches(after.citation, cited[0].message))) ||
       ["author", "domain", "status", "content", "created_at"].some(
         (k) => source[k] !== after[k],
       )
@@ -1441,7 +1480,12 @@ export function TrailMessages({ target, read, focus, sse }) {
       throw Error("Source changed");
     // Unrelated messages are not part of this view.
     page.index = page.index.filter((item) => item.references.length);
-    return { page, author: source.author, status: source.status };
+    return {
+      page,
+      author: source.author,
+      status: source.status,
+      citation: source.citation,
+    };
   }
   useLayoutEffect(() => {
     const controller = new AbortController();
@@ -1473,13 +1517,18 @@ export function TrailMessages({ target, read, focus, sse }) {
     </p>
     <small>Memory ID · ${target.id}</small>
     <p>
-      ${"Matches use full IDs in the record, message or reply. A mention alone doesn’t prove a citation."}
+      A citation identifies the request or reply the filer chose. Other matches
+      are ID mentions only. Neither proves the conclusion is correct.
     </p>
     <${MessageSearch}
       sse=${sse}
       reread=${async (params, signal) => {
         const fresh = await search(params, signal);
-        if (fresh.author !== state.author || fresh.status !== state.status)
+        if (
+          fresh.author !== state.author ||
+          fresh.status !== state.status ||
+          !sameCitation(fresh.citation, state.citation)
+        )
           throw Error("Source changed");
         return fresh.page;
       }}
