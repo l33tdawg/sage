@@ -58,14 +58,14 @@ async function stop(n) {
   await done;
   clearTimeout(timer);
 }
-async function restart(n, offline) {
-  await n.page.context().close();
+async function restart(n, offline, { keepPage = false } = {}) {
+  if (!keepPage) await n.page.context().close();
   await stop(n);
   if (n.child.exitCode !== 0) throw Error("Node did not shut down cleanly");
   if (offline) await offline();
   n.child = await launch(n.home, n.env);
   await warm(n);
-  await openPage(n);
+  if (!keepPage) await openPage(n);
 }
 // Recover the same disposable node, never run a second copy of its chain.
 async function recover(n) {

@@ -147,6 +147,59 @@ export async function exerciseMessages(n, binary, restart) {
     await expect(dialog().locator(".mx-totals")).toContainText("2 retained");
   }
   await verify();
+  // Keep the actual EventSource and its open evidence alive through a
+  // daemon stop. Closing the page first would hide stale private details.
+  await lookup().fill(message_id);
+  await row().locator("summary").click();
+  await button("Inspect completion").click();
+  await expect(row().locator(".mx-completion")).toContainText(to);
+  await button("Pause updates").click();
+  const feed = n.page.locator('[data-tour="scope"]');
+  await expect(feed).toContainText("Live updates on");
+  const retry = dialog().getByRole("button", { name: "Try again" });
+  const before = await n.page.evaluate(() => performance.timeOrigin);
+  const start = performance.now();
+  await restart(
+    n,
+    async () => {
+      await expect(feed).toContainText("Live updates disconnected");
+      await expect(dialog().getByRole("alert")).toBeVisible();
+      await expect(dialog().locator("details")).toHaveCount(0);
+      for (const text of [question, answer, message_id, to])
+        await expect(dialog()).not.toContainText(text);
+      const elapsed = Math.round(performance.now() - start);
+      assert.ok(elapsed < 10000, "Evidence remained until the periodic check");
+      console.log(
+        "Paused evidence withdrawn within",
+        elapsed,
+        "ms of stopping the node",
+      );
+      const failed = n.page.waitForEvent("requestfailed", {
+        predicate: (req) => req.url().includes("/dashboard/pipeline?"),
+      });
+      await retry.press("Enter");
+      await failed;
+      await expect(retry).toBeVisible();
+      await expect(dialog()).not.toContainText(answer);
+    },
+    { keepPage: true },
+  );
+  await expect(feed).toContainText("Live updates on", { timeout: 45000 });
+  assert.equal(await n.page.evaluate(() => performance.timeOrigin), before);
+  await expect(dialog().locator("details")).toHaveCount(0);
+  await retry.press("Enter");
+  await expect(lookup()).toHaveValue(message_id);
+  await expect(dialog().getByLabel("Delivery status")).toHaveValue("completed");
+  await expect(button("Resume updates")).toBeVisible();
+  await expect(row().locator("summary")).toContainText("completed");
+  await expect(dialog().locator(".mx-completion")).toHaveCount(0);
+  await row().locator("summary").click();
+  await button("Inspect completion").click();
+  await expect(row().locator(".mx-completion")).toContainText(to);
+  await expect(row()).toContainText(answer);
+  console.log(
+    "Reconnected in the same tab and verified the original completion again",
+  );
   await restart(n);
   await openHistory();
   await status("completed", "confirmed");

@@ -8,7 +8,7 @@ import {
   fetchCitingMemories,
 } from "./api.js?v=1";
 
-const { useEffect, useLayoutEffect, useRef, useState } = preactHooks;
+const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 export const TaskCardContext = preact.createContext(null);
 const labels = new Map([
@@ -656,6 +656,12 @@ async function inspectFiling(target, m, signal) {
 // on screen only while its read endpoint confirms it. Never change a filing
 // under the reader or use stream payloads as proof of continued access.
 export function watchEvidence(sse, read, show, unavailable, initial) {
+  return readEvidence(sse, read, show, unavailable, { initial, repeat: true });
+}
+
+// Cover the initial request and every retry as well as displayed evidence.
+// A late response from before a disconnect must never repopulate the dialog.
+function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   let timer,
@@ -692,6 +698,11 @@ export function watchEvidence(sse, read, show, unavailable, initial) {
     try {
       const result = await read(signal);
       if (signal.aborted) return;
+      if (!repeat) {
+        stop();
+        show(result);
+        return;
+      }
       const next = JSON.stringify(result);
       if (snapshot !== undefined && snapshot !== next) return invalidate();
       if (snapshot === undefined) show(result);
@@ -1367,23 +1378,20 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       throw Error("Citation changed");
     return trail ? fresh.data : fresh;
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (card) return;
-    let live = true;
-    const controller = new AbortController();
-    const pending = readPage(attempt, controller.signal);
-    pending
-      .then((data) => {
-        if (live) setState(trail ? data : { data });
-      })
-      .catch(() => {
-        if (live) setState({ failed: true });
-      });
-    return () => {
-      live = false;
-      controller.abort();
-    };
-  }, [attempt, kind, target, pair, participant, card, scope]);
+    return readEvidence(
+      sse,
+      (signal) => readPage(attempt, signal),
+      (data) => setState(trail ? data : { data }),
+      () =>
+        setState({
+          failed: true,
+          retryPath: scope || kind !== "task" ? attempt.path : undefined,
+          retryScan: attempt.scan,
+        }),
+    );
+  }, [attempt, kind, target, pair, participant, card, scope, sse]);
   useLayoutEffect(() => {
     if (state.failed && !composing) dialog.current.querySelector("h2").focus();
     if (restore.current === "period" && !state.loading) {
@@ -1519,7 +1527,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
                   Latest ownership
                 </button>`
               }
-              <button onClick=${() => load(state.retryPath)}>
+              <button onClick=${() => load(state.retryPath, state.retryScan)}>
                 ${state.failed ? "Try again" : "Refresh records"}
               </button>`
     }
@@ -1637,17 +1645,13 @@ export function TrailMessages({ target, read, focus, sse }) {
     return sourceMessages(target, read, attempt, signal);
   }
   useLayoutEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    search(attempt, signal)
-      .then((result) => {
-        if (!signal.aborted) set(result);
-      })
-      .catch(() => {
-        if (!signal.aborted) set(false);
-      });
-    return () => controller.abort();
-  }, [target, attempt, read]);
+    return readEvidence(
+      sse,
+      (signal) => search(attempt, signal),
+      set,
+      () => set({ retryPath: attempt.path, retryScan: attempt.scan }),
+    );
+  }, [target, attempt, read, sse]);
   if (state === null)
     return html`<p role="status">
       Checking the source and its message references…
@@ -1657,7 +1661,9 @@ export function TrailMessages({ target, read, focus, sse }) {
         Couldn’t verify the source or its messages. Check access and try again.
       </p>
       <${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />
-      <button onClick=${() => load(state?.retryPath)}>Try again</button>`;
+      <button onClick=${() => load(state.retryPath, state.retryScan)}>
+        Try again
+      </button>`;
   return html`<p>
       <strong
         >${state.status === "challenged" ? "Challenged source" : "Committed record"}</strong

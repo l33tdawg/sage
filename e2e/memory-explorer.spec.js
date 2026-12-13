@@ -3332,6 +3332,62 @@ test("delivery monitor rechecks after reconnect and never replaces a draft, open
   await expect(totals).toHaveCount(0);
 });
 
+test("disconnect during an older search cancels late evidence and keeps the cursor across another failed retry", async ({
+  page,
+}) => {
+  await open(page);
+  let release;
+  const wait = new Promise((resolve) => (release = resolve));
+  const cursors = [];
+  await page.route("**/dashboard/pipeline?**", async (r) => {
+    const cursor = new URL(r.request().url()).searchParams.get("cursor");
+    cursors.push(cursor);
+    if (!cursor)
+      return r.fulfill({
+        json: {
+          items: [{ pipe_id: "latest", payload: "Latest" }],
+          has_more: true,
+          next_cursor: "older",
+        },
+      });
+    if (cursors.length === 2) {
+      await wait;
+      return r
+        .fulfill({
+          json: {
+            items: [{ pipe_id: "stale", payload: "Stale evidence" }],
+            has_more: false,
+          },
+        })
+        .catch(() => {});
+    }
+    if (cursors.length === 3) return r.fulfill({ status: 503 });
+    return r.fulfill({
+      json: {
+        items: [{ pipe_id: "verified", payload: "Fresh evidence" }],
+        has_more: false,
+      },
+    });
+  });
+  await page.getByText("Search messages", { exact: true }).click();
+  const d = page.locator("dialog.mx-evidence");
+  await d.getByRole("searchbox").fill("evidence");
+  await d.getByText("Search older messages", { exact: true }).click();
+  await expect.poll(() => cursors.length).toBe(2);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  const retry = d.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeVisible();
+  release();
+  await retry.press("Enter");
+  await expect.poll(() => cursors.length).toBe(3);
+  await expect(retry).toBeVisible();
+  await expect(d).not.toContainText("Stale evidence");
+  await retry.press("Enter");
+  await expect(d.getByRole("searchbox")).toHaveValue("evidence");
+  await expect(d).toContainText("Fresh evidence");
+  expect(cursors).toEqual([null, "older", "older", "older"]);
+});
+
 test("held history rechecks the exact older page while paused without replacing evidence", async ({
   page,
 }) => {
