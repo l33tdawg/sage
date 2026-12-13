@@ -6986,7 +6986,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ? 'Your Synaptic Ledger is encrypted on this computer, but the downloaded file will not be encrypted. '
             : '';
         const confirmed = await showConfirmation(
-            `${encryptionNote}The file contains a readable copy of your active memories, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included. Restoring creates new submissions under the importing account. It does not restore the link to the original network. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
+            `${encryptionNote}The file contains a readable copy of your active memories, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included. Import creates new records for local memories only. Synchronized copies stay in the file with their original network and IDs. Recover those copies by syncing again or restoring the full node. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
             { title: 'Download memory backup?', confirmLabel: 'Download unencrypted backup' }
         );
         if (!confirmed) return;
@@ -7374,7 +7374,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                     <div class="settings-section" style="margin-top:16px">
                         <h3>Memory backup</h3>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">
-                            Download an unencrypted JSONL copy of your active memories. Memories you chose to forget are not included. On restore, tasks become observations. Assignments, handoffs and original authorship don’t transfer.
+                            Download an unencrypted JSONL copy of your active memories. Synchronized copies are archived separately and will not be imported as your own. Memories you chose to forget are not included. On restore, tasks become observations. Assignments, handoffs and original authorship don’t transfer.
                         </p>
                         <div class="settings-row">
                             <span class="label">Memory content and memory metadata (JSONL)</span>

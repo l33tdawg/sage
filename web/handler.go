@@ -2612,6 +2612,7 @@ func dashboardExportManifest() map[string]any {
 }
 
 func setDashboardExportHeaders(w http.ResponseWriter, contentLength int64) {
+	w.Header().Set("X-SAGE-Backup-Format", "origin-aware-v1")
 	filename := fmt.Sprintf("sage-backup-%s.jsonl", time.Now().Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
@@ -2632,82 +2633,36 @@ func (h *DashboardHandler) handleExport(w http.ResponseWriter, r *http.Request) 
 		Sort:   "oldest",
 		Status: "active",
 	})
-	if h.appV23IsActive() {
-		if h.CanonicalProjectionMissingAllowedFn != nil {
-			writeAppV23DashboardProjectionFailure(
-				w,
-				appV23DashboardProjectionError(errors.New(
-					"a complete portable backup is unavailable on a state-sync subset projection",
-				)),
-			)
-			return
-		}
-		snapshot, contentLength, err := h.spoolAppV23CanonicalDashboardExport(
-			r.Context(), exportOpts,
+	canonical := h.appV23IsActive()
+	if canonical && h.CanonicalProjectionMissingAllowedFn != nil {
+		writeAppV23DashboardProjectionFailure(
+			w,
+			appV23DashboardProjectionError(errors.New(
+				"a complete portable backup is unavailable on a state-sync subset projection",
+			)),
 		)
-		if err != nil {
-			if writeAppV23DashboardProjectionFailure(w, err) {
-				return
-			}
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		defer func() {
-			_ = snapshot.Close()
-			_ = os.Remove(snapshot.Name())
-		}()
-
-		// These are deliberately the first response-header accesses. At this
-		// point the canonical snapshot is sealed and its exact byte length is
-		// known; concurrent SQL publication cannot change the response body.
-		setDashboardExportHeaders(w, contentLength)
-		_, _ = io.Copy(w, snapshot) // client disconnects cannot alter the sealed file
 		return
 	}
-
-	// Preserve the pre-v23 streaming behavior exactly. Historical nodes do not
-	// have the canonical disclosure envelope needed to build the v23 snapshot.
-	setDashboardExportHeaders(w, -1)
-
-	// Page through all records to avoid loading everything in memory at once.
-	const pageSize = 500
-	offset := 0
-	enc := json.NewEncoder(w)
-	exported := 0
-
-	for {
-		records, _, err := h.store.ListMemories(r.Context(), cerebrumListOptions(store.ListOptions{
-			Limit:  pageSize,
-			Offset: offset,
-			Sort:   "oldest",
-			Status: "active",
-		}))
-		if err != nil {
-			if exported == 0 {
-				writeError(w, http.StatusInternalServerError, err.Error())
-			}
+	snapshot, contentLength, err := h.spoolDashboardExport(
+		r.Context(), canonical, exportOpts,
+	)
+	if err != nil {
+		if writeAppV23DashboardProjectionFailure(w, err) {
 			return
 		}
-		if len(records) == 0 {
-			break
-		}
-
-		for _, rec := range records {
-			// Export record — strip embeddings (regenerated on import).
-			if err := enc.Encode(portableDashboardMemoryRecord(rec)); err != nil {
-				return // client disconnected
-			}
-			exported++
-		}
-
-		offset += len(records)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
+	defer func() {
+		_ = snapshot.Close()
+		_ = os.Remove(snapshot.Name())
+	}()
 
-	// Keep an empty backup self-identifying. Without a manifest line, Import
-	// cannot distinguish an empty SAGE JSONL file from another empty format.
-	if exported == 0 {
-		_ = enc.Encode(dashboardExportManifest())
-	}
+	// These are deliberately the first response-header accesses. At this
+	// point the canonical snapshot is sealed and its exact byte length is
+	// known; concurrent SQL publication cannot change the response body.
+	setDashboardExportHeaders(w, contentLength)
+	_, _ = io.Copy(w, snapshot)
 }
 
 // handleTimeline returns aggregated counts for the timeline bar.

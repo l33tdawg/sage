@@ -176,7 +176,7 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 	if source == "sage-backup" && len(records) == 0 {
 		writeJSONResp(w, http.StatusUnprocessableEntity, map[string]any{
 			"error":   "no_restorable_memories",
-			"message": "This SAGE backup has no active memories to restore. Memories you chose to forget will stay forgotten.",
+			"message": "This SAGE backup has no active memories to restore. Memories you chose to forget will stay forgotten. Synchronized copies stay in the file. To recover them, sync again with the original network or restore the full node.",
 			"details": parseErrors,
 		})
 		return
@@ -289,7 +289,7 @@ func (h *DashboardHandler) handleImportUpload(w http.ResponseWriter, r *http.Req
 	if source == "sage-backup" && len(records) == 0 {
 		writeJSONResp(w, http.StatusUnprocessableEntity, map[string]any{
 			"error":   "no_restorable_memories",
-			"message": "This SAGE backup has no active memories to restore. Memories you chose to forget will stay forgotten.",
+			"message": "This SAGE backup has no active memories to restore. Memories you chose to forget will stay forgotten. Synchronized copies stay in the file. To recover them, sync again with the original network or restore the full node.",
 			"details": parseErrors,
 		})
 		return
@@ -1336,7 +1336,7 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 	var records []*memory.MemoryRecord
 	var errors []string
 	lineNum := 0
-	deprecatedSkipped := 0
+	deprecatedSkipped, syncedSkipped := 0, 0
 
 	for raw := range bytes.Lines(data) {
 		line := bytes.TrimSpace(raw)
@@ -1345,10 +1345,21 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 		}
 		lineNum++
 
-		var rec memory.MemoryRecord
-		if err := json.Unmarshal(line, &rec); err != nil {
+		var row struct {
+			memory.MemoryRecord
+			Origin json.RawMessage `json:"copy_origin"`
+			Copy   json.RawMessage `json:"synced_copy"`
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
 			return nil, nil, true, fmt.Errorf("Cannot read SAGE backup record %d. Check the original file before restoring", lineNum)
 		}
+		// A portable file cannot establish another network's authority. Never
+		// resubmit a marked copy, even if the line also has top-level content.
+		if row.Origin != nil || row.Copy != nil {
+			syncedSkipped++
+			continue
+		}
+		rec := row.MemoryRecord
 		if rec.Content == "" {
 			continue
 		}
@@ -1382,6 +1393,9 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 		records = append(records, &rec)
 	}
 
+	if syncedSkipped > 0 {
+		errors = append(errors, fmt.Sprintf("Synchronized copies kept in the file: %d. These belong to another network. To recover them, sync again with that network or restore the full node.", syncedSkipped))
+	}
 	if deprecatedSkipped > 0 {
 		label := "memories"
 		if deprecatedSkipped == 1 {

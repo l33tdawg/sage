@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
@@ -64,6 +66,13 @@ export async function exerciseBackup(a, b, binary, restart) {
   expect(rows.map((row) => row.memory_id).sort()).toEqual(
     sources.map((s) => s.id).sort(),
   );
+  const vaultPath = join(a.home, "local.vault");
+  await promisify(execFile)(binary, ["export", vaultPath], { env: a.env });
+  const vault = JSON.parse(await readFile(vaultPath, "utf8"));
+  expect(vault.memories.map(row => row.memory_id).sort()).toEqual(
+    sources.map(s => s.id).sort(),
+  );
+  console.log("Verified vault and dashboard contain the same local records");
   console.log("Verified cancelled download and exported two active memories");
   await openMap(b);
   b.page.setDefaultTimeout(10000);

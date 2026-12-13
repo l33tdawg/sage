@@ -1237,6 +1237,10 @@ projection before exposing content or aggregates. Exact/detail and portable
 export routes fail closed with a sanitized HTTP `503` when any required record
 cannot be verified. Broad collection routes use the record-local policy below.
 
+The v12 preview returns `X-SAGE-Backup-Format: origin-aware-v1` on successful `GET /v1/dashboard/export` downloads. Original records retain their JSONL shape. A synchronized entry has the receiver’s `memory_id` and `domain_tag`, `copy_origin: {chain_id, memory_id}` identifying the original, and `synced_copy` containing the archived record. There is no top-level content on that line. Unresolved or mismatched origin evidence prevents download. Live lookups alone do not create archive entries. See `web/appv23_projection_visibility.go:encodeBackupPage` and `internal/store/memory_projection_page.go:ExportSyncOrigins`.
+
+Import skips marked copies and reports their count; it never treats the file as proof of an agreement. Vault exports use the same snapshot and keep synchronized entries in `synced_copies` outside the importable `memories` array. Full node recovery retains the admission ledger. Older portable files that lack origin information cannot establish provenance. See `web/import.go:tryParseSAGEBackup` and `cmd/sage-gui/vault.go:readVaultBackup`.
+
 v11.16.2 makes the degraded lane record-local. Broad list/search, graph,
 timeline, stats, and dashboard-health reads omit an affected record when its
 canonical envelope is absent, zero-hash and ineligible for legacy terminal
@@ -1995,6 +1999,8 @@ dashboard-agent auth (`web/federation_join.go:71-102`, `1021-1037`).
 | `PUT /v1/dashboard/federation/connections/{chain_id}/reader-restrictions` | Operator-only CAS mutation for one active ordinary local reader using `agent_id`, `state` (`active` or `revoked`), `deny_all`, `denied_domains`, and `expected_revision`. Domain denies use symmetric subtree protection so a broad parent query cannot return a denied child. |
 | `GET /v1/dashboard/federation/connections/{chain_id}/sync` | Returns `publish_domains`, `subscribe_domains`, `remote_publish_domains`, `remote_subscribe_domains`, and revision state. |
 | `PUT /v1/dashboard/federation/connections/{chain_id}/sync` | v3 accepts `publish_domains` and/or `subscribe_domains`; an omitted lane is preserved and an explicit empty lane is cleared. The UI uses `{"subscribe_domains":[...]}` for the receiver's independent “Save here” decision (`web/federation_join.go:414-527`). |
+
+Direct peer search excludes pending and admitted synchronized copies before selecting results, even within a shared domain. A direct grant does not authorize onward sharing of another network’s copies. Group delivery with verified origin and group consent is separate. See `internal/federation/server.go:handleQuery` and `internal/store/sqlite.go:SearchByText` and `QuerySimilar`.
 
 Sharing groups are RBAC layered over existing trusted connections; membership
 changes never create, revoke, or rewrite the pairwise connection beneath them.

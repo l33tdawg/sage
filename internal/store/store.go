@@ -89,6 +89,9 @@ type RankedTextPage struct {
 
 // QueryOptions defines parameters for similarity queries.
 type QueryOptions struct {
+	// Direct peer lookups must not offer another network's synchronized
+	// copies, including admissions still awaiting reconciliation.
+	LocalOriginalsOnly bool `json:"-"`
 	// Dashboard-only SearchByText controls. The exact author filter is
 	// additional to (never a replacement for) the caller's visibility scope.
 	TextAuthor string          `json:"-"`

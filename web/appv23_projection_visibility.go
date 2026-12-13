@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
 )
@@ -867,15 +869,62 @@ func (h *DashboardHandler) walkAppV23BroadDashboardRecords(
 	return audit, nil
 }
 
-// spoolAppV23CanonicalDashboardExport builds the entire portable backup in a
+// Keep the content of a synchronized copy out of the top-level content
+// field. Even older SAGE importers skip it instead of filing a new original.
+type archivedSyncCopy struct {
+	MemoryID string              `json:"memory_id"`
+	Domain   string              `json:"domain_tag"`
+	Origin   lineageOrigin       `json:"copy_origin"`
+	Copy     memory.MemoryRecord `json:"synced_copy"`
+}
+
+func (h *DashboardHandler) encodeBackupPage(ctx context.Context, encoder *json.Encoder, page []*memory.MemoryRecord) error {
+	var origins map[string]store.SyncOrigin
+	switch db := h.store.(type) {
+	case interface {
+		ExportSyncOrigins(context.Context, []string) (map[string]store.SyncOrigin, error)
+	}:
+		ids := make([]string, len(page))
+		for i, record := range page {
+			ids[i] = record.MemoryID
+		}
+		var err error
+		origins, err = db.ExportSyncOrigins(ctx, ids)
+		if err != nil {
+			return appV23DashboardProjectionError(err)
+		}
+	case *store.PostgresStore:
+		// Federation sync is SQLite only.
+	default:
+		return appV23DashboardProjectionError(errors.New("backup origin checks unavailable"))
+	}
+	for _, record := range page {
+		portable := portableDashboardMemoryRecord(record)
+		var entry any = portable
+		if origin, copied := origins[record.MemoryID]; copied {
+			if h.LineageChainID == "" || origin.OriginChainID == h.LineageChainID ||
+				!federation.MatchesSyncOrigin(&origin, record.MemoryID, record.DomainTag, hex.EncodeToString(record.ContentHash)) {
+				return appV23DashboardProjectionError(errors.New("backup origin mismatch"))
+			}
+			entry = archivedSyncCopy{MemoryID: record.MemoryID, Domain: record.DomainTag,
+				Origin: lineageOrigin{Chain: origin.OriginChainID, ID: origin.OriginMemoryID}, Copy: portable}
+		}
+		if err := encoder.Encode(entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// spoolDashboardExport builds the entire portable backup in a
 // private temporary file before the HTTP response is committed. App-v23 must
 // never validate one live SQL walk and serialize a second: a projection ghost
 // appearing between those walks could otherwise turn a 200 response into a
 // plausible, truncated JSONL backup. The caller owns and removes the returned
 // file. CreateTemp uses mode 0600, which matters because an unlocked encrypted
 // node writes plaintext export content here briefly.
-func (h *DashboardHandler) spoolAppV23CanonicalDashboardExport(
-	ctx context.Context,
+func (h *DashboardHandler) spoolDashboardExport(
+	ctx context.Context, canonical bool,
 	opts store.ListOptions,
 ) (*os.File, int64, error) {
 	snapshot, err := os.CreateTemp("", "sage-appv23-export-*.jsonl")
@@ -893,48 +942,84 @@ func (h *DashboardHandler) spoolAppV23CanonicalDashboardExport(
 
 	encoder := json.NewEncoder(snapshot)
 	exported := 0
-	seenMemoryIDs := make(map[string]struct{})
-	// The sealed walk must inventory every SQL memory, including deprecated and
-	// internal rows that are not portable export content. Comparing a separate
-	// preflight walk with this file would create a deletion/commit race that
-	// could still label a partial file as a complete backup.
-	inventoryOpts := opts
-	inventoryOpts.Status = ""
-	inventoryOpts.ExcludeDomainPrefixes = nil
-	if walkErr := h.walkAppV23TaintFilteredDashboardRecords(
-		ctx,
-		inventoryOpts,
-		func(record *memory.MemoryRecord) error {
-			seenMemoryIDs[record.MemoryID] = struct{}{}
-			if record.Status == memory.StatusDeprecated ||
-				isCerebrumInternalMemoryDomain(record.DomainTag) {
-				return nil
-			}
-			if encodeErr := encoder.Encode(portableDashboardMemoryRecord(record)); encodeErr != nil {
-				return fmt.Errorf("encode app-v23 export snapshot: %w", encodeErr)
-			}
-			exported++
+	page := make([]*memory.MemoryRecord, 0, appV23DashboardProjectionPageSize)
+	flush := func() error {
+		if len(page) == 0 {
 			return nil
-		},
-	); walkErr != nil {
-		return nil, 0, walkErr
+		}
+		if err := h.encodeBackupPage(ctx, encoder, page); err != nil {
+			return err
+		}
+		exported += len(page)
+		page = page[:0]
+		return nil
 	}
-	canonicalMemoryIDs, inventoryErr := store.CanonicalMemoryIDs(h.BadgerStore)
-	if inventoryErr != nil {
-		return nil, 0, appV23DashboardProjectionError(inventoryErr)
-	}
-	for _, memoryID := range canonicalMemoryIDs {
-		if _, ok := seenMemoryIDs[memoryID]; !ok {
-			verdict, taintErr := h.BadgerStore.ClassifyMemoryTaint(memoryID)
-			if taintErr != nil {
-				return nil, 0, appV23DashboardProjectionError(taintErr)
+	if canonical {
+		seenMemoryIDs := make(map[string]struct{})
+		// The sealed walk must inventory every SQL memory, including deprecated and
+		// internal rows that are not portable export content. Comparing a separate
+		// preflight walk with this file would create a deletion/commit race that
+		// could still label a partial file as a complete backup.
+		inventoryOpts := opts
+		inventoryOpts.Status = ""
+		inventoryOpts.ExcludeDomainPrefixes = nil
+		if walkErr := h.walkAppV23TaintFilteredDashboardRecords(
+			ctx,
+			inventoryOpts,
+			func(record *memory.MemoryRecord) error {
+				seenMemoryIDs[record.MemoryID] = struct{}{}
+				if record.Status == memory.StatusDeprecated ||
+					isCerebrumInternalMemoryDomain(record.DomainTag) {
+					return nil
+				}
+				page = append(page, record)
+				if len(page) == cap(page) {
+					return flush()
+				}
+				return nil
+			},
+		); walkErr != nil {
+			return nil, 0, walkErr
+		}
+		canonicalMemoryIDs, inventoryErr := store.CanonicalMemoryIDs(h.BadgerStore)
+		if inventoryErr != nil {
+			return nil, 0, appV23DashboardProjectionError(inventoryErr)
+		}
+		for _, memoryID := range canonicalMemoryIDs {
+			if _, ok := seenMemoryIDs[memoryID]; !ok {
+				verdict, taintErr := h.BadgerStore.ClassifyMemoryTaint(memoryID)
+				if taintErr != nil {
+					return nil, 0, appV23DashboardProjectionError(taintErr)
+				}
+				if verdict.Outcome != store.TaintServingClear {
+					continue
+				}
+				return nil, 0, appV23DashboardProjectionError(
+					errors.New("serving projection is missing canonical memory records"),
+				)
 			}
-			if verdict.Outcome != store.TaintServingClear {
-				continue
+		}
+		if err := flush(); err != nil {
+			return nil, 0, err
+		}
+	} else {
+		// Legacy stores lack canonical disclosure checks. Still seal all
+		// pages before download so a late origin error cannot truncate it.
+		opts.Limit = 500
+		opts.StablePaging = true
+		for {
+			records, _, err := h.store.ListMemories(ctx, opts)
+			if err != nil {
+				return nil, 0, err
 			}
-			return nil, 0, appV23DashboardProjectionError(
-				errors.New("serving projection is missing canonical memory records"),
-			)
+			if len(records) == 0 {
+				break
+			}
+			if err := h.encodeBackupPage(ctx, encoder, records); err != nil {
+				return nil, 0, err
+			}
+			exported += len(records)
+			opts.Offset += len(records)
 		}
 	}
 	if exported == 0 {

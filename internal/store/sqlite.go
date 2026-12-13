@@ -2177,6 +2177,10 @@ func (s *SQLiteStore) QuerySimilar(ctx context.Context, embedding []float32, opt
 		committed_at, deprecated_at, COALESCE(task_status, '')
 	FROM memories WHERE embedding IS NOT NULL`
 	var args []any
+	if opts.LocalOriginalsOnly {
+		query += ` AND NOT EXISTS (SELECT 1 FROM sync_origin WHERE local_memory_id <> '' AND local_memory_id = memories.memory_id)
+			AND NOT EXISTS (SELECT 1 FROM sync_origin_pending WHERE local_memory_id = memories.memory_id)`
+	}
 	if opts.VectorProvider != "" {
 		query += " AND embedding_provider = ?"
 		args = append(args, opts.VectorProvider)
@@ -2384,6 +2388,10 @@ func (s *SQLiteStore) SearchByText(ctx context.Context, query string, opts Query
 		WHERE memories_fts MATCH ?`
 	args := []any{escapedQuery}
 
+	if opts.LocalOriginalsOnly {
+		sqlStr += ` AND NOT EXISTS (SELECT 1 FROM sync_origin WHERE local_memory_id <> '' AND local_memory_id = m.memory_id)
+			AND NOT EXISTS (SELECT 1 FROM sync_origin_pending WHERE local_memory_id = m.memory_id)`
+	}
 	if opts.TextAuthor != "" {
 		sqlStr += " AND m.submitting_agent = ?"
 		args = append(args, opts.TextAuthor)

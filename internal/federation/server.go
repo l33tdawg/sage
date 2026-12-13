@@ -1130,12 +1130,15 @@ func (m *Manager) handleQuery(w http.ResponseWriter, r *http.Request) {
 		topK = maxFedTopK
 	}
 	now := time.Now()
+	// A direct domain grant covers this network's originals only. A group's
+	// signed relay has its own consent checks and never uses this search.
 	opts := store.QueryOptions{
-		DomainTag:    req.DomainTag,
-		Provider:     req.Provider,
-		StatusFilter: string(memory.StatusCommitted), // committed-only, non-negotiable
-		TopK:         topK,
-		Tags:         req.Tags,
+		LocalOriginalsOnly: true,
+		DomainTag:          req.DomainTag,
+		Provider:           req.Provider,
+		StatusFilter:       string(memory.StatusCommitted), // committed-only, non-negotiable
+		TopK:               topK,
+		Tags:               req.Tags,
 	}
 	// Admission happens before TopK is consumed. Besides preventing denied rows
 	// from starving a valid page, ValidateMemoryProjection closes the
@@ -1235,6 +1238,12 @@ func (m *Manager) handleQuery(w http.ResponseWriter, r *http.Request) {
 		if rec.Status != memory.StatusCommitted {
 			hidden++
 			continue
+		}
+		if ss := m.syncStore(); ss != nil {
+			if copied, err := ss.IsSyncedCopy(r.Context(), rec.MemoryID); err != nil || copied {
+				hidden++
+				continue
+			}
 		}
 		recordCeiling, guestErr := m.authorizeFederatedPeerRead(
 			r.Context(), peer, agreement, req.AgentProof.AgentID, rec.DomainTag,

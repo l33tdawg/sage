@@ -344,3 +344,41 @@ func (s *PostgresStore) ListMemoryProjectionPage(
 	}
 	return records, next, nil
 }
+
+// ExportSyncOrigins resolves one bounded backup page in one SQLite statement.
+// A pending or duplicate binding must never look like an original local record.
+func (s *SQLiteStore) ExportSyncOrigins(ctx context.Context, ids []string) (map[string]SyncOrigin, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > maxMemoryProjectionPageSize {
+		return nil, fmt.Errorf("backup page exceeds origin lookup limit")
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.conn.QueryContext(ctx, `WITH page(id) AS (VALUES `+
+		strings.TrimSuffix(strings.Repeat("(?),", len(ids)), ",")+`)
+		SELECT local_memory_id, origin_chain_id, origin_memory_id, domain_tag, content_hash, outcome
+		FROM sync_origin WHERE local_memory_id <> '' AND local_memory_id IN (SELECT id FROM page)
+		UNION ALL
+		SELECT local_memory_id, origin_chain_id, origin_memory_id, domain_tag, content_hash, 'pending'
+		FROM sync_origin_pending WHERE local_memory_id IN (SELECT id FROM page)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	origins := make(map[string]SyncOrigin)
+	for rows.Next() {
+		var o SyncOrigin
+		if err := rows.Scan(&o.LocalMemoryID, &o.OriginChainID, &o.OriginMemoryID, &o.DomainTag, &o.ContentHash, &o.Outcome); err != nil {
+			return nil, err
+		}
+		if _, exists := origins[o.LocalMemoryID]; exists || o.Outcome != SyncOutcomeAdmitted {
+			return nil, fmt.Errorf("unresolved backup origin")
+		}
+		origins[o.LocalMemoryID] = o
+	}
+	return origins, rows.Err()
+}

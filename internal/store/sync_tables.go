@@ -1696,7 +1696,7 @@ func (s *SQLiteStore) IsSyncedCopy(ctx context.Context, localMemoryID string) (b
 	}
 	var n int
 	err := s.conn.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM sync_origin WHERE local_memory_id = ?) +
+		(SELECT COUNT(*) FROM sync_origin WHERE local_memory_id <> '' AND local_memory_id = ?) +
 		(SELECT COUNT(*) FROM sync_origin_pending WHERE local_memory_id = ?)`, localMemoryID, localMemoryID).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("check synced copy: %w", err)

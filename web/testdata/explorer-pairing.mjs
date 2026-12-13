@@ -111,7 +111,14 @@ async function checkBackup(page, synced) {
   const records = body.trim().split("\n").map(line => JSON.parse(line));
   const contents = records.map(row => row.content);
   expect(contents).not.toContain("Orchid findings for research");
-  expect(contents.includes("Orchid findings for reports")).toBe(synced);
+  expect(contents).not.toContain("Orchid findings for reports");
+  expect(body).not.toContain("Orchid findings for research");
+  const copy = records.find(row => row.synced_copy?.content === "Orchid findings for reports");
+  expect(Boolean(copy)).toBe(synced);
+  if (synced) {
+    expect(copy.copy_origin).toEqual({ chain_id: "explorer-host", memory_id: "reports-first" });
+    expect(copy.memory_id).toBe(copy.synced_copy.memory_id);
+  }
 }
 
 async function checkSharing(host, guest) {
