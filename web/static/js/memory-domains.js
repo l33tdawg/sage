@@ -103,7 +103,7 @@ function ruleName(domain, topic) {
   return domain;
 }
 
-function OutgoingOffers({ networks, query }) {
+function OutgoingOffers({ networks, query, review }) {
   const topic = query.trim();
   const needle = topic.toLowerCase();
   return html`<section aria-label="What you offer other networks">
@@ -121,8 +121,8 @@ function OutgoingOffers({ networks, query }) {
         every broader rule too.
       </p>
       <p>
-        Open Federated networks, choose the network and select Manage sharing.
-        Clear Read and save to stop that rule without disconnecting. Check group
+        Choose Review sharing beside the network, then Manage sharing. Clear
+        Read and save to stop that rule without disconnecting. Check group
         sharing and agent exports separately. Copies already saved elsewhere may
         remain.
       </p>
@@ -135,6 +135,12 @@ function OutgoingOffers({ networks, query }) {
       return html`<div class="mx-domain-peer" key=${n.id}>
         <strong>${n.name}</strong>
         ${n.name !== n.id && html`<small>Network ID · ${n.id}</small>`}
+        <button
+          aria-label=${"Review sharing with " + n.name + (n.name === n.id ? "" : " · " + n.id)}
+          onClick=${() => review(n.id)}
+        >
+          Review sharing
+        </button>
         ${n.paused && html`<strong>Sharing paused · Rules saved</strong>`}
         ${n.pending && html`<small>Copy settings are still being applied. Delivery is unconfirmed.</small>`}
         ${
@@ -192,6 +198,15 @@ async function sharing(signal) {
   });
   return {
     ...inventory,
+    target(id) {
+      const peer = active.find((c) => c.remote_chain_id === id);
+      return {
+        id,
+        local: connections.value.local_chain_id,
+        operator: peer.peer_agent_id,
+        role: peer.local_role,
+      };
+    },
     outgoing: active.map((peer, i) =>
       outgoingOffer(peer, states[i][1].permissions),
     ),
@@ -203,7 +218,7 @@ async function sharing(signal) {
   };
 }
 
-function DomainBrowser({ colors, snapshot, choose, close }) {
+function DomainBrowser({ colors, snapshot, choose, close, review }) {
   const { rows, aggregate } = snapshot.domains;
   const dialog = useRef(),
     search = useRef();
@@ -353,6 +368,7 @@ function DomainBrowser({ colors, snapshot, choose, close }) {
               ? html`<p>Shared domains unavailable.</p>`
               : html`<${OutgoingOffers}
                     networks=${remote.outgoing}
+                    review=${(id) => review(remote.target(id))}
                     query=${query}
                   />
                   <section>

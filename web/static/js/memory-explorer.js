@@ -2,7 +2,7 @@ import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=8";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
-import { DomainBrowser, domainIndex } from "./memory-domains.js?v=3";
+import { DomainBrowser, domainIndex } from "./memory-domains.js?v=4";
 import { ExplorerTour } from "./memory-tour.js?v=3";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
@@ -694,6 +694,7 @@ function Workspace({
                 ${domains.map((d) => html`<option value=${d}>${d}</option>`)}
               </select>
               <button
+                data-tour="domains"
                 ref=${domainButton}
                 onClick=${(e) => {
                   e.currentTarget.focus();
@@ -880,6 +881,12 @@ function Workspace({
         ? html`<${DomainBrowser}
             colors=${display.value.colors}
             snapshot=${snapshot}
+            review=${target => {
+              setupButton.current = "domains";
+              setRequest(null);
+              setPlay(false);
+              connect(null, "federation", target);
+            }}
             choose=${(name) => navigate(name, { query, domain, hours, cut, anchor, id: active?.id })}
             close=${() => setRequest(null)}
           />`

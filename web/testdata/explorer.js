@@ -352,7 +352,18 @@
         offer.textContent.includes("Read only") &&
         find(".mx-domains").textContent.includes("finance");
     });
-    domain.click();
+    find('[aria-label="Review sharing with South · south"]').click();
+    await until("review exact network", () =>
+      document.activeElement.textContent.includes("Review sharing with South · south") &&
+      document.activeElement.tagName === "H3" &&
+      find("#fed-connection-south .fed-access-overview")?.textContent.includes("review"),
+    );
+    button("Return to map").click();
+    await until("return to domain controls", () =>
+      document.activeElement === button("Browse domains"),
+    );
+    button("Browse domains").click();
+    (await until("reopen domain", () => find(".mx-domain-list button"))).click();
     (
       await until(
         "domain map",

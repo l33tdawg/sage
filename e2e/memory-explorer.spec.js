@@ -7623,7 +7623,9 @@ test("domain browser separates copy origins, live grants and last-known routes, 
   await expect(d).toContainText("Node east · Read");
   await expect(d).not.toContainText("not-granted");
   await expect(d.locator(".mx-domain-list")).not.toContainText("remote-only");
-  const outgoing = d.getByRole("region", { name: "What you offer other networks" });
+  const outgoing = d.getByRole("region", {
+    name: "What you offer other networks",
+  });
   await expect(outgoing).toContainText("Network ID · east");
   await expect(outgoing).toContainText("Sharing paused");
   await expect(outgoing).toContainText("Delivery is unconfirmed");
@@ -7632,7 +7634,7 @@ test("domain browser separates copy origins, live grants and last-known routes, 
   await expect(d).not.toContainText("wrong-offer");
   await expect(d).not.toContainText("wrong-rule");
   await outgoing.locator("summary").click();
-  await expect(outgoing.getByText(/Clear Read/)).toBeVisible();
+  await expect(outgoing.getByText("Clear Read and save")).toBeVisible();
   await d.getByLabel("Filter domains").fill("Design.payroll");
   await expect(outgoing).toContainText("Includes this topic");
   await expect(outgoing).toContainText("Read and copy offered");
@@ -7659,6 +7661,85 @@ test("domain browser separates copy origins, live grants and last-known routes, 
     page.getByRole("button", { name: "Browse domains" }),
   ).toBeFocused();
 });
+test("domain browser opens only the selected network and rejects changed connections", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await liveShell(page, (r) => r.fulfill({ json: byDomain }));
+  const peer = (id) => ({
+    remote_chain_id: id,
+    peer_name: "Studio",
+    peer_agent_id: id + "-operator",
+    local_role: "host",
+    status: "active",
+  });
+  const east = peer("east"),
+    west = peer("west");
+  let peers = [east, west];
+  const writes = [];
+  await page.route("**/federation/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (r.request().method() !== "GET") writes.push(path);
+    if (path.endsWith("/connections"))
+      return r.fulfill({
+        json: { local_chain_id: "home", connections: peers },
+      });
+    if (path.endsWith("/permissions"))
+      return r.fulfill({
+        json: {
+          remote_chain_id: path.split("/").at(-2),
+          local_permissions: [],
+          local_paused: false,
+          copy_alignment_pending: false,
+          remote_known: true,
+          remote_permissions: [],
+        },
+      });
+    return r.fulfill({ json: { domains: [], enabled: true } });
+  });
+  const browse = page.getByRole("button", { name: "Browse domains" });
+  const review = page.getByRole("button", {
+    name: "Review sharing with Studio · west",
+  });
+  const dialog = page.getByRole("dialog", { name: "Federation" });
+  for (const next of [
+    [west, east],
+    [east],
+    [east, { ...west, peer_agent_id: "replacement" }],
+  ]) {
+    peers = [east, west];
+    await browse.click();
+    await page.getByText("Check sharing").click();
+    await expect(review).toBeVisible();
+    peers = next;
+    await review.press("Enter");
+    if (next[0] === west) {
+      await expect(
+        dialog.getByRole("heading", {
+          name: "Review sharing with Studio · west",
+        }),
+      ).toBeFocused();
+      await expect(dialog.locator("#fed-connection-west")).toBeVisible();
+      peers = [east, { ...west, peer_agent_id: "replacement" }];
+      await page.clock.fastForward(11000);
+      await expect(dialog.getByText(/connection to west changed/)).toBeFocused();
+      await expect(dialog.locator(".fed-permissions-panel")).toHaveCount(0);
+      peers = [east, west];
+      await page.clock.fastForward(11000);
+      await expect(dialog.locator(".fed-permissions-panel")).toHaveCount(0);
+    } else {
+      await expect(
+        dialog.getByText(/connection to west changed/),
+      ).toBeFocused();
+      await expect(dialog.locator(".fed-permissions-panel")).toHaveCount(0);
+    }
+    await expect(dialog.locator("#fed-connection-east")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(browse).toBeFocused();
+  }
+  expect(writes).toEqual([]);
+});
+
 test("domain browser withdraws the open inventory and ignores late reads after access changes", async ({
   page,
 }) => {

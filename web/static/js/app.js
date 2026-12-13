@@ -10,7 +10,7 @@ import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
-import { MemoryExplorer } from './memory-explorer.js?v=11';
+import { MemoryExplorer } from './memory-explorer.js?v=12';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
@@ -14480,7 +14480,7 @@ function ExplorerPage({ sse, panelOpen }) {
     }, [sse]);
     return html`
         <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
-        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${(check, view = 'choose') => setSetup({ view, check })} initial=${initial}
+        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${(check, view = 'choose', target) => setSetup({ view, check, target })} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>
@@ -14489,14 +14489,14 @@ function ExplorerPage({ sse, panelOpen }) {
             onEnroll=${() => setSetup({ view: 'enroll' })}
             onFederate=${() => setSetup({ ...setup, view: 'federation' })}
             onOpenChatGPT=${() => setSetup({ view: 'chatgpt' })} onClose=${close} />`}
-        ${setup?.view === 'federation' && html`<${ExplorerFederation}
-            back=${() => setSetup({ ...setup, view: 'choose' })} close=${close} />`}
+        ${setup?.view === 'federation' && html`<${ExplorerFederation} target=${setup.target}
+            back=${() => setSetup({ view: 'choose', check: setup.check })} close=${close} />`}
         ${setup?.view === 'enroll' && html`<${AddAgentWizard} onClose=${close} onCreated=${close} />`}
         ${setup?.view === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}
     `;
 }
 
-function ExplorerFederation({ back, close }) {
+function ExplorerFederation({ back, close, target }) {
     const dialog = useModalDialog(() => {
         // Escape must take the wizard’s own cancellation path during pairing.
         const enlarged = dialog.current.querySelector('.fed-qr-lightbox');
@@ -14507,7 +14507,7 @@ function ExplorerFederation({ back, close }) {
     });
     return html`<div class="wizard-overlay mx-setup">
         <div class="wizard-modal mx-federation" role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
-            <${FederationPage} navigation=${html`<div class="wizard-header">
+            <${FederationPage} target=${target} navigation=${html`<div class="wizard-header">
                 <button class="btn" onClick=${back}>← Back to setup</button>
                 <button class="btn" onClick=${close}>Return to map</button>
             </div>`} />
@@ -19165,7 +19165,7 @@ function federationConnectionAction(route, paused) {
 }
 
 // FederationPage - the 8th sidebar section landing: role fork + connections list.
-function FederationPage({ navigation } = {}) {
+function FederationPage({ navigation, target } = {}) {
     const [mode, setMode] = useState('landing'); // landing | guest | host
     const [recoveryPeer, setRecoveryPeer] = useState('');
     const [conns, setConns] = useState(null);
@@ -19183,6 +19183,7 @@ function FederationPage({ navigation } = {}) {
         } catch (e) { return []; }
     });
     const lastGoodConns = useRef(null);
+    const reviewing = useRef(target);
     const lastRemoteRevokeKey = useRef('');
     const loadInFlight = useRef(false);
 
@@ -19225,6 +19226,20 @@ function FederationPage({ navigation } = {}) {
             }
             lastGoodConns.current = next;
             const active = next.filter(connection => connection.status === 'active' && !connection.expired);
+            // A domain review opens one exact connection, once. Do not
+            // follow a replacement operator or reopen on a later poll.
+            if (reviewing.current) {
+                const matches = active.filter(c => c.remote_chain_id === target.id);
+                const peer = matches.length === 1 && matches[0];
+                if (peer && r.local_chain_id === target.local &&
+                    peer.peer_agent_id === target.operator && peer.local_role === target.role) {
+                    if (!previous) setOpenChain(target.id);
+                } else {
+                    reviewing.current = null;
+                    setOpenChain(current => current === target.id ? '' : current);
+                    setReviewMissing(true);
+                }
+            }
             // Trusted relationships, saved permissions, and the manager's
             // last-known route diagnostics are all local facts. Paint them
             // before probing an offline peer so this section never sits blank
@@ -19276,6 +19291,21 @@ function FederationPage({ navigation } = {}) {
     }, [mode]);
 
     const [openChain, setOpenChain] = useState('');
+    const [reviewMissing, setReviewMissing] = useState(false);
+    const reviewHeading = useRef(null);
+    useEffect(() => {
+        if (!target || !conns) return;
+        const heading = reviewHeading.current;
+        const dialog = heading?.closest('[role="dialog"]');
+        if (!dialog) return;
+        const frame = requestAnimationFrame(() => {
+            if (heading.isConnected && (document.activeElement === dialog || document.activeElement === document.body)) {
+                heading.focus();
+                heading.scrollIntoView({ block: 'center' });
+            }
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [!!conns, target, reviewMissing]);
     const [showPast, setShowPast] = useState(false);
     const [busyChain, setBusyChain] = useState('');
     // Start hidden-until-known: keep the join cards down until the first
@@ -19430,6 +19460,9 @@ function FederationPage({ navigation } = {}) {
             </header>
             ${fedOn && html`<${NetworkNameEditor} />`}
             ${err && html`<div class="fed-err" role="alert">Couldn't load connections: ${err}</div>`}
+            ${reviewMissing && html`<p class="fed-err" ref=${reviewHeading} tabIndex="-1" role="alert">
+                The connection to ${target.id} changed or is no longer active. Return to the map and check sharing again.
+            </p>`}
             ${remoteNotice && html`<div class="fed-peer-revoke-notice" role="status">
                 <div>
                     <strong>${remoteNotice.peer_name || 'Other SAGE'} ended this connection</strong>
@@ -19499,6 +19532,9 @@ function FederationPage({ navigation } = {}) {
                                     : pause(c, !c.sharing_paused)}>${busyChain === c.remote_chain_id ? 'Working…' : actionLabel}</button>
                     </div>
                     ${openChain === c.remote_chain_id && html`<div id=${`fed-connection-${c.remote_chain_id}`}>
+                        ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
+                            Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
+                        </h3>`}
                         <${FedPermissionsPanel} conn=${c} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
                             onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
                     </div>`}
