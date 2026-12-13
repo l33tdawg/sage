@@ -1,5 +1,6 @@
 (async () => {
   const report =
+    window.reportTauri ||
     window.reportExplorer ||
     ((text) => window.webkit.messageHandlers.result.postMessage(text));
   const find = (selector) => document.querySelector(selector);
@@ -37,9 +38,11 @@
         () => preference.checked && find(".settings-page .help-tip-trigger"),
       );
       report(
-        window.reportExplorer
-          ? "PASS: Explorer Chromium"
-          : "PASS: Explorer WebKit",
+        window.reportTauri
+          ? "PASS: Explorer Tauri"
+          : window.reportExplorer
+            ? "PASS: Explorer Chromium"
+            : "PASS: Explorer WebKit",
       );
       return;
     }

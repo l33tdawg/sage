@@ -4,6 +4,7 @@
 mod backup;
 mod control;
 mod restart;
+mod window;
 
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -169,36 +170,32 @@ fn main() {
 
                 let nav_session = Arc::clone(&session);
                 let load_session = Arc::clone(&session);
-                let window =
-                    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                        .title("SAGE")
-                        .inner_size(1180.0, 800.0)
-                        .min_inner_size(720.0, 520.0)
-                        // Windows otherwise maps bundled assets to http://tauri.localhost,
-                        // while the fail-closed navigation policy pins the secure asset
-                        // origin. This setting makes the builder and policy agree.
-                        .use_https_scheme(true)
-                        .devtools(cfg!(debug_assertions))
-                        .on_navigation(move |url| navigation_allowed(url, &nav_session))
-                        .on_page_load(move |_, page| {
-                            let mut state = load_session.lock().expect("shell session lock");
-                            if state
-                                .pin
-                                .as_ref()
-                                .is_some_and(|pin| url_matches_pin(page.url(), pin))
-                            {
-                                state.dashboard = DashboardLoad::Idle;
-                            }
-                        })
-                        .on_new_window({
-                            let external_session = Arc::clone(&session);
-                            move |url, _| {
-                                if external_url_allowed(&url, &external_session) {
-                                    open_external(url.as_str());
-                                }
-                                tauri::webview::NewWindowResponse::Deny
-                            }
-                        });
+                let window = window::dashboard(WebviewWindowBuilder::new(
+                    app,
+                    "main",
+                    WebviewUrl::App("index.html".into()),
+                ))
+                .title("SAGE")
+                .on_navigation(move |url| navigation_allowed(url, &nav_session))
+                .on_page_load(move |_, page| {
+                    let mut state = load_session.lock().expect("shell session lock");
+                    if state
+                        .pin
+                        .as_ref()
+                        .is_some_and(|pin| url_matches_pin(page.url(), pin))
+                    {
+                        state.dashboard = DashboardLoad::Idle;
+                    }
+                })
+                .on_new_window({
+                    let external_session = Arc::clone(&session);
+                    move |url, _| {
+                        if external_url_allowed(&url, &external_session) {
+                            open_external(url.as_str());
+                        }
+                        tauri::webview::NewWindowResponse::Deny
+                    }
+                });
                 #[cfg(target_os = "macos")]
                 let window = window.on_download({
                     let download_session = Arc::clone(&session);
@@ -311,13 +308,12 @@ fn supervise<R: tauri::Runtime>(
                 }
             }
             Err(error) => {
-                if let Some(attempt) = launch_attempt.as_mut() {
-                    if attempt.observe_exit().is_ok()
-                        && attempt.child.is_none()
-                        && !attempt.attach_existing
-                    {
-                        startup = StartupDisplay::Failed;
-                    }
+                if let Some(attempt) = launch_attempt.as_mut()
+                    && attempt.observe_exit().is_ok()
+                    && attempt.child.is_none()
+                    && !attempt.attach_existing
+                {
+                    startup = StartupDisplay::Failed;
                 }
                 let view = if error.is_incompatible() {
                     RecoveryView::Incompatible
@@ -527,10 +523,10 @@ fn attach_ready<R: tauri::Runtime>(
         )
     };
 
-    if let Some(url) = destination {
-        if window.navigate(url).is_err() {
-            show_recovery(app, session, RecoveryView::Unavailable, None);
-        }
+    if let Some(url) = destination
+        && window.navigate(url).is_err()
+    {
+        show_recovery(app, session, RecoveryView::Unavailable, None);
     }
 }
 

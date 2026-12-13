@@ -1,7 +1,8 @@
-// Run in the nonpersistent Mac WKWebView at 200% zoom.
+// Run in both the zoomed Swift view and the native Tauri window.
 window.addEventListener("load", async () => {
-  const report = (text) =>
-    window.webkit.messageHandlers.result.postMessage(text);
+  const report =
+    window.reportRecovery ||
+    ((text) => window.webkit.messageHandlers.result.postMessage(text));
   const frame = () => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(Error(
       "No recovery frame · visibility: " + document.visibilityState,

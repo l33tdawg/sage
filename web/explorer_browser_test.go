@@ -26,6 +26,11 @@ import (
 // Exercise the embedded dashboard and real graph projection. Only the fixture
 // database is visible to the web view. No daemon, provider or enrollment needed.
 func runExplorerJourney(t *testing.T, command, script, success string) {
+	t.Helper()
+	runExplorerCommand(t, success, command, script)
+}
+
+func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 	t.Setenv("SAGE_UI_DIR", "")
 	h, db := newSynapseTestHandler(t)
 	for i, id := range []string{"Atlas", "Mira", "Aster", "Birch"} {
@@ -378,7 +383,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, command, script, server.URL+"/ui/#/brain").CombinedOutput()
+	out, err := exec.CommandContext(ctx, command, append(args, server.URL+"/ui/#/brain")...).CombinedOutput()
 	t.Log(string(out))
 	require.NoError(t, err)
 	require.Contains(t, string(out), success)

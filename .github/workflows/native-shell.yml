@@ -144,6 +144,9 @@ jobs:
           cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml
           cargo test --locked --target ${{ matrix.rust-target }} --manifest-path desktop/sage-shell/Cargo.toml --no-run
           cargo clippy --locked --target ${{ matrix.rust-target }} --manifest-path desktop/sage-shell/Cargo.toml --all-targets -- -D warnings
+      - name: Check recovery through Explorer in a private macOS Tauri window
+        if: runner.os == 'macOS'
+        run: go test ./web -tags=webkit -run '^TestExplorerMacTauri$' -count=1 -v
       - name: Install pinned Tauri packager
         run: cargo install tauri-cli --version 2.11.4 --locked
       - name: Prepare verified AppImage helper cache
