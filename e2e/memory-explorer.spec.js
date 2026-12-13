@@ -7911,6 +7911,9 @@ async function registration(page) {
   await panel.getByRole("button", { name: "Next" }).click();
   await expect(panel.locator('[aria-current="step"]')).toBeFocused();
   await expect(panel).toContainText("Pending review");
+  await panel.getByText("What does SAGE save?").press("Enter");
+  await expect(panel.locator("details[open]")).toContainText("identity and connection material only");
+  expect(await panel.locator(".wizard-body").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await panel.getByRole("button", { name: "Next" }).click();
   await panel.getByRole("button", { name: /Download bundle/ }).press("Space");
   await expect(
@@ -9873,6 +9876,11 @@ test("guided practice keyboard exit clears the sample and opens the real setup c
   page,
 }) => {
   await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const search = page.getByRole("searchbox");
+  await search.fill("Atlas");
+  await page.locator(".mx-list button").filter({ hasText: "First observation" }).press("Enter");
+  const selected = page.locator("aside blockquote");
+  await expect(selected).toHaveText("First observation");
   const writes = [];
   page.on("request", (r) => {
     if (r.method() === "POST") writes.push(r.url());
@@ -9908,11 +9916,24 @@ test("guided practice keyboard exit clears the sample and opens the real setup c
   await press("Continue");
   await press("Register a named agent");
   await expect(d).toContainText("Review the exact agent ID");
+  await expect(d).toContainText("Choose Register a named agent again");
   await press("Leave practice and open live setup");
   await expect(
     page.getByRole("dialog", { name: "Connect an AI tool" }),
   ).toBeFocused();
-  await page.keyboard.press("Escape");
+  await press("Register a named agent");
+  await expect(d.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(d.getByRole("button", { name: "Next" })).toBeDisabled();
+  await d.getByLabel("Name", { exact: true }).fill("Studio notes");
+  await press("Next");
+  await expect(d).toContainText("Registration does not approve access");
+  await expect(d).toContainText("check the exact agent ID");
+  await press("Back");
+  await expect(d.locator('[aria-current="step"]')).toBeFocused();
+  await expect(d.getByLabel("Name", { exact: true })).toHaveValue("Studio notes");
+  await press("Cancel");
+  await expect(search).toHaveValue("Atlas");
+  await expect(selected).toHaveText("First observation");
   await expect(
     page.getByRole("button", { name: "Connect agent", exact: true }),
   ).toBeFocused();

@@ -3087,6 +3087,20 @@ dialog.mx-import {
   overscroll-behavior: contain;
   padding: 20px;
 }
+.mx-registration-review {
+  margin-top: 16px;
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mx-registration-review p,
+.mx-registration-review li { margin: 8px 0; }
+.mx-registration-review ul { padding-inline-start: 20px; }
+.mx-registration-review summary {
+  font-weight: 600;
+  padding-block: 8px;
+  border-top: 1px solid var(--setup-line);
+}
 .mx-setup .mx-owner-review {
   display: grid;
   gap: 12px;

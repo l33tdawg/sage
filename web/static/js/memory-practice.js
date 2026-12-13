@@ -41,6 +41,11 @@ const events = [
   [6, "08:20", "Iris assigns T42 to Mira", "Try a separate inbox."],
   [7, "16:30", "Mira completes T42", "All five found the reply in the retest."],
 ];
+const setupChoices = [
+  ["local", "On this computer", "Choose the app or project running alongside SAGE, then review its configuration."],
+  ["remote", "Tool on another computer", "Choose the remote client and check how it reaches this node before connecting."],
+  ["agent", "Register a named agent", "Register a separate identity. Review the exact agent ID, role and access before approval."],
+];
 const steps = [
   [
     "Select the decision",
@@ -188,23 +193,19 @@ function Practice({ finish, setup }) {
             Find citing memories
           </button>
           ${answers.citation && html`<p><b>D04 · Cited the request</b><br />Filed by Rivet at 10:10 UTC. The decision followed Mira’s recommendation by 50 minutes.</p>`}`;
-      case 7:
+      case 7: {
+        const selected = setupChoices.find(([id]) => id === answers.tool);
         return html`<div class="mx-case-choices">
-            ${choice("tool", "local", "On this computer")}${choice("tool", "remote", "Tool on another computer")}${choice("tool", "agent", "Register a named agent")}
+            ${setupChoices.map(([id, label]) => choice("tool", id, label))}
           </div>
-          ${
-            answers.tool &&
-            html`<p>
-                ${{ local: "Choose the app or project running alongside SAGE, then review its configuration.", remote: "Choose the remote client and check how it reaches this node before connecting.", agent: "Register a separate identity. Review the exact agent ID, role and access before approval." }[answers.tool]}
-              </p>
-              <small
-                >Opening live setup ends practice. It won’t connect a tool or
-                transfer these choices.</small
-              >
+          ${selected && html`<p>${selected[2]}</p>
+              <small>Opening live setup ends practice. Choose <strong>${selected[1]}</strong> again
+                in the setup menu. Nothing is selected or connected for you.</small>
               <button class="mx-live-setup" onClick=${setup}>
                 Leave practice and open live setup ↗
               </button>`
           }`;
+      }
     }
   }
   const feedback = [

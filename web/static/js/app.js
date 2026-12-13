@@ -13227,10 +13227,13 @@ function AddAgentWizard({ onClose, onCreated }) {
             clearTimeout(deployPollRef.current);
         };
     }, []);
+    const previousStep = useRef(step);
     useLayoutEffect(() => {
+        if (previousStep.current === step) return;
+        previousStep.current = step;
         const dialog = dialogRef.current;
         dialog.querySelector('.wizard-body').scrollTop = 0;
-        if (step > 1) dialog.querySelector('[aria-current="step"]').focus({ preventScroll: true });
+        dialog.querySelector('[aria-current="step"]').focus({ preventScroll: true });
     }, [step]);
 
     useEffect(() => {
@@ -13396,9 +13399,19 @@ function AddAgentWizard({ onClose, onCreated }) {
                             <div class="summary-row"><span class="label">Initial role</span><span class="value">Restricted Member</span></div>
                             <div class="summary-row"><span class="label">Access state</span><span class="value">Pending review</span></div>
                         </div>
-                        <div class="v23-inline-note" style="margin-top:14px;margin-bottom:0;">
-                            This wizard creates the agent identity and connection material only. It does not stage or remember a requested role, clearance, or domain list.
-                            After registration, review the pending agent in Agents to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction.
+                        <div class="mx-registration-review">
+                            <strong>Registration does not approve access.</strong>
+                            <p>On the next screen, choose how to connect. Nothing is created until you select <strong>Create Agent</strong>.</p>
+                            <p>After registration, open <strong>Agents</strong> and check the exact agent ID before approving it. A name alone may identify more than one agent.</p>
+                            <ul>
+                                <li><strong>Role and security profile</strong> limit what the agent can do. A read-only profile blocks changes even if the role allows them.</li>
+                                <li><strong>Clearance</strong> limits which classifications the agent can read. It does not grant access to every topic at that level.</li>
+                                <li><strong>Home domain</strong> is the agent’s own space for memories. Review access to other topics separately.</li>
+                            </ul>
+                            <details><summary>What does SAGE save?</summary>
+                                This wizard creates the agent identity and connection material only. It does not stage or remember a requested role, clearance, or domain list.
+                                SAGE records the role, profile, clearance and home domain together when access is approved.
+                            </details>
                         </div>
                     `}
 

@@ -61,7 +61,7 @@ In **What I share**, focus the question mark beside **Read** to see who chooses 
 
 For a hands-on introduction, choose **Quick tour → Practice with sample data**. Select D04 on the brain or in the list. Follow the trial records, identify who finished T41, move the cutoff forward to Dec 12 and search for “both trials” or an agent’s name. The sample list starts empty. Changing your search clears your selection. Compare Mira’s message with the citation on Rivet’s decision. Back keeps your answers during this exercise. **Esc**, **End practice** and **Finish practice** discard them and restore your workspace.
 
-The sample works without live records. The tool choices at the end explain setup without applying anything. Only **Leave practice and open live setup** opens the actual chooser, with no sample choices carried over.
+The sample works without live records. The tool choices at the end explain setup without applying anything. Only **Leave practice and open live setup** opens the actual chooser, with no sample choices carried over. Choose the option again in the real menu. For a named agent, **Back** from Access review returns to Identity with your draft intact. **Cancel** returns to Connect agent with your memory selection and search preserved.
 
 **All domains** filters the loaded map. Choose **Browse domains** to search by name beyond the first 30 domains and open a fresh map for one domain. The date cutoff and UTC hours carry over; **Back to overview** reloads the overview and restores your earlier selection and filters. Each map requests up to 250 committed records.
 

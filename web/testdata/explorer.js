@@ -584,13 +584,27 @@
     await sampleChoice("Continue");
     await sampleChoice("Register a named agent");
     await until("practice setup boundary", () => sampleText().includes("Opening live setup ends practice"));
-    await sampleChoice("Finish practice");
-    await until(
-      "leave practice",
-      () =>
-        document.activeElement === button("Quick tour") &&
-        search.value === "Atlas",
-    );
+    await sampleChoice("Leave practice and open live setup ↗");
+    const enroll = await until("live chooser without sample selections", () =>
+      document.activeElement.matches(".wizard-modal") && find('[data-setup="enroll"]'));
+    enroll.click();
+    const identity = await until("blank registration", () =>
+      document.activeElement.matches('[aria-labelledby="registration-title"]') && find("#register-name"));
+    if (identity.value || find("#register-bio").value || find("#register-provider").value)
+      throw Error("Practice choices appeared in live setup");
+    enterSample(identity, "Studio notes");
+    (await until("registration next", () => button("Next"))).click();
+    await until("registration access explanation", () =>
+      find(".wizard-body")?.textContent.includes("Registration does not approve access"));
+    button("Back").click();
+    await until("return to identity", () =>
+      document.activeElement.matches('.wizard-step[aria-current="step"]') &&
+      find("#register-name")?.value === "Studio notes");
+    button("Cancel").click();
+    await until("leave registration without losing context", () =>
+      document.activeElement === find('[data-tour="connect"]') &&
+      search === find('[data-tour="search"]') && search.value === "Atlas" &&
+      find("aside blockquote")?.textContent.includes("Original finding"));
     button("Quick tour").click();
     (
       await until("sharing practice", () => button("Practice sharing safely →"))
