@@ -738,18 +738,7 @@ export function watchContributorNames(sse, authors, show, clear) {
   return readEvidence(sse, read, show, clear, { repeat: "directory" });
 }
 
-// Cover the initial request and every retry as well as displayed evidence.
-// A late response from before a disconnect must never repopulate the dialog.
-function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  let timer,
-    snapshot = JSON.stringify(initial);
-  function invalidate() {
-    if (signal.aborted) return;
-    stop();
-    unavailable();
-  }
+function onEvidenceLoss(sse, invalidate, signal) {
   function visibility() {
     if (document.hidden) invalidate();
   }
@@ -766,10 +755,49 @@ function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
   window.addEventListener("offline", invalidate, { signal });
   window.addEventListener("pagehide", invalidate, { signal });
   document.addEventListener("visibilitychange", visibility, { signal });
+  signal.addEventListener("abort", () => off.forEach((cancel) => cancel()));
+  visibility();
+}
+
+// A card can also open from task creation, outside the board. Retire the
+// entire editor on interruption; retry mounts a fresh read, never a write.
+export function TaskCardReview({ sse, children }) {
+  const [lost, hide] = useState(false);
+  const retry = useRef();
+  useLayoutEffect(() => {
+    if (lost) {
+      retry.current.focus();
+      return;
+    }
+    const c = new AbortController();
+    onEvidenceLoss(sse, () => hide(true), c.signal);
+    return () => c.abort();
+  }, [lost, sse]);
+  if (!lost) return children;
+  return html`<p role="alert">
+      This review was interrupted. Check the current task before repeating any change.
+    </p>
+    <button ref=${retry} onClick=${() => {
+      retry.current.closest("dialog")?.querySelector("h2")?.focus();
+      hide(false);
+    }}>Check task again</button>`;
+}
+
+// Cover the initial request and every retry as well as displayed evidence.
+// A late response from before a disconnect must never repopulate the dialog.
+function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer,
+    snapshot = JSON.stringify(initial);
+  function invalidate() {
+    if (signal.aborted) return;
+    stop();
+    unavailable();
+  }
   function stop() {
     clearTimeout(timer);
     controller.abort();
-    off.splice(0).forEach((cancel) => cancel());
   }
   async function check() {
     if (signal.aborted) return;
@@ -797,8 +825,9 @@ function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
       }
     }
   }
-  if (document.hidden) invalidate();
-  else if (initial !== undefined) timer = setTimeout(check, 15000);
+  onEvidenceLoss(sse, invalidate, signal);
+  if (signal.aborted) return stop;
+  if (initial !== undefined) timer = setTimeout(check, 15000);
   else check();
   return stop;
 }
@@ -1204,7 +1233,8 @@ function MessageSearch({
   // Keep a held page in place. New arrivals may coexist with the original
   // rows, but a changed or missing row invalidates the whole reading.
   useLayoutEffect(() => {
-    if (!index.length) return;
+    // An empty search can still expose a source, participants or a handoff.
+    if (!index.length && !record && !page.pair && !page.participant) return;
     const rows = index.map((item) => item.message);
     return watchEvidence(
       sse,
@@ -1471,6 +1501,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
           retryPath: scope || kind !== "task" ? attempt.path : undefined,
           retryScan: attempt.scan,
         }),
+      { repeat: kind === "task" && !scope },
     );
   }, [attempt, kind, target, pair, participant, card, scope, sse]);
   useLayoutEffect(() => {
@@ -1577,7 +1608,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
     ${
       record &&
       !card &&
-      (!(scope || (readSource && kind === "messages")) || state.data) &&
+      state.data &&
       !state.failed &&
       html`<p>${record.content}</p>
         <small
@@ -1592,7 +1623,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "Couldn’t load records. Check dashboard access and try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
               ${
@@ -1618,7 +1649,11 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
     class="mx-evidence"
     ref=${dialog}
     aria-labelledby="mx-evidence-title"
-    onClose=${close}
+    onClose=${(event) => {
+      // An interrupted board unmounts its child dialog. Its queued close
+      // must not trigger a new read before the connection is restored.
+      if (event.currentTarget.isConnected && event.target === event.currentTarget) close();
+    }}
   >
     ${body}
     ${

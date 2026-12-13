@@ -12,7 +12,7 @@ import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { MemoryExplorer } from './memory-explorer.js?v=12';
-import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
+import { Evidence, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
@@ -14587,7 +14587,7 @@ function ExplorerPage({ sse, panelOpen }) {
         return () => off.forEach(stop => stop?.());
     }, [sse]);
     return html`
-        <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
+        <${TaskCardContext.Provider} value=${record => html`<${TaskCardReview} sse=${sse}><${TasksPage} sse=${sse} focusRecord=${record} /></${TaskCardReview}>`}>
         <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${(check, view = 'choose', target) => setSetup({ view, check, target })} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />

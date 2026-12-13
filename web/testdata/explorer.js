@@ -1055,6 +1055,16 @@
       !entries[2].textContent.includes("Completed by Aster")
     )
       throw Error("Task closer or subsequent handoff missing");
+    window.dispatchEvent(new Event("offline"));
+    await until("offline ownership closes the old history", () =>
+      find(".mx-evidence [role=alert]") && !find(".mx-changes") &&
+      document.activeElement === find("#mx-evidence-title"),
+    );
+    window.dispatchEvent(new Event("online"));
+    button("Try again").click();
+    await until("rechecked ownership", () =>
+      find(".mx-changes")?.textContent.includes("Completed by Aster"),
+    );
     button("Older changes").click();
     await until("earlier assignments", () =>
       find(".mx-changes")?.querySelectorAll("li").length === 4 &&

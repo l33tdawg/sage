@@ -3040,6 +3040,73 @@ const handoffEvent = {
   next_status: "in_progress",
 };
 
+test("ownership, empty handoff results and direct cards retire on interruption", async ({ page }) => {
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  const current = {
+    memory_id: taskId, submitting_agent: "Lin", domain_tag: "Design",
+    task_status: "in_progress", assignee: "Mira", notices: [],
+    changes: [handoffEvent], content: "[TASK] Private card details",
+    created_at: "2026-01-01T00:00:00Z",
+  };
+  let denied = false;
+  const writes = [];
+  await page.route("**/tasks/*/**", (r) => {
+    if (r.request().method() !== "GET") {
+      writes.push(r.request().method());
+      return r.abort();
+    }
+    return denied ? r.fulfill({ status: 403 }) : r.fulfill({ json: current });
+  });
+  await page.route("**/dashboard/pipeline?**", (r) => r.fulfill({ json: {
+    items: [], has_more: false,
+    participant: { agent_id: "Atlas", direction: "conversation", peer_id: "Mira" },
+  } }));
+  await page.getByText("Task ownership", { exact: true }).click();
+  const d = page.locator("dialog.mx-evidence");
+  const button = (name) => d.getByRole("button", { name, exact: true });
+  const interrupt = () => page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(d).toContainText("Mira");
+  await interrupt();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Mira");
+  await button("Try again").press("Enter");
+  await button("Search handoff messages").press("Enter");
+  await expect(d).toContainText("Atlas ↔ Mira");
+  await interrupt();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Atlas ↔ Mira");
+  await button("Back to ownership").press("Enter");
+  await button("Open board card").press("Enter");
+  await expect(d).toContainText("Private card details");
+  await page.evaluate(() => window.feed.onerror());
+  await expect(button("Check task again")).toBeFocused();
+  await expect(d).not.toContainText("Private card details");
+  denied = true;
+  await button("Check task again").press("Enter");
+  await expect(d.getByRole("alert")).toContainText("unavailable");
+  await expect(d).not.toContainText("Mira");
+  expect(writes).toEqual([]);
+});
+
+test("ownership history requires a fresh review when the assignee changes", async ({ page }) => {
+  await page.clock.install();
+  await open(page, evidenceGraph);
+  let assignee = "Mira";
+  await page.route(`**/tasks/${taskId}/ownership`, (r) => r.fulfill({ json: {
+    memory_id: taskId, submitting_agent: "Lin", domain_tag: "Design",
+    task_status: "planned", assignee, notices: [],
+  } }));
+  await page.getByText("Task ownership", { exact: true }).click();
+  const d = page.getByRole("dialog");
+  await expect(d).toContainText("Mira");
+  assignee = "Rivet";
+  await page.clock.fastForward(15500);
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText(/Mira|Rivet/);
+  await d.getByRole("button", { name: "Try again" }).click();
+  await expect(d).toContainText("Rivet");
+});
+
 test("handoff message periods preserve delivery and text filters and reject missing or incorrect bounds", async ({
   page,
 }) => {
