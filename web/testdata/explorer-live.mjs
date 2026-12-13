@@ -18,6 +18,7 @@ import { execFile, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
+const sdk = process.argv[3] === "--message-sdk";
 const mixed = process.argv[3] === "--mixed";
 const overlap = process.argv[3] === "--overlap";
 const locking = process.argv[3] === "--lock";
@@ -30,7 +31,7 @@ const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
 if (
   process.argv.length !==
-  (mixed || (messages && process.argv[4])
+  (sdk || mixed || (messages && process.argv[4])
     ? 5
     : locking ||
         encrypted ||
@@ -45,7 +46,7 @@ if (
       : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --mixed <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages [older-client], --handoff, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --mixed <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages [older-client], --message-sdk <v11-python-src>, --handoff, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -266,13 +267,14 @@ try {
   } else if (health) {
     const { exerciseHealth } = await import("./explorer-live-health.mjs");
     await exerciseHealth(a, restart);
-  } else if (messages) {
+  } else if (messages || sdk) {
     const { exerciseMessages } = await import("./explorer-live-messages.mjs");
     await exerciseMessages(
       a,
       binary,
       restart,
-      process.argv[4] && resolve(process.argv[4]),
+      !sdk && process.argv[4] && resolve(process.argv[4]),
+      sdk && resolve(process.argv[4]),
     );
   } else if (handoff) {
     const { exerciseHandoff } = await import("./explorer-live-handoff.mjs");

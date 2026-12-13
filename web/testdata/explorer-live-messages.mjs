@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { api, mcp, openMap } from "./explorer-live-flow.mjs";
 
 // Both peers belong to the temporary home created by explorer-live.mjs.
 // Only the local agent process accepts and completes a request.
-export async function exerciseMessages(n, binary, restart, older) {
+export async function exerciseMessages(n, binary, restart, older, sdk) {
   const sender = (name, args = {}) => mcp(binary, n, name, args);
   const receiver = (
     name,
@@ -50,6 +53,51 @@ export async function exerciseMessages(n, binary, restart, older) {
   const button = (name) => n.page.getByRole("button", { name, exact: true });
   const dialog = () => n.page.locator("dialog.mx-evidence");
   const lookup = () => dialog().getByRole("searchbox");
+  if (sdk) {
+    const here = fileURLToPath(new URL(".", import.meta.url));
+    const python = join(here, "../../sdk/python");
+    const run = async (src, phase) => {
+      const { stdout } = await promisify(execFile)(
+        process.env.SAGE_TEST_PYTHON || join(python, ".venv/bin/python"),
+        ["-I", "-B", join(here, "explorer-live-sdk.py"), src, phase, to],
+        { cwd: n.home, env: n.env, timeout: 30000 },
+      );
+      return JSON.parse(stdout);
+    };
+    const current = join(python, "src");
+    const first = await run(sdk, "send");
+    console.log("v11 receipt:", first.outcome);
+    const { id } = await run(current, "recover");
+    assert.equal(id, first.id);
+    await openHistory();
+    await lookup().fill(id);
+    const row = () => dialog().locator("details").filter({ hasText: id });
+    await expect(row().locator("summary")).toContainText("pending");
+    await restart(n);
+    assert.equal((await run(current, "reply")).id, id);
+    assert.equal((await run(sdk, "verify")).id, id);
+    await openHistory();
+    await expect(dialog().locator(".mx-totals")).toContainText("1 retained");
+    await expect(row().locator("summary")).toContainText("completed");
+    await row().locator("summary").click();
+    await expect(row()).toContainText("Observatory sample 121");
+    await expect(row()).toContainText("Sample accepted 121");
+    await button("Inspect completion").click();
+    await expect(row().locator(".mx-completion")).toContainText(
+      "Claimed by · " + to,
+    );
+    const timed = await run(sdk, "timed");
+    assert.notEqual(timed.id, id);
+    assert.equal((await run(current, "fresh")).id, timed.id);
+    await openHistory();
+    await expect(dialog().locator(".mx-totals")).toContainText("3 retained");
+    await expect(dialog().locator("details")).toHaveCount(3);
+    await expect(row()).toHaveCount(1);
+    console.log(
+      "PASS: Python SDK recovery, reply attribution and one entry per durable or timed send",
+    );
+    return;
+  }
   const noteText = "Disposable review notice";
   const question = "What was the sample total?";
   const answer = "The sample total was 417.";

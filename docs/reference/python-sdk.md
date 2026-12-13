@@ -1251,6 +1251,15 @@ exact retry returns the original `message_id`; reusing the key for different
 content is HTTP 409. Omitted/`None`/`0` `ttl_minutes` is durable until handled;
 pass 1–1440 only to request explicit expiry.
 
+In the v12 preview, both Python clients return `retention="durable_until_handled"`
+and `expires_at=None` for a durable send. Timed sends have an `expires_at`
+timestamp and `retention=None`. The Python SDK at v11.26.1 required a timestamp
+even on a successful durable send. A missing `expires_at` validation error
+therefore does **not** establish failure. Upgrade the client and repeat the
+identical request under the same sender identity with the same idempotency
+key. Check `message_id` and `idempotent_replay`. Using a new key could send
+another copy. See `MessageSendResponse` in `sdk/python/src/sage_sdk/models.py`.
+
 `require_encrypted_storage=True` includes that exact boolean in the signed JSON
 body and requests the server's atomic encrypted-storage admission guard. False
 is omitted, preserving the legacy body; non-booleans raise `TypeError` before
