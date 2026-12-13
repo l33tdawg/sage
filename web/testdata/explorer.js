@@ -1589,6 +1589,23 @@
     await until("live activity uses verified memory and event counts", () =>
       ["Memory committed · Cedar", "Block minted · #42", "Proposal submitted", "Memory recall · 2 results", "Message queued"]
         .every(label => feed.textContent.includes(label)) && !feed.textContent.includes("unverified text"));
+    const checkPower = await until("scheduled validator change", () =>
+      feed.querySelector('[aria-label="Check voting power · #376"]'),
+    );
+    checkPower.click();
+    await until("current validator list matches the scheduled change", () =>
+      find(".mx-health")?.textContent.includes("This list covers the scheduled block."),
+    );
+    find(".nh-validators summary").click();
+    await until("voting power from activity", () =>
+      find(".nh-validators li")?.textContent.includes("Voting power · 21"),
+    );
+    find(".mx-health header button:last-child").click();
+    await until("return to live change", () =>
+      document.activeElement === checkPower && !find(".mx-health"),
+    );
+    if (!currentCanvas.isConnected || !find("aside blockquote").textContent.includes("Second review"))
+      throw Error("Voting power check reset the investigation");
     feed.querySelector(".mx-live-toggle").click();
     await until("live map counts", () => counts()?.includes("4 memories"));
     await until(

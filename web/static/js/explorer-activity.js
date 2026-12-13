@@ -83,13 +83,23 @@ function entry(type, event, sequence) {
   return { group, label, key, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
 }
 
-export function ExplorerActivity({ sse, snapshot, inspect, checkRoster }) {
+export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }) {
   const [rows, publish] = useState([]);
   const [held, hold] = useState(null);
   const [filter, choose] = useState("");
   const [online, connect] = useState(sse.connected && !document.hidden);
   const summary = useRef();
   const [expanded, expand] = useState(false);
+  const rosterOpener = useRef(null);
+  useLayoutEffect(() => {
+    if (paused || !rosterOpener.current) return;
+    // A burst can evict the opener before the native dialog restores focus.
+    // Leave focus alone if the browser or the user already moved it.
+    const opener = rosterOpener.current;
+    rosterOpener.current = null;
+    if (document.activeElement === document.body)
+      (opener.isConnected ? opener : summary.current)?.focus();
+  }, [paused]);
   useLayoutEffect(() => {
     let sequence = 0, buffer = [], timer, live = sse.connected && !document.hidden;
     function reset(connected) {
@@ -143,6 +153,7 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster }) {
     if (expanded && e.block?.effective && checkRoster)
       return html`<button type="button" aria-label=${"Check voting power · #" + e.block.effective}
         onClick=${event => {
+          rosterOpener.current = event.currentTarget;
           event.currentTarget.focus({ preventScroll: true });
           checkRoster(e.block.effective);
         }}>Check voting power</button>`;

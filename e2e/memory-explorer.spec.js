@@ -5991,14 +5991,15 @@ async function healthPanel(page) {
 
 test("live validator change compares the scheduled height with fresh voting power", async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 780 });
-  const { panel, data, refresh } = await healthPanel(page);
-  await page.evaluate(() => {
-    window.feed.onopen();
+  const { panel, data, refresh, send } = await healthPanel(page);
+  const notify = () => page.evaluate(() => {
     window.feed.dispatchEvent(new MessageEvent("block", {
       data: JSON.stringify({ data: { height: "543", transactions: 0, validator_update: true,
         block_hash: "AB".repeat(32), block_time: "2026-01-01T00:00:00Z" } }),
     }));
   });
+  await page.evaluate(() => window.feed.onopen());
+  await notify();
   await page.locator(".mx-live-toggle").press("Enter");
   const check = page.getByRole("button", { name: "Check voting power · #545" });
   await check.press("Enter");
@@ -6012,10 +6013,26 @@ test("live validator change compares the scheduled height with fresh voting powe
   await expect(panel).toContainText("Voting power may have changed again");
   data["chain/validators"] = 403;
   await refresh();
-  await expect(panel.locator("p[role=status]").first()).not.toContainText("Voting power may have changed again");
+  await expect(panel.locator("p[role=status]").first()).toContainText("Access denied");
   await expect(panel).not.toContainText("9007199254740997");
   await page.keyboard.press("Escape");
   await expect(check).toBeFocused();
+
+  await check.press("Enter");
+  await expect(panel).toBeVisible();
+  await send(...Array(101).fill("recall"));
+  await expect(page.locator(".mx-live-body li")).toHaveCount(100);
+  await expect(page.locator(".mx-live-body")).not.toContainText("Check voting power");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".mx-live-toggle")).toBeFocused();
+
+  await notify();
+  await check.press("Enter");
+  await expect(panel).toBeVisible();
+  await send("access");
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator(".mx-live-body")).not.toContainText("Check voting power");
+  await expect(page.locator(".mx-live-toggle")).toBeFocused();
 });
 
 test("node health keeps the map date, distinguishes idle from pending and handles disabled federation", async ({
