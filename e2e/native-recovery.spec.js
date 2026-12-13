@@ -17,6 +17,14 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
   await page.goto(pageURL.href);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toHaveText("Connecting to SAGE");
+  await page.evaluate(() => { location.hash = "dashboard-delayed"; });
+  await expect(heading).toHaveText("The dashboard hasn’t opened");
+  await expect(heading).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Try opening the dashboard again" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(heading).toHaveText("Connecting to SAGE");
+  await expect(heading).toBeFocused();
   for (const [state, title] of [
     ["slow-start", "SAGE is taking longer to start"],
     ["unavailable", "Waiting for SAGE to reconnect"],

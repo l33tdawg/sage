@@ -2,12 +2,21 @@
 window.addEventListener("load", async () => {
   const report = (text) =>
     window.webkit.messageHandlers.result.postMessage(text);
-  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+  const frame = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error(
+      "No recovery frame · visibility: " + document.visibilityState,
+    )), 3000);
+    requestAnimationFrame(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
   try {
     for (const state of [
       "locked",
       "draining",
       "slow-start",
+      "dashboard-delayed",
       "unavailable",
       "retrying",
       "exhausted",
@@ -44,6 +53,16 @@ window.addEventListener("load", async () => {
       }
       if (document.documentElement.scrollWidth > innerWidth + 1)
         throw Error("Recovery requires horizontal scrolling: " + state);
+      if (state === "dashboard-delayed") {
+        const retry = shown[0].querySelector("a");
+        retry.focus();
+        if (document.activeElement !== retry || !retry.offsetWidth)
+          throw Error("Dashboard retry unavailable");
+        retry.click();
+        await frame();
+        if (location.hash !== "#retry-dashboard")
+          throw Error("Dashboard retry left recovery");
+      }
     }
     report("PASS: Explorer WebKit");
   } catch (error) {

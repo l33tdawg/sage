@@ -67,7 +67,7 @@ header {
 #starting, .state:target { display: block; }
 body:has(.state:target) #starting:not(:target) { display: none; }
 body:has(:is(#locked, #draining, #incompatible, #retrying):target) #support { display: none; }
-body:has(:is(#slow-start, #failed, #exhausted):target) #support p:first-of-type { display: none; }
+body:has(:is(#dashboard-delayed, #slow-start, #failed, #exhausted):target) #support p:first-of-type { display: none; }
 aside { border-radius: 0 0 1rem 1rem; border-top: 0; font-size: .9375rem; }
 h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.18; }
 h2 { margin: 0; font-size: 1.05rem; }

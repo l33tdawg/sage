@@ -43,6 +43,7 @@ impl OriginPin {
 enum RecoveryView {
     Starting,
     SlowStart,
+    DashboardDelayed,
     Locked,
     Draining,
     Failed,
@@ -57,6 +58,7 @@ impl RecoveryView {
         match self {
             Self::Starting => "starting",
             Self::SlowStart => "slow-start",
+            Self::DashboardDelayed => "dashboard-delayed",
             Self::Locked => "locked",
             Self::Draining => "draining",
             Self::Failed => "failed",
@@ -69,7 +71,16 @@ impl RecoveryView {
 }
 
 #[derive(Default)]
+enum DashboardLoad {
+    #[default]
+    Idle,
+    Opening(Instant),
+    AwaitingRetry,
+}
+
+#[derive(Default)]
 struct ShellSession {
+    dashboard: DashboardLoad,
     pin: Option<OriginPin>,
     generation: Option<String>,
     attached: bool,
@@ -157,6 +168,7 @@ fn main() {
                     })?;
 
                 let nav_session = Arc::clone(&session);
+                let load_session = Arc::clone(&session);
                 let window =
                     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                         .title("SAGE")
@@ -168,6 +180,16 @@ fn main() {
                         .use_https_scheme(true)
                         .devtools(cfg!(debug_assertions))
                         .on_navigation(move |url| navigation_allowed(url, &nav_session))
+                        .on_page_load(move |_, page| {
+                            let mut state = load_session.lock().expect("shell session lock");
+                            if state
+                                .pin
+                                .as_ref()
+                                .is_some_and(|pin| url_matches_pin(page.url(), pin))
+                            {
+                                state.dashboard = DashboardLoad::Idle;
+                            }
+                        })
                         .on_new_window({
                             let external_session = Arc::clone(&session);
                             move |url, _| {
@@ -485,7 +507,7 @@ fn attach_ready<R: tauri::Runtime>(
     let pin = OriginPin::from_url(&origin);
 
     let current_url = window.url().ok();
-    let (should_navigate, route) = {
+    let destination = {
         let mut state = session.lock().expect("shell session lock");
         remember_current_route(&mut state, current_url.as_ref());
         let changed = !state.attached
@@ -496,22 +518,50 @@ fn attach_ready<R: tauri::Runtime>(
         state.attached = true;
         state.recovery_view = None;
         state.browser_fallback = None;
-        let route = state
-            .pending_routes
-            .pop_front()
-            .or_else(|| changed.then(|| state.last_route.clone()).flatten());
-        if let Some(route) = &route {
-            state.last_route = Some(route.clone());
-        }
-        (changed || route.is_some(), route)
+        dashboard_destination(
+            &mut state,
+            &pin,
+            changed,
+            current_url.as_ref(),
+            Instant::now(),
+        )
     };
 
-    if should_navigate {
-        let url = pinned_ui_url(&pin, route.as_deref());
+    if let Some(url) = destination {
         if window.navigate(url).is_err() {
             show_recovery(app, session, RecoveryView::Unavailable, None);
         }
     }
+}
+
+// navigate() accepts the request before WebKit commits the page. If the
+// local recovery document is still showing, offer help without reloading a
+// working dashboard or sending the user back through service startup.
+fn dashboard_destination(
+    state: &mut ShellSession,
+    pin: &OriginPin,
+    changed: bool,
+    current: Option<&Url>,
+    now: Instant,
+) -> Option<Url> {
+    let local = current.filter(|url| bundled_asset_url(url));
+    let retry = matches!(state.dashboard, DashboardLoad::AwaitingRetry)
+        && local.and_then(Url::fragment) == Some("retry-dashboard");
+    if changed || retry || !state.pending_routes.is_empty() {
+        if let Some(route) = state.pending_routes.pop_front() {
+            state.last_route = Some(route);
+        }
+        state.dashboard = DashboardLoad::Opening(now);
+        return Some(pinned_ui_url(pin, state.last_route.as_deref()));
+    }
+    if let DashboardLoad::Opening(start) = state.dashboard
+        && local.is_some()
+        && now.duration_since(start) >= Duration::from_secs(10)
+    {
+        state.dashboard = DashboardLoad::AwaitingRetry;
+        return Some(recovery_url(RecoveryView::DashboardDelayed, None));
+    }
+    None
 }
 
 fn show_recovery<R: tauri::Runtime>(
@@ -542,6 +592,7 @@ fn show_recovery_with_browser<R: tauri::Runtime>(
             || state.browser_fallback != browser_fallback;
         state.pin = None;
         state.attached = false;
+        state.dashboard = DashboardLoad::Idle;
         if let Some(generation) = generation {
             state.generation = Some(generation);
         }
@@ -755,6 +806,38 @@ fn valid_route(route: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_retry_waits_for_user_and_keeps_the_requested_route() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(10);
+        let pin = OriginPin::from_url(&Url::parse("http://127.0.0.1:41234").unwrap());
+        let mut state = ShellSession::default();
+        state.pending_routes.push_back("/settings".into());
+        let connecting = recovery_url(RecoveryView::Starting, None);
+        let destination = pinned_ui_url(&pin, Some("/settings"));
+        assert_eq!(
+            dashboard_destination(&mut state, &pin, true, Some(&connecting), now),
+            Some(destination.clone())
+        );
+        assert!(dashboard_destination(&mut state, &pin, false, Some(&connecting), now).is_none());
+        assert!(
+            dashboard_destination(&mut state, &pin, false, Some(&destination), later).is_none()
+        );
+        let help = recovery_url(RecoveryView::DashboardDelayed, None);
+        assert_eq!(
+            dashboard_destination(&mut state, &pin, false, Some(&connecting), later),
+            Some(help.clone())
+        );
+        assert!(dashboard_destination(&mut state, &pin, false, Some(&help), later).is_none());
+        let mut retry = help;
+        retry.set_fragment(Some("retry-dashboard"));
+        assert_eq!(
+            dashboard_destination(&mut state, &pin, false, Some(&retry), later),
+            Some(destination)
+        );
+        assert!(dashboard_destination(&mut state, &pin, false, Some(&retry), later).is_none());
+    }
 
     #[test]
     fn startup_messages_survive_missed_polls_until_service_recovers() {

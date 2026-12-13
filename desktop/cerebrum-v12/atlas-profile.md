@@ -202,6 +202,19 @@ seconds, then close it. Expect one launch marker in the test log and no
 only. This tests the native window without a running service; it does not
 measure a real daemon's startup time or exercise an installed package.
 
+**Dashboard handoff.** On December 13, 2026, a disposable Mac build
+exercised the shell's ready-state navigation with a fixed test service
+address, a queued Settings route and a loopback HTTP fixture. The first
+`/ui/` request returned 204 (no document). The recovery page offered
+**Try opening the dashboard again** after ten seconds. A scripted click
+after checking heading focus and control layout triggered the only other
+request, which returned 200 and reported `#/settings`. This passed at
+normal and 200% WebKit zoom. At 200% the viewport measured 590 × 384 CSS
+pixels, with the link inside the viewport and no horizontal overflow.
+This checks layout and navigation, not daemon startup, actual screen
+presentation or VoiceOver. The separate Swift recovery sweep reported
+a hidden document on a locked Mac and needs an unlocked desktop rerun.
+
 **Shell crash and shutdown samples**
 
 | Scenario | Expected behavior | Mac observation, December 13, 2026 |
