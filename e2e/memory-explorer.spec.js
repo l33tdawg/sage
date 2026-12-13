@@ -7787,6 +7787,67 @@ for (const live of [false, true]) {
   );
 }
 
+test("guided sharing practice keeps sample choices offline and explains overlapping access", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 350, height: 690 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, graph);
+  await page.getByRole("searchbox").fill("Atlas");
+  const requests = [];
+  await page.route("**/v1/**", (r) => {
+    requests.push(r.request().url());
+    return r.abort();
+  });
+  const start = page.getByRole("button", { name: "Quick tour" });
+  const dialog = page.getByRole("dialog");
+  const button = (name) => dialog.getByRole("button", { name });
+  const box = (name) => dialog.getByRole("checkbox", { name });
+  const next = button("Continue");
+  async function position() {
+    await expect(dialog.getByRole("heading", { level: 2 })).toBeFocused();
+    expect(
+      await dialog
+        .locator(".mx-practice-body")
+        .evaluate((body) => body.scrollWidth <= body.clientWidth + 1),
+    ).toBe(true);
+  }
+  await start.press("Enter");
+  await button("Practice sharing safely").press("Enter");
+  await position();
+  await box("Read all of Finance").press("Space");
+  await box("Read training budget").press("Space");
+  await expect(dialog).toContainText("Payroll: Read through Finance");
+  await expect(next).toBeDisabled();
+  await box("Read all of Finance").press("Space");
+  await expect(dialog).toContainText("Payroll: Off");
+  await next.press("Enter");
+  await position();
+  await expect(box("Save here")).toBeDisabled();
+  await box("Offer Copy").press("Space");
+  await expect(next).toBeDisabled();
+  await box("Save here").press("Space");
+  await next.press("Enter");
+  await position();
+  await box("Read").press("Space");
+  await expect(dialog).toContainText("Copy offer: Off");
+  await next.press("Enter");
+  await position();
+  await button("Nothing from North").press("Enter");
+  await expect(button("Finish practice")).toBeDisabled();
+  await button("The copy already saved").press("Enter");
+  await expect(dialog).toContainText("earlier backups");
+  await button("Finish practice").press("Enter");
+  await expect(start).toBeFocused();
+  await expect(page.getByRole("searchbox")).toHaveValue("Atlas");
+  await start.press("Enter");
+  await button("Practice sharing safely").press("Enter");
+  await expect(box("Read training budget")).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  expect(requests).toEqual([]);
+});
+
 test("guided practice keyboard exit clears the sample and opens the real setup chooser only by request", async ({
   page,
 }) => {

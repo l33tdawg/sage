@@ -410,6 +410,50 @@
         search.value === "Atlas",
     );
     button("Quick tour").click();
+    (
+      await until("sharing practice", () => button("Practice sharing safely →"))
+    ).click();
+    const sampleSetting = (label) =>
+      [...document.querySelectorAll(".mx-sharing-sample label")]
+        .find((el) => el.textContent.trim() === label)
+        ?.querySelector("input:not(:disabled)");
+    async function choose(label) {
+      (await until(label, () => sampleSetting(label))).click();
+    }
+    async function advance() {
+      (
+        await until("continue sharing", () =>
+          find(".mx-practice .mx-primary:not(:disabled)"),
+        )
+      ).click();
+    }
+    await choose("Read all of Finance");
+    await choose("Read training budget");
+    await until(
+      "broader choice still includes payroll",
+      () =>
+        find(".mx-practice")?.textContent.includes(
+          "Payroll: Read through Finance",
+        ) && find(".mx-practice .mx-primary:disabled"),
+    );
+    await choose("Read all of Finance");
+    await advance();
+    await choose("Offer Copy");
+    await choose("Save here");
+    await advance();
+    await choose("Read");
+    await advance();
+    (
+      await until("retained copy", () => button("The copy already saved"))
+    ).click();
+    (await until("finish sharing", () => button("Finish practice"))).click();
+    await until(
+      "leave sharing practice",
+      () =>
+        document.activeElement === button("Quick tour") &&
+        search.value === "Atlas",
+    );
+    button("Quick tour").click();
     await until("guided map", () => find(".mx-tour[open] .mx-primary"));
     for (let step = 0; step < 10; step++) {
       const spot = find(".mx-spot").getBoundingClientRect();

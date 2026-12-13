@@ -76,12 +76,6 @@ function Practice({ finish, setup }) {
   const [i, step] = useState(0),
     [answers, set] = useState({});
   const change = (key, value) => set((prev) => ({ ...prev, [key]: value }));
-  const title = useRef();
-  useLayoutEffect(() => {
-    const el = title.current;
-    el.closest(".mx-practice-body").scrollTop = 0;
-    el.focus({ preventScroll: true });
-  }, [i]);
   function choice(key, value, text) {
     return html`<button
       aria-pressed=${answers[key] === value}
@@ -244,13 +238,41 @@ function Practice({ finish, setup }) {
       : "",
     "Finishing returns you to your workspace without changing any settings.",
   ][i];
+  return html`<${PracticeFrame}
+    titleText="Inbox study"
+    steps=${steps}
+    i=${i}
+    step=${step}
+    ok=${ok}
+    feedback=${feedback}
+    finish=${finish}
+    >${exercise()}<//
+  >`;
+}
+
+function PracticeFrame({
+  titleText,
+  steps,
+  i,
+  step,
+  ok,
+  feedback,
+  finish,
+  children,
+}) {
+  const title = useRef();
+  useLayoutEffect(() => {
+    const el = title.current;
+    el.closest(".mx-practice-body").scrollTop = 0;
+    el.focus({ preventScroll: true });
+  }, [i]);
   return html`<div class="mx-row mx-case-top">
       <strong>Practice · Sample data</strong
       ><button onClick=${finish}>End practice</button>
     </div>
     <div class="mx-practice-body">
       <div class="mx-case-guide">
-        <small>Inbox study · Step ${i + 1} of ${steps.length}</small>
+        <small>${titleText} · Step ${i + 1} of ${steps.length}</small>
         <progress
           max=${steps.length}
           value=${i + 1}
@@ -260,7 +282,7 @@ function Practice({ finish, setup }) {
         <p id="mx-coach-body">${steps[i][1]}</p>
       </div>
       <section class="mx-case-example" aria-label="Sample exercise" key=${i}>
-        ${exercise()}
+        ${children}
       </section>
       <div role="status" class="mx-case-note">${feedback}</div>
     </div>
@@ -276,3 +298,129 @@ function Practice({ finish, setup }) {
     </div>`;
 }
 export { Practice };
+
+const sharingSteps = [
+  [
+    "Share one topic",
+    "Let South look up the training budget without sharing payroll or offering copies. These sample networks are already connected. No other sharing rules apply.",
+  ],
+  [
+    "Agree to keep a copy",
+    "South needs a copy of the training budget. Offer Copy on North, then choose Save here on South. Both sides must agree.",
+  ],
+  [
+    "Stop sharing",
+    "South saved a copy. On North, clear Read for the training budget. Keep the networks connected.",
+  ],
+  [
+    "Check what remains",
+    "North stopped sharing after South saved a copy. What can South still back up?",
+  ],
+];
+
+export function SharingPractice({ finish }) {
+  const [i, step] = useState(0);
+  const [department, setDepartment] = useState(false);
+  const [budget, setBudget] = useState(false);
+  const [offer, setOffer] = useState(false);
+  const [accept, setAccept] = useState(false);
+  const [stop, setStop] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const ready = [
+    budget && !department,
+    offer && accept,
+    stop,
+    answer === "copy",
+  ][i];
+  const feedback = [
+    department
+      ? "Finance includes payroll and future topics. Clear Finance and choose just the training budget."
+      : budget
+        ? "South can look up eligible budget records. Its operator decides which agents can ask. Read alone adds nothing to a backup."
+        : "A domain is a group of memories. Choose the smallest group you need.",
+    accept
+      ? "Continue to save a sample copy on South. North still owns the original. South cannot change it."
+      : offer
+        ? "Copy includes Read. South can look up the record, but has not saved it yet."
+        : "Read alone allows live lookup. Only North can offer Copy.",
+    stop
+      ? "Read and Copy are off. The connection stays available. In a real network, check broader rules, shared agents and groups too."
+      : "Clearing Copy alone would still allow live lookup.",
+    answer === "copy"
+      ? "South can back up its saved copy. Ending sharing cannot erase that copy or earlier backups. Import won’t turn the copy into South’s original."
+      : answer
+        ? "Look at what South saved before sharing stopped. North still owns the original."
+        : "",
+  ][i];
+  const check = (label, checked, change, disabled = false) =>
+    html`<label>
+      <input
+        type="checkbox"
+        checked=${checked}
+        disabled=${disabled}
+        onChange=${(e) => change(e.target.checked)}
+      />
+      ${label}
+    </label>`;
+  return html`<${PracticeFrame}
+    titleText="Sharing"
+    steps=${sharingSteps}
+    i=${i}
+    step=${step}
+    ok=${ready}
+    feedback=${feedback}
+    finish=${finish}
+  >
+    <div class="mx-sharing-sample">
+      <small>North → South · Sample networks</small>
+      ${
+        i === 0 &&
+        html`<h3>North · What I share</h3>
+          ${check("Read all of Finance", department, setDepartment)}
+          ${check("Read training budget", budget, setBudget)}
+          <h3>What South can look up</h3>
+          <ul>
+            <li>Training budget: ${department || budget ? "Read" : "Off"}</li>
+            <li>Payroll: ${department ? "Read through Finance" : "Off"}</li>
+          </ul>`
+      }
+      ${
+        i === 1 &&
+        html`<h3>North · What I share</h3>
+          <p>Training budget · Read</p>
+          ${check("Offer Copy", offer, (value) => {
+            setOffer(value);
+            if (!value) setAccept(false);
+          })}
+          <h3>South · What I receive</h3>
+          ${check("Save here", accept, setAccept, !offer)}`
+      }
+      ${
+        i === 2 &&
+        html`<h3>North · Training budget</h3>
+          ${check("Read", !stop, (value) => setStop(!value))}
+          <p>Copy offer: ${stop ? "Off" : "On"}</p>
+          <p>South · Connected</p>`
+      }
+      ${
+        i === 3 &&
+        html`<h3>South · After sharing stops</h3>
+          <div class="mx-case-choices">
+            ${[
+              ["none", "Nothing from North"],
+              ["copy", "The copy already saved"],
+              ["all", "All future budget records"],
+            ].map(
+              ([key, label]) =>
+                html`<button
+                  aria-pressed=${answer === key}
+                  onClick=${() => setAnswer(key)}
+                >
+                  ${label}
+                </button>`,
+            )}
+          </div>`
+      }
+    </div>
+  <//>`;
+}

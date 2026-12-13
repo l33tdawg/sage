@@ -1,4 +1,4 @@
-import { Practice } from "./memory-practice.js?v=1";
+import { Practice, SharingPractice } from "./memory-practice.js?v=1";
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
@@ -186,7 +186,9 @@ function ExplorerTour(props) {
   const ref = useRef();
   const [steps, setSteps] = useState([]);
   const [i, setIndex] = useState(0);
-  const step = props.practice ? null : steps[i];
+  const [sharing, setSharing] = useState(false);
+  const practicing = sharing || props.practice;
+  const step = practicing ? null : steps[i];
   const action = useRef(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -258,28 +260,30 @@ function ExplorerTour(props) {
     }
   }
   return html`<dialog
-    class=${props.practice ? "mx-practice" : "mx-tour"}
+    class=${practicing ? "mx-practice" : "mx-tour"}
     ref=${ref}
     onCancel=${(e) => {
       e.preventDefault();
       end();
     }}
-    onKeyDown=${props.practice ? practiceKey : key}
+    onKeyDown=${practicing ? practiceKey : key}
     aria-labelledby="mx-coach-title"
     aria-describedby="mx-coach-body"
   >
     ${
-      props.practice
-        ? html`<${Practice}
-            finish=${() => end()}
-            setup=${() => {
-              action.current = ref.current
-                .closest(".memory-explorer")
-                .querySelector('[data-tour="connect"]');
-              end();
-            }}
-          />`
-        : html`<div class="mx-spot" aria-hidden="true"></div>`
+      sharing
+        ? html`<${SharingPractice} finish=${() => end()} />`
+        : props.practice
+          ? html`<${Practice}
+              finish=${() => end()}
+              setup=${() => {
+                action.current = ref.current
+                  .closest(".memory-explorer")
+                  .querySelector('[data-tour="connect"]');
+                end();
+              }}
+            />`
+          : html`<div class="mx-spot" aria-hidden="true"></div>`
     }
     ${
       step &&
@@ -296,6 +300,7 @@ function ExplorerTour(props) {
           <p id="mx-coach-body">${step.body}</p>
         </div>
         ${i === 0 && html`<button class="mx-try" onClick=${props.startPractice}>Practice with sample data →</button>`}
+        ${(i === 0 || step.element.dataset.tour === "networks") && html`<button class="mx-try" onClick=${() => setSharing(true)}>Practice sharing safely →</button>`}
         ${step.action && html`<button class="mx-try" onClick=${() => end(true)}>${step.action} <span aria-hidden="true">↗</span></button>`}
         <div class="mx-row">
           <button disabled=${i === 0} onClick=${() => setIndex(i - 1)}>
