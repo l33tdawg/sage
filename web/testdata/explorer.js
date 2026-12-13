@@ -498,6 +498,19 @@
       incoming.open && networkBoard.querySelector('.mx-evidence input[type="search"]').value === "Southern report");
     incoming.closest("dialog").close();
     await until("return to local inbox control", () => !networkBoard.querySelector(".mx-evidence"));
+    const localContacts = networkBoard.querySelector(".fc-contacts");
+    localContacts.open = true;
+    tool("Check agent visibility").click();
+    (await until("local visibility review shortcut", () => tool("Review connection settings"))).click();
+    await until("review the exact local agent from the map", () =>
+      document.activeElement === find(".fed-agent-review") &&
+      find(".fed-review-identity")?.textContent.includes("Local agent ID · Birch") &&
+      find(".fed-review-identity").textContent.includes("Network ID · south") &&
+      find(".fed-review-identity").textContent.includes("No unique eligible agent"));
+    if (find(".fed-directory .fed-agent-toggle")) throw Error("Substituted another local agent");
+    button("Open full directory").click();
+    await until("eligible roster restored", () =>
+      find(".fed-directory-agent")?.textContent.includes("Research desk"));
     button("Return to map").click();
     await until("return to domain controls", () =>
       document.activeElement === button("Browse domains"),

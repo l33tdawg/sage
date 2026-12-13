@@ -36,7 +36,7 @@ let exposure = { ...binding, mode: initialMode, agent_ids: initialMode === 'sele
 window.exposureRequests = [];
 window.rejectSave = false;
 window.visibilityRefreshes = 0;
-const fedAgentExposureGet = async () => { window.visibilityRefreshes++; return { remote_chain_id: 'amy-chain', exposure, agents }; };
+const fedAgentExposureGet = async () => { window.visibilityRefreshes++; return { remote_chain_id: 'amy-chain', exposure, agents: location.search.includes('missing=1') ? agents.slice(1) : agents }; };
 const fedAgentExposureSet = async (chain, body) => {
     window.exposureRequests.push({ chain, ...body });
     if (window.rejectSave || body.agent_ids.includes(stale.agent_id)) {
@@ -78,10 +78,13 @@ const fedAgentExportSet = async (chain, body) => {
 };
 const fedPipeContactsGet = async chain => ({ remote_chain_id: chain, owner_review: window.noReview ? '' : 'review-1', agent_owned_shareable_domains: ['design.mobile'], local_node_contacts: { contacts: exposure.mode === 'none' ? [] : contacts.filter(item => exposure.mode === 'all' || exposure.agent_ids.includes(item.agent_id)).slice(0, 20) }, local_contacts: { contacts: contacts.filter(a => window.exportsSent.some(x => x.agent_id === a.agent_id)) }, remote_known: true, remote_contacts: { contacts: [{ ...contacts[0], display_name: 'Amy helper', address: id('d') + '@amy' }] } });
 ${app.slice(start, end)}
-preact.render(html\`<\${FedPermissionsPanel}
+window.openAgentReview = agentReview => preact.render(html\`<\${FedPermissionsPanel}
     conn=\${{ remote_chain_id: 'amy-chain', peer_name: 'Aimee MAir', local_role: new URLSearchParams(location.search).get('role') || 'host' }}
+    agentReview=\${agentReview}
     localName="L33TDAWG-SAGE" connectionStatus=\${{ capabilities: ['federated-node-messaging-v1'] }}
     onRevoke=\${() => {}} />\`, document.getElementById('fixture'));
+const review = new URLSearchParams(location.search).get('review');
+window.openAgentReview(review ? {chain:'amy-chain', agentID:id(review), revision:7} : null);
 `;
 }
 
@@ -96,8 +99,64 @@ async function openVisibility(page, mode = 'none', extraQuery = '') {
         return route.fulfill({ contentType: relative.endsWith('.css') ? 'text/css' : 'application/javascript', body: await readFile(path.resolve('web/static', relative)) });
     });
     await page.goto('http://federation-visibility.test/?mode=' + mode + extraQuery);
-    await expect(page.getByRole('heading', { name: 'Agents across this connection' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: extraQuery.includes('review=') ? 'Review agent visibility' : 'Agents across this connection' })).toBeVisible();
 }
+
+test('map review isolates one exact agent and spells out the future enrollment change', async ({page}) => {
+    await page.setViewportSize({width: 360, height: 820});
+    await openVisibility(page, 'all', '&review=a');
+    await expect(page.getByRole('heading', { name: 'Review agent visibility' })).toBeFocused();
+    const editor = page.locator('.fed-directory');
+    await expect(editor).toContainText('Local agent ID · ' + 'a'.repeat(64));
+    await expect(editor).toContainText('Future agents will no longer appear automatically');
+    await expect(editor.getByRole('switch')).toHaveCount(1);
+    await expect(editor.getByText('Show all agents')).toHaveCount(0);
+    await editor.getByRole('switch').uncheck();
+    await editor.getByText('Discard').click();
+    await expect(editor.getByRole('switch')).toBeChecked();
+    expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+    expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await editor.getByRole('switch').uncheck();
+    await editor.getByText('Save visibility').click();
+    await expect.poll(() => page.evaluate(() => window.exposureRequests)).toEqual([
+        {chain:'amy-chain',mode:'selected',agent_ids:['b'.repeat(64),'c'.repeat(64)],expected_revision:7}
+    ]);
+});
+
+test('a previous draft or revision cannot be saved as a single-agent change', async ({page}) => {
+    await openVisibility(page);
+    const editor = page.locator('.fed-directory');
+    await editor.getByRole('switch').first().check();
+    await page.evaluate(() => window.openAgentReview({chain:'amy-chain',agentID:'b'.repeat(64),revision:7}));
+    await expect(editor).toContainText('Other unsaved changes exist');
+    await expect(editor.getByText('Save visibility')).toBeDisabled();
+    await expect(editor.getByText('Discard')).toBeDisabled();
+    await editor.getByText('Open full directory').click();
+    await expect(editor.getByRole('switch').first()).toBeChecked();
+    await editor.getByText('Discard').click();
+    await page.evaluate(() => window.openAgentReview({chain:'amy-chain',agentID:'a'.repeat(64),revision:6}));
+    await expect(editor).toContainText('saved visibility rule has changed');
+    await expect(editor.getByRole('switch')).toBeDisabled();
+    expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+});
+
+test('single-agent edits cannot also retire an absent saved agent', async ({page}) => {
+    await openVisibility(page, 'selected', '&review=b&missing=1');
+    const editor = page.locator('.fed-directory');
+    await expect(editor).toContainText('Some saved agents are missing');
+    await expect(editor.getByRole('switch')).toBeDisabled();
+    await expect(editor.getByText('Save visibility')).toBeDisabled();
+});
+
+test('a missing map agent never falls back to another directory entry', async ({page}) => {
+    await openVisibility(page, 'selected', '&review=e');
+    const editor = page.locator('.fed-directory');
+    await expect(editor).toContainText('No unique eligible agent');
+    await expect(editor.getByRole('switch')).toHaveCount(0);
+    await editor.getByText('Open full directory').click();
+    await expect(editor.getByRole('switch')).toHaveCount(3);
+    expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+});
 
 for (const role of ['host', 'guest']) test(`individual visibility saves the exact chosen agent as ${role}`, async ({ page }) => {
     const errors = [];

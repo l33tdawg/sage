@@ -7908,6 +7908,9 @@ input[type="range"]::-moz-range-thumb {
 .fed-directory-tabs button > span, .fed-visibility-filters button > span { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: color-mix(in srgb, var(--text-muted) 10%, transparent); }
 .fed-directory-tabs button > small { font-size: 10px; color: var(--accent); }
 .fed-directory-tabs button:focus-visible, .fed-visibility-filters button:focus-visible, .fed-directory-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fed-review-identity { display: grid; gap: 8px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.fed-review-identity code { font-size: 12px; white-space: normal; }
+.fed-review-identity .btn { justify-self: start; }
 .fed-directory-node { padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-secondary); min-width: 0; }
 .fed-directory-node-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .fed-directory-node-heading h4 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }

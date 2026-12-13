@@ -237,7 +237,7 @@ function VisibilityCheck({ conn, agentID, onManage }) {
             const eligible = included && Array.isArray(data.agents) && data.agents.some(a => a?.agent_id === agentID);
             const detail = !agentID ? '' : !included ? 'This agent is excluded by the rule.' :
                 eligible ? 'This agent is included by the rule.' : 'This agent’s eligibility could not be confirmed.';
-            setAnswer({ rule, detail, checked: new Date().toLocaleTimeString() });
+            setAnswer({ rule, detail, revision: policy.revision, checked: new Date().toLocaleTimeString() });
         } catch {
             if (!controller.signal.aborted) setAnswer({ failed: true });
         } finally {
@@ -253,7 +253,7 @@ function VisibilityCheck({ conn, agentID, onManage }) {
                 <p>${answer.detail} Saved discovery rule for <code>${chain}</code>Checked at ${answer.checked}.</p>
                 <p>Listing an agent helps others find it. Messaging and memory access have separate rules.</p>`}
         </div>
-        ${agentID && answer?.rule && html`<button class="btn" onClick=${() => onManage(conn)}>Review connection settings</button>`}
+        ${agentID && answer?.rule && html`<button class="btn" onClick=${() => onManage(conn, { agentID, revision: answer.revision })}>Review connection settings</button>`}
     </div>`;
 }
 

@@ -17880,7 +17880,7 @@ function TopicSharingCheck({ peerName, initialTopic, expanded, saved, draft, rem
 
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
-function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, incomingReview, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
+function FedPermissionsPanel({ conn, agentReview, pauseReceipt, reviewTopic, incomingReview, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
     const chain = conn.remote_chain_id;
     const peerName = conn.peer_name || 'Other SAGE';
     const automaticNodeMessaging = connectionStatus ? (connectionStatus.capabilities || []).includes('federated-node-messaging-v1') : null;
@@ -18876,7 +18876,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, incomingReview, 
                 save=${fedReaderRestrictionSet} confirm=${showConfirmation} />
             <${AccessGuide} />
         </section>`}
-		${roleKnown && html`<${FederationDirectory} key=${chain}
+		${roleKnown && html`<${FederationDirectory} key=${chain} agentReview=${agentReview}
             peerName=${peerName} localName=${localName} local=${localNodeContacts} remote=${remotePipeContacts}
             automatic=${automaticNodeMessaging}
             showSharing=${false}
@@ -19796,6 +19796,7 @@ function FederationPage({ navigation, target, sse } = {}) {
     }, [mode]);
 
     const [openChain, setOpenChain] = useState('');
+    const [agentReview, setAgentReview] = useState(null);
     const [reviewMissing, setReviewMissing] = useState(false);
     const reviewHeading = useRef(null);
     useEffect(() => {
@@ -20021,7 +20022,7 @@ function FederationPage({ navigation, target, sse } = {}) {
                     <div class="fed-conn-row">
                         <button class="fed-conn-main fed-conn-expand" aria-expanded=${openChain === c.remote_chain_id}
                             aria-controls=${`fed-connection-${c.remote_chain_id}`}
-                            onClick=${() => setOpenChain(openChain === c.remote_chain_id ? '' : c.remote_chain_id)}>
+                            onClick=${() => { setAgentReview(null); setOpenChain(openChain === c.remote_chain_id ? '' : c.remote_chain_id); }}>
                             <span class="fed-conn-status ${routeUsable ? (c.sharing_paused ? 'paused' : 'on') : (routeView.tone === 'danger' ? 'blocked' : 'off')}"></span>
                             <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
                             ${discoveryLabel && html`<span class="fed-conn-badge ${summary.mode === 'all' ? '' : 'narrowed'}">${discoveryLabel}</span>`}
@@ -20042,7 +20043,9 @@ function FederationPage({ navigation, target, sse } = {}) {
                         ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
                             Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
                         </h3>`}
-                        <${FedPermissionsPanel} conn=${c} pauseReceipt=${pauseReceipt} incomingReview=${target?.id === c.remote_chain_id && !reviewMissing && target.incoming} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
+                        <${FedPermissionsPanel} conn=${c}
+                            agentReview=${agentReview?.chain === c.remote_chain_id && agentReview.operator === c.peer_agent_id ? agentReview : null}
+                            pauseReceipt=${pauseReceipt} incomingReview=${target?.id === c.remote_chain_id && !reviewMissing && target.incoming} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
                             onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
                     </div>`}
                 </div>`; })}
@@ -20091,11 +20094,13 @@ function FederationPage({ navigation, target, sse } = {}) {
                 <${FederationConnectome} Tour=${ExplorerTour} LocalMessages=${LocalAgentMessages} sse=${sse}
                     connections=${liveConns} visibilityRules=${fedSummaries} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
                     enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
-                    onManage=${conn => {
+                    onManage=${(conn, review) => {
                         const chain = conn.remote_chain_id;
+                        setAgentReview(review ? { ...review, chain, operator: conn.peer_agent_id } : null);
                         setOpenChain(chain);
                         requestAnimationFrame(() => {
                             const panel = document.getElementById(`fed-connection-${chain}`);
+                            if (review && panel?.querySelector('.fed-agent-review')) return;
                             const toggle = panel?.closest('.fed-conn-wrap')?.querySelector('.fed-conn-expand');
                             if (toggle?.getAttribute('aria-controls') !== panel?.id || !toggle) return;
                             toggle.focus({ preventScroll: true });
