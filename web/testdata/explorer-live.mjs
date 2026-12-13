@@ -20,6 +20,7 @@ import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
 const sdk = process.argv[3] === "--message-sdk";
 const mixed = process.argv[3] === "--mixed";
+const upgradeBoard = process.argv[3] === "--upgrade-board";
 const overlap = process.argv[3] === "--overlap";
 const locking = process.argv[3] === "--lock";
 const encrypted = process.argv[3] === "--encrypted-search";
@@ -31,7 +32,7 @@ const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
 if (
   process.argv.length !==
-  (sdk || mixed || (messages && process.argv[4])
+  (sdk || mixed || upgradeBoard || (messages && process.argv[4])
     ? 5
     : locking ||
         encrypted ||
@@ -46,7 +47,7 @@ if (
       : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --mixed <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages [older-client], --message-sdk <v11-python-src>, --handoff, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages [older-client], --message-sdk <v11-python-src>, --handoff, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -86,10 +87,10 @@ async function restart(n, offline, { keepPage = false } = {}) {
   if (!keepPage) await openPage(n);
 }
 // Recover the same disposable node, never run a second copy of its chain.
-async function recover(n) {
+async function recover(n, backupBinary = binary) {
   const archive = join(root, "handoff.tar.gz");
   const cli = (args) =>
-    promisify(execFile)(binary, args, {
+    promisify(execFile)(args[0] === "backup" ? backupBinary : binary, args, {
       cwd: root,
       env: n.env,
       timeout: 60000,
@@ -128,12 +129,21 @@ async function recover(n) {
     assert.equal(manifest.data_dir_nested, true);
     // A clean macOS shutdown must report the fresh genesis version even
     // when this node has never applied a single upgrade.
-    assert.equal(manifest.app_version, version);
+    // v11.26.1 omits the version for a fresh genesis without upgrade votes.
+    // Check the live version on both sides of the restore in either case.
+    if (backupBinary === binary || manifest.app_version !== undefined)
+      assert.equal(manifest.app_version, version);
     assert.ok(manifest.persisted_height >= Number(height));
     await rename(n.home, join(root, "original"));
     await cli(["restore", "--from", archive]);
   });
-  assert.deepEqual((await block(height)).block_id, anchor.block_id);
+  const restored = await block(height);
+  assert.deepEqual(restored.block_id, anchor.block_id);
+  assert.equal(restored.block.header.chain_id, anchor.block.header.chain_id);
+  const info = await (
+    await fetch(n.rpc + "/abci_info", { signal: AbortSignal.timeout(5000) })
+  ).json();
+  assert.equal(Number(info.result.response.app_version), version);
   console.log("Recovered full archive and matched the pre-backup block");
 }
 async function openPage(n) {
@@ -197,7 +207,9 @@ network_name: explorer-${name}
     const child = await launch(
       home,
       env,
-      mixed && name === "b" ? resolve(process.argv[4]) : binary,
+      upgradeBoard || (mixed && name === "b")
+        ? resolve(process.argv[4])
+        : binary,
     );
     const node = {
       name,
@@ -249,7 +261,16 @@ try {
   browser = await chromium.launch();
   await openPage(a);
   shutdown.signal.throwIfAborted();
-  if (locking) {
+  if (upgradeBoard) {
+    const { exerciseBoardUpgrade } = await import("./explorer-live-board.mjs");
+    await exerciseBoardUpgrade(
+      a,
+      resolve(process.argv[4]),
+      binary,
+      recover,
+      restart,
+    );
+  } else if (locking) {
     const { exerciseLock } = await import("./explorer-live-encrypted.mjs");
     await exerciseLock(a, restart);
   } else if (encrypted || ranked) {

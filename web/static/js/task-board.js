@@ -17,7 +17,7 @@ const statuses = new Map([
 const facets = [
   ["domain_tag", "Domain", "No domain"],
   ["submitting_agent", "Filed by", "Unknown author"],
-  ["assignee", "Assignee", "Unassigned"],
+  ["assignee", "Assignee or attribution", "None recorded"],
   ["provider", "Provider", "No provider"],
 ];
 const fields = [
@@ -27,6 +27,19 @@ const fields = [
   ...facets.map(([key]) => key),
 ];
 const limit = 500;
+
+function boardValue(task, field) {
+  if (field === "assignee" && ["done", "dropped"].includes(task.task_status))
+    return task.assignee || task.task_picked_up_by || "";
+  return task[field];
+}
+
+function responsibility(task) {
+  const agent = boardValue(task, "assignee");
+  if (["done", "dropped"].includes(task.task_status))
+    return agent ? "Attributed to " + agent : "No attribution recorded";
+  return agent ? "Assignee: " + agent : "Unassigned";
+}
 
 function taskDate(t) {
   const label = t.task_status_updated_at ? "Status changed" : "Created";
@@ -45,6 +58,8 @@ function checked(data) {
         !t?.memory_id ||
         !fields.every((k) => typeof t[k] === "string") ||
         !statuses.has(t.task_status) ||
+        (t.task_picked_up_by !== undefined &&
+          typeof t.task_picked_up_by !== "string") ||
         !Number.isFinite(Date.parse(t.created_at)),
     ) ||
     new Set(rows.map((t) => t.memory_id)).size !== rows.length
@@ -137,8 +152,11 @@ export function TaskBoard({ close, records, select, sse, forget }) {
   const query = (filters.q || "").trim().toLowerCase();
   const matches = rows.filter(
     (t) =>
-      facets.every(([k]) => filters[k] === undefined || t[k] === filters[k]) &&
-      (!query || fields.some((k) => t[k].toLowerCase().includes(query))),
+      facets.every(
+        ([k]) => filters[k] === undefined || boardValue(t, k) === filters[k],
+      ) &&
+      (!query ||
+        fields.some((k) => boardValue(t, k).toLowerCase().includes(query))),
   );
   const recent = matches.filter(
     (t) =>
@@ -201,7 +219,9 @@ export function TaskBoard({ close, records, select, sse, forget }) {
               />
               <div class="mx-task-filters">
                 ${facets.map(([key, name, empty]) => {
-                  const values = [...new Set(rows.map((t) => t[key]))].sort();
+                  const values = [
+                    ...new Set(rows.map((t) => boardValue(t, key))),
+                  ].sort();
                   const selected = filters[key];
                   if (selected !== undefined && !values.includes(selected))
                     values.push(selected);
@@ -267,6 +287,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
                 </div>`
               }
               ${!column && shown.length > 0 && html`<small>Choose a status to arrange tasks or clear completed work.</small>`}
+              ${shown.some((t) => ["done", "dropped"].includes(t.task_status)) && html`<small>Attribution shows who was associated with closed work. Check the ownership history to see whether SAGE recorded who closed it.</small>`}
               ${result && html`<p role="status">${result}</p>`}
               ${!shown.length && html`<p>${rows.length ? "No tasks match this view." : "No tasks on the board yet."}</p>`}
               ${shown.map(
@@ -278,7 +299,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
                     <p>${t.content.replace(/^\[TASK\] /, "")}</p>
                     <small
                       >${"Filed by " + (t.submitting_agent || "Unknown")}${t.provider ? " · " + t.provider : ""}<br />
-                      ${t.assignee ? "Assignee: " + t.assignee : "Unassigned"}${" · " + t.memory_id}</small
+                      ${responsibility(t)}${" · " + t.memory_id}</small
                     >
                     ${t.memory_status === "committed" ? html`<button onClick=${() => inspect({ id: t.memory_id, domain: t.domain_tag, agent: t.submitting_agent, content: t.content })}>View ownership</button>` : html`<small>Ledger: ${t.memory_status || "unverified"} · Ownership requires a committed memory.</small>`}
                     ${

@@ -4079,6 +4079,7 @@ test("board separates ledger state from work status, uses transition time and re
       ...boardTask,
       memory_id: "recent",
       task_status: "done",
+      task_picked_up_by: "Juniper",
       task_status_updated_at: new Date().toISOString(),
       assignee: "",
     },
@@ -4109,6 +4110,16 @@ test("board separates ledger state from work status, uses transition time and re
   const rows = board.locator("article");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(1)).toContainText("recent");
+  await expect(rows.nth(1)).toContainText("Attributed to Juniper");
+  await board
+    .getByLabel("Assignee or attribution")
+    .selectOption({ label: "Juniper" });
+  await expect(rows).toHaveCount(1);
+  await board.getByText("Reset filters").click();
+  await board.getByRole("searchbox").fill("juniper");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).not.toContainText("Completed by");
+  await board.getByText("Reset filters").click();
   await expect(rows.last()).toContainText("Ledger: proposed");
   await expect(rows.last().getByRole("button")).toHaveCount(0);
   expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
