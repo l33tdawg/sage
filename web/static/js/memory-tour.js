@@ -216,6 +216,9 @@ function networkSteps(root) {
     "Even when you select one agent, the controls below apply to the whole connection. Use Manage memory sharing to narrow a topic. Pause stops sharing and work requests for everyone on this link. Removing trust means pairing again.");
   add(".fc-activity h3", "Read recent activity",
     "The list follows your selection. Choose Show all for more of the latest 100 records from the past day. Inspect opens the remote agent or, if the agent isn’t listed, the network. Check the network ID when names look alike.");
+  add(".fc-log-filter select", "Trace a message or reply",
+    "Filter the log without changing the map. When both agents are known, choose View retained conversation, then Find linked message. This checks local records. Delivery alone doesn’t mean someone read it.",
+    "Go to message log");
   return steps;
 }
 

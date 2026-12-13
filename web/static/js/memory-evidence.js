@@ -1461,7 +1461,13 @@ function MessageSearch({
     ${page.participant?.activity_id
       ? html`<p role="status">${index.length
           ? (page.participant.activity_kind === "result" ? "Linked reply · Message ID: " : "Linked message · Message ID: ") + index[0].message.pipe_id
-          : "No linked message is available in retained history."}</p>`
+          : "No linked message is available in retained history."}</p>
+          ${index.length > 0 && html`<small>
+            ${page.participant.activity_kind === "result"
+              ? (page.participant.activity_flow === "inbound" ? "Incoming reply to an outgoing message." : "Outgoing reply to an incoming message.")
+              : (page.participant.activity_flow === "inbound" ? "Incoming message." : "Outgoing message.")}
+            This link identifies the exchange. It doesn’t show whether anyone read it or used it to file a memory.
+          </small>`}`
       : html`<div class="mx-delivery">
       <select
         title="Filter retained messages by delivery status"
@@ -1515,6 +1521,7 @@ function MessageSearch({
       ({ message: m, references }) =>
         html`<details key=${m.pipe_id}>
           <summary>
+            ${page.participant?.activity_kind === "result" && "Original message · "}
             ${(!m.source_chain_id && !m.source_pipe_id && m.from_name) || m.from_agent || "Unknown sender"}${" → "}${(!m.destination_chain_id && m.to_name) || m.to_agent || m.to_provider || "Unknown recipient"}
             ${(page.participant || m.source_chain_id || m.destination_chain_id) && html`<small>${messageRoute(m)}</small>`}
             <small
@@ -1538,7 +1545,7 @@ function MessageSearch({
           <p>${m.payload}</p>
           ${
             m.result &&
-            html`<b>Result</b>
+            html`<b>${page.participant?.activity_kind === "result" ? "Linked reply" : "Result"}</b>
               <p>${m.result}</p>`
           }
           ${!legacy && !sourceScope && !taskScope && page.participant?.direction !== "network" && networkHistoryLink(m, sse)}
@@ -1875,6 +1882,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
     ${lookup && html`<button disabled=${state.loading} onClick=${() => {
+      restore.current = "traffic-link";
       setLookup(null);
       setStatus(lookup.status);
       setQuery(lookup.query);
@@ -1924,13 +1932,13 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       html`<p>Local agent · ${participant.agent_id}</p>
         ${network && html`<p>Remote agent · ${participant.peer_id}<br/>Network · ${participant.remote_chain_id}</p>
           ${request.fromTraffic && !lookup && html`<small>This view shows the conversation, not a specific message.</small>
-            ${request.fromTraffic.activity_id?.trim() && state.data && html`<button onClick=${() => {
+            ${request.fromTraffic.activity_id?.trim() && state.data && html`<button data-event="traffic-link" onClick=${() => {
               setLookup({ participant: { ...request.participant, ...request.fromTraffic }, path: state.data.path, status, query });
               setStatus("");
               setQuery("");
               load([""], false, "");
             }}>Find linked message</button>`}`}
-          <small>Both directions on this SAGE, including earlier exchanges. This history doesn’t tell you whether the networks are still connected.</small>`}
+          ${!lookup && html`<small>Both directions on this SAGE, including earlier exchanges. This history doesn’t tell you whether the networks are still connected.</small>`}`}
         <small
           >Retained history only. Opening a message doesn’t claim it or mark it
           read.</small

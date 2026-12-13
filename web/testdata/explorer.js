@@ -423,6 +423,13 @@
     tool("3D").click();
     const logFilter = await until("federation activity filter", () =>
       networkBoard.querySelectorAll(".fc-activity-row").length === 2 && networkBoard.querySelector(".fc-log-filter select"));
+    tool("Network tour").click();
+    for (const heading of ["Choose how", "Who can find", "Check the connection", "Choose a network", "Read recent", "Trace a message"]) {
+      await until("activity guide: " + heading, () => networkBoard.querySelector(".mx-coach h2")?.textContent.startsWith(heading));
+      networkBoard.querySelector(heading === "Trace a message" ? ".mx-tour .mx-try" : ".mx-tour .mx-primary").click();
+    }
+    await until("guide moves to log without opening history", () =>
+      document.activeElement === logFilter && !networkBoard.querySelector(".mx-evidence"));
     logFilter.value = "failed";
     logFilter.dispatchEvent(new Event("change", { bubbles: true }));
     await until("failure time distinguished from queue time", () =>
@@ -443,6 +450,8 @@
     await until("exact incoming message from activity", () =>
       retainedDialog.textContent.includes("Linked message · Message ID: board-inbound") &&
       retainedDialog.textContent.includes("Southern report") && retainedDialog.querySelectorAll("summary").length === 1);
+    tool("Back to conversation").click();
+    await until("return to exact lookup control", () => document.activeElement === tool("Find linked message"));
     retainedDialog.close();
     await until("focus returns to the activity row", () => document.activeElement === trafficHistory);
     const satellite = await until("federation lattice", () => networkBoard.querySelectorAll(".fc-core-hit")[1]);

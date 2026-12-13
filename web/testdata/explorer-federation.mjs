@@ -32,6 +32,9 @@ try {
       await button("Find linked message").press("Enter");
       const reply = (direction === "sent") === (state === "received");
       await expect(thread).toContainText(reply ? "Linked reply · Message ID:" : "Linked message · Message ID:");
+      await expect(thread).toContainText(reply
+        ? state === "received" ? "Incoming reply to an outgoing message." : "Outgoing reply to an incoming message."
+        : state === "received" ? "Incoming message." : "Outgoing message.");
       await expect(thread.locator("summary")).toHaveCount(1);
       await thread.locator("summary").press("Enter");
       await expect(thread).toContainText("completed exactly once after restart");

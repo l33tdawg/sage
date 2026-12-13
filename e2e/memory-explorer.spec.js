@@ -7364,7 +7364,7 @@ test("traffic history rechecks the pair and survives log eviction without switch
     const q = new URL(r.request().url()).searchParams;
     const participant = Object.fromEntries(["agent_id","direction","peer_id","remote_chain_id"].map(k => [k,q.get(k)]));
     reads.push(participant);
-    return denied ? r.fulfill({status:403}) : r.fulfill({json:{participant, has_more:false,
+    return denied ? r.fulfill({status:403}) : r.fulfill({json:{participant, status:q.get("status"), has_more:false,
       items:[{pipe_id:"saved",from_agent:"local",to_agent:"other",destination_chain_id:"south",
         payload:"Retained conversation",status:"pending",created_at:"2026-01-01T00:00:00Z"}]}});
   });
@@ -7382,11 +7382,17 @@ test("traffic history rechecks the pair and survives log eviction without switch
   await expect(dialog).toContainText("Retained conversation");
   expect(reads[0]).toEqual({agent_id:"local",peer_id:"other",remote_chain_id:"south",direction:"network"});
   // Older nodes may ignore the activity filter and echo only the conversation.
-  await dialog.getByRole("button",{name:"Find linked message"}).click();
+  const find = dialog.getByRole("button",{name:"Find linked message"});
+  await dialog.getByLabel("Delivery status").selectOption("pending");
+  await dialog.getByRole("searchbox").fill("Retained");
+  await find.press("Enter");
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(dialog).not.toContainText("Retained conversation");
   await dialog.getByRole("button",{name:"Back to conversation"}).click();
   await expect(dialog).toContainText("Retained conversation");
+  await expect(find).toBeFocused();
+  await expect(dialog.getByLabel("Delivery status")).toHaveValue("pending");
+  await expect(dialog.getByRole("searchbox")).toHaveValue("Retained");
   await emit(null);
   await expect(board.locator(".fc-activity-row")).toHaveCount(0);
   await expect(dialog).toContainText("Remote agent · other");
@@ -7410,7 +7416,7 @@ test("network tour fits a narrow screen and returns to the unchanged board", asy
   const start = board.getByRole("button", { name: "Network tour" });
   await start.press("Enter");
   const coach = board.locator(".mx-coach");
-  for (const name of ["Choose how", "Who can find", "Check the connection", "Choose a network", "Read recent"]) {
+  for (const name of ["Choose how", "Who can find", "Check the connection", "Choose a network", "Read recent", "Trace a message"]) {
     await expect(coach.locator("h2")).toContainText(name);
     await expect.poll(() => coach.evaluate(card => {
       const box = card.getBoundingClientRect();
