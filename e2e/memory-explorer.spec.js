@@ -12057,6 +12057,65 @@ test("source trail checks saved network rules locally and retires stale offers",
   }
 });
 
+test("local comparison rechecks both same-name IDs and withdraws conflicting evidence", async ({ page }) => {
+  await page.clock.install();
+  await open(page, evidenceGraph);
+  await page.setViewportSize({ width: 350, height: 780 });
+  const ids = ["a".repeat(64), "b".repeat(64)];
+  const record = { id: taskId, domain: "Design", author: "Lin", status: "committed",
+    content: "Report", content_hash: "d".repeat(64) };
+  await page.route("**/dashboard/memory/*/lineage", r => r.fulfill({ json: {
+    chain_id: "local", record, signers: [], sources: [], derivatives: [],
+  } }));
+  await page.route("**/dashboard/network/access", r => r.fulfill({
+    json: accessState(...ids.map(agent_id => ({ ...enrolled, agent_id }))),
+  }));
+  let changed = false, calls = [];
+  await page.route("**/dashboard/memory/*/read-preview", r => {
+    const body = r.request().postDataJSON();
+    calls.push(body.agent_id);
+    const first = body.agent_id === ids[0];
+    return r.fulfill({ json: { ...body, memory_id: taskId, allowed: first,
+      classification: changed && !first ? 3 : 1, clearance: 2,
+      checked_at: new Date().toISOString(),
+      topic_access: { topic: "Design", write: first ? "allowed" : "missing_write_grant",
+        modify: first ? "unavailable" : "foreign_write_restricted" },
+    } });
+  });
+  const panel = page.locator(".mx-read-preview");
+  await page.getByText("View source trail").click();
+  await panel.getByText("Check local access").click();
+  await panel.getByLabel("Local agent").selectOption(ids[0]);
+  await expect(panel.getByRole("status")).toHaveText("Read allowed");
+  const start = panel.getByText("Compare another agent");
+  await start.press("Enter");
+  const other = panel.getByLabel("Compare with");
+  await expect(other).toBeFocused();
+  await expect(other.locator("option")).toHaveCount(2);
+  await other.selectOption(ids[1]);
+  const table = panel.getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveText(["Permission", "A · Reviewer", "B · Reviewer"]);
+  await expect(panel.locator("code")).toHaveText(ids);
+  await expect(table.getByRole("cell")).toHaveText([
+    "Allowed", "Not allowed", "Allowed", "Not allowed", "Not verified", "Not allowed",
+    "Confidential", "Confidential",
+  ]);
+  expect(calls.slice(1).sort()).toEqual(ids);
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await panel.getByText("End comparison").press("Enter");
+  await expect(start).toBeFocused();
+  await expect(table).toHaveCount(0);
+  await expect(panel.getByRole("status")).toHaveText("Read allowed");
+  await start.press("Enter");
+  await other.selectOption(ids[1]);
+  await expect(table).toBeVisible();
+  changed = true;
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await expect(panel).not.toContainText("Allowed");
+});
+
 test("source trail checks exact local read policy without stale decisions", async ({
   page,
 }) => {

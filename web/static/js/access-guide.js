@@ -56,6 +56,10 @@ export function validTopicAction(code) {
   return code === "allowed" || code === "unavailable" || topicDenials.has(code);
 }
 
+export function topicActionLabel(code) {
+  return code === "allowed" ? "Allowed" : topicDenials.has(code) ? "Not allowed" : "Not verified";
+}
+
 export function TopicChanges({ access, copy }) {
   const html = window.html;
   if (!access) return html`<small>Write and Modify weren’t checked by this SAGE.</small>`;
@@ -66,7 +70,7 @@ export function TopicChanges({ access, copy }) {
     ${[["Write", "Add new memories", write], ["Modify", "Change existing memories", modify]].map(
       ([verb, meaning, code]) => html`<div>
         <span>${verb} · ${meaning}</span>
-        <strong>${code === "allowed" ? "Allowed" : reason(code) ? "Not allowed" : "Not verified"}</strong>
+        <strong>${topicActionLabel(code)}</strong>
       </div>`,
     )}
     ${[...new Set([write, modify])].filter(reason).map((code) =>

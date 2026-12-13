@@ -979,6 +979,27 @@
       find(".mx-read-preview details[open]")?.textContent.includes("What crosses networks?"),
     );
     readGuide.click();
+    button("Compare another agent").click();
+    const second = await until("second local agent", () =>
+      document.querySelectorAll(".mx-read-preview select")[1],
+    );
+    if (document.activeElement !== second || [...second.options].some(o => o.value === manager.value))
+      throw Error("Expected a focused picker for a different agent");
+    const peer = [...second.options].find(o => o.value && o.value !== manager.value);
+    if (!peer) throw Error("Missing second active agent");
+    second.value = peer.value;
+    second.dispatchEvent(new Event("change", { bubbles: true }));
+    const comparison = await until("compare manager and second agent", () => find(".mx-access-compare table"));
+    const ids = [...document.querySelectorAll(".mx-read-preview code")].map(el => el.textContent);
+    if (ids[0] !== manager.value || ids[1] !== peer.value ||
+        comparison.rows[1].cells[1].textContent !== "Not allowed" ||
+        comparison.rows[2].cells[1].textContent !== "Allowed" ||
+        comparison.rows[3].cells[1].textContent !== "Not allowed")
+      throw Error("The comparison changed the manager’s checked permissions");
+    button("End comparison").click();
+    await until("single manager access restored", () =>
+      document.activeElement === button("Compare another agent") && find(".mx-topic-actions"),
+    );
     button("Hide local access").click();
     button("Check network sharing").click();
     await until("local topic rule for South", () => {

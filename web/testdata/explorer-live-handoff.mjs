@@ -79,6 +79,14 @@ export async function exerciseHandoff(n, binary, restart, recover) {
     await expect(panel.getByRole("status")).toHaveText(expected);
     await expect(panel.locator("code")).toHaveText(reviewer);
     await expect(panel.locator(".mx-topic-actions strong")).toHaveText([write, "Not allowed"]);
+    await button("Compare another agent").press("Enter");
+    await panel.getByLabel("Compare with").selectOption(task.assignee);
+    const comparison = panel.getByRole("table");
+    await expect(comparison.getByRole("row").nth(1).getByRole("cell")).toHaveText([
+      expected === "Read allowed" ? "Allowed" : "Not allowed", "Allowed",
+    ]);
+    await expect(comparison.getByRole("row").nth(2).getByRole("cell")).toHaveText([write, "Allowed"]);
+    await expect(panel.locator("code")).toHaveText([reviewer, task.assignee]);
     await button("Close").click();
     console.log("Reviewer:", expected, "· Write:", write, "· Modify: Not allowed");
   }

@@ -6,7 +6,7 @@ import {
 } from "./memory-evidence.js?v=1";
 import { topicOffers } from "./memory-domains.js?v=4";
 import { Brain } from "./memory-brain.js?v=1";
-import { AccessGuide, classifications, TopicChanges, validTopicAction } from "./access-guide.js";
+import { AccessGuide, classifications, TopicChanges, validTopicAction, topicActionLabel } from "./access-guide.js";
 import { PolicyFacts, selectPolicy } from "./agent-access.js?v=5";
 import {
   fetchLineage,
@@ -327,10 +327,73 @@ function ReadDecision({ result, agent, sse, invalidate, copy }) {
     <${AccessGuide} />`;
 }
 
+async function checkAgent(data, agent, signal) {
+  const { id, content_hash } = data.record;
+  const request = { agent_id: agent, chain_id: data.chain_id, content_hash };
+  const r = await previewMemoryRead(id, request, signal);
+  if (
+    r?.memory_id !== id ||
+    Object.keys(request).some((k) => r[k] !== request[k]) ||
+    typeof r.allowed !== "boolean" ||
+    !Number.isFinite(Date.parse(r.checked_at))
+  )
+    throw Error("Preview unavailable");
+  // Older nodes return the decision alone. Never fill in missing levels
+  // from the separately loaded roster or treat missing as Public.
+  const { allowed, classification, clearance } = r;
+  if (
+    (classification !== undefined || clearance !== undefined) &&
+    ![classification, clearance].every(
+      (n) => Number.isInteger(n) && n >= 0 && n < classifications.length,
+    )
+  )
+    throw Error("Invalid access levels");
+  const access = r.topic_access;
+  if (access !== undefined && (
+    !access || !access.topic || access.topic !== data.record.domain ||
+    ![access.write, access.modify].every(validTopicAction)
+  )) throw Error("Invalid topic permissions");
+  return { allowed, classification, clearance, access };
+}
+
+function AccessComparison({ pair, agents, data }) {
+  const level = n => n === undefined ? "Not reported" : classifications[n];
+  return html`<div class="mx-access-compare">
+    <p role="status">Both agents checked · Memory classification: ${level(pair[0].classification)}</p>
+    <table>
+      <caption>Local access · ${data.record.domain}</caption>
+      <thead><tr><th scope="col">Permission</th>
+        ${agents.map((a, i) => html`<th scope="col">${i ? "B" : "A"} · ${a.name}</th>`)}
+      </tr></thead>
+      <tbody>
+        ${[
+          ["Read this memory", r => r.allowed ? "Allowed" : "Not allowed"],
+          ["Write · Add new memories", r => topicActionLabel(r.access?.write)],
+          ["Modify · Change existing memories", r => topicActionLabel(r.access?.modify)],
+          ["Clearance", r => level(r.clearance)],
+        ].map(([title, value]) => html`<tr><th scope="row">${title}</th>
+          ${pair.map(r => html`<td>${value(r)}</td>`)}
+        </tr>`)}
+      </tbody>
+    </table>
+    <small>SAGE checks each agent separately. Write and Modify apply to this topic.
+      SAGE checks each change again when submitted.
+      ${data.copy_origin ? "These permissions apply to the local copy only." : ""}</small>
+    <${AccessGuide} />
+  </div>`;
+}
+
 function ReadPreview({ data, sse }) {
   const [open, expand] = useState(false);
   const [agents, roster] = useState(null);
   const [agent, select] = useState("");
+  const [other, compare] = useState("");
+  const [comparing, toggleCompare] = useState(false);
+  const second = useRef();
+  const compareButton = useRef();
+  useLayoutEffect(() => {
+    if (comparing) second.current?.focus();
+  }, [comparing]);
   const [result, show] = useState(null);
   const [revision, check] = useState(0);
   const trigger = useRef();
@@ -345,6 +408,8 @@ function ReadPreview({ data, sse }) {
   }
   function reset() {
     roster(null);
+    toggleCompare(false);
+    compare("");
     select("");
     show(null);
   }
@@ -373,40 +438,19 @@ function ReadPreview({ data, sse }) {
   }, [agents]);
   useLayoutEffect(() => {
     if (!open || !agent || !agents) return;
-    const { id, content_hash } = data.record;
-    const request = { agent_id: agent, chain_id: data.chain_id, content_hash };
     return watchEvidence(
       sse,
       async (signal) => {
-        const r = await previewMemoryRead(id, request, signal);
-        if (
-          r?.memory_id !== id ||
-          Object.keys(request).some((k) => r[k] !== request[k]) ||
-          typeof r.allowed !== "boolean" ||
-          !Number.isFinite(Date.parse(r.checked_at))
-        )
-          throw Error("Preview unavailable");
-        // Older nodes return the decision alone. Never fill in missing levels
-        // from the separately loaded roster or treat missing as Public.
-        const { allowed, classification, clearance } = r;
-        if (
-          (classification !== undefined || clearance !== undefined) &&
-          ![classification, clearance].every(
-            (n) => Number.isInteger(n) && n >= 0 && n < classifications.length,
-          )
-        )
-          throw Error("Invalid access levels");
-        const access = r.topic_access;
-        if (access !== undefined && (
-          !access || !access.topic || access.topic !== data.record.domain ||
-          ![access.write, access.modify].every(validTopicAction)
-        )) throw Error("Invalid topic permissions");
-        return { allowed, classification, clearance, access };
+        if (!other) return checkAgent(data, agent, signal);
+        const pair = await Promise.all([agent, other].map(id => checkAgent(data, id, signal)));
+        if (pair[0].classification !== pair[1].classification)
+          throw Error("The memory classification changed");
+        return { pair };
       },
       show,
       invalidate,
     );
-  }, [open, agent, agents, sse, data, revision]);
+  }, [open, agent, other, agents, sse, data, revision]);
   return html`<section ref=${panel} class="mx-read-preview">
     <button
       ref=${trigger}
@@ -439,6 +483,8 @@ function ReadPreview({ data, sse }) {
                         value=${agent}
                         onChange=${(e) => {
                           show(null);
+                          compare("");
+                          toggleCompare(false);
                           select(e.target.value);
                         }}
                       >
@@ -448,13 +494,36 @@ function ReadPreview({ data, sse }) {
                     </label>
                     ${
                       agent &&
-                      html`<small>Agent ID · <code>${agent}</code></small> ${
+                      html`<small>${comparing ? "A · " : ""}Agent ID · <code>${agent}</code></small>
+                        ${agents.length > 1 && html`<button ref=${compareButton} aria-expanded=${comparing}
+                          onClick=${() => {
+                            if (other) show(null);
+                            compare("");
+                            toggleCompare(!comparing);
+                            if (comparing) compareButton.current.focus();
+                          }}>
+                          ${comparing ? "End comparison" : "Compare another agent"}
+                        </button>`}
+                        ${comparing && html`<label>Compare with
+                          <select ref=${second} value=${other} onChange=${e => {
+                            show(null);
+                            compare(e.target.value);
+                          }}>
+                            <option value="">Choose another agent</option>
+                            ${agents.filter(a => a.id !== agent).map(a => html`<option value=${a.id}>${a.name} · ${a.id}</option>`)}
+                          </select>
+                        </label>
+                        ${other && html`<small>B · Agent ID · <code>${other}</code></small>`}`}
+                        ${
                           result === "unavailable"
                             ? html`<p role="alert">
                                 Access changed or couldn’t be verified.
                               </p>`
                             : result === null
                               ? html`<p role="status">Checking this memory…</p>`
+                              : result.pair
+                                ? html`<${AccessComparison} pair=${result.pair} data=${data}
+                                    agents=${[agent, other].map(id => agents.find(a => a.id === id))} />`
                               : html`<${ReadDecision}
                                   key=${agent}
                                   result=${result}

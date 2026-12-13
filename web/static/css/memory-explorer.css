@@ -931,6 +931,24 @@
 }
 .mx-topic-preview { font-size: 14px; line-height: 1.5; }
 .mx-topic-preview p { margin: 8px 0; white-space: normal; }
+.mx-read-preview > div > small { display: block; margin-block: 6px; }
+.mx-access-compare table {
+  table-layout: fixed;
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+.mx-access-compare caption { text-align: left; font-weight: 600; padding-bottom: 8px; }
+.mx-access-compare th, .mx-access-compare td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.mx-access-compare th:first-child { width: 38%; }
 .mx-read-preview p[role] {
   white-space: normal;
   margin: 8px 0 0;
