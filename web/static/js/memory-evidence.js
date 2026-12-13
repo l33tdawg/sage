@@ -28,8 +28,8 @@ const trailRoot = Symbol("trailRoot");
 // Never merge a response with a different graph record. An assignment, an
 // acknowledgment and a pickup are distinct; only an agent status event
 // can identify an agent who closed the work.
-export async function taskSnapshot(record, card = false, signal) {
-  const t = await fetchTaskOwnership(record.id, card, signal);
+export async function taskSnapshot(record, card = false, signal, page = {}) {
+  const t = await fetchTaskOwnership(record.id, card, signal, page);
   if (
     t.memory_id !== record.id ||
     t.domain_tag !== record.domain ||
@@ -63,7 +63,13 @@ export async function taskSnapshot(record, card = false, signal) {
       (!Array.isArray(t.changes) ||
         t.changes.length > 100 ||
         !t.changes.every(validChange))) ||
+    (page.change &&
+      (!t.changes?.length ||
+        BigInt(t.changes[0].sequence) >= BigInt(page.change))) ||
     !Array.isArray(t.notices) ||
+    t.notices.length > 100 ||
+    (page.notice &&
+      (!t.notices.length || t.notices[0].version >= page.notice)) ||
     t.notices.some(
       (n, i) =>
         !Number.isSafeInteger(n.version) ||
@@ -146,15 +152,41 @@ function participants(c) {
   if (c.actor) return [c.actor];
   return [...new Set([c.prior_assignee, c.next_assignee].filter(Boolean))];
 }
-function ChangeHistory({ changes = [], truncated, search, label }) {
-  return html`<h3>Task history</h3>
+function HistoryPager({ kind, history, more, boundary, move }) {
+  const path = history[kind];
+  if (!more && !path.length) return null;
+  const noun = kind === "change" ? "changes" : "notices";
+  return html`<div class="mx-history-pager">
+    <small>${"Page " + (path.length + 1) + " · Up to 100 " + noun}</small>
+    ${path.length > 0 && html`<button onClick=${() => move(kind, path.slice(0, -1))}>${"Newer " + noun}</button>`}
+    ${more && boundary && html`<button onClick=${() => move(kind, [...path, boundary])}>${"Older " + noun}</button>`}
+    ${path.length > 1 && html`<button onClick=${() => move(kind, [])}>${"Latest " + noun}</button>`}
+  </div>`;
+}
+function ChangeHistory({
+  changes = [],
+  truncated,
+  search,
+  label,
+  history,
+  move,
+}) {
+  return html`<h3 tabindex="-1" data-event="change">Task history</h3>
+    <${HistoryPager}
+      kind="change"
+      history=${history}
+      move=${move}
+      more=${truncated}
+      boundary=${changes.at(-1)?.sequence}
+    />
     ${
       !changes.length
         ? html`<p>
             No local changes recorded. The current assignee and notices can’t
             establish who closed earlier work.
           </p>`
-        : html` <small
+        : html`
+            <small
               >Newest first · Recorded on this node, outside consensus. Earlier
               activity may be missing.</small
             >
@@ -176,10 +208,10 @@ function ChangeHistory({ changes = [], truncated, search, label }) {
                   </li>`,
               )}
             </ol>
-            ${truncated && html`<small>Only the latest 100 changes are shown.</small>`}`
+          `
     } `;
 }
-function TaskDetails({ task: t, search }) {
+function TaskDetails({ task: t, search, history, move }) {
   const names = new Map(
     Object.entries(t.participant_names || {}).filter(
       ([id, name]) => id && typeof name === "string" && name.trim(),
@@ -202,7 +234,7 @@ function TaskDetails({ task: t, search }) {
 
   const terminal = ["done", "dropped"].includes(t.task_status);
   return html`<dl>
-      <dt>Status</dt>
+      <dt>Current status</dt>
       <dd>${labels.get(t.task_status) || "Unclassified"}</dd>
       <dt>${terminal ? "Attributed to" : "Assigned to"}</dt>
       <dd>
@@ -241,9 +273,18 @@ function TaskDetails({ task: t, search }) {
       label=${label}
       changes=${t.changes}
       truncated=${t.changes_truncated}
+      history=${history}
+      move=${move}
       search=${search}
     />
-    <h3>Assignment notices</h3>
+    <h3 tabindex="-1" data-event="notice">Assignment notices</h3>
+    <${HistoryPager}
+      kind="notice"
+      history=${history}
+      move=${move}
+      more=${t.truncated}
+      boundary=${t.notices.at(-1)?.version}
+    />
     <small
       >Newest version first. Notices can be added later, so their dates may
       differ from assignment dates. Acknowledgment doesn’t prove pickup.</small
@@ -266,8 +307,7 @@ function TaskDetails({ task: t, search }) {
             )}
           </ol>`
         : html`<p>No assignment notices retained for this task.</p>`
-    }
-    ${t.truncated && html`<small>Only the 100 most recent notices are shown.</small>`}`;
+    } `;
 }
 // Match complete local identifiers only. Free text is a lead, never a
 // governed relationship. Do not add any of these to the graph.
@@ -1090,7 +1130,7 @@ function MessageSearch({
 // the exact local event before searching and again before showing results.
 async function taskMessages(record, scope, attempt, signal) {
   async function check() {
-    const task = await taskSnapshot(record, true, signal);
+    const task = await taskSnapshot(record, true, signal, scope.boundaries);
     if (scope.event) {
       const current = task.changes?.find(
         (c) => c.sequence === scope.event.sequence,
@@ -1118,7 +1158,7 @@ async function taskMessages(record, scope, attempt, signal) {
   return page;
 }
 
-async function trailEvidence(target, read, scope, attempt, signal) {
+async function trailEvidence(target, read, scope, attempt, signal, boundaries) {
   const source = await read(target, signal);
   const record = {
     id: source.id,
@@ -1130,7 +1170,7 @@ async function trailEvidence(target, read, scope, attempt, signal) {
   };
   const data = scope
     ? await taskMessages(record, scope, attempt, signal)
-    : await taskSnapshot(record, true, signal);
+    : await taskSnapshot(record, true, signal, boundaries);
   const after = await read(target, signal);
   if (
     ["author", "domain", "content", "created_at"].some(
@@ -1147,6 +1187,16 @@ function Evidence({ request, records, close, select, sse, trail }) {
   const renderCard = preactHooks.useContext(TaskCardContext);
   const [card, showCard] = useState(false);
   const [scope, setScope] = useState(null);
+  const [history, setHistory] = useState({ change: [], notice: [] });
+  const boundaries = {
+    change: history.change.at(-1),
+    notice: history.notice.at(-1),
+  };
+  function move(kind, path) {
+    restore.current = kind;
+    setHistory({ ...history, [kind]: path });
+    load();
+  }
   const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
   const { kind, record: target, pair, participant } = request;
@@ -1185,9 +1235,17 @@ function Evidence({ request, records, close, select, sse, trail }) {
     return () => el.close();
   }, []);
   function readPage(params, signal) {
-    if (trail) return trailEvidence(target, trail.read, scope, params, signal);
+    if (trail)
+      return trailEvidence(
+        target,
+        trail.read,
+        scope,
+        params,
+        signal,
+        boundaries,
+      );
     if (scope) return taskMessages(record, scope, params, signal);
-    if (kind === "task") return taskSnapshot(record, false, signal);
+    if (kind === "task") return taskSnapshot(record, false, signal, boundaries);
     return messagePage(records, record, params, signal, pair, participant);
   }
   async function reread(params, signal) {
@@ -1225,7 +1283,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
     setStatus("");
     setQuery("");
     setOnly(!event);
-    setScope({ event });
+    setScope({ event, boundaries });
     load([""], false, "");
   }
   function backToHistory() {
@@ -1305,9 +1363,22 @@ function Evidence({ request, records, close, select, sse, trail }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "Couldn’t load records. Check dashboard access and try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "Couldn’t load records. Check dashboard access and try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
+              ${
+                state.failed &&
+                !scope &&
+                (boundaries.change || boundaries.notice) &&
+                html`<button
+                  onClick=${() => {
+                    setHistory({ change: [], notice: [] });
+                    load();
+                  }}
+                >
+                  Latest ownership
+                </button>`
+              }
               <button onClick=${() => load(state.retryPath)}>
                 ${state.failed ? "Try again" : "Refresh records"}
               </button>`

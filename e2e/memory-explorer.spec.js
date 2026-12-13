@@ -1023,7 +1023,7 @@ test("ownership keeps an earlier closer distinct from the new assignee and rejec
     "Completed by Iris",
   ]);
   await expect(dialog).toContainText("Unassigned → Mira");
-  await expect(dialog).toContainText("Only the latest 100 changes");
+  await expect(dialog.getByText("Older changes")).toBeEnabled();
   await expect(dialog).not.toContainText("Completed by Mira");
   changes[2].actor = "Mira";
   await dialog.getByText("Refresh records").click();
@@ -8755,4 +8755,86 @@ test("explorer import reviews conversion totals beyond the sample and rejects in
   await upload();
   await expect(panel).toContainText("Couldn’t read a valid preview");
   await expect(panel.getByText("Restore 15 memories")).toHaveCount(0);
+});
+
+test("ownership pages preserve exact event searches, reject repeated pages and hide withdrawn history", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  const dialog = page.getByRole("dialog");
+  const button = (name) => dialog.getByRole("button", { name, exact: true });
+  const boundary = "9007199254740995";
+  let denied = false,
+    repeat = false;
+  const checks = [];
+  await page.route("**/tasks/*/ownership*", (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    if (denied) return r.fulfill({ status: 403 });
+    const past = q.get("before_change") === boundary;
+    const notices = q.get("before_notice") === "4";
+    if (q.has("card")) checks.push(Object.fromEntries(q));
+    return r.fulfill({
+      json: {
+        memory_id: taskId,
+        domain_tag: "Design",
+        submitting_agent: "Lin",
+        assignee: "Mira",
+        task_status: "in_progress",
+        content: "Full review details",
+        changes: [
+          past && !repeat
+            ? handoffEvent
+            : { ...handoffEvent, sequence: boundary, prior_assignee: "" },
+        ],
+        changes_truncated: !past,
+        notices: [
+          { agent: notices ? "Atlas" : "Mira", version: notices ? 1 : 4 },
+        ],
+        truncated: !notices,
+      },
+    });
+  });
+  await page.route("**/dashboard/pipeline?**", (r) =>
+    r.fulfill({
+      json: {
+        participant: {
+          agent_id: "Atlas",
+          direction: "conversation",
+          peer_id: "Mira",
+        },
+        items: [],
+        has_more: false,
+      },
+    }),
+  );
+  await page.getByText("Task ownership", { exact: true }).click();
+  await button("Older changes").press("Enter");
+  await expect(
+    dialog.getByRole("heading", { name: "Task history" }),
+  ).toBeFocused();
+  await button("Older notices").click();
+  await expect(
+    dialog.getByRole("heading", { name: "Assignment notices" }),
+  ).toBeFocused();
+  await expect(dialog).toContainText("Version 1 · Notice");
+  await button("Search handoff messages").click();
+  await expect(dialog).toContainText("Atlas ↔ Mira");
+  const check = { card: "true", before_change: boundary, before_notice: "4" };
+  expect(checks).toEqual([check, check]);
+  await button("Back to ownership").click();
+  await expect(button("Search handoff messages")).toBeFocused();
+  await button("Newer notices").click();
+  await expect(dialog).toContainText("Version 4 · Notice");
+  await expect(dialog).toContainText("Local event 123");
+  repeat = true;
+  await button("Refresh records").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.locator(".mx-changes")).toHaveCount(0);
+  await button("Latest ownership").click();
+  await expect(dialog).toContainText(boundary);
+  denied = true;
+  await button("Older changes").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Mira");
+  await expect(dialog).not.toContainText(taskId);
 });

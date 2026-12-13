@@ -34,6 +34,18 @@ func TestTaskOwnershipBindsProjectionAndLimitsNotices(t *testing.T) {
 	require.Len(t, snapshot.Notices, 100)
 	require.Equal(t, int64(101), snapshot.Notices[0].Version)
 	require.Equal(t, int64(2), snapshot.Notices[99].Version)
+	page := TaskHistoryPage{BeforeChange: snapshot.Changes[99].Sequence, BeforeNotice: snapshot.Notices[99].Version}
+	// An assignment arriving during inspection must not move the old boundary.
+	_, err = s.AssignTaskAndNotify(ctx, task.MemoryID, "agent-b")
+	require.NoError(t, err)
+	older, err := s.ReadTaskOwnershipPage(ctx, task, page)
+	require.NoError(t, err)
+	require.Equal(t, "agent-b", older.Assignee)
+	require.Len(t, older.Changes, 1)
+	require.EqualValues(t, 1, older.Changes[0].Version)
+	require.Len(t, older.Notices, 1)
+	require.EqualValues(t, 1, older.Notices[0].Version)
+	require.False(t, older.ChangesTruncated || older.Truncated)
 	stale := *task
 	stale.ContentHash = []byte("different")
 	_, err = s.ReadTaskOwnership(ctx, &stale)
@@ -53,7 +65,7 @@ func TestPostgresTaskOwnershipTimestampDecoding(t *testing.T) {
 	ack := created.Add(time.Hour)
 	rows := pgxmock.NewRows([]string{"task_status", "assignee", "picked_by", "picked_at", "updated", "version", "agent", "created", "read", "seq", "recorded", "operation", "actor", "before", "after", "prior_owner", "next_owner", "prior_pickup", "next_pickup"}).
 		AddRow("in_progress", "agent", "", nil, created, int64(1), "agent", created, ack, int64(0), "", "", "", "", "", "", "", "", "")
-	mock.ExpectQuery(regexp.QuoteMeta(taskOwnershipSQL)).WithArgs(task.MemoryID, task.DomainTag, task.SubmittingAgent, task.ContentHash).WillReturnRows(rows).RowsWillBeClosed()
+	mock.ExpectQuery(regexp.QuoteMeta(taskOwnershipSQL)).WithArgs(task.MemoryID, task.DomainTag, task.SubmittingAgent, task.ContentHash, historyCeiling(0), historyCeiling(0)).WillReturnRows(rows).RowsWillBeClosed()
 	result, err := s.ReadTaskOwnership(context.Background(), task)
 	require.NoError(t, err)
 	require.Nil(t, result.PickedUpAt)

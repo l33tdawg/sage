@@ -229,6 +229,23 @@ func TestTaskOwnershipNoticeHistory(t *testing.T) {
 	require.Equal(t, int64(3), snapshot.Notices[0].Version)
 	require.Equal(t, "first", snapshot.Notices[1].Agent)
 	require.NotNil(t, snapshot.Notices[1].AcknowledgedAt)
+	getPage := func(query string, code int) store.TaskOwnership {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/v1/dashboard/tasks/history/ownership?"+query, nil))
+		require.Equal(t, code, w.Code, w.Body.String())
+		var result store.TaskOwnership
+		if code == 200 {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		}
+		return result
+	}
+	older := getPage("before_change="+strconv.FormatInt(snapshot.Changes[2].Sequence, 10)+"&before_notice=3", 200)
+	require.Equal(t, snapshot.Changes[3:], older.Changes)
+	require.Equal(t, snapshot.Notices[1:], older.Notices)
+	require.Equal(t, "done", older.Status)
+	for _, query := range []string{"before_change=0", "before_change=-1", "before_notice=", "before_notice=2&before_notice=3", "before_change=9223372036854775808"} {
+		getPage(query, 400)
+	}
 	require.NoError(t, s.UpdateTaskStatus(ctx, "history", memory.TaskStatusPlanned))
 	reopened := get()
 	require.Empty(t, reopened.Assignee)
@@ -260,7 +277,7 @@ func TestTaskOwnershipCanonicalVisibility(t *testing.T) {
 	task := seedAppV30NoticeTask(t, f, "ownership", uint8(store.ClearancePublic))
 	r := testRouter(f.handler)
 	get := func(actor string, status int) {
-		for _, suffix := range []string{"", "?card=true"} {
+		for _, suffix := range []string{"", "?card=true", "?card=true&before_change=123&before_notice=5"} {
 			req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/tasks/ownership/ownership"+suffix, nil)
 			signAgentGET(t, req, f.keys[actor])
 			w := httptest.NewRecorder()
@@ -272,6 +289,10 @@ func TestTaskOwnershipCanonicalVisibility(t *testing.T) {
 				require.NotContains(t, w.Body.String(), "notices")
 			} else if suffix != "" {
 				require.Contains(t, w.Body.String(), task.Content)
+				if strings.Contains(suffix, "before_change") {
+					require.NotContains(t, w.Body.String(), "status_review")
+					require.NotContains(t, w.Body.String(), "assignment_review")
+				}
 			} else {
 				require.NotContains(t, w.Body.String(), `"content":`)
 			}

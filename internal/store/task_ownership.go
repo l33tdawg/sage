@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"github.com/l33tdawg/sage/internal/memory"
@@ -11,6 +12,21 @@ import (
 // from an agent inbox: it includes prior generations and never acknowledges them.
 type TaskOwnershipReader interface {
 	ReadTaskOwnership(context.Context, *memory.MemoryRecord) (*TaskOwnership, error)
+	ReadTaskOwnershipPage(context.Context, *memory.MemoryRecord, TaskHistoryPage) (*TaskOwnership, error)
+}
+
+// TaskHistoryPage uses independent exclusive boundaries. Changes and notices
+// need not correspond: reopening may change assignment without a notice.
+type TaskHistoryPage struct {
+	BeforeChange int64
+	BeforeNotice int64
+}
+
+func historyCeiling(before int64) int64 {
+	if before == 0 {
+		return math.MaxInt64
+	}
+	return before - 1
 }
 
 type TaskOwnership struct {
@@ -64,11 +80,11 @@ const taskOwnershipSQL = `
  SELECT n.assignment_version, n.agent_id, n.created_at, n.read_at
  FROM agent_notifications n JOIN task m
    ON n.task_id=m.memory_id AND n.kind='task_assignment' AND n.domain=m.domain_tag
-   AND n.assignment_version BETWEEN 1 AND m.task_assignment_version
+   AND n.assignment_version BETWEEN 1 AND m.task_assignment_version AND n.assignment_version <= $5
  ORDER BY n.assignment_version DESC, n.agent_id LIMIT 101
  ), changes AS (
  SELECT * FROM task_changes
- WHERE task_id=$1 AND domain=$2 AND author=$3 AND content_hash=$4
+ WHERE task_id=$1 AND domain=$2 AND author=$3 AND content_hash=$4 AND seq <= $6
  ORDER BY seq DESC LIMIT 101
  ), history AS (
  SELECT assignment_version, agent_id, created_at, read_at, 0 AS seq,
@@ -88,7 +104,11 @@ const taskOwnershipSQL = `
  ORDER BY h.seq DESC, h.assignment_version DESC, h.agent_id`
 
 func (s *SQLiteStore) ReadTaskOwnership(ctx context.Context, task *memory.MemoryRecord) (*TaskOwnership, error) {
-	rows, err := s.conn.QueryContext(ctx, taskOwnershipSQL, task.MemoryID, task.DomainTag, task.SubmittingAgent, task.ContentHash)
+	return s.ReadTaskOwnershipPage(ctx, task, TaskHistoryPage{})
+}
+
+func (s *SQLiteStore) ReadTaskOwnershipPage(ctx context.Context, task *memory.MemoryRecord, page TaskHistoryPage) (*TaskOwnership, error) {
+	rows, err := s.conn.QueryContext(ctx, taskOwnershipSQL, task.MemoryID, task.DomainTag, task.SubmittingAgent, task.ContentHash, historyCeiling(page.BeforeNotice), historyCeiling(page.BeforeChange))
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +116,11 @@ func (s *SQLiteStore) ReadTaskOwnership(ctx context.Context, task *memory.Memory
 	return scanOwnership(rows, task)
 }
 func (s *PostgresStore) ReadTaskOwnership(ctx context.Context, task *memory.MemoryRecord) (*TaskOwnership, error) {
-	rows, err := s.db.Query(ctx, taskOwnershipSQL, task.MemoryID, task.DomainTag, task.SubmittingAgent, task.ContentHash)
+	return s.ReadTaskOwnershipPage(ctx, task, TaskHistoryPage{})
+}
+
+func (s *PostgresStore) ReadTaskOwnershipPage(ctx context.Context, task *memory.MemoryRecord, page TaskHistoryPage) (*TaskOwnership, error) {
+	rows, err := s.db.Query(ctx, taskOwnershipSQL, task.MemoryID, task.DomainTag, task.SubmittingAgent, task.ContentHash, historyCeiling(page.BeforeNotice), historyCeiling(page.BeforeChange))
 	if err != nil {
 		return nil, err
 	}

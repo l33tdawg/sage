@@ -220,5 +220,45 @@ export async function exerciseHandoff(n, binary, restart) {
     "Completed by codex/review",
   );
   await expect(history).toContainText("Completed by mynah/voice-bridge-a");
-  console.log("PASS: handoff and cited evidence after restart");
+  // Move both completions and the acknowledged handoff off the first
+  // page without manufacturing changes in the underlying database.
+  await api(n, "updateTaskStatus", task.memory_id, "planned");
+  for (let i = 0; i < 101; i++) {
+    const assigned = await api(
+      n,
+      "assignTask",
+      task.memory_id,
+      i % 2 ? reviewer : task.assignee,
+    );
+    assert.equal(assigned.changed, true, assigned.error);
+  }
+  const head = await ownership();
+  assert.ok(head.truncated && head.changes_truncated);
+  await restart(n);
+  assert.deepEqual(await ownership(), head);
+  await inspect();
+  const old = n.page.locator(".mx-changes");
+  await expect(old).not.toContainText("Completed by");
+  await button("Older changes").press("Enter");
+  await expect(old).toContainText("Completed by codex/review");
+  await expect(old).toContainText("Completed by mynah/voice-bridge-a");
+  await button("Older notices").click();
+  await expect(n.page.locator(".mx-notices:not(.mx-changes)")).toContainText(
+    "Acknowledged ",
+  );
+  const transfer = old.locator(
+    '[data-event="' + before.changes[0].sequence + '"]',
+  );
+  await transfer.click();
+  const evidence = n.page.locator(".mx-evidence");
+  await evidence.locator("summary").first().click();
+  await expect(evidence).toContainText("shipment total is 417");
+  await button("Back to ownership").click();
+  await expect(transfer).toBeFocused();
+  await button("Newer changes").click();
+  await expect(old.locator("li")).toHaveCount(100);
+  assert.deepEqual(await ownership(), head);
+  console.log(
+    "PASS: handoff, both completions, older notices and message evidence after two restarts",
+  );
 }

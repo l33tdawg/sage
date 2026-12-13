@@ -692,12 +692,29 @@
     const changes = await until("task history", () => find(".mx-changes"));
     const entries = changes.querySelectorAll("li");
     if (
-      entries.length !== 4 ||
+      entries.length !== 100 ||
       !entries[0].textContent.includes("Birch") ||
       !entries[1].textContent.includes("Reopened on the board") ||
       !entries[2].textContent.includes("Completed by Aster")
     )
       throw Error("Task closer or subsequent handoff missing");
+    button("Older changes").click();
+    await until("earlier assignments", () =>
+      find(".mx-changes")?.querySelectorAll("li").length === 4 &&
+      document.activeElement.dataset.event === "change",
+    );
+    button("Older notices").click();
+    await until("independent notice history", () =>
+      find(".mx-changes")?.querySelectorAll("li").length === 4 &&
+      find(".mx-evidence .mx-notices:not(.mx-changes)")?.querySelectorAll("li").length === 2 &&
+      document.activeElement.dataset.event === "notice",
+    );
+    button("Newer changes").click();
+    await until("current changes with earlier notices", () =>
+      button("Older changes") && button("Newer notices"),
+    );
+    button("Newer notices").click();
+    await until("current notices", () => button("Older notices"));
     button("Open board card").click();
     const card = await until("exact task card", () =>
       find(".mx-board-card .kanban-card"),

@@ -48,7 +48,19 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "Task unavailable")
 		return
 	}
-	snapshot, err := reader.ReadTaskOwnership(ctx, task)
+	var page store.TaskHistoryPage
+	query := r.URL.Query()
+	for name, target := range map[string]*int64{"before_change": &page.BeforeChange, "before_notice": &page.BeforeNotice} {
+		if raw, ok := query[name]; ok {
+			n, e := strconv.ParseInt(raw[0], 10, 64)
+			if len(raw) != 1 || e != nil || n <= 0 || strconv.FormatInt(n, 10) != raw[0] {
+				writeError(w, http.StatusBadRequest, "Invalid history boundary")
+				return
+			}
+			*target = n
+		}
+	}
+	snapshot, err := reader.ReadTaskOwnershipPage(ctx, task, page)
 	if errors.Is(err, store.ErrMemoryNotFound) {
 		writeError(w, http.StatusNotFound, "Task unavailable")
 		return
@@ -82,7 +94,12 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 			rootAuthor = rootErr == nil && root != nil && markerErr == nil &&
 				(wasRoot || task.SubmittingAgent == root.CredentialID || task.SubmittingAgent == root.PrincipalID)
 		}
-		review := snapshot.OpenTaskReview(task)
+		// Historical pages support evidence searches, never mutation reviews.
+		var review, statusReview string
+		if page == (store.TaskHistoryPage{}) {
+			review = snapshot.OpenTaskReview(task)
+			statusReview = snapshot.StatusReview(task)
+		}
 		writeJSONResp(w, http.StatusOK, struct {
 			*store.TaskOwnership
 			Content          string    `json:"content"`
@@ -90,9 +107,9 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 			CreatedAt        time.Time `json:"created_at"`
 			AgentIsRoot      bool      `json:"agent_is_root,omitempty"`
 			AssignmentReview string    `json:"assignment_review,omitempty"`
-			StatusReview     string    `json:"status_review"`
+			StatusReview     string    `json:"status_review,omitempty"`
 			DropReview       string    `json:"drop_review,omitempty"`
-		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, snapshot.StatusReview(task), review})
+		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, statusReview, review})
 		return
 	}
 	// Names are current directory hints, never part of a change or its

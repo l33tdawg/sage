@@ -802,8 +802,12 @@ export async function fetchTasks(params = {}) {
     return res.json();
 }
 
-export async function fetchTaskOwnership(id, card = false, signal) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${encodeURIComponent(id)}/ownership${card ? '?card=true' : ''}`, { cache: 'no-store', signal });
+export async function fetchTaskOwnership(id, card = false, signal, page = {}) {
+    const query = new URLSearchParams();
+    if (card) query.set('card', 'true');
+    if (page.change) query.set('before_change', page.change);
+    if (page.notice) query.set('before_notice', page.notice);
+    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${encodeURIComponent(id)}/ownership${query.size ? '?' + query : ''}`, { cache: 'no-store', signal });
     if (!res.ok) throw Object.assign(new Error('Task ownership unavailable'), {status: res.status});
     return res.json();
 }
