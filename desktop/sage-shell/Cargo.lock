@@ -2773,6 +2773,8 @@ name = "sage-shell"
 version = "11.26.1"
 dependencies = [
  "getrandom 0.3.4",
+ "objc2-app-kit",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "sha2",

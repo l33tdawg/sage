@@ -20,6 +20,10 @@ tauri-plugin-deep-link = "=2.4.9"
 tauri-plugin-single-instance = { version = "=2.4.3", features = ["deep-link"] }
 url = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSSavePanel", "NSAlert", "NSApplication", "NSPanel", "NSWindow", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSArray"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
@@ -41,6 +45,6 @@ panic = "abort"
 strip = true
 
 # Wry's macOS URL getter is also used by Tauri's page-load delegate.
-# Keep the nullable-URL guards until the fix ships in a compatible release.
+# Keep the nullable-URL guards and Mac attachment response checks when rebasing.
 [patch.crates-io]
 wry = { path = "vendor/wry-0.55.1" }

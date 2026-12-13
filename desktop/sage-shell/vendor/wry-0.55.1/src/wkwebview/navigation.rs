@@ -95,11 +95,26 @@ pub(crate) fn navigation_policy_response(
   handler: &block2::Block<dyn Fn(WKNavigationResponsePolicy)>,
 ) {
   unsafe {
-    let can_show_mime_type = response.canShowMIMEType();
-
-    if !can_show_mime_type {
-      let has_download_handler = this.ivars().has_download_handler;
-      if has_download_handler {
+    if this.ivars().has_download_handler {
+      let resource = response.response();
+      // A refused export must leave the operator in Maintenance, not
+      // navigate the dashboard to an HTTP error document.
+      if let Some(url) = resource.URL() {
+        if url.path().is_some_and(|path| path.to_string() == "/v1/dashboard/export") {
+          if super::download::backup_response(&resource) {
+            (*handler).call((WKNavigationResponsePolicy::Download,));
+          } else {
+            (*handler).call((WKNavigationResponsePolicy::Cancel,));
+            if let (Some(delegate), Some(url)) = (&this.ivars().download_delegate, url.absoluteString()) {
+              if let Some(callback) = delegate.ivars().completed.clone() {
+                callback(url.to_string(), None, false);
+              }
+            }
+          }
+          return;
+        }
+      }
+      if !response.canShowMIMEType() {
         (*handler).call((WKNavigationResponsePolicy::Download,));
         return;
       }

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod backup;
 mod control;
 
 use std::collections::VecDeque;
@@ -156,26 +158,32 @@ fn main() {
                     })?;
 
                 let nav_session = Arc::clone(&session);
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                    .title("SAGE")
-                    .inner_size(1180.0, 800.0)
-                    .min_inner_size(720.0, 520.0)
-                    // Windows otherwise maps bundled assets to http://tauri.localhost,
-                    // while the fail-closed navigation policy pins the secure asset
-                    // origin. This setting makes the builder and policy agree.
-                    .use_https_scheme(true)
-                    .devtools(cfg!(debug_assertions))
-                    .on_navigation(move |url| navigation_allowed(url, &nav_session))
-                    .on_new_window({
-                        let external_session = Arc::clone(&session);
-                        move |url, _| {
-                            if external_url_allowed(&url, &external_session) {
-                                open_external(url.as_str());
+                let window =
+                    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                        .title("SAGE")
+                        .inner_size(1180.0, 800.0)
+                        .min_inner_size(720.0, 520.0)
+                        // Windows otherwise maps bundled assets to http://tauri.localhost,
+                        // while the fail-closed navigation policy pins the secure asset
+                        // origin. This setting makes the builder and policy agree.
+                        .use_https_scheme(true)
+                        .devtools(cfg!(debug_assertions))
+                        .on_navigation(move |url| navigation_allowed(url, &nav_session))
+                        .on_new_window({
+                            let external_session = Arc::clone(&session);
+                            move |url, _| {
+                                if external_url_allowed(&url, &external_session) {
+                                    open_external(url.as_str());
+                                }
+                                tauri::webview::NewWindowResponse::Deny
                             }
-                            tauri::webview::NewWindowResponse::Deny
-                        }
-                    })
-                    .build()?;
+                        });
+                #[cfg(target_os = "macos")]
+                let window = window.on_download({
+                    let download_session = Arc::clone(&session);
+                    move |_, event| backup::handle(&download_session, event)
+                });
+                window.build()?;
 
                 let deep_session = Arc::clone(&session);
                 let deep_handle = app.handle().clone();
