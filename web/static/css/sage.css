@@ -5441,6 +5441,8 @@ input[type="range"]::-moz-range-thumb {
 .fed-memory-settings [role="tabpanel"] { margin-bottom: 16px; }
 .fed-changes { margin: 12px 0; padding: 10px 14px; background: var(--surface-inset); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; }
 .fed-changes > div, .fed-changes li { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.fed-rule-note { color: var(--text); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.fed-changes .fed-rule-note { flex-basis: 100%; border-left: 2px solid var(--accent); padding-left: 8px; }
 .fed-changes ul { padding: 0; margin: 6px 0 0; }
 .fed-changes li { padding: 7px 0; border-top: 1px solid var(--border); }
 .fed-direction-tabs button:hover { color: var(--text); background: rgba(127,127,127,0.08); }

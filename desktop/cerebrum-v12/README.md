@@ -68,6 +68,8 @@ Choose a connection, then **Your agents**. Check the tool and ID for each projec
 
 To change several sharing rules together, filter by name and show all matches. **Allow read** and **Offer copy** require a smaller list than the full catalog. The number beside each action counts rules that would change. A single rule can still include many topics. Check **Unsaved changes** before saving, including edits made under another filter.
 
+**No direct rule saved** means there is no separate rule for that topic. For example, if you allow Copy for `finance`, an unchecked `finance.payroll` box does not exclude payroll. Look for **Broader rules** beside the topic. To share only selected projects, clear the broader rule and choose the projects you want before saving. **Unsaved changes** puts overlapping rules first and shows which narrower rules would remain. Rules describe offers, even while sharing is paused.
+
 **Saved domain grants** shows the last reported settings in both directions. Use **How access works** to compare roles, profiles and classification. For example, to share a project with another department, use **Manage sharing** and select only the project domain. A department-wide grant includes future child domains. Neither Read nor Copy lets the other network write to your original. To withdraw a grant, clear Read and save. Check parent domains, separate agent exports and group sharing too. The connection stays paired. To check incoming access, open the connection and choose **Who can read from …?**
 
 1. Open **Check a domain across agents** and enter a topic such as `finance.payroll`. The counts show saved limits here. **No local block** does not mean the other network shares this topic or that the agent has clearance.

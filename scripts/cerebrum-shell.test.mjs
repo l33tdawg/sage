@@ -1162,7 +1162,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'changing the filter must reset the bound before rendering a broader result set');
     assert.match(panel, /setRemote\(current => fedPermissionMapsEqual\(current, nextRemote\) \? current : nextRemote\)/,
         'unchanged remote permission polls must not reconcile the bounded table');
-    assert.ok(panel.indexOf('Already shared with') < panel.indexOf('Not shared'),
+    assert.ok(panel.indexOf('Saved rules for') < panel.indexOf('No direct rule saved'),
         'already-shared domains must be rendered before unshared domains');
     assert.match(panel, /renderedSharedRows\.map\(renderLocalPermissionRow\)/);
     assert.match(panel, /renderedUnsharedRows\.map\(renderLocalPermissionRow\)/);

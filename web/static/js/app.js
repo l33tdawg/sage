@@ -17562,6 +17562,22 @@ function confirmedSharing(response, chain, draft) {
     return confirmed;
 }
 
+// Match DomainAllowed's case-sensitive dotted ancestors, not the search
+// filter. These are configured offers, never a claim about live access.
+function broaderDomains(domain) {
+    const names = [];
+    for (let end = domain.lastIndexOf('.'); end > 0; end = domain.lastIndexOf('.', end - 1)) {
+        names.push(domain.slice(0, end));
+    }
+    if (domain !== '*') names.push('*');
+    return names;
+}
+
+function broaderRules(domain, rules) {
+    return broaderDomains(domain).filter(name => fedPermissionIsEnabled(rules[name])).map(name =>
+        (name === '*' ? 'All topics' : name) + (rules[name].copy ? ' (Read + Copy)' : ' (Read)'));
+}
+
 // Compare the whole draft, including edits hidden by a filter or render limit.
 function SharingChanges({ before, after, copies = false, discard, busy }) {
     const [limit, setLimit] = useState(10);
@@ -17573,15 +17589,49 @@ function SharingChanges({ before, after, copies = false, discard, busy }) {
         return snapshot[domain]?.copy ? 'Read + Copy' : snapshot[domain]?.read ? 'Read' : 'Off';
     };
     const changed = [...new Set(domains)].filter(d => label(saved, d) !== label(draft, d)).sort();
+    // Walk each retained rule once, even when a large batch is cleared.
+    const overlaps = new Map();
+    if (!copies) {
+        const narrowed = new Set(changed.filter(d =>
+            (saved[d]?.read && !draft[d]?.read) || (saved[d]?.copy && !draft[d]?.copy)));
+        const children = new Map();
+        if (narrowed.size) {
+            for (const [name, rule] of Object.entries(draft)) {
+                if (!fedPermissionIsEnabled(rule)) continue;
+                for (const parent of broaderDomains(name)) {
+                    if (!narrowed.has(parent)) continue;
+                    if (!children.has(parent)) children.set(parent, []);
+                    children.get(parent).push(name);
+                }
+            }
+        }
+        for (const domain of changed) {
+            const parents = broaderRules(domain, draft);
+            const notes = [];
+            if (parents.length) notes.push('Broader rules after saving: ' + parents.join(', '));
+            const below = children.get(domain);
+            if (below) notes.push('Separate rules remain for: ' + below.join(', '));
+            if (notes.length) overlaps.set(domain, notes.join(' · '));
+        }
+        // Put removals with other routes to the same topics first.
+        const priority = d => !overlaps.has(d) ? 2 : narrowed.has(d) ? 0 : 1;
+        changed.sort((a, b) => priority(a) - priority(b));
+    }
     return html`<section class="fed-changes" aria-label="Unsaved changes">
-        <div><strong role="status">${changed.length} ${changed.length === 1 ? 'change' : 'changes'} to save</strong>
+        <div><strong role="status">${changed.length} ${changed.length === 1 ? 'change' : 'changes'} to save
+                ${overlaps.size > 0 && ` · ${overlaps.size} with overlapping rules`}</strong>
             <button class="btn" disabled=${busy} onClick=${event => {
                 event.currentTarget.closest('.fed-memory-settings').querySelector('[aria-selected="true"]').focus();
                 discard();
             }}>Discard changes</button>
         </div>
-        <ul>${changed.slice(0, limit).map(d => html`<li key=${d}><strong>${d}</strong>
-            <span>${label(saved, d)} → ${label(draft, d)}</span></li>`)}</ul>
+        ${!copies && html`<p>Only the rules listed here change. Check shared agents and groups separately. Copies already saved can remain.</p>`}
+        <ul>${changed.slice(0, limit).map(d => {
+            const note = overlaps.get(d);
+            return html`<li key=${d}><strong>${d === '*' ? 'All topics (*)' : d}</strong>
+                <span>${label(saved, d)} → ${label(draft, d)}</span>
+                ${note && html`<span class="fed-rule-note">${note}</span>`}</li>`;
+        })}</ul>
         ${limit < changed.length && html`<button class="btn" onClick=${() => setLimit(limit + 10)}>Show more changes</button>`}
     </section>`;
 }
@@ -18361,11 +18411,16 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const copySaveStatus = !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
     const renderLocalPermissionRow = row => {
         const permission = draft[row.domain] || { read: false, write: false, copy: false };
+        const parents = broaderRules(row.domain, draft);
+        const noteID = `fed-rule-${encodeURIComponent(chain)}-${encodeURIComponent(row.domain)}`;
         const count = row.meta && Number.isFinite(Number(row.meta.memory_count)) ? Number(row.meta.memory_count) : null;
         const authority = row.meta && row.meta.authority != null ? String(row.meta.authority) : '';
         return html`<div class="fed-perm-grid fed-perm-row" role="row" key=${row.domain}>
             <div class="fed-perm-domain" role="rowheader">
-                <strong>${row.domain}</strong>
+                <strong>${row.domain === '*' ? 'All topics (*)' : row.domain}</strong>
+                ${parents.length > 0 && html`<span class="fed-rule-note" id=${noteID}>
+                    ${dirty ? 'Broader rules after saving' : 'Broader rules'}: ${parents.join(', ')}
+                </span>`}
                 <span class="fed-perm-domain-meta muted">
                     ${count != null ? `${count} ${count === 1 ? 'memory' : 'memories'}` : ''}
                     ${authority ? html`<span title="Sharing authority">${authority}</span>` : ''}
@@ -18376,6 +18431,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             ${['read', 'copy'].map(field => html`<label class="fed-perm-cell" role="cell" key=${field}>
                 <input type="checkbox"
                     aria-label="Allow ${peerName} to ${field} ${row.domain}"
+                    aria-describedby=${parents.length ? noteID : undefined}
                     checked=${!!permission[field]}
                     disabled=${busy || (!row.canShare && !permission[field])}
                     onChange=${() => togglePermission(row, field)} />
@@ -18458,7 +18514,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 <div>
                     <h4>This SAGE → ${peerName}</h4>
                     <p>Your originals stay here. ${peerName} cannot add or change memories here. Read allows live lookup. A Copy offer includes Read and lets them keep and back up copies if they choose Save here.</p>
-                    <p>Each domain includes current and future topics below it. Clearing Read also clears Copy. <${HelpTip} text="This stops sharing through this rule after you save. It cannot erase earlier copies or backups. Check broader domains, shared agents and groups for other ways to read." /></p>
+                    <p>Each rule includes current and future topics below it. Clearing Read also clears Copy for that rule. An unchecked box does not override a broader rule. <${HelpTip} text="This stops sharing through this rule after you save. It cannot erase earlier copies or backups. Check broader domains, shared agents and groups for other ways to read." /></p>
                 </div>
             </div>
             <div class="fed-perm-actions fed-perm-actions-top">
@@ -18472,7 +18528,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     aria-label="Filter existing domains"
                     onInput=${e => { setLocalRowLimit(fedPermissionRenderBatch); setFilter(e.target.value); }} />
                 <div class="fed-perm-bulk" aria-label="Apply permission to visible domains">
-                    ${[['read', 'Allow read'], ['copy', 'Offer copy'], ['clear', 'Clear access']].map(([action, label]) => html`<button key=${action} type="button" class="btn"
+                    ${[['read', 'Allow read'], ['copy', 'Offer copy'], ['clear', 'Clear rules']].map(([action, label]) => html`<button key=${action} type="button" class="btn"
                         disabled=${bulkDisabled(action)} onClick=${() => applyBulk(action)}>${label} (${targets[action].length})</button>`)}
                 </div>
             </div>
@@ -18482,15 +18538,15 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Copy offer</span>
             </div>
             ${visibleRows.length === 0 && html`<div class="fed-perm-empty muted">${localRows.length ? 'No existing domains match this filter.' : 'This SAGE has no domains available to share yet.'}</div>`}
-            ${renderedSharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label=${`Already shared with ${peerName}`}>
+            ${renderedSharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label=${`Saved rules for ${peerName}`}>
                 <div class="fed-perm-grid fed-perm-group-head shared" role="row">
-                    <span role="columnheader" aria-colspan="3"><strong>Already shared with ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                    <span role="columnheader" aria-colspan="3"><strong>Saved rules for ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
                 </div>
                 ${renderedSharedRows.map(renderLocalPermissionRow)}
             </div>`}
-            ${renderedUnsharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label="Not shared">
+            ${renderedUnsharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label="No direct rule saved">
                 <div class="fed-perm-grid fed-perm-group-head" role="row">
-                    <span role="columnheader" aria-colspan="3"><strong>Not shared</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                    <span role="columnheader" aria-colspan="3"><strong>No direct rule saved</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
                 </div>
                 ${renderedUnsharedRows.map(renderLocalPermissionRow)}
             </div>`}

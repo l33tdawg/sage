@@ -5756,9 +5756,7 @@ test("Explorer federation setup preserves the selected memory through code revie
   expect(errors).toEqual([]);
 });
 
-test("Explorer federation keeps drafts after unconfirmed saves and blocks a withdrawn offer", async ({
-  page,
-}) => {
+async function openSharingEditor(page, domains, rules = []) {
   await liveShell(page, (r) => r.fulfill({ json: graph }));
   let offered = true;
   const writes = [];
@@ -5795,13 +5793,7 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
           },
           readiness: { ready: true },
           "shareable-domains": {
-            domains: [
-              { domain: "review", can_share: true },
-              ...Array.from({ length: 76 }, (_, i) => ({
-                domain: "project-" + i,
-                can_share: i !== 10,
-              })),
-            ],
+            domains,
           },
           "connections/south/status": {
             reachable: true,
@@ -5809,7 +5801,7 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
             peer_rbac_grant: { domains: grant },
           },
           "connections/south/permissions": {
-            local_permissions: [],
+            local_permissions: rules,
             remote_known: true,
             remote_permissions: grant,
           },
@@ -5822,11 +5814,75 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   await button(/Pair independent SAGE networks/).click();
   await page.locator(".fed-conn-expand").click();
   await page.locator(".fed-memory-settings > summary").click();
+  return { button, writes, withdraw: () => (offered = false) };
+}
+
+test("Explorer federation distinguishes removing a rule from ending access", async ({
+  page,
+}) => {
+  const domains = [
+    ...Array.from({ length: 12 }, (_, i) => "accounts-" + i),
+    "finance",
+    "finance.payroll",
+    "finance.payroll.staff",
+    "finances.payroll",
+    "Finance.payroll",
+  ].map((domain) => ({ domain, can_share: true }));
+  const { button, writes } = await openSharingEditor(page, domains, [
+    { domain: "finance", read: true, copy: true },
+    { domain: "finance.payroll", read: true },
+  ]);
+  const read = (domain) =>
+    page.getByLabel("Allow South to read " + domain, { exact: true });
+  const changes = page.getByRole("region", { name: "Unsaved changes" });
+  const filter = page.getByLabel("Filter existing domains");
+  await expect(read("finances.payroll")).toHaveAccessibleDescription("");
+  await expect(read("Finance.payroll")).toHaveAccessibleDescription("");
+  await expect(read("finance.payroll.staff")).not.toBeChecked();
+  await expect(read("finance.payroll.staff")).toHaveAccessibleDescription(
+    "Broader rules: finance.payroll (Read), finance (Read + Copy)",
+  );
+  await filter.fill("accounts-");
+  await button("Allow read (12)").click();
+  await filter.fill("payroll");
+  await read("finance.payroll").uncheck();
+  await expect(changes).toContainText("13 changes to save");
+  await expect(changes.getByRole("listitem").first()).toContainText(
+    "Broader rules after saving: finance (Read + Copy)",
+  );
+  await expect(read("finance.payroll.staff")).toHaveAccessibleDescription(
+    "Broader rules after saving: finance (Read + Copy)",
+  );
+  await button("Discard changes").click();
+  await filter.fill("");
+  await read("finance").uncheck();
+  await expect(changes).toContainText(
+    "Separate rules remain for: finance.payroll",
+  );
+  await expect(changes).not.toContainText("finances.payroll");
+  await read("finance.payroll").uncheck();
+  await expect(changes).not.toContainText("Separate rules remain");
+  await expect(read("finance.payroll.staff")).toHaveAccessibleDescription("");
+  await button("Discard changes").click();
+  await expect(read("finance")).toBeChecked();
+  expect(writes).toEqual([]);
+});
+
+test("Explorer federation keeps drafts after unconfirmed saves and blocks a withdrawn offer", async ({
+  page,
+}) => {
+  const { button, writes, withdraw } = await openSharingEditor(page, [
+    { domain: "review", can_share: true },
+    ...Array.from({ length: 76 }, (_, i) => ({
+      domain: "project-" + i,
+      can_share: i !== 10,
+    })),
+  ]);
   const filter = page.getByLabel("Filter existing domains");
   const offer = button(/^Offer copy \(/);
   await expect(page.getByText(/Your originals stay here/)).toBeVisible();
   await page
-    .getByText(/Each domain includes current and future topics/)
+    .getByText(/Each rule includes current and future topics/)
     .getByRole("button", { name: "More information" })
     .focus();
   await expect(page.getByRole("tooltip")).toContainText(
@@ -5874,7 +5930,7 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
     page.getByText(/Could not confirm the saved copy choices/),
   ).toBeVisible();
   await expect(changes).toContainText("shared");
-  offered = false;
+  withdraw();
   await page
     .locator(".fed-perm-remote")
     .getByRole("button", { name: "Refresh", exact: true })
