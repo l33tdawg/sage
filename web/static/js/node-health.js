@@ -19,6 +19,16 @@ const count = (v) =>
       : null;
 const number = (v) => count(v)?.toLocaleString() ?? "—";
 const str = (v) => (typeof v === "string" && v.trim() ? v : null);
+function rosterTiming(height, committed) {
+  const block = count(height);
+  if (!block || !committed) return null;
+  if (block === committed + 1)
+    return "This list is for the next block. It doesn’t show who signed the last one.";
+  if (block === committed)
+    return "This list shows who could vote on the displayed block, not who signed it.";
+  return "The block and validator readings are out of step. Choose Refresh now to compare them.";
+}
+
 function age(ms) {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   const n = Math.floor(ms / 1000);
@@ -308,6 +318,7 @@ export function NodeHealth({
     v = validators?.value,
     roster = agents?.value,
     peers = links?.value;
+  const timing = rosterTiming(v?.height, n?.height);
   const elapsed = now - n?.block;
   const idle = elapsed > 30000 && n?.pending === 0 && n.sync === true;
   const issue =
@@ -414,6 +425,14 @@ export function NodeHealth({
                 <p>
                   ${v.count === 1 && n?.peers === 0 ? "Single node. No peers required." : "Validator counts alone do not confirm a live quorum."}
                 </p>
+                ${timing && html`<p>${timing}</p>`}
+                <details>
+                  <summary>When does voting power change?</summary>
+                  <p>
+                    A proposal or vote alone doesn’t change this list. A validator
+                    change takes effect two blocks after the chain executes it.
+                  </p>
+                </details>
                 <${ValidatorList} rows=${v.rows} />`
             : html`<p>${missing(validators)}</p>`
         }

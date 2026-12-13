@@ -5976,7 +5976,7 @@ async function healthPanel(page) {
     exact: true,
   });
   const panel = page.locator("dialog.mx-health");
-  const refresh = () => panel.getByText("Refresh now").click();
+  const refresh = () => panel.getByRole("button", { name: "Refresh now" }).click();
   return { trigger, panel, data, refresh, send };
 }
 
@@ -6058,6 +6058,15 @@ test("node health checks validator totals and lets operators find a full ID", as
   );
   await filter.fill("not present");
   await expect(list).toContainText("No matching validators");
+  await expect(panel).toContainText("This list is for the next block");
+  await panel.getByText("When does voting power change?").click();
+  await expect(panel.getByText(/two blocks after/)).toBeVisible();
+  roster.block_height = "543";
+  await refresh();
+  await expect(panel).toContainText("who could vote on the displayed block");
+  roster.block_height = "540";
+  await refresh();
+  await expect(panel).toContainText("readings are out of step");
   roster.total_voting_power = "9007199254741016";
   await refresh();
   await expect(panel).toContainText("Validator check unavailable");
