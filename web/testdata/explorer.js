@@ -272,12 +272,27 @@
     );
     // At 200% zoom the options can push the whole canvas below the fold.
     // Bring it back into the paintable region before sampling changed pixels.
-    canvas.scrollIntoView({ block: "center", behavior: "instant" });
-    function opacity(value) {
-      surface.value = value;
-      surface.dispatchEvent(new Event("input", { bubbles: true }));
+    async function showCanvas() {
+      let visible = false;
+      const observer = new IntersectionObserver((entries) => {
+        visible = entries[entries.length - 1].intersectionRatio > 0;
+      }, { threshold: 0.01 });
+      observer.observe(canvas);
+      try {
+        await until("brain in view after display change", () => {
+          if (visible && !document.hidden) return true;
+          canvas.scrollIntoView({ block: "center", behavior: "instant" });
+        });
+      } finally {
+        observer.disconnect();
+      }
     }
-    opacity(0);
+    surface.value = "0";
+    surface.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("opacity set", () =>
+      surface.getAttribute("aria-valuetext") === "0%",
+    );
+    await showCanvas();
     await until("surface hidden", () =>
       frame().some((value, i) => value !== settled[i]),
     );
@@ -314,6 +329,10 @@
     if (!frame().every((v, i) => v === ages[i]))
       throw Error("Age layout still moving");
     button("Reset display").click();
+    await until("opacity reset", () =>
+      surface.getAttribute("aria-valuetext") === "100%",
+    );
+    await showCanvas();
     await until("restored surface", () =>
       frame().every((value, i) => value === settled[i]),
     );
