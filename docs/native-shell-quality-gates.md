@@ -236,8 +236,22 @@ schemes, shell and daemon versions, and mixed architectures. A separate
 Go 1.26.12 cross-build of `./cmd/sage-gui` at `d8156cb4` with the rehearsal
 version 12.0.0 produced a darwin/amd64 Mach-O executable (SHA-256
 `3a96792d0deb8cc8e5f16b4e25319e436a6c081f6577a59e0582b3bd270b51ef`).
-This was a daemon build only. The Intel shell, its pairing and runtime,
-and the supported migration path for Intel users remain unverified.
+**Intel rehearsal under translation (December 13).** The above daemon and
+the x86_64 shell built from `01e020ae` with isolated 12.0.0 metadata passed
+app and DMG verification. On arm64 macOS 27.2.1 (26B131), the installed
+runtime harness passed with `SAGE_CHECK_EXPLORER_BROWSER=1` and
+`SAGE_CHECK_EXPLORER_AX=1`. Checks included relaunch, daemon survival,
+sharing practice, saved display preferences and task ownership after
+reinstall. This unsigned rehearsal does not qualify native Intel hardware,
+production migration or spoken VoiceOver.
+
+The harness compares installed and reinstalled executables with the staged
+pair. Its `runtime-pair.json` separates host and executable architectures
+and records SHA-256 hashes. Use a short `RUNNER_TEMP` such as `/private/tmp`:
+the resolved control socket path must fit in 103 bytes before the terminator.
+
+- Intel test DMG: `076e1b1d5f8ceb43f75769951fcc1faca26f9139cf0334ad298aa9e45433bb04`
+- Intel shell: `5ea83d50a9a6f2f3eea60d554e3bf9d257c4e3757c119818c2ef5e194ac2896f`
 
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require

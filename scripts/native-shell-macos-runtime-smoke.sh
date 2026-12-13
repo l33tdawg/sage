@@ -67,6 +67,14 @@ STAGED_APP=$(exactly_one 'staged macOS app' \
 # check below compares those paths literally.
 SMOKE_ROOT=$(cd "$(mktemp -d "${RUNNER_TEMP:-/tmp}/sage-native-shell-macos-runtime.XXXXXX")" && pwd -P)
 SAGE_SMOKE_HOME="${SMOKE_ROOT}/home"
+# Darwin sockaddr_un.sun_path includes the trailing NUL. A long CI workspace
+# otherwise starts the daemon, then spends the timeout waiting for no socket.
+SOCKET_BYTES=$(printf '%s' "${SAGE_SMOKE_HOME}/run/shell-control.sock" | wc -c)
+if [ "${SOCKET_BYTES}" -ge 104 ]; then
+  rmdir "${SMOKE_ROOT}"
+  echo "macOS control socket path exceeds 103 bytes; set RUNNER_TEMP to a shorter directory" >&2
+  exit 1
+fi
 INSTALL_ROOT="${SMOKE_ROOT}/Applications"
 MOUNT_POINT="${SMOKE_ROOT}/mnt"
 DIAGNOSTICS="${SMOKE_ROOT}/diagnostics"
@@ -528,6 +536,39 @@ INSTALLED_EXECUTABLE=$(app_executable "${INSTALLED_APP}")
 INSTALLED_DAEMON="${INSTALLED_APP}/Contents/Resources/binaries/sage-gui"
 test -x "${INSTALLED_DAEMON}"
 
+# Bind the lifecycle run to the same pair on disk and in the staged app.
+# uname alone describes the runner, not the executables running under Rosetta.
+STAGED_EXECUTABLE=$(app_executable "${STAGED_APP}")
+check_installed_pair() {
+  local app=$1 executable=$2
+  cmp "${executable}" "${STAGED_EXECUTABLE}"
+  cmp "${app}/Contents/Resources/binaries/sage-gui" "${STAGED_APP}/Contents/Resources/binaries/sage-gui"
+}
+check_installed_pair "${INSTALLED_APP}" "${INSTALLED_EXECUTABLE}"
+SHELL_ARCH=$(lipo -archs "${INSTALLED_EXECUTABLE}")
+DAEMON_ARCH=$(lipo -archs "${INSTALLED_DAEMON}")
+case "${SHELL_ARCH}:${DAEMON_ARCH}" in
+  arm64:arm64|x86_64:x86_64) ;;
+  *) echo "expected a single matching Mac architecture, got ${SHELL_ARCH}:${DAEMON_ARCH}" >&2; exit 1 ;;
+esac
+HOST_ARCH=$(uname -m)
+if [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+  HOST_ARCH=arm64
+fi
+DMG_HASH=$(shasum -a 256 "${DMG_PACKAGE}" | cut -d ' ' -f1)
+SHELL_HASH=$(shasum -a 256 "${INSTALLED_EXECUTABLE}" | cut -d ' ' -f1)
+DAEMON_HASH=$(shasum -a 256 "${INSTALLED_DAEMON}" | cut -d ' ' -f1)
+{
+  printf '{\n'
+  printf '  "host_arch": "%s",\n' "${HOST_ARCH}"
+  printf '  "pair_arch": "%s",\n' "${SHELL_ARCH}"
+  printf '  "dmg_sha256": "%s",\n' "${DMG_HASH}"
+  printf '  "shell_sha256": "%s",\n' "${SHELL_HASH}"
+  printf '  "daemon_sha256": "%s"\n' "${DAEMON_HASH}"
+  printf '}\n'
+} > "${DIAGNOSTICS}/runtime-pair.json"
+echo "macOS runtime host=${HOST_ARCH} pair=${SHELL_ARCH}"
+
 # --- installed DMG copy: launch, relaunch handoff, close, daemon survival ---
 launch_shell "${INSTALLED_EXECUTABLE}"
 INSTALLED_SHELL_PID=${LAUNCHED_PID}
@@ -605,7 +646,6 @@ stop_exact_pid "${FIRST_DAEMON_PID}" ""
 require_socket_gone
 
 # --- staged .app bundle: a distinct generation proves a genuinely new daemon ---
-STAGED_EXECUTABLE=$(app_executable "${STAGED_APP}")
 launch_shell "${STAGED_EXECUTABLE}"
 STAGED_SHELL_PID=${LAUNCHED_PID}
 STAGED_STATUS=$(query_status)
@@ -669,6 +709,7 @@ fi
 REINSTALLED_APP=$(install_from_dmg)
 REINSTALLED_EXECUTABLE=$(app_executable "${REINSTALLED_APP}")
 test -x "${REINSTALLED_EXECUTABLE}"
+check_installed_pair "${REINSTALLED_APP}" "${REINSTALLED_EXECUTABLE}"
 grep -Fxq 'native-shell-uninstall-preservation' "${SAGE_SMOKE_HOME}/preserve.sentinel"
 
 launch_shell "${REINSTALLED_EXECUTABLE}"
