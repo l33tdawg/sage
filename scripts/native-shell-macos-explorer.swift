@@ -45,7 +45,8 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
         let role = attribute(item, kAXRoleAttribute) as? String ?? "unknown"
         roles.insert(role)
         if role == kAXMenuBarRole { return }
-        if role == kAXButtonRole || role == "AXToggle" || role == kAXCheckBoxRole || role == kAXDisclosureTriangleRole || role == "AXSummary" {
+        if [kAXButtonRole, "AXToggle", kAXCheckBoxRole, kAXDisclosureTriangleRole,
+            "AXSummary", kAXPopUpButtonRole, kAXMenuItemRole].contains(role) {
             for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
                 guard let text = attribute(item, key) as? String else { continue }
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -105,6 +106,19 @@ func checkEnabled(_ name: String, pressed: Bool? = nil) {
     fail("Expected an enabled installed app control: " + name)
 }
 
+func checkColors(_ expected: String) {
+    let deadline = Date().addingTimeInterval(10)
+    while !app.isTerminated && Date() < deadline {
+        if let (_, control) = find(["Memory colors"]),
+           attribute(control, kAXValueAttribute) as? String == expected {
+            print("Verified memory colors: " + expected)
+            return
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+    fail("Expected memory colors: " + expected)
+}
+
 func press(_ name: String, dismissWelcome: Bool = false) {
     let deadline = Date().addingTimeInterval(16)
     let names = dismissWelcome ? ["Close setup", "Close guide", name] : [name]
@@ -127,7 +141,24 @@ checkEnabled("Quick tour")
 if args[3] == "reinstall" {
     checkEnabled("Switch to dark theme")
     checkEnabled("Large text", pressed: true)
+    checkEnabled("2D links", pressed: true)
+    press("Map options ▾")
+    checkColors("By domain")
     print("Verified installed display preferences after reinstall")
+    press("Reset display")
+    checkEnabled("3D brain", pressed: true)
+    checkColors("Single color")
+    checkEnabled("Large text", pressed: true)
+    checkEnabled("Switch to dark theme")
+    press("Map options ▴")
+    // Only the browser journey seeds a task in the disposable profile.
+    if ProcessInfo.processInfo.environment["SAGE_CHECK_EXPLORER_BROWSER"] == "1" {
+        press("Task board")
+        press("View ownership")
+        press("Open board card")
+        press("Back to ownership")
+        checkEnabled("Open board card")
+    }
     exit(0)
 }
 press("Live activity", dismissWelcome: true)
@@ -142,6 +173,14 @@ press("Next")
 // Back is disabled on the first step.
 checkEnabled("Back")
 press("End tour")
+press("2D links")
+checkEnabled("2D links", pressed: true)
+press("Map options ▾")
+checkColors("Single color")
+press("Memory colors")
+press("By domain")
+checkColors("By domain")
+press("Map options ▴")
 press("Large text")
 checkEnabled("Large text", pressed: true)
 press("Switch to light theme")
