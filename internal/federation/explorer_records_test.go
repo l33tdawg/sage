@@ -36,6 +36,9 @@ func NewExplorerRecords(t *testing.T, host, guest *Manager) *ExplorerRecords {
 	pub, key, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	enrollV23SourceReadAllAdmin(t, &testChain{badger: guest.badger}, "researcher", pub, 30)
+	require.NoError(t, guest.syncStore().CreateAgent(t.Context(), &store.AgentEntry{
+		AgentID: hex.EncodeToString(pub), Name: "Research desk", RegisteredName: "researcher", Status: "active", Role: "member",
+	}))
 	for _, domain := range []string{"research", "reports"} {
 		seedPublishedCommitted(t, host.syncStore(), host.badger, domain+"-first", domain, "Orchid findings for "+domain)
 	}
@@ -89,6 +92,14 @@ func (f *ExplorerRecords) Check(t *testing.T, ctx context.Context, stage string)
 	t.Log("Record checks:", stage)
 	source, dest := f.host.syncStore(), f.guest.syncStore()
 	chain := f.host.localChainID
+	if stage == "reader-blocked" {
+		reader := hex.EncodeToString(f.reader.Public().(ed25519.PublicKey))
+		plan, err := f.guest.PlanRecall(ctx, []string{chain}, reader, "research")
+		require.NoError(t, err)
+		require.Empty(t, plan.Destinations)
+		require.Equal(t, "local federation access controls deny this peer domain", plan.Errors[chain])
+		return
+	}
 	if stage == "paired" || stage == "repaired" {
 		for _, pair := range [][2]*Manager{{f.host, f.guest}, {f.guest, f.host}} {
 			policy, err := pair[0].GetFederatedAgentExposure(ctx, pair[1].localChainID)

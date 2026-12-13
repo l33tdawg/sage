@@ -257,6 +257,16 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
+		case "/v1/dashboard/federation/connections":
+			_, _ = w.Write([]byte(`{"connections":[{"remote_chain_id":"south","peer_name":"South","status":"active","local_role":"host"}],"local_chain_id":"north"}`))
+		case "/v1/dashboard/federation/connections/south/status":
+			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))
+		case "/v1/dashboard/federation/connections/south/permissions":
+			_, _ = w.Write([]byte(`{"local_permissions":[],"remote_known":true,"remote_permissions":[{"domain":"finance","read":true}]}`))
+		case "/v1/dashboard/federation/connections/south/agent-exposure":
+			_, _ = fmt.Fprintf(w, `{"remote_chain_id":"south","exposure":{"remote_chain_id":"south","peer_agent_id":"operator","policy_epoch":"first","remote_ca_pin":"fixture","mode":"none","revision":1},"agents":[{"agent_id":"%s","display_name":"Research desk"}]}`, cf.ids["manager"])
+		case "/v1/dashboard/federation/connections/south/reader-restrictions":
+			_, _ = fmt.Fprintf(w, `{"remote_chain_id":"south","restrictions":[{"remote_chain_id":"south","peer_agent_id":"operator","policy_epoch":"first","remote_ca_pin":"fixture","local_agent_id":"%s","state":"active","revision":1,"deny_all":false,"denied_domains":["finance.payroll"]}]}`, cf.ids["manager"])
 		case "/v1/dashboard/settings/federation":
 			_, _ = w.Write([]byte(`{"enabled":true,"configurable":true}`))
 		case "/v1/dashboard/federation/readiness":
@@ -265,7 +275,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			_, _ = w.Write([]byte(`{"suggested_endpoint":"https://north.example:9443"}`))
 		case "/v1/dashboard/federation/join/routes":
 			_, _ = w.Write([]byte(`{"state":"ready","candidates":[{"kind":"direct","ready":true}]}`))
-		case "/v1/dashboard/memory/adoption-progress", "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/network/activity", "/v1/dashboard/stats", "/v1/dashboard/federation/connections",
+		case "/v1/dashboard/memory/adoption-progress", "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/network/activity", "/v1/dashboard/stats",
 			"/v1/dashboard/pipeline/fixture-000/completion",
 			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send", "/v1/dashboard/pipeline/stats":
 			r.Host = "localhost:8080"

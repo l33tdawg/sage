@@ -5376,6 +5376,19 @@ input[type="range"]::-moz-range-thumb {
 .fed-conn-chev { color: var(--text-muted); font-size: 11px; margin-left: 6px; }
 .fed-conns-explain { font-size: 12.5px; line-height: 1.5; margin-bottom: 12px; }
 .fed-permissions-panel { padding: 14px; background: var(--surface-inset, rgba(127,127,127,0.05)); border-radius: var(--radius); margin: 4px 0 14px; }
+.fed-readers .fed-agent-toggle { font-size: inherit; color: inherit; }
+.fed-readers .fed-agent-toggle input { flex-shrink: 0; }
+.fed-readers .fed-agent-picker select { max-width: 100%; text-overflow: ellipsis; }
+.fed-readers code { white-space: normal; overflow-wrap: anywhere; }
+.fed-domain-review { padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
+.fed-domain-review .fed-share-input { box-sizing: border-box; display: block; width: 100%; margin: 4px 0 8px; }
+.fed-reader-list { max-height: 20rem; overflow: auto; }
+.fed-reader-list > div, .fed-reader-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 0; }
+.fed-reader-list > div { border-block-start: 1px solid var(--border); }
+.fed-reader-list > div > div, .fed-reader-add label { flex: 1 1 160px; min-width: 0; }
+.fed-reader-list small { display: block; font-size: 12px; color: var(--text-muted); }
+.fed-reader-add { align-items: end; }
+.fed-reader-add input { display: block; box-sizing: border-box; width: 100%; margin-top: 4px; }
 .fed-access-overview, .access-guide {
     border: 1px solid var(--border); border-radius: 12px; padding: 14px;
     margin: 12px 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere;

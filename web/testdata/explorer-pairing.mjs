@@ -161,6 +161,24 @@ async function checkSharing(host, guest) {
     incoming.getByRole("checkbox", { name: /of research / }),
   ).toBeDisabled();
   await checkpoint("read");
+  const limits = guest.getByRole("region", { name: "Local reader limits" });
+  await guest.locator(".fed-readers > summary").press("Enter");
+  const picker = limits.getByLabel("Local agent");
+  const reader = picker.locator("option").filter({ hasText: "Research desk" });
+  await expect(reader).toHaveCount(1);
+  await picker.selectOption(await reader.getAttribute("value"));
+  await button(limits, /^Block research$/).click();
+  await button(limits, "Save reader limits").click();
+  await expect(limits).toContainText("Reader limits saved");
+  await checkpoint("reader-blocked");
+  await button(limits, "Remove block for research").click();
+  await button(limits, "Save reader limits").click();
+  const review = guest.getByRole("alertdialog");
+  await expect(review).toContainText("Research desk");
+  await button(review, "Reduce limits").click();
+  await expect(limits).toContainText("Reader limits saved");
+  await checkpoint("reader-restored");
+  await guest.locator(".fed-readers > summary").press("Enter");
   await button(host, /Pause sharing with/).click();
   await button(host.getByRole("alertdialog"), "Pause sharing").click();
   await expect(button(host, /Resume sharing with/)).toBeVisible();

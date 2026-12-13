@@ -190,7 +190,8 @@
         "375",
         "Single node",
         "Aster",
-        "Federation is off",
+        "Linked nodes",
+        "South",
         "Keyword only",
       ].every((label) => find(".mx-health")?.textContent.includes(label)),
     );
@@ -462,6 +463,28 @@
           containing("Pair independent SAGE networks"),
         )
       ).click();
+      (await until("paired network", () => find(".fed-conn-expand"))).click();
+      (await until("reader limits", () => find(".fed-readers > summary"))).click();
+      (await until("reader walkthrough", () => find(".fed-reader-guide summary"))).click();
+      await until("reader guidance", () =>
+        find(".fed-reader-guide[open]")?.textContent.includes("Save reader limits"),
+      );
+      (await until("domain review", () => find(".fed-domain-review > summary"))).click();
+      const topic = find(".fed-domain-review input");
+      topic.value = "finance";
+      topic.dispatchEvent(new Event("input", { bubbles: true }));
+      const result = await until("overlapping reader block", () =>
+        find(".fed-domain-review .fed-reader-list")?.textContent.includes("Blocked by finance.payroll") &&
+        find(".fed-domain-review .fed-reader-list button"),
+      );
+      result.focus();
+      result.click();
+      await until("reader focus", () =>
+        document.activeElement === find(".fed-readers select") &&
+        find(".fed-readers").textContent.includes("Saved: Blocked: finance.payroll"),
+      );
+      find(".fed-conn-expand").click();
+      (await until("another network", () => button("Connect a SAGE"))).click();
       (
         await until("choose guest", () =>
           containing("I have a connection code"),

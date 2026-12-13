@@ -1,3 +1,4 @@
+import { ReaderLimits } from './federation-readers.js';
 import { AccessGuide, classifications } from "./access-guide.js";
 import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
 import { ImportReview, RestoreSummary, validRestore } from './import-review.js?v=3';
@@ -17610,11 +17611,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 	const [exposureBusy, setExposureBusy] = useState(false);
 	const [exposureErr, setExposureErr] = useState('');
 	const exposureMutationRef = useRef(false);
-	const [readerRestrictions, setReaderRestrictions] = useState({});
-	const [selectedReaderID, setSelectedReaderID] = useState('');
-	const [readerDenyAll, setReaderDenyAll] = useState(false);
-	const [readerDeniedDomains, setReaderDeniedDomains] = useState('');
-	const [readerRestrictionBusy, setReaderRestrictionBusy] = useState(false);
 	const [pipeContactLookupBusy, setPipeContactLookupBusy] = useState(false);
 	const [pipeContactLookupStatus, setPipeContactLookupStatus] = useState('');
 	const pinnedLocalAgentIDsRef = useRef(new Set());
@@ -17643,7 +17639,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         setSyncErr('');
         setSyncSaveErr('');
         const load = async () => {
-			const [catalogResult, permissionsResult, syncResult, syncStatusResult, pipeContactsResult, agentsResult, exportsResult, restrictionsResult, exposureResult] = await Promise.allSettled([
+			const [catalogResult, permissionsResult, syncResult, syncStatusResult, pipeContactsResult, agentsResult, exportsResult, exposureResult] = await Promise.allSettled([
                 fedShareableDomains(),
                 fedPermissionsGet(chain, false),
                 fedSyncGet(chain),
@@ -17651,7 +17647,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 				fedPipeContactsGet(chain, false),
 				fetchAgents(),
 				fedAgentExportsGet(chain),
-				fedReaderRestrictionsGet(chain),
 				fedAgentExposureGet(chain),
             ]);
             if (!live) return;
@@ -17717,13 +17712,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 				}
 				setAgentExports(next);
 			} else errors.push('agent exports: unavailable');
-			if (restrictionsResult.status === 'fulfilled') {
-				const next = {};
-				for (const item of (restrictionsResult.value && restrictionsResult.value.restrictions || [])) {
-					if (item && item.local_agent_id) next[item.local_agent_id] = item;
-				}
-				setReaderRestrictions(next);
-			} else errors.push('reader restrictions: unavailable');
 			if (exposureResult.status === 'fulfilled') {
 				const result = exposureResult.value || {};
 				const next = normalizeFedAgentExposure(result, chain);
@@ -18156,45 +18144,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		}
 	};
 
-	const chooseFederationReader = event => {
-		const agentID = String(event && event.target && event.target.value || '').trim().toLowerCase();
-		setSelectedReaderID(agentID);
-		const current = readerRestrictions[agentID];
-		setReaderDenyAll(current && current.state === 'active' && current.deny_all === true);
-		setReaderDeniedDomains(current && current.state === 'active' && Array.isArray(current.denied_domains)
-			? current.denied_domains.join(', ')
-			: '');
-	};
-
-	const saveFederationReaderRestriction = async () => {
-		if (!selectedReaderID || readerRestrictionBusy) return;
-		const current = readerRestrictions[selectedReaderID];
-		const deniedDomains = normalizeFedDomainList(readerDeniedDomains.split(',').map(item => item.trim()).filter(Boolean));
-		const restricted = readerDenyAll || deniedDomains.length > 0;
-		if (!restricted && !current) {
-			showToast('This agent already has the default federation Read access', 'success');
-			return;
-		}
-		setReaderRestrictionBusy(true); setErr('');
-		try {
-			const response = await fedReaderRestrictionSet(chain, {
-				agent_id: selectedReaderID,
-				state: restricted ? 'active' : 'revoked',
-				deny_all: restricted && readerDenyAll,
-				denied_domains: restricted ? deniedDomains : [],
-				expected_revision: Number(current && current.revision || 0),
-			});
-			if (response && response.restriction) {
-				setReaderRestrictions(previous => ({ ...previous, [selectedReaderID]: response.restriction }));
-			}
-			showToast(restricted ? 'Federation Read restriction saved' : 'Default federation Read restored', 'success');
-		} catch (e) {
-			setErr(String(e.message || e));
-		} finally {
-			setReaderRestrictionBusy(false);
-		}
-	};
-
 	const chooseLocalPipeContact = async event => {
 		const agentID = String(event && event.target && event.target.value || '').trim().toLowerCase();
 		setSelectedLocalAgentID(agentID);
@@ -18457,6 +18406,11 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 })}
             </div>
             <p>Last reported settings. Agent exports can grant additional Read access. To stop a direct grant, clear Read and save. The networks stay paired.</p>
+            <${ReaderLimits} key=${chain} chain=${chain} peerName=${peerName} HelpTip=${HelpTip}
+                offers=${remoteKnown ? fedPermissionSnapshot(remote).map(row => row.domain) : null}
+                paused=${conn.sharing_paused || remotePaused}
+                roster=${fedAgentExposureGet} restrictions=${fedReaderRestrictionsGet}
+                save=${fedReaderRestrictionSet} confirm=${showConfirmation} />
             <${AccessGuide} />
         </section>`}
 		${roleKnown && html`<${FederationDirectory} key=${chain}
@@ -18612,43 +18566,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             </div>`}
         </section>`}
         </div>
-
-		${roleKnown && html`<section class="fed-perm-section">
-			<div class="fed-perm-section-head">
-				<div>
-					<h4>Who can read from ${peerName} <${HelpTip} text="These limits apply to your agents reading from the other network. They cannot give an agent access the other network did not offer." /></h4>
-					<p>Active agents on this SAGE can read the domains ${peerName} shares. Choose an agent below to restrict its access.</p>
-				</div>
-			</div>
-			<div class="fed-agent-picker">
-				<label for=${`fed-reader-picker-${chain}`}>Who on this Mac may read from ${peerName}</label>
-				<select id=${`fed-reader-picker-${chain}`} value=${selectedReaderID} onChange=${chooseFederationReader}
-					disabled=${localAgentDirectory === null || readerRestrictionBusy}>
-					<option value="">Choose an active local agent…</option>
-					${(localAgentDirectory || []).filter(agent => agent && agent.status === 'active' && !agent.removed_at)
-						.map(agent => html`<option value=${agent.agent_id} key=${agent.agent_id}>${fedFriendlyLocalAgentLabel(agent)}</option>`)}
-				</select>
-			</div>
-			${selectedReaderID && html`<div class="fed-agent-columns">
-				<div class="fed-agent-column">
-					<label class="fed-agent-toggle">
-						<span>Block all domains from this peer</span>
-						<input type="checkbox" role="switch" checked=${readerDenyAll}
-							disabled=${readerRestrictionBusy}
-							onChange=${event => setReaderDenyAll(event.target.checked)} />
-					</label>
-					<label>Denied domain/subtree exceptions
-						<input type="text" value=${readerDeniedDomains}
-							disabled=${readerRestrictionBusy || readerDenyAll}
-							placeholder="private, finance.payroll"
-							onInput=${event => setReaderDeniedDomains(event.target.value)} />
-					</label>
-					<span class="muted">Comma-separated. Denying a parent blocks its children; denying a child also blocks a parent-wide query that could return it.</span>
-					<button class="btn btn-primary" disabled=${readerRestrictionBusy}
-						onClick=${saveFederationReaderRestriction}>${readerRestrictionBusy ? 'Saving…' : 'Save reader policy'}</button>
-				</div>
-			</div>`}
-		</section>`}
 
 		${roleKnown && html`<section class="fed-perm-section fed-agent-section">
 			<div class="fed-perm-section-head">

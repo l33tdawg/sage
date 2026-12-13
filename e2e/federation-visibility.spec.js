@@ -9,6 +9,7 @@ export async function visibilityFixtureModule() {
     const start = app.indexOf('function fedCatalogMap(');
     const end = app.indexOf('\nfunction FederationWarmup(', start);
     return `
+import { ReaderLimits } from '/ui/js/federation-readers.js';
 import { AccessGuide, classifications } from '/ui/js/access-guide.js';
 import * as directory from '/ui/js/federation-directory.js';
 import { federationPeerAgentCompatibility } from '/ui/js/federation-peer-capabilities.js';
@@ -30,7 +31,8 @@ window.fixtureRoster = agents;
 // A registry row can be active locally without an eligible consensus enrollment.
 const stale = agent('e', 'Retired enrollment');
 const initialMode = new URLSearchParams(location.search).get('mode') || 'none';
-let exposure = { mode: initialMode, agent_ids: initialMode === 'selected' ? [id('a')] : [], revision: 7, configured: true };
+const binding = { remote_chain_id: 'amy-chain', peer_agent_id: id('f'), policy_epoch: 'first', remote_ca_pin: id('1') };
+let exposure = { ...binding, mode: initialMode, agent_ids: initialMode === 'selected' ? [id('a')] : [], revision: 7, configured: true };
 window.exposureRequests = [];
 window.rejectSave = false;
 window.visibilityRefreshes = 0;
@@ -43,16 +45,27 @@ const fedAgentExposureSet = async (chain, body) => {
         throw error;
     }
     if (body.expected_revision !== exposure.revision) throw new Error('Stale revision');
-    exposure = { ...body, revision: exposure.revision + 1, configured: true };
+    exposure = { ...binding, ...body, revision: exposure.revision + 1, configured: true };
     return { remote_chain_id: chain, exposure };
 };
 const fetchAgents = async () => ({ agents: [...agents, stale] });
 const fedShareableDomains = async () => ({ domains: [{ domain: 'research', can_share: true }] });
-const fedPermissionsGet = async () => ({ local_permissions: [], remote_permissions: [], remote_known: true });
+const fedPermissionsGet = async () => ({ local_permissions: [], remote_permissions: ["finance", "finance.payroll", "finance.travel"].map(domain => ({ domain, read: true })), remote_known: true });
 const fedSyncGet = async () => ({ subscribe_domains: [] });
 const fedSyncStatus = async () => ({});
 const fedAgentExportsGet = async () => ({ exports: [] });
-const fedReaderRestrictionsGet = async () => ({ restrictions: [] });
+window.limits = [];
+window.changeReaders = () => {
+    window.limits = [{ ...binding, local_agent_id: id('a'), revision: 2, state: 'active', deny_all: true, denied_domains: null }];
+};
+window.limitWrites = [];
+const fedReaderRestrictionsGet = async () => ({ remote_chain_id: 'amy-chain', restrictions: window.limits });
+const fedReaderRestrictionSet = async (chain, body) => {
+    window.limitWrites.push({ chain, ...body });
+    const restriction = { ...binding, ...body, local_agent_id: body.agent_id, revision: body.expected_revision + 1 };
+    window.limits = [restriction];
+    return { remote_chain_id: chain, restriction: window.badReceipt ? { ...restriction, local_agent_id: id('b') } : restriction };
+};
 const contacts = agents.map(item => ({ ...item, display_name: item.name, available: true, accepting: true, address: item.agent_id + '@home' }));
 window.exportsSent = [];
 const fedAgentExportSet = async (chain, body) => {
@@ -75,7 +88,7 @@ async function openVisibility(page, mode = 'none', extraQuery = '') {
         if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/ui/css/sage.css"></head><body><main class="fed-page" style="max-width:1100px;margin:24px auto;padding:16px" id="fixture"></main><script src="/ui/js/vendor/preact.umd.js"></script><script src="/ui/js/vendor/preact.hooks.umd.js"></script><script src="/ui/js/vendor/htm.umd.js"></script><script type="module" src="/fixture.js"></script></body></html>` });
         if (pathname === '/fixture.js') return route.fulfill({ contentType: 'application/javascript', body: module });
         const relative = pathname.replace(/^\/ui\//, '');
-        if (!/^(js\/vendor\/(preact\.umd|preact\.hooks\.umd|htm\.umd)\.js|js\/(access-guide|federation-directory|federation-peer-capabilities)\.js|css\/sage\.css)$/.test(relative)) return route.abort();
+        if (!/^(js\/vendor\/(preact\.umd|preact\.hooks\.umd|htm\.umd)\.js|js\/(access-guide|federation-readers|federation-directory|federation-peer-capabilities)\.js|css\/sage\.css)$/.test(relative)) return route.abort();
         return route.fulfill({ contentType: relative.endsWith('.css') ? 'text/css' : 'application/javascript', body: await readFile(path.resolve('web/static', relative)) });
     });
     await page.goto('http://federation-visibility.test/?mode=' + mode + extraQuery);
@@ -205,4 +218,88 @@ test('visibility and domain drafts stay separate from an agent export with a pub
     await expect(level).toHaveValue('0');
     await expect(page.getByRole('region', { name: 'Unsaved changes' })).toContainText('research');
     expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+});
+
+async function readers(page) {
+    await page.locator('.fed-readers > summary').press('Enter');
+    const panel = page.getByRole('region', { name: 'Local reader limits' });
+    await expect(panel).toBeVisible();
+    return panel;
+}
+
+test('reader limits preview overlapping scopes and confirm only a reduction of limits', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openVisibility(page, 'none');
+    await page.evaluate(() => { window.fixtureRoster[1].name = 'Sage'; });
+    const panel = await readers(page);
+    const picker = panel.getByLabel('Local agent');
+    await expect(picker.locator('option')).toHaveCount(4);
+    await picker.selectOption('a'.repeat(64));
+    await expect(panel).toContainText('Agent ID · ' + 'a'.repeat(64));
+    const action = name => panel.getByRole('button', { name, exact: true });
+    await action('Block finance.payroll').press('Enter');
+    await expect(picker).toBeDisabled();
+    const row = name => panel.locator('.fed-reader-list > div').filter({ has: page.getByText(name, { exact: true }) });
+    await expect(row('finance')).toContainText('No local block → Blocked by finance.payroll');
+    await expect(row('finance.travel')).not.toContainText('Blocked by');
+    await expect(panel).toContainText('After saving: Blocked: finance.payroll');
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await action('Save reader limits').click();
+    await expect(panel).toContainText('Reader limits saved');
+    expect(await page.evaluate(() => window.reviews)).toEqual([]);
+    expect(await page.evaluate(() => window.limitWrites)).toEqual([{
+        chain: 'amy-chain', agent_id: 'a'.repeat(64), state: 'active', deny_all: false,
+        denied_domains: ['finance.payroll'], expected_revision: 0,
+    }]);
+    await action('Remove block for finance.payroll').click();
+    await page.evaluate(() => { window.cancelReview = true; });
+    await action('Save reader limits').click();
+    await expect.poll(() => page.evaluate(() => window.reviews[0])).toContain('After saving: No extra limits');
+    expect(await page.evaluate(() => window.limitWrites)).toHaveLength(1);
+    await page.evaluate(() => { window.cancelReview = false; });
+    await action('Save reader limits').click();
+    await expect(panel).toContainText('Reader limits saved');
+    expect(await page.evaluate(() => window.limitWrites[1])).toMatchObject({state: 'revoked', expected_revision: 1});
+    expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+});
+
+test('reader controls reject unknown rules, stale changes and another agent’s receipt', async ({ page }) => {
+    await openVisibility(page, 'none');
+    await page.evaluate(() => { window.limits = null; });
+    const panel = await readers(page);
+    await expect(panel.getByRole('alert')).toContainText('Couldn’t verify');
+    await expect(panel.getByLabel('Local agent')).toHaveCount(0);
+    await page.evaluate(() => { window.limits = []; });
+    await panel.getByText('Reload reader limits').click();
+    await panel.getByLabel('Local agent').selectOption('a'.repeat(64));
+    const field = panel.getByLabel('Block another domain');
+    await field.fill('finance.bonus');
+    await field.press('Enter');
+    await page.evaluate(() => window.changeReaders());
+    await panel.getByRole('button', { name: 'Save reader limits' }).click();
+    await expect(panel.getByRole('alert')).toContainText('Couldn’t confirm');
+    expect(await page.evaluate(() => window.limitWrites)).toEqual([]);
+    await panel.getByText('Discard edits and reload').click();
+    await expect(panel.getByRole('checkbox')).toBeChecked();
+    await panel.getByRole('checkbox').uncheck();
+    await page.evaluate(() => { window.badReceipt = true; });
+    await panel.getByRole('button', { name: 'Save reader limits' }).click();
+    await expect(panel.getByRole('alert')).toContainText('Couldn’t confirm');
+    await expect(panel).not.toContainText('Reader limits saved');
+    expect(await page.evaluate(() => window.limitWrites[0])).toMatchObject({ expected_revision: 2 });
+});
+
+test('reader limits can be audited by domain across many agents without changing access', async ({ page }) => {
+    await openVisibility(page, 'none', '&count=80');
+    await page.evaluate(() => window.changeReaders());
+    const panel = await readers(page);
+    await panel.locator('.fed-domain-review > summary').press('Enter');
+    await panel.getByLabel('Domain to check').fill('finance.payroll');
+    await expect(panel).toContainText('1 blocked · 79 without a local block');
+    await panel.getByLabel('Filter readers').fill('Helper 72');
+    await panel.getByRole('button', { name: /^Review Helper 72 / }).press('Enter');
+    await expect(panel.getByLabel('Local agent')).toBeFocused();
+    await expect(panel.getByLabel('Local agent')).toHaveValue('48' + '0'.repeat(62));
+    await expect(panel).toContainText('Saved: No extra limits');
+    expect(await page.evaluate(() => window.limitWrites)).toEqual([]);
 });
