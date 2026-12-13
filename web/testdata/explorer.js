@@ -1692,6 +1692,22 @@
     await until("return to proposal status", () =>
       document.activeElement === proposalRoster && !find(".mx-health"));
     proposal.click();
+    const nearSend = feed.querySelector('[aria-label^="Search near this time · Message queued"]');
+    nearSend.focus();
+    nearSend.click();
+    const windowSize = await until("message time window", () => find(".mx-activity-window select"));
+    await until("compare candidate messages without opening them", () =>
+      [...document.querySelectorAll(".mx-evidence details summary")].some(row =>
+        row.textContent.includes("Message ID · fixture-") && row.textContent.includes("notification")));
+    windowSize.value = "10";
+    windowSize.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("narrow the message search", () =>
+      find(".mx-activity-window").textContent.includes("Sent within 10 seconds"));
+    if (find(".mx-evidence").scrollWidth > find(".mx-evidence").clientWidth + 1)
+      throw Error("Message window overflows the dialog");
+    find(".mx-evidence").close();
+    await until("return to the message notification", () =>
+      !find(".mx-evidence") && document.activeElement === nearSend);
     const liveTaskButton = await until("live task notification", () =>
       feed.querySelector('[aria-label^="View ownership"]'),
     );

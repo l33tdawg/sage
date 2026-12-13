@@ -2089,7 +2089,8 @@ test("live messages search by arrival time without guessing an ID or losing olde
   await page.evaluate(() => window.feed.onopen());
   const feed = page.locator(".mx-live-feed");
   await feed.locator(".mx-live-toggle").click();
-  const now = new Date().toISOString(), old = "2020-01-01T00:00:00Z";
+  const now = "2026-01-01T00:00:00Z", old = "2020-01-01T00:00:00Z";
+  await page.clock.setFixedTime(new Date(now));
   const item = (pipe_id, created_at, completed_at) => ({
     pipe_id, from_agent: "A", to_agent: "B", payload: "report " + pipe_id,
     status: "completed", created_at, completed_at,
@@ -2099,9 +2100,9 @@ test("live messages search by arrival time without guessing an ID or losing olde
     const cursor = new URL(r.request().url()).searchParams.get("cursor") || "";
     cursors.push(cursor);
     const [items, next_cursor] = {
-      "": [[item("recent", now), item("prior", old, old)], "second"],
-      second: [[item("missing", old, "invalid")], "third"],
-      third: [[item("resolved", old, now)], ""],
+      "": [[item("recent", now), item("other", "2025-12-31T23:59:40Z"), item("prior", old, old)], "second"],
+      second: [[item("missing", old, "invalid"), item("later", old, "2026-01-01T00:00:11Z")], "third"],
+      third: [[item("resolved", old, "2026-01-01T00:00:10Z")], ""],
     }[cursor];
     return r.fulfill({ json: { items, next_cursor, has_more: !!next_cursor } });
   });
@@ -2113,20 +2114,29 @@ test("live messages search by arrival time without guessing an ID or losing olde
   const rows = history.locator("details");
   await search.last().press("Enter");
   await expect(history.getByText(/carries no message ID/)).toBeVisible();
+  const windowSize = history.getByRole("combobox", { name: "Time before and after" });
+  await expect(rows).toHaveCount(2);
+  await expect(rows.last().locator("summary")).toContainText("Sent 20 seconds before notification");
+  await windowSize.selectOption("10");
   await expect(rows).toHaveCount(1);
+  await expect(rows.locator("summary")).toContainText("Message ID · recent");
   await expect(rows).toContainText("report recent");
   await history.getByRole("checkbox", { name: /Sent within/ }).uncheck();
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
+  await expect(windowSize).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(search.last()).toBeFocused();
   await search.first().press("Enter");
   await expect(history.getByRole("checkbox", { name: /Completed within/ })).toBeChecked();
+  await windowSize.selectOption("10");
   await expect(rows).toHaveCount(0);
   await history.getByRole("searchbox").fill("report");
   await history.getByRole("button", { name: "Search older messages" }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText("report resolved");
   await expect(rows.locator("summary")).toContainText("Completed ·");
+  await expect(rows.locator("summary")).toContainText("Completed 10 seconds after notification");
+  expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   expect(cursors.slice(-2)).toEqual(["second", "third"]);
   await send("access");
   await expect(history).toHaveCount(0);

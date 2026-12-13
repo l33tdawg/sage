@@ -637,14 +637,29 @@ function mentions(records, messages) {
     return { message: m, references };
   });
 }
+const activityWindows = new Map([[300, "5 minutes"], [60, "1 minute"], [10, "10 seconds"]]);
+
+function notificationOffset(message, nearby) {
+  const stamp = nearby.completion ? message.completed_at : message.created_at;
+  return typeof stamp === "string" ? Date.parse(stamp) - nearby.at : NaN;
+}
+
+function timingLabel(message, nearby) {
+  const offset = notificationOffset(message, nearby);
+  const action = nearby.completion ? "Completed" : "Sent";
+  if (!offset) return action + " at notification time";
+  const seconds = Math.floor(Math.abs(offset) / 1000);
+  const elapsed = seconds ? seconds + (seconds === 1 ? " second" : " seconds") : "less than 1 second";
+  return action + " " + elapsed + (offset < 0 ? " before" : " after") + " notification";
+}
+
 function matching(index, record, query, only, status, nearby) {
   const terms = query.toLowerCase().trim().split(/\s+/);
   return index.filter(({ message: m, references }) => {
     if (status && m.status !== status) return false;
     if (nearby) {
-      const stamp = nearby.completion ? m.completed_at : m.created_at;
-      const ms = typeof stamp === "string" ? Date.parse(stamp) : NaN;
-      if (!Number.isFinite(ms) || Math.abs(ms - nearby.at) > 5 * 60000) return false;
+      const offset = notificationOffset(m, nearby);
+      if (!Number.isFinite(offset) || Math.abs(offset) > (nearby.seconds ?? 300) * 1000) return false;
     }
     if (only && !references.some((r) => r.record.id === record.id))
       return false;
@@ -1422,8 +1437,14 @@ function MessageSearch({
     ${activity && html`<div class="mx-activity-window">
       <label><input type="checkbox" checked=${!!nearby}
         onChange=${event => setNearby(event.currentTarget.checked ? activity : null)} />
-        ${activity.completion ? "Completed" : "Sent"} within 5 minutes of ${new Date(activity.at).toLocaleString()}
+        ${activity.completion ? "Completed" : "Sent"} within ${activityWindows.get(nearby?.seconds ?? 300)} of ${new Date(activity.at).toLocaleString()}
       </label>
+      ${nearby && html`<label>Time before and after
+        <select value=${nearby.seconds ?? 300}
+          onChange=${event => setNearby({ ...activity, seconds: Number(event.currentTarget.value) })}>
+          ${Array.from(activityWindows, ([value, label]) => html`<option value=${value}>${label}</option>`)}
+        </select>
+      </label>`}
       <small>This is when the notification arrived here. It carries no message ID. A similar time doesn’t prove a match. Pages are ordered by send time.</small>
     </div>`}
     <div class="mx-delivery">
@@ -1484,10 +1505,12 @@ function MessageSearch({
               >${[m.intent, time(m.created_at), m.status === "completed" && m.completion_kind === "closed_without_reply" ? "Closed without reply" : m.status].filter(Boolean).join(" · ")}</small
             >
             ${nearby?.completion && html`<small>Completed · ${time(m.completed_at)}</small>`}
+            ${nearby && html`<small>${timingLabel(m, nearby)}</small>`}
+            ${nearby && html`<small>Message ID · ${m.pipe_id}</small>`}
             ${(sourceScope || (page.citation && page.citation.message_id === m.pipe_id)) && html`<small>${references[0].label}</small>`}
             ${taskScope && html`<small>${references.length ? references[0].label : "Participant match only · No task reference found"}</small>`}
           </summary>
-          <small>Message ID · ${m.pipe_id}</small>
+          ${!nearby && html`<small>Message ID · ${m.pipe_id}</small>`}
           ${m.source_pipe_id && html`<small>Source message ID · ${m.source_pipe_id}</small>`}
           ${m.expires_at && html`<small>Delivery deadline · ${time(m.expires_at)}</small>`}
           ${m.claimed_at && html`<small>Claimed · ${time(m.claimed_at)}</small>`}
