@@ -1285,6 +1285,12 @@ function DeliveryMonitor({
   </section>`;
 }
 
+function OlderPageRecovery({ path, load }) {
+  if (!path || path.length < 2) return null;
+  return html`<p>Try again checks the same older page. You can also return to the newest messages with your search and filters.</p>
+    <button onClick=${() => load([""])}>Newest messages</button>`;
+}
+
 function ResetDelivery({ status, setStatus, load }) {
   if (!status) return null;
   return html`<button
@@ -1408,7 +1414,9 @@ function MessageSearch({
         ${page.visibleOnly ? "Source trails aren’t active here. Only visible text, tags and completion journals are checked. Citations aren’t verified." : taskScope || page.participant ? "An ID match alone doesn’t verify a citation." : record ? "The selected memory is checked for citations and full IDs in its text and tags. A mention is a lead, not a citation." : "A journal records completion. ID mentions in text or tags are leads, not verified citations."}
       </p>`
     }
-    ${!results.length && html`<p>No matching messages in this view.</p>`}
+    ${!results.length && (!index.length && path.length > 1 && !next
+      ? html`<p>No messages remain on this older page for the current filters. Choose Newest messages to check recent activity.</p>`
+      : html`<p>No matching messages in this view.</p>`)}
     ${results.map(
       ({ message: m, references }) =>
         html`<details key=${m.pipe_id}>
@@ -1820,6 +1828,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
           ? html`<p role="status">Loading…</p>`
           : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} navigation=${navigation} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && !linked && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
+              ${state.failed && html`<${OlderPageRecovery} path=${state.retryPath} load=${load} />`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
               ${
                 state.failed &&
@@ -1971,6 +1980,7 @@ export function TrailMessages({ target, read, focus, sse }) {
     return html`<p role="alert">
         Couldn’t verify the source or its messages. Check access and try again.
       </p>
+      <${OlderPageRecovery} path=${state.retryPath} load=${load} />
       <${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />
       <button onClick=${() => load(state.retryPath, state.retryScan)}>
         Try again

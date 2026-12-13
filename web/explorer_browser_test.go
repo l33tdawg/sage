@@ -156,6 +156,11 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 	h.CometBFTRPC = rpc.URL
 	publish := make(chan struct{})
 	var published atomic.Bool
+	// Pin the exact sent-history request across retention. Never print the
+	// cursor or message data, even when a native run fails.
+	var sentPage atomic.Pointer[string]
+	var swept atomic.Bool
+	var afterSweep atomic.Int32
 	// Exercise off-map citations with app-v30 active on the two real routes.
 	cf := newAppV23DashboardRouteFixture(t)
 	cf.handler.LineageChainID = "fixture"
@@ -297,6 +302,7 @@ data: {"type":"remember","memory_id":"live","content":"unverified text"}
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
+			swept.Store(true)
 			w.WriteHeader(http.StatusNoContent)
 		case "/fixture/contact":
 			require.NoError(t, db.UpdateAgentLastSeen(taskCtx, "Aster", time.Now()))
@@ -310,6 +316,36 @@ data: {"type":"remember","memory_id":"live","content":"unverified text"}
 			signAgentGET(t, r, cf.keys["current-root"])
 			citations.ServeHTTP(w, r)
 		case "/v1/dashboard/pipeline":
+			q := r.URL.Query()
+			if q.Get("agent_id") == "Aster" && q.Get("direction") == "sent" {
+				request := q.Encode()
+				if !swept.Load() {
+					if q.Get("cursor") != "" {
+						sentPage.Store(&request)
+					}
+				} else {
+					before := sentPage.Load()
+					if before == nil || *before != request {
+						t.Error("sent history changed page or scope after retention")
+					}
+					rec := httptest.NewRecorder()
+					h.handlePipelineList(rec, r)
+					var page struct {
+						Items []json.RawMessage `json:"items"`
+					}
+					err := json.Unmarshal(rec.Body.Bytes(), &page)
+					t.Logf("sent history after retention: request=%d status=%d rows=%d", afterSweep.Add(1), rec.Code, len(page.Items))
+					if err != nil || rec.Code != 200 || page.Items == nil || len(page.Items) != 0 {
+						t.Error("expected an empty, verified sent page after retention")
+					}
+					for k, values := range rec.Header() {
+						w.Header()[k] = values
+					}
+					w.WriteHeader(rec.Code)
+					_, _ = w.Write(rec.Body.Bytes())
+					return
+				}
+			}
 			h.handlePipelineList(w, r)
 		case "/v1/dashboard/network/synapses":
 			h.handleSynapses(w, r)
@@ -419,6 +455,7 @@ data: {"type":"remember","memory_id":"live","content":"unverified text"}
 	t.Log(string(out))
 	require.NoError(t, err)
 	require.Contains(t, string(out), success)
+	require.GreaterOrEqual(t, afterSweep.Load(), int32(2), "expected a recheck and a retry after retention")
 	// Each additional editor round trip checks the record before and after.
 	require.EqualValues(t, 10, inspections.Load())
 	require.EqualValues(t, 2, tagWrites.Load())

@@ -3978,6 +3978,7 @@ test("held history rechecks the exact older page while paused without replacing 
     .press("Enter");
   await expect(dialog.getByRole("searchbox")).toHaveValue("Filed");
   expect(requests.at(-1)).toEqual(requests[2]);
+  await expect(dialog).toContainText("No messages remain on this older page");
   await expect(dialog.locator("details")).toHaveCount(0);
   await expect(dialog.getByLabel("Delivery status")).toHaveValue("completed");
 });
@@ -4243,6 +4244,39 @@ test("agent history preserves direction, identity, keyboard return and remote pr
     await dialog.getByText("Close", { exact: true }).click();
   }
 });
+test("an unavailable older sent page offers a fresh start without widening scope", async ({ page }) => {
+  await open(page);
+  await page.route("**/network/synapses", r => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", r => r.fulfill({ json: { agent_id: "Lin", engrams: [] } }));
+  const requests = [];
+  await page.route("**/dashboard/pipeline?**", r => {
+    const params = Object.fromEntries(new URL(r.request().url()).searchParams);
+    requests.push(params);
+    if (params.cursor) return r.fulfill({ status: 400 });
+    return r.fulfill({ json: {
+      participant: { agent_id: "Lin", direction: "sent" },
+      status: params.status, has_more: true, next_cursor: "older",
+      items: [{ pipe_id: "latest", from_agent: "Lin", to_agent: "Mira", status: "pending",
+        payload: requests.length === 1 ? "Review original" : "Review updated" }],
+    } });
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  await page.getByRole("button", { name: "Sent messages" }).click();
+  const dialog = page.locator(".mx-evidence:not(.mx-channels)");
+  await dialog.getByLabel("Delivery status").selectOption("pending");
+  await dialog.getByRole("searchbox").fill("Review");
+  await dialog.getByText("Search older messages", { exact: true }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.locator("details")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Newest messages" }).press("Enter");
+  await expect(dialog.getByRole("searchbox")).toHaveValue("Review");
+  await expect(dialog.getByLabel("Delivery status")).toHaveValue("pending");
+  await expect(dialog.locator("details")).toHaveCount(1);
+  expect(requests.at(-1)).toEqual({
+    history: "1", limit: "100", agent_id: "Lin", direction: "sent", status: "pending",
+  });
+});
+
 test("agent withdrawal closes directional history even when a page is in flight", async ({
   page,
 }) => {

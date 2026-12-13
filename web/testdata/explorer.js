@@ -16,15 +16,19 @@
       if (value) return value;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    const evidence = find(".mx-evidence[open]");
-    report("Visibility: " + document.visibilityState + "; evidence: " +
+    // WebKit can coalesce consecutive title changes. Send one failure
+    // containing only control state, never evidence text or cursor values.
+    const evidence = find(".mx-evidence[open]:not(.mx-channels)") || find(".mx-evidence[open]");
+    const context = "Visibility: " + document.visibilityState + "; evidence: " +
       (evidence ? JSON.stringify({
         alert: !!evidence.querySelector('[role="alert"]'),
         rows: evidence.querySelectorAll("details").length,
         older: evidence.textContent.includes("Older messages"),
-        empty: evidence.textContent.includes("No matching messages"),
-      }) : "closed"));
-    throw Error("Timed out: " + label + " at " + location.hash);
+        empty: /No matching messages|No messages remain/.test(evidence.textContent),
+        loading: evidence.querySelector('[role="status"]')?.textContent.trim() === "Loading…",
+        retry: !![...evidence.querySelectorAll("button")].find(b => b.textContent.trim() === "Try again"),
+      }) : "closed");
+    throw Error("Timed out: " + label + " at " + location.hash + "; " + context);
   }
   try {
     async function tooltipSetting() {
@@ -1698,8 +1702,9 @@
     await until(
       "same sent cursor after retention",
       () =>
-        historyDialog()?.textContent.includes("Older messages") &&
-        historyDialog().textContent.includes("No matching messages"),
+        historyDialog()?.querySelector('small[role="status"]')?.textContent.includes("Older messages") &&
+        historyDialog().textContent.includes("No messages remain") &&
+        !historyDialog().querySelector("details"),
     );
     historyDialog().close();
     await until(
