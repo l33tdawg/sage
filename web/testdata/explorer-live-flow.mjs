@@ -178,6 +178,7 @@ async function verifyCopy(n, record) {
   assert.deepEqual(copy.copy_origin, {
     chain_id: record.chain_id,
     memory_id: record.record.id,
+    ...(record.local_task ? { task_copy: true } : {}),
   });
   assert.notEqual(copy.chain_id, record.chain_id);
   console.log("Copy verified");
@@ -242,7 +243,7 @@ async function domains(n, domain, count, state) {
   console.log("Verified domain counts and sources:", state);
   await button(dialog, "Close").click();
 }
-export async function exercise(a, b, binary, signal) {
+export async function exercise(a, b, binary, signal, restart) {
   signal.addEventListener(
     "abort",
     () => {
@@ -251,16 +252,57 @@ export async function exercise(a, b, binary, signal) {
     { once: true },
   );
   await pair(a, b);
-  const record = await file(
-    binary,
-    a,
-    "Orchid telescope findings from the mountain observatory",
-  );
+  const task = await mcp(binary, a, "sage_task", {
+    content:
+      "Review the orchid telescope findings from the mountain observatory",
+    status: "in_progress",
+  });
+  assert.ok(task.memory_id, task.error);
+  const record = await waitForRecord(a, task.memory_id);
   assert.equal(record.chain_id, b.peer);
+  assert.equal(record.record.domain, a.domain);
+  assert.equal(record.local_task, true);
+  const ownership = () => api(a, "fetchTaskOwnership", task.memory_id);
+  const original = await ownership();
+  assert.equal(original.task_picked_up_by, task.assignee);
+  async function checkTaskCopy() {
+    await verifyCopy(b, record);
+    const id = localID(record);
+    const trail = await lineage(b, id);
+    assert.ok(!trail.local_task && !trail.message_citation);
+    const rows = await api(b, "fetchMemories", {
+      domain: a.domain,
+      status: "active",
+    });
+    const row = rows.memories.find((r) => r.memory_id === id);
+    assert.equal(row.memory_type, "fact");
+    assert.ok(!row.task_status && !row.assignee && !row.task_picked_up_by);
+    for (const key of [id, task.memory_id]) {
+      const status = await b.page.evaluate(
+        async (key) =>
+          (await fetch("/v1/dashboard/tasks/" + key + "/ownership")).status,
+        key,
+      );
+      assert.equal(status, 404);
+    }
+    await openMap(b);
+    await b.page.locator(".mx-list").getByText(record.record.content).click();
+    await button(b.page, "View source trail").click();
+    const origin = b.page.getByRole("region", { name: "Copy origin" });
+    await expect(origin).toContainText("Task copied as a fact");
+    await expect(origin).toContainText(record.chain_id);
+    await expect(origin).toContainText(task.memory_id);
+    await expect(button(b.page, "Task ownership")).toHaveCount(0);
+    await expect(
+      button(b.page, "Search local messages for this copy"),
+    ).toBeVisible();
+    assert.deepEqual(await ownership(), original);
+    console.log("Verified task origin and local fact boundary");
+  }
   const grant = [{ domain: a.domain, read: true, copy: true }];
   await api(a, "fedPermissionsSet", a.peer, grant);
   await api(b, "fedSyncSet", b.peer, [a.domain]);
-  await verifyCopy(b, record);
+  await checkTaskCopy();
   await domains(b, a.domain, 1, "active");
   await openMap(a);
   await button(a.page, "Connect agent").click({ timeout: 10000 });
@@ -314,6 +356,8 @@ export async function exercise(a, b, binary, signal) {
   await expect(origin).toContainText(held.chain_id);
   await expect(origin).toContainText(held.record.id);
   console.log("Retained trail verified after revocation");
+  await restart(b);
+  await checkTaskCopy();
   await domains(b, a.domain, 2, "revoked");
   await pair(a, b);
   for (const node of [a, b]) {
@@ -327,6 +371,7 @@ export async function exercise(a, b, binary, signal) {
     assert.deepEqual(controls.publish_domains, []);
   }
   await verifyCopy(b, held);
+  await checkTaskCopy();
   await domains(b, a.domain, 2, "re-paired");
   await checkAbsent(b, withheld);
   console.log("PASS: native Explorer delivery and fresh consent");

@@ -353,10 +353,11 @@ func (s *SQLiteStore) migrateSyncTables(ctx context.Context) {
 	// Existing admitted rows predate the immutable metadata columns above.
 	// Backfill from the locally committed copy instead of accepting the column
 	// defaults (notably classification=0, which would relabel confidential
-	// retained copies as PUBLIC in recall provenance).
+	// retained copies as PUBLIC in recall provenance). Never replace an admitted
+	// hash or wire type: a task is intentionally stored locally as a fact.
 	_, _ = s.writeExecContext(ctx, `
 		UPDATE sync_origin
-		   SET content_hash = COALESCE((
+		   SET content_hash = COALESCE(NULLIF(content_hash, ''), (
 		           SELECT lower(hex(m.content_hash)) FROM memories m
 		            WHERE m.memory_id = sync_origin.local_memory_id
 		       ), content_hash),
@@ -364,7 +365,7 @@ func (s *SQLiteStore) migrateSyncTables(ctx context.Context) {
 		           SELECT m.classification FROM memories m
 		            WHERE m.memory_id = sync_origin.local_memory_id
 		       ), classification),
-		       memory_type = COALESCE((
+		       memory_type = COALESCE(NULLIF(memory_type, ''), (
 		           SELECT m.memory_type FROM memories m
 		            WHERE m.memory_id = sync_origin.local_memory_id
 		       ), memory_type)

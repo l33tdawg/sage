@@ -847,3 +847,37 @@ func TestFindCommittedByContentHashDomains(t *testing.T) {
 		t.Fatal("expected error for invalid hex")
 	}
 }
+
+func TestSyncOriginBackfillPreservesAdmittedTaskEvidence(t *testing.T) {
+	s := newSyncTestStore(t)
+	ctx := context.Background()
+	original := sha256.Sum256([]byte("Review the site report"))
+	admitted := SyncOrigin{
+		OriginChainID: "origin", OriginMemoryID: "remote-task",
+		LocalMemoryID: "retained", DomainTag: "reports", MemoryType: "task",
+		ContentHash: hex.EncodeToString(original[:]), Outcome: SyncOutcomeAdmitted,
+	}
+	if err := s.RecordSyncOrigin(ctx, admitted); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a divergent local projection. Never rebind admission evidence
+	// to a different record simply because it occupies the same local ID.
+	content := "An unrelated local record"
+	hash := sha256.Sum256([]byte(content))
+	if err := s.InsertMemory(ctx, &memory.MemoryRecord{
+		MemoryID: admitted.LocalMemoryID, SubmittingAgent: "local",
+		Content: content, ContentHash: hash[:], MemoryType: memory.TypeFact,
+		DomainTag: admitted.DomainTag, ConfidenceScore: .9,
+		Status: memory.StatusCommitted, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.migrateSyncTables(ctx)
+	got, err := s.GetSyncOriginByLocalMemoryID(ctx, admitted.LocalMemoryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MemoryType != admitted.MemoryType || got.ContentHash != admitted.ContentHash {
+		t.Fatalf("local projection replaced admission evidence: %+v", got)
+	}
+}

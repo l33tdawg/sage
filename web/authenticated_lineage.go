@@ -66,6 +66,7 @@ type lineageOriginReader interface {
 }
 
 type lineageOrigin struct {
+	TaskCopy    bool   `json:"task_copy,omitempty"`
 	Chain       string `json:"chain_id,omitempty"`
 	ID          string `json:"memory_id,omitempty"`
 	Unavailable bool   `json:"unavailable,omitempty"`
@@ -73,7 +74,7 @@ type lineageOrigin struct {
 
 // A pending admission or an unreadable ledger cannot establish native origin.
 // Never forward the remote signer, transport metadata or an unbound identifier.
-func copyOrigin(ctx context.Context, reader lineageOriginReader, chain string, anchor lineageRecord) *lineageOrigin {
+func copyOrigin(ctx context.Context, reader lineageOriginReader, chain string, anchor lineageRecord, localType memory.MemoryType) *lineageOrigin {
 	origin, err := reader.GetSyncOriginByLocalMemoryID(ctx, anchor.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		if copied, checkErr := reader.IsSyncedCopy(ctx, anchor.ID); checkErr == nil && !copied {
@@ -83,7 +84,10 @@ func copyOrigin(ctx context.Context, reader lineageOriginReader, chain string, a
 	if err != nil || !federation.MatchesSyncOrigin(origin, anchor.ID, anchor.Domain, anchor.Hash) || origin.OriginChainID == chain {
 		return &lineageOrigin{Unavailable: true}
 	}
-	return &lineageOrigin{Chain: origin.OriginChainID, ID: origin.OriginMemoryID}
+	// The admission records the wire type, not the current remote board state.
+	return &lineageOrigin{Chain: origin.OriginChainID, ID: origin.OriginMemoryID,
+		TaskCopy: localType == memory.TypeFact && origin.MemoryType == string(memory.TypeTask),
+	}
 }
 
 type lineageView struct {
@@ -252,7 +256,7 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 		view.Signers = append(view.Signers, label)
 	}
 	if reader, ok := h.store.(lineageOriginReader); ok {
-		view.CopyOrigin = copyOrigin(ctx, reader, chain, view.Record)
+		view.CopyOrigin = copyOrigin(ctx, reader, chain, view.Record, anchor.MemoryType)
 		// Offer ownership only for a verified native task. The ownership
 		// endpoint independently checks access and the current card.
 		view.LocalTask = view.CopyOrigin == nil && anchor.MemoryType == memory.TypeTask && anchor.Status == memory.StatusCommitted

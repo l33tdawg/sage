@@ -8904,3 +8904,77 @@ test("explorer import separates task labels from new IDs and withholds inconsist
   await expect(mapping).toHaveCount(0);
   await expect(panel).toContainText("Couldn’t verify the task ID list");
 });
+
+test("copied task searches only local copy references and rejects conflicting ownership", async ({
+  page,
+}) => {
+  await open(page);
+  const main = {
+    id: "3",
+    domain: "Design",
+    author: "Lin",
+    status: "committed",
+    content: "Final decision",
+    content_hash: "a".repeat(64),
+  };
+  const copy = {
+    ...main,
+    id: taskId,
+    content: "Review launch notes",
+    content_hash: "b".repeat(64),
+  };
+  const remote = "remote-task-0123456789";
+  const base = {
+    chain_id: "local",
+    child_window: 32,
+    sources: [],
+    derivatives: [],
+    signers: [],
+  };
+  let conflict = false;
+  await page.route("**/dashboard/memory/*/lineage", (r) =>
+    r.fulfill({
+      json: r.request().url().endsWith("/3/lineage")
+        ? { ...base, record: main, sources: [copy] }
+        : {
+            ...base,
+            record: copy,
+            local_task: conflict,
+            copy_origin: {
+              chain_id: "source",
+              memory_id: remote,
+              task_copy: true,
+            },
+          },
+    }),
+  );
+  await page.route("**/dashboard/pipeline?**", (r) =>
+    r.fulfill({
+      json: {
+        items: [
+          { pipe_id: pipeId, payload: "Local review " + taskId },
+          { pipe_id: pipeId + "2", payload: "Remote handoff " + remote },
+        ],
+        has_more: false,
+      },
+    }),
+  );
+  const d = page.getByRole("dialog");
+  const inspect = async () => {
+    await page.getByText("View source trail").click();
+    await d.getByText(copy.content).click();
+  };
+  await inspect();
+  await d.getByText("Search local messages for this copy").click();
+  await expect(d.locator("summary")).toHaveCount(1);
+  await d.locator("summary").click();
+  await expect(d).toContainText("Local review");
+  await expect(d).not.toContainText("Remote handoff");
+  await page.keyboard.press("Escape");
+  await expect(d).toHaveCount(0);
+  conflict = true;
+  await inspect();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d.getByText("Task ownership")).toHaveCount(0);
+  await expect(d).not.toContainText(remote);
+});

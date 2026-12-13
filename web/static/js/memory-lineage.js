@@ -40,6 +40,8 @@ export function checkTrail(data, target) {
   if (
     origin !== undefined &&
     (!origin ||
+      (origin.task_copy !== undefined &&
+        (origin.task_copy !== true || origin.unavailable || data.local_task)) ||
       (origin.unavailable !== true &&
         (origin.chain_id === data.chain_id ||
           ![origin.chain_id, origin.memory_id].every(
@@ -292,7 +294,10 @@ function TrailBody({
               Couldn’t verify whether this record came from another network.
             </p>`
           : html`<section aria-label="Copy origin">
-              <h3>Copy from another network</h3>
+              <h3>
+                ${data.copy_origin.task_copy ? "Task copied as a fact" : "Copy from another network"}
+              </h3>
+              ${data.copy_origin.task_copy && html`<p>This copy can’t be claimed here. Use the original memory ID on the source network to check assignments, handoffs and messages.</p>`}
               <dl>
                 <dt>Source chain</dt>
                 <dd>${data.copy_origin.chain_id}</dd>
@@ -308,7 +313,7 @@ function TrailBody({
       ${data.message_citation && html`<${Citation} sse=${sse} data=${data} unavailable=${unavailable} />`}
       ${localTask(data) && html`<button ref=${taskTrigger} onClick=${() => search("task")}>Task ownership</button>`}
       <button ref=${trigger} onClick=${() => search("messages")}>
-        Search messages for this record
+        ${data.copy_origin?.task_copy ? "Search local messages for this copy" : "Search messages for this record"}
       </button>
       <h3>Signing identities</h3>
       ${

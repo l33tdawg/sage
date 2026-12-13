@@ -242,7 +242,7 @@ try {
     const b = await start("b");
     await warm(b);
     await openPage(b);
-    await exercise(a, b, binary, shutdown.signal);
+    await exercise(a, b, binary, shutdown.signal, restart);
   }
 } finally {
   shutdown.abort();
