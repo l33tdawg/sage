@@ -297,6 +297,12 @@ data: {"type":"pipeline_send"}
 event: recall
 data: {"type":"recall","content":"2 memories"}
 
+event: search
+data: {"type":"search","content":"1 memories"}
+
+event: hybrid
+data: {"type":"hybrid","content":"3 memories"}
+
 event: governance
 data: {"type":"governance","data":{"action":"propose","proposal_id":"0123456789abcdef0123456789abcdef"}}
 

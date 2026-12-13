@@ -1832,6 +1832,44 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toBeHidden();
 });
 
+test("retrieval breakdown counts notices, holds the view and clears scope without exposing search terms", async ({page}) => {
+  await page.setViewportSize({width:350,height:740});
+  const send = await liveShell(page, r => r.fulfill({json:graph}));
+  await page.evaluate(() => window.feed.onopen());
+  const feed = page.locator(".mx-live-feed");
+  await feed.getByRole("button",{name:"Live activity"}).press("Enter");
+  await feed.getByLabel("Filter live activity").selectOption("Retrieval");
+  const emit = (type,content) => page.evaluate(({type,content}) =>
+    window.feed.dispatchEvent(new MessageEvent(type,{data:JSON.stringify({content,domain:"private topic",data:{query:"private search"}})})),{type,content});
+  await emit("recall","7 memories");
+  await emit("search","1 memories");
+  await emit("hybrid","3 memories");
+  await emit("search","private search");
+  const methods = feed.getByRole("group",{name:"Retrieval method"});
+  const keyword = methods.getByRole("button",{name:/Keyword search/});
+  const rows = feed.locator("ol li");
+  await expect(methods.locator("strong")).toHaveText(["1","2","1"]);
+  await expect(feed).not.toContainText(/private topic|private search/);
+  expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await keyword.press("Enter");
+  await expect(keyword).toBeFocused();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("Count unavailable");
+  await expect(rows.last()).toContainText("1 result");
+  await feed.getByText("Pause display").click();
+  await emit("search","2 memories");
+  await expect(feed).toContainText("1 new notification");
+  await expect(rows).toHaveCount(2);
+  await expect(keyword.locator("strong")).toHaveText("2");
+  await feed.getByText("Resume display").click();
+  await expect(rows).toHaveCount(3);
+  await expect(keyword.locator("strong")).toHaveText("3");
+  await send("access");
+  await expect(methods.locator("strong")).toHaveText(["0","0","0"]);
+  await expect(keyword).toHaveAttribute("aria-pressed","false");
+  await expect(rows).toHaveCount(0);
+});
+
 test("governance filter links peer proposals to their committed block without duplicating votes", async ({ page }) => {
   await liveShell(page, r => r.fulfill({ json: graph }));
   const id = "c".repeat(32);

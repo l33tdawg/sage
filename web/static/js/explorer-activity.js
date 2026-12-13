@@ -26,6 +26,7 @@ const kinds = {
   access: ["System", "Access updated"],
   recovery: ["System", "Local recovery updated"],
 };
+const retrievals = ["recall", "search", "hybrid"];
 const groups = [...new Set(Object.values(kinds).map(([group]) => group))];
 const actions = new Map([["propose", "Proposal submitted"], ["vote", "Proposal vote recorded"],
   ["cancel", "Proposal cancelled"], ["domain_reassign", "Domain reassigned"]]);
@@ -178,9 +179,12 @@ function entry(type, event, sequence) {
       (data.transactions === 1 ? " transaction" : " transactions");
   }
   if (type === "governance") label = actions.get(data?.action) || name;
-  if (group === "Retrieval" && typeof event?.content === "string") {
-    const count = /^(\d{1,9}) memories$/.exec(event.content)?.[1];
-    if (count) label += " · " + count + (count === "1" ? " result" : " results");
+  let retrieval = null;
+  if (group === "Retrieval") {
+    retrieval = type;
+    const content = typeof event?.content === "string" ? event.content : "";
+    const count = /^([1-9]\d{0,8}) memories$/.exec(content)?.[1];
+    label += count ? " · " + count + (count === "1" ? " result" : " results") : " · Count unavailable";
   }
   const key = type === "remember" && typeof event?.memory_id === "string" &&
     event.memory_id.length <= 128 ? event.memory_id : null;
@@ -188,13 +192,31 @@ function entry(type, event, sequence) {
   const taskID = type === "task" && typeof event?.memory_id === "string" &&
     /^[A-Za-z0-9_-]{1,128}$/.test(event.memory_id) ? event.memory_id : null;
   const proposalID = type === "governance" ? proposalKey(data) : null;
-  return { group, label, key, taskID, proposalID, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
+  return { group, label, retrieval, key, taskID, proposalID, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
+}
+
+function RetrievalBreakdown({ events, method, select }) {
+  const totals = { recall: 0, search: 0, hybrid: 0 };
+  for (const event of events) if (event.retrieval) totals[event.retrieval]++;
+  const total = totals.recall + totals.search + totals.hybrid;
+  return html`<div class="mx-retrieval">
+    <small>Retrieval notifications · ${total} in this log. Choose a method to narrow the list. Choose it again to show all three.</small>
+    <div role="group" aria-label="Retrieval method">
+      ${retrievals.map(type => html`<button type="button" key=${type}
+        aria-pressed=${type === method} onClick=${() => select(type === method ? "" : type)}>
+        <span>${kinds[type][1]}</span><strong>${totals[type]}</strong>
+        <i aria-hidden="true" style=${{ width: (total ? 100 * totals[type] / total : 0) + "%" }}></i>
+      </button>`)}
+    </div>
+    <small>Searches with no results stay private. The log omits search terms and the memories returned.</small>
+  </div>`;
 }
 
 export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }) {
   const [rows, publish] = useState([]);
   const [held, hold] = useState(null);
   const [filter, choose] = useState("");
+  const [method, selectMethod] = useState("");
   const [online, connect] = useState(sse.connected && !document.hidden);
   const summary = useRef();
   const list = useRef();
@@ -227,6 +249,7 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
       live = connected && !document.hidden;
       connect(live);
       hold(null);
+      selectMethod("");
       publish([]);
     }
     const subscriptions = Object.keys(kinds).map(type => sse.on(type, event => {
@@ -260,7 +283,7 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
   const events = held || rows;
   const latest = events[0];
   const pending = (rows[0]?.sequence || 0) - (latest?.sequence || 0);
-  const shown = events.filter(e => !filter || e.group === filter ||
+  const shown = events.filter(e => !filter || (e.group === filter && (!method || e.retrieval === method)) ||
     (filter === "Governance" && (e.block?.effective || e.block?.proposals.length)));
   const revisions = new Map();
   for (const event of events) {
@@ -326,7 +349,7 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
     </button>
     <div class="mx-live-body" id="mx-live-log" hidden=${!expanded}>
       <div class="mx-row">
-        <select aria-label="Filter live activity" value=${filter} onChange=${e => choose(e.currentTarget.value)}>
+        <select aria-label="Filter live activity" value=${filter} onChange=${e => { selectMethod(""); choose(e.currentTarget.value); }}>
           <option value="">All activity</option>
           ${groups.map(group => html`<option value=${group}>${group}</option>`)}
         </select>
@@ -339,6 +362,7 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
         </span>`}
       </div>
       <small>This SAGE · Latest 100 notifications, newest first. Times show local arrival. Gaps are possible. The log clears when you leave or disconnect.</small>
+      ${expanded && filter === "Retrieval" && html`<${RetrievalBreakdown} events=${events} method=${method} select=${selectMethod} />`}
       <ol ref=${list} tabindex="0" aria-label="Recent activity">
         ${shown.map(e => html`<li key=${e.sequence} data-kind=${e.group}>
           <time datetime=${e.at.toISOString()}>${e.at.toLocaleTimeString()}</time>

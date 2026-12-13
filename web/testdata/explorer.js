@@ -1778,6 +1778,19 @@
     await until("live activity uses verified memory and event counts", () =>
       ["Memory committed · Cedar", "Block minted · #42", "Proposal submitted", "Memory recall · 2 results", "Message queued"]
         .every(label => feed.textContent.includes(label)) && !feed.textContent.includes("unverified text"));
+    const liveCategory = feed.querySelector('[aria-label="Filter live activity"]');
+    function liveFilter(value) {
+      liveCategory.value = value;
+      liveCategory.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    liveFilter("Retrieval");
+    const hybridMethod = await until("three retrieval methods", () =>
+      feed.querySelectorAll("ol li").length === 3 &&
+      [...feed.querySelectorAll(".mx-retrieval button")].find(el => el.textContent.includes("Hybrid search")));
+    hybridMethod.click();
+    await until("only hybrid retrieval notices", () => feed.querySelectorAll("ol li").length === 1 &&
+      feed.querySelector("ol li").textContent.includes("Hybrid search · 3 results"));
+    liveFilter("");
     const proposal = await until("live proposal lookup", () =>
       [...feed.querySelectorAll("summary")].find(el => el.textContent === "Check proposal status"));
     proposal.click();
