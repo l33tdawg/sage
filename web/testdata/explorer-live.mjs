@@ -166,7 +166,7 @@ try {
   shutdown.signal.throwIfAborted();
   if (health) {
     const { exerciseHealth } = await import("./explorer-live-health.mjs");
-    await exerciseHealth(a);
+    await exerciseHealth(a, restart);
   } else if (handoff) {
     const { exerciseHandoff } = await import("./explorer-live-handoff.mjs");
     await exerciseHandoff(a, binary, restart);

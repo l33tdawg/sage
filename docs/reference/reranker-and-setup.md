@@ -134,11 +134,11 @@ in both Settings → Maintenance and the Import page.
 
 Two per-node preferences tune the recall path the MCP `sage_turn` / `sage_recall`
 tools read: `recall_top_k` and `recall_min_confidence`. Routes at
-`web/handler.go:411-412`.
+`web/handler.go:1452-1453`.
 
 ### `GET /v1/dashboard/settings/recall`
 
-Returns the current values (`handleGetRecallSettings`, `web/handler.go:5618-5664`).
+Returns the current values (`handleGetRecallSettings`, `web/handler.go:5664`).
 
 **Response** (HTTP 200): `{"top_k": 5, "min_confidence": 70}`
 
@@ -154,12 +154,19 @@ to inspect lower-confidence results within the same authorization scope
 
 ### `POST /v1/dashboard/settings/recall`
 
-Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5686-5739`).
+Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5714`).
 
 **Request:** `{"top_k": 10, "min_confidence": 75}`
 **Response** (HTTP 200): `{"ok": true, "top_k": 10, "min_confidence": 75}`
 
-**v11 clamp bounds** (`web/handler.go:2491-2505`):
+Both responses also include `warning`: an empty string when no standard score
+is excluded, otherwise a description of the scores below the minimum.
+For a conditional save, include `"expected": {"top_k": 5, "min_confidence": 70}`
+with the two values last read. The node checks the pair and writes both settings
+in one transaction. A mismatch returns HTTP 409 without changing either value.
+Omitting `expected` preserves unconditional saves for older clients.
+
+**Clamp bounds** (`web/handler.go`, `handleSaveRecallSettings`):
 
 | Field | Min | Max | Why |
 |-------|-----|-----|-----|

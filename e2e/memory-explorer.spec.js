@@ -8427,3 +8427,80 @@ test("delivery filter never presents an unconfirmed or mixed history page", asyn
     await expect(d.locator("details")).toContainText("Original message");
   }
 });
+
+test("recall defaults preview score boundaries and preserve the draft across node health refresh", async ({
+  page,
+}) => {
+  const { trigger, panel, refresh } = await healthPanel(page);
+  let saved = { top_k: 5, min_confidence: 70 },
+    writes = [];
+  await page.route("**/dashboard/settings/recall", (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ json: saved });
+    const body = r.request().postDataJSON();
+    writes.push(body);
+    saved = { top_k: body.top_k, min_confidence: body.min_confidence };
+    return r.fulfill({ json: { ...saved, ok: true } });
+  });
+  const time = page.getByRole("slider", { name: "Creation time" });
+  await time.fill("1");
+  await trigger.click();
+  await panel.getByText("Recall defaults", { exact: true }).press("Enter");
+  const floor = panel.getByLabel("Minimum confidence");
+  const preview = panel.locator(".recall-controls p[aria-live]");
+  await expect(preview).toContainText("inferences at 60%");
+  await floor.fill("80");
+  await expect(preview).not.toContainText("observations");
+  await floor.press("ArrowRight");
+  await expect(preview).toContainText("observations at 80%");
+  await floor.fill("96");
+  await expect(preview).toContainText("facts at 95%");
+  await floor.fill("60");
+  await refresh();
+  await expect(preview).toContainText("all meet");
+  await panel.getByText("Save recall defaults").press("Enter");
+  await expect(panel).toContainText("Saved and verified.");
+  expect(writes).toEqual([
+    {
+      top_k: 5,
+      min_confidence: 60,
+      expected: { top_k: 5, min_confidence: 70 },
+    },
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(time).toHaveValue("1");
+});
+test("recall defaults require valid reads and never replay uncertain writes", async ({
+  page,
+}) => {
+  const { trigger, panel } = await healthPanel(page);
+  let status = 403,
+    writes = 0;
+  await page.route("**/dashboard/settings/recall", (r) => {
+    if (r.request().method() === "POST") {
+      writes++;
+      if (writes === 1) return r.fulfill({ status: 409 });
+      if (writes === 2) return r.abort();
+      return r.fulfill({ json: { ok: true, top_k: 9, min_confidence: 70 } });
+    }
+    return r.fulfill({ status, json: { top_k: 5, min_confidence: 70 } });
+  });
+  await trigger.click();
+  await panel.getByText("Recall defaults", { exact: true }).click();
+  const reload = panel.getByText("Reload recall defaults");
+  await expect(panel).toContainText("don’t have access");
+  status = 200;
+  for (const notice of [
+    "changed elsewhere",
+    "Couldn’t verify",
+    "Couldn’t verify",
+  ]) {
+    await expect(panel.getByLabel("Results per query")).toHaveCount(0);
+    await reload.click();
+    await panel.getByLabel("Results per query").fill("9");
+    await panel.getByText("Save recall defaults").click();
+    await expect(panel).toContainText(notice);
+    await expect(reload).toBeVisible();
+    await expect(panel).not.toContainText("Saved and verified");
+  }
+  expect(writes).toBe(3);
+});

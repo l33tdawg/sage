@@ -1,3 +1,4 @@
+import { RecallSettings } from "./recall-settings.js?v=1";
 const { useLayoutEffect, useState, useRef } = preactHooks;
 const html = window.html;
 
@@ -274,6 +275,7 @@ function ValidatorList({ rows }) {
 
 export function NodeHealth({ sse, close, overview, setup }) {
   const dialog = useRef();
+  const [recall, showRecall] = useState(false);
   const [now, tick] = useState(Date.now());
   const [readings, reload] = useReadings(sse, close);
   useLayoutEffect(() => {
@@ -499,6 +501,12 @@ export function NodeHealth({ sse, close, overview, setup }) {
                 ${links?.disabled ? "Federation is off." : missing(links)}
               </p>`
         }
+      </section>
+      <section class="nh-recall">
+        <details onToggle=${(e) => showRecall(e.currentTarget.open)}>
+          <summary>Recall defaults</summary>
+          ${recall && html`<${RecallSettings} />`}
+        </details>
       </section>
     </div>
     <footer><button onClick=${overview}>Open full Overview</button></footer>

@@ -3,7 +3,7 @@ import { openMap } from "./explorer-live-flow.mjs";
 
 // Compare the embedded dashboard against the isolated consensus process,
 // not a second read of the dashboard's projection.
-export async function exerciseHealth(node) {
+export async function exerciseHealth(node, restart) {
   const { page, rpc } = node;
   async function read(path) {
     const response = await fetch(rpc + path, {
@@ -78,8 +78,46 @@ export async function exerciseHealth(node) {
   await expect(metric("Runtime")).toHaveText("Online");
   await expect(metric("Dimensions")).toHaveText("64");
   await expect(panel).toContainText("Keyword only");
+  await panel.getByText("Recall defaults", { exact: true }).press("Enter");
+  const results = panel.getByLabel("Results per query");
+  const floor = panel.getByLabel("Minimum confidence");
+  await expect(results).toHaveValue("5");
+  await expect(floor).toHaveValue("70");
+  const other = await page.context().browser().newPage();
+  await other.addInitScript(() =>
+    localStorage.setItem("sage-help-dismissed", "1"),
+  );
+  await other.goto(node.origin + "/ui/#/settings", {
+    waitUntil: "domcontentloaded",
+  });
+  await other.locator(".settings-tab").filter({ hasText: "Recall" }).click();
+  const otherEditor = other.locator(".recall-editor");
+  await expect(otherEditor.getByLabel("Results per query")).toHaveValue("5");
+  await otherEditor.getByLabel("Results per query").fill("12");
+  await page.bringToFront();
+  await results.fill("8");
+  await floor.fill("60");
+  await panel.getByText("Save recall defaults").press("Enter");
+  await expect(panel).toContainText("Saved and verified.");
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
+  await other.bringToFront();
+  await otherEditor.getByText("Save recall defaults").click();
+  await expect(otherEditor).toContainText("changed elsewhere");
+  await otherEditor.getByText("Reload recall defaults").click();
+  await expect(otherEditor.getByLabel("Results per query")).toHaveValue("8");
+  await expect(otherEditor.getByLabel("Minimum confidence")).toHaveValue("60");
+  await other.close();
+  await restart(node);
+  await openMap(node);
+  await node.page
+    .getByRole("button", { name: "Node health", exact: true })
+    .click();
+  const reopened = node.page.locator("dialog.mx-health");
+  await reopened.getByText("Recall defaults", { exact: true }).click();
+  await expect(reopened.getByLabel("Results per query")).toHaveValue("8");
+  await expect(reopened.getByLabel("Minimum confidence")).toHaveValue("60");
+  console.log("Verified recall defaults after restart");
   console.log(
     "Verified validator identity and power, chain height and fingerprint, peers, pending transactions and hash runtime",
   );

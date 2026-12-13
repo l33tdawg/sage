@@ -1,5 +1,6 @@
 import { ImportReview } from './import-review.js?v=2';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
+import { RecallSettings } from './recall-settings.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
@@ -17,7 +18,7 @@ import { FederationConnectome } from './federation-connectome.js';
 import { SSEClient } from './sse.js';
 import { FederationDirectory, stageFederationDomains } from './federation-directory.js';
 import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, createPairingCode, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
-rerankerSetupStatus, rerankerSetupDownload, rerankerSetupStart, rerankerSetupStop, rerankerSetupInstallEngine, fetchTasks, updateTaskStatus, reorderTasks, createTask, assignTask, fetchUnregisteredAgents, mergeAgent, fetchRecallSettings, saveRecallSettings, fetchAgentDomains, reassignDomainOwnership, bulkUpdateMemories, fetchMemoryMode, saveMemoryMode, fetchPipeline, fetchPipelineStats, sendPipelineNote, fetchGovProposals, fetchGovProposalDetail, submitGovProposal, submitGovVote, fetchMemoryReanchorPlan, wizardCheckCloudflared, wizardInstallCloudflared, wizardStartLogin, wizardLoginStatus, wizardCreateTunnel, wizardMintToken, connectProvider, connectRemoteUrl, fetchUpdateStatus, selectEmbeddingProvider,
+rerankerSetupStatus, rerankerSetupDownload, rerankerSetupStart, rerankerSetupStop, rerankerSetupInstallEngine, fetchTasks, updateTaskStatus, reorderTasks, createTask, assignTask, fetchUnregisteredAgents, mergeAgent, fetchAgentDomains, reassignDomainOwnership, bulkUpdateMemories, fetchMemoryMode, saveMemoryMode, fetchPipeline, fetchPipelineStats, sendPipelineNote, fetchGovProposals, fetchGovProposalDetail, submitGovProposal, submitGovVote, fetchMemoryReanchorPlan, wizardCheckCloudflared, wizardInstallCloudflared, wizardStartLogin, wizardLoginStatus, wizardCreateTunnel, wizardMintToken, connectProvider, connectRemoteUrl, fetchUpdateStatus, selectEmbeddingProvider,
 embeddingsStatus, checkOllamaEmbed, installOllamaRuntime, startOllamaRuntime, pullEmbedModel, reembedMemories, reembedProgress, enableSemanticEmbeddings,
 deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPreview, recoverOrphans,
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
@@ -5596,84 +5597,6 @@ function MemoryMode() {
         </div>
         ${saving && html`<div style="margin-top:8px;font-size:12px;color:var(--text-dim)">Saving and syncing hooks...</div>`}
         ${saved && html`<div style="margin-top:8px;font-size:12px;color:var(--accent)">✓ Saved — mode synced to hooks. Takes effect on next session.</div>`}
-    `;
-}
-
-function RecallSettings() {
-    const [topK, setTopK] = useState(5);
-    const [minConfidence, setMinConfidence] = useState(70); // server default (handler.go): inferences included
-    const [saving, setSaving] = useState(false);
-    const [saved, setSaved] = useState(false);
-    const [rrOn, setRrOn] = useState(null); // reranker state drives the k guidance
-
-    useEffect(() => {
-        fetchRecallSettings().then(data => {
-            if (data.top_k) setTopK(data.top_k);
-            if (data.min_confidence) setMinConfidence(data.min_confidence);
-        }).catch(() => {});
-        fetchReranker().then(c => setRrOn(!!c.enabled)).catch(() => {});
-    }, []);
-
-    async function handleSave() {
-        setSaving(true);
-        setSaved(false);
-        try {
-            await saveRecallSettings(topK, minConfidence);
-            setSaved(true);
-            setTimeout(() => setSaved(false), 2000);
-        } catch (e) { /* ignore */ }
-        setSaving(false);
-    }
-
-    return html`
-        <h3>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
-                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-            Memory Recall
-        </h3>
-        <p style="font-size:12px;color:var(--text-dim);margin:0 0 12px">
-            Controls how your AI agents retrieve memories via MCP tools (sage_recall, sage_turn).
-        </p>
-        <div class="settings-row" style="align-items:flex-start">
-            <div style="flex:1">
-                <span class="label">Results per query (k)</span>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px;line-height:1.5;">
-                    How many memories each recall hands your agent. More = richer context, but every extra
-                    memory spends tokens in the agent's window.
-                    ${rrOn === true && html`<span style="color:var(--accent);"> Reranker is on: SAGE over-samples candidates and re-scores them with a second model. Compare relevance and latency on your own queries when changing k.</span>`}
-                    ${rrOn === false && html`<span> An optional reranker can change the ordering. Compare relevance and latency on your own queries before enabling it in Memory engine.</span>`}
-                </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;min-width:180px">
-                <input type="range" aria-label="Results per query" min="3" max="20" value=${topK}
-                    onInput=${e => setTopK(parseInt(e.target.value))}
-                    style="flex:1;accent-color:var(--accent)" />
-                <span class="value" style="min-width:24px;text-align:center;font-weight:600">${topK}</span>
-            </div>
-        </div>
-        <div class="settings-row" style="align-items:flex-start;margin-top:8px">
-            <div style="flex:1">
-                <span class="label">Minimum confidence</span>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px;line-height:1.5;">
-                    Only memories at or above this consensus confidence are returned. Confidence is earned
-                    (validator quorum, corroboration) and decays with age, so this is a freshness + trust
-                    filter: high = strict and reliable, lower = broader but noisier recall.
-                </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;min-width:180px">
-                <input type="range" aria-label="Minimum confidence" min="50" max="100" value=${minConfidence}
-                    onInput=${e => setMinConfidence(parseInt(e.target.value))}
-                    style="flex:1;accent-color:var(--accent)" />
-                <span class="value" style="min-width:36px;text-align:center;font-weight:600">${minConfidence}%</span>
-            </div>
-        </div>
-        <div style="margin-top:12px;display:flex;align-items:center;gap:8px">
-            <button class="btn" onClick=${handleSave} disabled=${saving}>
-                ${saving ? 'Saving...' : 'Save'}
-            </button>
-            ${saved && html`<span style="color:var(--accent);font-size:12px">Saved</span>`}
-        </div>
     `;
 }
 

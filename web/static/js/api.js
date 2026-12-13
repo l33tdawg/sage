@@ -715,20 +715,24 @@ export async function setAutostart(enabled) {
 
 // ─── Recall Settings API ───
 
-export async function fetchRecallSettings() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/recall`);
+async function recallRequest(signal, options) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/settings/recall`, {
+        signal, cache: 'no-store', redirect: 'error', ...options,
+    });
+    if (!res.ok) throw Object.assign(new Error('Recall defaults unavailable'), { status: res.status });
     return res.json();
 }
 
-export async function saveRecallSettings(topK, minConfidence) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/recall`, {
+export function fetchRecallSettings(signal) {
+    return recallRequest(signal);
+}
+
+export function saveRecallSettings(topK, minConfidence, expected, signal) {
+    return recallRequest(signal, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ top_k: topK, min_confidence: minConfidence }),
+        body: JSON.stringify({ top_k: topK, min_confidence: minConfidence, expected }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'save failed');
-    return data; // echoes the server-clamped values
 }
 
 // ─── Memory Mode API ───

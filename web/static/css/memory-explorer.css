@@ -2505,6 +2505,50 @@ dialog.mx-health {
   }
 }
 
+.nh-recall {
+  grid-column: 1/-1;
+}
+.nh-recall > details > summary {
+  font-size: 16px;
+  font-weight: 600;
+}
+.nh-recall .recall-editor {
+  margin-top: 18px;
+}
+.recall-editor p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+.recall-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 18px;
+  margin: 20px 0 10px;
+}
+.recall-controls label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  font-size: 14px;
+}
+.recall-controls strong {
+  font-variant-numeric: tabular-nums;
+}
+.recall-controls input {
+  grid-column: 1/-1;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.recall-editor button + button {
+  margin-left: 8px;
+}
+.recall-editor button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
 .mx-repair {
   display: flex;
   gap: 12px;

@@ -5634,19 +5634,12 @@ func (h *DashboardHandler) handleSaveBootInstructions(w http.ResponseWriter, r *
 	writeJSONResp(w, http.StatusOK, map[string]any{"ok": true, "instructions": body.Instructions})
 }
 
-// handleGetRecallSettings returns the current recall tuning parameters.
-func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *http.Request) {
-	if h.prefStore == nil {
-		writeError(w, http.StatusNotImplemented, "preferences not available")
-		return
-	}
+type recallDefaults struct {
+	TopK          int `json:"top_k"`
+	MinConfidence int `json:"min_confidence"`
+}
 
-	prefs, err := h.prefStore.GetAllPreferences(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
+func readRecallDefaults(prefs map[string]string) recallDefaults {
 	topK := 5
 	if v, ok := prefs["recall_top_k"]; ok {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -5664,6 +5657,24 @@ func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *htt
 		}
 	}
 
+	return recallDefaults{topK, confidence}
+}
+
+// handleGetRecallSettings returns the current recall tuning parameters.
+func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *http.Request) {
+	if h.prefStore == nil {
+		writeError(w, http.StatusNotImplemented, "preferences not available")
+		return
+	}
+
+	prefs, err := h.prefStore.GetAllPreferences(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	values := readRecallDefaults(prefs)
+	topK, confidence := values.TopK, values.MinConfidence
 	writeJSONResp(w, http.StatusOK, map[string]any{
 		"top_k":          topK,
 		"min_confidence": confidence,
@@ -5678,10 +5689,7 @@ func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *htt
 //
 // The floor is a hard filter applied before ranking, so it cannot be compensated
 // for by a better query: a tier below it is simply unreachable by recall while
-// remaining visible to a tag or list lookup. The default exists precisely to
-// avoid that — web/handler.go sets 70 with the comment "catches observations
-// (0.80+) and inferences (0.60+), not just facts" — so a value above a tier was
-// chosen against the grain of the data and should say so where it is set.
+// remaining visible to a tag or list lookup.
 func recallFloorTierWarning(percent int) string {
 	floor := float64(percent) / 100.0
 	var hidden []string
@@ -5699,7 +5707,7 @@ func recallFloorTierWarning(percent int) string {
 	}
 	return "This floor hides " + strings.Join(hidden, ", ") +
 		": recall will not return them however well they match, though a tag or list lookup still will. " +
-		"The default is 70, which keeps every tier reachable."
+		"The default is 70, which excludes 0.60 inferences. Use 60 or lower to include that score."
 }
 
 // handleSaveRecallSettings saves recall tuning parameters.
@@ -5710,8 +5718,8 @@ func (h *DashboardHandler) handleSaveRecallSettings(w http.ResponseWriter, r *ht
 	}
 
 	var body struct {
-		TopK          int `json:"top_k"`
-		MinConfidence int `json:"min_confidence"`
+		recallDefaults
+		Expected *recallDefaults `json:"expected"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -5738,12 +5746,38 @@ func (h *DashboardHandler) handleSaveRecallSettings(w http.ResponseWriter, r *ht
 		body.MinConfidence = 100
 	}
 
-	if err := h.prefStore.SetPreference(r.Context(), "recall_top_k", strconv.Itoa(body.TopK)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	db, ok := h.prefStore.(store.OffchainStore)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "transactional preferences unavailable")
 		return
 	}
-	if err := h.prefStore.SetPreference(r.Context(), "recall_min_confidence", strconv.Itoa(body.MinConfidence)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	ctx := r.Context()
+	stale := errors.New("recall defaults changed")
+	err := db.RunInTx(ctx, func(tx store.OffchainStore) error {
+		ps, ok := tx.(PreferencesStore)
+		if !ok {
+			return errors.New("preferences unavailable")
+		}
+		if body.Expected != nil {
+			prefs, err := ps.GetAllPreferences(ctx)
+			if err != nil {
+				return err
+			}
+			if readRecallDefaults(prefs) != *body.Expected {
+				return stale
+			}
+		}
+		if err := ps.SetPreference(ctx, "recall_top_k", strconv.Itoa(body.TopK)); err != nil {
+			return err
+		}
+		return ps.SetPreference(ctx, "recall_min_confidence", strconv.Itoa(body.MinConfidence))
+	})
+	if errors.Is(err, stale) {
+		writeError(w, http.StatusConflict, stale.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not save recall defaults")
 		return
 	}
 
