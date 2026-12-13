@@ -74,6 +74,8 @@ Choose a connection, then **Your agents**. Check the tool and ID for each projec
 
 To change several sharing rules together, filter by name and show all matches. **Allow read** and **Offer copy** require a smaller list than the full catalog. The number beside each action counts rules that would change. A single rule can still include many topics. Check **Unsaved changes** before saving, including edits made under another filter.
 
+If someone changes a rule while you’re reviewing it, SAGE stops your save. Reload the affected side to see **Changes to saved sharing rules** or **Changes to saved copy choices**. Each row compares what was saved when you started with what was saved at reload. Your discarded edits are excluded. The other tab keeps its draft. Check for wider rules before you edit again.
+
 **No direct rule saved** means there is no separate rule for that topic. For example, if you allow Copy for `finance`, an unchecked `finance.payroll` box does not exclude payroll. Look for **Broader rules** beside the topic. To share only selected projects, clear the broader rule and choose the projects you want before saving. **Unsaved changes** puts overlapping rules first and shows which narrower rules would remain. Rules describe offers, even while sharing is paused.
 
 Before saving, check **additional topics covered by broader choices**. This lists known topics that would gain Read, Copy or Save here through a wider choice, including topics hidden by a filter. The confirmation lists them again. Select **Include the additional topics listed above** only if you intend to include them. Cancel to narrow your selection. A broad choice also covers future topics in that group; the preview can only name topics known today.

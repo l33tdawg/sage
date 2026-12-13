@@ -6248,12 +6248,20 @@ test("outdated copy choices reload independently and preserve the outgoing draft
   await expect(save).toBeDisabled();
   await reload.press("Enter");
   await expect(incoming).toBeFocused();
+  const comparison = page.getByRole("region", {
+    name: "Changes to saved copy choices",
+  });
+  await expect(comparison).toContainText("reports");
+  await expect(comparison).toContainText("No direct rule → Save here");
+  await expect(comparison).not.toContainText("budget");
+  await expect(comparison.getByRole("button")).toHaveCount(0);
   await expect(reports).toBeChecked();
   await expect(budget).not.toBeChecked();
   await outgoing.click();
   await expect(training).toBeChecked();
   await incoming.click();
   await reports.uncheck();
+  await expect(comparison).toHaveCount(0);
   await save.click();
   await expect(
     page.getByRole("region", { name: "Unsaved changes" }),
@@ -6314,12 +6322,20 @@ test("outdated sharing review reloads only outgoing rules before a fresh save", 
   expect(writes[0].expected_version).toBe("original");
   await reload.press("Enter");
   await expect(outgoing).toBeFocused();
+  const comparison = page.getByRole("region", {
+    name: "Changes to saved sharing rules",
+  });
+  await expect(comparison).toContainText("payroll");
+  await expect(comparison).toContainText("Read → No direct rule");
+  await expect(comparison).not.toContainText("training");
+  await expect(comparison.getByRole("button")).toHaveCount(0);
   await expect(payroll).not.toBeChecked();
   await expect(training).not.toBeChecked();
   await incoming.click();
   await expect(keep).toBeChecked();
   await outgoing.click();
   await training.check();
+  await expect(comparison).toHaveCount(0);
   await save.click();
   await button("Grant access").click();
   await expect(save).toBeDisabled();

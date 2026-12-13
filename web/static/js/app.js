@@ -17727,13 +17727,14 @@ function copyRules(values) {
 }
 
 // Compare the whole draft, including edits hidden by a filter or render limit.
-function SharingChanges({ before, after, copies = false, discard, busy, extra = [] }) {
+function SharingChanges({ before, after, copies = false, discard, busy, extra = [], comparison = false }) {
     const [limit, setLimit] = useState(10);
     const asRules = values => copies ? copyRules(values) : values;
     const saved = asRules(before);
     const draft = asRules(after);
     const domains = [...Object.keys(saved), ...Object.keys(draft)];
     const label = (snapshot, domain) => {
+        if (comparison && !snapshot[domain]?.copy && !snapshot[domain]?.read) return 'No direct rule';
         if (copies) return snapshot[domain]?.copy ? 'Save here' : 'Off';
         return snapshot[domain]?.copy ? 'Read + Copy' : snapshot[domain]?.read ? 'Read' : 'Off';
     };
@@ -17757,7 +17758,7 @@ function SharingChanges({ before, after, copies = false, discard, busy, extra = 
         for (const domain of changed) {
             const parents = copies ? broaderDomains(domain).filter(d => draft[d]?.copy) : broaderRules(domain, draft);
             const notes = [];
-            if (parents.length) notes.push((copies ? 'Save here still covers this topic through: ' : 'Broader rules after saving: ') + parents.join(', '));
+            if (parents.length) notes.push((copies ? 'Save here still covers this topic through: ' : comparison ? 'Broader rules still apply: ' : 'Broader rules after saving: ') + parents.join(', '));
             const below = children.get(domain);
             if (below) notes.push((copies ? 'Save here remains selected for: ' : 'Separate rules remain for: ') + below.join(', '));
             if (notes.length) overlaps.set(domain, notes.join(' · '));
@@ -17766,15 +17767,20 @@ function SharingChanges({ before, after, copies = false, discard, busy, extra = 
         const priority = d => !overlaps.has(d) ? 2 : narrowed.has(d) ? 0 : 1;
         changed.sort((a, b) => priority(a) - priority(b));
     }
-    return html`<section class="fed-changes" aria-label="Unsaved changes">
+    const heading = copies ? 'Changes to saved copy choices' : 'Changes to saved sharing rules';
+    return html`<section class="fed-changes" aria-label=${comparison ? heading : 'Unsaved changes'}>
+        ${comparison && html`<strong role="status">${heading} (${changed.length})</strong>
+            <p>Previously saved → Saved at reload. Your discarded edits are not included.
+                ${copies ? 'Stopping copies leaves previously saved memories here.' : 'Other rules, shared agents and groups may still allow access.'}</p>`}
+        ${!comparison && html`
         <div><strong role="status">${changed.length} ${changed.length === 1 ? 'change' : 'changes'} to save
                 ${overlaps.size > 0 && ` · ${overlaps.size} with overlapping rules`}</strong>
             <button class="btn" disabled=${busy} onClick=${event => {
                 event.currentTarget.closest('.fed-memory-settings').querySelector('[aria-selected="true"]').focus();
                 discard();
             }}>Discard changes</button>
-        </div>
-        ${!copies && html`<p>Only the rules listed here change. Check shared agents and groups separately. Copies already saved can remain.</p>`}
+        </div>`}
+        ${!comparison && !copies && html`<p>Only the rules listed here change. Check shared agents and groups separately. Copies already saved can remain.</p>`}
         ${extra.length > 0 && html`<div class="fed-extra-scope">
             <strong>${additionalSummary(extra)}</strong>
             <span>${copies ? 'Save here includes these topics whenever Copy is offered.' : 'These rules include topics hidden by filters.'} To narrow your choice, clear the broader box and pick individual topics.</span>
@@ -17803,6 +17809,8 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     const [sharingVersion, setSharingVersion] = useState('');
     const [outdated, setOutdated] = useState(false);
     const reloadSharing = useRef(null);
+    const [previousSharing, setPreviousSharing] = useState(null);
+    const [previousCopies, setPreviousCopies] = useState(null);
     const [saved, setSaved] = useState(null);
     const [draft, setDraft] = useState(null);
     const [remote, setRemote] = useState({});
@@ -17851,6 +17859,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             (expected && JSON.stringify(domains) !== JSON.stringify(expected))) {
             throw new Error('Could not confirm the saved copy choices. Reopen this connection to check before retrying.');
         }
+        setPreviousCopies(null);
         setCopyVersion(version);
         setSubscribeSaved(domains); setSubscribeDraft(domains);
         setCopiesOutdated(false);
@@ -17896,6 +17905,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 const p = permissionsResult.value || {};
                 const local = normalizeFedPermissionList(p.local_permissions);
                 setSharingVersion(reviewVersion(p.sharing_version));
+                setPreviousSharing(null);
                 setSaved(local); setDraft(local);
                 if (p.remote_known === true) {
                     setRemote(normalizeFedPermissionList(p.remote_permissions));
@@ -18183,6 +18193,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             }
             const local = normalizeFedPermissionList(latest.local_permissions);
             setSaved(local); setDraft(local);
+            setPreviousSharing(saved);
             setSharingVersion(latest.sharing_version);
             setAlignmentPending(latest.copy_alignment_pending === true);
             setOutdated(false); setErr('');
@@ -18227,6 +18238,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             const nextLocal = confirmedSharing(response, chain, draft);
             if (!reviewVersion(response.sharing_version)) throw Error('Could not confirm the saved permissions. Reopen this connection to check before retrying.');
             setSharingVersion(response.sharing_version);
+            setPreviousSharing(null);
             setSaved(nextLocal); setDraft(nextLocal);
             setAlignmentPending(response.copy_alignment_pending === true);
             if (Array.isArray(response.remote_permissions)) setRemote(normalizeFedPermissionList(response.remote_permissions));
@@ -18292,6 +18304,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         setSyncBusy(true); setSyncSaveErr('');
         try {
             adoptCopies(await fedSyncGet(chain));
+            setPreviousCopies(subscribeSaved);
             setSyncErr('');
             settingsRef.current?.querySelector('[aria-selected="true"]')?.focus();
             showToast('Latest copy choices loaded. Review them before making changes.', 'success');
@@ -18573,6 +18586,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             if (!dirty && !outdated && !busy) {
                 setSharingVersion(reviewVersion(permissionResponse.sharing_version));
                 const local = normalizeFedPermissionList(permissionResponse.local_permissions);
+                setPreviousSharing(null);
                 setSaved(local); setDraft(local);
             }
 			const targeted = pinnedAgentIDs.flatMap((agentID, index) => {
@@ -18764,6 +18778,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
                 <span class="muted">${outgoingSaveStatus}</span>
             </div>
+            ${previousSharing && !outdated && !dirty && html`<${SharingChanges} key="comparison" comparison=${true} before=${previousSharing} after=${saved} />`}
             ${dirty && html`<${SharingChanges} extra=${extra} before=${saved} after=${draft} busy=${busy} discard=${() => setDraft(saved)} />`}
             ${topicOnly ? html`<div class="fed-perm-toolbar">
                 <span>Showing <strong>${reviewTopic}</strong> and its saved broader rules. Changing a broader rule affects other topics too.</span>
@@ -18835,6 +18850,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             </div>
             ${syncKnown && !copyVersion && html`<p role="alert">You can see your saved choices, but this SAGE can’t check for changes made by someone else. Topics marked Save here can still receive copies. To change them, update this SAGE and reopen this connection.</p>`}
             ${offerLost && html`<p role="alert">A new copy choice is no longer offered. Clear it or refresh the offer before saving.</p>`}
+            ${previousCopies && !copiesOutdated && syncKnown && !subscribeDirty && html`<${SharingChanges} key="comparison" comparison=${true} copies=${true} before=${previousCopies} after=${subscribeSaved} />`}
             ${subscribeDirty && html`<${SharingChanges} extra=${extraCopies} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
             ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
             <div class="fed-copy-provenance">

@@ -604,6 +604,12 @@ export async function exerciseOverlap(a, b, binary) {
   const revoked = await api(a, "fedPermissionsGet", a.peer, false);
   assert.deepEqual(revoked.local_permissions, []);
   await reload.press("Enter");
+  const revokedRules = page.getByRole("region", {
+    name: "Changes to saved sharing rules",
+  });
+  await expect(revokedRules).toContainText(parent);
+  await expect(revokedRules).toContainText("Read + Copy → No direct rule");
+  await expect(revokedRules).not.toContainText(child);
   await expect(field("copy", child)).not.toBeChecked();
   await expect(field("copy", parent)).not.toBeChecked();
   console.log("Verified stale draft cannot restore revoked access");
@@ -659,6 +665,12 @@ export async function exerciseOverlap(a, b, binary) {
   const stopped = await api(b, "fedSyncGet", b.peer);
   assert.deepEqual(stopped.subscribe_domains, []);
   await reloadIncoming.press("Enter");
+  const stoppedChoices = incoming.getByRole("region", {
+    name: "Changes to saved copy choices",
+  });
+  await expect(stoppedChoices.getByRole("listitem")).toHaveCount(2);
+  await expect(stoppedChoices).toContainText(child);
+  await expect(stoppedChoices).toContainText("Save here → No direct rule");
   const saveParent = incoming.getByLabel(
     "Save synchronized copies of " + parent + " on this computer",
   );
