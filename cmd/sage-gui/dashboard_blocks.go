@@ -51,9 +51,10 @@ func streamDashboardBlocks(ctx context.Context, bus *cmttypes.EventBus, events *
 		return
 	}
 	const subscriber = "sage-dashboard-blocks"
-	query := cmttypes.EventQueryNewBlockEvents
+	query := cmttypes.EventQueryNewBlock
 	setup, cancel := context.WithTimeout(ctx, time.Second)
-	sub, err := bus.Subscribe(setup, subscriber, query, 32)
+	// The native event references a full block. Keep the queue short.
+	sub, err := bus.Subscribe(setup, subscriber, query, 4)
 	cancel()
 	if err != nil {
 		return
@@ -75,14 +76,25 @@ func streamDashboardBlocks(ctx context.Context, bus *cmttypes.EventBus, events *
 			if !ok {
 				return
 			}
-			block, ok := msg.Data().(cmttypes.EventDataNewBlockEvents)
-			if !ok || block.Height < 1 || block.NumTxs < 0 {
+			event, ok := msg.Data().(cmttypes.EventDataNewBlock)
+			if !ok || event.Block == nil || event.Block.Height < 1 {
 				continue
 			}
-			events.Broadcast(web.SSEEvent{
-				Type: web.EventBlock,
-				Data: map[string]any{"height": strconv.FormatInt(block.Height, 10), "transactions": block.NumTxs},
-			})
+			block := event.Block
+			// Allowlist only the committed header identifiers and count. Do not
+			// serialize transactions, validator details or execution results.
+			data := map[string]any{
+				"height":       strconv.FormatInt(block.Height, 10),
+				"transactions": len(block.Txs),
+			}
+			if len(event.BlockID.Hash) == 32 && !block.Time.IsZero() {
+				data["block_hash"] = event.BlockID.Hash.String()
+				data["block_time"] = block.Time.UTC().Format(time.RFC3339Nano)
+				if len(block.LastBlockID.Hash) == 32 {
+					data["previous_hash"] = block.LastBlockID.Hash.String()
+				}
+			}
+			events.Broadcast(web.SSEEvent{Type: web.EventBlock, Data: data})
 		}
 	}
 }

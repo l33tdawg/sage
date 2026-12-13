@@ -38,10 +38,15 @@ export async function exerciseActivity(node, binary, restart) {
     const response = await fetch(rpc + "/block?height=" + height, {
       signal: AbortSignal.timeout(3000),
     });
-    const { result: { block: committed } } = await response.json();
+    const { result: { block: committed, block_id } } = await response.json();
     expect(committed.header.height).toBe(height);
     expect(committed.data.txs).toHaveLength(Number(count));
-    console.log(phase, "verified block", height, "transactions", count);
+    const details = rows.locator("details").filter({ hasText: "Block details · #" + height });
+    await details.locator("summary").press("Enter");
+    const expected = [committed.header.time, block_id.hash];
+    if (committed.header.last_block_id.hash) expected.push(committed.header.last_block_id.hash);
+    await expect(details.locator("code")).toHaveText(expected);
+    console.log(phase, "verified block header", height, "transactions", count);
     return BigInt(height);
   }
 

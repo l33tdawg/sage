@@ -2676,8 +2676,15 @@ following complete named-event vocabulary:
 `pipeline_complete`, `redeploy`, and `block`.
 
 The GUI node emits `block` after commit with `data.height` (decimal string)
-and `data.transactions` (count), without transaction attributes
-(`cmd/sage-gui/dashboard_blocks.go`). REST governance notifications identify
+and `data.transactions` (number of included transactions). When available,
+`data.block_hash` and `data.previous_hash` are uppercase 64-character hex
+block IDs, and `data.block_time` is the UTC header timestamp (RFC 3339 with
+up to nine fractional digits). The previous hash can be absent, including on
+the first block. Older nodes emit only height and count. These fields do not
+include transaction bodies, execution results or event attributes. Inclusion
+does not imply successful execution (`cmd/sage-gui/dashboard_blocks.go`).
+
+REST governance notifications identify
 proposal actions via `data.action` (`propose`, `vote`, `cancel`;
 `api/rest/governance_handler.go`). A stored local operator note emits
 `pipeline_send`, indicating queueing, not delivery (`web/handler_pipeline.go`).

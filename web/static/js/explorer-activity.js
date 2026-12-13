@@ -29,7 +29,32 @@ const groups = [...new Set(Object.values(kinds).map(([group]) => group))];
 const actions = new Map([["propose", "Proposal submitted"], ["vote", "Proposal vote recorded"],
   ["cancel", "Proposal cancelled"], ["domain_reassign", "Domain reassigned"]]);
 
-// Only keep fixed labels, bounded counters and an optional lookup key.
+// Older nodes provide height and count only. Do not label a notification
+// with the hash of a newer chain tip or infer a link from adjacent rows.
+function blockHeader(data) {
+  const hash = value => typeof value === "string" && /^[A-F0-9]{64}$/.test(value);
+  const stamp = data.block_time;
+  if (!hash(data.block_hash) || typeof stamp !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(stamp) ||
+      !Number.isFinite(Date.parse(stamp)) ||
+      new Date(stamp).toISOString().slice(0, 19) !== stamp.slice(0, 19)) return null;
+  return { hash: data.block_hash, previous: hash(data.previous_hash) ? data.previous_hash : null,
+    height: data.height, stamp };
+}
+
+function blockDetails(block) {
+  return html`<details class="mx-live-block">
+    <summary>Block details · #${block.height}</summary>
+    <dl>
+      <dt>Block time (UTC)</dt><dd><code>${block.stamp}</code></dd>
+      <dt>Block hash</dt><dd><code>${block.hash}</code></dd>
+      ${block.previous && html`<dt>Previous block hash</dt><dd><code>${block.previous}</code></dd>`}
+    </dl>
+    <small>Compare these hashes with the ledger. The time in the log is when this device heard about the block. The count doesn’t tell you which actions succeeded.</small>
+  </details>`;
+}
+
+// Keep only fixed labels, bounded counters, block identifiers and a lookup key.
 // Never render event text, queries, message bodies or transaction attributes.
 function entry(type, event, sequence) {
   const [group, name] = kinds[type];
@@ -48,7 +73,7 @@ function entry(type, event, sequence) {
   }
   const key = type === "remember" && typeof event?.memory_id === "string" &&
     event.memory_id.length <= 128 ? event.memory_id : null;
-  return { group, label, key, sequence, at: new Date(), completion: type === "pipeline_complete" };
+  return { group, label, key, sequence, at: new Date(), block: type === "block" ? blockHeader(data) : null, completion: type === "pipeline_complete" };
 }
 
 export function ExplorerActivity({ sse, snapshot, inspect }) {
@@ -164,6 +189,7 @@ export function ExplorerActivity({ sse, snapshot, inspect }) {
         ${shown.map(e => html`<li key=${e.sequence} data-kind=${e.group}>
           <time datetime=${e.at.toISOString()}>${e.at.toLocaleTimeString()}</time>
           <b>${e.group}</b><span>${describe(e)}${action(e)}</span>
+          ${expanded && e.block && blockDetails(e.block)}
         </li>`)}
       </ol>
       ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}

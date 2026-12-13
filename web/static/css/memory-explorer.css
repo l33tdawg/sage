@@ -2280,6 +2280,12 @@
 }
 .mx-live-body li span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .mx-live-body li button { margin-inline-start: auto; font-size: 13px; }
+.mx-live-block { grid-column: 1 / -1; min-width: 0; }
+.mx-live-block summary { cursor: pointer; font-weight: 600; padding-block: 4px; }
+.mx-live-block dl { margin: 8px 0; border-inline-start: 3px solid var(--mark); padding-inline-start: 12px; }
+.mx-live-block dt { color: var(--muted); font-size: 13px; }
+.mx-live-block dd { margin: 2px 0 8px; }
+.mx-live-block code { white-space: normal; overflow-wrap: anywhere; user-select: all; }
 .mx-live-body li b { border-inline-start: 3px solid var(--mark); padding-inline-start: 8px; }
 .mx-live-body time { color: var(--muted); font: 12px/1.65 ui-monospace, monospace; }
 @container (max-width: 540px) {

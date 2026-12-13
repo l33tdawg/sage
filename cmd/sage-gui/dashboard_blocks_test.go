@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,13 +32,18 @@ func TestDashboardBlocks(t *testing.T) {
 		streamDashboardBlocks(ctx, bus, events)
 	}()
 	require.Eventually(t, func() bool { return bus.NumClients() == 1 }, 2*time.Second, 5*time.Millisecond)
-	require.NoError(t, bus.PublishEventNewBlockEvents(cmttypes.EventDataNewBlockEvents{
-		Height: 9007199254740993, NumTxs: 3,
-		Events: []abci.Event{{Type: "private-attribute", Attributes: []abci.EventAttribute{{Key: "content", Value: "private-body"}}}},
+	require.NoError(t, bus.PublishEventNewBlock(cmttypes.EventDataNewBlock{
+		BlockID: cmttypes.BlockID{Hash: bytes.Repeat([]byte{0xab}, 32)},
+		Block: &cmttypes.Block{
+			Header: cmttypes.Header{Height: 9007199254740993, Time: time.Unix(1735689600, 123).UTC(),
+				LastBlockID: cmttypes.BlockID{Hash: bytes.Repeat([]byte{0xcd}, 32)}},
+			Data: cmttypes.Data{Txs: cmttypes.Txs{[]byte("private-body")}},
+		},
+		ResultFinalizeBlock: abci.ResponseFinalizeBlock{Events: []abci.Event{{Type: "private-attribute", Attributes: []abci.EventAttribute{{Key: "content", Value: "private-body"}}}}},
 	}))
 	select {
 	case event := <-client:
-		require.Equal(t, "event: block\ndata: {\"type\":\"block\",\"memory_id\":\"\",\"data\":{\"height\":\"9007199254740993\",\"transactions\":3}}\n\n", string(event))
+		require.JSONEq(t, fmt.Sprintf(`{"type":"block","memory_id":"","data":{"height":"9007199254740993","transactions":1,"block_hash":"%s","previous_hash":"%s","block_time":"2025-01-01T00:00:00.000000123Z"}}`, strings.Repeat("AB", 32), strings.Repeat("CD", 32)), strings.TrimPrefix(string(event), "event: block\ndata: "))
 	case <-time.After(2 * time.Second):
 		t.Fatal("no block notification")
 	}
@@ -98,7 +105,12 @@ func TestDashboardBlocksAcrossChainRestart(t *testing.T) {
 		require.Zero(t, result.TxResult.Code, result.TxResult.Log)
 		select {
 		case event := <-client:
-			require.Contains(t, string(event), fmt.Sprintf(`"height":"%d","transactions":1`, result.Height))
+			stored, err := rpc.Block(&rpctypes.Context{}, &result.Height)
+			require.NoError(t, err)
+			require.Contains(t, string(event), fmt.Sprintf(`"height":"%d"`, result.Height))
+			require.Contains(t, string(event), `"transactions":1`)
+			require.Contains(t, string(event), `"block_hash":"`+stored.BlockID.Hash.String()+`"`)
+			require.Contains(t, string(event), stored.Block.Time.UTC().Format(time.RFC3339Nano))
 		case <-time.After(3 * time.Second):
 			t.Fatal("missing committed block")
 		}

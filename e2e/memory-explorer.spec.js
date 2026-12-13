@@ -1832,6 +1832,35 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toBeHidden();
 });
 
+test("live block details keep exact ledger time and hashes without inferring missing headers", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 760 });
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.evaluate(() => window.feed.onopen());
+  const feed = page.locator(".mx-live-feed");
+  await feed.locator(".mx-live-toggle").press("Enter");
+  await page.evaluate(() => {
+    const emit = data => window.feed.dispatchEvent(new MessageEvent("block", {
+      data: JSON.stringify({ data: { transactions: 1, ...data } }),
+    }));
+    emit({ height: "1" });
+    emit({ height: "2", block_hash: "private-body", block_time: "2026-01-01T00:00:00Z" });
+    emit({ height: "3", block_hash: "F".repeat(64), block_time: "2026-02-30T00:00:00Z" });
+    emit({ height: "9007199254740993", block_hash: "AB".repeat(32), previous_hash: "CD".repeat(32),
+      block_time: "2026-01-01T00:00:00.123456789Z", txs: ["private-body"] });
+  });
+  await expect(feed.locator("li")).toHaveCount(4);
+  await expect(feed.locator("details")).toHaveCount(1);
+  await expect(feed).not.toContainText(/private-body|FFFF/);
+  const summary = feed.locator("summary");
+  await expect(summary).toHaveText("Block details · #9007199254740993");
+  await summary.press("Enter");
+  await expect(feed.locator("code")).toHaveText(["2026-01-01T00:00:00.123456789Z", "AB".repeat(32), "CD".repeat(32)]);
+  expect(await feed.locator("ol").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await send("access");
+  await expect(feed.locator("details")).toHaveCount(0);
+  await expect(feed).not.toContainText("AB".repeat(32));
+});
+
 test("live messages search by arrival time without guessing an ID or losing older completions", async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 780 });
   const send = await liveShell(page, r => r.fulfill({ json: graph }));
