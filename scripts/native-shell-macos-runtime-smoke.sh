@@ -289,6 +289,7 @@ status_daemon_pid() {
 
 launch_shell() {
   env \
+    SAGE_UI_DIR="" \
     SAGE_HOME="${SAGE_SMOKE_HOME}" \
     SAGE_NO_BROWSER=1 \
     REST_ADDR="127.0.0.1:${REST_PORT}" \
@@ -536,6 +537,25 @@ test ! -L "${SAGE_SMOKE_HOME}/run/shell-control.sock"
 test "$(stat -f '%A' "${SAGE_SMOKE_HOME}/run/shell-control.sock")" = 600
 if [ -n "${BRIDGE_APP}" ]; then check_board upgrade; fi
 
+# Use the verified bundled daemon and embedded UI only. A bridge profile
+# belongs to the separate board migration check and must not be modified.
+check_explorer() {
+  if [ "${SAGE_CHECK_EXPLORER_BROWSER:-0}" = 1 ]; then
+    test -z "${BRIDGE_APP}"
+    node "$(dirname "$0")/../web/testdata/explorer-installed.mjs" \
+      "${EXPECTED_UI_ORIGIN}" "${DIAGNOSTICS}/explorer.json" "$1"
+  fi
+}
+
+# Opt in on an unlocked desktop that already grants Accessibility access.
+# Keep headless package checks independent of the user's system preferences.
+if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
+  swiftc "$(dirname "$0")/native-shell-macos-explorer.swift" -o "${SMOKE_ROOT}/explorer-ax"
+  "${SMOKE_ROOT}/explorer-ax" \
+    "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}"
+fi
+
+check_explorer install
 launch_shell "${INSTALLED_EXECUTABLE}"
 require_relaunch_exit "${LAUNCHED_PID}"
 SECOND_GENERATION=$(query_status | status_generation)
@@ -597,6 +617,8 @@ kill -0 "${REINSTALLED_SHELL_PID}"
 test "${REINSTALLED_GENERATION}" != "${FIRST_GENERATION}"
 test "${REINSTALLED_GENERATION}" != "${STAGED_GENERATION}"
 if [ -n "${BRIDGE_APP}" ]; then check_board reinstall; fi
+test "$(process_path "${REINSTALLED_DAEMON_PID}")" = "${REINSTALLED_APP}/Contents/Resources/binaries/sage-gui"
+check_explorer reinstall
 
 stop_exact_pid "${REINSTALLED_SHELL_PID}" "${REINSTALLED_EXECUTABLE}"
 wait "${REINSTALLED_SHELL_PID}" 2>/dev/null || true
