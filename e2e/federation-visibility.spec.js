@@ -208,10 +208,10 @@ test('visibility and domain drafts stay separate from an agent export with a pub
     await openVisibility(page, 'none');
     await page.getByRole('button', { name: 'Manage sharing' }).click();
     await page.getByLabel('Allow Aimee MAir to read research').check();
-    const level = page.getByLabel('Highest classification for this export');
+    const level = page.getByLabel('Highest level this network can read through the agent');
     await expect(level).toHaveValue('0');
     await level.selectOption('2');
-    await page.getByLabel('Share an agent’s owned memory').selectOption('a'.repeat(64));
+    await page.getByLabel('Choose an agent to review its topics').selectOption('a'.repeat(64));
     await expect.poll(() => page.evaluate(() => window.exportsSent)).toHaveLength(1);
     expect(await page.evaluate(() => window.exportsSent[0])).toMatchObject({ chain: 'amy-chain', agent_id: 'a'.repeat(64), max_classification: 2 });
     expect(await page.evaluate(() => window.reviews[0])).toContain('Confidential');

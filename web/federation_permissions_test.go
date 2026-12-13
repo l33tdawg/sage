@@ -404,11 +404,20 @@ func TestFederationPauseEndpointPreservesPolicyAndReportsBothDirections(t *testi
 	require.True(t, driver.policy.Paused)
 	require.Equal(t, []store.PeerRBACDomainPermission{{Domain: "tii", Read: true, Copy: true}}, driver.policy.Domains)
 	var pauseBody struct {
+		Version     string                           `json:"sharing_version"`
+		Opposite    string                           `json:"opposite_pause_version"`
 		Paused      bool                             `json:"paused"`
 		Permissions []store.PeerRBACDomainPermission `json:"permissions"`
 	}
 	require.NoError(t, json.NewDecoder(pauseRR.Body).Decode(&pauseBody))
 	require.True(t, pauseBody.Paused)
+	agreement := h.findAgreement("chain-peer")
+	require.Equal(t, sharingVersion(agreement, driver.policy), pauseBody.Version)
+	before := *driver.policy
+	before.Paused = false
+	require.Equal(t, sharingVersion(agreement, &before), pauseBody.Opposite)
+	before.Revision++
+	require.NotEqual(t, sharingVersion(agreement, &before), pauseBody.Opposite)
 	require.Len(t, pauseBody.Permissions, 1)
 
 	permissionsReq := withFederationChain(httptest.NewRequest(http.MethodGet,

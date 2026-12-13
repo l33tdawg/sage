@@ -113,12 +113,60 @@ async function checkBackup(page, synced) {
   expect(contents).not.toContain("Orchid findings for research");
   expect(contents).not.toContain("Orchid findings for reports");
   expect(body).not.toContain("Orchid findings for research");
+  if (!synced) expect(body).not.toContain("Orchid findings for reports");
   const copy = records.find(row => row.synced_copy?.content === "Orchid findings for reports");
   expect(Boolean(copy)).toBe(synced);
   if (synced) {
     expect(copy.copy_origin).toEqual({ chain_id: "explorer-host", memory_id: "reports-first" });
     expect(copy.memory_id).toBe(copy.synced_copy.memory_id);
   }
+}
+
+async function checkOwnerSharing(host, guest) {
+  const picker = host.getByLabel("Choose an agent to review its topics");
+  const desk = picker.locator("option").filter({ hasText: "Orchid desk" });
+  await expect(desk).toHaveCount(1);
+  const owner = await desk.getAttribute("value");
+  await host.getByLabel("Highest level this network can read through the agent").selectOption("2");
+  await picker.selectOption(owner);
+  const confirm = host.getByRole("alertdialog");
+  await expect(confirm).toContainText("research");
+  await expect(confirm).toContainText("reports");
+  await button(confirm, "Share memory").click();
+  await expect(host.locator(".fed-agent-row").filter({ hasText: "Orchid desk" }))
+    .toContainText("Read through Confidential");
+  await checkpoint("owner-shared");
+  await checkBackup(guest, false);
+
+  await button(host, "Return to map").click();
+  await host.locator(".mx-list").getByText("Orchid findings for research").click();
+  await button(host, "View source trail").click();
+  const check = button(host, "Check network sharing");
+  await check.press("Enter");
+  const rules = host.locator(".mx-topic-preview");
+  await expect(rules).toContainText("Removing the topic rule alone");
+  await button(rules, /Review owner sharing with/).press("Enter");
+  const scope = host.getByRole("region", { name: "Owner sharing" });
+  await expect(scope).toContainText(owner);
+  await expect(scope.getByText("reports", { exact: true })).toBeVisible();
+  await expect(scope).toContainText("research · Read only");
+  await button(scope, /Stop sharing through this agent/).click();
+  const stop = button(confirm, "Stop owner sharing");
+  await expect(stop).toBeDisabled();
+  await confirm.getByRole("checkbox").check();
+  await stop.click();
+  await expect(scope).toContainText("Owner sharing stopped");
+  await checkpoint("owner-stopped");
+  await checkBackup(guest, false);
+  await button(host, "Return to source trail").click();
+  await expect(check).toBeFocused();
+  await check.press("Enter");
+  await expect(rules).toContainText("No matching rule through the topic owner");
+  await expect(rules).toContainText("research · Read only");
+  await host.keyboard.press("Escape");
+  await button(host, "Federated networks").click();
+  await host.locator(".fed-conn-expand").click();
+  await button(host.getByRole("region", { name: "Saved network access" }), "Manage sharing").click();
 }
 
 async function checkSharing(host, guest) {
@@ -161,6 +209,7 @@ async function checkSharing(host, guest) {
     incoming.getByRole("checkbox", { name: /of research / }),
   ).toBeDisabled();
   await checkpoint("read");
+  await checkOwnerSharing(host, guest);
   const limits = guest.getByRole("region", { name: "Local reader limits" });
   await guest.locator(".fed-readers > summary").press("Enter");
   const picker = limits.getByLabel("Local agent");
@@ -305,7 +354,7 @@ try {
   ).toBeVisible();
   for (const page of [host, guest]) {
     await button(page, "Return to map").click();
-    await expect(button(page, "Connect agent")).toBeFocused();
+    await expect(button(page, page === host ? "Federated networks" : "Connect agent")).toBeFocused();
   }
   await checkpoint("revoked");
   await checkBackup(guest, true);

@@ -17806,7 +17806,7 @@ function SharingChanges({ before, after, copies = false, discard, busy, extra = 
 
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
-function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
+function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
     const chain = conn.remote_chain_id;
     const peerName = conn.peer_name || 'Other SAGE';
     const automaticNodeMessaging = connectionStatus ? (connectionStatus.capabilities || []).includes('federated-node-messaging-v1') : null;
@@ -17815,6 +17815,11 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     const relationshipRole = localIsHost ? 'This SAGE created the original connection code' : (conn.local_role === 'guest' ? `${peerName} created the original connection code` : 'This older direct relationship needs its role restored');
     const [catalog, setCatalog] = useState(null);
     const [sharingVersion, setSharingVersion] = useState('');
+    useEffect(() => {
+        if (pauseReceipt?.remote_chain_id !== chain || !reviewVersion(pauseReceipt.sharing_version)) return;
+        setSharingVersion(current => current && current === pauseReceipt.opposite_pause_version
+            ? pauseReceipt.sharing_version : current);
+    }, [pauseReceipt, chain]);
     const [outdated, setOutdated] = useState(false);
     const reloadSharing = useRef(null);
     const [previousSharing, setPreviousSharing] = useState(null);
@@ -18502,7 +18507,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
 					return;
 				}
 				if (!await showConfirmation(
-					`${peerName} (${chain}) can read eligible memories owned by ${selectedName} (${agentID}) through ${classifications[exportLevel]}. This covers its owned domains and future children, subject to existing exclusions. It also exposes the agent’s messaging identity.\n\n${ownedDomains.join('\n')}\n\nSeparate domain grants may allow more access. No other drafts will be saved.`,
+					`${peerName} (${chain}) can read eligible memories owned by ${selectedName} (${agentID}) through ${classifications[exportLevel]}. This includes future memories and new topics under the ones listed below. Existing exclusions still apply. The network will also see how to address messages to this agent.\n\n${ownedDomains.join('\n')}\n\nOther topic rules may allow more access. Your other edits won’t be saved.`,
 					{ title: 'Share owned memory?', confirmLabel: 'Share memory' }
 				)) return;
 				const currentExport = agentExports[agentID];
@@ -18751,7 +18756,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             }} />`}
 
 		<details ref=${settingsRef} class="fed-memory-settings" open=${!!reviewTopic}>
-			<summary><span>Memory sharing and access<small>Read permissions, agent exports, and copies</small></span><span class="fed-memory-optional">Optional${dirty || subscribeDirty ? ' · unsaved changes' : ''}</span></summary>
+			<summary><span>Memory sharing and access<small>Shared topics, agent access and copies</small></span><span class="fed-memory-optional">Optional${dirty || subscribeDirty ? ' · unsaved changes' : ''}</span></summary>
 			<p class="fed-memory-intro">${relationshipRole}. This trusted connection is its own federation group; neither side creates a matching local group. Each SAGE independently chooses which memory domains it shares and which copies it keeps.</p>
 		<div class="fed-direction-tabs" role="tablist" aria-label=${`Domain sharing direction for ${peerName}`}>
 			<button type="button" role="tab"
@@ -18938,14 +18943,16 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
 			<div class="fed-agent-columns">
 				<div class="fed-agent-column">
 					<h5>Agents on this SAGE</h5>
-					<p class="muted">These are explicit memory exports. Removing an export stops its Read grant; check Your agents separately to change visibility.</p>
+					<p class="muted">Share by topic owner to let this network read memories without saving copies to its SAGE. To change which agents it can find, open Your agents.</p>
 					<div class="fed-agent-picker">
-						<label for=${`fed-export-level-${chain}`}>Highest classification for this export</label>
+						<label for=${`fed-export-level-${chain}`}>Highest level this network can read through the agent</label>
                         <select id=${`fed-export-level-${chain}`} disabled=${pipeContactLookupBusy} value=${exportLevel}
+                            aria-describedby=${`fed-agent-picker-help-${chain}`}
+                            data-tooltip="The level includes all lower levels. For example, Public shares only eligible public memories. This choice applies only to the agent you select next."
                             onChange=${e => setExportLevel(Number(e.target.value))}>
                             ${classifications.map((name, level) => html`<option value=${level}>${level} · ${name}</option>`)}
                         </select>
-                        <label for=${`fed-agent-picker-${chain}`}>Share an agent’s owned memory</label>
+                        <label for=${`fed-agent-picker-${chain}`}>Choose an agent to review its topics</label>
 						<select id=${`fed-agent-picker-${chain}`} value=${selectedLocalAgentID}
 							disabled=${busy || !!pipeContactBusy || pipeContactLookupBusy || localAgentDirectory === null || localAgentOptions.length === 0}
 							aria-busy=${pipeContactLookupBusy}
@@ -18954,7 +18961,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
 							<option value="">${pipeContactLookupBusy ? 'Checking agent access…' : (localAgentDirectory === null ? 'Loading agents…' : (localAgentOptions.length ? 'Choose an agent by name…' : 'All available agents are shown'))}</option>
 							${localAgentOptions.map(agent => html`<option value=${agent.agent_id} key=${agent.agent_id}>${fedFriendlyLocalAgentLabel(agent)} · check access</option>`)}
 						</select>
-						<span id=${`fed-agent-picker-help-${chain}`} class="muted">Choose a ceiling first, then an agent to review its domains. Separate domain grants can allow broader access.</span>
+						<span id=${`fed-agent-picker-help-${chain}`} class="muted">Choose a level, then an agent. You’ll see the topics before you share. Other sharing rules can still give this network more access.</span>
 						${pipeContactLookupStatus && html`<span class="fed-agent-lookup-status" role="status" aria-live="polite">${pipeContactLookupStatus}</span>`}
 					</div>
 					${localAgentDirectoryErr && html`<div class="fed-agent-directory-error muted" role="status">${localAgentDirectoryErr}</div>`}
@@ -18970,7 +18977,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                                 ${agentExports[contact.agent_id]?.state === 'active' && html`<small>Read through ${classifications[agentExports[contact.agent_id].max_classification] || 'unverified level'}</small>`}
 							</div>
 							<div class="fed-agent-remote-actions">
-								<span class=${contact.accepting ? 'on' : ''}>${contact.accepting ? 'Federated · messages on' : 'Federated · messages blocked by Agent RBAC'}</span>
+								<span class=${contact.accepting ? 'on' : ''}>${contact.accepting ? 'Federated · messages on' : 'Messages blocked by agent permissions'}</span>
 								<button class="btn btn-sm btn-danger"
 									disabled=${busy || !!pipeContactBusy}
 									onClick=${() => removeLocalAgentExport(contact)}>Stop sharing…</button>
@@ -19662,6 +19669,7 @@ function FederationPage({ navigation, target } = {}) {
     }, [!!conns, target, reviewMissing]);
     const [showPast, setShowPast] = useState(false);
     const [busyChain, setBusyChain] = useState('');
+    const [pauseReceipt, setPauseReceipt] = useState(null);
     // Start hidden-until-known: keep the join cards down until the first
     // readiness result, so a fresh (warming) node never briefly shows cards
     // that would start a ceremony doomed to fail. On a ready/mature node the
@@ -19683,6 +19691,7 @@ function FederationPage({ navigation, target } = {}) {
             const receipt = await fedPause(conn.remote_chain_id, paused);
             if (receipt?.remote_chain_id !== conn.remote_chain_id || receipt.paused !== paused)
                 throw new Error('Could not confirm sharing status. Check this connection before retrying.');
+            setPauseReceipt(receipt);
             showToast(paused ? 'Sharing and work requests paused; pairing preserved' : 'Sharing resumed', 'success');
             await load();
         } catch (e) { showToast(String(e.message || e), 'error'); }
@@ -19889,7 +19898,7 @@ function FederationPage({ navigation, target } = {}) {
                         ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
                             Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
                         </h3>`}
-                        <${FedPermissionsPanel} conn=${c} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
+                        <${FedPermissionsPanel} conn=${c} pauseReceipt=${pauseReceipt} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
                             onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
                     </div>`}
                 </div>`; })}

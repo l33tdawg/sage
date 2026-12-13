@@ -84,11 +84,6 @@ func TestExplorerPairing(t *testing.T) {
 		h.AppV30ActiveFn = func() bool { return true }
 		h.LineageChainID = id
 		h.AdminSigningKey = operator
-		if id == chains[0] {
-			for _, domain := range []string{"research", "reports"} {
-				require.NoError(t, registry.RegisterDomain(domain, h.NodeOperatorAgentID, "", 2))
-			}
-		}
 		h.SetFederation(mgr)
 		r := chi.NewRouter()
 		h.RegisterRoutes(r)
@@ -107,7 +102,7 @@ func TestExplorerPairing(t *testing.T) {
 				_, _ = w.Write([]byte(`{"ready":true}`))
 			case p == "/v1/dashboard/federation/join/routes":
 				_, _ = w.Write([]byte(`{"state":"ready","candidates":[{"kind":"direct","ready":true}]}`))
-			case strings.HasPrefix(p, "/v1/dashboard/federation/") || strings.HasPrefix(p, "/ui/") || p == "/v1/dashboard/settings/federation" || p == "/v1/dashboard/auth/check" || p == "/v1/dashboard/export" || p == "/v1/dashboard/memory/graph" || strings.HasSuffix(p, "/lineage"):
+			case p == "/v1/dashboard/network/agents" || strings.HasPrefix(p, "/v1/dashboard/federation/") || strings.HasPrefix(p, "/ui/") || p == "/v1/dashboard/settings/federation" || p == "/v1/dashboard/auth/check" || p == "/v1/dashboard/export" || p == "/v1/dashboard/memory/graph" || strings.HasSuffix(p, "/lineage"):
 				r.ServeHTTP(w, req)
 			default:
 				_, _ = w.Write([]byte(`{}`))
@@ -133,7 +128,7 @@ func TestExplorerPairing(t *testing.T) {
 		}
 	}()
 	lines := bufio.NewScanner(out)
-	for _, stage := range []string{"paired", "read", "reader-blocked", "reader-restored", "paused", "offered", "subscribed", "suspended", "resumed", "withdrawn", "resubscribed", "revoked", "repaired"} {
+	for _, stage := range []string{"paired", "read", "owner-shared", "owner-stopped", "reader-blocked", "reader-restored", "paused", "offered", "subscribed", "suspended", "resumed", "withdrawn", "resubscribed", "revoked", "repaired"} {
 		if !lines.Scan() {
 			_ = cmd.Wait()
 			t.Fatalf("Browser stopped before %s: %s", stage, log.String())

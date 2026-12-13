@@ -22,6 +22,7 @@ import (
 type ExplorerRecords struct {
 	host, guest *Manager
 	reader      ed25519.PrivateKey
+	owner       string
 }
 
 func NewExplorerRecords(t *testing.T, host, guest *Manager) *ExplorerRecords {
@@ -39,7 +40,12 @@ func NewExplorerRecords(t *testing.T, host, guest *Manager) *ExplorerRecords {
 	require.NoError(t, guest.syncStore().CreateAgent(t.Context(), &store.AgentEntry{
 		AgentID: hex.EncodeToString(pub), Name: "Research desk", RegisteredName: "researcher", Status: "active", Role: "member",
 	}))
+	ownerPub, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	owner := hex.EncodeToString(ownerPub)
+	seedPipeContactOrdinaryAgent(t, host, host.syncStore(), host.badger, owner, "Orchid desk", "active", 0, 32)
 	for _, domain := range []string{"research", "reports"} {
+		require.NoError(t, host.badger.RegisterDomain(domain, owner, "", 34))
 		seedPublishedCommitted(t, host.syncStore(), host.badger, domain+"-first", domain, "Orchid findings for "+domain)
 	}
 	guest.syncBroadcastCommitFn = func(ctx context.Context, _ string, _ ed25519.PrivateKey, encoded []byte) (*tx.CometCommitResult, error) {
@@ -61,7 +67,7 @@ func NewExplorerRecords(t *testing.T, host, guest *Manager) *ExplorerRecords {
 		}
 		return &tx.CometCommitResult{Height: 42, Hash: "fixture-submit"}, nil
 	}
-	return &ExplorerRecords{host, guest, key}
+	return &ExplorerRecords{host: host, guest: guest, reader: key, owner: owner}
 }
 
 func (f *ExplorerRecords) checkRead(t *testing.T, ctx context.Context, domain string, want bool) {
@@ -92,6 +98,25 @@ func (f *ExplorerRecords) Check(t *testing.T, ctx context.Context, stage string)
 	t.Log("Record checks:", stage)
 	source, dest := f.host.syncStore(), f.guest.syncStore()
 	chain := f.host.localChainID
+	if stage == "owner-shared" || stage == "owner-stopped" {
+		peer := f.guest.localChainID
+		_, err := f.host.ActiveAgreement(peer)
+		require.NoError(t, err)
+		policy, err := f.host.GetPeerRBACPolicy(ctx, peer)
+		require.NoError(t, err)
+		require.NotNil(t, policy)
+		require.False(t, policy.Paused)
+		require.Equal(t, []store.PeerRBACDomainPermission{{Domain: "research", Read: true}}, policy.Domains)
+		rule, err := source.GetFederatedAgentExport(ctx, peer, f.owner)
+		require.NoError(t, err)
+		require.NotNil(t, rule)
+		require.Equal(t, uint8(store.ClearanceConfidential), rule.MaxClassification)
+		if stage == "owner-shared" {
+			require.Equal(t, store.FederatedAgentExportStateActive, rule.State)
+		} else {
+			require.Equal(t, store.FederatedAgentExportStatePaused, rule.State)
+		}
+	}
 	if stage == "reader-blocked" {
 		reader := hex.EncodeToString(f.reader.Public().(ed25519.PublicKey))
 		plan, err := f.guest.PlanRecall(ctx, []string{chain}, reader, "research")
@@ -129,7 +154,7 @@ func (f *ExplorerRecords) Check(t *testing.T, ctx context.Context, stage string)
 	}
 	if stage != "revoked" {
 		f.checkRead(t, ctx, "research", stage != "paired" && stage != "repaired" && stage != "paused" && stage != "suspended")
-		f.checkRead(t, ctx, "reports", stage == "offered" || stage == "subscribed" || stage == "resumed")
+		f.checkRead(t, ctx, "reports", stage == "owner-shared" || stage == "offered" || stage == "subscribed" || stage == "resumed")
 	}
 	f.guest.syncTick(ctx, dest)
 	f.host.syncTick(ctx, source)

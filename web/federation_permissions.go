@@ -419,7 +419,8 @@ func (h *DashboardHandler) handleFedPause(w http.ResponseWriter, r *http.Request
 	h.federationPolicyMu.Lock()
 	defer h.federationPolicyMu.Unlock()
 	chain := chi.URLParam(r, "chain_id")
-	if h.findAgreement(chain) == nil {
+	agreement := h.findAgreement(chain)
+	if agreement == nil {
 		fedWriteErr(w, http.StatusConflict, "No active agreement for this connection.")
 		return
 	}
@@ -440,10 +441,16 @@ func (h *DashboardHandler) handleFedPause(w http.ResponseWriter, r *http.Request
 		fedWriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
+	// Let the requesting editor advance only from this exact snapshot with
+	// the opposite pause state. A different revision or pairing still conflicts.
+	opposite := *policy
+	opposite.Paused = !policy.Paused
 	fedWriteJSON(w, http.StatusOK, map[string]any{
-		"remote_chain_id": chain,
-		"paused":          policy.Paused,
-		"permissions":     clonePeerPermissions(policy.Domains),
+		"opposite_pause_version": sharingVersion(agreement, &opposite),
+		"sharing_version":        sharingVersion(agreement, policy),
+		"remote_chain_id":        chain,
+		"paused":                 policy.Paused,
+		"permissions":            clonePeerPermissions(policy.Domains),
 	})
 }
 
