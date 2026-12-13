@@ -791,6 +791,14 @@
     if (levels[0]?.textContent !== "Internal · Level 1" ||
         levels[1]?.textContent !== "Confidential · Level 2")
       throw Error("Read decision is missing the checked memory and agent levels");
+    button("Review profile and groups").click();
+    await until("checked manager’s local settings", () => {
+      const profile = find(".mx-read-preview .mx-access");
+      return profile?.textContent.includes("Manager") &&
+        profile.textContent.includes("manager.home") &&
+        !profile.querySelector("a");
+    });
+    button("Hide profile and groups").click();
     const readGuide = find(".mx-read-preview .access-guide summary");
     readGuide.click();
     await until("local and shared access guide", () =>

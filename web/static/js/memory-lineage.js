@@ -6,6 +6,7 @@ import {
 import { topicOffers } from "./memory-domains.js?v=4";
 import { Brain } from "./memory-brain.js?v=1";
 import { AccessGuide, classifications } from "./access-guide.js";
+import { PolicyFacts, selectPolicy } from "./agent-access.js?v=5";
 import {
   fetchLineage,
   fetchAppV23Access,
@@ -244,7 +245,7 @@ function Citation({ data, unavailable, sse }) {
 }
 async function localReaders() {
   const data = await fetchAppV23Access();
-  if (data?.ok !== true || data.active !== true || !Array.isArray(data.agents))
+  if (data?.ok !== true || data.active !== true || data.error || !Array.isArray(data.agents))
     throw Error("Roster unavailable");
   const seen = new Set();
   const agents = [];
@@ -269,9 +270,25 @@ async function localReaders() {
   );
 }
 
-function ReadDecision({ result }) {
+function ReadDecision({ result, agent, sse, invalidate }) {
   const { allowed, classification, clearance } = result;
   const above = classification > clearance;
+  const [open, expand] = useState(false);
+  const [policy, show] = useState(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    return watchEvidence(
+      sse,
+      async () => {
+        const current = selectPolicy(await fetchAppV23Access(), agent);
+        if (!current?.role || current.clearance !== clearance)
+          throw Error("The selected policy changed");
+        return current;
+      },
+      show,
+      invalidate,
+    );
+  }, [open, agent, clearance, sse]);
   return html`<p role="status">${allowed ? "Read allowed" : "Read not allowed"}</p>
     ${classification === undefined
       ? html`<small>This SAGE didn’t report the access levels.</small>`
@@ -288,6 +305,17 @@ function ReadDecision({ result }) {
           : allowed
             ? "This agent can read this memory. This check doesn’t cover adding or changing memories."
             : "The agent’s clearance covers this level, but it can’t read this memory. Check its profile, groups and permissions for this topic."}</small>`}
+    ${clearance !== undefined && html`<section class="mx-access" aria-label="Selected agent’s local settings">
+      <button aria-expanded=${open} onClick=${() => {
+        show(null);
+        expand(!open);
+      }}>
+        ${open ? "Hide profile and groups" : "Review profile and groups"}
+      </button>
+      ${open && (policy
+        ? html`<${PolicyFacts} policy=${policy} reviewOnly />`
+        : html`<p role="status">Checking this agent’s settings…</p>`)}
+    </section>`}
     <${AccessGuide} />`;
 }
 
@@ -299,6 +327,14 @@ function ReadPreview({ data, sse }) {
   const [revision, check] = useState(0);
   const trigger = useRef();
   const field = useRef();
+  const panel = useRef();
+  function restoreFocus() {
+    if (panel.current?.contains(document.activeElement)) trigger.current?.focus();
+  }
+  function invalidate() {
+    restoreFocus();
+    show("unavailable");
+  }
   function reset() {
     roster(null);
     select("");
@@ -307,6 +343,7 @@ function ReadPreview({ data, sse }) {
   useLayoutEffect(() => {
     if (!open) return;
     function unavailable() {
+      restoreFocus();
       reset();
       roster(false);
     }
@@ -354,10 +391,10 @@ function ReadPreview({ data, sse }) {
         return { allowed, classification, clearance };
       },
       show,
-      () => show("unavailable"),
+      invalidate,
     );
   }, [open, agent, agents, sse, data, revision]);
-  return html`<section class="mx-read-preview">
+  return html`<section ref=${panel} class="mx-read-preview">
     <button
       ref=${trigger}
       aria-expanded=${open}
@@ -405,7 +442,13 @@ function ReadPreview({ data, sse }) {
                               </p>`
                             : result === null
                               ? html`<p role="status">Checking this memory…</p>`
-                              : html`<${ReadDecision} result=${result} />`
+                              : html`<${ReadDecision}
+                                  key=${agent}
+                                  result=${result}
+                                  agent=${agent}
+                                  sse=${sse}
+                                  invalidate=${invalidate}
+                                />`
                         }`
                     }`
         }

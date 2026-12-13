@@ -11006,12 +11006,17 @@ test("source trail checks exact local read policy without stale decisions", asyn
   await page.clock.install();
   await open(page, evidenceGraph);
   const peer = "a".repeat(64);
+  const shared = {
+    ...localGroup,
+    members: ["Mira", peer],
+    member_authority: "read_write_modify",
+  };
   let allowed = true,
     levels = { classification: 0, clearance: 2 },
     wrong = false,
     roster = [
       enrolled,
-      { ...enrolled, agent_id: peer },
+      { ...enrolled, agent_id: peer, clearance: 2, profile: "read_only", home_domain: "review.home" },
       { ...enrolled, agent_id: "waiting", needs_approval: true },
     ];
   const record = {
@@ -11034,7 +11039,13 @@ test("source trail checks exact local read policy without stale decisions", asyn
     }),
   );
   await page.route("**/dashboard/network/access", (r) =>
-    r.fulfill({ json: accessState(...roster) }),
+    r.fulfill({
+      json: {
+        ...accessState(...roster),
+        group_authority_active: true,
+        groups: [shared, { ...localGroup, group_id: "other", members: ["Mira"] }],
+      },
+    }),
   );
   const requests = [];
   await page.route("**/dashboard/memory/*/read-preview", (r) => {
@@ -11070,6 +11081,17 @@ test("source trail checks exact local read policy without stale decisions", asyn
   await expect(panel.getByText(/does not publish a memory/)).toBeVisible();
   await expect(panel.getByText(/Private means keeping information here/)).toBeVisible();
   await guide.press("Enter");
+  const review = panel.getByRole("button", { name: "Review profile and groups" });
+  await review.press("Enter");
+  const settings = panel.getByRole("region", { name: "Selected agent’s local settings" });
+  await expect(settings.locator("dd")).toHaveText(["Member", "Read-only", "review.home"]);
+  await expect(settings.getByRole("listitem")).toHaveCount(1);
+  await expect(settings).toContainText("Read + write + modify");
+  await expect(settings).toContainText("Read-only blocks changes");
+  await expect(settings.getByRole("link")).toHaveCount(0);
+  await expect(settings).not.toContainText("mira-lab");
+  await panel.getByText("Hide profile and groups").press("Enter");
+  await expect(review).toBeFocused();
   const close = page
     .locator(".mx-trail")
     .getByRole("button", { name: "Close", exact: true });
@@ -11122,6 +11144,27 @@ test("source trail checks exact local read policy without stale decisions", asyn
   allowed = true;
   await select.selectOption(peer);
   await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Read allowed");
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect(select).toBeFocused();
+  wrong = false;
+  await select.selectOption(peer);
+  await review.press("Enter");
+  // A conflicting clearance must not be shown alongside a positive result.
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(settings).toHaveCount(0);
+  await expect(panel).not.toContainText("Read allowed");
+  levels.clearance = 2;
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect(select).toBeFocused();
+  await select.selectOption(peer);
+  await review.press("Enter");
+  await expect(settings).toContainText("review.home");
+  shared.revision++;
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel.getByText("Hide read access")).toBeFocused();
+  await expect(panel).not.toContainText("review.home");
   await expect(panel).not.toContainText("Read allowed");
   await panel.getByText("Hide read access").click();
   roster = [];

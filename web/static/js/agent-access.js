@@ -20,7 +20,7 @@ const profiles = new Map([
 ]);
 
 // Keep only the selected policy. An enrollment is not a per-record access check.
-function selectPolicy(data, id) {
+export function selectPolicy(data, id) {
   if (
     data?.ok !== true ||
     data.active !== true ||
@@ -129,7 +129,7 @@ function memberships(data, id) {
   return rows.length ? { rows } : { message: "No local group memberships." };
 }
 
-function LocalGroups({ groups, profile }) {
+function LocalGroups({ groups, profile, reviewOnly }) {
   return html`<section class="mx-local-groups" aria-label="Local access groups">
     <h4>Local access groups</h4>
     ${
@@ -145,13 +145,12 @@ function LocalGroups({ groups, profile }) {
               ${groups.rows.map(
                 (g) =>
                   html`<li key=${g.id}>
-                    <a
-                      href=${"#" + accessControlHash({ tab: "groups", item: g.id })}
+                    <${reviewOnly ? "span" : "a"}
+                      href=${reviewOnly ? undefined : "#" + accessControlHash({ tab: "groups", item: g.id })}
                       ><strong>${g.name || g.id}</strong>
                       <small
                         >${(g.name ? g.id + " · " : "") + "Revision " + g.revision}</small
-                      ></a
-                    >
+                      ></>
                     <span
                       ><span>${g.rule || "Membership needs review"}</span
                       >${g.solo && html`<small>No other local members</small>`}</span
@@ -161,6 +160,29 @@ function LocalGroups({ groups, profile }) {
             </ul>`
     }
   </section>`;
+}
+
+export function PolicyFacts({ policy, reviewOnly = false }) {
+  return html`<dl>
+      <dt>Role</dt>
+      <dd>${policy.role}</dd>
+      <dt>Profile</dt>
+      <dd>${policy.profile}</dd>
+      ${!reviewOnly && html`<dt>Clearance</dt>
+        <dd>Level ${policy.clearance} · ${classifications[policy.clearance]}</dd>`}
+      <dt>Home domain</dt>
+      <dd>${policy.home}</dd>
+    </dl>
+    <p>
+      ${reviewOnly
+        ? "These are the agent’s local settings. A group rule alone doesn’t tell you what the agent can do with this memory."
+        : "Access to a specific memory also depends on its classification, ownership, grants and profile restrictions."}
+    </p>
+    <${LocalGroups}
+      groups=${policy.groups}
+      profile=${policy.profileKey}
+      reviewOnly=${reviewOnly}
+    />`;
 }
 
 function Policy({ id }) {
@@ -187,24 +209,7 @@ function Policy({ id }) {
               <div class="mx-access-id">Agent ID · <code>${id}</code></div>
               ${
                 policy.role &&
-                html`<dl>
-                    <dt>Role</dt>
-                    <dd>${policy.role}</dd>
-                    <dt>Profile</dt>
-                    <dd>${policy.profile}</dd>
-                    <dt>Clearance</dt>
-                    <dd>Level ${policy.clearance} · ${classifications[policy.clearance]}</dd>
-                    <dt>Home domain</dt>
-                    <dd>${policy.home}</dd>
-                  </dl>
-                  <p>
-                    Access to a specific memory also depends on its
-                    classification, ownership, grants and profile restrictions.
-                  </p>
-                  <${LocalGroups}
-                    groups=${policy.groups}
-                    profile=${policy.profileKey}
-                  />
+                html`<${PolicyFacts} policy=${policy} />
                   <${AccessGuide} />`
               }
               <a
