@@ -461,6 +461,14 @@
     await choose("Save here");
     await advance();
     await choose("Read");
+    await until("still shared by owner", () =>
+      find(".mx-practice")?.textContent.includes("South can still read the budget through Training desk"));
+    await advance();
+    await choose("Share both topics through Training desk");
+    await until("only the schedule remains readable", () => {
+      const sample = find(".mx-sharing-sample")?.textContent;
+      return sample?.includes("Training budget: Off") && sample.includes("Course schedule: Read");
+    });
     await advance();
     (
       await until("retained copy", () => button("The copy already saved"))

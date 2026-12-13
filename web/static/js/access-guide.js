@@ -34,6 +34,6 @@ export function AccessGuide() {
       modify your originals. The receiving operator controls their own readers.</p>
     <p>For a partner project, share only the project domain. Sharing the
       department above it includes other projects and future subdomains.
-      Check both domain grants and agent exports before assuming access ended.</p>
+      A topic can also be shared through the agent that owns it. Turning off one rule can leave another in place. Try Quick tour → Practice sharing safely to see how this works with sample data.</p>
   </details>`;
 }

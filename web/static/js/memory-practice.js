@@ -278,7 +278,7 @@ function PracticeFrame({
           value=${i + 1}
           aria-label="Practice progress"
         ></progress>
-        <h2 tabindex="-1" id="mx-coach-title" ref=${title}>${steps[i][0]}</h2>
+        <h2 tabindex="-1" id="mx-coach-title" aria-describedby="mx-coach-body" ref=${title}>${steps[i][0]}</h2>
         <p id="mx-coach-body">${steps[i][1]}</p>
       </div>
       <section class="mx-case-example" aria-label="Sample exercise" key=${i}>
@@ -309,12 +309,16 @@ const sharingSteps = [
     "South needs a copy of the training budget. Offer Copy on North, then choose Save here on South. Both sides must agree.",
   ],
   [
-    "Stop sharing",
-    "South saved a copy. On North, clear Read for the training budget. Keep the networks connected.",
+    "Stop sharing the budget by topic",
+    "South saved a copy. North has since shared two topics through an agent called Training desk. Clear Read for the budget and check what South can still see.",
+  ],
+  [
+    "Keep the schedule, hide the budget",
+    "Training desk owns both topics. Stop sharing through this agent, but keep the separate rule for the course schedule.",
   ],
   [
     "Check what remains",
-    "North stopped sharing after South saved a copy. What can South still back up?",
+    "North stopped sharing the budget after South saved a copy. What can South still back up?",
   ],
 ];
 
@@ -324,12 +328,15 @@ export function SharingPractice({ finish }) {
   const [budget, setBudget] = useState(false);
   const [offer, setOffer] = useState(false);
   const [accept, setAccept] = useState(false);
+  const [ownerRead, setOwnerRead] = useState(true);
+  const [scheduleRead, setScheduleRead] = useState(true);
   const [stop, setStop] = useState(false);
   const [answer, setAnswer] = useState("");
   const ready = [
     budget && !department,
     offer && accept,
     stop,
+    !ownerRead && scheduleRead,
     answer === "copy",
   ][i];
   const feedback = [
@@ -344,8 +351,15 @@ export function SharingPractice({ finish }) {
         ? "Copy includes Read. South can look up the record, but has not saved it yet."
         : "Read alone allows live lookup. Only North can offer Copy.",
     stop
-      ? "Read and Copy are off. The connection stays available. In a real network, check broader rules, shared agents and groups too."
+      ? "The copy offer ended. South can still read the budget through Training desk. Check the owner’s rule next."
       : "Clearing Copy alone would still allow live lookup.",
+    ownerRead
+      ? scheduleRead
+        ? "South can read both topics through Training desk. The schedule also has its own rule."
+        : "Both topics are still readable through Training desk. Restore the schedule rule before stopping the agent rule."
+      : scheduleRead
+        ? "South can still read the schedule, but can’t look up the budget anymore. The saved copy stays on South."
+        : "South can’t look up either topic. Turn the schedule rule back on.",
     answer === "copy"
       ? "South can back up its saved copy. Ending sharing cannot erase that copy or earlier backups. Import won’t turn the copy into South’s original."
       : answer
@@ -400,10 +414,21 @@ export function SharingPractice({ finish }) {
         html`<h3>North · Training budget</h3>
           ${check("Read", !stop, (value) => setStop(!value))}
           <p>Copy offer: ${stop ? "Off" : "On"}</p>
-          <p>South · Connected</p>`
+          <p>South can read the budget through ${stop ? "Training desk" : "the topic and Training desk"}.</p>`
       }
       ${
         i === 3 &&
+        html`<h3>North · Sharing rules</h3>
+          ${check("Share both topics through Training desk", ownerRead, setOwnerRead)}
+          ${check("Share the course schedule separately", scheduleRead, setScheduleRead)}
+          <h3>South · Connected</h3>
+          <ul>
+            <li>Training budget: ${ownerRead ? "Read" : "Off"}</li>
+            <li>Course schedule: ${ownerRead || scheduleRead ? "Read" : "Off"}</li>
+          </ul>`
+      }
+      ${
+        i === 4 &&
         html`<h3>South · After sharing stops</h3>
           <div class="mx-case-choices">
             ${[
