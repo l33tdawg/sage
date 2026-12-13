@@ -13,7 +13,7 @@ import {
   previewMemoryRead,
 } from "./api.js?v=1";
 
-const { useEffect, useLayoutEffect, useMemo, useRef, useState } = preactHooks;
+const { useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
 
 function validRecord(n) {
@@ -169,6 +169,10 @@ function Connections({
     }
   </section>`;
 }
+function trailSnapshot({ message_citation, ...trail }) {
+  return JSON.stringify(trail);
+}
+
 function Citation({ data, unavailable, sse }) {
   const c = data.message_citation;
   const [open, toggle] = useState(false);
@@ -201,6 +205,7 @@ function Citation({ data, unavailable, sse }) {
           throw Error("Citation unavailable");
         }
         if (
+          trailSnapshot(fresh) !== trailSnapshot(data) ||
           ["message_id", "part", "from", "to", "sent_at"].some(
             (k) => link[k] !== c[k],
           ) ||
@@ -801,23 +806,22 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
       restore.current = null;
     }
   }, [state]);
-  useEffect(() => {
-    let live = true;
-    const controller = new AbortController();
-    const target = path.at(-1);
-    fetchLineage(target.id, controller.signal)
-      .then((result) => checkTrail(result, target))
-      .then((data) => {
-        if (live) setState({ data });
-      })
-      .catch(() => {
-        if (live) setState({ error: true });
-      });
-    return () => {
-      live = false;
-      controller.abort();
-    };
-  }, [path]);
+  useLayoutEffect(() => {
+    // Citation checks the same trail with the user's chosen reveal state.
+    // Message and ownership views have their own permission checks.
+    if (inspection || state.error || state.data?.message_citation) return;
+    const target = state.data ? pin(state.data.record) : path.at(-1);
+    return watchEvidence(
+      sse,
+      async (signal) => checkTrail(await fetchLineage(target.id, signal), target),
+      (data) => setState({ data }),
+      () => {
+        setState({ error: true, retry: target, interrupted: !!state.data });
+        focus();
+      },
+      state.data,
+    );
+  }, [path, inspection, state, sse]);
   function focus() {
     dialog.current.scrollTop = 0;
     title.current?.focus();
@@ -913,7 +917,7 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
                 ? html`<p role="status">Checking source records…</p>`
                 : state.error
                   ? html`<p role="alert">
-                      ${state.retry ? "Couldn’t recheck the citation and its source." : "Couldn’t verify this source trail."}
+                      ${state.citation ? "Couldn’t recheck the citation and its source." : state.interrupted ? "The source trail changed or couldn’t be verified." : "Couldn’t verify this source trail."}
                       Check the connection and access, then refresh.
                     </p>`
                   : html`<${TrailBody}
@@ -939,6 +943,7 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
                         }
                         setState({
                           error: true,
+                          citation: true,
                           retry: pin(state.data.record),
                         });
                         focus();

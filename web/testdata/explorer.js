@@ -921,10 +921,20 @@
     );
     const denial = await fetch("/fixture/deny-source", { method: "POST" });
     if (!denial.ok) throw Error("Could not revoke fixture source access");
+    window.dispatchEvent(new Event("offline"));
+    await until("interrupted source trail hides the reading", () =>
+      trail.querySelector('[role="alert"]') &&
+      document.activeElement === trail.querySelector("h2") &&
+      !trail.textContent.includes("Fixture reviewer") &&
+      !trail.querySelector(".mx-trail-grid"),
+    );
+    window.dispatchEvent(new Event("online"));
     [...trail.querySelectorAll("button")]
       .find((el) => el.textContent.trim() === "Refresh")
       .click();
-    await until("denied refresh", () => trail.querySelector('[role="alert"]'));
+    await until("denied refresh", () =>
+      trail.querySelector('[role="alert"]')?.textContent.includes("Couldn’t verify this source trail"),
+    );
     if (
       trail.textContent.includes("Fixture reviewer") ||
       trail.querySelector(".mx-trail-grid")

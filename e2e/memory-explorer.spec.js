@@ -443,6 +443,75 @@ test("the task board uses the same evidence and never treats attribution as proo
   await expect(button).toBeFocused();
 });
 
+for (const cited of [false, true]) {
+  test(`source trail retires withdrawn neighbors and pins retries (citation: ${cited})`, async ({ page }) => {
+    await page.clock.install();
+    await open(page);
+    const record = {
+      id: "3", domain: "Design", author: "Lin", status: "committed",
+      content: "Full retained decision", content_hash: "a".repeat(64),
+    };
+    const neighbor = {
+      ...record, id: "earlier", author: "Previous reviewer",
+      content: "Restricted notes", content_hash: "b".repeat(64),
+    };
+    const trail = {
+      chain_id: "local", record, sources: [neighbor], derivatives: [],
+      signers: ["Review group"],
+      ...(cited && { message_citation: {
+        message_id: "private-receipt", part: "request", from: "Mira",
+        to: "Lin", sent_at: "2026-11-01T12:00:00Z",
+      } }),
+    };
+    const requests = [];
+    await page.route("**/dashboard/memory/3/lineage*", (r) => {
+      requests.push(new URL(r.request().url()).search);
+      return r.fulfill({ json: trail });
+    });
+    await page.getByText("View source trail").click();
+    const d = page.getByRole("dialog", { name: "Source trail" });
+    const refresh = d.getByRole("button", { name: "Refresh", exact: true });
+    await expect(d).toContainText("Restricted notes");
+    trail.sources = [];
+    await page.clock.fastForward(15500);
+    await expect(d.getByRole("alert")).toBeVisible();
+    await expect(d.getByRole("heading")).toBeFocused();
+    await expect(d).not.toContainText(/Restricted notes|Full retained decision|Review group|private-receipt/);
+    trail.chain_id = "different";
+    await refresh.press("Enter");
+    await expect.poll(() => requests.length).toBe(3);
+    await expect(d.getByRole("alert")).toBeVisible();
+    await expect(d).not.toContainText("Full retained decision");
+    trail.chain_id = "local";
+    await refresh.press("Enter");
+    await expect(d).toContainText("Full retained decision");
+    await expect(d).not.toContainText("Restricted notes");
+    expect(requests).toEqual(["", "", "", ""]);
+  });
+}
+
+test("source trail ignores a late first read after disconnect", async ({ page }) => {
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  let late;
+  await page.route("**/dashboard/memory/*/lineage", (r) => {
+    if (!late) { late = r; return; }
+    return r.fulfill({ status: 403 });
+  });
+  await page.getByText("View source trail").click();
+  const d = page.locator(".mx-trail");
+  await expect.poll(() => !!late).toBe(true);
+  await page.evaluate(() => window.feed.onerror());
+  await expect(d.getByRole("alert")).toBeVisible();
+  await late.fulfill({ json: {
+    chain_id: "local", sources: [], derivatives: [], signers: [],
+    record: { id: taskId, domain: "Design", author: "Lin", status: "committed",
+      content: "Outdated details", content_hash: "a".repeat(64) },
+  } });
+  await d.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Outdated details");
+});
+
 test("source trail follows exact declared records beyond the map and rechecks access on Back", async ({
   page,
 }) => {
@@ -11409,13 +11478,18 @@ test("source trail checks saved network rules locally and retires stale offers",
   await expect(panel).toContainText("Studio");
   record.domain = "Unrelated";
   await page.clock.fastForward(15500);
-  await expect(panel.getByRole("alert")).toBeVisible();
-  await expect(panel).not.toContainText("Studio");
+  // The record itself changed, so the old topic and its permissions must
+  // disappear together. A permission-only change above keeps the trail.
+  const trail = page.getByRole("dialog", { name: "Source trail" });
+  await expect(trail.getByRole("alert")).toContainText("source trail changed");
+  await expect(panel).toHaveCount(0);
+  await expect(trail).not.toContainText(/Studio|Design\.payroll|Report/);
   expect(requests).toHaveLength(6);
   record.domain = "Design.payroll";
   direct = false;
+  await trail.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
+  await panel.getByRole("button").press("Enter");
   const retry = panel.getByText("Check again");
-  await retry.click();
   await expect(panel).toContainText("No matching domain rule");
   await expect(panel).toContainText("Read up to Public");
   await expect(panel).not.toContainText("Removing the topic rule alone");
