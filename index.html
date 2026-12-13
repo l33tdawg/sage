@@ -990,7 +990,7 @@ footer a:hover { text-decoration: underline; }
       </div>
       <div class="brand-release">
         <div class="cta-meta">
-          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.26.0</strong> &middot; signed assets</span>
+          <span class="cta-version">Latest <strong id="latest-version" data-sage-version>v11.26.1</strong> &middot; signed assets</span>
           <span class="cta-count" id="minds-freed"><strong id="download-count" data-count="22488" data-updated-at="2026-12-12T06:32:46.827Z">22,488</strong><span>package downloads</span></span>
         </div>
         <div class="download-badges">
@@ -1153,16 +1153,16 @@ footer a:hover { text-decoration: underline; }
       </div>
 
       <!-- What's New -->
-      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.26.0">
-        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.26.0</span></summary>
+      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.26.1">
+        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.26.1</span></summary>
         <div class="release-notes-body">
-        <p style="opacity:0.85;margin:0 0 24px 0;">v11.26.0 raises SAGE&rsquo;s automatic consensus ceiling to app-v30. Native arm64, native amd64, and mixed quorum evidence cross H-1/H/H+1 with byte-identical AppHash, while real-process crash, partition, replay, restart, and state-sync gates pass at exact app-v30 state. The activation block retains app-v29 semantics; strict rules begin at H+1. App-v31 remains compiled, explicit, and dormant. Native Shell accepts v11.26 daemons and serde_json 1.0.157 clears two RustSec advisories. No chain reset or data migration. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.0" style="color:var(--accent);">Read the v11.26.0 release notes &rarr;</a></p>
+        <p style="opacity:0.85;margin:0 0 24px 0;">v11.26.1 adds a local encrypted Secrets store so agents can share an opaque credential reference without putting a password in the ledger. MCP guidance, selected write tools, and REST memory submission reject common credential patterns without echoing the values. Detection is heuristic and secrets stay local: there is no agent resolution or cross-node credential sharing. App-v30 remains the automatic consensus ceiling, app-v31 remains explicit and dormant, and the v12 macOS-first feature freeze is unchanged. No chain reset or data migration. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.1" style="color:var(--accent);">Read the v11.26.1 release notes &rarr;</a></p>
         <div class="new-features">
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>App-v30 activation</h4><p>The activation block retains app-v29 behavior, then strict app-v30 rules begin at H+1. App-v31 stays compiled and explicit.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Authenticated lineage</h4><p>Memory submissions can bind 1&ndash;16 canonical local parents with exact content hashes, committed read authority, and deterministic forward and reverse indexes.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>Taint governance</h4><p>Apply and clear decisions become canonical governance payloads with deterministic target, scope, signer-independence, and evidence-reference checks.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>Bounded generated work</h4><p>Every block reserves generated state before execution, caps app-v30 writes at 4 MiB, and permits at most four expand or cleanup work transactions.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>Recovery and security</h4><p>Startup rebuilds provable lineage edges and fails closed on malformed taint state. Native Shell accepts v11.26 and clears two current RustSec advisories.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Local Secrets</h4><p>Initialize a separate-passphrase encrypted store and put a value locally, then share only its opaque reference.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Credential guard</h4><p>MCP guidance and selected write surfaces reject common credential patterns without echoing the submitted value.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>No cross-node secret access</h4><p>There is no agent resolution or secret sharing between nodes. The secret stays in its local encrypted store.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>Explicit limits</h4><p>Detection is heuristic and does not cover every ingestion path. Only the interactive CLI can display or delete a local secret.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>Stable release baseline</h4><p>App-v30 semantics are unchanged, dependency updates are included, and the v12 macOS-first feature freeze remains in place.</p></div></div>
         </div>
         </div>
       </details>
@@ -1239,7 +1239,7 @@ footer a:hover { text-decoration: underline; }
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-tag"></use></svg><span>What changed in v11?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-          <div class="faq-a"><p data-release-notes-version="v11.26.0">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. Recent releases add encrypted agent working state, a deliberate upgrade path with an explicit vote, automatic trusted-node agent messaging, an amid operator surface for fleets without CEREBRUM, and the app-v28 public-memory commitment. v11.26.0 raises automatic upgrades to app-v30 after deterministic native-arm64, native-amd64, mixed-quorum, replay, restart, and real state-sync evidence. Authenticated lineage, provenance, taint governance, bounded generated writes, canonical identities, and startup recovery begin at H+1. App-v31 remains explicit, and Native Shell also clears two current RustSec advisories without a chain reset or data migration. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.0">Read the v11.26.0 release notes</a> for details.</p></div>
+          <div class="faq-a"><p data-release-notes-version="v11.26.1">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. Recent releases add encrypted agent working state, a deliberate upgrade path with an explicit vote, automatic trusted-node agent messaging, an amid operator surface for fleets without CEREBRUM, and an automatic app-v30 consensus ceiling with authenticated lineage and taint governance. v11.26.1 adds a local encrypted Secrets store, rejects common credential patterns on selected write surfaces, and keeps secrets local with no agent resolution or cross-node sharing. App-v30 and app-v31 semantics are unchanged, and v12 remains macOS-first while the feature freeze is in effect. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.1">Read the v11.26.1 release notes</a> for details.</p></div>
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-federation"></use></svg><span>What does federation mean?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
