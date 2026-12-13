@@ -92,15 +92,28 @@ const proposalKinds = new Map([
 
 // The notification identifies a record to check, not its outcome. Keep only
 // reviewed display fields from the operator read, never the proposal payload.
-function ProposalStatus({ id, label, rosterAction }) {
+function ProposalStatus({ id, label, rosterAction, revision, live }) {
   const [result, show] = useState(null);
   const request = useRef(null);
   useLayoutEffect(() => () => request.current?.abort(), []);
-  async function check() {
+  // A matching notice can prompt a read, never establish the outcome.
+  // Execution or expiry may also happen without another proposal event.
+  const checkedRevision = useRef(revision);
+  useLayoutEffect(() => {
+    if (!live || !result?.voting) return;
+    const automatic = new AbortController();
+    const timer = setTimeout(() => check(automatic), revision > checkedRevision.current ? 300 : 10000);
+    return () => {
+      clearTimeout(timer);
+      automatic.abort();
+    };
+  }, [live, result, revision]);
+  async function check(background) {
+    checkedRevision.current = revision;
     request.current?.abort();
-    const controller = new AbortController();
+    const controller = background || new AbortController();
     request.current = controller;
-    show(null);
+    if (!background) show(null);
     try {
       const { proposal } = await fetchGovProposalDetail(id, controller.signal);
       if (controller.signal.aborted) return;
@@ -109,6 +122,7 @@ function ProposalStatus({ id, label, rosterAction }) {
       if (!status || proposal.proposal_id !== id) throw Error("Unverified proposal");
       const executed = proposal.status === "executed" && Number.isSafeInteger(height) && height > 0 ? height : null;
       show({
+        voting: proposal.status === "voting",
         status, operation: proposalKinds.get(proposal.operation) || "Governance change",
         executed,
         scheduled: executed && ["add_validator", "remove_validator", "update_power"].includes(proposal.operation)
@@ -135,12 +149,13 @@ function ProposalStatus({ id, label, rosterAction }) {
           ${result.executed && html`<dt>Execution block</dt><dd>#${result.executed}</dd>`}
           ${result.scheduled && html`<dt>Scheduled voting change</dt><dd>#${result.scheduled}</dd>`}
           <dt>Proposal ID</dt><dd><code>${id}</code></dd>
-          <dt>Checked on this SAGE</dt><dd>${result.checked}</dd>
         </dl>`}
     </div>
+    ${result?.checked && html`<small>Checked on this SAGE at ${result.checked}.</small>`}
+    ${result?.voting && html`<small>${live ? "Checking automatically while voting is open." : "Automatic checks paused."}</small>`}
     <small>Checked separately from the notification. This record can lag behind the chain. Execution and activation can happen at different blocks.</small>
     <div class="mx-row">
-      <button type="button" onClick=${check}>Refresh status</button>
+      <button type="button" onClick=${() => check()}>Refresh status</button>
       ${result?.scheduled && rosterAction(result.scheduled)}
     </div>
   </details>`;
@@ -247,6 +262,14 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
   const pending = (rows[0]?.sequence || 0) - (latest?.sequence || 0);
   const shown = events.filter(e => !filter || e.group === filter ||
     (filter === "Governance" && (e.block?.effective || e.block?.proposals.length)));
+  const revisions = new Map();
+  for (const event of events) {
+    if (event.proposalID && !revisions.has(event.proposalID))
+      revisions.set(event.proposalID, event.sequence);
+    for (const { id } of event.block?.proposals || [])
+      if (!revisions.has(id)) revisions.set(id, event.sequence);
+  }
+  const autoCheck = online && !held && !paused;
   const records = new Map(snapshot?.entries?.map(n => [n.id, n]));
   const describe = e => {
     const record = records.get(e.key);
@@ -322,11 +345,12 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
           <b>${e.group}</b><span>${describe(e)}${action(e)}</span>
           ${expanded && e.block && blockDetails(e.block)}
           ${expanded && e.block?.proposals.map(({ id, label }, i) =>
-            html`<${ProposalStatus} rosterAction=${rosterAction} key=${id} id=${id}
+            html`<${ProposalStatus} rosterAction=${rosterAction} key=${id} id=${id} live=${autoCheck} revision=${revisions.get(id)}
               label=${e.block.proposals.length > 1 ? (i + 1) + ". " + label : label} />`)}
           ${expanded && e.block?.more && e.block.proposals.length > 0 &&
             html`<small class="mx-live-block">Only the first eight proposal actions are shown.</small>`}
-          ${expanded && e.proposalID && html`<${ProposalStatus} rosterAction=${rosterAction} id=${e.proposalID} />`}
+          ${expanded && e.proposalID && html`<${ProposalStatus} rosterAction=${rosterAction} id=${e.proposalID}
+            live=${autoCheck} revision=${revisions.get(e.proposalID)} />`}
         </li>`)}
       </ol>
       ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}

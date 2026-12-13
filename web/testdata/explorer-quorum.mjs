@@ -22,14 +22,20 @@ try {
   await expect(record).toContainText("Open for voting");
   await expect(record).toContainText("Remove a validator");
   const proposal = await record.locator("code").innerText();
+  await feed.getByRole("button", { name: "Pause display" }).click();
+  await expect(record).toContainText("Automatic checks paused");
   console.log("voting " + proposal);
+  await feed.locator("#mx-live-pending").waitFor();
+  await expect(record).toContainText("Open for voting");
+  await feed.getByRole("button", { name: "Resume display" }).click();
 
   await expect(feed.getByText("Proposal vote recorded · Check proposal status")).toHaveCount(2, { timeout: 20000 });
-  await feed.getByText("Check voting power", { exact: true }).waitFor({ timeout: 30000 });
-  await record.getByRole("button", { name: "Refresh status" }).click();
-  await expect(record).toContainText("Executed");
+  const blockCheck = feed.locator("li > span > button").filter({ hasText: "Check voting power" });
+  await blockCheck.waitFor({ timeout: 30000 });
+  await expect(record).toContainText("Executed", { timeout: 15000 });
   const check = record.getByRole("button", { name: /Check voting power/ });
   const label = await check.getAttribute("aria-label");
+  await expect(blockCheck).toHaveAttribute("aria-label", label);
   const height = BigInt(label.split("#")[1]);
   await feed.getByLabel("Filter live activity").selectOption("");
   await feed.getByText("Block details · #" + height, { exact: true }).waitFor();

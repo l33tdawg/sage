@@ -31,7 +31,6 @@
     await until("votes", () => [...document.querySelectorAll(".mx-live-feed summary")]
       .filter(el => el.textContent === "Proposal vote recorded · Check proposal status").length === 2);
     await until("scheduled change", () => find('.mx-live-feed [aria-label^="Check voting power"]'));
-    record.querySelector("button").click();
     const check = await until("executed proposal", () =>
       record.textContent.includes("Executed") && record.querySelector('[aria-label^="Check voting power"]'));
     const height = check.getAttribute("aria-label").split("#")[1];
