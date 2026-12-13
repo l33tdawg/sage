@@ -9,7 +9,10 @@ import { denseScene, fixture } from "./explorer-scene.mjs";
 import { observeReady, probe } from "./atlas-startup.mjs";
 
 const [, , bundle, count] = process.argv;
-const guide = count === "guide";
+const headless = count === "browser-contact";
+let browser;
+const contact = headless || count === "contact";
+const guide = contact || count === "guide";
 const populated = count === "populated";
 const returning = count === "returning" || populated;
 const startup = count === "startup" || returning || guide;
@@ -28,7 +31,7 @@ if (
   (!startup && ![250, 500].includes(size))
 )
   throw Error(
-    "Expected profiling .app path and startup, guide, returning, populated, 250 or 500 on macOS",
+    "Expected profiling .app path and startup, guide, contact, browser-contact, returning, populated, 250 or 500 on macOS",
   );
 const contents = resolve(bundle, "Contents");
 const field = (key) =>
@@ -61,6 +64,32 @@ try {
     rpc = await reserve(),
     p2p = await reserve(),
     tls = await reserve();
+  async function checkConfig() {
+    // Only inspect the file in this run's new temporary project. Never
+    // execute a command from the generated config or launch Cursor.
+    const file = JSON.parse(
+      await readFile(project + "/.cursor/mcp.json", "utf8"),
+    );
+    const client = file.mcpServers?.sage;
+    if (
+      client?.env?.SAGE_PROVIDER !== "cursor" ||
+      client.env.SAGE_HOME !== root + "/home" ||
+      client.env.SAGE_API_URL !== "http://" + rest ||
+      client.env.SAGE_PROJECT !== "Test Project" ||
+      resolve(client.env.SAGE_IDENTITY_PATH) !==
+        client.env.SAGE_IDENTITY_PATH ||
+      !client.env.SAGE_IDENTITY_PATH.startsWith(root + "/home/agents/") ||
+      client.command !== contents + "/Resources/binaries/sage-gui" ||
+      client.args?.length !== 1 ||
+      client.args[0] !== "mcp"
+    )
+      throw Error(
+        "Generated project configuration does not target this profile",
+      );
+    return client.env;
+  }
+  let started = false,
+    registered = false;
   const report = await reserve(async (req, res) => {
     if (
       req.method !== "POST" ||
@@ -72,6 +101,54 @@ try {
     try {
       let body = "";
       for await (const chunk of req) body += chunk;
+      if (body === "document") {
+        progress = "document loaded";
+        return res
+          .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
+          .end();
+      }
+      if (contact && body === "first" && !started) {
+        started = true;
+        progress = "MCP " + body;
+        const {
+          SAGE_PROVIDER,
+          SAGE_HOME,
+          SAGE_API_URL,
+          SAGE_PROJECT,
+          SAGE_IDENTITY_PATH,
+        } = await checkConfig();
+        const { runStdio } = await import("./explorer-live-flow.mjs");
+
+        const result = await runStdio(
+          contents + "/Resources/binaries/sage-gui",
+          project,
+          {
+            HOME: root,
+            SAGE_PROVIDER,
+            SAGE_HOME,
+            SAGE_API_URL,
+            SAGE_PROJECT,
+            SAGE_IDENTITY_PATH,
+          },
+          "sage_inception",
+          {},
+          controller.signal,
+        ).catch(() => {
+          throw Error("MCP call failed: " + body);
+        });
+        if (
+          result.error ||
+          typeof result.agent_id !== "string" ||
+          !result.agent_id ||
+          result.status !== "pending_review" ||
+          result.approval_required !== true
+        )
+          throw Error("Expected a pending registration on the fresh profile");
+        registered = true;
+        return res
+          .writeHead(200, { "Access-Control-Allow-Origin": "http://" + rest })
+          .end(JSON.stringify({ id: result.agent_id }));
+      }
       res
         .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
         .end();
@@ -114,6 +191,7 @@ try {
       if (metrics.size !== size) throw Error("Unexpected graph");
       done.resolve(metrics);
     } catch (err) {
+      if (!res.headersSent) res.writeHead(500).end();
       done.reject(err);
     }
   });
@@ -131,7 +209,7 @@ try {
       source.replace(
         "</body>",
         () =>
-          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)})</script></body>`,
+          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)},${contact})</script></body>`,
       ),
     );
   }
@@ -163,22 +241,28 @@ try {
   }
   servers.slice(0, 4).forEach((s) => s.close());
   function openShell() {
-    child = spawn(contents + "/MacOS/sage-shell", [], {
-      detached: true,
-      stdio: "ignore",
-      env: {
-        SAGE_HOME: root + "/home",
-        SAGE_UI_DIR: ui,
-        SAGE_NO_BROWSER: "1",
-        REST_ADDR: rest,
-        SAGE_TLS_ADDR: tls,
-        SAGE_CMT_RPC_ADDR: "tcp://" + rpc,
-        SAGE_CMT_P2P_ADDR: "tcp://" + p2p,
+    child = spawn(
+      headless
+        ? contents + "/Resources/binaries/sage-gui"
+        : contents + "/MacOS/sage-shell",
+      headless ? ["serve"] : [],
+      {
+        detached: true,
+        stdio: "ignore",
+        env: {
+          SAGE_HOME: root + "/home",
+          SAGE_UI_DIR: ui,
+          SAGE_NO_BROWSER: "1",
+          REST_ADDR: rest,
+          SAGE_TLS_ADDR: tls,
+          SAGE_CMT_RPC_ADDR: "tcp://" + rpc,
+          SAGE_CMT_P2P_ADDR: "tcp://" + p2p,
+        },
       },
-    });
+    );
     child.on("error", done.reject);
     child.once("exit", unexpectedExit);
-    console.log("Profiling shell PID", child.pid);
+    console.log("Profiling process PID", child.pid);
   }
   function unexpectedExit(code) {
     done.reject(Error("Shell exited: " + code));
@@ -202,7 +286,30 @@ try {
   }
   const launch = performance.now();
   openShell();
-  if (startup) {
+  if (headless) {
+    const { chromium } = await import("@playwright/test");
+    browser = await chromium.launch();
+    const page = await browser.newPage({
+      viewport: { width: 1300, height: 850 },
+    });
+    const origin = "http://" + rest;
+    while (!controller.signal.aborted) {
+      if (
+        await fetch(origin + "/health", {
+          signal: AbortSignal.timeout(1500),
+        }).then(
+          (r) => r.ok,
+          () => false,
+        )
+      )
+        break;
+      await Promise.race([delay(200), done.promise]);
+    }
+    await page.goto(origin + "/ui/");
+    await done.promise;
+    if (!registered) throw Error("Missing MCP contact");
+    console.log("Chromium pending registration verified");
+  } else if (startup) {
     // Never wait indefinitely for an SSCP transition after the page has
     // finished reporting. A late observation cannot measure this run.
     let ready;
@@ -212,28 +319,12 @@ try {
       launch,
       controller.signal,
     ).then((value) => {
+      if (progress === "waiting for document") progress = "daemon ready";
       ready = value;
     }, done.reject);
     const result = await done.promise;
-    if (guide) {
-      // Only inspect the file in this run's new temporary project. Never
-      // execute a command from the generated config or start a client.
-      const file = JSON.parse(
-        await readFile(project + "/.cursor/mcp.json", "utf8"),
-      );
-      const client = file.mcpServers?.sage;
-      if (
-        client?.env?.SAGE_PROVIDER !== "cursor" ||
-        client.env.SAGE_HOME !== root + "/home" ||
-        client.env.SAGE_API_URL !== "http://" + rest ||
-        client.command !== contents + "/Resources/binaries/sage-gui" ||
-        client.args?.length !== 1 ||
-        client.args[0] !== "mcp"
-      )
-        throw Error(
-          "Generated project configuration does not target this profile",
-        );
-    }
+    if (guide) await checkConfig();
+    if (contact && !registered) throw Error("Missing MCP contact");
     const received = result[0].received;
     if (!ready || ready.observed > received)
       throw Error("Missed daemon readiness");
@@ -252,6 +343,7 @@ try {
   } else console.log(await done.promise);
 } finally {
   controller.abort();
+  await browser?.close();
   clearTimeout(timer);
   await stopShell();
   for (const server of servers) {

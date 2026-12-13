@@ -148,6 +148,26 @@ The test used the checkout UI with the native probe. It did not run Cursor,
 enroll an agent or test VoiceOver. First contact and access approval require
 separate checks.
 
+### First contact and pending review
+
+```sh
+node web/testdata/atlas-native.mjs "/path/to/Applications/SAGE Native Preview.app" browser-contact
+node web/testdata/atlas-native.mjs "/path/to/Applications/SAGE Native Preview.app" contact
+```
+
+Both modes use a fresh project, the checkout UI and the bundled daemon.
+After checking the generated Cursor configuration, the runner calls
+`sage_inception` over stdio with the fixed bundled binary. It requires
+`pending_review` and `approval_required`, then follows **Review pending
+registrations** from the receipt. The full ID must match in the queue,
+the review link and the Agents detail. The runner stops before approval.
+
+On December 13, 2026 **browser-contact** passed in headless Chromium.
+This does not exercise Cursor itself, approval or subsequent activity.
+**contact** requires a visible native window. The desktop was locked during
+the attempted native runs; the setup interaction timed out. Rerun on an
+unlocked Mac before claiming native coverage.
+
 ### Returning to a committed task
 
 ```sh

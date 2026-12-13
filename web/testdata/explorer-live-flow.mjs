@@ -72,15 +72,26 @@ async function waitForRecord(n, id) {
   throw Error("No visible committed record on " + n.name);
 }
 async function mcp(binary, n, name, args, identity = {}) {
-  const cp = spawn(binary, ["mcp"], {
-    cwd: n.home,
-    env: {
+  return runStdio(
+    binary,
+    n.home,
+    {
       ...n.env,
       SAGE_PROVIDER: "mynah",
       SAGE_PROJECT: "voice-bridge-" + n.name,
       SAGE_IDENTITY_PATH: n.env.SAGE_VENDORED_AGENT_KEY_FILE,
       ...identity,
     },
+    name,
+    args,
+  );
+}
+
+export async function runStdio(binary, cwd, env, name, args, signal) {
+  const cp = spawn(binary, ["mcp"], {
+    cwd,
+    env,
+    signal,
     stdio: ["pipe", "pipe", "ignore"],
     timeout: 90000,
   });
@@ -95,7 +106,9 @@ async function mcp(binary, n, name, args, identity = {}) {
         clientInfo: { name: "explorer-live", version: "1" },
       },
     ],
-    ["tools/call", { name: "sage_inception", arguments: {} }],
+    ...(name !== "sage_inception"
+      ? [["tools/call", { name: "sage_inception", arguments: {} }]]
+      : []),
     [
       "tools/call",
       {

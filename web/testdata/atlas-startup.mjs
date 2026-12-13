@@ -64,7 +64,8 @@ export async function observeReady(home, origin, start, signal) {
 // Serialized into a temporary dashboard entry page. The returning-user
 // fixture uses the app's own submission and receipt checks in the first
 // launch. No endpoint overrides or production timing hooks.
-export async function probe(report, mode, count, project) {
+export async function probe(report, mode, count, project, contact) {
+  fetch(report, { method: "POST", credentials: "omit", body: "document" });
   const post = (stage, ms, id) =>
     fetch(report, {
       method: "POST",
@@ -277,7 +278,33 @@ export async function probe(report, mode, count, project) {
         button("Done")
       );
     });
-    button("Done").click();
+    if (contact) {
+      stage = "first contact";
+      const { id } = await fetch(report, {
+        method: "POST",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        body: "first",
+      }).then((r) => r.json());
+      stage = "pending review link";
+      button("Review pending registrations").click();
+      const link = await wait(() => {
+        const el = [...document.querySelectorAll(".mx-pending a")].find(
+          (a) => a.querySelector("code")?.textContent === id,
+        );
+        el?.scrollIntoView({ block: "nearest" });
+        return el;
+      });
+      if (link.hash !== "#/network?review=" + encodeURIComponent(id))
+        throw Error("identity");
+      link.click();
+      stage = "pending agent ID";
+      await wait(() => {
+        const q = find(".review-queue-only");
+        return q?.textContent.includes(id) && q.querySelector("h3");
+      });
+      return post("guide", performance.now() - began);
+    } else button("Done").click();
     stage = "return";
     await wait(
       () =>

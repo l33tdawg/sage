@@ -14717,8 +14717,12 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
                                 `}
                                 ${result.ok && html`
                                     <div role="status" class="warning-banner" style="margin-top:8px;">
-                                        Configuration saved. ${selected.key === 'chatgpt-desktop' ? 'Restart ChatGPT, select Codex and start a new task.' : `Restart ${selected.key === 'codex' ? 'Codex' : selected.name} and start a new session.`} Check the agent ID and review access before looking for a committed memory. Saving configuration does not confirm a connection.
+                                        Configuration saved. ${selected.key === 'chatgpt-desktop' ? 'Restart ChatGPT, select Codex and start a new task.' : `Restart ${selected.key === 'codex' ? 'Codex' : selected.name} and start a new session.`} ${!onCheck && 'Check the agent ID and review access before looking for a committed memory.'} Saving configuration does not confirm a connection.
                                     </div>
+                                    ${onCheck && html`<div style="margin-top:12px;">
+                                        Ask the tool to run <code>sage_inception</code> and show its agent ID. If it needs approval, match the full ID before reviewing access.
+                                        <div style="margin-top:8px;"><button class="btn" onClick=${() => choose('pending')}>Review pending registrations</button></div>
+                                    </div>`}
                                 `}
                             </div>
                         `}

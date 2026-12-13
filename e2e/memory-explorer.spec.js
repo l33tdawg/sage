@@ -643,6 +643,12 @@ test("local tool review keeps partial saves distinct from lost and mismatched re
     } else if (i === replies.length - 1) {
       await expect(receipt).toContainText("Configuration saved");
       await expect(button("Check agent activity")).toBeVisible();
+      await expect(receipt).toContainText("sage_inception");
+      await button("Review pending registrations").press("Enter");
+      await expect(
+        d.getByRole("region", { name: "Pending registrations" }),
+      ).toBeVisible();
+      expect(calls).toBe(i + 1);
       break;
     } else {
       await expect(d.getByRole("alert")).toContainText("could not confirm");
@@ -650,6 +656,7 @@ test("local tool review keeps partial saves distinct from lost and mismatched re
     }
     await expect(d).not.toContainText("Configuration saved");
     await expect(button("Check agent activity")).toHaveCount(0);
+    await expect(button("Review pending registrations")).toHaveCount(0);
   }
 });
 
