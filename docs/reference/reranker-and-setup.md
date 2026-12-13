@@ -117,11 +117,22 @@ forgotten content recallable again. An export with no active memories contains o
 a versioned format marker, allowing Import to explain truthfully that there is
 nothing to restore instead of guessing another JSONL format. The export is readable
 plaintext even when the source Synaptic Ledger is encrypted, so CEREBRUM always shows the shared privacy
-confirmation before downloading and labels the file unencrypted. The file recreates
-memory content, domains, types, and selected memory metadata through Import's Preview
-→ Confirm flow. Imported records receive new IDs, re-enter consensus as proposed
-records, and bind a freshly computed SHA-256 content hash to the bytes actually
-imported (`web/handler.go`, `web/import.go`).
+confirmation before downloading and labels the file unencrypted.
+
+For `source: "sage-backup"` the preview includes a `restore` object with
+`facts`, `inferences` and `observations` counts across all records to submit.
+They sum to `total`. The `tasks_as_observations` count is a subset of observations,
+not an additional category. Facts and inferences keep their type. Tasks and
+other entries become observations; no board ownership, pickup or handoff is
+recreated. A malformed JSON record in a recognized backup stops the preview
+rather than offering a partial restore (`web/import.go`, `tryParseSAGEBackup`).
+
+On app-v23 and later the importing actor submits new records to the original
+domains, subject to current write permissions. Original authorship and votes
+do not transfer. Records receive new IDs, re-enter consensus as proposals, and
+bind a freshly computed SHA-256 content hash to the imported bytes. A receipt
+can show pending votes; check the original domain in the active inventory
+before retrying (`web/import.go`, `handleImportPreview` and `runImport`).
 
 This is intentionally described as a **memory backup**, not a complete node backup.
 It does not contain trusted connections, synchronization groups, RBAC grants, AI-tool

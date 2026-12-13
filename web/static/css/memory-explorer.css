@@ -3136,3 +3136,31 @@ dialog.mx-import {
   font-size: 13px;
   line-height: 1.5;
 }
+
+.restore-summary {
+  margin-block: 16px;
+  padding: 16px;
+  background: color-mix(in srgb, #2584f5 8%, transparent);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.restore-summary dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.restore-summary dt {
+  font-size: 13px;
+}
+.restore-summary dd {
+  margin: 0;
+  color: inherit;
+  font-weight: 600;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.restore-summary p {
+  margin: 8px 0 0;
+}

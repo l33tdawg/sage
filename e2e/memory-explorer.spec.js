@@ -5106,6 +5106,8 @@ const importSample = {
 async function importPanel(page) {
   const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
   const trigger = page.locator('[aria-label^="Import -"]');
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  if (await menu.isVisible()) await menu.click();
   await trigger.focus();
   await trigger.press("Enter");
   const panel = page.locator(".mx-import");
@@ -8714,4 +8716,43 @@ test("cleanup review blocks stale confirmation and never replays an uncertain qu
     config: state.config,
     started_at: "",
   });
+});
+
+test("explorer import reviews conversion totals beyond the sample and rejects inconsistent task counts", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, upload } = await importPanel(page);
+  const restore = {
+    facts: 10,
+    inferences: 2,
+    observations: 3,
+    tasks_as_observations: 2,
+  };
+  const preview = {
+    ...importSample,
+    total: 15,
+    restore,
+    previews: Array.from({ length: 10 }, (_, i) => ({
+      domain: "review",
+      content: "Fact " + i,
+    })),
+  };
+  await page.route("**/dashboard/import/preview", (r) =>
+    r.fulfill({ json: preview }),
+  );
+  await upload();
+  const summary = panel.locator(".restore-summary");
+  await expect(summary.locator("dd")).toHaveText(["10", "2", "3"]);
+  await expect(summary).toContainText("2 tasks become observations");
+  await expect(summary).toContainText("ownership and handoffs");
+  await expect(panel.getByText("Restore 15 memories")).toBeEnabled();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await panel.getByText("Choose another file").click();
+  restore.tasks_as_observations = 4;
+  await upload();
+  await expect(panel).toContainText("Couldn’t read a valid preview");
+  await expect(panel.getByText("Restore 15 memories")).toHaveCount(0);
 });

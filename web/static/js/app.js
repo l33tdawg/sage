@@ -1,5 +1,5 @@
 import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
-import { ImportReview } from './import-review.js?v=2';
+import { ImportReview, RestoreSummary, validRestore } from './import-review.js?v=3';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { RecallSettings } from './recall-settings.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
@@ -6985,7 +6985,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ? 'Your Synaptic Ledger is encrypted on this computer, but the downloaded file will not be encrypted. '
             : '';
         const confirmed = await showConfirmation(
-            `${encryptionNote}The file contains a readable copy of your active memories. Memories you chose to forget are not included. It can recreate memories on a new SAGE, but it does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
+            `${encryptionNote}The file contains a readable copy of your active memories. Memories you chose to forget are not included. Restoring creates new submissions under the importing account. Tasks become observations. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
             { title: 'Download memory backup?', confirmLabel: 'Download unencrypted backup' }
         );
         if (!confirmed) return;
@@ -7373,7 +7373,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                     <div class="settings-section" style="margin-top:16px">
                         <h3>Memory backup</h3>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">
-                            Download an unencrypted JSONL copy of your active memories. Memories you chose to forget are not included. You can import it on a new SAGE to recreate your memories.
+                            Download an unencrypted JSONL copy of your active memories. Memories you chose to forget are not included. On restore, tasks become observations. Assignments, handoffs and original authorship don’t transfer.
                         </p>
                         <div class="settings-row">
                             <span class="label">Memory content and memory metadata (JSONL)</span>
@@ -7527,6 +7527,7 @@ function ImportPage({ sse }) {
             } else if (res.error) {
                 setError(res.message || res.error);
             } else {
+                if (!validRestore(res)) throw Error('The restore totals disagree. Check the backup and preview again.');
                 setPreview(res);
             }
         } catch (err) {
@@ -7646,7 +7647,7 @@ function ImportPage({ sse }) {
                         </svg>
                     </div>
                     <h3>SAGE Backup</h3>
-                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Content, domain, type, and selected metadata are imported as new memory records. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored.</p>
+                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Content and domains are submitted as new memories. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored.</p>
                     <span class="provider-file-type">.jsonl</span>
                 </div>
             </div>
@@ -7704,6 +7705,7 @@ function ImportPage({ sse }) {
                             <span style="font-size:12px;color:var(--text-dim)">Source: ${preview.source}</span>
                         </div>
                     </div>
+                    ${preview.source === 'sage-backup' && html`<${RestoreSummary} review=${preview} />`}
                     ${preview.previews && preview.previews.length > 0 && html`
                         <div class="import-preview-samples">
                             ${preview.previews.map((p, i) => html`

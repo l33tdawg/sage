@@ -52,6 +52,43 @@ type importOutcomes struct {
 	Unknown   int `json:"unknown"`
 }
 
+type restoreSummary struct {
+	Facts               int `json:"facts"`
+	Inferences          int `json:"inferences"`
+	Observations        int `json:"observations"`
+	TasksAsObservations int `json:"tasks_as_observations"`
+}
+
+// Use the same conversion for the full-file review and the actual submission.
+func portableKind(kind memory.MemoryType) tx.MemoryType {
+	switch kind {
+	case memory.TypeFact:
+		return tx.MemoryTypeFact
+	case memory.TypeInference:
+		return tx.MemoryTypeInference
+	default:
+		return tx.MemoryTypeObservation
+	}
+}
+
+func summarizeRestore(records []*memory.MemoryRecord) restoreSummary {
+	var summary restoreSummary
+	for _, rec := range records {
+		switch portableKind(rec.MemoryType) {
+		case tx.MemoryTypeFact:
+			summary.Facts++
+		case tx.MemoryTypeInference:
+			summary.Inferences++
+		default:
+			summary.Observations++
+			if rec.MemoryType == memory.TypeTask {
+				summary.TasksAsObservations++
+			}
+		}
+	}
+	return summary
+}
+
 type importPreview struct {
 	Domain  string `json:"domain"`
 	Content string `json:"content"`
@@ -176,7 +213,9 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 		}
 		content := rec.Content
 		if len(content) > 120 {
-			content = content[:120] + "..."
+			if sample := []rune(content); len(sample) > 120 {
+				content = string(sample[:120]) + "..."
+			}
 		}
 		previews = append(previews, importPreview{
 			Domain:  rec.DomainTag,
@@ -184,14 +223,18 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 		})
 	}
 
-	writeJSONResp(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"import_id":   importID,
 		"progress_id": progressID,
 		"total":       len(records),
 		"source":      source,
 		"previews":    previews,
 		"errors":      parseErrors,
-	})
+	}
+	if source == "sage-backup" {
+		response["restore"] = summarizeRestore(records)
+	}
+	writeJSONResp(w, http.StatusOK, response)
 }
 
 // handleImportConfirm processes a previously previewed import by its import_id.
@@ -365,13 +408,7 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 
 		// Only portable knowledge types belong on the memory import path.
 		// A backup cannot create a task with a fresh execution identity.
-		kind := tx.MemoryTypeObservation
-		switch rec.MemoryType {
-		case memory.TypeFact:
-			kind = tx.MemoryTypeFact
-		case memory.TypeInference:
-			kind = tx.MemoryTypeInference
-		}
+		kind := portableKind(rec.MemoryType)
 		// Broadcast on-chain MemorySubmit through CometBFT consensus.
 		// App-v23 imports execute as the exact current Root/Admin request actor,
 		// wait for commit, and trust only the consensus-materialized projection.
@@ -493,6 +530,15 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 				if syncErr != nil {
 					parseErrors = append(parseErrors, fmt.Sprintf("memory %s: network submission not confirmed. Check its status before retrying.", rec.MemoryID))
 				}
+			}
+			// The compatibility store must reflect the same knowledge type as the
+			// submission. A restored task cannot become a live, assigned board item.
+			if source == "sage-backup" {
+				if kind == tx.MemoryTypeObservation {
+					rec.MemoryType = memory.TypeObservation
+				}
+				rec.TaskStatus, rec.Assignee, rec.TaskPickedUpBy = "", "", ""
+				rec.TaskPickedUpAt, rec.TaskStatusUpdatedAt = nil, nil
 			}
 			if insertErr := h.store.InsertMemory(r.Context(), rec); insertErr != nil {
 				parseErrors = append(parseErrors, fmt.Sprintf("insert %s: %s", rec.MemoryID, insertErr.Error()))
@@ -1096,8 +1142,8 @@ func extractMessageContent(msg map[string]any) string {
 
 func parseJSONL(data []byte) ([]*memory.MemoryRecord, string, []string, error) {
 	// Peek at first non-empty line to detect SAGE backup format.
-	if records, source, errors, ok := tryParseSAGEBackup(data); ok {
-		return records, source, errors, nil
+	if records, notes, recognized, err := tryParseSAGEBackup(data); recognized {
+		return records, "sage-backup", notes, err
 	}
 
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -1230,61 +1276,56 @@ func parseJSONL(data []byte) ([]*memory.MemoryRecord, string, []string, error) {
 // Parses JSONL exported by /v1/dashboard/export (SAGE native backup format).
 // Each line is a full MemoryRecord with memory_id, domain_tag, content, etc.
 
-func tryParseSAGEBackup(data []byte) ([]*memory.MemoryRecord, string, []string, bool) {
-	// Peek at first non-empty line to detect format.
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
+func tryParseSAGEBackup(data []byte) ([]*memory.MemoryRecord, []string, bool, error) {
+	// The multipart upload is already bounded. Walk its bytes directly so a
+	// long JSONL record cannot silently stop a Scanner and hide later rows.
 	recognized := false
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	for raw := range bytes.Lines(data) {
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 {
 			continue
 		}
 		var obj map[string]any
-		if json.Unmarshal([]byte(line), &obj) != nil {
-			return nil, "", nil, false
+		if json.Unmarshal(line, &obj) != nil {
+			return nil, nil, false, nil
 		}
 		if obj["record_type"] == "sage_backup_manifest" {
 			if _, hasVersion := obj["sage_backup_version"]; !hasVersion {
-				return nil, "", nil, false
+				return nil, nil, false, nil
 			}
 			recognized = true
 			break
 		}
 		// SAGE backup lines have memory_id and domain_tag
 		if _, hasMemoryID := obj["memory_id"]; !hasMemoryID {
-			return nil, "", nil, false
+			return nil, nil, false, nil
 		}
 		if _, hasDomain := obj["domain_tag"]; !hasDomain {
-			return nil, "", nil, false
+			return nil, nil, false, nil
 		}
 		recognized = true
 		break
 	}
 	if !recognized {
-		return nil, "", nil, false
+		return nil, nil, false, nil
 	}
 
 	// Parse all lines as MemoryRecords.
-	scanner = bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
-
 	var records []*memory.MemoryRecord
 	var errors []string
 	lineNum := 0
 	deprecatedSkipped := 0
 
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	for raw := range bytes.Lines(data) {
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 {
 			continue
 		}
 		lineNum++
 
 		var rec memory.MemoryRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			errors = append(errors, fmt.Sprintf("line %d: %s", lineNum, err.Error()))
-			continue
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return nil, nil, true, fmt.Errorf("Cannot read SAGE backup record %d. Check the original file before restoring", lineNum)
 		}
 		if rec.Content == "" {
 			continue
@@ -1320,7 +1361,7 @@ func tryParseSAGEBackup(data []byte) ([]*memory.MemoryRecord, string, []string, 
 		errors = append(errors, fmt.Sprintf("skipped %d forgotten %s; forgotten memories stay forgotten", deprecatedSkipped, label))
 	}
 
-	return records, "sage-backup", errors, true
+	return records, errors, true, nil
 }
 
 func generateMemoryID() string {

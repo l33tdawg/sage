@@ -22,6 +22,59 @@ const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const text = (s) => typeof s === "string" && s.trim().length > 0;
 const warnings = (d) =>
   d.errors == null || (Array.isArray(d.errors) && d.errors.every(text));
+export function validRestore(d) {
+  if (d.source !== "sage-backup" || d.restore === undefined) return true;
+  if (!d.restore) return false;
+  const {
+    facts,
+    inferences,
+    observations,
+    tasks_as_observations: tasks,
+  } = d.restore;
+  return (
+    [facts, inferences, observations, tasks].every(count) &&
+    facts + inferences + observations === d.total &&
+    tasks <= observations
+  );
+}
+
+export function RestoreSummary({ review }) {
+  const stats = review.restore;
+  const tasks = stats?.tasks_as_observations;
+  const types = stats && [
+    ["Facts", stats.facts],
+    ["Inferences", stats.inferences],
+    ["Observations", stats.observations],
+  ];
+  return html`<div class="restore-summary">
+    <strong>What will be submitted</strong>
+    ${
+      stats
+        ? html`<dl>
+            ${types.map(
+              ([label, n]) =>
+                html`<div>
+                  <dt>${label}</dt>
+                  <dd>${n.toLocaleString()}</dd>
+                </div>`,
+            )}
+          </dl>`
+        : html`<p>
+            Facts and inferences keep their type. Other entries are submitted as
+            observations.
+          </p>`
+    }
+    ${tasks > 0 && html`<p><strong>${tasks === 1 ? "1 task becomes an observation." : tasks.toLocaleString() + " tasks become observations."}</strong> These count toward the observations above. Board status, ownership and handoffs won’t transfer.</p>`}
+    <p>
+      The importing account submits new records for review. The original
+      authorship and vote history don’t transfer. Forgotten memories stay
+      forgotten.
+    </p>
+    <p>
+      Connections, groups, access rules, credentials and settings are excluded.
+    </p>
+  </div>`;
+}
 function reviewable(d) {
   return (
     text(d.import_id) &&
@@ -29,6 +82,7 @@ function reviewable(d) {
     d.import_id !== d.progress_id &&
     text(d.source) &&
     count(d.total) &&
+    validRestore(d) &&
     warnings(d) &&
     Array.isArray(d.previews) &&
     d.previews.length === Math.min(10, d.total) &&
@@ -315,7 +369,7 @@ export function ImportReview({ sse, close, legacy }) {
             ${backup ? "SAGE Backup" : review.source} · Showing
             ${review.previews.length} of ${total} · Preview valid for 10 minutes
           </p>
-          ${backup && html`<p>Restore recreates active memories with their content, domain and selected metadata. Facts and inferences keep their type. Other entries are submitted as observations. Forgotten memories stay forgotten. Connections, groups, access rules, credentials, settings and chain history are excluded.</p>`}
+          ${backup && html`<${RestoreSummary} review=${review} />`}
           <p>
             Each memory gets a new ID. Importing the same file again can create
             duplicates.

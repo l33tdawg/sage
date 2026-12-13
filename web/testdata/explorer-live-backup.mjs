@@ -1,0 +1,111 @@
+import { expect } from "@playwright/test";
+import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { api, mcp, openMap, waitForRecord } from "./explorer-live-flow.mjs";
+
+export async function exerciseBackup(a, b, binary, restart) {
+  const sources = [];
+  for (const [type, content] of [
+    ["fact", "The calendar uses a 24-hour clock in Kuala Lumpur."],
+    ["task", "Compare the Valencia warehouse totals before the Friday review."],
+  ]) {
+    const write = await mcp(binary, a, "sage_remember", {
+      type,
+      content,
+      domain: a.domain,
+      confidence: 0.95,
+    });
+    expect(write.committed, write.error || "Commit " + type).toBe(true);
+    sources.push((await waitForRecord(a, write.memory_id)).record);
+  }
+  await openMap(a);
+  const page = a.page;
+  page.setDefaultTimeout(10000);
+  await page.goto(a.origin + "/ui/#/settings");
+  await page
+    .locator(".settings-tab")
+    .filter({ hasText: "Maintenance" })
+    .click();
+  const backup = page.getByText("Download memory backup…", { exact: true });
+  let requests = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("/dashboard/export")) requests++;
+  });
+  await backup.click();
+  await page.keyboard.press("Escape");
+  await expect(backup).toBeFocused();
+  expect(requests).toBe(0);
+  await backup.click();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download unencrypted backup" }).click(),
+  ]);
+  const path = join(a.home, "memories.jsonl");
+  await download.saveAs(path);
+  expect(requests).toBe(1);
+  const rows = (await readFile(path, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(rows.map((row) => row.memory_id).sort()).toEqual(
+    sources.map((s) => s.id).sort(),
+  );
+  console.log("Verified cancelled download and exported two active memories");
+  await openMap(b);
+  b.page.setDefaultTimeout(10000);
+  const inventory = async () =>
+    (await api(b, "fetchMemories", { domain: a.domain, status: "active" }))
+      .memories || [];
+  expect(await inventory()).toHaveLength(0);
+  await expect(b.page.locator(".mx-options-toggle")).toBeVisible();
+  await b.page.locator('[aria-label^="Import -"]').click();
+  const panel = b.page.locator(".mx-import");
+  await panel.locator("input").setInputFiles(path);
+  await panel.getByText("Preview file").click();
+  await expect(panel).toContainText("Review restore");
+  await expect(panel.locator(".restore-summary")).toContainText("1 task");
+  expect(await inventory()).toHaveLength(0);
+  await panel.getByText("Restore 2 memories").click();
+  await expect(panel.locator(".mi-receipt")).toBeVisible({ timeout: 30000 });
+  await expect(panel.locator(".mi-body")).not.toContainText("Review notes");
+  console.log(
+    "Submission receipt",
+    await panel.locator(".mi-receipt").innerText(),
+  );
+  // The new node has a different home domain. Restores must retain the
+  // source domain and eventually pass the disposable node's local voter.
+  expect(b.domain).not.toBe(a.domain);
+  await expect
+    .poll(async () => (await inventory()).map((row) => row.status), {
+      timeout: 30000,
+    })
+    .toEqual(["committed", "committed"]);
+  async function verify() {
+    const records = await inventory();
+    expect(records).toHaveLength(2);
+    return sources.map((source, i) => {
+      const row = records.find((r) => r.content === source.content);
+      expect(row?.memory_type).toBe(i === 0 ? "fact" : "observation");
+      expect(row.status).toBe("committed");
+      expect(row.domain_tag).toBe(source.domain);
+      expect(row.task_status).toBeFalsy();
+      expect(row.assignee).toBeFalsy();
+      expect(row.memory_id).not.toBe(source.id);
+      expect(row.submitting_agent).toBeTruthy();
+      expect(row.submitting_agent).not.toBe(
+        rows.find((s) => s.memory_id === source.id).submitting_agent,
+      );
+      expect(Buffer.from(row.content_hash, "base64").toString("hex")).toBe(
+        source.content_hash,
+      );
+      return [row.memory_id, row.submitting_agent];
+    });
+  }
+  const restored = await verify();
+  await restart(b);
+  await openMap(b);
+  expect(await verify()).toEqual(restored);
+  console.log(
+    "Verified content, hashes, new IDs, changed submitter, task conversion and restart",
+  );
+}

@@ -24,7 +24,7 @@ func TestImportProviderRoundTrip(t *testing.T) {
 		{"claude-code", "session.jsonl", `{"sessionId":"a","type":"user","message":{"role":"user","content":"Review the itinerary before departure."},"timestamp":"2026-01-15T10:30:00Z"}`},
 		{"openai-messages", "chat.json", `[{"role":"user","content":"Review the itinerary before departure."},{"role":"assistant","content":"Ready"}]`},
 		{"sage-backup", "backup.jsonl", `{"memory_id":"original","content":"Review the itinerary before departure.","memory_type":"observation","domain_tag":"travel","confidence_score":0.85,"status":"committed","created_at":"2026-01-01T00:00:00Z"}
-{"memory_id":"other","content":"Review the itinerary before departure.","memory_type":"observation","domain_tag":"review","confidence_score":0.85,"status":"committed","created_at":"2026-01-01T00:00:00Z"}`},
+{"memory_id":"other","content":"Review the itinerary before departure.","memory_type":"task","task_status":"in_progress","assignee":"old-owner","domain_tag":"review","confidence_score":0.85,"status":"committed","created_at":"2026-01-01T00:00:00Z"}`},
 	} {
 		t.Run(c.source, func(t *testing.T) {
 			h, db := newTestHandler(t)
@@ -52,6 +52,7 @@ func TestImportProviderRoundTrip(t *testing.T) {
 				Source   string
 				Total    int
 				Previews []importPreview
+				Restore  *restoreSummary
 				Errors   []string
 			}
 			require.NoError(t, json.Unmarshal(post("preview", form.FormDataContentType(), &body), &preview))
@@ -59,6 +60,7 @@ func TestImportProviderRoundTrip(t *testing.T) {
 			expected := 1
 			if c.source == "sage-backup" {
 				expected = 2
+				require.Equal(t, &restoreSummary{Observations: 2, TasksAsObservations: 1}, preview.Restore)
 				require.Len(t, preview.Errors, 1)
 				require.Contains(t, preview.Errors[0], "Repeated content")
 			} else {
@@ -85,6 +87,11 @@ func TestImportProviderRoundTrip(t *testing.T) {
 			for _, m := range records {
 				require.Contains(t, m.Content, "itinerary")
 				require.Equal(t, memory.StatusProposed, m.Status)
+				if c.source == "sage-backup" {
+					require.Equal(t, memory.TypeObservation, m.MemoryType)
+					require.Empty(t, m.TaskStatus)
+					require.Empty(t, m.Assignee)
+				}
 			}
 			if expected == 2 {
 				require.NotEqual(t, records[0].DomainTag, records[1].DomainTag)
