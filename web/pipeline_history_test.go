@@ -243,6 +243,8 @@ func TestPipelineParticipantHistory(t *testing.T) {
 		require.Equal(t, agent, body.Participant.AgentID)
 		require.Equal(t, req.URL.Query().Get("direction"), body.Participant.Direction)
 		require.Equal(t, req.URL.Query().Get("peer_id"), body.Participant.PeerID)
+		require.Equal(t, req.URL.Query().Get("sent_from"), body.Participant.SentFrom)
+		require.Equal(t, req.URL.Query().Get("sent_before"), body.Participant.SentBefore)
 		require.Len(t, body.Items, 1)
 		return body.Items[0], body.Next
 	}
@@ -310,4 +312,27 @@ func TestPipelineParticipantHistory(t *testing.T) {
 	read("current-root", "agent_id="+agent, 400)
 	read("current-root", "direction=received", 400)
 	read("current-root", "agent_id="+agent+"&direction=sent&direction=received", 400)
+
+	// Bracket the two messages at now with rows exactly one nanosecond
+	// either side. Neither outside row may consume a slot or a continuation.
+	for id, at := range map[string]time.Time{"before": now.Add(-1), "after": now.Add(1)} {
+		require.NoError(t, f.sql.InsertPipeline(context.Background(), &store.PipelineMessage{
+			PipeID: id, FromAgent: peer, ToAgent: agent, Status: "pending", Payload: "retained " + id,
+			CreatedAt: at, ExpiresAt: now.Add(time.Hour),
+		}))
+	}
+	from, before := now.Format(time.RFC3339Nano), now.Add(1).Format(time.RFC3339Nano)
+	period := "&sent_from=" + from + "&sent_before=" + before
+	first, next = read("current-root", pair+period, 200)
+	require.Equal(t, "b", first.PipeID)
+	require.NotEmpty(t, next)
+	last, end = read("current-root", pair+period+"&cursor="+next, 200)
+	require.Equal(t, "0", last.PipeID)
+	require.Empty(t, end)
+	local, end = read("current-root", base+"&direction=local&status=pending"+period, 200)
+	require.Equal(t, "0", local.PipeID)
+	require.Empty(t, end)
+	for _, invalid := range []string{pair + "&sent_from=" + from, pair + period + period, pair + "&sent_from=&sent_before=", pair + "&sent_from=" + before + "&sent_before=" + from, pair + "&sent_from=bad&sent_before=" + before, base + "&direction=sent" + period, period} {
+		read("current-root", invalid, 400)
+	}
 }

@@ -934,6 +934,25 @@
     );
     taskSearch.value = "Original evaluation";
     taskSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    // This fixture creates the local conversation after the completion.
+    const sentPeriod = () => find(".mx-evidence label.mx-delivery select");
+    function choosePeriod(period) {
+      sentPeriod().value = period;
+      sentPeriod().dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    choosePeriod("before");
+    await until("empty day before completion", () =>
+      document.activeElement === sentPeriod() &&
+      sentPeriod()?.value === "before" &&
+      find(".mx-evidence")?.textContent.includes("End of this time range.") &&
+      !find(".mx-evidence details"),
+    );
+    choosePeriod("after");
+    await until("day after completion keeps the query", () =>
+      document.activeElement === sentPeriod() &&
+      sentPeriod()?.value === "after" &&
+      find('.mx-evidence input[type="search"]')?.value === "Original evaluation",
+    );
     (
       await until("older participant messages", () =>
         button("Search older messages"),

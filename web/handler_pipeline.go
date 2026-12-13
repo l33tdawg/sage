@@ -225,7 +225,8 @@ func (h *DashboardHandler) pipelineVisibility() func(string, string) bool {
 func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
-	scoped := q.Has("agent_id") || q.Has("direction") || q.Has("peer_id")
+	timed := q.Has("sent_from") || q.Has("sent_before")
+	scoped := timed || q.Has("agent_id") || q.Has("direction") || q.Has("peer_id")
 	if q.Has("history") || q.Has("cursor") || scoped {
 		status := q.Get("status")
 		if q.Get("history") != "1" || (q.Has("status") && (len(q["status"]) != 1 ||
@@ -252,6 +253,13 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 		}
 		if scoped {
 			p := store.PipelineParticipant{AgentID: q.Get("agent_id"), Direction: q.Get("direction"), PeerID: q.Get("peer_id")}
+			if timed {
+				p.SentFrom, p.SentBefore = q.Get("sent_from"), q.Get("sent_before")
+				if len(q["sent_from"]) != 1 || len(q["sent_before"]) != 1 || p.SentFrom == "" || p.SentBefore == "" {
+					writeError(w, http.StatusBadRequest, "Invalid message history period")
+					return
+				}
+			}
 			if len(q["agent_id"]) != 1 || len(q["direction"]) != 1 || !p.Valid() ||
 				(q.Has("peer_id") && (len(q["peer_id"]) != 1 || p.Direction != "conversation")) {
 				writeError(w, http.StatusBadRequest, "Invalid agent history request")

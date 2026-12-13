@@ -314,7 +314,35 @@ function TaskDetails({ task: t, search, history, move }) {
 function ids(text) {
   return new Set(text.match(/[a-zA-Z0-9_-]+/g)?.filter((s) => s.length >= 16));
 }
+// Date loses fractional seconds beyond milliseconds. Keep the original
+// fraction so adjacent periods never share a message at the boundary.
+function instant(value, days = 0) {
+  const fraction = /T\d\d:\d\d:\d\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)$/.exec(
+    value,
+  );
+  const ms = Date.parse(value);
+  if (!fraction || !Number.isFinite(ms)) throw Error("Missing sent time");
+  return (
+    new Date(ms + days * 86400000).toISOString().slice(0, 19) +
+    "." +
+    (fraction[1] || "").padEnd(9, "0") +
+    "Z"
+  );
+}
+
+function eventWindow(scope) {
+  if (!scope.period) return;
+  const at = scope.event.recorded_at;
+  const start = scope.period === "before" ? -1 : 0;
+  return { sent_from: instant(at, start), sent_before: instant(at, start + 1) };
+}
+
 function matchesParticipant(m, participant) {
+  if (participant.sent_from) {
+    const sent = instant(m.created_at);
+    if (sent < participant.sent_from || sent >= participant.sent_before)
+      return false;
+  }
   const { agent_id, direction, peer_id } = participant;
   if (direction === "local" || direction === "conversation") {
     if (m.source_chain_id || m.source_pipe_id || m.destination_chain_id)
@@ -454,6 +482,7 @@ async function messagePage(
         agent_id: pair[0],
         direction: pair.length === 1 ? "local" : "conversation",
         peer_id: pair[1],
+        ...attempt.period,
       }
     : participant;
   let cursor = path.at(-1);
@@ -488,6 +517,8 @@ async function messagePage(
         (returned?.agent_id !== scope.agent_id ||
           returned?.direction !== scope.direction ||
           returned?.peer_id !== scope.peer_id ||
+          returned?.sent_from !== scope.sent_from ||
+          returned?.sent_before !== scope.sent_before ||
           typeof more !== "boolean" ||
           items.some((m) => !matchesParticipant(m, scope)))) ||
       typeof next !== "string" ||
@@ -509,6 +540,7 @@ async function messagePage(
         index,
         pair,
         participant,
+        period: attempt.period,
         next,
         checked,
         path: [...path.slice(0, -1), cursor],
@@ -1120,7 +1152,7 @@ function MessageSearch({
       ${next && html`<button class="mx-primary" onClick=${() => load([...path, next], filtered)}>${filtered ? "Search older messages" : "Older messages"}</button>`}
     </div>
     <small
-      >${legacy ? "This node returned recent messages only." : !next ? "End of retained messages." : filtered ? "Search checks up to 100 older messages, stopping at the first page with matches." : "Open the next 25 older messages."}</small
+      >${legacy ? "This node returned recent messages only." : !next ? (page.period ? "End of this time range." : "End of retained messages.") : filtered ? "Search checks up to 100 older messages, stopping at the first page with matches." : "Open the next 25 older messages."}</small
     >
     ${
       !sourceScope &&
@@ -1188,7 +1220,7 @@ async function taskMessages(record, scope, attempt, signal) {
   const page = await messagePage(
     [source],
     source,
-    attempt,
+    { ...attempt, period: eventWindow(scope) },
     signal,
     scope.event && participants(scope.event),
   );
@@ -1328,6 +1360,11 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   }, [attempt, kind, target, pair, participant, card, scope]);
   useLayoutEffect(() => {
     if (state.failed && !composing) dialog.current.querySelector("h2").focus();
+    if (restore.current === "period" && !state.loading) {
+      restore.current = null;
+      periodPicker.current?.focus();
+      return;
+    }
     if (!restore.current || scope || state.loading) return;
     const button = dialog.current.querySelector(
       `[data-event="${restore.current}"]`,
@@ -1336,6 +1373,12 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: "center" });
   }, [scope, state, composing]);
+  const periodPicker = useRef(null);
+  function changePeriod(period) {
+    restore.current = "period";
+    setScope({ ...scope, period });
+    load();
+  }
   function searchTask(event) {
     setStatus("");
     setQuery("");
@@ -1379,9 +1422,23 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
                 </p>
                 <small>Local messages · ${state.data.pair.join(" ↔ ")}</small>
                 <small
-                  >Messages involving these participants may concern other
-                  work.</small
-                >`
+                  >Messages involving these participants may concern other work.
+                  Filter by when the original message was sent, not when it was
+                  answered.</small
+                >
+                <label class="mx-delivery"
+                  >Sent around this change
+                  <select
+                    ref=${periodPicker}
+                    value=${scope.period || ""}
+                    onChange=${(e) => changePeriod(e.target.value)}
+                  >
+                    <option value="">All retained messages</option>
+                    <option value="before">24 hours before</option>
+                    <option value="after">24 hours after</option>
+                  </select>
+                </label>
+                ${state.data.period && html`<small>From ${time(state.data.period.sent_from)} until just before ${time(state.data.period.sent_before)} · Local time</small>`}`
             : html`<p>
                 Messages that mention this task’s ID or are named in the task.
               </p>`)

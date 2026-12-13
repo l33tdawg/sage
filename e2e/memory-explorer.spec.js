@@ -2741,6 +2741,98 @@ const handoffEvent = {
   next_status: "in_progress",
 };
 
+test("handoff message periods preserve delivery and text filters and reject missing or incorrect bounds", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await open(page, evidenceGraph);
+  const at = "2026-01-05T00:00:00.123456789Z";
+  const before = "2026-01-04T00:00:00.123456789Z";
+  const after = "2026-01-06T00:00:00.123456789Z";
+  await page.route(`**/tasks/${taskId}/ownership*`, (r) =>
+    r.fulfill({
+      json: {
+        memory_id: taskId,
+        domain_tag: "Design",
+        submitting_agent: "Lin",
+        task_status: "in_progress",
+        content: "Review details",
+        assignee: "Mira",
+        changes: [{ ...handoffEvent, recorded_at: at }],
+        notices: [],
+      },
+    }),
+  );
+  const calls = [];
+  let invalid = "";
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    const q = Object.fromEntries(new URL(r.request().url()).searchParams);
+    calls.push(q);
+    const { agent_id, peer_id, direction, sent_from, sent_before } = q;
+    const participant = {
+      agent_id,
+      peer_id,
+      direction,
+      ...(invalid === "missing" ? {} : { sent_from, sent_before }),
+    };
+    return r.fulfill({
+      json: {
+        participant,
+        status: q.status,
+        has_more: false,
+        items: [
+          {
+            from_agent: "Mira",
+            to_agent: "Atlas",
+            pipe_id: pipeId,
+            status: "completed",
+            created_at: invalid === "outside" ? sent_before : sent_from || at,
+            payload: "Review " + taskId,
+            result: "Ready for pickup",
+          },
+        ],
+      },
+    });
+  });
+  await page.getByText("Task ownership", { exact: true }).click();
+  const d = page.getByRole("dialog");
+  await d.getByText("Search handoff messages").click();
+  const period = d.getByLabel("Sent around this change");
+  await d.getByLabel("Delivery status").selectOption("completed");
+  await d.getByRole("searchbox").fill("pickup");
+  await d.getByRole("checkbox").check();
+  for (const [choice, from, to] of [
+    ["before", before, at],
+    ["after", at, after],
+  ]) {
+    await period.selectOption(choice);
+    await expect(period).toBeFocused();
+    await expect(d.getByRole("searchbox")).toHaveValue("pickup");
+    await expect(d.getByRole("checkbox")).toBeChecked();
+    await expect(d.locator("summary")).toHaveCount(1);
+    await expect(d).toContainText("End of this time range");
+    expect(calls.at(-1)).toMatchObject({
+      sent_from: from,
+      sent_before: to,
+      status: "completed",
+      direction: "conversation",
+      peer_id: "Mira",
+    });
+    expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+  }
+  invalid = "outside";
+  await period.selectOption("before");
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Ready for pickup");
+  invalid = "missing";
+  await d.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => calls.length).toBe(6);
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Ready for pickup");
+});
+
 test("handoff message search separates local participants from task ID references and rechecks access", async ({
   page,
 }) => {

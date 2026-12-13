@@ -7322,13 +7322,28 @@ func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor
 }
 
 type PipelineParticipant struct {
-	AgentID   string `json:"agent_id"`
-	Direction string `json:"direction"`
-	PeerID    string `json:"peer_id,omitempty"`
+	AgentID    string `json:"agent_id"`
+	Direction  string `json:"direction"`
+	PeerID     string `json:"peer_id,omitempty"`
+	SentFrom   string `json:"sent_from,omitempty"`
+	SentBefore string `json:"sent_before,omitempty"`
+}
+
+// Both ends are required. A missing or inverted bound must not widen a
+// time-limited conversation to all retained messages.
+func (p PipelineParticipant) sentRange() (time.Time, time.Time, bool) {
+	from, errFrom := time.Parse(time.RFC3339Nano, p.SentFrom)
+	before, errBefore := time.Parse(time.RFC3339Nano, p.SentBefore)
+	return from.UTC(), before.UTC(), errFrom == nil && errBefore == nil && from.Before(before)
 }
 
 // Valid keeps a missing conversation endpoint from widening into one-agent history.
 func (p PipelineParticipant) Valid() bool {
+	if p.SentFrom != "" || p.SentBefore != "" {
+		if _, _, ok := p.sentRange(); !ok || (p.Direction != "local" && p.Direction != "conversation") {
+			return false
+		}
+	}
 	if strings.TrimSpace(p.AgentID) == "" {
 		return false
 	}
@@ -7368,6 +7383,15 @@ func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int
 	// Scope the local endpoint only. Imported work can be received here;
 	// outbound work can be sent here, even if a remote ID collides locally.
 	if participant != nil {
+		if participant.SentFrom != "" {
+			from, before, ok := participant.sentRange()
+			if !ok {
+				return nil, "", errors.New("invalid message history period")
+			}
+			const stamp = "2006-01-02T15:04:05.000000000Z"
+			query += ` AND ` + pipelineHistoryTime + ` >= ? AND ` + pipelineHistoryTime + ` < ?`
+			args = append(args, from.Format(stamp), before.Format(stamp))
+		}
 		id, peer := participant.AgentID, participant.PeerID
 		switch participant.Direction {
 		case "sent":
