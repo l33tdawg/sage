@@ -41,6 +41,11 @@ type Reactor struct {
 
 	conS *State
 
+	// SAGE: the node closes its block store immediately after reactor shutdown.
+	// All three peer routines read that store, including after gossip delays.
+	peerWorkers sync.WaitGroup
+	stopPeers   chan struct{}
+
 	mtx      cmtsync.RWMutex
 	waitSync bool
 	eventBus *types.EventBus
@@ -55,10 +60,11 @@ type ReactorOption func(*Reactor)
 // consensusState.
 func NewReactor(consensusState *State, waitSync bool, options ...ReactorOption) *Reactor {
 	conR := &Reactor{
-		conS:     consensusState,
-		waitSync: waitSync,
-		rs:       consensusState.GetRoundState(),
-		Metrics:  NopMetrics(),
+		conS:      consensusState,
+		stopPeers: make(chan struct{}),
+		waitSync:  waitSync,
+		rs:        consensusState.GetRoundState(),
+		Metrics:   NopMetrics(),
 	}
 	conR.BaseReactor = *p2p.NewBaseReactor("Consensus", conR)
 
@@ -93,6 +99,13 @@ func (conR *Reactor) OnStart() error {
 // OnStop implements BaseService by unsubscribing from events and stopping
 // state.
 func (conR *Reactor) OnStop() {
+	// BaseService marks the reactor stopped before OnStop but only closes
+	// Quit afterwards. Serialize admission with AddPeer and wake sleepers.
+	conR.mtx.Lock()
+	close(conR.stopPeers)
+	conR.mtx.Unlock()
+	conR.peerWorkers.Wait()
+
 	conR.unsubscribeFromBroadcastEvents()
 	if err := conR.conS.Stop(); err != nil {
 		conR.Logger.Error("Error stopping consensus state", "err", err)
@@ -189,23 +202,36 @@ func (conR *Reactor) InitPeer(peer p2p.Peer) p2p.Peer {
 // AddPeer implements Reactor by spawning multiple gossiping goroutines for the
 // peer.
 func (conR *Reactor) AddPeer(peer p2p.Peer) {
+	conR.mtx.Lock()
 	if !conR.IsRunning() {
+		conR.mtx.Unlock()
 		return
 	}
+	conR.peerWorkers.Add(3)
+	conR.mtx.Unlock()
 
 	peerState, ok := peer.Get(types.PeerStateKey).(*PeerState)
 	if !ok {
 		panic(fmt.Sprintf("peer %v has no state", peer))
 	}
 	// Begin routines for this peer.
-	go conR.gossipDataRoutine(peer, peerState)
-	go conR.gossipVotesRoutine(peer, peerState)
-	go conR.queryMaj23Routine(peer, peerState)
+	go func() { defer conR.peerWorkers.Done(); conR.gossipDataRoutine(peer, peerState) }()
+	go func() { defer conR.peerWorkers.Done(); conR.gossipVotesRoutine(peer, peerState) }()
+	go func() { defer conR.peerWorkers.Done(); conR.queryMaj23Routine(peer, peerState) }()
 
 	// Send our state to peer.
 	// If we're block_syncing, broadcast a RoundStepMessage later upon SwitchToConsensus().
 	if !conR.WaitSync() {
 		conR.sendNewRoundStepMessage(peer)
+	}
+}
+
+func (conR *Reactor) peerDelay(duration time.Duration) {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-conR.stopPeers:
+	case <-timer.C:
 	}
 }
 
@@ -591,7 +617,7 @@ OUTER_LOOP:
 				if blockMeta == nil {
 					heightLogger.Error("Failed to load block meta",
 						"blockstoreBase", blockStoreBase, "blockstoreHeight", conR.conS.blockStore.Height())
-					time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+					conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 				} else {
 					ps.InitProposalBlockParts(blockMeta.BlockID.PartSetHeader)
 				}
@@ -606,7 +632,7 @@ OUTER_LOOP:
 		if (rs.Height != prs.Height) || (rs.Round != prs.Round) {
 			// logger.Info("Peer Height|Round mismatch, sleeping",
 			// "peerHeight", prs.Height, "peerRound", prs.Round, "peer", peer)
-			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+			conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 			continue OUTER_LOOP
 		}
 
@@ -647,7 +673,7 @@ OUTER_LOOP:
 		}
 
 		// Nothing to do. Sleep.
-		time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+		conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 		continue OUTER_LOOP
 	}
 }
@@ -661,12 +687,12 @@ func (conR *Reactor) gossipDataForCatchup(logger log.Logger, rs *cstypes.RoundSt
 		if blockMeta == nil {
 			logger.Error("Failed to load block meta", "ourHeight", rs.Height,
 				"blockstoreBase", conR.conS.blockStore.Base(), "blockstoreHeight", conR.conS.blockStore.Height())
-			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+			conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 			return
 		} else if !blockMeta.BlockID.PartSetHeader.Equals(prs.ProposalBlockPartSetHeader) {
 			logger.Info("Peer ProposalBlockPartSetHeader mismatch, sleeping",
 				"blockPartSetHeader", blockMeta.BlockID.PartSetHeader, "peerBlockPartSetHeader", prs.ProposalBlockPartSetHeader)
-			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+			conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 			return
 		}
 		// Load the part
@@ -674,7 +700,7 @@ func (conR *Reactor) gossipDataForCatchup(logger log.Logger, rs *cstypes.RoundSt
 		if part == nil {
 			logger.Error("Could not load part", "index", index,
 				"blockPartSetHeader", blockMeta.BlockID.PartSetHeader, "peerBlockPartSetHeader", prs.ProposalBlockPartSetHeader)
-			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+			conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 			return
 		}
 		// Send the part
@@ -696,12 +722,12 @@ func (conR *Reactor) gossipDataForCatchup(logger log.Logger, rs *cstypes.RoundSt
 		} else {
 			logger.Debug("Sending block part for catchup failed")
 			// sleep to avoid retrying too fast
-			time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+			conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 		}
 		return
 	}
 	//  logger.Info("No parts to send in catch-up, sleeping")
-	time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+	conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 }
 
 func (conR *Reactor) gossipVotesRoutine(peer p2p.Peer, ps *PeerState) {
@@ -789,7 +815,7 @@ OUTER_LOOP:
 			sleeping = 1
 		}
 
-		time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+		conR.peerDelay(conR.conS.config.PeerGossipSleepDuration)
 		continue OUTER_LOOP
 	}
 }
@@ -878,7 +904,7 @@ OUTER_LOOP:
 							BlockID: maj23.ToProto(),
 						},
 					})
-					time.Sleep(conR.conS.config.PeerQueryMaj23SleepDuration)
+					conR.peerDelay(conR.conS.config.PeerQueryMaj23SleepDuration)
 				}
 			}
 		}
@@ -898,7 +924,7 @@ OUTER_LOOP:
 							BlockID: maj23.ToProto(),
 						},
 					})
-					time.Sleep(conR.conS.config.PeerQueryMaj23SleepDuration)
+					conR.peerDelay(conR.conS.config.PeerQueryMaj23SleepDuration)
 				}
 			}
 		}
@@ -919,7 +945,7 @@ OUTER_LOOP:
 							BlockID: maj23.ToProto(),
 						},
 					})
-					time.Sleep(conR.conS.config.PeerQueryMaj23SleepDuration)
+					conR.peerDelay(conR.conS.config.PeerQueryMaj23SleepDuration)
 				}
 			}
 		}
@@ -942,12 +968,12 @@ OUTER_LOOP:
 							BlockID: commit.BlockID.ToProto(),
 						},
 					})
-					time.Sleep(conR.conS.config.PeerQueryMaj23SleepDuration)
+					conR.peerDelay(conR.conS.config.PeerQueryMaj23SleepDuration)
 				}
 			}
 		}
 
-		time.Sleep(conR.conS.config.PeerQueryMaj23SleepDuration)
+		conR.peerDelay(conR.conS.config.PeerQueryMaj23SleepDuration)
 
 		continue OUTER_LOOP
 	}

@@ -33,7 +33,8 @@ build-all: ## Build all binaries (amid, sage-gui, sage-cli)
 test: ## Run unit tests
 	go test ./... -v -count=1 -race -timeout 30m
 
-test-cometbft-patch: ## Run the local CometBFT state-sync hardening regression
+test-cometbft-patch: ## Run local CometBFT state-sync and rolling restart regressions
+	go test -race ./cmd/sage-gui -run '^TestDashboardBlocksQuorumRestart$$' -count=1
 	cd third_party/cometbft && go test ./statesync ./blocksync ./node ./state ./store -run '^(TestReceiveOversizedSnapshotWithoutActiveSyncDoesNotPanic|TestStateSyncSealAbort.*|TestStateSyncBootstrapRestart.*|TestBlockSyncQuorumBlockingPowerRoundsUp|TestOfflineStateSyncHeight.*|TestLoadStateFromDBOrGenesisDocProviderCachesOnlyGenesisBeforeStateSync|TestRecoverStateSyncGenesisDocDBResidue.*|TestStateSyncGenesisDocDBResidue.*|TestPersistStateSyncBootstrap.*|TestCompleteStateSyncBootstrap.*|TestBootstrapAtomicallyPersistsEffectiveStateSyncHeight|TestStateSyncBootstrapComplete.*|TestRecoverIncompleteStateSyncBootstrap.*)$$' -count=1 -race
 
 lint: ## Run linter

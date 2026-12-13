@@ -949,7 +949,7 @@ ABCI links, publish host REST/RPC only on loopback, use an owned temporary
 fixture, prove the 2/4 peer split and halt, and require the same latest Comet
 block hash plus live ABCI height/AppHash and `catching_up=false` after healing.
 The standalone image
-copies the same six overlays as `sage-gui`. A `v11.9*` release enables both
+copies the same seven overlays as `sage-gui`. A `v11.9*` release enables both
 `V119_REQUIRE_SCOPED_RECONFIG=1` and
 `V119_REQUIRE_AUTHORIZED_STATE_SYNC=1`; the scoped flag is routed to the
 race-enabled signed OS-process oracle and composes with the real-Comet
