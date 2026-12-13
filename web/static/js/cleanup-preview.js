@@ -59,3 +59,68 @@ export function CleanupPreview({ preview, config }) {
     </p>
   </div>`;
 }
+
+export function CleanupResult({ run }) {
+  const { state, automatic, rules, confirmation_pending: pending } = run;
+  const label =
+    automatic === true
+      ? "Automatic cleanup"
+      : automatic === false
+        ? "Manual cleanup"
+        : "Cleanup";
+  const time = (value) =>
+    Number.isFinite(Date.parse(value))
+      ? new Date(value).toLocaleString()
+      : null;
+  const start = time(run.started_at),
+    end = time(run.finished_at);
+  const phase =
+    {
+      queued: "Queued",
+      scanning: "Scanning inventory",
+      running: "In progress",
+      completed: "Completed",
+      cancelled: "Cancelled",
+      failed: "Failed",
+      confirmation_pending: "Awaiting confirmation",
+    }[state] || "Status unavailable";
+  const waiting = pending || state === "confirmation_pending";
+  const totals = [
+    run.checked,
+    run.eligible,
+    run.submitted,
+    run.deprecated,
+    run.challenged,
+    run.unchanged,
+    run.skipped,
+  ];
+  const detail =
+    rules &&
+    [
+      rules.observation_ttl_days,
+      rules.session_ttl_days,
+      rules.stale_threshold,
+    ].every(Number.isFinite)
+      ? `Rules used: ${rules.observation_ttl_days} d for observations, ${rules.session_ttl_days} d for session context, below ${Number((rules.stale_threshold * 100).toFixed(6))}% confidence.`
+      : null;
+  return html`<div class="cleanup-result" role="status">
+    <strong>${label} · ${phase}</strong>
+    ${start && html`<p>${"Started " + start + (end ? " · Ended " + end : "")}</p>`}
+    ${detail && html`<p>${detail}</p>`}
+    ${
+      state === "queued" || state === "scanning"
+        ? html`<p>The full scan is pending. Totals aren’t available yet.</p>`
+        : totals.every(count)
+          ? html`<p>
+                ${`${run.checked} scanned · ${run.eligible} eligible · ${run.skipped} skipped`}
+              </p>
+              <p>
+                ${`${run.submitted} confirmed submission${run.submitted === 1 ? "" : "s"} · ${run.deprecated} observed retired · ${run.challenged} observed challenged · ${run.unchanged} unchanged`}
+              </p>`
+          : html`<p>Totals unavailable.</p>`
+    }
+    ${waiting && html`<p>Waiting for a confirmed outcome. Don’t submit another run.</p>`}
+    ${run.challenged > 0 && html`<p>Challenged memories may need more votes. These counts reflect the outcome observed during this run.</p>`}
+    ${run.error && html`<p>${run.error}</p>`}
+  </div>`;
+}

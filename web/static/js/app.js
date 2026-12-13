@@ -1,4 +1,4 @@
-import { CleanupPreview, validatePreview } from './cleanup-preview.js?v=1';
+import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
 import { ImportReview } from './import-review.js?v=2';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { RecallSettings } from './recall-settings.js?v=1';
@@ -186,7 +186,9 @@ function ConfirmationDialogHost() {
         const focusCancel = () => {
             if (cancelRef.current) cancelRef.current.focus();
         };
-        const frame = requestAnimationFrame(focusCancel);
+        // Set the safe default before paint. A deferred focus can undo a
+        // keyboard choice already made inside this confirmation.
+        focusCancel();
         const focusable = () => Array.from(dialog.querySelectorAll(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         ));
@@ -220,7 +222,6 @@ function ConfirmationDialogHost() {
         document.addEventListener('keydown', onKeyDown, true);
         document.addEventListener('focusin', onFocusIn, true);
         return () => {
-            cancelAnimationFrame(frame);
             document.removeEventListener('keydown', onKeyDown, true);
             document.removeEventListener('focusin', onFocusIn, true);
             document.body.style.overflow = previousOverflow;
@@ -241,7 +242,7 @@ function ConfirmationDialogHost() {
                 <h2 id=${titleID}>${request.title}</h2>
                 <p id=${bodyID}>${request.message}</p>
                 <div class="cerebrum-confirm-actions">
-                    <button class="btn" ref=${cancelRef} autofocus
+                    <button class="btn" ref=${cancelRef}
                         onClick=${() => settleConfirmation(request.id, false)}>${request.cancelLabel}</button>
                     <button class="btn ${request.tone === 'danger' ? 'btn-danger' : 'btn-primary'}"
                         onClick=${() => settleConfirmation(request.id, true)}>${request.confirmLabel}</button>
@@ -5615,7 +5616,12 @@ function CleanupSettings({ previewOnly = false, maintenance }) {
     const [available, setAvailable] = useState(false);
     const [authorized, setAuthorized] = useState(false);
     const [expanded, setExpanded] = useState(false);
-    const active = lastResult && ['queued', 'scanning', 'running', 'confirmation_pending'].includes(lastResult.state);
+    const active = lastResult?.confirmation_pending || ['queued', 'scanning', 'running', 'confirmation_pending'].includes(lastResult?.state);
+    const reviewed = useRef(null);
+    useLayoutEffect(() => {
+        reviewed.current = available && !active && !busy && !saving ? preview : null;
+        return () => { reviewed.current = null; };
+    }, [available, active, busy, saving, preview]);
 
     useLayoutEffect(() => () => scan.current?.abort(), []);
     useLayoutEffect(() => {
@@ -5640,6 +5646,7 @@ function CleanupSettings({ previewOnly = false, maintenance }) {
                     setPreview(null);
                 }
                 setReadError('');
+                setPreview(prev => prev && prev.expected.started_at !== (data.last_result.started_at || '') ? null : prev);
                 setLastResult(data.last_result);
                 setAvailable(data.worker_available);
                 setAuthorized(data.authorized);
@@ -5703,7 +5710,10 @@ function CleanupSettings({ previewOnly = false, maintenance }) {
         setError('');
         try {
             const result = await runCleanup(true, config, controller.signal);
-            if (!controller.signal.aborted) setPreview(validatePreview(result));
+            if (!controller.signal.aborted) setPreview({
+                ...validatePreview(result),
+                expected: { config: JSON.parse(saved.current), started_at: lastResult?.started_at || '' },
+            });
         } catch (e) {
             setError(controller.signal.aborted ? 'Preview cancelled.' : e.message);
         } finally {
@@ -5712,20 +5722,27 @@ function CleanupSettings({ previewOnly = false, maintenance }) {
         }
     };
     const handleCleanup = async () => {
-        if (!preview?.eligible) return;
+        if (!preview?.eligible || reviewed.current !== preview) return;
         const count = preview.eligible;
         if (!await showConfirmation(
             `The latest full scan found ${count} eligible memories. ` +
             'Run consensus cleanup with these rules? Eligibility is checked again before each submission. Confirmed retirements stop normal recall but retain audit history; some memories require further challenge votes.',
             { title: 'Clean Synaptic Ledger?', confirmLabel: 'Queue cleanup', tone: 'danger' }
         )) return;
+        if (reviewed.current !== preview) return;
         setBusy(true);
         setError('');
+        setPreview(null);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
         try {
-            setPreview(null);
-            setLastResult(await runCleanup(false, config));
-        } catch (e) { setError(e.message); }
-        finally { setBusy(false); }
+            setLastResult(await runCleanup(false, config, controller.signal, preview.expected));
+        } catch (e) {
+            setError(e.rejected ? e.message : 'Couldn’t confirm the queue request. Check the latest cleanup result before trying again.');
+        } finally {
+            clearTimeout(timer);
+            setBusy(false);
+        }
     };
 
     if (!config) return html`<div role="status">${readError || 'Loading memory cleanup…'}
@@ -5773,18 +5790,7 @@ function CleanupSettings({ previewOnly = false, maintenance }) {
             <p class="setting-help">OFF prevents new automatic submissions; an already-submitted transaction may still complete. Legacy settings require fresh authorization after upgrading.</p>
             `}
             ${review}
-            ${lastResult && lastResult.state && html`
-                <div class="cleanup-result" role="status">
-                    <strong>Cleanup: ${lastResult.state.replaceAll('_', ' ')}</strong>
-                    ${['queued', 'scanning'].includes(lastResult.state) ? html`<p>Full inventory scan pending or in progress; totals are not yet available.</p>` : html`
-                        <p>${lastResult.checked} scanned · ${lastResult.eligible} verified eligible · ${lastResult.submitted} confirmed submissions ·
-                        ${lastResult.deprecated} observed retired · ${lastResult.challenged} observed challenged · ${lastResult.unchanged || 0} no longer retired/challenged · ${lastResult.skipped} skipped</p>
-                    `}
-                    ${lastResult.confirmation_pending && html`<p>Waiting for canonical confirmation. No duplicate submission will be sent.</p>`}
-                    ${lastResult.error && html`<p style="color:var(--danger)">${lastResult.error}</p>`}
-                    ${lastResult.finished_at && html`<p class="setting-help">Attempt ended: ${new Date(lastResult.finished_at).toLocaleString()}</p>`}
-                </div>
-            `}
+            ${lastResult?.state && html`<${CleanupResult} run=${lastResult} />`}
             ${expanded && html`
                 <p class="setting-help">Observations qualify when their lifetime expires, or when computed confidence falls below the threshold. Other memory types qualify by confidence. Session-context observations use their own lifetime.</p>
                 ${controls.map(([field, label, min, max, step]) => html`

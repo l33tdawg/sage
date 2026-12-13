@@ -60,6 +60,13 @@ func (r cleanupRun) public() map[string]any {
 		"submitted": r.Submitted, "deprecated": r.Deprecated, "challenged": r.Challenged,
 		"skipped": r.Skipped, "unchanged": r.Unchanged, "complete": r.Complete, "dry_run": r.DryRun, "error": r.Error,
 		"started_at": r.Started, "finished_at": r.Finished, "confirmation_pending": r.Pending != ""}
+	if r.State != "" && !r.DryRun {
+		result["automatic"] = r.Automatic
+		// Only expose the rules used for this run, never its authorization or targets.
+		if validCleanupConfig(r.Policy.Config) {
+			result["rules"] = r.Policy.Config
+		}
+	}
 	if r.DryRun && r.Complete {
 		result["reasons"] = r.Reasons
 	}
@@ -245,6 +252,10 @@ func (h *DashboardHandler) canonicalRunCleanup(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var body struct {
+		Expected *struct {
+			Started string               `json:"started_at"`
+			Config  memory.CleanupConfig `json:"config"`
+		} `json:"expected,omitempty"`
 		DryRun *bool                 `json:"dry_run"`
 		Config *memory.CleanupConfig `json:"config,omitempty"`
 	}
@@ -259,6 +270,7 @@ func (h *DashboardHandler) canonicalRunCleanup(w http.ResponseWriter, r *http.Re
 		writeError(w, 503, err.Error())
 		return
 	}
+	savedConfig := p.Config
 	p.Credential = actor.ID
 	p.Generation = actor.Root.Generation
 	if body.Config != nil {
@@ -286,6 +298,10 @@ func (h *DashboardHandler) canonicalRunCleanup(w http.ResponseWriter, r *http.Re
 	var old cleanupRun
 	if err := h.cleanupRead(r.Context(), cleanupRunKey, &old); err != nil {
 		writeError(w, 503, err.Error())
+		return
+	}
+	if body.Expected != nil && (body.Expected.Started != old.Started || body.Expected.Config != savedConfig) {
+		writeError(w, 409, "Cleanup history or saved rules changed. Preview again.")
 		return
 	}
 	if cleanupActive(old.State) || old.Pending != "" {
@@ -381,6 +397,10 @@ func (h *DashboardHandler) cleanupTick(ctx context.Context) {
 		h.cleanupMu.Unlock()
 		plan, err := h.cleanupPlan(ctx, run.Policy, false)
 		h.cleanupMu.Lock()
+		// Keep the queue receipt stable through the scan, including scan failures.
+		if run.Started != "" {
+			plan.Started = run.Started
+		}
 		plan.Automatic = run.Automatic
 		plan.DryRun = false
 		if err != nil {

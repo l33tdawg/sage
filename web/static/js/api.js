@@ -325,14 +325,23 @@ export async function saveCleanupSettings(config) {
     return cleanupResponse(res);
 }
 
-export async function runCleanup(dryRun = true, config = undefined, signal) {
+export async function runCleanup(dryRun = true, config = undefined, signal, expected) {
     const res = await fetch(`${API_BASE}/v1/dashboard/cleanup/run`, {
         signal, redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dry_run: dryRun, config }),
+        body: JSON.stringify({ dry_run: dryRun, config, expected }),
     });
-    return cleanupResponse(res);
+    if (dryRun) return cleanupResponse(res);
+    if ([400, 401, 403, 409].includes(res.status)) {
+        const message = res.status === 409 ? 'Cleanup activity or rules changed. Review the latest result and preview again.'
+            : res.status === 400 ? 'Cleanup rules were rejected.' : 'Only the current local Root can request cleanup.';
+        throw Object.assign(new Error(message), { rejected: true });
+    }
+    const data = await res.json().catch(() => null);
+    if (res.status !== 202 || data?.state !== 'queued' || data.dry_run !== false || !Number.isFinite(Date.parse(data.started_at)))
+        throw new Error('Unconfirmed cleanup request');
+    return data;
 }
 
 // ─── Synaptic Ledger (Encryption) API ───

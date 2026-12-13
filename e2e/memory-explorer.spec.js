@@ -8540,7 +8540,7 @@ async function cleanupPanel(page) {
         config,
         authorized: false,
         worker_available: true,
-        last_result: {},
+        last_result: state.last || {},
       },
     }),
   );
@@ -8648,4 +8648,70 @@ test("cleanup preview cancellation discards late totals and never queues a run",
   await expect(result).toContainText("42 eligible");
   await expect(result).toContainText("only reports totals");
   expect(state.requests.map((x) => x.dry_run)).toEqual([true, true]);
+});
+
+test("cleanup review blocks stale confirmation and never replays an uncertain queue request", async ({
+  page,
+}) => {
+  const { state, panel } = await cleanupPanel(page);
+  await panel.getByText("Open Maintenance").click();
+  const section = page.locator(".cleanup-section");
+  const scan = section.getByText("Preview cleanup");
+  const run = section.getByText("Clean Synaptic Ledger…");
+  const confirm = page.getByRole("button", { name: "Queue cleanup" });
+  await scan.click();
+  await run.click();
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
+  state.config.session_ttl_days = 6;
+  await expect(section).toContainText("changed elsewhere");
+  await confirm.click();
+  await expect(run).toBeDisabled();
+  expect(state.requests).toHaveLength(1);
+  await scan.click();
+  await run.click();
+  await page.route(
+    "**/dashboard/cleanup/run",
+    (r) => {
+      state.requests.push(r.request().postDataJSON());
+      state.last = {
+        state: "confirmation_pending",
+        automatic: false,
+        started_at: "2026-12-13T02:00:00Z",
+        confirmation_pending: true,
+        rules: { ...state.config, stale_threshold: 0.36 },
+      };
+      return r.abort();
+    },
+    { times: 1 },
+  );
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(section.getByRole("alert")).toContainText("Couldn’t confirm");
+  const result = section.locator(".cleanup-result");
+  await expect(result).toContainText("Manual cleanup · Awaiting confirmation");
+  await expect(result).toContainText("36%");
+  await expect(scan).toBeDisabled();
+  state.last = {
+    ...state.last,
+    state: "completed",
+    confirmation_pending: false,
+    checked: 10,
+    eligible: 1,
+    submitted: 1,
+    deprecated: 0,
+    challenged: 1,
+    unchanged: 0,
+    skipped: 0,
+  };
+  await expect(result).toContainText("1 observed challenged");
+  await expect(result).toContainText("may need more votes");
+  await expect(run).toBeDisabled();
+  expect(state.requests.map((r) => r.dry_run)).toEqual([true, true, false]);
+  expect(state.requests.at(-1).expected).toEqual({
+    config: state.config,
+    started_at: "",
+  });
 });

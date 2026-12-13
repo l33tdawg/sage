@@ -3111,6 +3111,7 @@ dialog.mx-import {
   gap: 8px;
   margin: 12px 0;
 }
+.cleanup-result,
 .cleanup-preview {
   margin-block: 16px;
   padding: 16px;
@@ -3130,6 +3131,7 @@ dialog.mx-import {
   padding-block: 5px;
   font-variant-numeric: tabular-nums;
 }
+.cleanup-result p,
 .cleanup-preview p {
   font-size: 13px;
   line-height: 1.5;

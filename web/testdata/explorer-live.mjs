@@ -15,10 +15,13 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
+const cleanup = process.argv[3] === "--cleanup";
 const health = process.argv[3] === "--health";
 const handoff = process.argv[3] === "--handoff";
-if (process.argv.length !== (handoff || health ? 4 : 3))
-  throw Error("Pass a built sage-gui path and optional --handoff or --health");
+if (process.argv.length !== (handoff || health || cleanup ? 4 : 3))
+  throw Error(
+    "Pass a built sage-gui path and optional --handoff, --cleanup or --health",
+  );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
 const nodes = [];
@@ -164,7 +167,10 @@ try {
   browser = await chromium.launch();
   await openPage(a);
   shutdown.signal.throwIfAborted();
-  if (health) {
+  if (cleanup) {
+    const { exerciseCleanup } = await import("./explorer-live-cleanup.mjs");
+    await exerciseCleanup(a, binary, restart);
+  } else if (health) {
     const { exerciseHealth } = await import("./explorer-live-health.mjs");
     await exerciseHealth(a, restart);
   } else if (handoff) {
