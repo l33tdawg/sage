@@ -77,7 +77,7 @@ test('CEREBRUM has a dependency-free bootstrap shell and sanitized failure state
     assert.match(apiSource, /if \(!res\.ok\) throw new Error\('memory statistics are temporarily unavailable'\)/,
         'a projection 503 must reject instead of becoming a plausible zero-memory payload');
     assert.match(appSource, /CEREBRUM refused to display an unverified or incomplete projection instead of pretending the brain is empty/);
-    assert.match(appSource, /\.catch\(\(\) => setAuthState\('error'\)\)/,
+    assert.match(appSource, /\.catch\(\(\) => \{\s*if \(!request\.signal\.aborted\) setAuthState\('error'\)/,
         'authentication preflight failures must not be treated as an unencrypted ready session');
     assert.doesNotMatch(appSource, /if auth check fails, assume no auth/);
 });
@@ -870,7 +870,8 @@ test('memory export is honest about plaintext and fresh-machine scope', () => {
         'backup copy must make the forgotten-memory boundary explicit');
     assert.doesNotMatch(settings, /window\.open\('\/v1\/dashboard\/export'/,
         'the old one-click export path must not bypass confirmation');
-    assert.match(settings, /You can import it on a new SAGE to recreate your memories/);
+    assert.match(settings, /Import creates new records for local memories only/);
+    assert.match(importPage, /Synchronized copies stay in the file/);
     assert.match(importPage, /Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored/,
         'the restore surface must repeat the memory-only backup boundary');
     assert.match(importPage, /Memories you chose to forget are not restored/,
@@ -1127,7 +1128,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'catalog rows must retain stale grants so they remain revocable');
     assert.match(appSource, /query\.endsWith\('\*'\).*name\.startsWith/s,
         'a filter such as tii* must use prefix matching');
-    assert.match(panel, /visibleRows\.forEach/,
+    assert.match(panel, /read: visibleRows\.filter[\s\S]*copy: visibleRows\.filter[\s\S]*clear: visibleRows\.filter/,
         'bulk changes must apply only to the filtered rows');
     assert.match(panel, /visibleSharedRows = visibleRows\.filter\(row => fedPermissionIsEnabled\(saved\[row\.domain\]\)\)/,
         'already-shared rows must be grouped from the persisted permission snapshot');
@@ -1152,8 +1153,8 @@ test('federation separates trust from directional per-domain RBAC', () => {
     assert.match(panel, /directionView === 'incoming' && html`<section class="fed-perm-section fed-perm-remote">/,
         'the remote matrix must only be mounted on the incoming tab');
     assert.match(panel, /This SAGE ← \$\{peerName\}/);
-    assert.match(panel, /visibleRows\.forEach/,
-        'render windowing must not narrow filtered bulk-action semantics');
+    assert.match(panel, /const bulkHint = hiddenLocalRowCount > 0[\s\S]*visibleRows.length === localRows.length/,
+        'bulk grants require a narrowed list with all matches shown');
     assert.match(appSource, /function fedCatalogMapsEqual\(a, b\)/);
     assert.match(panel, /setCatalog\(current => current !== null && fedCatalogMapsEqual\(current, nextCatalog\) \? current : nextCatalog\)/,
         'unchanged catalog polls must preserve object identity and skip table reconciliation');
@@ -1174,9 +1175,8 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'copy grants imply read');
     assert.match(panel, /field === 'read' && !enabling[\s\S]*nextPermission\.write = false;[\s\S]*nextPermission\.copy = false;/,
         'clearing read must clear dependent copy and any stale reserved Write bit');
-    assert.match(panel, /Write unavailable/);
-    assert.match(panel, /disabled=\$\{field === 'write'/,
-        'the reserved per-domain Write checkbox must stay disabled');
+    assert.doesNotMatch(panel, /\['read', 'write', 'copy'\]|allowVisible\('write'\)/,
+        'reserved Write must not appear as a sharing choice');
     assert.match(appSource, /write: false, copy: !!p\.copy/,
         'serialized snapshots must fail closed even if stale UI state carries a Write bit');
     assert.match(remoteSection, /Copy offered/);
@@ -1223,7 +1223,7 @@ test('federation agent membership stays administrative and message RBAC remains 
     assert.match(apiSource, /connections\/\$\{encodeURIComponent\(chainId\)\}\/pipe-contacts/);
     assert.match(apiSource, /agent_id: agentId, contact_id: contactId, accepting: !!accepting/,
         'a toggle must carry the exact agent and contact revision instead of a display handle');
-    assert.match(panel, /<h4>Share an agent’s memory<\/h4>/);
+    assert.match(panel, /<h4>Share an agent’s memory <\$\{HelpTip\} text="This shares memories in domains the agent owns/);
     assert.match(panel, /<\$\{FederationDirectory}/,
         'CEREBRUM must remain the administrative surface, not become a second inbox');
     assert.match(panel, /class="fed-memory-settings"/,
@@ -1247,8 +1247,10 @@ test('federation agent membership stays administrative and message RBAC remains 
 		'Share Agent must create a revision-bound exported-agent membership');
 	assert.doesNotMatch(panel, /fedPermissionsSet\(chain, fedPermissionSnapshot\(nextPermissions\)\)/,
 		'Share Agent must not synthesize manual domain rows for the agent-owned domain tree');
-	assert.match(panel, /if \(dirty\) \{[\s\S]*fedPermissionsSet\(chain, fedPermissionSnapshot\(draft\)\);[\s\S]*fedAgentExportSet\(chain, \{/,
-		'pending manual domain edits may save first, but exported membership remains the Share Agent authority');
+    const shareAgent = panel.slice(panel.indexOf('const chooseLocalPipeContact ='), panel.indexOf('const copyPipeContact ='));
+    assert.match(shareAgent, /No other drafts will be saved/);
+    assert.doesNotMatch(shareAgent, /fedPermissionsSet|await save\(/,
+        'sharing one agent must never save unrelated domain drafts');
 	assert.match(panel, /fedAgentExportSet\(chain, \{[\s\S]*state: 'paused',[\s\S]*expected_revision:/,
 		'Remove Agent must pause the exact exported-agent revision without rewriting manual domain shares');
     assert.match(appSource, /function mergeFedPipeContactGrant\(base, targeted = \[\]\)/);
@@ -1744,13 +1746,20 @@ test('embedding cutover happens before migration and controls expose accessible 
     assert.match(appSource, /Reranker \$\{rerankerOn \? 'on' : 'off'\}/);
 });
 
-test('contextual help flips below clipping-container top edges', () => {
-    const helpTip = appSource.slice(appSource.indexOf('function HelpTip('), appSource.indexOf('// SmartTooltipLayer'));
-    assert.match(helpTip, /popupRef/);
-    assert.match(helpTip, /getComputedStyle\(node\)/);
-    assert.match(helpTip, /auto\|scroll\|hidden\|clip/);
-    assert.match(helpTip, /popup\.getBoundingClientRect\(\)\.top < visibleTop \+ 8/);
-    assert.match(helpTip, /setBelow\(true\)/);
+test('contextual help escapes clipped rows and stays inside a narrow viewport', () => {
+    const source = appSource.slice(appSource.indexOf('function positionTip('), appSource.indexOf('function SmartTooltipLayer('));
+    const position = new Function('window', source + 'return positionTip;')({ innerWidth: 320, innerHeight: 500 });
+    assert.match(appSource, /\(dialog \|\| document\.body\)\.append\(popup\)/);
+    const popup = { style: {}, getBoundingClientRect: () => ({ width: 240, height: 80 }) };
+    for (const top of [4, 470]) {
+        position(popup, { dataset: {}, getBoundingClientRect: () =>
+            ({ top, bottom: top + 16, left: 298, right: 314, width: 16, height: 16 }) });
+        const y = parseFloat(popup.style.top);
+        const x = parseFloat(popup.style.left);
+        assert.ok(x >= 0 && x + 240 <= 320);
+        assert.ok(y >= 0 && y + 80 <= 500);
+        assert.ok(top === 4 ? y > top + 16 : y + 80 < top);
+    }
 });
 
 test('macOS tray focuses an existing CEREBRUM tab before opening a new one', () => {

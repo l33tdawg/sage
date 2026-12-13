@@ -1399,6 +1399,15 @@ function SmartTooltipLayer() {
             if (e.type === 'focusout' || !popup.isConnected) hide();
             else timer = setTimeout(hide, 140);
         };
+        // Setup dialogs handle Escape during document capture. Dismiss focused
+        // help first, without swallowing Escape for ordinary control hints.
+        const dismissFocusedHelp = e => {
+            if (e.key !== 'Escape' || !popup.isConnected ||
+                !active?.matches('.help-tip-trigger:focus')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            hide();
+        };
         const key = e => {
             if (e.key === 'Escape' && active) {
                 if (popup.isConnected) e.preventDefault();
@@ -1419,6 +1428,7 @@ function SmartTooltipLayer() {
             [document, 'mouseover', enter], [document, 'mouseout', leave],
             [document, 'focusin', enter], [document, 'focusout', leave],
             [document, 'pointerdown', dismiss, true], [document, 'click', click],
+            [window, 'keydown', dismissFocusedHelp, true],
             [document, 'keydown', key], [window, 'scroll', dismiss, true],
             [window, 'resize', hide],
         ];
@@ -7655,7 +7665,7 @@ function ImportPage({ sse }) {
                         </svg>
                     </div>
                     <h3>SAGE Backup</h3>
-                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Content and domains are submitted as new memories. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored.</p>
+                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Only memories owned by the SAGE that made the backup become new records here. Synchronized copies stay in the file. To receive them again, set up sync with their owner. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored.</p>
                     <span class="provider-file-type">.jsonl</span>
                 </div>
             </div>
@@ -17848,8 +17858,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     // moves after Save confirms the new sharing state.
     const visibleSharedRows = visibleRows.filter(row => fedPermissionIsEnabled(saved[row.domain]));
     const visibleUnsharedRows = visibleRows.filter(row => !fedPermissionIsEnabled(saved[row.domain]));
-    // Render a bounded prefix while retaining the complete filtered set for
-    // bulk actions. Already-shared (including stale/revoke-only) rows stay
+    // Already-shared (including stale/revoke-only) rows stay
     // ahead of unshared rows so an existing grant is never hidden merely by a
     // large local inventory.
     const renderedSharedRows = visibleSharedRows.slice(0, localRowLimit);
@@ -17896,25 +17905,25 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         });
     };
 
-    // Bulk operations are deliberately scoped to visibleRows, so filtering for
-    // "tii*" and clicking Allow copy cannot touch unrelated domains.
-    const allowVisible = (field) => {
-        if (field === 'write') return;
-        setDraft(current => {
-            const next = { ...current };
-            visibleRows.forEach(row => {
-                if (!row.canShare) return;
-                const permission = { ...(next[row.domain] || { read: false, write: false, copy: false }), [field]: true };
-                if (field === 'copy') permission.read = true;
-                next[row.domain] = permission;
-            });
-            return next;
-        });
+    const bulkHint = hiddenLocalRowCount > 0
+        ? 'Show all matches or narrow the list before changing several domains.'
+        : visibleRows.length === localRows.length
+            ? 'Filter to a smaller set to allow access in bulk, or choose domains individually.'
+            : '';
+    const targets = {
+        read: visibleRows.filter(row => row.canShare && !draft[row.domain]?.read),
+        copy: visibleRows.filter(row => row.canShare && !draft[row.domain]?.copy),
+        clear: visibleRows.filter(row => fedPermissionIsEnabled(draft[row.domain])),
     };
-    const clearVisible = () => {
+    const bulkDisabled = action => busy || !targets[action].length ||
+        (action === 'clear' ? hiddenLocalRowCount > 0 : !!bulkHint);
+    const applyBulk = action => {
+        if (bulkDisabled(action)) return;
         setDraft(current => {
             const next = { ...current };
-            visibleRows.forEach(row => { next[row.domain] = { read: false, write: false, copy: false }; });
+            for (const { domain } of targets[action]) {
+                next[domain] = { read: action !== 'clear', write: false, copy: action === 'copy' };
+            }
             return next;
         });
     };
@@ -18364,12 +18373,11 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     ${row.meta && !row.canShare ? html`<span class="fed-perm-tag blocked">not shareable</span>` : ''}
                 </span>
             </div>
-            ${['read', 'write', 'copy'].map(field => html`<label class="fed-perm-cell" role="cell" key=${field}>
+            ${['read', 'copy'].map(field => html`<label class="fed-perm-cell" role="cell" key=${field}>
                 <input type="checkbox"
                     aria-label="Allow ${peerName} to ${field} ${row.domain}"
                     checked=${!!permission[field]}
-                    disabled=${field === 'write' || busy || (!row.canShare && !permission[field])}
-                    title=${field === 'write' ? 'A peer cannot add or modify your originals' : ''}
+                    disabled=${busy || (!row.canShare && !permission[field])}
                     onChange=${() => togglePermission(row, field)} />
             </label>`)}
         </div>`;
@@ -18449,7 +18457,8 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             <div class="fed-perm-section-head">
                 <div>
                     <h4>This SAGE → ${peerName}</h4>
-                    <p>Read lets ${peerName} look up memories live. Copy includes Read and lets them keep and back up synchronized copies if they opt in. Clearing Read also clears Copy. These choices cover subdomains. Agent exports can grant Read separately.</p>
+                    <p>Your originals stay here. ${peerName} cannot add or change memories here. Read allows live lookup. A Copy offer includes Read and lets them keep and back up copies if they choose Save here.</p>
+                    <p>Each domain includes current and future topics below it. Clearing Read also clears Copy. <${HelpTip} text="This stops sharing through this rule after you save. It cannot erase earlier copies or backups. Check broader domains, shared agents and groups for other ways to read." /></p>
                 </div>
             </div>
             <div class="fed-perm-actions fed-perm-actions-top">
@@ -18463,34 +18472,32 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     aria-label="Filter existing domains"
                     onInput=${e => { setLocalRowLimit(fedPermissionRenderBatch); setFilter(e.target.value); }} />
                 <div class="fed-perm-bulk" aria-label="Apply permission to visible domains">
-                    <button class="btn" disabled=${busy || visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('read')}>Allow read</button>
-                    <button class="btn" disabled title="A peer cannot add or modify your originals">Write unavailable</button>
-                    <button class="btn" disabled=${busy || visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('copy')}>Allow copy</button>
-                    <button class="btn" disabled=${busy || visibleRows.length === 0} onClick=${clearVisible}>Clear visible</button>
+                    ${[['read', 'Allow read'], ['copy', 'Offer copy'], ['clear', 'Clear access']].map(([action, label]) => html`<button key=${action} type="button" class="btn"
+                        disabled=${bulkDisabled(action)} onClick=${() => applyBulk(action)}>${label} (${targets[action].length})</button>`)}
                 </div>
             </div>
-            <div class="fed-perm-count muted">${renderedLocalCount} of ${visibleRows.length} matching domains shown (${localRows.length} total). Bulk actions affect all ${visibleRows.length} matching domains.</div>
+            <div class="fed-perm-count muted" role="status">Showing ${renderedLocalCount} of ${visibleRows.length} matches (${localRows.length} total). ${bulkHint || 'Counts show how many domains would change. Review before saving.'}</div>
             <div class="fed-perm-table" role="table" aria-label=${`Domains this computer shares with ${peerName}`}>
             <div class="fed-perm-grid fed-perm-grid-head" role="row">
-                <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offer</span>
+                <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Copy offer</span>
             </div>
             ${visibleRows.length === 0 && html`<div class="fed-perm-empty muted">${localRows.length ? 'No existing domains match this filter.' : 'This SAGE has no domains available to share yet.'}</div>`}
             ${renderedSharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label=${`Already shared with ${peerName}`}>
                 <div class="fed-perm-grid fed-perm-group-head shared" role="row">
-                    <span role="columnheader" aria-colspan="4"><strong>Already shared with ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                    <span role="columnheader" aria-colspan="3"><strong>Already shared with ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
                 </div>
                 ${renderedSharedRows.map(renderLocalPermissionRow)}
             </div>`}
             ${renderedUnsharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label="Not shared">
                 <div class="fed-perm-grid fed-perm-group-head" role="row">
-                    <span role="columnheader" aria-colspan="4"><strong>Not shared</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                    <span role="columnheader" aria-colspan="3"><strong>Not shared</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
                 </div>
                 ${renderedUnsharedRows.map(renderLocalPermissionRow)}
             </div>`}
             </div>
             ${hiddenLocalRowCount > 0 && html`<div class="fed-perm-more">
-                <button class="btn" onClick=${() => setLocalRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenLocalRowCount)} more domains</button>
-                <span class="muted">${hiddenLocalRowCount} matching domains not rendered yet. Search narrows the complete catalog.</span>
+                <button class="btn" onClick=${() => setLocalRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenLocalRowCount)} more ${hiddenLocalRowCount === 1 ? 'domain' : 'domains'}</button>
+                <span class="muted">${hiddenLocalRowCount} more matches. Filter by name to narrow the list.</span>
             </div>`}
             ${err && html`<div class="fed-err fed-perm-error" role="alert">${err}</div>`}
             <div class="fed-perm-actions">
@@ -18506,7 +18513,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             <div class="fed-perm-section-head">
                 <div>
                     <h4>${peerName} → this SAGE</h4>
-                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here to sync a local copy that can be backed up. The original stays on their network.</p>
+                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here to keep a copy you can back up. Only ${peerName} controls the original. <${HelpTip} text="If you turn off Save here and save your changes, new copies stop arriving. Existing copies and backups remain. A live lookup alone adds nothing to your backup." /></p>
                 </div>
                 <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
             </div>
@@ -18533,7 +18540,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             ${remoteRows.length > 0 && html`<div>
                 <div class="fed-perm-table" role="table" aria-label=${`Domains ${peerName} shares with this computer`}>
                 <div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-grid-head" role="row">
-                    <span role="columnheader">Their domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offered</span><span role="columnheader">Save here</span>
+                    <span role="columnheader">Their domain</span><span role="columnheader">Read</span><span role="columnheader">Copy offered</span><span role="columnheader">Save here</span>
                 </div>
                 ${renderedRemoteRows.map(([domain, permission]) => {
                     const subscribed = subscribeDraft.includes(domain);
@@ -18542,7 +18549,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                         <strong>${domain}</strong>
                         ${!remotePaused && !permission.copy && retained.has(domain) && html`<span class="fed-perm-domain-meta"><span class="fed-perm-tag stale">${subscribed ? 'copy no longer offered — remove only' : 'removal pending'}</span></span>`}
                     </div>
-                    ${['read', 'write', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
+                    ${['read', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
                         <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
                     </span>`)}
                     <label class="fed-perm-cell" role="cell">
@@ -18556,7 +18563,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 </div>
                 ${hiddenRemoteRowCount > 0 && html`<div class="fed-perm-more">
                     <button class="btn" onClick=${() => setRemoteRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenRemoteRowCount)} more offered domains</button>
-                    <span class="muted">${hiddenRemoteRowCount} offered domains not rendered yet. Saved choices remain first.</span>
+                    <span class="muted">${hiddenRemoteRowCount} more offered domains. Saved choices remain first.</span>
                 </div>`}
                 <div class="fed-perm-actions">
                     <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>

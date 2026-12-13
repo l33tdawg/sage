@@ -5795,7 +5795,13 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
           },
           readiness: { ready: true },
           "shareable-domains": {
-            domains: [{ domain: "review", can_share: true }],
+            domains: [
+              { domain: "review", can_share: true },
+              ...Array.from({ length: 76 }, (_, i) => ({
+                domain: "project-" + i,
+                can_share: i !== 10,
+              })),
+            ],
           },
           "connections/south/status": {
             reachable: true,
@@ -5816,6 +5822,36 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   await button(/Pair independent SAGE networks/).click();
   await page.locator(".fed-conn-expand").click();
   await page.locator(".fed-memory-settings > summary").click();
+  const filter = page.getByLabel("Filter existing domains");
+  const offer = button(/^Offer copy \(/);
+  await expect(page.getByText(/Your originals stay here/)).toBeVisible();
+  await page
+    .getByText(/Each domain includes current and future topics/)
+    .getByRole("button", { name: "More information" })
+    .focus();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "cannot erase earlier copies or backups",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await filter.fill("project*");
+  await expect(offer).toBeDisabled();
+  await button("Show 1 more domain").click();
+  await expect(offer).toBeEnabled();
+  await filter.fill("*");
+  await button("Show 2 more domains").click();
+  await expect(offer).toBeDisabled();
+  await filter.fill("project-1*");
+  await expect(offer).toHaveText("Offer copy (10)");
+  await offer.click();
+  await expect(page.getByLabel("Allow South to read project-11")).toBeChecked();
+  await expect(
+    page.getByLabel("Allow South to copy project-10"),
+  ).not.toBeChecked();
+  await filter.fill("review");
+  await expect(page.getByLabel("Allow South to read review")).not.toBeChecked();
+  await button("Discard changes").click();
+  expect(writes).toEqual([]);
   await page.getByLabel("Allow South to read review").check();
   await button("Save what I share").click();
   const grantReview = page.getByRole("alertdialog");

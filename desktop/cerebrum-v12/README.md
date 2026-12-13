@@ -66,6 +66,8 @@ For two independent networks, choose **Federated networks** on both computers. *
 
 Choose a connection, then **Your agents**. Check the tool and ID for each project, even if the same person uses both. **Show matching** selects current matches only. **Show all agents** also includes future enrollments and requires confirmation at save. Look under **Agents on …** for the contacts the other network makes visible. Discovery does not grant memory access.
 
+To change several sharing rules together, filter by name and show all matches. **Allow read** and **Offer copy** require a smaller list than the full catalog. The number beside each action counts rules that would change. A single rule can still include many topics. Check **Unsaved changes** before saving, including edits made under another filter.
+
 **Saved domain grants** shows the last reported settings in both directions. Use **How access works** to compare roles, profiles and classification. For example, to share a project with another department, use **Manage sharing** and select only the project domain. A department-wide grant includes future child domains. Neither Read nor Copy lets the other network write to your original. To withdraw a grant, clear Read and save. Check parent domains, separate agent exports and group sharing too. The connection stays paired. To check incoming access, open the connection and choose **Who can read from …?**
 
 1. Open **Check a domain across agents** and enter a topic such as `finance.payroll`. The counts show saved limits here. **No local block** does not mean the other network shares this topic or that the agent has clearance.
