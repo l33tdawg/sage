@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +22,7 @@ import (
 	"github.com/cometbft/cometbft/privval"
 	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
 	cmttypes "github.com/cometbft/cometbft/types"
+	"github.com/go-chi/chi/v5"
 	sageabci "github.com/l33tdawg/sage/internal/abci"
 	"github.com/l33tdawg/sage/internal/governance"
 	"github.com/l33tdawg/sage/internal/store"
@@ -73,6 +78,12 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 	var peers []string
 	var nodes []*SageNodeController
 	var projections []*store.SQLiteStore
+	var dashboard *web.DashboardHandler
+	browserMode := os.Getenv("SAGE_QUORUM_BROWSER")
+	browser := browserMode != ""
+	if browser {
+		require.Contains(t, []string{"chromium", "webkit"}, browserMode)
+	}
 	for _, home := range homes {
 		cfg := vendoredCometConfig(home)
 		require.NoError(t, doc.SaveAs(cfg.GenesisFile()))
@@ -87,6 +98,20 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 		app, bs, projection := openVendoredTestApp(t, filepath.Join(home, "badger"), filepath.Join(home, "projection.db"))
 		t.Cleanup(func() { projection.Close(); bs.CloseBadger() })
 		require.NoError(t, app.SetExpectedGovernanceDelegationDomain(doc.ChainID))
+		if browser && home == homes[3] {
+			t.Setenv("SAGE_UI_DIR", "")
+			rpc := fmt.Sprintf("127.0.0.1:%d", freeLocalPort(t))
+			cfg.RPC.ListenAddress = "tcp://" + rpc
+			require.NoError(t, projection.SetPreference(t.Context(), "onboarding_done", "1"))
+			dashboard = web.NewDashboardHandler(projection, "quorum-test")
+			dashboard.CometBFTRPC = "http://" + rpc
+			dashboard.BadgerStore = bs
+			dashboard.AdminSigningKey = signers[0]
+			dashboard.AppV23ActiveFn = app.IsAppV23ActiveForNextTx
+			dashboard.AppV26ActiveFn = app.IsAppV26ActiveForNextTx
+			dashboard.AppV30ActiveFn = app.IsAppV30ActiveForNextTx
+			dashboard.LineageChainID = doc.ChainID
+		}
 		controller := startVendoredCometTestNodeWithConfig(t, cfg, home, app)
 		t.Cleanup(func() {
 			if err := controller.StopChain(); err != nil {
@@ -98,6 +123,9 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 	}
 	observer := nodes[3]
 	events := web.NewSSEBroadcaster()
+	if browser {
+		dashboard.SSE = events
+	}
 	client := events.Subscribe()
 	defer events.Unsubscribe(client)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -187,6 +215,11 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 		return commitRaw(raw)
 	}
 	target := roster[3].ValidatorID
+	var checkpoint func(string)
+	if browser {
+		checkpoint = watchQuorumBrowser(t, dashboard, browserMode)
+		checkpoint("ready")
+	}
 	proposal := govern(0, &tx.ParsedTx{Type: tx.TxTypeGovPropose, GovPropose: &tx.GovPropose{
 		Operation: tx.GovOpRemoveValidator, TargetID: target, Reason: "Retire test validator",
 	}})
@@ -212,6 +245,9 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 		return record
 	}
 	require.Nil(t, lookup(governance.StatusVoting).ExecutedHeight)
+	if browser {
+		checkpoint("voting " + id)
+	}
 	for _, i := range []int{1, 2} {
 		check(govern(i, &tx.ParsedTx{Type: tx.TxTypeGovVote, GovVote: &tx.GovVote{ProposalID: id, Decision: tx.VoteDecisionAccept}}), dashboardProposalChange{"vote", id})
 	}
@@ -235,8 +271,57 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 				require.Equal(t, height, view.BlockHeight)
 				require.Equal(t, want.Hash(), cmttypes.NewValidatorSet(view.Validators).Hash())
 			}
+			if browser {
+				checkpoint(fmt.Sprintf("verified %d %s", effective, target))
+			}
 			return
 		}
 	}
 	t.Fatal("validator change did not take effect")
+}
+
+// Only run when explicitly requested: the default race suite needs no browser.
+// The child reports what it observed, never receives the expected proposal ID
+// or block heights. Disconnect its stream before stopping the observer.
+func watchQuorumBrowser(t *testing.T, dashboard *web.DashboardHandler, mode string) func(string) {
+	t.Helper()
+	router := chi.NewRouter()
+	dashboard.RegisterRoutes(router)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		router.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		server.CloseClientConnections()
+		server.Close()
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	cmd := exec.CommandContext(ctx, "node", "testdata/explorer-quorum.mjs", server.URL)
+	if mode == "webkit" {
+		cmd = exec.CommandContext(ctx, "swift", "testdata/explorer.swift", server.URL+"/ui/#/explore", "--quorum")
+	}
+	cmd.Dir = "../../web"
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		cancel()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	})
+	scanner := bufio.NewScanner(out)
+	return func(expected string) {
+		t.Helper()
+		require.True(t, scanner.Scan(), "browser stopped before %s", expected)
+		require.Equal(t, expected, scanner.Text())
+		t.Logf("browser: %s", expected)
+		if strings.HasPrefix(expected, "verified ") {
+			require.NoError(t, cmd.Wait())
+		}
+	}
 }
