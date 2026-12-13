@@ -1778,6 +1778,14 @@
     await until("live activity uses verified memory and event counts", () =>
       ["Memory committed · Cedar", "Block minted · #42", "Proposal submitted", "Memory recall · 2 results", "Message queued"]
         .every(label => feed.textContent.includes(label)) && !feed.textContent.includes("unverified text"));
+    const offMapSource = await until("inspect a submission outside the graph", () =>
+      feed.querySelector('[aria-label^="Check for source trail"]'));
+    offMapSource.focus();
+    offMapSource.click();
+    await until("off-map submission verified against local ledger", () =>
+      find(".mx-trail")?.textContent.includes("Accepted the historical review"));
+    find(".mx-trail .mx-actions button:last-child").click();
+    await until("back to submission", () => document.activeElement === offMapSource);
     const liveCategory = feed.querySelector('[aria-label="Filter live activity"]');
     function liveFilter(value) {
       liveCategory.value = value;

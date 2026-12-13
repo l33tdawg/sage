@@ -316,6 +316,9 @@ event: task
 data: {"type":"task","memory_id":"handoff"}
 
 event: remember
+data: {"type":"remember","memory_id":"off-map-filing","content":"unverified text"}
+
+event: remember
 data: {"type":"remember","memory_id":"live","content":"unverified text"}
 
 `)

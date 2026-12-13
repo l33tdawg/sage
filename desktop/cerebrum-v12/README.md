@@ -16,7 +16,7 @@ On a message notification, choose **Search near this time**. The log doesn’t r
 
 History is ordered by send time, so a new reply to an old request can be on an older page. Choose **Search older messages** to keep looking with the time and text filters, or clear the time checkbox to widen the search. Opening history doesn’t claim a message or confirm that it was read.
 
-Choose **View source trail** on a committed memory to check its ledger record, contributors and citations. This option appears only when the notification matches a committed memory loaded from this SAGE. Opening it checks access again and pauses timeline playback without changing your search or date. Close the trail to return to the notification, or to **Live activity** if newer events have pushed it out of the log.
+Choose **View source trail** on a committed memory to check its ledger record, contributors and citations. If the submission isn’t in the loaded map, choose **Check for source trail** to look it up by ID on this SAGE. A submission can still be pending or unavailable to you. Choose **Refresh** to check again. This lookup doesn’t add the record to the map. Opening it checks access again and pauses timeline playback without changing your search or date. Close the trail to return to the notification, or to **Live activity** if newer events have pushed it out of the log.
 
 A queued message does not confirm delivery. **Memory submitted** changes to **Memory committed** when the explorer can match the ID to a committed memory you can see. The log omits message bodies, memory text and search queries.
 

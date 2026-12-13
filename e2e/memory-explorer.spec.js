@@ -2181,6 +2181,55 @@ test("live messages search by arrival time without guessing an ID or losing olde
   await expect(search).toHaveCount(0);
 });
 
+test("live submission beyond the loaded graph requires an explicit exact source read", async ({ page }) => {
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.evaluate(() => window.feed.onopen());
+  const feed = page.locator(".mx-live-feed");
+  await feed.locator(".mx-live-toggle").click();
+  const reads = [];
+  await page.route("**/dashboard/memory/*/lineage", route => {
+    reads.push(new URL(route.request().url()).pathname);
+    if (reads.length === 1) return route.fulfill({ status:404 });
+    const mismatch = reads.length === 2;
+    return route.fulfill({ json: {
+      chain_id:"local", sources:[], derivatives:[], signers:[],
+      record:{ id:mismatch ? "1" : "beyond", author:"Mira", domain:"Design", status:"committed",
+        content:mismatch ? "Unrelated filing" : "Confirmed off-map record", content_hash:"c".repeat(64) },
+    } });
+  });
+  await page.evaluate(() => {
+    for (const memory_id of ["beyond", "../other", "", "a".repeat(129)]) {
+      window.feed.dispatchEvent(new MessageEvent("remember", {
+        data:JSON.stringify({ memory_id, content:"Unverified body" }),
+      }));
+    }
+  });
+  await expect(feed.locator("ol li")).toHaveCount(4);
+  const check = feed.getByRole("button",{name:/Check for source trail/});
+  await expect(check).toHaveCount(1);
+  expect(reads).toEqual([]);
+  await check.press("Enter");
+  const trail = page.getByRole("dialog",{name:"Source trail"});
+  await expect(trail.getByRole("alert")).toContainText("pending or unavailable");
+  const refresh = trail.getByRole("button",{name:"Refresh",exact:true});
+  await refresh.press("Enter");
+  await expect.poll(() => reads.length).toBe(2);
+  await expect(trail.getByRole("alert")).toBeVisible();
+  await expect(trail).not.toContainText("Unrelated filing");
+  await refresh.press("Enter");
+  await expect(trail).toContainText("Confirmed off-map record");
+  await expect(page.locator("body")).not.toContainText("Unverified body");
+  await expect(feed).not.toContainText("Memory committed");
+  await page.keyboard.press("Escape");
+  await expect(check).toBeFocused();
+  await check.press("Enter");
+  await expect(trail).toContainText("Confirmed off-map record");
+  await send("access");
+  await expect(trail).toHaveCount(0);
+  await expect(check).toHaveCount(0);
+  expect(reads).toEqual(Array(4).fill("/v1/dashboard/memory/beyond/lineage"));
+});
+
 test("live activity checks a committed source outside the filtered map and retires it on access change", async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 770 });
   const send = await liveShell(page, r => r.fulfill({ json: graph }));

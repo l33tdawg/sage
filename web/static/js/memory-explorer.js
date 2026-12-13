@@ -416,9 +416,12 @@ function Workspace({
         return;
       }
       const record = snapshot.entries.find(n => n.id === id);
-      if (!record) return;
+      if (!record && !id) return;
       setPlay(false);
-      setRequest({ kind: "sources", record, fromActivity: true, returnFocus });
+      // Keep off-map lookups separate from graph records. SourceTrail
+      // checks the requested ID directly and pins the first verified hash.
+      setRequest({ kind: "sources", record, lookupID: record ? undefined : id,
+        inspection: ++liveInspection.current, fromActivity: true, returnFocus });
     };
     return () => { activityInspect.current = null; };
   }, [snapshot]);
@@ -1010,6 +1013,8 @@ function Workspace({
                     />`
                   : request.kind === "sources"
                     ? !setupOpen && html`<${SourceTrail}
+                        key=${request.inspection}
+                        lookupID=${request.lookupID}
                         sse=${sse}
                         record=${request.record}
                         resumePath=${request.resumePath}

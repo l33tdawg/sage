@@ -310,8 +310,13 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
   function action(e) {
     if (expanded && e.block?.effective) return rosterAction(e.block.effective);
     const messages = e.group === "Messages";
-    if (!expanded || !snapshot || (!messages && !e.taskID && !records.has(e.key))) return null;
-    const label = e.taskID ? "View ownership" : messages ? "Search near this time" : "View source trail";
+    const loaded = records.has(e.key);
+    // A submission may be pending or outside the bounded graph. Its ID
+    // can start a local check, but never establishes visibility or status.
+    const checkable = e.key && /^[A-Za-z0-9_-]{1,128}$/.test(e.key);
+    if (!expanded || !snapshot || (!messages && !e.taskID && !loaded && !checkable)) return null;
+    const label = e.taskID ? "View ownership" : messages ? "Search near this time"
+      : loaded ? "View source trail" : "Check for source trail";
     return html`<button type="button"
       aria-label=${label + " · " + describe(e) + " · " + e.at.toLocaleTimeString()}
       onClick=${event => {

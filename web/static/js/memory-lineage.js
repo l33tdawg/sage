@@ -962,7 +962,7 @@ export async function readSource(target, signal, reveal = false) {
     throw Error("Task unavailable");
   return data.record;
 }
-function SourceTrail({ record, close, sse, review, resumePath }) {
+function SourceTrail({ record, lookupID, close, sse, review, resumePath }) {
   const dialog = useRef(),
     title = useRef();
   const [inspection, search] = useState(null);
@@ -971,7 +971,7 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
   const trigger = useRef(),
     networkTrigger = useRef(),
     restore = useRef(resumePath ? networkTrigger : null);
-  const [path, setPath] = useState(resumePath || [{ id: record.id }]);
+  const [path, setPath] = useState(resumePath || [{ id: lookupID || record.id }]);
   const [state, setState] = useState({ loading: true });
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -1097,7 +1097,9 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
                 : state.error
                   ? html`<p role="alert">
                       ${state.citation ? "Couldn’t recheck the citation and its source." : state.interrupted ? "The source trail changed or couldn’t be verified." : "Couldn’t verify this source trail."}
-                      Check the connection and access, then refresh.
+                      ${lookupID && path.length === 1 && !state.interrupted && !state.citation
+                        ? "A submission may still be pending or unavailable to you. Refresh to check again."
+                        : "Check the connection and access, then refresh."}
                     </p>`
                   : html`<${TrailBody}
                       sse=${sse}
