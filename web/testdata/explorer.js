@@ -7,9 +7,9 @@
     [...document.querySelectorAll("button")].find(
       (el) => el.textContent.trim() === label && !el.disabled,
     );
-  async function until(label, condition) {
+  async function until(label, condition, timeout = 8000) {
     report("Checking: " + label);
-    const deadline = performance.now() + 8000;
+    const deadline = performance.now() + timeout;
     while (performance.now() < deadline) {
       const value = condition();
       if (value) return value;
@@ -1050,6 +1050,31 @@
     button("Older messages").click();
     await until("original sent message", () =>
       historyDialog()?.textContent.includes("Original evaluation"),
+    );
+    const retained = historyDialog().querySelector("details");
+    retained.querySelector("summary").click();
+    if (!retained.open || !retained.textContent.includes("fixture-000"))
+      throw Error("Missing original completion");
+    const purge = await fetch("/fixture/purge-completed", { method: "POST" });
+    if (purge.status !== 204) throw Error("Fixture retention sweep failed");
+    await until(
+      "retention removes open sent message",
+      () =>
+        historyDialog()?.querySelector('[role="alert"]') &&
+        !retained.isConnected,
+      27000,
+    );
+    if (historyDialog().textContent.includes("Original evaluation"))
+      throw Error("Purged message still visible");
+    const retryHistory = [...historyDialog().querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "Try again",
+    );
+    retryHistory.click();
+    await until(
+      "same sent cursor after retention",
+      () =>
+        historyDialog()?.textContent.includes("Older messages") &&
+        historyDialog().textContent.includes("No matching messages"),
     );
     historyDialog().close();
     await until(

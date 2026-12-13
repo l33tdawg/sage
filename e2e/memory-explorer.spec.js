@@ -3118,6 +3118,113 @@ test("delivery monitor rechecks after reconnect and never replaces a draft, open
   await expect(totals).toHaveCount(0);
 });
 
+test("held history rechecks the exact older page while paused without replacing evidence", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  const requests = [];
+  let removed = false;
+  const held = {
+    pipe_id: "old",
+    from_agent: "Atlas",
+    payload: "Filed evidence",
+    status: "completed",
+  };
+  await page.route("**/dashboard/pipeline?**", (r) => {
+    const params = Object.fromEntries(new URL(r.request().url()).searchParams);
+    requests.push(params);
+    const older = params.cursor === "before";
+    return r.fulfill({
+      json: {
+        status: params.status,
+        items: older
+          ? removed
+            ? []
+            : [held]
+          : [{ ...held, pipe_id: "latest" }],
+        has_more: !older,
+        next_cursor: older ? "" : "before",
+      },
+    });
+  });
+  await page.getByText("Search messages", { exact: true }).click();
+  const dialog = page.locator("dialog.mx-evidence");
+  await dialog.getByLabel("Delivery status").selectOption("completed");
+  await dialog.getByText("Pause updates").click();
+  await dialog.getByRole("searchbox").fill("Filed");
+  await dialog.getByText("Search older messages", { exact: true }).click();
+  await dialog.locator("summary").press("Enter");
+  await expect(dialog.locator("details[open]")).toContainText("Filed evidence");
+  await page.clock.fastForward(15500);
+  await expect.poll(() => requests.length).toBe(4);
+  await expect(dialog.locator("summary")).toBeFocused();
+  await expect(dialog.locator("details[open]")).toHaveCount(1);
+  removed = true;
+  await page.clock.fastForward(15500);
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Filed evidence");
+  expect(requests.slice(2)).toEqual(
+    Array(3).fill({
+      history: "1",
+      limit: "25",
+      cursor: "before",
+      status: "completed",
+    }),
+  );
+  await dialog
+    .getByRole("button", { name: "Try again", exact: true })
+    .press("Enter");
+  await expect(dialog.getByRole("searchbox")).toHaveValue("Filed");
+  expect(requests.at(-1)).toEqual(requests[2]);
+  await expect(dialog.locator("details")).toHaveCount(0);
+  await expect(dialog.getByLabel("Delivery status")).toHaveValue("completed");
+});
+test("disconnect removes held messages without destroying or sending the note draft", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const writes = [];
+  await page.route("**/dashboard/pipeline?**", (r) =>
+    r.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: "held",
+            from_agent: "Mira",
+            payload: "Retained text",
+            status: "pending",
+          },
+        ],
+        has_more: false,
+      },
+    }),
+  );
+  await page.route("**/pipeline/recipients", (r) =>
+    r.fulfill({
+      json: { agents: [{ agent_id: "one", name: "Mira", provider: "test" }] },
+    }),
+  );
+  await page.route("**/pipeline/send", (r) => {
+    writes.push(r.request().method());
+    return r.abort();
+  });
+  await page.getByText("Search messages", { exact: true }).click();
+  const dialog = page.locator("dialog.mx-evidence");
+  await dialog.locator("summary").click();
+  await dialog.getByText("New note").click();
+  const body = page.locator(".mx-note textarea");
+  await body.fill("Not ready yet");
+  await page.evaluate(() => window.feed.onerror());
+  await expect(dialog.locator("details")).toHaveCount(0);
+  await expect(dialog).not.toContainText("Retained text");
+  await expect(body).toBeFocused();
+  await expect(body).toHaveValue("Not ready yet");
+  await page.keyboard.press("Escape");
+  await expect(dialog.getByRole("heading")).toBeFocused();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(writes).toEqual([]);
+});
 test("polling pauses, handles unverified totals and drops a late refresh on inspection", async ({
   page,
 }) => {
@@ -3144,10 +3251,21 @@ test("polling pauses, handles unverified totals and drops a late refresh on insp
     return r.fulfill({
       json: {
         items: [
+          // The passive check sees a new arrival alongside the held row.
+          ...(n === 3
+            ? [
+                {
+                  pipe_id: "arrival",
+                  from_agent: "Mira",
+                  payload: "Incoming",
+                  status: "pending",
+                },
+              ]
+            : []),
           {
             pipe_id: "msg",
             from_agent: "Mira",
-            payload: "Version " + n,
+            payload: "Version " + (n === 3 ? 1 : n),
             status: "pending",
           },
         ],
@@ -3170,12 +3288,14 @@ test("polling pauses, handles unverified totals and drops a late refresh on insp
   await returned;
   await expect(dialog).toContainText("444 retained");
   await page.clock.fastForward(11000);
-  await expect(dialog).toContainText("Only totals update");
+  await expect(dialog).toContainText("Totals and access checks continue");
+  await expect.poll(() => reads).toBe(3);
+  await expect(dialog).not.toContainText("Incoming");
   await expect(dialog.locator("details[open]")).toContainText("Version 1");
   await dialog.locator("summary").click();
   await dialog.getByRole("searchbox").focus();
   await page.clock.fastForward(11000);
-  await expect(dialog.locator("details")).toContainText("Version 3");
+  await expect(dialog.locator("details")).toContainText("Version 4");
 });
 
 test("agent history preserves direction, identity, keyboard return and remote provenance across pages", async ({
@@ -6400,18 +6520,25 @@ test("source trail searches full off-map text and replies, rechecks pages and re
     await expect(d.locator("details[open]").getByText(label)).toBeVisible();
   await expect(d.getByRole("searchbox")).toHaveValue("Follow");
   expect(reads).toBe(5);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Follow up");
+  await d.getByRole("button", { name: "Try again" }).press("Enter");
+  await expect(d.getByRole("searchbox")).toHaveValue("Follow");
+  await expect(d.locator("details")).toContainText("Reply mentions memory ID");
+  expect(reads).toBe(7);
   await d.getByLabel("Delivery status").selectOption("completed");
   await expect(d.getByLabel("Delivery status")).toBeFocused();
   await expect(d.getByRole("searchbox")).toHaveValue("Follow");
   await expect(d.locator("summary")).toHaveCount(1);
-  expect(reads).toBe(7);
+  expect(reads).toBe(9);
   await d.getByText("Back to source trail").click();
   await expect(search).toBeFocused();
   await expect(d.locator(".mx-full-record")).toContainText(pipeId);
   denied = true;
   await search.click();
   await expect(d.getByRole("alert")).toBeVisible();
-  expect(pages).toBe(3);
+  expect(pages).toBe(4);
   await d.getByText("Back to source trail").click();
   await expect(d.getByRole("alert")).toContainText("source trail");
   await expect(d).not.toContainText(pipeId);

@@ -39,7 +39,7 @@ if profile {
     print("WebKit \(Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") ?? "unknown") · scale \(window.backingScaleFactor) · screen maximum \(window.screen?.maximumFramesPerSecond ?? 0) Hz")
 }
 view.load(URLRequest(url: URL(string: CommandLine.arguments[1])!))
-DispatchQueue.main.asyncAfter(deadline: .now() + 35) {
+DispatchQueue.main.asyncAfter(deadline: .now() + (profile ? 35 : 62)) {
     print("FAIL: WebKit timed out")
     exit(1)
 }

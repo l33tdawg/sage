@@ -424,6 +424,7 @@ async function messagePage(
     if (
       !Array.isArray(items) ||
       items.length > limit ||
+      new Set(items.map((m) => m?.pipe_id)).size !== items.length ||
       items.some((m) => !m || typeof m.pipe_id !== "string" || !m.pipe_id) ||
       (attempt.status &&
         (returnedStatus !== attempt.status ||
@@ -545,10 +546,11 @@ async function inspectFiling(target, m, signal) {
 // A delivery deadline is not a retention deadline. Keep the same evidence
 // on screen only while its read endpoint confirms it. Never change a filing
 // under the reader or use stream payloads as proof of continued access.
-export function watchEvidence(sse, read, show, unavailable) {
+export function watchEvidence(sse, read, show, unavailable, initial) {
   const controller = new AbortController();
   const { signal } = controller;
-  let timer, snapshot;
+  let timer,
+    snapshot = JSON.stringify(initial);
   function invalidate() {
     if (signal.aborted) return;
     stop();
@@ -595,6 +597,7 @@ export function watchEvidence(sse, read, show, unavailable) {
     }
   }
   if (document.hidden) invalidate();
+  else if (initial !== undefined) timer = setTimeout(check, 15000);
   else check();
   return stop;
 }
@@ -930,7 +933,7 @@ function DeliveryMonitor({ sse, newest, refresh, unavailable, paused, pause }) {
     </div>
     ${totals && html`<div class="mx-counts">${deliveryStates.map((s) => html`<span><b>${totals.stats[s] ?? 0}</b> ${s}</span>`)}</div>`}
     <small
-      >${paused ? "Updates paused" : !newest ? "Older page · Only totals update" : held ? "Reading in place · Only totals update" : "Newest page · Checks every 10 seconds"}</small
+      >${paused ? "Updates paused · History access still checked" : !newest ? "Older page · Totals and access checks continue" : held ? "Reading in place · Totals and access checks continue" : "Newest page · Checks every 10 seconds"}</small
     >
   </section>`;
 }
@@ -948,6 +951,8 @@ function ResetDelivery({ status, setStatus, load }) {
 }
 
 function MessageSearch({
+  compose,
+  reread,
   paused,
   pause,
   sse,
@@ -969,6 +974,28 @@ function MessageSearch({
   const { index, next, path, checked, legacy } = page;
   const results = matching(index, record, query, only, status);
   const filtered = only || !!query.trim();
+  // Keep a held page in place. New arrivals may coexist with the original
+  // rows, but a changed or missing row invalidates the whole reading.
+  useLayoutEffect(() => {
+    if (!index.length) return;
+    const rows = index.map((item) => item.message);
+    return watchEvidence(
+      sse,
+      async (signal) => {
+        const fresh = await reread(
+          { path, status: legacy ? "" : status },
+          signal,
+        );
+        const byID = new Map(
+          fresh.index.map((item) => [item.message.pipe_id, item.message]),
+        );
+        return rows.map((row) => byID.get(row.pipe_id));
+      },
+      null,
+      () => unavailable(),
+      rows,
+    );
+  }, [page, sse]);
   const filter = useRef();
   useLayoutEffect(() => {
     if (page.focusFilter) filter.current?.focus();
@@ -994,13 +1021,7 @@ function MessageSearch({
         !record &&
         !page.pair &&
         !page.participant &&
-        html`<${OperatorNote}
-          find=${(id) => {
-            setStatus("");
-            setQuery(id);
-            load([""], false, "");
-          }}
-        />`
+        html`<button onClick=${compose}>New note</button>`
       }
     </div>
     <input
@@ -1134,6 +1155,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
   const [query, setQuery] = useState("");
   const [only, setOnly] = useState(!!target);
   const [paused, pause] = useState(false);
+  const [composing, compose] = useState(false);
   const [attempt, retry] = useState({ path: [""] });
   async function refresh(signal, canReplace) {
     const data = await messagePage(
@@ -1162,24 +1184,21 @@ function Evidence({ request, records, close, select, sse, trail }) {
     el.showModal();
     return () => el.close();
   }, []);
+  function readPage(params, signal) {
+    if (trail) return trailEvidence(target, trail.read, scope, params, signal);
+    if (scope) return taskMessages(record, scope, params, signal);
+    if (kind === "task") return taskSnapshot(record, false, signal);
+    return messagePage(records, record, params, signal, pair, participant);
+  }
+  async function reread(params, signal) {
+    const fresh = await readPage(params, signal);
+    return trail ? fresh.data : fresh;
+  }
   useEffect(() => {
     if (card) return;
     let live = true;
     const controller = new AbortController();
-    const pending = trail
-      ? trailEvidence(target, trail.read, scope, attempt, controller.signal)
-      : scope
-        ? taskMessages(record, scope, attempt, controller.signal)
-        : kind === "task"
-          ? taskSnapshot(record, false, controller.signal)
-          : messagePage(
-              records,
-              record,
-              attempt,
-              controller.signal,
-              pair,
-              participant,
-            );
+    const pending = readPage(attempt, controller.signal);
     pending
       .then((data) => {
         if (live) setState(trail ? data : { data });
@@ -1193,7 +1212,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
     };
   }, [attempt, kind, target, pair, participant, card, scope]);
   useLayoutEffect(() => {
-    if (state.failed) dialog.current.querySelector("h2").focus();
+    if (state.failed && !composing) dialog.current.querySelector("h2").focus();
     if (!restore.current || scope || state.loading) return;
     const button = dialog.current.querySelector(
       `[data-event="${restore.current}"]`,
@@ -1201,7 +1220,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
     restore.current = null;
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: "center" });
-  }, [scope, state]);
+  }, [scope, state, composing]);
   function searchTask(event) {
     setStatus("");
     setQuery("");
@@ -1264,6 +1283,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
     }
     ${
       pair &&
+      !state.failed &&
       html`<p>Local messages · ${pair[0]} ↔ ${pair[1]}</p>
         <small>References resolve against the current memory map.</small>`
     }
@@ -1285,10 +1305,10 @@ function Evidence({ request, records, close, select, sse, trail }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">Couldn’t load records. Check dashboard access and try again.</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "Couldn’t load records. Check dashboard access and try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
-              <button onClick=${() => load()}>
+              <button onClick=${() => load(state.retryPath)}>
                 ${state.failed ? "Try again" : "Refresh records"}
               </button>`
     }
@@ -1301,6 +1321,18 @@ function Evidence({ request, records, close, select, sse, trail }) {
     onClose=${close}
   >
     ${body}
+    ${
+      composing &&
+      html`<${OperatorNote}
+        close=${() => compose(false)}
+        find=${(id) => {
+          compose(false);
+          setStatus("");
+          setQuery(id);
+          load([""], false, "");
+        }}
+      />`
+    }
   </dialog>`;
 }
 
@@ -1321,29 +1353,29 @@ export function TrailMessages({ target, read, focus, sse }) {
     retry({ path, scan, query, status: delivery, only: true, focusFilter });
     focus();
   }
+  async function search(attempt, signal) {
+    const source = await read(target, signal);
+    const record = {
+      id: source.id,
+      content: source.content,
+      fullSource: true,
+    };
+    const page = await messagePage([record], record, attempt, signal);
+    const after = await read(target, signal);
+    if (
+      ["author", "domain", "status", "content", "created_at"].some(
+        (k) => source[k] !== after[k],
+      )
+    )
+      throw Error("Source changed");
+    // Unrelated messages are not part of this view.
+    page.index = page.index.filter((item) => item.references.length);
+    return { page, author: source.author, status: source.status };
+  }
   useLayoutEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    async function search() {
-      const source = await read(target, signal);
-      const record = {
-        id: source.id,
-        content: source.content,
-        fullSource: true,
-      };
-      const page = await messagePage([record], record, attempt, signal);
-      const after = await read(target, signal);
-      if (
-        ["author", "domain", "status", "content", "created_at"].some(
-          (k) => source[k] !== after[k],
-        )
-      )
-        throw Error("Source changed");
-      // Unrelated messages are not part of this view.
-      page.index = page.index.filter((item) => item.references.length);
-      return { page, author: source.author, status: source.status };
-    }
-    search()
+    search(attempt, signal)
       .then((result) => {
         if (!signal.aborted) set(result);
       })
@@ -1356,12 +1388,12 @@ export function TrailMessages({ target, read, focus, sse }) {
     return html`<p role="status">
       Checking the source and its message references…
     </p>`;
-  if (!state)
+  if (!state || state.retryPath)
     return html`<p role="alert">
         Couldn’t verify the source or its messages. Check access and try again.
       </p>
       <${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />
-      <button onClick=${() => load()}>Try again</button>`;
+      <button onClick=${() => load(state?.retryPath)}>Try again</button>`;
   return html`<p>
       <strong
         >${state.status === "challenged" ? "Challenged source" : "Committed record"}</strong
@@ -1374,6 +1406,12 @@ export function TrailMessages({ target, read, focus, sse }) {
     </p>
     <${MessageSearch}
       sse=${sse}
+      reread=${async (params, signal) => {
+        const fresh = await search(params, signal);
+        if (fresh.author !== state.author || fresh.status !== state.status)
+          throw Error("Source changed");
+        return fresh.page;
+      }}
       page=${state.page}
       record=${target}
       sourceScope=${true}
@@ -1382,7 +1420,10 @@ export function TrailMessages({ target, read, focus, sse }) {
       setQuery=${setQuery}
       status=${status}
       setStatus=${setStatus}
-      unavailable=${() => set(false)}
+      unavailable=${() => {
+        set({ retryPath: state.page.path });
+        focus();
+      }}
       load=${load}
     />
     <button onClick=${() => load()}>Refresh messages</button>`;

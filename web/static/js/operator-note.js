@@ -62,7 +62,7 @@ function shortID(id) {
   return id.length > 16 ? id.slice(0, 6) + "…" + id.slice(-6) : id;
 }
 
-function Composer({ close, find }) {
+export function OperatorNote({ close, find }) {
   const dialog = useRef();
   const request = useRef();
   const [agents, setAgents] = useState([]);
@@ -216,9 +216,4 @@ function Composer({ close, find }) {
       }
     </div>
   </dialog>`;
-}
-export function OperatorNote({ find }) {
-  const [open, show] = useState(false);
-  return html`<button onClick=${() => show(true)}>New note</button
-    >${open && html`<${Composer} find=${find} close=${() => show(false)} />`}`;
 }
