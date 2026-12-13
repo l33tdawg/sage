@@ -124,7 +124,7 @@ function buildSteps(root, { empty, partial, historical }) {
   add(
     "networks",
     "Share with another network",
-    "Open a connection to see agents on each side. Showing an agent does not share memories. Read lets the other network look things up. Copy lets it keep backups if it agrees to sync.",
+    "Open a connection to see agents on each side. Showing an agent does not share memories. Under What I share, Read lets them look things up. If you offer Copy and they choose Save here, they can back up their copies. You keep the originals.",
     "Open networks",
   );
   return steps;

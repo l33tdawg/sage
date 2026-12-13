@@ -1032,6 +1032,49 @@ test("library inspects exact off-map evidence and restores a fresh map", async (
   );
   await expect(page.locator("aside")).toContainText("No matching memories");
 });
+test("library restarts an expired search with the same filters and no old selections", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  const searches = [];
+  await page.route("**/memory/list?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.get("q")) return route.fulfill({ json: { memories: [] } });
+    if (params.has("cursor"))
+      return route.fulfill({
+        status: 400,
+        json: { error: "invalid or stale memory-search continuation" },
+      });
+    searches.push(params.toString());
+    return route.fulfill({
+      json: {
+        memories: [
+          {
+            ...libraryTask,
+            content: searches.length === 1 ? "Old budget" : "Updated budget",
+          },
+        ],
+        next_cursor: "next",
+      },
+    });
+  });
+  await page.goto("http://explorer.test/ui/#/search");
+  await page.getByLabel("Search memory library").fill("budget");
+  await expect(page.locator(".memory-card")).toContainText("Old budget");
+  await page.getByLabel("Select all loaded results").check();
+  await page.getByText("Load more matches").press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "Retry from the first page",
+  );
+  await expect(page.locator(".memory-card")).toHaveCount(0);
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeFocused();
+  await retry.press("Enter");
+  await expect(page.locator(".memory-card")).toContainText("Updated budget");
+  await expect(page.getByLabel("Select all loaded results")).not.toBeChecked();
+  expect(searches).toEqual([searches[0], searches[0]]);
+});
+
 test("library discards late pages and clears selections after denial", async ({
   page,
 }) => {
@@ -5828,6 +5871,7 @@ test("Explorer federation distinguishes removing a rule from ending access", asy
     "finances.payroll",
     "Finance.payroll",
   ].map((domain) => ({ domain, can_share: true }));
+  await page.addInitScript(() => localStorage.setItem("sage-tooltips", "0"));
   const { button, writes } = await openSharingEditor(page, domains, [
     { domain: "finance", read: true, copy: true },
     { domain: "finance.payroll", read: true },
@@ -5836,6 +5880,12 @@ test("Explorer federation distinguishes removing a rule from ending access", asy
     page.getByLabel("Allow South to read " + domain, { exact: true });
   const changes = page.getByRole("region", { name: "Unsaved changes" });
   const filter = page.getByLabel("Filter existing domains");
+  await expect(
+    page.getByRole("button", { name: "Who can read these memories?" }),
+  ).toHaveCount(0);
+  await expect(page.getByText(/Your originals stay here/)).toContainText(
+    "keep and back up copies",
+  );
   await expect(read("finances.payroll")).toHaveAccessibleDescription("");
   await expect(read("Finance.payroll")).toHaveAccessibleDescription("");
   await expect(read("finance.payroll.staff")).not.toBeChecked();
@@ -5881,6 +5931,11 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   const filter = page.getByLabel("Filter existing domains");
   const offer = button(/^Offer copy \(/);
   await expect(page.getByText(/Your originals stay here/)).toBeVisible();
+  await button("Who can read these memories?").focus();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "chooses which of its agents",
+  );
+  await page.keyboard.press("Escape");
   await page
     .getByText(/Each rule includes current and future topics/)
     .getByRole("button", { name: "More information" })
@@ -5913,6 +5968,9 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   const grantReview = page.getByRole("alertdialog");
   await expect(grantReview).toContainText("South (south)");
   await expect(grantReview).toContainText("review · Read");
+  await expect(grantReview).toContainText(
+    "sharing with a network, not one person",
+  );
   await grantReview.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByLabel("Allow South to read review")).toBeChecked();
   await button("Save what I share").click();
@@ -5923,8 +5981,17 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   const changes = page.getByRole("region", { name: "Unsaved changes" });
   await expect(changes).toContainText("review");
   await page.getByRole("tab", { name: /What I receive/ }).click();
+  await button("Which memories will I save?").focus();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Finance also covers Payroll",
+  );
+  await page.keyboard.press("Escape");
   await page.getByLabel(/Save synchronized copies of shared/).check();
   await button("Save copy choices").click();
+  await expect(grantReview).toContainText("South owns the originals");
+  await expect(grantReview).toContainText(
+    "won’t erase saved copies or earlier backups",
+  );
   await button("Start sync").click();
   await expect(
     page.getByText(/Could not confirm the saved copy choices/),

@@ -1183,8 +1183,8 @@ test('federation separates trust from directional per-domain RBAC', () => {
     assert.match(remoteSection, /Save here/);
     assert.match(panel, /fedSyncStatus\(chain\)/,
         'copy provenance must include the delivery state already exposed by the API');
-    assert.match(panel, /Memories saved here are local copies sourced from/);
-    assert.match(panel, /copies already retained on this SAGE remain until you explicitly delete those local memories/,
+    assert.match(panel, /\$\{peerName\}<\/strong> still owns the originals/);
+    assert.match(panel, /Copies you already saved stay here until you delete them/,
         'revocation must never imply that retained copies are remotely erased');
     assert.match(remoteSection, /toggleSubscription\(domain, permission\.copy\)/,
         'the recipient independently opts into copies only after the source offers Copy');

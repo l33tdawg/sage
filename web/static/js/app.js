@@ -1282,10 +1282,10 @@ function useTooltips() { return useContext(TooltipsContext); }
 // A single delegated layer handles dynamic controls and explicit help buttons.
 // Keep the popup in the active dialog's accessibility tree. A manual popover
 // lifts it above scroll containers without moving focus or opening a modal.
-function HelpTip({ text }) {
+function HelpTip({ text, label = "More information" }) {
     if (!useTooltips()) return null;
     return html`<span class="help-tip">
-        <button type="button" class="help-tip-trigger" aria-label="More information"
+        <button type="button" class="help-tip-trigger" aria-label=${label}
                 data-tooltip=${text}>?</button>
     </span>`;
 }
@@ -1422,6 +1422,16 @@ function SmartTooltipLayer() {
             else if (active?.contains(e.target)) hide();
         };
         const dismiss = e => {
+            // Tabbing to help can scroll the panel before its popup appears.
+            if (e.type === 'scroll' && active?.matches('.help-tip-trigger:focus')) {
+                const rect = active.getBoundingClientRect();
+                const bounds = e.target.getBoundingClientRect?.();
+                if (rect.bottom > Math.max(0, bounds?.top ?? 0) &&
+                    rect.top < Math.min(innerHeight, bounds?.bottom ?? innerHeight)) {
+                    if (popup.isConnected) positionTip(popup, active);
+                    return;
+                }
+            }
             if (e.target !== popup) hide();
         };
         const listeners = [
@@ -3925,7 +3935,7 @@ function SearchPage({ initial, back, forget, sse }) {
         if (focusNext.current == null) return;
         const next = listRef.current?.querySelectorAll('.library-inspect')[focusNext.current];
         focusNext.current = null;
-        (next || moreButton.current || listRef.current)?.focus();
+        (next || moreButton.current || listRef.current?.querySelector(".library-retry") || listRef.current)?.focus();
     }, [results]);
     const agent = agents.find(a => a.agent_id === agentFilter);
     const statuses = { committed: 'Committed', proposed: 'Proposed', challenged: 'Challenged', deprecated: 'Deprecated (audit)' };
@@ -4171,7 +4181,10 @@ function SearchPage({ initial, back, forget, sse }) {
             // Continuation may fail after access changes. Drop prior evidence
             // and selections as well as the rejected cursor.
             resetResults();
-            setError(err && err.message ? err.message : 'Failed to load memories');
+            const expired = cursor && /^invalid or stale memory-(search|list) continuation$/.test(err?.message);
+            if (expired) setError('These results are out of date. Retry from the first page with the same filters. Your selection has been cleared.');
+            else setError(err && err.message ? err.message : 'Failed to load memories');
+            if (cursor && document.activeElement === moreButton.current) focusNext.current = 0;
         }
         if (myReq === reqSeq.current) {
             setLoading(false);
@@ -4440,7 +4453,7 @@ function SearchPage({ initial, back, forget, sse }) {
                 ${error && html`
                     <div style="background:var(--danger-tint);border:1px solid rgba(239,68,68,0.4);color:var(--danger);padding:12px 16px;border-radius:8px;margin-bottom:12px;display:flex;align-items:center;gap:12px;font-size:13px;">
                         <span role="alert" style="flex:1;">Couldn't load memories: ${error}</span>
-                        <button class="btn" onClick=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}>Retry</button>
+                        <button class="btn library-retry" onClick=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}>Retry</button>
                     </div>
                 `}
                 ${selected.size > 0 && forget && html`
@@ -18013,7 +18026,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         const expanded = fedPermissionSnapshot(draft).filter(p =>
             !saved[p.domain]?.read || (p.copy && !saved[p.domain]?.copy));
         if (expanded.length && !await showConfirmation(
-            `${peerName} (${chain}) can grant its agents access to these domains and their current and future subdomains:\n\n${expanded.map(p => p.domain + (p.copy ? ' · Read + Copy' : ' · Read')).join('\n')}\n\nThis is network access, not a grant to one person. Domain grants are independent of agent export limits. ${expanded.some(p => p.copy) ? 'If they accept Copy, they can keep and back up synced records even after revocation.' : 'Read allows live lookup only.'}`,
+            `${peerName} (${chain}) can choose which of its agents may read these topics. This includes everything grouped under them, now and in the future:\n\n${expanded.map(p => p.domain + (p.copy ? ' · Read + Copy' : ' · Read')).join('\n')}\n\nYou are sharing with a network, not one person. Hiding an agent does not hide these topics. ${expanded.some(p => p.copy) ? 'If they choose Save here for a Copy offer, they can keep and back up those copies even after you stop sharing.' : 'Read lets them look up memories without saving a copy to their SAGE.'}`,
             { title: 'Extend network access?', confirmLabel: 'Grant access' }
         )) return;
         const enabledWorkRequests = localPipeContacts && Array.isArray(localPipeContacts.contacts)
@@ -18092,7 +18105,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     const saveSubscriptions = async () => {
         const additions = subscribeDraft.filter(d => !retained.has(d));
         if (additions.length && !await showConfirmation(
-            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}\n\nThese choices include current and future topics below them whenever the other network offers Copy. This SAGE will store synchronized copies and can include them in backups. The source owns the originals. Stopping sync will not erase existing copies or backups.`,
+            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}\n\nYou’ll also receive copies for topics grouped under these, now or later, whenever ${peerName} offers Copy.\n\n${peerName} owns the originals. Your backups can include copies saved here. Stopping sync won’t erase saved copies or earlier backups.`,
             { title: 'Keep copies on this SAGE?', confirmLabel: 'Start sync' }
         )) return;
         setSyncBusy(true); setSyncSaveErr('');
@@ -18480,7 +18493,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         ${roleKnown && html`<section class="fed-access-overview" aria-label="Saved network access">
             <h4>Saved domain grants · ${peerName} <${HelpTip} text="A domain is a group of memories. Sharing a parent includes all the topics below it, including future ones. Choose the smallest topic that fits." /></h4>
             <code>${chain}</code>
-            <p>Read allows live lookup. Copy allows sync and backups if accepted. Neither allows writing or modifying the source.</p>
+            <p>Read lets the other network look up memories. With Copy, it can also choose Save here and back up its copies. Neither choice lets it add or change memories on the original network.</p>
             <div class="fed-access-lanes">
                 ${['outgoing', 'incoming'].map(side => {
                     const out = side === 'outgoing';
@@ -18543,8 +18556,8 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             <div class="fed-perm-section-head">
                 <div>
                     <h4>This SAGE → ${peerName}</h4>
-                    <p>Your originals stay here. ${peerName} cannot add or change memories here. Read allows live lookup. A Copy offer includes Read and lets them keep and back up copies if they choose Save here.</p>
-                    <p>Each rule includes current and future topics below it. Clearing Read also clears Copy for that rule. An unchecked box does not override a broader rule. <${HelpTip} text="This stops sharing through this rule after you save. It cannot erase earlier copies or backups. Check broader domains, shared agents and groups for other ways to read." /></p>
+                    <p>Your originals stay here. ${peerName} cannot add or change memories here. <strong>Read</strong> lets their agents look up memories. <strong>Copy</strong> includes Read and lets them keep and back up copies if they choose Save here. <${HelpTip} label="Who can read these memories?" text="You choose the topics. The other network chooses which of its agents can ask about them. Showing or hiding your agents does not change this rule." /></p>
+                    <p>Each rule includes current and future topics below it. Clearing Read also clears Copy for that rule. An unchecked box does not override a broader rule. <${HelpTip} text="If you share all of Finance, clearing Payroll alone still leaves it visible. Check Finance, shared agents and groups too. Saving cannot erase earlier copies or backups." /></p>
                 </div>
             </div>
             <div class="fed-perm-actions fed-perm-actions-top">
@@ -18608,7 +18621,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             <div class="fed-perm-section-head">
                 <div>
                     <h4>${peerName} → this SAGE</h4>
-                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here to keep a copy you can back up. Only ${peerName} controls the original. <${HelpTip} text="A broader Save here choice includes topics below it, even if their boxes are unchecked. A live lookup alone adds nothing to your backup." /></p>
+                    <p>${peerName} chooses what to offer. <strong>Read</strong> lets you look up memories without adding them to your backup. When ${peerName} offers Copy, choose <strong>Save here</strong> to keep copies you can back up. <${HelpTip} label="Which memories will I save?" text="Choosing Finance also covers Payroll if it sits under Finance and they offer Copy for it. To save only the training budget, choose that topic instead of Finance." /></p>
                 </div>
                 <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
             </div>
@@ -18620,8 +18633,8 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             ${subscribeDirty && html`<${SharingChanges} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
             ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
             <div class="fed-copy-provenance">
-                <strong>Where copies come from</strong>
-                <p>Memories saved here are local copies sourced from <strong>${peerName}</strong>. To stop new copies, clear every Save here choice that covers the topic and save. Check group sharing separately. Revoking trust stops this connection; copies already retained on this SAGE remain until you explicitly delete those local memories.</p>
+                <strong>How do I stop receiving copies?</strong>
+                <p>Clear every Save here choice that covers the topic, then save your changes. Check group sharing too. You can stay connected. Copies you already saved stay here until you delete them. <strong>${peerName}</strong> still owns the originals.</p>
                 ${syncStatus && syncStatus.peer_unsupported && html`<span class="fed-perm-tag stale">Older peer · live Copy status unavailable</span>`}
                 ${syncPending > 0 && html`<span class="fed-perm-tag pending">${syncPending} ${syncPending === 1 ? 'copy' : 'copies'} waiting to send</span>`}
                 ${syncFailed > 0 && html`<span class="fed-perm-tag blocked">${syncFailed} ${syncFailed === 1 ? 'copy needs' : 'copies need'} attention</span>`}
