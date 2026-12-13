@@ -17832,20 +17832,22 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
 	const [copiedContact, setCopiedContact] = useState('');
     const [subscribeSaved, setSubscribeSaved] = useState([]);
     const [subscribeDraft, setSubscribeDraft] = useState([]);
-    const [copyVersion, setCopyVersion] = useState('');
+    // null: unavailable; empty string: saved choices visible on an older SAGE.
+    const [copyVersion, setCopyVersion] = useState(null);
     const [copiesOutdated, setCopiesOutdated] = useState(false);
     const reloadCopies = useRef(null);
-    const syncKnown = !!copyVersion;
+    const syncKnown = copyVersion !== null;
+    const reviewVersion = value => typeof value === 'string' && value.trim() ? value : '';
     function adoptCopies(response, expected) {
         const rows = response?.subscribe_domains === null && expected ? [] : response?.subscribe_domains;
         const domains = normalizeFedDomainList(rows);
-        if (response?.remote_chain_id !== chain || typeof response.subscription_version !== 'string' ||
-            !response.subscription_version || !Array.isArray(rows) || rows.length !== domains.length ||
+        const version = reviewVersion(response?.subscription_version);
+        if (response?.remote_chain_id !== chain || (expected && !version) || !Array.isArray(rows) || rows.length !== domains.length ||
             rows.some(d => typeof d !== 'string' || d.trim() !== d) ||
             (expected && JSON.stringify(domains) !== JSON.stringify(expected))) {
             throw new Error('Could not confirm the saved copy choices. Reopen this connection to check before retrying.');
         }
-        setCopyVersion(response.subscription_version);
+        setCopyVersion(version);
         setSubscribeSaved(domains); setSubscribeDraft(domains);
         setCopiesOutdated(false);
     }
@@ -17889,7 +17891,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             if (permissionsResult.status === 'fulfilled') {
                 const p = permissionsResult.value || {};
                 const local = normalizeFedPermissionList(p.local_permissions);
-                setSharingVersion(p.sharing_version || '');
+                setSharingVersion(reviewVersion(p.sharing_version));
                 setSaved(local); setDraft(local);
                 if (p.remote_known === true) {
                     setRemote(normalizeFedPermissionList(p.remote_permissions));
@@ -17908,7 +17910,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 if (syncResult.status !== 'fulfilled') throw syncResult.reason;
                 adoptCopies(syncResult.value);
             } catch (e) {
-                setSubscribeSaved([]); setSubscribeDraft([]); setCopyVersion('');
+                setSubscribeSaved([]); setSubscribeDraft([]); setCopyVersion(null);
                 setSyncErr(`Couldn't load copy choices: ${e?.message || e}`);
             }
             if (syncStatusResult.status === 'fulfilled') setSyncStatus(syncStatusResult.value || {});
@@ -18155,7 +18157,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         copy: visibleRows.filter(row => row.canShare && !draft[row.domain]?.copy),
         clear: visibleRows.filter(row => fedPermissionIsEnabled(draft[row.domain])),
     };
-    const bulkDisabled = action => busy || !targets[action].length ||
+    const bulkDisabled = action => !sharingVersion || refreshing || busy || !targets[action].length ||
         (action === 'clear' ? hiddenLocalRowCount > 0 : !!bulkHint);
     const applyBulk = action => {
         if (bulkDisabled(action)) return;
@@ -18172,7 +18174,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         setBusy(true);
         try {
             const latest = await fedPermissionsGet(chain, false);
-            if (latest?.remote_chain_id !== chain || !latest.sharing_version || !Array.isArray(latest.local_permissions)) {
+            if (latest?.remote_chain_id !== chain || !reviewVersion(latest.sharing_version) || !Array.isArray(latest.local_permissions)) {
                 throw Error('Could not verify the latest sharing rules. Try reloading again.');
             }
             const local = normalizeFedPermissionList(latest.local_permissions);
@@ -18219,7 +18221,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
 				? response.warnings.map(value => String(value || '').trim()).filter(Boolean)
 				: [];
             const nextLocal = confirmedSharing(response, chain, draft);
-            if (!response.sharing_version) throw Error('Could not confirm the saved permissions. Reopen this connection to check before retrying.');
+            if (!reviewVersion(response.sharing_version)) throw Error('Could not confirm the saved permissions. Reopen this connection to check before retrying.');
             setSharingVersion(response.sharing_version);
             setSaved(nextLocal); setDraft(nextLocal);
             setAlignmentPending(response.copy_alignment_pending === true);
@@ -18565,7 +18567,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             // A manual refresh may adopt server-side local changes only when it
             // cannot discard edits made in this panel.
             if (!dirty && !outdated && !busy) {
-                setSharingVersion(permissionResponse.sharing_version || '');
+                setSharingVersion(reviewVersion(permissionResponse.sharing_version));
                 const local = normalizeFedPermissionList(permissionResponse.local_permissions);
                 setSaved(local); setDraft(local);
             }
@@ -18636,11 +18638,11 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     };
     const outgoingSaveDisabled = outdated || !sharingVersion || refreshing || (!dirty && !alignmentPending) || busy || !!pipeContactBusy || pipeContactLookupBusy;
     const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy delivery' : 'Save what I share');
-    const outgoingSaveStatus = outdated ? 'Review required' : dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
+    const outgoingSaveStatus = !sharingVersion ? 'View only' : outdated ? 'Review required' : dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
     const offerLost = subscribeDraft.some(domain => !retained.has(domain) && (!remoteKnown || remotePaused || !incomingOffer(domain).copy));
-    const copySaveDisabled = copiesOutdated || refreshing || !syncKnown || !subscribeDirty || syncBusy || offerLost;
+    const copySaveDisabled = copiesOutdated || refreshing || !copyVersion || !subscribeDirty || syncBusy || offerLost;
     const copySaveLabel = syncBusy ? 'Saving…' : 'Save copy choices';
-    const copySaveStatus = copiesOutdated ? 'Review required' : !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
+    const copySaveStatus = copiesOutdated ? 'Review required' : !syncKnown ? 'Copy controls unavailable' : !copyVersion ? 'View only' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
     const renderLocalPermissionRow = row => {
         const permission = draft[row.domain] || { read: false, write: false, copy: false };
         const parents = broaderRules(row.domain, draft);
@@ -18665,7 +18667,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                     aria-label="Allow ${peerName} to ${field} ${row.domain}"
                     aria-describedby=${parents.length ? noteID : undefined}
                     checked=${!!permission[field]}
-                    disabled=${busy || (!row.canShare && !permission[field])}
+                    disabled=${!sharingVersion || refreshing || busy || (!row.canShare && !permission[field])}
                     onChange=${() => togglePermission(row, field)} />
             </label>`)}
         </div>`;
@@ -18753,7 +18755,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 <p role="alert">Sharing rules changed while you were reviewing them. Your changes were not saved. Reload to see what ${peerName} can read or copy. Your choices in What I receive will stay as they are.</p>
                 <button class="btn" ref=${reloadSharing} disabled=${busy || refreshing} onClick=${reloadOutgoing}>Discard outgoing draft and reload</button>
             </div>`}
-            ${!sharingVersion && html`<p role="alert">Couldn’t verify the saved sharing rules. Reopen this connection with an updated dashboard before saving.</p>`}
+            ${!sharingVersion && html`<p role="alert">You can see what you share, but this SAGE can’t check for changes made by someone else. To edit these rules, update this SAGE and reopen this connection.</p>`}
             <div class="fed-perm-actions fed-perm-actions-top">
                 <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
                 <span class="muted">${outgoingSaveStatus}</span>
@@ -18827,6 +18829,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                 <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
                 <span class="muted">${copySaveStatus}</span>
             </div>
+            ${syncKnown && !copyVersion && html`<p role="alert">You can see your saved choices, but this SAGE can’t check for changes made by someone else. Topics marked Save here can still receive copies. To change them, update this SAGE and reopen this connection.</p>`}
             ${offerLost && html`<p role="alert">A new copy choice is no longer offered. Clear it or refresh the offer before saving.</p>`}
             ${subscribeDirty && html`<${SharingChanges} extra=${extraCopies} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
             ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
@@ -18868,12 +18871,12 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                         <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
                     </span>`)}
                     <label class="fed-perm-cell" role="cell">
-                        <input type="checkbox"
+                        ${!syncKnown ? html`<span>Unknown</span>` : html`<input type="checkbox"
                             aria-label="Save synchronized copies of ${domain} on this computer"
                             aria-describedby=${offers.length || parents.length || partial ? noteID : undefined}
                             checked=${subscribed}
-                            disabled=${!syncKnown || syncBusy || refreshing || (!permission.copy && !subscribed && !retained.has(domain))}
-                            onChange=${() => toggleSubscription(domain, permission.copy)} />
+                            disabled=${!copyVersion || syncBusy || refreshing || (!permission.copy && !subscribed && !retained.has(domain))}
+                            onChange=${() => toggleSubscription(domain, permission.copy)} />`}
                     </label>
                 </div>`;})}
                 </div>

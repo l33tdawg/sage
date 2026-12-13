@@ -5914,6 +5914,7 @@ async function openSharingEditor(
   domains,
   rules = [],
   topics = ["shared"],
+  versions = { sharing: "original", copies: "initial" },
 ) {
   await liveShell(page, (r) => r.fulfill({ json: graph }));
   let offered = true;
@@ -5962,15 +5963,15 @@ async function openSharingEditor(
           },
           "connections/south/permissions": {
             remote_chain_id: "south",
-            sharing_version: "original",
+            sharing_version: versions.sharing,
             local_permissions: rules,
             remote_known: true,
             remote_permissions: grant,
           },
           "connections/south/sync": {
             remote_chain_id: "south",
-            subscription_version: "initial",
-            subscribe_domains: [],
+            subscription_version: versions.copies,
+            subscribe_domains: versions.saved ?? [],
           },
         }[path] || {},
     });
@@ -6018,6 +6019,71 @@ test("copy delivery retry uses the saved review and does not grant access twice"
   await expect(button("Save what I share")).toBeDisabled();
   expect(versions).toEqual(["original", "after-save"]);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});
+
+test("older sharing controls show saved choices without allowing unsavable edits", async ({
+  page,
+}) => {
+  const versions = { saved: ["budget"] };
+  const { button, writes } = await openSharingEditor(
+    page,
+    [{ domain: "training", can_share: true }],
+    [{ domain: "training", read: true }],
+    ["budget", "reports"],
+    versions,
+  );
+  const training = page.getByLabel("Allow South to read training");
+  await expect(training).toBeChecked();
+  await expect(training).toBeDisabled();
+  await expect(
+    page.getByText(/To edit these rules, update this SAGE/),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: /What I receive/ }).click();
+  const budget = page.getByLabel(/Save synchronized copies of budget/);
+  await expect(budget).toBeChecked();
+  await expect(budget).toBeDisabled();
+  await expect(
+    page.getByLabel(/Save synchronized copies of reports/),
+  ).toBeDisabled();
+  await expect(
+    page.getByText(/Topics marked Save here can still receive copies/),
+  ).toBeVisible();
+  versions.copies = "updated";
+  await page
+    .locator(".fed-memory-settings")
+    .getByRole("button", { name: "Refresh", exact: true })
+    .click();
+  await expect(budget).toBeEnabled();
+  await budget.uncheck();
+  await expect(button("Save copy choices")).toBeEnabled();
+  await page.getByRole("tab", { name: /What I share/ }).click();
+  await expect(training).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+test("unknown copy choices never look like an opt-out", async ({ page }) => {
+  const versions = { sharing: "current", copies: "current", saved: [null] };
+  const { writes } = await openSharingEditor(
+    page,
+    [{ domain: "training", can_share: true }],
+    [],
+    ["budget"],
+    versions,
+  );
+  await expect(page.getByLabel("Allow South to read training")).toBeEnabled();
+  await page.getByRole("tab", { name: /What I receive/ }).click();
+  await expect(
+    page.getByText("Unknown", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  const budget = page.getByLabel(/Save synchronized copies of budget/);
+  await expect(budget).toHaveCount(0);
+  versions.saved = ["budget"];
+  await page
+    .locator(".fed-memory-settings")
+    .getByRole("button", { name: "Refresh", exact: true })
+    .click();
+  await expect(budget).toBeChecked();
+  expect(writes).toEqual([]);
 });
 
 test("outdated copy choices reload independently and preserve the outgoing draft", async ({

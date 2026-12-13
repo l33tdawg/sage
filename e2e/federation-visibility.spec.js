@@ -50,7 +50,7 @@ const fedAgentExposureSet = async (chain, body) => {
 };
 const fetchAgents = async () => ({ agents: [...agents, stale] });
 const fedShareableDomains = async () => ({ domains: [{ domain: 'research', can_share: true }] });
-const fedPermissionsGet = async () => ({ local_permissions: [], remote_permissions: ["finance", "finance.payroll", "finance.travel"].map(domain => ({ domain, read: true })), remote_known: true });
+const fedPermissionsGet = async chain => ({ remote_chain_id: chain, sharing_version: 'initial', local_permissions: [], remote_permissions: ["finance", "finance.payroll", "finance.travel"].map(domain => ({ domain, read: true })), remote_known: true });
 const fedSyncGet = async chain => ({ remote_chain_id: chain, subscription_version: 'initial', subscribe_domains: [] });
 const fedSyncStatus = async () => ({});
 const fedAgentExportsGet = async () => ({ exports: [] });
