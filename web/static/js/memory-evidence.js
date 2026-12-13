@@ -1399,6 +1399,39 @@ async function trailEvidence(target, read, scope, attempt, signal, boundaries) {
   return { data, source: record };
 }
 
+// This entry point never accepts a remote address or chooses a local sender
+// on someone's behalf. The note endpoint checks the local recipient again.
+export function LocalAgentMessages({ agentID, sse }) {
+  const [mode, open] = useState(null);
+  const opener = useRef();
+  function begin(event, direction) {
+    opener.current = event.currentTarget;
+    open({ direction });
+  }
+  function close() {
+    open(null);
+    requestAnimationFrame(() => opener.current?.focus());
+  }
+  useLayoutEffect(() => {
+    const off = ["access", "recovery"].map(name => sse?.on(name, close));
+    return () => off.forEach(stop => stop?.());
+  }, [sse]);
+  return html`<div class="fc-local-messages">
+    <button class="btn btn-primary" onClick=${e => begin(e, "note")}>Message local agent</button>
+    <button class="btn" onClick=${e => begin(e, "received")}>Received messages</button>
+    <button class="btn" onClick=${e => begin(e, "sent")}>Sent messages</button>
+    ${mode && html`<div class="memory-explorer mx-board-overlay">
+      ${mode.direction === "note"
+        ? html`<${OperatorNote} localAgentID=${agentID} close=${close}
+            find=${messageID => open({ direction: "received", messageID })} />`
+        : html`<${Evidence} request=${{
+            kind: "messages", messageID: mode.messageID,
+            participant: { agent_id: agentID, direction: mode.direction },
+          }} records=${[]} sse=${sse} close=${close} />`}
+    </div>`}
+  </div>`;
+}
+
 function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const modal = useRef();
   const dialog = trail?.dialog || modal;
@@ -1421,7 +1454,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const record = trail ? state.source : target;
   const pin = useRef(null);
   const [status, setStatus] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(request.messageID || "");
   const [only, setOnly] = useState(!!target);
   const [paused, pause] = useState(false);
   const [composing, compose] = useState(false);

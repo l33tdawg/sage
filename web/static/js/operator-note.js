@@ -62,7 +62,7 @@ function shortID(id) {
   return id.length > 16 ? id.slice(0, 6) + "…" + id.slice(-6) : id;
 }
 
-export function OperatorNote({ close, find }) {
+export function OperatorNote({ close, find, localAgentID }) {
   const dialog = useRef();
   const request = useRef();
   const [agents, setAgents] = useState([]);
@@ -103,14 +103,19 @@ export function OperatorNote({ close, find }) {
     recipients(c.signal)
       .then((list) => {
         if (c.signal.aborted) return;
-        setAgents(list);
+        if (localAgentID) {
+          const match = list.find(a => a.agent_id === localAgentID);
+          if (!match) return set({ step: "changed" });
+          select(localAgentID);
+          setAgents([match]);
+        } else setAgents(list);
         set({ step: "edit" });
       })
       .catch(() => {
         if (!c.signal.aborted) set({ step: "unavailable" });
       });
     return () => c.abort();
-  }, [step]);
+  }, [step, localAgentID]);
   async function send() {
     if (request.current || step !== "review") return;
     const c = new AbortController();
@@ -146,15 +151,15 @@ export function OperatorNote({ close, find }) {
       (agents.length
         ? html`
             <p>Send as the operator to one local agent.</p>
-            <label
+            ${localAgentID ? html`<strong>${recipient.name || id}</strong>
+              <small>${recipient.provider}</small>` : html`<label
               >Recipient<select
                 value=${id}
                 onChange=${(e) => select(e.target.value)}
               >
                 <option value="">Choose an agent</option>
                 ${agents.map((a) => html`<option value=${a.agent_id}>${[a.name, a.provider, shortID(a.agent_id)].filter(Boolean).join(" · ")}</option>`)}
-              </select></label
-            >
+              </select></label>`}
             ${recipient && html`<small>Agent ID · ${id}</small>`}
             <label
               >Intent (optional)<input
@@ -187,7 +192,7 @@ export function OperatorNote({ close, find }) {
           are attached.</small
         >`
     }
-    ${step === "changed" && html`<p>The agent changed or is no longer active. Nothing was sent. Choose a recipient again.</p>`}
+    ${step === "changed" && html`<p>The agent changed or is no longer active. Nothing was sent. ${localAgentID ? "Return to the network and check the agent ID." : "Choose a recipient again."}</p>`}
     ${step === "rejected" && html`<p role="alert">${state.status === 429 ? "The inbox is full." : state.status === 413 ? "The note is too large." : "The dashboard rejected this note. Check your access."}</p>`}
     ${step === "unknown" && html`<p role="alert">The note may have been queued. Refresh message history and check for it before sending again.</p>`}
     ${
@@ -197,12 +202,12 @@ export function OperatorNote({ close, find }) {
         <p>Check message history for pickup or completion.</p>`
     }
     <div class="mx-delivery">
-      ${!sending && html`<button onClick=${close}>${["edit", "review", "loading"].includes(step) ? "Cancel" : "Back to messages"}</button>`}
+      ${!sending && html`<button onClick=${close}>${["edit", "review", "loading"].includes(step) ? "Cancel" : localAgentID ? "Back to agent" : "Back to messages"}</button>`}
       ${step === "queued" && html`<button class="mx-primary" onClick=${() => find(state.id)}>Find in history</button>`}
       ${step === "edit" && agents.length > 0 && html`<button class="mx-primary" disabled=${!recipient || !body.trim() || tooLong} onClick=${() => set({ step: "review" })}>Review note</button>`}
       ${step === "review" && html`<button onClick=${() => set({ step: "edit" })}>Edit</button><button class="mx-primary" onClick=${send}>Send note</button>`}
       ${
-        step === "changed" &&
+        !localAgentID && step === "changed" &&
         html`<button
           onClick=${() => {
             request.current = null;

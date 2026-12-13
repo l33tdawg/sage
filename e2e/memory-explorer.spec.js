@@ -6422,6 +6422,73 @@ async function openSharingEditor(
   return { button, writes, withdraw: () => (offered = false) };
 }
 
+test("federation board sends reviewed operator notes only to the selected local ID", async ({ page }) => {
+  const { writes } = await openSharingEditor(page, []);
+  const agent = { agent_id: "birch", name: "Birch", provider: "codex" };
+  const contact = { ...agent, display_name: agent.name, available: true, accepting: true };
+  const messages = [];
+  let active = false;
+  await page.route("**/south/pipe-contacts*", r => r.fulfill({ json: {
+    remote_chain_id: "south", remote_known: true,
+    local_node_contacts: { contacts: [contact] },
+    remote_contacts: { contacts: [{ ...contact, address: "birch@south" }] },
+  } }));
+  await page.route("**/pipeline/recipients", r => r.fulfill({ json: {
+    agents: [{ ...agent, agent_id: "other" }, ...(active ? [agent] : [])],
+  } }));
+  await page.route("**/pipeline/send", r => {
+    messages.push(r.request().postDataJSON());
+    return r.fulfill({ status: 201, json: { pipe_id: "msg-board", to_agent: "birch", status: "pending" } });
+  });
+  await page.route("**/dashboard/pipeline?**", r => {
+    const q = new URL(r.request().url()).searchParams;
+    return r.fulfill({ json: {
+      participant: { agent_id: q.get("agent_id"), direction: q.get("direction") },
+      items: [{ pipe_id: "msg-board", from_agent: "operator", to_agent: "birch",
+        created_at: "2026-01-01T00:00:00Z", payload: "Review draft", status: "pending" }],
+      has_more: false,
+    } });
+  });
+  // Load a fresh directory after opening the real federation screen.
+  await page.getByRole("button", { name: "Return to map" }).click();
+  await page.getByRole("button", { name: "Connect agent", exact: true }).click();
+  await page.getByRole("button", { name: /Pair independent SAGE networks/ }).click();
+  await page.locator("summary").filter({ hasText: "Explore agents" }).click();
+  const board = page.locator(".fed-connectome");
+  await board.getByRole("button", { name: "List", exact: true }).click();
+  const entries = board.locator(".fc-list-agent");
+  await expect(entries).toHaveCount(2);
+  const start = board.getByRole("button", { name: "Message local agent" });
+  await entries.last().press("Enter");
+  await expect(start).toHaveCount(0);
+  await expect(board.locator(".fc-inspector")).toContainText("Operator notes stay on this SAGE");
+  await entries.first().press("Enter");
+  await start.press("Enter");
+  const note = board.locator(".mx-note");
+  await expect(note).toContainText("Recipient changed");
+  await expect(note.locator("textarea")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  active = true;
+  await start.press("Enter");
+  await expect(note).toContainText("Agent ID · birch");
+  await expect(note.getByRole("combobox")).toHaveCount(0);
+  await note.getByLabel("Note", { exact: true }).fill("Review draft");
+  await note.getByText("Review note", { exact: true }).click();
+  expect(messages).toEqual([]);
+  await note.getByText("Send note", { exact: true }).click();
+  await note.getByText("Find in history").click();
+  const history = board.locator(".mx-evidence");
+  await expect(history.getByRole("searchbox")).toHaveValue("msg-board");
+  await expect(history.locator("summary")).toContainText("operator → birch");
+  await history.locator("summary").click();
+  await expect(history).toContainText("Review draft");
+  await page.keyboard.press("Escape");
+  await expect(start).toBeFocused();
+  expect(messages).toEqual([{ to_agent: "birch", reviewed_recipient: agent, payload: "Review draft", intent: "note" }]);
+  expect(writes).toEqual([]);
+});
+
 test("copy delivery retry uses the saved review and does not grant access twice", async ({
   page,
 }) => {

@@ -12,7 +12,7 @@ import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { MemoryExplorer } from './memory-explorer.js?v=12';
-import { Evidence, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
+import { Evidence, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
@@ -316,6 +316,8 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
             // A higher-priority alertdialog may be open above this setup modal.
             // Only the dialog that currently owns focus handles Escape/Tab.
             if (confirmationQueue.length || !dialog.contains(document.activeElement)) return;
+            // A native modal inside the federation inspector owns Tab and Escape.
+            if (dialog.querySelector('dialog[open]:modal')) return;
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -4400,7 +4402,7 @@ function SearchPage({ initial, back, forget, sse }) {
 
     return html`
         <div class="search-page">
-            ${sharingReview && expandedId && html`<${ExplorerFederation}
+            ${sharingReview && expandedId && html`<${ExplorerFederation} sse=${sse}
                 target=${sharingReview} close=${() => setSharingReview(null)} />`}
             <div class="library-heading">
                 <h2>Memory library <${PageHelp} section="search" label="Search & Import guide" /></h2>
@@ -14597,14 +14599,14 @@ function ExplorerPage({ sse, panelOpen }) {
             onEnroll=${() => setSetup({ view: 'enroll' })}
             onFederate=${() => setSetup({ ...setup, view: 'federation' })}
             onOpenChatGPT=${() => setSetup({ view: 'chatgpt' })} onClose=${close} />`}
-        ${setup?.view === 'federation' && html`<${ExplorerFederation} target=${setup.target}
+        ${setup?.view === 'federation' && html`<${ExplorerFederation} sse=${sse} target=${setup.target}
             back=${() => setSetup({ view: 'choose', check: setup.check })} close=${close} />`}
         ${setup?.view === 'enroll' && html`<${AddAgentWizard} onClose=${close} onCreated=${close} />`}
         ${setup?.view === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}
     `;
 }
 
-function ExplorerFederation({ back, close, target }) {
+function ExplorerFederation({ back, close, target, sse }) {
     const dialog = useModalDialog(() => {
         // Escape must take the wizard’s own cancellation path during pairing.
         const enlarged = dialog.current.querySelector('.fed-qr-lightbox');
@@ -14616,7 +14618,7 @@ function ExplorerFederation({ back, close, target }) {
     return html`<div class="wizard-overlay mx-setup">
         <div class=${target?.owner ? "wizard-modal" : "wizard-modal mx-federation"} role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
             ${target?.owner ? html`<${OwnerSharing} target=${target} close=${close} confirm=${showConfirmation} />`
-              : html`<${FederationPage} target=${target} navigation=${html`<div class="wizard-header">
+              : html`<${FederationPage} sse=${sse} target=${target} navigation=${html`<div class="wizard-header">
                 ${!target?.topic && html`<button class="btn" onClick=${back}>← Back to setup</button>`}
                 <button class="btn" onClick=${close}>${target?.topic ? 'Return to source trail' : 'Return to map'}</button>
             </div>`} />`}
@@ -16579,7 +16581,7 @@ function App() {
             ${page === 'import' && html`<${ImportPage} sse=${sseRef.current} />`}
             ${page === 'network' && html`<${NetworkPage} key=${`network-route-${hashRouteRevision}`} navigateReview=${hash => hashNavigatorRef.current.navigate(hash)} sse=${sseRef.current} />`}
             ${page === 'access' && html`<${NetworkPage} key=${`access-route-${hashRouteRevision}`} sse=${sseRef.current} accessMode=${true} />`}
-            ${page === 'federation' && html`<${FederationPage} />`}
+            ${page === 'federation' && html`<${FederationPage} sse=${sseRef.current} />`}
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${() => setShowOnboarding(true)} requestedTab=${settingsTabRequest} />`}
         </div>
         ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
@@ -19655,7 +19657,7 @@ function federationConnectionAction(route, paused) {
 }
 
 // FederationPage - the 8th sidebar section landing: role fork + connections list.
-function FederationPage({ navigation, target } = {}) {
+function FederationPage({ navigation, target, sse } = {}) {
     const [mode, setMode] = useState('landing'); // landing | guest | host
     const [recoveryPeer, setRecoveryPeer] = useState('');
     const [conns, setConns] = useState(null);
@@ -20076,7 +20078,7 @@ function FederationPage({ navigation, target } = {}) {
                 <summary>
                     <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
                 </summary>
-                <${FederationConnectome}
+                <${FederationConnectome} LocalMessages=${LocalAgentMessages} sse=${sse}
                     connections=${liveConns} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
                     enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
                     onManage=${conn => {

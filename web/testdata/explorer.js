@@ -392,6 +392,28 @@
       networkBoard.querySelector(".fc-scope code")?.textContent === "south");
     tool("Clear selection").click();
     await until("network overview restored", () => networkBoard.querySelector(".fc-frame")?.textContent.includes("OVERVIEW"));
+    tool("List").click();
+    const contacts = await until("two same-ID contacts", () => {
+      const entries = networkBoard.querySelectorAll(".fc-list-agent");
+      return entries.length === 2 && entries;
+    });
+    contacts[1].click();
+    await until("remote address only", () =>
+      networkBoard.querySelector(".fc-inspector").textContent.includes("Operator notes stay") &&
+      !tool("Message local agent"));
+    contacts[0].click();
+    const composeLocal = await until("local note action", () => tool("Message local agent"));
+    composeLocal.focus();
+    composeLocal.click();
+    const draftNote = await until("confirmed local recipient", () =>
+      networkBoard.querySelector(".mx-note")?.textContent.includes("Agent ID · Birch") &&
+      networkBoard.querySelector(".mx-note textarea"));
+    draftNote.value = "Cancel before sending";
+    draftNote.dispatchEvent(new Event("input", { bubbles: true }));
+    (await until("local note review", () => tool("Review note"))).click();
+    await until("local note review is ready", () => tool("Send note"));
+    tool("Cancel").click();
+    await until("return to selected local contact", () => document.activeElement === composeLocal);
     button("Return to map").click();
     await until("return to domain controls", () =>
       document.activeElement === button("Browse domains"),

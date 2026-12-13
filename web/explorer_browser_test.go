@@ -311,6 +311,8 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 			_, _ = w.Write([]byte(`{"domains":[{"domain":"review"}]}`))
 		case "/v1/dashboard/federation/connections/south/sync":
 			_, _ = w.Write([]byte(`{"remote_chain_id":"south","subscription_version":"initial","remote_publish_domains":[],"subscribe_domains":[]}`))
+		case "/v1/dashboard/federation/connections/south/pipe-contacts":
+			_, _ = w.Write([]byte(`{"remote_chain_id":"south","remote_known":true,"local_node_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch"}]},"remote_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch"}]}}`))
 		case "/v1/dashboard/federation/connections/south/status":
 			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))
 		case "/v1/dashboard/federation/connections/south/permissions":

@@ -237,7 +237,7 @@ function Traffic({ items }) {
     </svg>`;
 }
 
-export function FederationConnectome({ connections, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
+export function FederationConnectome({ LocalMessages, sse, connections, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
     const html = window.html;
     const { useState, useEffect, useRef, useMemo } = preactHooks;
     const [directories, setDirectories] = useState({});
@@ -623,6 +623,10 @@ export function FederationConnectome({ connections, statuses, localChain, localN
                 <button class="btn" onClick=${clearSelection}>Clear selection</button>`
                 : selectedNode ? html`<div class="fc-inspector-selection"><span class="fc-eyebrow">${selectedAgent ? 'AGENT' : 'NETWORK'}</span><h3 ref=${inspectorTitle} tabIndex="-1">${selectedAgent ? agentLabel(selectedAgent) : selectedNode.name}</h3><p>${selectedAgent ? access(selectedNode,selectedAgent) : selectedNode.state}</p>
                 ${selectedAgent && html`<p class="muted">${selectedAgent.provider || 'Agent'} · ${selectedNode.name}</p><label>Exact message address<input readonly value=${selectedAgent.address || ''}/></label><button class="btn btn-primary" disabled=${!selectedAgent.address} onClick=${() => copy(selectedAgent)}>Copy message address</button><p class="fc-footnote">Messaging does not grant access to memories.</p>
+                    ${selectedNode.local && LocalMessages && html`<${LocalMessages}
+                        key=${JSON.stringify([selectedNode.id, selectedAgent.agent_id])}
+                        agentID=${selectedAgent.agent_id} sse=${sse} />`}
+                    ${!selectedNode.local && html`<p class="fc-footnote">To message this agent, use its address from an authorized local agent. Operator notes stay on this SAGE.</p>`}
                     <${MessagingReview} key=${JSON.stringify(selection)} groups=${groups} />`}
                 ${selectedConn && !selectedAgent && html`<${NetworkVitals} connection=${selectedConn} status=${health(selectedNode.id)}
                     agents=${selectedNode.loadedAgents} inspect=${agent => select(selectedNode, agent)} />
