@@ -9,6 +9,41 @@ import (
 	"github.com/l33tdawg/sage/web"
 )
 
+// Read the active bus and the next start signal under the same lock. A
+// replacement can start while the old subscription is still unwinding.
+// Do not wait out a retry interval before listening to the new chain.
+func (c *SageNodeController) dashboardBlockSource() (*cmttypes.EventBus, <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.chainStarted == nil {
+		c.chainStarted = make(chan struct{})
+	}
+	if !c.running || c.cometNode == nil {
+		return nil, c.chainStarted
+	}
+	return c.cometNode.EventBus(), c.chainStarted
+}
+
+func (c *SageNodeController) watchDashboardBlocks(ctx context.Context, events *web.SSEBroadcaster) {
+	for ctx.Err() == nil {
+		bus, started := c.dashboardBlockSource()
+		var retry <-chan time.Time
+		if bus != nil {
+			streamDashboardBlocks(ctx, bus, events)
+			// Retry only for a dropped subscription on a still-running bus.
+			if bus.IsRunning() {
+				retry = time.After(time.Second)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-started:
+		case <-retry:
+		}
+	}
+}
+
 // Buffered, best-effort notifications only. Never forward transaction
 // attributes or use missed heights to synthesize events after a restart.
 func streamDashboardBlocks(ctx context.Context, bus *cmttypes.EventBus, events *web.SSEBroadcaster) {

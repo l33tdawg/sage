@@ -1606,20 +1606,7 @@ func runServe(startupProof string) (rerr error) {
 		return rebuilt, rebuildErr
 	}
 
-	// Observe committed blocks off the consensus path. Reacquire the event
-	// bus after a chain restart, including an in-process redeployment.
-	startWorker(func() {
-		for ctx.Err() == nil {
-			if current := nodeCtrl.GetCometNode(); current != nil {
-				streamDashboardBlocks(ctx, current.EventBus(), dashboard.SSE)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-		}
-	})
+	startWorker(func() { nodeCtrl.watchDashboardBlocks(ctx, dashboard.SSE) })
 
 	// Bridge REST API events to dashboard SSE for the chain activity log
 	restServer.OnEvent = func(eventType, memoryID, domain, content string, data any) {
