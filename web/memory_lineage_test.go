@@ -60,11 +60,16 @@ func (s *failingLineageContentStore) GetMemory(ctx context.Context, id string) (
 
 func insertLineageMemory(t *testing.T, sqlStore *store.SQLiteStore, id, agent, content, domain, pointer string) *memory.MemoryRecord {
 	t.Helper()
+	return insertLineageMemoryAt(t, sqlStore, id, agent, content, domain, pointer, time.Now().UTC())
+}
+
+func insertLineageMemoryAt(t *testing.T, sqlStore *store.SQLiteStore, id, agent, content, domain, pointer string, created time.Time) *memory.MemoryRecord {
+	t.Helper()
 	hash := sha256.Sum256([]byte(content))
 	record := &memory.MemoryRecord{
 		MemoryID: id, SubmittingAgent: agent, Content: content, ContentHash: hash[:],
 		MemoryType: memory.TypeFact, DomainTag: domain, ConfidenceScore: 0.9,
-		Status: memory.StatusCommitted, ParentHash: pointer, CreatedAt: time.Now().UTC(),
+		Status: memory.StatusCommitted, ParentHash: pointer, CreatedAt: created,
 	}
 	require.NoError(t, sqlStore.InsertMemory(context.Background(), record))
 	return record

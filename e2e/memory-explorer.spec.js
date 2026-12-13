@@ -757,6 +757,56 @@ test("empty partial snapshot tour leads to setup without assuming an empty ledge
   await page.waitForFunction(() => window.setupRequested);
 });
 
+test("filing steps keep ties together and playback pauses for manual navigation and hidden tabs", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 730 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const sample = structuredClone(graph);
+  sample.nodes[2].created_at = sample.nodes[1].created_at;
+  await open(page, sample);
+  await page.clock.install();
+  const time = page.locator(".mx-time");
+  const earlier = time.getByLabel("Previous filing time");
+  const later = time.getByLabel("Next filing time");
+  const slider = time.getByRole("slider");
+  const play = time.getByRole("button", { name: "Play", exact: true });
+  const visible = page.locator(".mx-list button.mx-item");
+  await expect(later).toBeDisabled();
+  await earlier.press("Enter");
+  await expect(visible).toHaveCount(3);
+  await expect(time).toContainText("Step 2 of 3");
+  await earlier.press("Enter");
+  await expect(visible).toHaveCount(1);
+  await expect(earlier).toBeFocused();
+  await expect(earlier).toBeDisabled();
+  await later.press("Space");
+  await expect(slider).toHaveValue("1");
+  await later.press("Enter");
+  await expect(later).toBeFocused();
+  await expect(visible).toHaveCount(4);
+  await time.getByLabel("Playback speed").selectOption("2");
+  await play.click();
+  await page.clock.runFor(680);
+  await expect(slider).toHaveValue("1");
+  await page.locator("canvas").press("ArrowRight");
+  await page.clock.runFor(1400);
+  await expect(play).toBeVisible();
+  await expect(slider).toHaveValue("1");
+  await play.click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.runFor(1500);
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.runFor(1500);
+  await expect(play).toBeVisible();
+  await expect(slider).toHaveValue("1");
+  expect(await time.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
 test("tour holds playback steady and resumes on Escape", async ({ page }) => {
   await open(page);
   await page.clock.install();

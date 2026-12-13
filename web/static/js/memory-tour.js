@@ -80,7 +80,7 @@ function buildSteps(root, { empty, partial, historical }) {
       add(
         "time",
         "Explore time",
-        "Open Activity by hour to select hours in UTC. Play or drag the slider to reveal records by creation time. Links reflect the loaded snapshot.",
+        "Open Activity by hour to select hours in UTC. Play at your own speed or step through filing times with the buttons beside the slider. Rotating the brain pauses playback. Links reflect the loaded snapshot.",
       );
     add(
       "search",

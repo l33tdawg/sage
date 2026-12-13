@@ -82,6 +82,7 @@ function Links({
 }
 
 function MemoryMap({
+  pausePlayback,
   names,
   arrivals,
   snapshot,
@@ -299,16 +300,16 @@ function MemoryMap({
     }
     <div
       hidden=${flat}
-      onPointerDown=${() => rotate(false)}
+      onPointerDown=${() => { rotate(false); pausePlayback?.(); }}
       onKeyDown=${(e) => {
-        if (e.key.startsWith("Arrow")) rotate(false);
+        if (e.key.startsWith("Arrow")) { rotate(false); pausePlayback?.(); }
       }}
     >
       <${Brain}
         records=${visible}
         active=${focus?.id}
         select=${select}
-        pauseRotation=${() => rotate(false)}
+        pauseRotation=${() => { rotate(false); pausePlayback?.(); }}
         options=${options}
       />
     </div>

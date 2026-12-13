@@ -535,6 +535,27 @@
 }
 .mx-time {
   padding: 14px 18px;
+  container-type: inline-size;
+}
+.mx-time .mx-time-controls {
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.mx-time-seek {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+.mx-time .mx-step {
+  display: grid;
+  place-items: center;
+  padding: 9px;
+}
+.mx-step[aria-disabled="true"] { opacity: .5; cursor: default; }
+@container (max-width: 430px) {
+  .mx-time-seek { order: -1; flex-basis: 100%; }
 }
 .mx-time input {
   flex: 1;

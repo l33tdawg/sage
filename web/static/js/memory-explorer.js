@@ -147,6 +147,8 @@ function position(id) {
   ];
 }
 const symbols = {
+  earlier: "M6 5v14 M18 5l-9 7 9 7z",
+  later: "M18 5v14 M6 5l9 7-9 7z",
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
   tour: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16 8l-3 6-5 2 3-6z",
   messages: "M5 4h14q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 2-2z M8 9h8 M8 13h5",
@@ -442,6 +444,7 @@ function Workspace({
   const utc = hours.size > 0;
   const [cut, setCut] = useState(view?.cut ?? null),
     [play, setPlay] = useState(false);
+  const [speed, setSpeed] = useState(1);
   const matches = useMemo(
     () => filtered(entries, domain, query),
     [entries, domain, query],
@@ -491,6 +494,12 @@ function Workspace({
     setCut(i >= dates.length - 1 ? null : dates[i]);
     setPlay(false);
   }
+  function step(delta) {
+    const next = index + delta;
+    if (next < 0 || next >= dates.length) return;
+    setChosen(null);
+    seek(next);
+  }
   function clear() {
     setHours(new Set());
     setAnchor(null);
@@ -500,17 +509,29 @@ function Workspace({
     setDomain("");
   }
   useEffect(() => {
-    if (!play || tour || paused) return;
+    if (!play) return;
+    function hide() {
+      if (document.hidden) setPlay(false);
+    }
+    hide();
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, [play]);
+  useEffect(() => {
+    if (!play || tour || paused || document.hidden) return;
     if (index >= dates.length - 1) {
       setPlay(false);
       return;
     }
     const timer = setTimeout(
-      () => setCut(index === dates.length - 2 ? null : dates[index + 1]),
-      1200,
+      () => {
+        if (!document.hidden)
+          setCut(index === dates.length - 2 ? null : dates[index + 1]);
+      },
+      1200 / speed,
     );
     return () => clearTimeout(timer);
-  }, [index, dates, play, tour, paused]);
+  }, [index, dates, play, tour, paused, speed]);
   const scope = useMemo(
     () =>
       new Map(
@@ -734,6 +755,7 @@ function Workspace({
         >
           ${anchor && html`<${ThreadRail} names=${names} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
+            pausePlayback=${() => setPlay(false)}
             names=${names}
             arrivals=${nextArrival ? batch : null}
             snapshot=${snapshot}
@@ -792,9 +814,10 @@ function Workspace({
             <div class="mx-row">
               <b
                 >${cut === null ? (hours.size ? "Selected hours" : "All creation dates") : "Created through " + when(cut, utc)}</b
-              ><small>Lines show recorded links, not proximity.</small>
+              >
+              ${dates.length > 1 && html`<small aria-live=${play ? "off" : "polite"}>Step ${index + 1} of ${dates.length}</small>`}
             </div>
-            <div class="mx-row">
+            <div class="mx-row mx-time-controls">
               <button
                 disabled=${dates.length < 2}
                 onClick=${() => {
@@ -807,9 +830,12 @@ function Workspace({
               >
                 ${play ? "Pause" : "Play"}
               </button>
+              <div class="mx-time-seek">
+              <button class="mx-step" aria-label="Previous filing time" title="Previous filing time"
+                aria-disabled=${index <= 0} onClick=${() => step(-1)}>${icon("earlier")}</button>
               <input
                 aria-label="Creation time"
-                aria-valuetext=${when(dates[index], utc)}
+                aria-valuetext=${index < 0 ? "No filing at or before this time" : when(dates[index], utc) + " · " + (index + 1) + " of " + dates.length}
                 type="range"
                 min="0"
                 max=${Math.max(0, dates.length - 1)}
@@ -817,12 +843,21 @@ function Workspace({
                 value=${Math.max(0, index)}
                 onInput=${(e) => seek(+e.target.value)}
               />
+              <button class="mx-step" aria-label="Next filing time" title="Next filing time"
+                aria-disabled=${index >= dates.length - 1} onClick=${() => step(1)}>${icon("later")}</button>
+              </div>
               <button
                 disabled=${cut === null}
                 onClick=${() => seek(dates.length - 1)}
               >
                 Latest
               </button>
+              <select aria-label="Playback speed" title="Playback speed" value=${speed}
+                disabled=${dates.length < 2} onChange=${e => setSpeed(Number(e.currentTarget.value))}>
+                <option value="0.5">0.5×</option>
+                <option value="1">1×</option>
+                <option value="2">2×</option>
+              </select>
             </div>
             <${Activity}
               records=${connectedRecords}
@@ -831,8 +866,7 @@ function Workspace({
               loadedAt=${loadedAt}
             />
             <small
-              >Filters by creation time. Links and status reflect the loaded
-              snapshot.</small
+              >Memories filed at the same time appear together. Lines show recorded links, not proximity. Links and status reflect the loaded snapshot.</small
             >
           </div>
         </div>

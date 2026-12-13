@@ -1428,6 +1428,19 @@
         b.textContent.includes("Original finding"),
       ),
     );
+    const earlier = find('[aria-label="Previous filing time"]');
+    const later = find('[aria-label="Next filing time"]');
+    const timeSlider = find('[aria-label="Creation time"]');
+    earlier.focus();
+    earlier.click();
+    await until("step back by one filing time", () =>
+      Number(timeSlider.value) === Number(timeSlider.max) - 1 &&
+      document.activeElement === earlier && !button("Task board"));
+    later.focus();
+    later.click();
+    await until("return to current filings", () =>
+      timeSlider.value === timeSlider.max && document.activeElement === later &&
+      later.getAttribute("aria-disabled") === "true" && button("Task board"));
     const firstRow = find(".mx-list button");
     const lastRow = find(".mx-list button:last-child");
     const selected = find('.mx-list [aria-pressed="true"]');

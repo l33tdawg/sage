@@ -36,7 +36,7 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 	for i, id := range []string{"Atlas", "Mira", "Aster", "Birch"} {
 		require.NoError(t, h.BadgerStore.RegisterAgent(id, id, "member", "", "test", "", int64(i+1)))
 	}
-	record := insertLineageMemory(t, db, "one", "Atlas", "Original finding · see fixture-review-100", "review", "")
+	record := insertLineageMemoryAt(t, db, "one", "Atlas", "Original finding · see fixture-review-100", "review", "", time.Now().UTC().Add(-time.Minute))
 	second := insertLineageMemory(t, db, "two", "Mira", "Second review", "review", "")
 	seedCorroboration(t, db, "two", "Atlas", time.Now().UTC())
 	insertTestTask(t, db, "handoff", "review", "codex")
