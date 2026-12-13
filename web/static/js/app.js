@@ -17852,7 +17852,18 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 	const [exportLevel, setExportLevel] = useState(0);
     const settingsRef = useRef(null);
     const [selectedLocalAgentID, setSelectedLocalAgentID] = useState('');
-	const [agentExports, setAgentExports] = useState({});
+	const [agentExports, setAgentExports] = useState(null);
+	const loadOwnerRules = rules => {
+		if (rules?.remote_chain_id === chain && Array.isArray(rules.exports) &&
+			rules.exports.every(item => item?.remote_chain_id === chain && item.local_agent_id &&
+				Number.isSafeInteger(item.revision) && item.revision > 0)) {
+			setAgentExports(Object.fromEntries(rules.exports.map(item => [item.local_agent_id, item])));
+		} else {
+			setAgentExports(null);
+			return false;
+		}
+		return true;
+	};
 	const [agentExposure, setAgentExposure] = useState(null);
 	const [exposureAgents, setExposureAgents] = useState(null);
 	const [exposureBusy, setExposureBusy] = useState(false);
@@ -17974,13 +17985,8 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 				setLocalAgentDirectory([]);
 				setLocalAgentDirectoryErr('Could not load friendly agent names. Refresh this connection to try again.');
 			}
-			if (exportsResult.status === 'fulfilled') {
-				const next = {};
-				for (const item of (exportsResult.value && exportsResult.value.exports || [])) {
-					if (item && item.local_agent_id) next[item.local_agent_id] = item;
-				}
-				setAgentExports(next);
-			} else errors.push('agent exports: unavailable');
+			const rules = exportsResult.status === 'fulfilled' ? exportsResult.value : null;
+			loadOwnerRules(rules);
 			if (exposureResult.status === 'fulfilled') {
 				const result = exposureResult.value || {};
 				const next = normalizeFedAgentExposure(result, chain);
@@ -18447,12 +18453,16 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 	};
 
 	const removeLocalAgentExport = async contact => {
-		const currentExport = contact && agentExports[contact.agent_id];
-		if (!currentExport || currentExport.state !== 'active' || busy || pipeContactMutationRef.current) return;
+		const currentExport = agentExports?.[contact.agent_id];
+		if (currentExport?.state !== 'active' || busy || pipeContactLookupBusy || pipeContactMutationRef.current) return;
 		const label = contact.display_name || contact.handle || 'this agent';
+		const otherRules = fedPermissionSnapshot(saved);
+		const remaining = otherRules.length
+			? `\n\nSeparate topic rules last loaded for ${peerName} (unchanged):\n${otherRules.map(rule => `${rule.domain} · ${rule.copy ? 'Read and save copies' : 'Read only'}`).join('\n')}`
+			: '';
 		if (!await showConfirmation(
-			`Stop sharing ${label}’s owned memory with ${peerName}? This removes the Read access granted by this export.${automaticNodeMessaging ? ' Your separate agent visibility settings still apply.' : ' This older peer also relies on the export for this agent’s messaging route.'} Other explicit domain grants still apply.`,
-			{ title: 'Stop sharing owned memory?', confirmLabel: 'Stop sharing', tone: 'danger' }
+			`This stops ${peerName} (${chain}) from reading through ${label} (${contact.agent_id}) across all its topics. The network stays connected. ${automaticNodeMessaging ? 'Your agent visibility settings stay the same.' : 'This also removes the messaging address provided by this rule.'}\n\nOther rules may still allow access. Copies already saved will remain. Unsaved changes stay separate.${remaining}`,
+			{ title: 'Stop sharing through this agent?', confirmLabel: 'Stop sharing', tone: 'danger' }
 		)) return;
 		pipeContactMutationRef.current = true;
 		setPipeContactBusy(contact.agent_id); setPipeContactErr('');
@@ -18464,12 +18474,21 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 				domain_exclusions: Array.isArray(currentExport.domain_exclusions) ? currentExport.domain_exclusions : [],
 				expected_revision: Number(currentExport.revision || 0),
 			});
-			setAgentExports(current => ({ ...current, [contact.agent_id]: response.export }));
+			const stopped = response?.export;
+			if (response?.remote_chain_id !== chain || stopped?.remote_chain_id !== chain ||
+				stopped.local_agent_id !== contact.agent_id || stopped.state !== 'paused' ||
+				stopped.revision !== currentExport.revision + 1 ||
+				stopped.policy_epoch !== currentExport.policy_epoch || stopped.peer_agent_id !== currentExport.peer_agent_id ||
+				stopped.remote_ca_pin !== currentExport.remote_ca_pin)
+				throw Error('Could not confirm that sharing stopped. Choose Refresh agent rules to check the saved rule.');
+			pinnedLocalAgentGenerationRef.current += 1;
+			pinnedLocalAgentIDsRef.current.delete(contact.agent_id);
+			setAgentExports(current => ({ ...current, [contact.agent_id]: stopped }));
 			setLocalPipeContacts(current => current ? {
 				...current,
 				contacts: current.contacts.filter(item => item.agent_id !== contact.agent_id),
 			} : current);
-			showToast(`${label}’s memory export stopped`, 'success');
+			setPipeContactLookupStatus(`Stopped sharing through ${label} with ${peerName}. Other rules may still allow access.`);
 		} catch (e) {
 			setPipeContactErr(String(e.message || e));
 		} finally {
@@ -18591,8 +18610,19 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 		}
 	};
 
+	const refreshOwnerRules = async () => {
+		setRefreshing(true);
+		const rules = await fedAgentExportsGet(chain).catch(() => null);
+		const verified = loadOwnerRules(rules);
+		if (verified) setPipeContactErr('');
+		setPipeContactLookupStatus(verified ? 'Sharing rules for agents refreshed. Your other changes are still separate.' : '');
+		setRefreshing(false);
+	};
+
     const refresh = async () => {
         setRefreshing(true); setSyncErr(''); setSyncSaveErr('');
+		// Local rules can be rechecked even when the peer cannot answer.
+		const ownerRules = fedAgentExportsGet(chain).catch(() => null);
         try {
 			const pinnedAgentIDs = Array.from(pinnedLocalAgentIDsRef.current);
 			const pinnedGeneration = pinnedLocalAgentGenerationRef.current;
@@ -18664,9 +18694,19 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
                 }
             }
         } catch (e) { setSyncErr(String(e.message || e)); }
+		loadOwnerRules(await ownerRules);
+		setPipeContactLookupStatus('');
         setRefreshing(false);
     };
-    const localAgentContacts = localPipeContacts && Array.isArray(localPipeContacts.contacts) ? localPipeContacts.contacts : [];
+	// The contact list is sampled and can omit agents without messaging access.
+	// A saved rule must still be visible and possible to stop.
+	const contactByID = new Map((localPipeContacts?.contacts || []).map(item => [item.agent_id, item]));
+	const directoryByID = new Map((localAgentDirectory || []).filter(Boolean).map(item => [item.agent_id, item]));
+	const localAgentContacts = Object.values(agentExports || {}).filter(rule => rule.state === 'active').map(rule => {
+		const id = rule.local_agent_id;
+		const agent = directoryByID.get(id);
+		return contactByID.get(id) || { agent_id: id, display_name: agent ? fedFriendlyLocalAgentLabel(agent) : id };
+	});
 	const remoteAgentContacts = remotePipeContacts && Array.isArray(remotePipeContacts.contacts) ? remotePipeContacts.contacts : [];
 	const shownLocalAgentIDs = new Set(localAgentContacts.map(contact => contact.agent_id));
 	const localAgentOptions = (Array.isArray(localAgentDirectory) ? localAgentDirectory : [])
@@ -18951,6 +18991,8 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 					<h4>Share an agent’s memory <${HelpTip} text="If this agent owns Finance, the network can read eligible memories in Finance even when another agent wrote them. The level you choose limits only this rule. Other rules can still allow more access." /></h4>
 					<p>This covers topics the agent owns now and topics it takes over later. ${peerName} decides which of its agents can read them.</p>
 				</div>
+				<button class="btn btn-sm" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy}
+					onClick=${refreshOwnerRules}>Refresh agent rules</button>
 			</div>
 			${peerAgentCompatibility.observed && !peerAgentCompatibility.fullySupported && html`
 				<div class="fed-warn" role="status">
@@ -18973,7 +19015,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
                         </select>
                         <label for=${`fed-agent-picker-${chain}`}>Choose an agent to review its topics</label>
 						<select id=${`fed-agent-picker-${chain}`} value=${selectedLocalAgentID}
-							disabled=${busy || !!pipeContactBusy || pipeContactLookupBusy || localAgentDirectory === null || localAgentOptions.length === 0}
+							disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy || !agentExports || localAgentDirectory === null || localAgentOptions.length === 0}
 							aria-busy=${pipeContactLookupBusy}
 							aria-describedby=${`fed-agent-picker-help-${chain}`}
 							onChange=${chooseLocalPipeContact}>
@@ -18984,21 +19026,21 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 						${pipeContactLookupStatus && html`<span class="fed-agent-lookup-status" role="status" aria-live="polite">${pipeContactLookupStatus}</span>`}
 					</div>
 					${localAgentDirectoryErr && html`<div class="fed-agent-directory-error muted" role="status">${localAgentDirectoryErr}</div>`}
-					${localPipeContacts === null && html`<div class="fed-agent-empty muted">Loading local agents…</div>`}
-					${localPipeContacts !== null && localAgentContacts.length === 0 && html`<div class="fed-agent-empty muted">No agent-owned memory has been shared through this control.</div>`}
+					${!agentExports && html`<div class="fed-agent-empty muted">Could not check saved sharing rules. Choose Refresh agent rules to try again.</div>`}
+					${agentExports && localAgentContacts.length === 0 && html`<div class="fed-agent-empty muted">No active sharing rules through agents.</div>`}
 					${localAgentContacts.map(contact => {
 						const domains = Array.isArray(contact.domains) ? contact.domains.map(item => item.domain).filter(Boolean) : [];
 						return html`<div class="fed-agent-row" key=${contact.agent_id}>
 							<div class="fed-agent-identity">
 								<strong>${contact.display_name || contact.handle || 'Local agent'}</strong>
 								${contact.handle && html`<code>${contact.handle}</code>`}
-								<span class="muted">${domains.length ? domains.join(', ') : 'No memory access implied'}</span>
+								<span class="muted">${domains.length ? domains.join(', ') : 'Saved rule · current topics unavailable'}</span>
                                 ${agentExports[contact.agent_id]?.state === 'active' && html`<small>Read through ${classifications[agentExports[contact.agent_id].max_classification] || 'unverified level'}</small>`}
 							</div>
 							<div class="fed-agent-remote-actions">
-								<span class=${contact.accepting ? 'on' : ''}>${contact.accepting ? 'Federated · messages on' : 'Messages blocked by agent permissions'}</span>
+								<span class=${contact.accepting ? 'on' : ''}>${contact.accepting == null ? 'Messaging status unavailable' : contact.accepting ? 'Federated · messages on' : 'Messages blocked by agent permissions'}</span>
 								<button class="btn btn-sm btn-danger"
-									disabled=${busy || !!pipeContactBusy}
+									disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy}
 									onClick=${() => removeLocalAgentExport(contact)}>Stop sharing…</button>
 							</div>
 						</div>`;

@@ -50,10 +50,14 @@ const fedAgentExposureSet = async (chain, body) => {
 };
 const fetchAgents = async () => ({ agents: [...agents, stale] });
 const fedShareableDomains = async () => ({ domains: [{ domain: 'research', can_share: true }] });
-const fedPermissionsGet = async chain => ({ remote_chain_id: chain, sharing_version: 'initial', local_permissions: [], remote_permissions: ["finance", "finance.payroll", "finance.travel"].map(domain => ({ domain, read: true })), remote_known: true });
+const existingRule = new URLSearchParams(location.search).has('owner');
+const fedPermissionsGet = async chain => ({ remote_chain_id: chain, sharing_version: 'initial', local_permissions: existingRule ? [{ domain: 'design', read: true, copy: true }] : [], remote_permissions: ["finance", "finance.payroll", "finance.travel"].map(domain => ({ domain, read: true })), remote_known: true });
 const fedSyncGet = async chain => ({ remote_chain_id: chain, subscription_version: 'initial', subscribe_domains: [] });
 const fedSyncStatus = async () => ({});
-const fedAgentExportsGet = async () => ({ exports: [] });
+const fedPeerStatus = async () => ({ reachable: false });
+const fedAgentExportsGet = async chain => ({ remote_chain_id: chain, exports: existingRule && !window.pausedElsewhere ? [{
+    ...binding, local_agent_id: id('a'), state: 'active', revision: 5, max_classification: 2, domain_exclusions: ['design.private']
+}] : [] });
 window.limits = [];
 window.changeReaders = () => {
     window.limits = [{ ...binding, local_agent_id: id('a'), revision: 2, state: 'active', deny_all: true, denied_domains: null }];
@@ -232,6 +236,48 @@ test('owner sharing requires a current review and a receipt for the right agent'
     await picker.selectOption('a'.repeat(64));
     await expect(page.getByText(/Could not confirm what was shared/)).toBeVisible();
     await expect(page.locator('.fed-agent-row')).not.toContainText(['Read through Public']);
+});
+
+test('an owner rule without a messaging contact can be stopped without changing topic rules', async ({ page }) => {
+    await openVisibility(page, 'none', '&owner=1');
+    await page.getByRole('button', { name: 'Manage sharing' }).click();
+    await page.getByLabel('Allow Aimee MAir to read research').check();
+    const row = page.locator('.fed-agent-row').filter({ hasText: 'Sage · codex/sage' });
+    await expect(row).toContainText('Messaging status unavailable');
+    const stop = row.getByRole('button', { name: 'Stop sharing…' });
+    await page.evaluate(() => { window.cancelReview = true; });
+    await stop.click();
+    const review = await page.evaluate(() => window.reviews[0]);
+    expect(review.split('\n')).toContain('design · Read and save copies');
+    expect(review).not.toContain('research');
+    expect(review).toContain('Copies already saved will remain');
+    expect(await page.evaluate(() => window.exportsSent)).toEqual([]);
+    await page.evaluate(() => { window.cancelReview = false; window.wrongOwner = true; });
+    await stop.click();
+    await expect(page.getByText(/Could not confirm that sharing stopped/)).toBeVisible();
+    await expect(row).toBeVisible();
+    await page.evaluate(() => { window.wrongOwner = false; });
+    await stop.click();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Stopped sharing through' })).toContainText('Other rules may still allow access');
+    expect(await page.evaluate(() => window.exportsSent.at(-1))).toMatchObject({
+        chain: 'amy-chain', agent_id: 'a'.repeat(64), state: 'paused', expected_revision: 5,
+        max_classification: 2, domain_exclusions: ['design.private'],
+    });
+    await expect(page.getByRole('region', { name: 'Unsaved changes' })).toContainText('research');
+});
+
+test('refresh sees an owner rule stopped elsewhere while the peer is offline', async ({ page }) => {
+    await openVisibility(page, 'none', '&owner=1');
+    await page.getByRole('button', { name: 'Manage sharing' }).click();
+    const stop = page.getByRole('button', { name: 'Stop sharing…', exact: true });
+    await expect(stop).toBeVisible();
+    await page.getByLabel('Allow Aimee MAir to read research').check();
+    await page.evaluate(() => { window.pausedElsewhere = true; });
+    await page.getByRole('button', { name: 'Refresh agent rules', exact: true }).click();
+    await expect(stop).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Unsaved changes' })).toContainText('research');
+    expect(await page.evaluate(() => window.exportsSent)).toEqual([]);
 });
 
 async function readers(page) {

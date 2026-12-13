@@ -127,18 +127,32 @@ async function checkOwnerSharing(host, guest) {
   const desk = picker.locator("option").filter({ hasText: "Orchid desk" });
   await expect(desk).toHaveCount(1);
   const owner = await desk.getAttribute("value");
-  await host.getByLabel("Highest level this network can read through the agent").selectOption("2");
-  await picker.selectOption(owner);
   const confirm = host.getByRole("alertdialog");
-  await expect(confirm).toContainText("research");
-  await expect(confirm).toContainText("reports");
-  await expect(confirm).toContainText("chooses which of its agents");
-  await expect(confirm).toContainText("future topics");
-  await expect(button(confirm, "Share memory")).toBeDisabled();
-  await confirm.getByRole("checkbox").check();
-  await button(confirm, "Share memory").click();
-  await expect(host.locator(".fed-agent-row").filter({ hasText: "Orchid desk" }))
-    .toContainText("Read through Confidential");
+  const share = async () => {
+    await host.getByLabel("Highest level this network can read through the agent").selectOption("2");
+    await picker.selectOption(owner);
+    await expect(confirm).toContainText("research");
+    await expect(confirm).toContainText("reports");
+    await expect(confirm).toContainText("chooses which of its agents");
+    await expect(confirm).toContainText("future topics");
+    await expect(button(confirm, "Share memory")).toBeDisabled();
+    await confirm.getByRole("checkbox").check();
+    await button(confirm, "Share memory").click();
+    await expect(host.locator(".fed-agent-row").filter({ hasText: "Orchid desk" }))
+      .toContainText("Read through Confidential");
+  };
+  await share();
+  await checkpoint("owner-shared");
+  const row = host.locator(".fed-agent-row").filter({ hasText: "Orchid desk" });
+  await button(row, "Stop sharing…").click();
+  await expect(confirm).toContainText("research · Read only");
+  await expect(confirm).toContainText("Copies already saved will remain");
+  await confirm.getByRole("button", { name: "Stop sharing", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  await checkpoint("owner-stopped");
+  await button(host, "Refresh agent rules").click();
+  await expect(picker).toBeEnabled();
+  await share();
   await checkpoint("owner-shared");
   await checkBackup(guest, false);
 
