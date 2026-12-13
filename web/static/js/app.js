@@ -3982,18 +3982,17 @@ function SearchPage({ initial, back, forget, sse }) {
     const clearSelection = () => setSelected(new Set());
 
     const [tagResult, setTagResult] = useState(null);
-    async function runBulk(fn, okMsg) {
+    async function runBulk(fn, okMsg, tag) {
         const ids = Array.from(selected);
         if (!ids.length || bulkBusy) return;
         const seq = reqSeq.current;
         setBulkBusy(true);
         try {
             const outcome = await fn(ids);
-            if (forget) {
+            if (tag) {
                 if (seq !== reqSeq.current) return;
-                setBulkTag('');
                 reloadLibrary();
-                setTagResult(outcome);
+                setTagResult({ ...outcome, tag });
                 return;
             }
             if (outcome && outcome.message) showToast(outcome.message, outcome.tone || 'success');
@@ -4002,13 +4001,16 @@ function SearchPage({ initial, back, forget, sse }) {
             setBulkDomain(''); setBulkTag('');
             loadMemories(query, agentFilter, domainFilter, tagFilter);
         } catch (e) {
-            if (forget) {
-                if (seq === reqSeq.current) setTagResult({ message: 'Tag update not confirmed. ' + e.message, tone: 'error' });
+            if (tag) {
+                if (seq !== reqSeq.current) return;
+                // Some writes may have succeeded even if the receipt was lost.
+                reloadLibrary();
+                setTagResult({ message: 'Tag update not confirmed. Check the tags before trying again. ' + e.message, tone: 'error' });
             } else showToast('Bulk action failed: ' + (e.message || e), 'error');
         } finally { setBulkBusy(false); }
     }
     const bulkMoveDomain = () => { const d = bulkDomain.trim(); if (!d) return; runBulk(ids => bulkUpdateMemories(ids, { domain: d }), `Moved %n memories to ${d}`); };
-    const bulkAddTag = () => { const t = bulkTag.trim(); if (!t) return; runBulk(ids => bulkUpdateMemories(ids, { addTags: [t] }), `Tagged %n memories "${t}"`); };
+    const bulkAddTag = () => { const t = bulkTag.trim(); if (!t) return; runBulk(ids => bulkUpdateMemories(ids, { addTags: [t] }), null, t); };
     const forgetBlocked = forget && (forget.sending || [...selected].some(id => forget.previous(id)));
     const [reviewBatch, setReviewBatch] = useState(null);
     const needsCommitted = forget && results.some(m => selected.has(m.memory_id) && m.status !== 'committed');
@@ -4042,6 +4044,19 @@ function SearchPage({ initial, back, forget, sse }) {
     };
 
     const selectable = results.filter(m => m.status !== 'challenged');
+    const missed = selectable.filter(m => tagResult?.failed_ids?.includes(m.memory_id));
+    const tagInput = useRef(null);
+    const focusTag = useRef(false);
+    useLayoutEffect(() => {
+        if (focusTag.current) tagInput.current?.focus();
+        focusTag.current = false;
+    }, [selected]);
+    function reviewMissed() {
+        if (!missed.length || selected.size || loadingOlderSearch || bulkBusy) return;
+        setBulkTag(tagResult.tag);
+        setSelected(new Set(missed.map(m => m.memory_id)));
+        focusTag.current = true;
+    }
     const toggleSelectAll = () => {
         setSelected(prev => prev.size === selectable.length ? new Set() : new Set(selectable.map(m => m.memory_id)));
     };
@@ -4197,6 +4212,7 @@ function SearchPage({ initial, back, forget, sse }) {
         focusNext.current = null;
         if (listRef.current) listRef.current.scrollTop = 0;
         setDomXfer(null);
+        setBulkTag('');
         setTagResult(null);
         setReviewBatch(null);
         setSearchCursor('');
@@ -4368,14 +4384,19 @@ function SearchPage({ initial, back, forget, sse }) {
                 <h2>Memory library <${PageHelp} section="search" label="Search & Import guide" /></h2>
                 ${back && html`<button class="btn" onClick=${back}>Back to map</button>`}
             </div>
-            ${forget && html`<div class="memory-explorer mx-board-overlay">
-                ${forget.notice(id => results.some(m => m.memory_id === id))}
+            ${(forget || tagResult) && html`<div class="memory-explorer mx-board-overlay">
+                ${forget?.notice(id => results.some(m => m.memory_id === id))}
                 ${tagResult && html`<section class="mx-receipt">
                     <div class="mx-row">
                         <strong role=${tagResult.tone === 'error' ? 'alert' : 'status'}>${tagResult.message}</strong>
                         <button onClick=${() => setTagResult(null)}>Dismiss tag result</button>
                     </div>
-                    ${tagResult.failed_ids?.length > 0 && html`<small>Records still visible in the results are marked below.</small>`}
+                    ${tagResult.failed_ids?.length > 0 && !loading && html`
+                        <small>Only memories you can still edit in the loaded results can be selected. Review the selection before adding the tag again.</small>
+                        ${missed.length > 0 ? html`<button disabled=${!!selected.size || loadingOlderSearch || bulkBusy} onClick=${reviewMissed}>
+                            Select ${missed.length} missed ${missed.length === 1 ? 'memory' : 'memories'}
+                        </button>` : html`<small>None of the missed memories can be selected here.</small>`}
+                    `}
                 </section>`}
                 ${reviewBatch && html`<${BulkForgetReview} records=${reviewBatch}
                     close=${() => setReviewBatch(null)} send=${items => {
@@ -4463,7 +4484,7 @@ function SearchPage({ initial, back, forget, sse }) {
                             <button class="btn" disabled=${bulkBusy} onClick=${clearSelection}>Clear</button>
                         </div>
                         <form onSubmit=${e => { e.preventDefault(); if (!loadingOlderSearch && selected.size <= 500) bulkAddTag(); }}>
-                            <input class="filter-select" aria-label="Tag for selected memories" placeholder="Tag name"
+                            <input ref=${tagInput} class="filter-select" aria-label="Tag for selected memories" placeholder="Tag name"
                                 disabled=${bulkBusy} value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} />
                             <button class="btn library-add" disabled=${bulkBusy || loadingOlderSearch || !bulkTag.trim() || selected.size > 500}>${bulkBusy ? 'Adding…' : 'Add tag'}</button>
                         </form>
@@ -4483,8 +4504,8 @@ function SearchPage({ initial, back, forget, sse }) {
                         <span style="font-weight:700;color:var(--primary);white-space:nowrap;">${selected.size} selected</span>
                         <${Combobox} value=${bulkDomain} onInput=${setBulkDomain} onSelect=${setBulkDomain} options=${domains} placeholder="Move to domain..." onEnter=${bulkMoveDomain} style="min-width:150px;" />
                         <button class="btn" disabled=${bulkBusy || !bulkDomain.trim()} onClick=${bulkMoveDomain}>Move</button>
-                        <input class="filter-select" style="min-width:110px;" placeholder="Add tag..." value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') bulkAddTag(); }} />
-                        <button class="btn" disabled=${bulkBusy || !bulkTag.trim()} onClick=${bulkAddTag}>Tag</button>
+                        <input ref=${tagInput} class="filter-select" style="min-width:110px;" placeholder="Add tag..." disabled=${bulkBusy || loadingOlderSearch} value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') bulkAddTag(); }} />
+                        <button class="btn" disabled=${bulkBusy || loadingOlderSearch || !bulkTag.trim()} onClick=${bulkAddTag}>Tag</button>
                         <button class="btn" disabled=${bulkBusy || xferring} title="Transfer the full RBAC ownership of the selected memories' domain(s) to another agent (moves the whole domain, not just the selection)" onClick=${startSelectionTransfer}>Transfer to agent…</button>
                         <button class="btn btn-danger" disabled=${bulkBusy || loadingOlderSearch} onClick=${bulkForget}>Forget</button>
                         <button class="btn btn-secondary" style="margin-left:auto;" onClick=${clearSelection}>Clear</button>

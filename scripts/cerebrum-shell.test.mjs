@@ -1712,7 +1712,7 @@ test('bulk actions that do not fan out keep their own success message', () => {
     assert.match(runBulk, /else showToast\(okMsg\.replace\('%n', ids\.length\), 'success'\)/,
         'a bulk action with no per-id outcome must keep its own success message');
     assert.match(searchPage, /runBulk\(ids => bulkUpdateMemories\(ids, \{ domain: d \}\), `Moved %n memories to \$\{d\}`\)/);
-    assert.match(searchPage, /runBulk\(ids => bulkUpdateMemories\(ids, \{ addTags: \[t\] \}\), `Tagged %n memories "\$\{t\}"`\)/);
+    assert.match(searchPage, /runBulk\(ids => bulkUpdateMemories\(ids, \{ addTags: \[t\] \}\), null, t\)/);
 });
 
 test('settings does not force a full-page render every 100ms', () => {

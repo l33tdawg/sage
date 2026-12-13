@@ -2595,6 +2595,116 @@ test("selection toolbar separates ownership and marks only failed tag additions"
   ]);
 });
 
+for (const view of ["explore", "search"]) {
+  test(`partial tag recovery in ${view} reviews only missed records still editable`, async ({
+    page,
+  }) => {
+    await libraryShell(page);
+    const writes = [];
+    const memories = ["saved", "gone", "disputed", "missed"].map(
+      (memory_id) => ({ ...libraryTask, memory_id, content: memory_id }),
+    );
+    await page.route("**/memory/list?**", (r) =>
+      r.fulfill({
+        json: {
+          memories: writes.length
+            ? [
+                memories[3],
+                { ...memories[2], status: "challenged" },
+                memories[0],
+              ]
+            : memories,
+        },
+      }),
+    );
+    await page.route("**/memory/bulk", (r) => {
+      writes.push(r.request().postDataJSON());
+      return r.fulfill({
+        json: {
+          status: writes.length === 1 ? "partial" : "updated",
+          total: writes.length === 1 ? 4 : 1,
+          updated: 1,
+          changed: 1,
+          unchanged: 0,
+          failed_ids: writes.length === 1 ? ["gone", "disputed", "missed"] : [],
+        },
+      });
+    });
+    await page.goto("http://explorer.test/ui/#/" + view);
+    if (view === "explore")
+      await page.getByText("Search library", { exact: true }).click();
+    await page.getByLabel("Select all loaded results").check();
+    const field = page.getByPlaceholder(
+      view === "explore" ? "Tag name" : "Add tag...",
+      { exact: true },
+    );
+    await field.fill("review");
+    await field.press("Enter");
+    const recover = page.getByRole("button", {
+      name: "Select 1 missed memory",
+    });
+    await expect(recover).toBeEnabled();
+    const boxes = page.locator(".memory-card input[type=checkbox]");
+    await boxes.last().check();
+    await expect(recover).toBeDisabled();
+    await boxes.last().uncheck();
+    await recover.press("Enter");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("review");
+    await expect(boxes.first()).toBeChecked();
+    await expect(boxes.last()).not.toBeChecked();
+    expect(writes).toHaveLength(1);
+    await field.press("Enter");
+    await expect(page.locator(".mx-receipt")).toContainText(
+      "1 added · 0 already tagged",
+    );
+    await expect(recover).toHaveCount(0);
+    expect(writes[1]).toEqual({ ids: ["missed"], add_tags: ["review"] });
+  });
+}
+
+test("an inconsistent tag receipt clears selection and never suggests replaying writes", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  const memories = ["first", "second"].map((memory_id) => ({
+    ...libraryTask,
+    memory_id,
+  }));
+  let writes = 0;
+  await page.route("**/memory/list?**", (r) =>
+    r.fulfill({ json: { memories } }),
+  );
+  await page.route("**/memory/bulk", (r) => {
+    writes++;
+    return r.fulfill({
+      json: {
+        status: "updated",
+        total: 2,
+        updated: 1,
+        changed: 1,
+        unchanged: 0,
+        failed_ids: ["second"],
+      },
+    });
+  });
+  await page.goto("http://explorer.test/ui/#/explore");
+  await page.getByText("Search library", { exact: true }).click();
+  const all = page.getByLabel("Select all loaded results");
+  await all.check();
+  const field = page.getByLabel("Tag for selected memories");
+  await field.fill("unfinished");
+  await field.press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "Tag update not confirmed",
+  );
+  await expect(all).not.toBeChecked();
+  await expect(page.getByText(/Select .* missed memor/)).toHaveCount(0);
+  await all.check();
+  await expect(field).toHaveValue("");
+  expect(writes).toBe(1);
+});
+
 for (const mode of ["changed", "ok", "access", "unknown"]) {
   test(`domain transfer uses the ledger owner, not the filer: ${mode}`, async ({
     page,

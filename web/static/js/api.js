@@ -259,7 +259,8 @@ export async function bulkUpdateMemories(ids, { domain, addTags } = {}) {
     if (changed === undefined && unchanged === undefined && failed_ids === undefined) {
         return { ...result, tone: 'warning', message: `${updated} of ${total} accepted. Refresh to check changes.` };
     }
-    if (!validCount(changed) || !validCount(unchanged) || changed + unchanged !== updated ||
+    if ((result.status === "partial") !== (updated < total) || !updated ||
+        !validCount(changed) || !validCount(unchanged) || changed + unchanged !== updated ||
         !Array.isArray(failed_ids) || failed_ids.length !== total - updated ||
         new Set(failed_ids).size !== failed_ids.length || failed_ids.some(id => !ids.includes(id))) {
         throw Error('Could not confirm individual results. Refresh and review the selected memories.');
