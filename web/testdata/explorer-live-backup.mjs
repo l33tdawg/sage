@@ -19,6 +19,15 @@ export async function exerciseBackup(a, b, binary, restart) {
     sources.push((await waitForRecord(a, write.memory_id)).record);
   }
   await openMap(a);
+  const task = sources[1].id;
+  const history = () => api(a, "fetchTaskOwnership", task);
+  const author = (await history()).submitting_agent;
+  await api(a, "updateTaskStatus", task, "done");
+  await api(a, "updateTaskStatus", task, "planned");
+  expect((await api(a, "assignTask", task, author)).changed).toBe(true);
+  const original = await history();
+  expect(original.changes.length).toBeGreaterThanOrEqual(3);
+  expect(original.notices[0].agent).toBe(author);
   const page = a.page;
   page.setDefaultTimeout(10000);
   await page.goto(a.origin + "/ui/#/settings");
@@ -102,9 +111,25 @@ export async function exerciseBackup(a, b, binary, restart) {
     });
   }
   const restored = await verify();
+  const pairs = panel.locator(".mi-task-ids");
+  await pairs.locator("summary").click();
+  await expect(pairs.locator("dd")).toHaveText([task, restored[1][0]]);
+  async function verifyBoundary() {
+    expect(await history()).toEqual(original);
+    for (const id of [task, restored[1][0]]) {
+      const status = await b.page.evaluate(
+        async (id) =>
+          (await fetch("/v1/dashboard/tasks/" + id + "/ownership")).status,
+        id,
+      );
+      expect(status).toBe(404);
+    }
+  }
+  await verifyBoundary();
   await restart(b);
   await openMap(b);
   expect(await verify()).toEqual(restored);
+  await verifyBoundary();
   console.log(
     "Verified content, hashes, new IDs, changed submitter, task conversion and restart",
   );

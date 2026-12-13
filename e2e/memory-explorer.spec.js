@@ -8838,3 +8838,69 @@ test("ownership pages preserve exact event searches, reject repeated pages and h
   await expect(dialog).not.toContainText("Mira");
   await expect(dialog).not.toContainText(taskId);
 });
+
+test("explorer import separates task labels from new IDs and withholds inconsistent pairs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, upload } = await importPanel(page);
+  const preview = {
+    ...importSample,
+    errors: [],
+    restore: {
+      facts: 0,
+      inferences: 0,
+      observations: 2,
+      tasks_as_observations: 2,
+    },
+  };
+  const links = [
+    { file_id: "A".repeat(128), observation_id: "b".repeat(32) },
+    { observation_id: "c".repeat(32) },
+  ];
+  await page.route("**/dashboard/import/preview", (r) =>
+    r.fulfill({ json: preview }),
+  );
+  await page.route("**/dashboard/import/confirm", (r) =>
+    r.fulfill({
+      json: {
+        progress_id: "batch",
+        source: "sage-backup",
+        imported: 2,
+        skipped: 0,
+        errors: [],
+        task_restores: links,
+        outcomes: {
+          local: 0,
+          committed: 1,
+          proposed: 1,
+          other: 0,
+          rejected: 0,
+          unknown: 0,
+        },
+      },
+    }),
+  );
+  async function restore() {
+    await upload();
+    await panel.getByText("Restore 2 memories").click();
+    await expect(panel.locator(".mi-receipt")).toContainText("Awaiting a vote");
+  }
+  await restore();
+  const mapping = panel.locator(".mi-task-ids");
+  await mapping.locator("summary").click();
+  await expect(mapping.locator("dd")).toHaveText([
+    links[0].file_id,
+    links[0].observation_id,
+    "ID unavailable",
+    links[1].observation_id,
+  ]);
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await panel.getByText("Choose another file").click();
+  links[1].observation_id = links[0].observation_id;
+  await restore();
+  await expect(mapping).toHaveCount(0);
+  await expect(panel).toContainText("Couldn’t verify the task ID list");
+});

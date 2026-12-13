@@ -2768,6 +2768,18 @@ dialog.mx-import {
   margin-bottom: 10px;
 }
 
+.mx-import .mi-task-ids dl {
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr);
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  font-size: 13px;
+}
+.mx-import .mi-task-ids dd {
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  user-select: all;
+}
+
 .mx-import .mi-receipt ul {
   margin: 10px 0;
   padding: 0;

@@ -93,6 +93,17 @@ func TestImportProviderRoundTrip(t *testing.T) {
 					require.Empty(t, m.Assignee)
 				}
 			}
+			if c.source == "sage-backup" {
+				require.Len(t, result.TaskRestores, 1)
+				link := result.TaskRestores[0]
+				require.Equal(t, "other", link.FileID)
+				require.NotEqual(t, link.FileID, link.ObservationID)
+				row, err := db.GetMemory(ctx, link.ObservationID)
+				require.NoError(t, err)
+				require.Equal(t, "review", row.DomainTag, "identical text in travel is not the task")
+			} else {
+				require.Empty(t, result.TaskRestores)
+			}
 			if expected == 2 {
 				require.NotEqual(t, records[0].DomainTag, records[1].DomainTag)
 			}

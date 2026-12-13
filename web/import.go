@@ -32,12 +32,13 @@ const (
 
 // importResult is the JSON response for an import operation.
 type importResult struct {
-	Outcomes   importOutcomes `json:"outcomes"`
-	ProgressID string         `json:"progress_id,omitempty"`
-	Imported   int            `json:"imported"`
-	Skipped    int            `json:"skipped"`
-	Errors     []string       `json:"errors"`
-	Source     string         `json:"source"`
+	TaskRestores []taskRestore  `json:"task_restores,omitempty"`
+	Outcomes     importOutcomes `json:"outcomes"`
+	ProgressID   string         `json:"progress_id,omitempty"`
+	Imported     int            `json:"imported"`
+	Skipped      int            `json:"skipped"`
+	Errors       []string       `json:"errors"`
+	Source       string         `json:"source"`
 }
 
 // Import counts are snapshots at submission time. A committed transaction
@@ -51,6 +52,15 @@ type importOutcomes struct {
 	Rejected  int `json:"rejected"`
 	Unknown   int `json:"unknown"`
 }
+
+// Backup IDs are file labels, never an authority for looking up a local task.
+// Only include the mapping in the confirming operator's response, never SSE.
+type taskRestore struct {
+	FileID        string `json:"file_id,omitempty"`
+	ObservationID string `json:"observation_id"`
+}
+
+var portableTaskID = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
 type restoreSummary struct {
 	Facts               int `json:"facts"`
@@ -96,6 +106,7 @@ type importPreview struct {
 
 // pendingImport holds parsed records awaiting user confirmation.
 type pendingImport struct {
+	taskIDs     map[int]string // parsed record index, independent of duplicate content and IDs
 	progressID  string
 	records     []*memory.MemoryRecord
 	source      string
@@ -104,7 +115,7 @@ type pendingImport struct {
 }
 
 // parseImportFile reads and parses a multipart file upload, returning records and source.
-func parseImportFile(w http.ResponseWriter, r *http.Request) ([]*memory.MemoryRecord, string, []string, error) {
+func parseImportFile(w http.ResponseWriter, r *http.Request, taskIDs map[int]string) ([]*memory.MemoryRecord, string, []string, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxImportSize)
 
 	// gosec G120 flags ParseMultipartForm with a non-literal limit as
@@ -138,7 +149,7 @@ func parseImportFile(w http.ResponseWriter, r *http.Request) ([]*memory.MemoryRe
 		records, parseErrors, err = parseChatGPTZip(data)
 		source = "chatgpt"
 	} else if strings.HasSuffix(filename, ".jsonl") {
-		records, source, parseErrors, err = parseJSONL(data)
+		records, source, parseErrors, err = parseJSONLWithTasks(data, taskIDs)
 	} else if strings.HasSuffix(filename, ".md") || strings.HasSuffix(filename, ".txt") {
 		records, parseErrors = parseMarkdownImport(string(data))
 		if strings.HasSuffix(filename, ".md") {
@@ -156,7 +167,8 @@ func parseImportFile(w http.ResponseWriter, r *http.Request) ([]*memory.MemoryRe
 // handleImportPreview parses the uploaded file and returns a preview of detected memories
 // without inserting anything. Returns an import_id that can be used to confirm.
 func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Request) {
-	records, source, parseErrors, err := parseImportFile(w, r)
+	taskIDs := make(map[int]string)
+	records, source, parseErrors, err := parseImportFile(w, r, taskIDs)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -195,6 +207,7 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 	// Progress is broadcast. Never use the one-time confirmation ID there.
 	progressID := uuid.New().String()
 	h.pendingImports.Store(importID, &pendingImport{
+		taskIDs:     taskIDs,
 		progressID:  progressID,
 		records:     records,
 		source:      source,
@@ -268,7 +281,7 @@ func (h *DashboardHandler) handleImportConfirm(w http.ResponseWriter, r *http.Re
 // handleImportUpload accepts a multipart file upload, auto-detects format,
 // parses conversations, and inserts them as memories (legacy one-shot endpoint).
 func (h *DashboardHandler) handleImportUpload(w http.ResponseWriter, r *http.Request) {
-	records, source, parseErrors, err := parseImportFile(w, r)
+	records, source, parseErrors, err := parseImportFile(w, r, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -330,6 +343,7 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 	total := len(records)
 	imported := 0
 	var outcomes importOutcomes
+	var restored []taskRestore
 	skipped := 0
 	// Authorization must precede embedding. A remote embedding provider is an
 	// external data boundary, so content for a domain the current actor cannot
@@ -548,18 +562,22 @@ func (h *DashboardHandler) runImport(w http.ResponseWriter, r *http.Request, pen
 			}
 			outcomes.Local++
 		}
+		if id, ok := pending.taskIDs[i]; ok {
+			restored = append(restored, taskRestore{FileID: id, ObservationID: rec.MemoryID})
+		}
 		imported++
 
 		progress("processing")
 	}
 	progress("complete")
 	writeJSONResp(w, http.StatusOK, importResult{
-		Outcomes:   outcomes,
-		ProgressID: pending.progressID,
-		Imported:   imported,
-		Skipped:    skipped,
-		Errors:     parseErrors,
-		Source:     source,
+		Outcomes:     outcomes,
+		TaskRestores: restored,
+		ProgressID:   pending.progressID,
+		Imported:     imported,
+		Skipped:      skipped,
+		Errors:       parseErrors,
+		Source:       source,
 	})
 }
 
@@ -1141,8 +1159,12 @@ func extractMessageContent(msg map[string]any) string {
 // Groups lines by sessionId and extracts user prompts + assistant responses.
 
 func parseJSONL(data []byte) ([]*memory.MemoryRecord, string, []string, error) {
+	return parseJSONLWithTasks(data, nil)
+}
+
+func parseJSONLWithTasks(data []byte, taskIDs map[int]string) ([]*memory.MemoryRecord, string, []string, error) {
 	// Peek at first non-empty line to detect SAGE backup format.
-	if records, notes, recognized, err := tryParseSAGEBackup(data); recognized {
+	if records, notes, recognized, err := tryParseSAGEBackup(data, taskIDs); recognized {
 		return records, "sage-backup", notes, err
 	}
 
@@ -1276,7 +1298,7 @@ func parseJSONL(data []byte) ([]*memory.MemoryRecord, string, []string, error) {
 // Parses JSONL exported by /v1/dashboard/export (SAGE native backup format).
 // Each line is a full MemoryRecord with memory_id, domain_tag, content, etc.
 
-func tryParseSAGEBackup(data []byte) ([]*memory.MemoryRecord, []string, bool, error) {
+func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRecord, []string, bool, error) {
 	// The multipart upload is already bounded. Walk its bytes directly so a
 	// long JSONL record cannot silently stop a Scanner and hide later rows.
 	recognized := false
@@ -1338,6 +1360,13 @@ func tryParseSAGEBackup(data []byte) ([]*memory.MemoryRecord, []string, bool, er
 			continue
 		}
 
+		if taskIDs != nil && rec.MemoryType == memory.TypeTask {
+			id := rec.MemoryID
+			if !portableTaskID.MatchString(id) {
+				id = ""
+			}
+			taskIDs[len(records)] = id
+		}
 		// Generate new ID for import to avoid collisions with existing memories.
 		rec.MemoryID = generateMemoryID()
 		// The portable export intentionally does not trust or require the source

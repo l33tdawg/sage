@@ -64,7 +64,7 @@ export function RestoreSummary({ review }) {
             observations.
           </p>`
     }
-    ${tasks > 0 && html`<p><strong>${tasks === 1 ? "1 task becomes an observation." : tasks.toLocaleString() + " tasks become observations."}</strong> These count toward the observations above. Board status, ownership and handoffs won’t transfer.</p>`}
+    ${tasks > 0 && html`<p><strong>${tasks === 1 ? "1 task becomes an observation." : tasks.toLocaleString() + " tasks become observations."}</strong> These count toward the observations above. Board status, ownership and handoffs won’t transfer. Keep the original node for assignment notices and message history.</p>`}
     <p>
       The importing account submits new records for review. The original
       authorship and vote history don’t transfer. Forgotten memories stay
@@ -117,6 +117,54 @@ function receiptRows(d) {
     [unknown, "Outcome unknown"],
     [d.skipped - rejected - unknown, "Skipped or not attempted"],
   ].filter(([n]) => n > 0);
+}
+function TaskReceipt({ result, review }) {
+  const links = result.task_restores;
+  const [limit, show] = useState(20);
+  if (!links || review.source !== "sage-backup") return null;
+  const ids = new Set();
+  if (
+    !Array.isArray(links) ||
+    !links.length ||
+    !count(review.restore?.tasks_as_observations) ||
+    links.length >
+      Math.min(result.imported, review.restore.tasks_as_observations) ||
+    links.length + result.skipped < review.restore.tasks_as_observations ||
+    !links.every((link) => {
+      if (
+        !text(link?.observation_id) ||
+        !/^[a-f0-9]{32}$/.test(link.observation_id) ||
+        ids.has(link.observation_id) ||
+        (link.file_id !== undefined &&
+          (!text(link.file_id) ||
+            !/^[a-zA-Z0-9_.:-]{1,128}$/.test(link.file_id)))
+      )
+        return false;
+      ids.add(link.observation_id);
+      return true;
+    })
+  )
+    return html`<p role="alert">
+      Couldn’t verify the task ID list. Check the library before retrying.
+    </p>`;
+  return html`<details class="mi-task-ids">
+    <summary>Restored task IDs (${links.length.toLocaleString()})</summary>
+    <p>
+      These tasks were submitted as observations. Check the original node for
+      handoffs and messages. IDs from the file are unverified.
+    </p>
+    <p>Copy any pairs you need before closing this receipt.</p>
+    ${links.slice(0, limit).map(
+      (link) =>
+        html`<dl>
+          <dt>Task in file</dt>
+          <dd>${link.file_id || "ID unavailable"}</dd>
+          <dt>New observation</dt>
+          <dd>${link.observation_id}</dd>
+        </dl>`,
+    )}
+    ${links.length > limit && html`<button onClick=${() => show(limit + 20)}>Show more task IDs</button>`}
+  </details>`;
 }
 function Receipt({ result }) {
   if (!result.rows)
@@ -296,7 +344,13 @@ export function ImportReview({ sse, close, legacy }) {
         d.imported + d.skipped !== review.total
       )
         throw Error();
-      else set({ stage: "done", name, result: { ...d, rows: receiptRows(d) } });
+      else
+        set({
+          stage: "done",
+          name,
+          review,
+          result: { ...d, rows: receiptRows(d) },
+        });
     } catch {
       if (!ctrl.signal.aborted) set({ stage: "failed", error: uncertain });
     }
@@ -392,7 +446,7 @@ export function ImportReview({ sse, close, legacy }) {
           </p>
           <p>Leaving this view won’t undo submitted memories.</p>`
       }
-      ${result && html`<${Receipt} result=${result} />`}
+      ${result && html`<${Receipt} result=${result} /><${TaskReceipt} result=${result} review=${review} />`}
       ${
         !waiting &&
         issues?.length > 0 &&
