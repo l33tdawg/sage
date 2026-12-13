@@ -18,6 +18,7 @@ import { execFile, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
+const overlap = process.argv[3] === "--overlap";
 const backup = process.argv[3] === "--backup";
 const cleanup = process.argv[3] === "--cleanup";
 const health = process.argv[3] === "--health";
@@ -25,10 +26,10 @@ const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
 if (
   process.argv.length !==
-  (messages || handoff || health || cleanup || backup ? 4 : 3)
+  (overlap || messages || handoff || health || cleanup || backup ? 4 : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --messages, --handoff, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --overlap, --messages, --handoff, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -249,7 +250,12 @@ try {
     const b = await start("b");
     await warm(b);
     await openPage(b);
-    await exercise(a, b, binary, shutdown.signal, restart);
+    if (overlap) {
+      const { exerciseOverlap } = await import("./explorer-live-flow.mjs");
+      await exerciseOverlap(a, b, binary);
+    } else {
+      await exercise(a, b, binary, shutdown.signal, restart);
+    }
   }
 } finally {
   shutdown.abort();

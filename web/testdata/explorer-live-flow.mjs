@@ -175,10 +175,10 @@ export async function runStdio(
   return JSON.parse(text);
 }
 export { api, mcp, waitForRecord, openMap };
-async function file(binary, n, content) {
+async function file(binary, n, content, domain = n.domain) {
   const result = await mcp(binary, n, "sage_remember", {
     content,
-    domain: n.domain,
+    domain,
     type: "fact",
     confidence: 0.97,
   });
@@ -186,6 +186,7 @@ async function file(binary, n, content) {
   assert.ok(result.memory_id);
   const trail = await waitForRecord(n, result.memory_id);
   assert.equal(trail.record.content, content);
+  assert.equal(trail.record.domain, domain);
   console.log("Source committed");
   return trail;
 }
@@ -398,4 +399,120 @@ export async function exercise(a, b, binary, signal, restart) {
   await domains(b, a.domain, 2, "re-paired");
   await checkAbsent(b, withheld);
   console.log("PASS: native Explorer delivery and fresh consent");
+}
+
+export async function exerciseOverlap(a, b, binary) {
+  await pair(a, b);
+  const parent = a.domain;
+  const child = parent + ".observatory";
+  const seed = await file(binary, a, "The lunar survey starts in June", child);
+  const grants = [parent, child].map((domain) => ({
+    domain,
+    read: true,
+    copy: true,
+  }));
+  await api(a, "fedPermissionsSet", a.peer, grants);
+  await api(b, "fedSyncSet", b.peer, [parent, child]);
+  await verifyCopy(b, seed);
+  await openMap(a);
+  const page = a.page;
+  await button(page, "Connect agent").click({ timeout: 10000 });
+  await button(page, /Pair independent SAGE networks/).click();
+  await page.locator(".fed-conn-expand").click();
+  await page.locator(".fed-memory-settings > summary").click();
+  const review = page.getByRole("region", { name: "Unsaved changes" });
+  const field = (operation, domain) =>
+    page.getByRole("checkbox", {
+      name: new RegExp(
+        "to " + operation + " " + domain.replaceAll(".", "[.]") + "$",
+      ),
+    });
+  async function save(expected) {
+    await button(page, "Save what I share").first().click();
+    if (expected.length === 2)
+      await button(page.getByRole("alertdialog"), "Grant access").click();
+    await expect(review).toHaveCount(0, { timeout: 30000 });
+    const result = await api(a, "fedPermissionsGet", a.peer, false);
+    assert.deepEqual(
+      result.local_permissions
+        .filter((r) => r.read && r.copy)
+        .map((r) => r.domain)
+        .sort(),
+      expected,
+    );
+  }
+  await field("read", child).uncheck();
+  await expect(review).toContainText("Broader rules after saving: " + parent);
+  await save([parent]);
+  await openMap(b);
+  await button(b.page, "Connect agent").click({ timeout: 10000 });
+  await button(b.page, /Pair independent SAGE networks/).click();
+  await b.page.locator(".fed-conn-expand").click();
+  await b.page.locator(".fed-memory-settings > summary").click();
+  await b.page.getByRole("tab", { name: /What I receive/ }).click();
+  const incoming = b.page.locator(".fed-perm-remote");
+  const refresh = async () => {
+    await button(incoming, /^Refresh$/).click();
+    await expect(button(incoming, /^Refresh$/)).toBeEnabled();
+  };
+  await refresh();
+  const saveChild = incoming.getByLabel(
+    "Save synchronized copies of " + child + " on this computer",
+  );
+  await expect(saveChild).toHaveAccessibleDescription(
+    "Broader offers: " +
+      parent +
+      " (Read + Copy). Included in Save here: " +
+      parent +
+      ".",
+    { timeout: 15000 },
+  );
+  await expect(incoming).not.toContainText("copy no longer offered");
+  await saveChild.uncheck();
+  await expect(
+    incoming.getByRole("region", { name: "Unsaved changes" }),
+  ).toContainText("Save here still covers this topic through: " + parent);
+  await button(incoming, "Save copy choices").first().click();
+  await expect(button(incoming, "Save copy choices").first()).toBeDisabled();
+  await expect
+    .poll(async () => (await api(b, "fedSyncGet", b.peer)).subscribe_domains, {
+      timeout: 20000,
+    })
+    .toEqual([parent]);
+  console.log(
+    "Child rule and child subscription removed; checking parent coverage",
+  );
+  await verifyCopy(
+    b,
+    await file(binary, a, "Cloud cover cleared before sunrise", child),
+  );
+  await field("copy", child).check();
+  await save([parent, child]);
+  await field("read", parent).uncheck();
+  await expect(review).toContainText("Separate rules remain for: " + child);
+  await save([child]);
+  await refresh();
+  await expect(incoming).toContainText(
+    "Copy is offered for some topics below this one",
+    { timeout: 15000 },
+  );
+  await expect(saveChild).not.toBeChecked();
+  await expect(saveChild).toHaveAccessibleDescription(
+    "Included in Save here: " + parent + ".",
+  );
+  console.log("Parent rule removed; checking child and parent delivery");
+  const held = await file(
+    binary,
+    a,
+    "Garden inventory includes six rose varieties",
+  );
+  const sent = await file(
+    binary,
+    a,
+    "A prism was added to the telescope",
+    child,
+  );
+  await Promise.all([verifyCopy(b, sent), checkAbsent(b, held)]);
+  await verifyCopy(b, seed);
+  console.log("PASS: overlapping offers and retained copies");
 }

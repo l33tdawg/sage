@@ -17581,17 +17581,18 @@ function broaderRules(domain, rules) {
 // Compare the whole draft, including edits hidden by a filter or render limit.
 function SharingChanges({ before, after, copies = false, discard, busy }) {
     const [limit, setLimit] = useState(10);
-    const saved = copies ? new Set(before) : before;
-    const draft = copies ? new Set(after) : after;
-    const domains = copies ? [...saved, ...draft] : [...Object.keys(saved), ...Object.keys(draft)];
+    const asRules = values => copies ? Object.fromEntries(values.map(d => [d, { copy: true }])) : values;
+    const saved = asRules(before);
+    const draft = asRules(after);
+    const domains = [...Object.keys(saved), ...Object.keys(draft)];
     const label = (snapshot, domain) => {
-        if (copies) return snapshot.has(domain) ? 'Save here' : 'Off';
+        if (copies) return snapshot[domain]?.copy ? 'Save here' : 'Off';
         return snapshot[domain]?.copy ? 'Read + Copy' : snapshot[domain]?.read ? 'Read' : 'Off';
     };
     const changed = [...new Set(domains)].filter(d => label(saved, d) !== label(draft, d)).sort();
     // Walk each retained rule once, even when a large batch is cleared.
     const overlaps = new Map();
-    if (!copies) {
+    {
         const narrowed = new Set(changed.filter(d =>
             (saved[d]?.read && !draft[d]?.read) || (saved[d]?.copy && !draft[d]?.copy)));
         const children = new Map();
@@ -17606,11 +17607,11 @@ function SharingChanges({ before, after, copies = false, discard, busy }) {
             }
         }
         for (const domain of changed) {
-            const parents = broaderRules(domain, draft);
+            const parents = copies ? broaderDomains(domain).filter(d => draft[d]?.copy) : broaderRules(domain, draft);
             const notes = [];
-            if (parents.length) notes.push('Broader rules after saving: ' + parents.join(', '));
+            if (parents.length) notes.push((copies ? 'Save here still covers this topic through: ' : 'Broader rules after saving: ') + parents.join(', '));
             const below = children.get(domain);
-            if (below) notes.push('Separate rules remain for: ' + below.join(', '));
+            if (below) notes.push((copies ? 'Save here remains selected for: ' : 'Separate rules remain for: ') + below.join(', '));
             if (notes.length) overlaps.set(domain, notes.join(' · '));
         }
         // Put removals with other routes to the same topics first.
@@ -17918,13 +17919,25 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const hiddenLocalRowCount = Math.max(0, visibleRows.length - renderedLocalCount);
     // Keep stale subscriptions visible so the receiver can always turn them
     // off even after the source withdraws its Copy grant.
+    const incomingOffer = domain => {
+        const rules = [domain, ...broaderDomains(domain)];
+        return {
+            read: rules.some(d => remote[d]?.read),
+            copy: rules.some(d => remote[d]?.copy),
+        };
+    };
+    const narrowerOffers = new Set();
+    for (const [domain, rule] of Object.entries(remote)) {
+        if (rule.copy) for (const parent of broaderDomains(domain)) narrowerOffers.add(parent);
+    }
+    const selectedCopies = new Set(subscribeDraft);
     const remoteRows = Array.from(new Set([
         ...Object.keys(remote),
         ...subscribeSaved,
         ...subscribeDraft,
     ])).sort((a, b) => a.localeCompare(b)).map(domain => [
         domain,
-        remote[domain] || { read: false, write: false, copy: false },
+        incomingOffer(domain),
     ]);
     // A retained subscription remains actionable even if the source withdrew
     // Copy. Keep saved rows in place until Save confirms the removal.
@@ -18062,7 +18075,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const saveSubscriptions = async () => {
         const additions = subscribeDraft.filter(d => !retained.has(d));
         if (additions.length && !await showConfirmation(
-            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}\n\nThis SAGE will store synchronized copies and can include them in backups. The source owns the originals. Stopping sync will not erase existing copies or backups.`,
+            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}\n\nThese choices include current and future topics below them whenever the other network offers Copy. This SAGE will store synchronized copies and can include them in backups. The source owns the originals. Stopping sync will not erase existing copies or backups.`,
             { title: 'Keep copies on this SAGE?', confirmLabel: 'Start sync' }
         )) return;
         setSyncBusy(true); setSyncSaveErr('');
@@ -18405,7 +18418,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const outgoingSaveDisabled = (!dirty && !alignmentPending) || busy || !!pipeContactBusy || pipeContactLookupBusy;
     const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy alignment' : 'Save what I share');
     const outgoingSaveStatus = dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
-    const offerLost = subscribeDraft.some(domain => !retained.has(domain) && (remotePaused || !remote[domain]?.copy));
+    const offerLost = subscribeDraft.some(domain => !retained.has(domain) && (!remoteKnown || remotePaused || !incomingOffer(domain).copy));
     const copySaveDisabled = !syncKnown || !subscribeDirty || syncBusy || offerLost;
     const copySaveLabel = syncBusy ? 'Saving…' : 'Save copy choices';
     const copySaveStatus = !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
@@ -18569,7 +18582,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             <div class="fed-perm-section-head">
                 <div>
                     <h4>${peerName} → this SAGE</h4>
-                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here to keep a copy you can back up. Only ${peerName} controls the original. <${HelpTip} text="If you turn off Save here and save your changes, new copies stop arriving. Existing copies and backups remain. A live lookup alone adds nothing to your backup." /></p>
+                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here to keep a copy you can back up. Only ${peerName} controls the original. <${HelpTip} text="A broader Save here choice includes topics below it, even if their boxes are unchecked. A live lookup alone adds nothing to your backup." /></p>
                 </div>
                 <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
             </div>
@@ -18581,8 +18594,8 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             ${subscribeDirty && html`<${SharingChanges} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
             ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
             <div class="fed-copy-provenance">
-                <strong>Copy provenance</strong>
-                <p>Memories saved here are local copies sourced from <strong>${peerName}</strong>. Turning off Save here or revoking trust stops future synchronization; copies already retained on this SAGE remain until you explicitly delete those local memories.</p>
+                <strong>Where copies come from</strong>
+                <p>Memories saved here are local copies sourced from <strong>${peerName}</strong>. To stop new copies, clear every Save here choice that covers the topic and save. Check group sharing separately. Revoking trust stops this connection; copies already retained on this SAGE remain until you explicitly delete those local memories.</p>
                 ${syncStatus && syncStatus.peer_unsupported && html`<span class="fed-perm-tag stale">Older peer · live Copy status unavailable</span>`}
                 ${syncPending > 0 && html`<span class="fed-perm-tag pending">${syncPending} ${syncPending === 1 ? 'copy' : 'copies'} waiting to send</span>`}
                 ${syncFailed > 0 && html`<span class="fed-perm-tag blocked">${syncFailed} ${syncFailed === 1 ? 'copy needs' : 'copies need'} attention</span>`}
@@ -18599,11 +18612,20 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     <span role="columnheader">Their domain</span><span role="columnheader">Read</span><span role="columnheader">Copy offered</span><span role="columnheader">Save here</span>
                 </div>
                 ${renderedRemoteRows.map(([domain, permission]) => {
-                    const subscribed = subscribeDraft.includes(domain);
+                    const subscribed = selectedCopies.has(domain);
+                    const parents = broaderDomains(domain).filter(d => selectedCopies.has(d));
+                    const offers = remoteKnown && !remotePaused ? broaderRules(domain, remote) : [];
+                    const partial = remoteKnown && !remotePaused && !permission.copy && narrowerOffers.has(domain);
+                    const noteID = `fed-incoming-${encodeURIComponent(chain)}-${encodeURIComponent(domain)}`;
                     return html`<div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-row fed-perm-remote-row" role="row" key=${domain}>
                     <div class="fed-perm-domain" role="rowheader">
                         <strong>${domain}</strong>
-                        ${!remotePaused && !permission.copy && retained.has(domain) && html`<span class="fed-perm-domain-meta"><span class="fed-perm-tag stale">${subscribed ? 'copy no longer offered — remove only' : 'removal pending'}</span></span>`}
+                        <span class="fed-rule-note" id=${noteID}>
+                            ${offers.length > 0 && html`<span>Broader offers: ${offers.join(', ')}. </span>`}
+                            ${parents.length > 0 && html`<span>Included in Save here: ${parents.join(', ')}. </span>`}
+                            ${partial && html`<span>Copy is offered for some topics below this one. A saved choice here includes them.</span>`}
+                        </span>
+                        ${remoteKnown && !remotePaused && !partial && !permission.copy && retained.has(domain) && html`<span class="fed-perm-domain-meta"><span class="fed-perm-tag stale">${subscribed ? 'copy no longer offered — remove only' : 'removal pending'}</span></span>`}
                     </div>
                     ${['read', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
                         <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
@@ -18611,6 +18633,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     <label class="fed-perm-cell" role="cell">
                         <input type="checkbox"
                             aria-label="Save synchronized copies of ${domain} on this computer"
+                            aria-describedby=${offers.length || parents.length || partial ? noteID : undefined}
                             checked=${subscribed}
                             disabled=${!syncKnown || syncBusy || (!permission.copy && !subscribed && !retained.has(domain))}
                             onChange=${() => toggleSubscription(domain, permission.copy)} />
