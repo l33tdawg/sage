@@ -30,6 +30,24 @@ const groups = [...new Set(Object.values(kinds).map(([group]) => group))];
 const actions = new Map([["propose", "Proposal submitted"], ["vote", "Proposal vote recorded"],
   ["cancel", "Proposal cancelled"], ["domain_reassign", "Domain reassigned"]]);
 
+function proposalKey(data) {
+  return ["propose", "vote", "cancel"].includes(data?.action) &&
+    typeof data.proposal_id === "string" && /^[a-f0-9]{32}$/.test(data.proposal_id) ? data.proposal_id : null;
+}
+
+function blockProposals(data) {
+  const changes = data.proposal_changes;
+  if (!Array.isArray(changes) || changes.length > Math.min(8, data.transactions)) return [];
+  const records = new Map();
+  for (const change of changes) {
+    const id = proposalKey(change);
+    if (!id) continue;
+    if (!records.has(id)) records.set(id, new Set());
+    records.get(id).add(actions.get(change.action));
+  }
+  return Array.from(records, ([id, labels]) => ({ id, label: [...labels].join(" · ") }));
+}
+
 // Older nodes provide height and count only. Do not label a notification
 // with the hash of a newer chain tip or infer a link from adjacent rows.
 function blockHeader(data) {
@@ -41,6 +59,8 @@ function blockHeader(data) {
       new Date(stamp).toISOString().slice(0, 19) !== stamp.slice(0, 19)) return null;
   return { hash: data.block_hash, previous: hash(data.previous_hash) ? data.previous_hash : null,
     height: data.height, stamp,
+    proposals: blockProposals(data),
+    more: data.more_proposal_changes === true && data.proposal_changes?.length === 8,
     // CometBFT applies validator updates two blocks after execution.
     effective: data.validator_update === true && BigInt(data.height) <= 9223372036854775805n
       ? String(BigInt(data.height) + 2n) : null };
@@ -72,7 +92,7 @@ const proposalKinds = new Map([
 
 // The notification identifies a record to check, not its outcome. Keep only
 // reviewed display fields from the operator read, never the proposal payload.
-function ProposalStatus({ id }) {
+function ProposalStatus({ id, label }) {
   const [result, show] = useState(null);
   const request = useRef(null);
   useLayoutEffect(() => () => request.current?.abort(), []);
@@ -103,7 +123,7 @@ function ProposalStatus({ id }) {
       show(null);
     }
   }}>
-    <summary>Check proposal status</summary>
+    <summary>${label && label + " · "}Check proposal status</summary>
     <div role="status">
       ${!result ? "Checking this SAGE…" : result.unavailable
         ? "Couldn’t verify the proposal. It may be unavailable or you may no longer have access."
@@ -130,7 +150,8 @@ function entry(type, event, sequence) {
     if (typeof data?.height !== "string" || !/^[1-9]\d{0,18}$/.test(data.height) ||
         !Number.isSafeInteger(data.transactions) || data.transactions < 0) return null;
     block = blockHeader(data);
-    if (block?.effective) label = "Validator change scheduled for #" + block.effective + " · Block minted";
+    if (block?.proposals.length) label = "Governance · " + label;
+    if (block?.effective) label = "Validator change scheduled for #" + block.effective + " · " + label;
     label += " · #" + data.height + " · " + data.transactions +
       (data.transactions === 1 ? " transaction" : " transactions");
   }
@@ -144,8 +165,7 @@ function entry(type, event, sequence) {
   // Reordering the board has no single task. An ID is a lookup hint only.
   const taskID = type === "task" && typeof event?.memory_id === "string" &&
     /^[A-Za-z0-9_-]{1,128}$/.test(event.memory_id) ? event.memory_id : null;
-  const proposalID = type === "governance" && ["propose", "vote", "cancel"].includes(data?.action) &&
-    typeof data.proposal_id === "string" && /^[a-f0-9]{32}$/.test(data.proposal_id) ? data.proposal_id : null;
+  const proposalID = type === "governance" ? proposalKey(data) : null;
   return { group, label, key, taskID, proposalID, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
 }
 
@@ -219,7 +239,7 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
   const latest = events[0];
   const pending = (rows[0]?.sequence || 0) - (latest?.sequence || 0);
   const shown = events.filter(e => !filter || e.group === filter ||
-    (filter === "Governance" && e.block?.effective));
+    (filter === "Governance" && (e.block?.effective || e.block?.proposals.length)));
   const records = new Map(snapshot?.entries?.map(n => [n.id, n]));
   const describe = e => {
     const record = records.get(e.key);
@@ -291,6 +311,11 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
           <time datetime=${e.at.toISOString()}>${e.at.toLocaleTimeString()}</time>
           <b>${e.group}</b><span>${describe(e)}${action(e)}</span>
           ${expanded && e.block && blockDetails(e.block)}
+          ${expanded && e.block?.proposals.map(({ id, label }, i) =>
+            html`<${ProposalStatus} key=${id} id=${id}
+              label=${e.block.proposals.length > 1 ? (i + 1) + ". " + label : label} />`)}
+          ${expanded && e.block?.more && e.block.proposals.length > 0 &&
+            html`<small class="mx-live-block">Only the first eight proposal actions are shown.</small>`}
           ${expanded && e.proposalID && html`<${ProposalStatus} id=${e.proposalID} />`}
         </li>`)}
       </ol>

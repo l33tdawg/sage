@@ -13,6 +13,7 @@ import (
 	rpctypes "github.com/cometbft/cometbft/rpc/jsonrpc/types"
 	cmttypes "github.com/cometbft/cometbft/types"
 	sageabci "github.com/l33tdawg/sage/internal/abci"
+	"github.com/l33tdawg/sage/internal/tx"
 	"github.com/l33tdawg/sage/web"
 	"github.com/stretchr/testify/require"
 )
@@ -130,4 +131,30 @@ func TestDashboardBlocksAcrossChainRestart(t *testing.T) {
 	}
 	require.NotSame(t, original, controller.GetCometNode().EventBus())
 	require.Greater(t, check(2), first)
+}
+
+func TestDashboardBlocksProposalLinks(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	cancel := func(key string) []byte {
+		raw, err := tx.EncodeTx(&tx.ParsedTx{Type: tx.TxTypeGovCancel, GovCancel: &tx.GovCancel{ProposalID: key}})
+		require.NoError(t, err)
+		return raw
+	}
+	event := cmttypes.EventDataNewBlock{Block: &cmttypes.Block{}}
+	event.Block.Txs = cmttypes.Txs{cancel(id), cancel("private"), cancel(id), cancel(id), {byte(tx.TxTypeGovVote)}}
+	event.ResultFinalizeBlock.TxResults = []*abci.ExecTxResult{{Code: 78}, {}, nil, {Log: "private"}}
+	changes, more := dashboardProposalChanges(event)
+	require.Empty(t, changes, "cannot align incomplete results")
+	require.False(t, more)
+	event.ResultFinalizeBlock.TxResults = append(event.ResultFinalizeBlock.TxResults, &abci.ExecTxResult{})
+	changes, more = dashboardProposalChanges(event)
+	require.Equal(t, []dashboardProposalChange{{"cancel", id}}, changes)
+	require.False(t, more)
+	for i := 0; i < 8; i++ {
+		event.Block.Txs = append(event.Block.Txs, cancel(fmt.Sprintf("%032x", i)))
+		event.ResultFinalizeBlock.TxResults = append(event.ResultFinalizeBlock.TxResults, &abci.ExecTxResult{})
+	}
+	changes, more = dashboardProposalChanges(event)
+	require.Len(t, changes, 8)
+	require.True(t, more)
 }

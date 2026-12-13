@@ -2681,8 +2681,17 @@ and `data.transactions` (number of included transactions). When available,
 block IDs, and `data.block_time` is the UTC header timestamp (RFC 3339 with
 up to nine fractional digits). The previous hash can be absent, including on
 the first block. Older nodes emit only height and count. These fields do not
-include transaction bodies, execution results or event attributes. Inclusion
-does not imply successful execution (`cmd/sage-gui/dashboard_blocks.go`).
+include transaction bodies, raw execution results or event attributes. The
+transaction count alone does not imply successful execution.
+
+A block with a valid hash and time may also include `data.proposal_changes`:
+up to eight `{action, proposal_id}` pairs for successfully processed
+`GovPropose`, `GovVote` and `GovCancel` transactions in block order. Actions
+are `propose`, `vote` and `cancel`. This requires one result per transaction;
+a missing or failed result cannot generate a link. `data.more_proposal_changes`
+is true when further links were omitted. This list does not include implicit
+votes or indicate a proposal’s final status. A local request and a block
+notification can describe the same action (`cmd/sage-gui/dashboard_blocks.go`).
 
 REST governance notifications identify
 proposal actions via `data.action` (`propose`, `vote`, `cancel`;

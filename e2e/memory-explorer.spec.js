@@ -1832,6 +1832,42 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toBeHidden();
 });
 
+test("governance filter links peer proposals to their committed block without duplicating votes", async ({ page }) => {
+  await liveShell(page, r => r.fulfill({ json: graph }));
+  const id = "c".repeat(32);
+  const reads = [];
+  await page.route("**/dashboard/governance/proposals/**", route => {
+    reads.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: { proposal: {
+      proposal_id: id, status: "voting", operation: "remove_validator",
+    } } });
+  });
+  await page.evaluate(id => {
+    window.feed.onopen();
+    function block(height, changes) {
+      const data = { height, transactions: 12, block_time: "2026-12-01T00:00:00Z",
+        block_hash: "D".repeat(64), proposal_changes: changes, more_proposal_changes: true };
+      window.feed.dispatchEvent(new MessageEvent("block", { data: JSON.stringify({ data }) }));
+    }
+    const vote = { action: "vote", proposal_id: id, decision: "private" };
+    block("54", Array(9).fill(vote));
+    block("55", [{ action: "private", proposal_id: id }, { action: "cancel", proposal_id: "bad" }]);
+    block("56", Array(8).fill(vote));
+  }, id);
+  const feed = page.locator(".mx-live-feed");
+  await feed.locator(".mx-live-toggle").click();
+  await feed.getByLabel("Filter live activity").selectOption("Governance");
+  await expect(feed.locator("li")).toHaveCount(1);
+  await expect(feed).toContainText("Block minted · #56");
+  await expect(feed).toContainText("first eight proposal actions");
+  expect(reads).toEqual([]);
+  await feed.getByText("Proposal vote recorded · Check proposal status").press("Enter");
+  await expect(feed).toContainText("Open for voting");
+  await expect(feed).toContainText("Remove a validator");
+  await expect(feed).not.toContainText("private");
+  expect(reads).toEqual(["/v1/dashboard/governance/proposals/" + id]);
+});
+
 test("live proposal checks require a matching read and clear on access change", async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 740 });
   const send = await liveShell(page, r => r.fulfill({ json: graph }));

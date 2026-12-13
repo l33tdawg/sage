@@ -20,6 +20,7 @@ import (
 	cmttypes "github.com/cometbft/cometbft/types"
 	sageabci "github.com/l33tdawg/sage/internal/abci"
 	"github.com/l33tdawg/sage/internal/governance"
+	"github.com/l33tdawg/sage/internal/store"
 	"github.com/l33tdawg/sage/internal/tx"
 	"github.com/l33tdawg/sage/web"
 	"github.com/stretchr/testify/require"
@@ -71,6 +72,7 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 	}
 	var peers []string
 	var nodes []*SageNodeController
+	var projections []*store.SQLiteStore
 	for _, home := range homes {
 		cfg := vendoredCometConfig(home)
 		require.NoError(t, doc.SaveAs(cfg.GenesisFile()))
@@ -92,6 +94,7 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 			}
 		})
 		nodes = append(nodes, controller)
+		projections = append(projections, projection)
 	}
 	observer := nodes[3]
 	events := web.NewSSEBroadcaster()
@@ -123,7 +126,7 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 		require.NoError(t, expectedSet(result.Height).VerifyCommit(doc.ChainID, commit.BlockID, result.Height, commit))
 		return commit
 	}
-	check := func(commit *cmttypes.Commit) {
+	check := func(commit *cmttypes.Commit, expected ...dashboardProposalChange) {
 		t.Helper()
 		timeout := time.After(15 * time.Second)
 		for {
@@ -131,10 +134,11 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 			case event := <-client:
 				var frame struct {
 					Data struct {
-						Height          string `json:"height"`
-						Hash            string `json:"block_hash"`
-						Transactions    int    `json:"transactions"`
-						ValidatorUpdate bool   `json:"validator_update"`
+						Height          string                    `json:"height"`
+						Hash            string                    `json:"block_hash"`
+						Transactions    int                       `json:"transactions"`
+						ValidatorUpdate bool                      `json:"validator_update"`
+						Changes         []dashboardProposalChange `json:"proposal_changes"`
 					} `json:"data"`
 				}
 				require.NoError(t, json.Unmarshal(bytes.TrimPrefix(event, []byte("event: block\ndata: ")), &frame))
@@ -144,6 +148,8 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 				}
 				require.Equal(t, commit.BlockID.Hash.String(), frame.Data.Hash)
 				require.Equal(t, 1, frame.Data.Transactions)
+				require.Equal(t, expected, frame.Data.Changes)
+				require.NotContains(t, string(event), "Retire test validator")
 				t.Logf("dashboard matched quorum commit at height %d", commit.Height)
 				return
 			case <-timeout:
@@ -184,10 +190,30 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 	proposal := govern(0, &tx.ParsedTx{Type: tx.TxTypeGovPropose, GovPropose: &tx.GovPropose{
 		Operation: tx.GovOpRemoveValidator, TargetID: target, Reason: "Retire test validator",
 	}})
-	check(proposal)
+
 	id := governance.ComputeProposalID(roster[0].ValidatorID, proposal.Height, governance.OpRemoveValidator, target)
+	check(proposal, dashboardProposalChange{"propose", id})
+	// The operator lookup on the observing node must resolve the same ID,
+	// first while votes are open and later at the exact execution height.
+	lookup := func(status governance.ProposalStatus) *store.GovProposal {
+		t.Helper()
+		var record *store.GovProposal
+		require.Eventually(t, func() bool {
+			p, err := projections[3].GetGovProposal(ctx, id)
+			if err != nil || p.Status != string(status) {
+				return false
+			}
+			record = p
+			return true
+		}, 5*time.Second, 50*time.Millisecond)
+		require.Equal(t, id, record.ProposalID)
+		require.Equal(t, "remove_validator", record.Operation)
+		require.Equal(t, proposal.Height, record.CreatedHeight)
+		return record
+	}
+	require.Nil(t, lookup(governance.StatusVoting).ExecutedHeight)
 	for _, i := range []int{1, 2} {
-		check(govern(i, &tx.ParsedTx{Type: tx.TxTypeGovVote, GovVote: &tx.GovVote{ProposalID: id, Decision: tx.VoteDecisionAccept}}))
+		check(govern(i, &tx.ParsedTx{Type: tx.TxTypeGovVote, GovVote: &tx.GovVote{ProposalID: id, Decision: tx.VoteDecisionAccept}}), dashboardProposalChange{"vote", id})
 	}
 	effective = proposal.Height + governance.MinVotingBlocks + 2
 	// A quiet SAGE does not mint empty blocks. Drive the voting window
@@ -196,6 +222,9 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 		current := submit(nonce)
 		check(current)
 		if current.Height >= effective {
+			executed := lookup(governance.StatusExecuted)
+			require.NotNil(t, executed.ExecutedHeight)
+			require.Equal(t, effective-2, *executed.ExecutedHeight)
 			rpc, err := observer.GetCometNode().ConfigureRPC()
 			require.NoError(t, err)
 			for _, height := range []int64{effective - 1, effective} {
