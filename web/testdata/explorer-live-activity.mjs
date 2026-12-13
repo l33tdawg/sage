@@ -15,6 +15,14 @@ export async function exerciseActivity(node, binary, restart) {
     const content = "Orchid transit timetable " + phase;
     const saved = await file(binary, node, content);
     await expect(rows).toContainText("Memory committed", { timeout });
+    const source = rows.getByRole("button", { name: /View source trail/ });
+    await source.press("Enter", { timeout });
+    const trail = page.getByRole("dialog", { name: "Source trail" });
+    await expect(trail).toContainText(content, { timeout });
+    await trail.getByText("Record ID and content hash").click();
+    await expect(trail.getByText(saved.record.id, { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(source).toBeFocused();
     const result = await mcp(binary, node, "sage_recall", {
       query: content,
       domain: node.domain,

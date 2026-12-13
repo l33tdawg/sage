@@ -51,7 +51,7 @@ function entry(type, event, sequence) {
   return { group, label, key, sequence, at: new Date() };
 }
 
-export function ExplorerActivity({ sse, snapshot }) {
+export function ExplorerActivity({ sse, snapshot, trail }) {
   const [rows, publish] = useState([]);
   const [held, hold] = useState(null);
   const [filter, choose] = useState("");
@@ -149,7 +149,14 @@ export function ExplorerActivity({ sse, snapshot }) {
       <ol tabindex="0" aria-label="Recent activity">
         ${shown.map(e => html`<li key=${e.sequence} data-kind=${e.group}>
           <time datetime=${e.at.toISOString()}>${e.at.toLocaleTimeString()}</time>
-          <b>${e.group}</b><span>${describe(e)}</span>
+          <b>${e.group}</b><span>${describe(e)}
+            ${expanded && records.has(e.key) && html`<button type="button"
+              aria-label=${"View source trail · " + describe(e) + " · " + e.at.toLocaleTimeString()}
+              onClick=${event => {
+                const opener = event.currentTarget;
+                trail.current?.(e.key, () => (opener.isConnected ? opener : summary.current)?.focus());
+              }}>View source trail</button>`}
+          </span>
         </li>`)}
       </ol>
       ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}

@@ -1832,6 +1832,65 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toBeHidden();
 });
 
+test("live activity checks a committed source outside the filtered map and retires it on access change", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 770 });
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.evaluate(() => window.feed.onopen());
+  const search = page.getByRole("searchbox", { name: "Search loaded memories" });
+  await search.fill("First observation");
+  const feed = page.locator(".mx-live-feed");
+  await feed.locator(".mx-live-toggle").click();
+  let allowed = true;
+  const reads = [];
+  await page.route("**/dashboard/memory/*/lineage", route => {
+    reads.push(new URL(route.request().url()).pathname);
+    return allowed ? route.fulfill({ json: {
+      chain_id: "local", sources: [], derivatives: [], signers: [],
+      record: { id: "1", author: "Mira", domain: "Design", status: "committed",
+        content: "Verified review from ledger", content_hash: "c".repeat(64) },
+    } }) : route.fulfill({ status: 403 });
+  });
+  await page.evaluate(() => {
+    for (const memory_id of ["1", "hidden"]) window.feed.dispatchEvent(new MessageEvent("remember", {
+      data: JSON.stringify({ memory_id, content: "Never show the event body" }),
+    }));
+  });
+  const action = feed.getByRole("button", { name: /View source trail/ });
+  await expect(action).toHaveCount(1);
+  await expect(action).toHaveAccessibleName(/Mira/);
+  expect(reads).toEqual([]);
+  const trail = page.getByRole("dialog", { name: "Source trail" });
+  for (const [index, grant] of [true, false, true, true].entries()) {
+    allowed = grant;
+    await action.press("Enter");
+    if (grant) await expect(trail).toContainText("Verified review from ledger");
+    else {
+      await expect(trail.getByRole("alert")).toBeVisible();
+      await expect(trail).not.toContainText("Verified review from ledger");
+    }
+    await expect(trail).not.toContainText("Never show the event body");
+    if (index === 3) break;
+    if (index === 2) {
+      await send(...Array(101).fill("pipeline_complete"));
+      await expect(feed.locator("li button")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(feed.locator(".mx-live-toggle")).toBeFocused();
+      await page.evaluate(() => window.feed.dispatchEvent(new MessageEvent("remember", {
+        data: JSON.stringify({ memory_id: "1" }),
+      })));
+      continue;
+    }
+    await page.keyboard.press("Escape");
+    await expect(action).toBeFocused();
+    await expect(search).toHaveValue("First observation");
+    await expect(page.locator("aside blockquote")).toHaveText("First observation");
+  }
+  await send("access");
+  await expect(trail).toHaveCount(0);
+  await expect(action).toHaveCount(0);
+  expect(reads).toEqual(Array(4).fill("/v1/dashboard/memory/1/lineage"));
+});
+
 test("live graph coalesces events, respects rewound threads and catches up after reconnect", async ({
   page,
 }) => {

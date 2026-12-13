@@ -1,5 +1,6 @@
 import {
   Evidence,
+  ExplorerLock,
   TrailMessages,
   watchEvidence,
   readEvidence,
@@ -1074,6 +1075,7 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
                   Refresh
                 </button>`
         }
+        <${ExplorerLock} />
         <button onClick=${close}>Close</button>
       </div>
     </div>

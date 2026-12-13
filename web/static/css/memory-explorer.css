@@ -2271,6 +2271,8 @@
   padding: 9px 4px;
   overflow-wrap: anywhere;
 }
+.mx-live-body li span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.mx-live-body li button { margin-inline-start: auto; font-size: 13px; }
 .mx-live-body li b { border-inline-start: 3px solid var(--mark); padding-inline-start: 8px; }
 .mx-live-body time { color: var(--muted); font: 12px/1.65 ui-monospace, monospace; }
 @container (max-width: 540px) {

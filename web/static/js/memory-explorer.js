@@ -379,6 +379,7 @@ function useArrivals(snapshot, scope, latest) {
 }
 
 function Workspace({
+  activityTrail,
   display,
   drill,
   navigate,
@@ -403,6 +404,21 @@ function Workspace({
     setPlay(false);
     setRequest({ kind, record });
   }
+  useLayoutEffect(() => {
+    // Live activity describes the present, even when the map is rewound.
+    activityTrail.current = (id, returnFocus) => {
+      const record = snapshot.entries.find(n => n.id === id);
+      if (!record) return;
+      setPlay(false);
+      setRequest({ kind: "sources", record, fromActivity: true, returnFocus });
+    };
+    return () => { activityTrail.current = null; };
+  }, [snapshot]);
+  const activityFocus = useRef(null);
+  useLayoutEffect(() => {
+    if (!request) activityFocus.current?.();
+    activityFocus.current = request?.returnFocus;
+  }, [request]);
   function reviewSharing(target, resumePath, agent) {
     setupButton.current = request.kind === "verify" ? "connect" : request.kind;
     setRequest({ ...request, resumePath, agent });
@@ -585,7 +601,9 @@ function Workspace({
     previous.current = snapshot;
     if (retained) setChosen(retained.id);
     if (request?.record) {
-      const next = scope.get(request.record.id);
+      const next = request.fromActivity
+        ? snapshot.entries.find(n => n.id === request.record.id)
+        : scope.get(request.record.id);
       if (!next || JSON.stringify(next) !== JSON.stringify(request.record))
         setRequest(null);
     }
@@ -1150,6 +1168,7 @@ function ExplorerMap({
     sse,
     initial,
   );
+  const activityTrail = useRef(null);
   const setupButton = useRef(null);
   const returnToSetup = useRef(false);
   useLayoutEffect(() => {
@@ -1173,7 +1192,7 @@ function ExplorerMap({
   }, [forget.refresh, reload]);
   return [
     html`<div class="memory-explorer">
-      ${sse && snapshot !== false && html`<${ExplorerActivity} sse=${sse} snapshot=${snapshot} />`}
+      ${sse && snapshot !== false && html`<${ExplorerActivity} sse=${sse} snapshot=${snapshot} trail=${activityTrail} />`}
       ${notice}
       ${forget.notice((id) => snapshot?.entries?.some((n) => n.id === id))}
       ${
@@ -1187,6 +1206,7 @@ function ExplorerMap({
                 <button onClick=${reload}>Try again</button>
                 ${route.drill && html`<button onClick=${() => navigate("", {})}>Back to overview</button>`}`
             : html`<${Workspace}
+                activityTrail=${activityTrail}
                 display=${display}
                 key=${route.drill}
                 drill=${route.drill}
