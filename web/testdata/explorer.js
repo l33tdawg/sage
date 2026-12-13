@@ -194,6 +194,14 @@
         "Keyword only",
       ].every((label) => find(".mx-health")?.textContent.includes(label)),
     );
+    find(".nh-validators summary").click();
+    await until(
+      "validator identity and exact voting power",
+      () =>
+        find(".nh-validators code")?.textContent === "0".repeat(64) &&
+        find(".nh-validators li").textContent.includes("Voting power · 21") &&
+        find(".mx-health").textContent.includes("376"),
+    );
     find(".mx-health header button:last-child").click();
     await until(
       "node health focus return",

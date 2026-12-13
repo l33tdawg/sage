@@ -57,10 +57,40 @@ function project(key, d) {
           status: c.expired ? "expired" : c.status,
         };
       });
-    case "validators":
-      if (!count(d.count) || !/^\d+$/.test(str(d.total_voting_power) || ""))
+    case "validators": {
+      const size = count(d.count);
+      const positive = (value) =>
+        typeof value === "string" && /^[1-9]\d{0,18}$/.test(value);
+      if (
+        !size ||
+        size > 5000 ||
+        !Array.isArray(d.validators) ||
+        d.validators.length !== size ||
+        (d.block_height && !positive(d.block_height))
+      )
         throw Error();
-      return { count: d.count, power: d.total_voting_power };
+      let total = 0n;
+      const ids = new Set();
+      const rows = d.validators.map(({ agent_id: id, voting_power: power }) => {
+        if (
+          typeof id !== "string" ||
+          !/^[0-9a-f]{64}$/.test(id) ||
+          ids.has(id) ||
+          !positive(power)
+        )
+          throw Error();
+        ids.add(id);
+        total += BigInt(power);
+        return { id, power };
+      });
+      if (total.toString() !== d.total_voting_power) throw Error();
+      return {
+        count: size,
+        power: d.total_voting_power,
+        height: d.block_height,
+        rows,
+      };
+    }
     case "stats":
       if (count(d.total_memories) === null) throw Error();
       return {
@@ -77,7 +107,12 @@ function project(key, d) {
         chain: str(c.chain_id),
         name: str(c.moniker),
         height: count(c.block_height),
-        block: Date.parse(c.block_time),
+        block:
+          count(c.block_height) > 0 &&
+          str(c.block_time) &&
+          !c.block_time.startsWith("0001-")
+            ? Date.parse(c.block_time)
+            : NaN,
         pending: count(c.mempool_txs),
         peers: count(c.peers),
         sync: typeof c.catching_up === "boolean" ? !c.catching_up : null,
@@ -208,6 +243,35 @@ function uptime(raw, elapsed) {
   );
 }
 
+function ValidatorList({ rows }) {
+  const [query, search] = useState("");
+  const [limit, show] = useState(20);
+  const term = query.trim().toLowerCase();
+  const matches = term ? rows.filter((row) => row.id.includes(term)) : rows;
+  return html`<details class="nh-validators">
+    <summary>Inspect validators</summary>
+    <label
+      >Find a validator by ID
+      <input
+        type="search"
+        value=${query}
+        spellcheck="false"
+        onInput=${(e) => {
+          search(e.target.value);
+          show(20);
+        }}
+      />
+    </label>
+    <small aria-live="polite"
+      >${matches.length ? "Showing " + Math.min(limit, matches.length) + " of " + matches.length : "No matching validators"}</small
+    >
+    <ul>
+      ${matches.slice(0, limit).map((row) => html`<li key=${row.id}><code>${row.id}</code><small>Voting power · ${row.power}</small></li>`)}
+    </ul>
+    ${matches.length > limit && html`<button onClick=${() => show(limit + 20)}>Show more validators</button>`}
+  </details>`;
+}
+
 export function NodeHealth({ sse, close, overview, setup }) {
   const dialog = useRef();
   const [now, tick] = useState(Date.now());
@@ -333,12 +397,14 @@ export function NodeHealth({ sse, close, overview, setup }) {
           v
             ? html`${metrics([
                   ["Validators", number(v.count)],
-                  ["Voting power", v.power],
+                  ["Total voting power", v.power],
+                  ["Validator set height", v.height || null],
                   ["Connected peers", number(n?.peers)],
                 ])}
                 <p>
                   ${v.count === 1 && n?.peers === 0 ? "Single node. No peers required." : "Validator counts alone do not confirm a live quorum."}
-                </p>`
+                </p>
+                <${ValidatorList} rows=${v.rows} />`
             : html`<p>${missing(validators)}</p>`
         }
       </section>

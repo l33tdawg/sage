@@ -111,7 +111,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			fmt.Fprint(w, `{"result":{"n_txs":"0"}}`)
 			return
 		case "/validators":
-			fmt.Fprint(w, `{"result":{"total":"1","validators":[{"pub_key":{"value":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"voting_power":"21"}]}}`)
+			fmt.Fprint(w, `{"result":{"block_height":"376","total":"1","validators":[{"pub_key":{"value":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"voting_power":"21"}]}}`)
 			return
 		}
 		raw, err := hex.DecodeString(strings.TrimPrefix(r.URL.Query().Get("tx"), "0x"))

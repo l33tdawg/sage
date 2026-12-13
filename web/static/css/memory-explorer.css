@@ -2453,6 +2453,32 @@ dialog.mx-health {
   padding-block: 7px;
   border-top: 1px solid var(--rule);
 }
+.nh-validators {
+  margin-top: 12px;
+}
+.nh-validators summary {
+  font-weight: 550;
+}
+.nh-validators label,
+.nh-validators input {
+  display: block;
+  width: 100%;
+  font: inherit;
+  margin-block: 8px;
+}
+.nh-validators input {
+  box-sizing: border-box;
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 8px;
+}
+.nh-validators code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .mx-health section :is(button, h4, p) {
   margin-top: 14px;
 }

@@ -4637,7 +4637,14 @@ async function healthPanel(page) {
         { name: "Birch", agent_id: "birch" },
       ],
     },
-    "chain/validators": { count: 1, total_voting_power: "9007199254740997" },
+    "chain/validators": {
+      count: 1,
+      block_height: "544",
+      total_voting_power: "9007199254740997",
+      validators: [
+        { agent_id: "a".repeat(64), voting_power: "9007199254740997" },
+      ],
+    },
     "federation/connections": {
       connections: [
         {
@@ -4691,6 +4698,13 @@ test("node health keeps the map date, distinguishes idle from pending and handle
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );
+  data.health.chain.block_height = "0";
+  data.health.chain.block_time = "0001-01-01T00:00:00Z";
+  await refresh();
+  await expect(panel).toContainText("Partial health data");
+  await expect(panel).not.toContainText("Idle");
+  data.health.chain.block_height = "543";
+  data.health.chain.block_time = "2025-01-01T00:00:00Z";
   data.health.chain.mempool_txs = "1";
   data["federation/connections"] = 501;
   await refresh();
@@ -4703,6 +4717,51 @@ test("node health keeps the map date, distinguishes idle from pending and handle
   await expect(page.locator("aside blockquote")).toHaveText(
     "Independent review",
   );
+});
+
+test("node health checks validator totals and lets operators find a full ID", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { trigger, panel, data, refresh } = await healthPanel(page);
+  const roster = data["chain/validators"];
+  for (let i = 1; i <= 20; i++)
+    roster.validators.push({
+      agent_id: i.toString(16).padStart(64, "0"),
+      voting_power: "1",
+    });
+  roster.count = 21;
+  roster.total_voting_power = "9007199254741017";
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await trigger.click();
+  await panel.getByText("Inspect validators").press("Enter");
+  const list = panel.locator(".nh-validators");
+  await expect(list.locator("li")).toHaveCount(20);
+  await expect(panel).toContainText("9007199254741017");
+  await expect(panel).toContainText("544");
+  await expect(panel).not.toContainText("Single node");
+  await list.getByText("Show more validators").press("Enter");
+  await expect(list.locator("li")).toHaveCount(21);
+  const filter = list.getByRole("searchbox");
+  await filter.fill("A".repeat(64));
+  await expect(list.locator("code")).toHaveText("a".repeat(64));
+  await expect(list).toContainText("Voting power · 9007199254740997");
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await filter.fill("not present");
+  await expect(list).toContainText("No matching validators");
+  roster.total_voting_power = "9007199254741016";
+  await refresh();
+  await expect(panel).toContainText("Validator check unavailable");
+  await expect(list).toHaveCount(0);
+  await expect(panel).not.toContainText("9007199254741016");
+  await expect(panel).toContainText("Test Mac");
+  roster.total_voting_power = "9007199254741017";
+  roster.validators[1].agent_id = roster.validators[0].agent_id;
+  await refresh();
+  await expect(panel).toContainText("Validator check unavailable");
+  await expect(list).toHaveCount(0);
 });
 
 test("node health removes denied readings, reports validator errors and clears on access changes", async ({

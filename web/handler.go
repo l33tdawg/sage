@@ -28,6 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
@@ -5480,47 +5481,60 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 	// loop, count and total_voting_power silently truncate past 100 validators.
 	// Bounded to 50 pages (5000 validators) so a misbehaving RPC can't loop us.
 	var collected []cometVal
-	total := -1
+	var total int
+	var height string
 	for page := 1; page <= 50; page++ {
 		url := cometRPC + "/validators?per_page=100&page=" + strconv.Itoa(page)
-		req, _ := http.NewRequestWithContext(r.Context(), "GET", url, nil)
+		if page > 1 {
+			// A block may commit between pages. Never combine different sets.
+			url += "&height=" + height
+		}
+		req, err := http.NewRequestWithContext(r.Context(), "GET", url, nil)
+		if err != nil {
+			fail("invalid validator endpoint")
+			return
+		}
 		resp, err := cometClient.Do(req)
 		if err != nil {
-			if page == 1 {
-				fail(err.Error())
-				return
-			}
-			break // earlier pages already gave us partial data; better than none
+			fail("validator page unavailable")
+			return
 		}
 		var payload struct {
 			Result struct {
 				Validators []cometVal `json:"validators"`
 				Total      string     `json:"total"`
+				Height     string     `json:"block_height"`
 			} `json:"result"`
 		}
 		decErr := json.NewDecoder(resp.Body).Decode(&payload)
 		resp.Body.Close()
-		if decErr != nil {
-			if page == 1 {
-				fail(decErr.Error())
-				return
+		result := payload.Result
+		size, err := strconv.Atoi(result.Total)
+		if resp.StatusCode != http.StatusOK || decErr != nil || err != nil || size < 1 || size > 5000 {
+			fail("invalid validator page")
+			return
+		}
+		if page == 1 {
+			total, height = size, result.Height
+			if total > 100 || height != "" {
+				n, err := strconv.ParseInt(height, 10, 64)
+				if err != nil || n < 1 || strconv.FormatInt(n, 10) != height {
+					fail("invalid validator height")
+					return
+				}
 			}
-			break
 		}
-		if total < 0 {
-			if t, perr := strconv.Atoi(payload.Result.Total); perr == nil {
-				total = t
-			}
+		if result.Height != height || size != total || len(result.Validators) != min(100, total-len(collected)) {
+			fail("inconsistent validator set")
+			return
 		}
-		if len(payload.Result.Validators) == 0 {
-			break
-		}
-		collected = append(collected, payload.Result.Validators...)
-		if total >= 0 && len(collected) >= total {
+		collected = append(collected, result.Validators...)
+		if len(collected) == total {
 			break
 		}
 	}
 
+	seen := make(map[string]bool, len(collected))
 	var totalVP int64
 	validators := make([]map[string]any, 0, len(collected))
 	for _, v := range collected {
@@ -5529,22 +5543,28 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 			fail("validator set contains an invalid Ed25519 public key")
 			return
 		}
-		if vp, perr := strconv.ParseInt(v.VotingPower, 10, 64); perr == nil {
-			totalVP += vp
+		id := auth.PublicKeyToAgentID(ed25519.PublicKey(pubKeyBytes))
+		vp, err := strconv.ParseInt(v.VotingPower, 10, 64)
+		if seen[id] || err != nil || vp <= 0 || vp > cmttypes.MaxTotalVotingPower-totalVP {
+			fail("duplicate validator or invalid voting power")
+			return
 		}
+		seen[id] = true
+		totalVP += vp
 		validators = append(validators, map[string]any{
 			"address": v.Address,
 			// Scope governance and vote transactions identify a validator by
 			// lowercase hex(Ed25519 public key), not by CometBFT's 20-byte
 			// address and not necessarily by the local dashboard agent ID.
-			"agent_id":          auth.PublicKeyToAgentID(ed25519.PublicKey(pubKeyBytes)),
+			"agent_id":          id,
 			"pub_key":           v.PubKey,
-			"voting_power":      v.VotingPower,
+			"voting_power":      strconv.FormatInt(vp, 10),
 			"proposer_priority": v.ProposerPriority,
 		})
 	}
 
 	writeJSONResp(w, http.StatusOK, map[string]any{
+		"block_height":       height,
 		"count":              len(validators),
 		"total_voting_power": strconv.FormatInt(totalVP, 10),
 		"validators":         validators,
