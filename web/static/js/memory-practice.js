@@ -327,6 +327,10 @@ const sharingSteps = [
     "Training desk owns both topics. Stop sharing through this agent, but keep the separate rule for the course schedule.",
   ],
   [
+    "Prevent copying from restarting",
+    "North no longer offers Copy. South still has Save here selected. Clear it and save the change so copying won’t restart if North offers Copy again.",
+  ],
+  [
     "Check what remains",
     "North stopped sharing the budget after South saved a copy. What can South still back up?",
   ],
@@ -338,6 +342,13 @@ export function SharingPractice({ finish }) {
   const [limits, saveLimits] = useState({ personal: false, project: false });
   const [draft, editLimits] = useState(limits);
   const dirty = draft.personal !== limits.personal || draft.project !== limits.project;
+  const [savedCopy, saveCopy] = useState(false);
+  const [copyDraft, editCopy] = useState(false);
+  function applyCopy(save) {
+    focusResult.current = true;
+    if (save) saveCopy(copyDraft);
+    else editCopy(savedCopy);
+  }
   const feedbackRef = useRef();
   const focusResult = useRef(false);
   function applyLimits(save) {
@@ -350,7 +361,7 @@ export function SharingPractice({ finish }) {
     if (!focusResult.current) return;
     focusResult.current = false;
     feedbackRef.current.focus();
-  }, [limits, draft]);
+  }, [limits, draft, savedCopy, copyDraft]);
   const [department, setDepartment] = useState(false);
   const [budget, setBudget] = useState(false);
   const [offer, setOffer] = useState(false);
@@ -366,6 +377,7 @@ export function SharingPractice({ finish }) {
     offer && accept,
     stop,
     !ownerRead && scheduleRead,
+    !savedCopy,
     answer === "copy",
   ][i];
   const feedback = [
@@ -401,6 +413,11 @@ export function SharingPractice({ finish }) {
       : scheduleRead
         ? "South can still read the schedule, but can’t look up the budget anymore. The saved copy stays on South."
         : "South can’t look up either topic. Turn the schedule rule back on.",
+    !savedCopy
+      ? "South won’t save new copies unless it chooses Save here again. Its existing copy stays on South."
+      : copyDraft
+        ? "No new copies arrive now. If North offers Copy again, South can start saving copies automatically."
+        : "This change is not saved yet. Choose Save copy choices to stop future copies.",
     answer === "copy"
       ? "South can back up its saved copy. Ending sharing cannot erase that copy or earlier backups. Import won’t turn the copy into South’s original."
       : answer
@@ -423,7 +440,13 @@ export function SharingPractice({ finish }) {
     steps=${sharingSteps}
     feedbackRef=${feedbackRef}
     i=${i}
-    step=${step}
+    step=${(next) => {
+      if (i === 3 && next === 4) {
+        saveCopy(accept);
+        editCopy(accept);
+      }
+      step(next);
+    }}
     ok=${ready}
     feedback=${feedback}
     finish=${finish}
@@ -504,6 +527,21 @@ export function SharingPractice({ finish }) {
       }
       ${
         i === 6 &&
+        html`<h3>South · What I receive</h3>
+          <p>Training budget · Copy no longer offered</p>
+          ${savedCopy ? html`<div class="mx-sample-reader">
+            ${check("Save here", copyDraft, editCopy, false, "mx-copy-choice")}
+            <small id="mx-copy-choice">Saved: Save here
+              ${!copyDraft && html`<strong> · After saving: Off</strong>`}
+            </small>
+          </div>
+          <div class="mx-case-choices">
+            <button disabled=${copyDraft} onClick=${() => applyCopy(true)}>Save copy choices</button>
+            <button disabled=${copyDraft} onClick=${() => applyCopy(false)}>Discard changes</button>
+          </div>` : html`<p>Save here: Off</p>`}`
+      }
+      ${
+        i === 7 &&
         html`<h3>South · After sharing stops</h3>
           <div class="mx-case-choices">
             ${[

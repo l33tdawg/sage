@@ -491,6 +491,14 @@
       return sample?.includes("Training budget: Off") && sample.includes("Course schedule: Read");
     });
     await advance();
+    await until("saved choice can restart copying", () =>
+      sampleSetting("Save here")?.checked && find(".mx-case-note")?.textContent.includes("automatically"));
+    await choose("Save here");
+    (await until("remove saved choice", () => button("Save copy choices"))).click();
+    await until("saved copy survives", () =>
+      document.activeElement === find(".mx-case-note") &&
+      find(".mx-case-note").textContent.includes("existing copy stays"));
+    await advance();
     (
       await until("retained copy", () => button("The copy already saved"))
     ).click();

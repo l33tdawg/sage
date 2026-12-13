@@ -336,9 +336,11 @@ async function checkSharing(host, guest) {
   await refresh();
   await expect(incoming).toContainText("copy no longer offered");
   await expect(check).toContainText("Selected through reports · Copy not offered");
+  await expect(keep).toHaveAccessibleDescription(/copying can restart automatically/);
   await checkpoint("withdrawn");
   await expect(keep).toBeChecked();
   await keep.uncheck();
+  await expect(keep).toHaveAccessibleDescription(/Existing copies stay here/);
   await expect(incoming).toContainText("Save here → Off");
   await button(incoming, "Discard changes").click();
   await expect(keep).toBeChecked();

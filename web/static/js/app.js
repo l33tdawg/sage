@@ -19006,6 +19006,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
                     const parents = broaderDomains(domain).filter(d => selectedCopies.has(d));
                     const offers = remoteKnown && !remotePaused ? broaderRules(domain, remote) : [];
                     const partial = remoteKnown && !remotePaused && !permission.copy && narrowerOffers.has(domain);
+                    const withdrawn = remoteKnown && !remotePaused && !partial && !permission.copy && retained.has(domain);
                     const noteID = `fed-incoming-${encodeURIComponent(chain)}-${encodeURIComponent(domain)}`;
                     return html`<div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-row fed-perm-remote-row" role="row" key=${domain}>
                     <div class="fed-perm-domain" role="rowheader">
@@ -19013,9 +19014,12 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
                         <span class="fed-rule-note" id=${noteID}>
                             ${offers.length > 0 && html`<span>Broader offers: ${offers.join(', ')}. </span>`}
                             ${parents.length > 0 && html`<span>Included in Save here: ${parents.join(', ')}. </span>`}
+                            ${withdrawn && html`<span>${subscribed
+                                ? 'Save here selected · copy no longer offered. If Copy returns, copying can restart automatically. Clear Save here and save your choices to remove this rule.'
+                                : 'Removal pending. Save your choices to remove this rule. Existing copies stay here.'}</span>`}
                             ${partial && html`<span>Copy is offered for some topics below this one. A saved choice here includes them.</span>`}
                         </span>
-                        ${remoteKnown && !remotePaused && !partial && !permission.copy && retained.has(domain) && html`<span class="fed-perm-domain-meta"><span class="fed-perm-tag stale">${subscribed ? 'copy no longer offered — remove only' : 'removal pending'}</span></span>`}
+
                     </div>
                     ${['read', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
                         <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
@@ -19023,7 +19027,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
                     <label class="fed-perm-cell" role="cell">
                         ${!syncKnown ? html`<span>Unknown</span>` : html`<input type="checkbox"
                             aria-label="Save synchronized copies of ${domain} on this computer"
-                            aria-describedby=${offers.length || parents.length || partial ? noteID : undefined}
+                            aria-describedby=${offers.length || parents.length || partial || withdrawn ? noteID : undefined}
                             checked=${subscribed}
                             disabled=${!copyVersion || syncBusy || refreshing || (!permission.copy && !subscribed && !retained.has(domain))}
                             onChange=${() => toggleSubscription(domain, permission.copy)} />`}
