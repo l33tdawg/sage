@@ -318,6 +318,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     const [query, setQuery] = useState('');
     const [view, setView] = useState(() => window.matchMedia('(max-width:720px)').matches ? 'list' : 'graph');
     const inspectorTitle = useRef();
+    const retiredNotice = useRef();
+    const searchField = useRef();
     const listTrigger = useRef();
     const [selection, setSelection] = useState(null);
     const [camera, setCamera] = useState(homeCamera);
@@ -512,12 +514,19 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
         selection.key !== selectionKey(localChain, candidate, sourcePeer, !!selection.agentID));
     const selectedNode = !changed ? candidate : null;
     const selectedAgent = selectedNode?.agents.find(a => a.agent_id === selection?.agentID);
-    const retired = selection?.retired || (changed ? "connection" : selection?.agentID && !selectedAgent ? "agent" : null);
+    const unavailable = selection?.agentID && candidate && !Array.isArray(candidate.grant?.contacts);
+    const retired = selection?.retired || (unavailable ? "directory" : changed ? "connection" :
+        selection?.agentID && !selectedAgent ? "agent" : null);
+    // Capture focus before Preact removes an obsolete inspector or map target.
+    const activeControl = retired && !selection.retired && board.current?.contains(document.activeElement)
+        ? document.activeElement : null;
     preactHooks.useLayoutEffect(() => {
         if (!retired || selection.retired) return;
         setTour(false);
         fly(null);
         setSelection({ retired });
+        if (activeControl && !activeControl.isConnected && document.activeElement === document.body && !document.hidden)
+            retiredNotice.current?.focus();
     }, [retired, selection]);
     const selectedConn = !retired && selectedNode?.conn;
     const pausedContact = selectedAgent && selectedConn && (selectedConn.sharing_paused ||
@@ -550,7 +559,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     const clearSelection = () => {
         if (spatial) fit();
         setSelection(null);
-        if (view === 'list' && listTrigger.current?.isConnected) listTrigger.current.focus();
+        if (retired) searchField.current?.focus();
+        else if (view === 'list' && listTrigger.current?.isConnected) listTrigger.current.focus();
     };
     const focus = (node, agent) => { select(node, agent); if (spatial) { fly(node.id); setCamera(homeCamera); return; } const target = agent || node; setCamera({ x: 600 - target.x, y: 380 - target.y, zoom: 1 }); };
     const nodeMatches = n => !!query.trim() && n.name.toLowerCase().includes(query.trim().toLowerCase());
@@ -635,7 +645,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     }
     return html`<section ref=${board} class="fed-connectome" aria-label="Federation connectome">
         <header class="fc-heading"><div><span class="fc-eyebrow">YOUR FEDERATION</span><h2>Networks and agents</h2><p>Select a network to inspect its agents and sharing. Select an agent to see who can message it.</p></div><span class=${`fc-live ${streamState === 'Live' ? 'is-live' : ''}`}>${streamState} activity</span></header>
-        <div class="fc-toolbar"><label><span>Find an agent or network</span><input type="search" placeholder="Search this view…" value=${query} onInput=${e => setQuery(e.target.value)} /></label>
+        <div class="fc-toolbar"><label><span>Find an agent or network</span><input ref=${searchField} type="search" placeholder="Search this view…" value=${query} onInput=${e => setQuery(e.target.value)} /></label>
             <div class="fc-view-switch" role="group" aria-label="Federation view">
                 ${['3D', 'Map', 'List'].map(mode => html`<button class="btn"
                     aria-pressed=${mode === (view === 'list' ? 'List' : spatial ? '3D' : 'Map')}
@@ -733,7 +743,10 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
             ${connections.length > pageSize && html`<button class="btn" disabled=${activePage === 0} onClick=${() => { setPage(activePage-1);setSelection(null); }}>Previous nodes</button><span>Node page ${activePage+1}</span><button class="btn" disabled=${(activePage+1)*pageSize>=connections.length} onClick=${() => {setPage(activePage+1);setSelection(null);}}>Next nodes</button>`}</div>
         <p class="fc-footnote">Search covers loaded pages. Map shows up to 24 matches per network. List shows all loaded matches. A listed agent may be offline.</p>
         </div><aside class="fc-inspector" aria-label="Federation selection details">
-            ${retired ? html`<p role="status">${retired === 'agent' ? 'This agent is no longer listed.' : 'The connection changed or could not be verified.'} Check the network and select again.</p>
+            ${retired ? html`<p role="status" ref=${retiredNotice} tabindex="-1">${retired === 'directory'
+                    ? 'Directory unavailable. We couldn’t verify this agent’s listing.'
+                    : retired === 'agent' ? 'This agent is no longer listed on this page.'
+                    : 'The connection changed or could not be verified.'} Check the network and select again.</p>
                 <p>To review retained messages, open Agent connections and choose the local agent’s sent or received messages.</p>
                 <button class="btn" onClick=${clearSelection}>Clear selection</button>`
                 : selectedNode ? html`<div class="fc-inspector-selection"><span class="fc-eyebrow">${selectedAgent ? 'AGENT' : 'NETWORK'}</span><h3 ref=${inspectorTitle} tabIndex="-1">${selectedAgent ? agentLabel(selectedAgent) : selectedNode.name}</h3><p>${selectedAgent ? access(selectedNode,selectedAgent) : selectedNode.state}</p>

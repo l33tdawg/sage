@@ -165,7 +165,7 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 	defer rpc.Close()
 	h.CometBFTRPC = rpc.URL
 	publish := make(chan struct{})
-	var published atomic.Bool
+	var published, contactWithdrawn atomic.Bool
 	// Pin the exact sent-history request across retention. Never print the
 	// cursor or message data, even when a native run fails.
 	var sentPage atomic.Pointer[string]
@@ -329,6 +329,9 @@ data: {"type":"remember","memory_id":"live","content":"unverified text"}
 		case "/fixture/contact":
 			require.NoError(t, db.UpdateAgentLastSeen(taskCtx, "Aster", time.Now()))
 			w.WriteHeader(http.StatusNoContent)
+		case "/fixture/withdraw-contact":
+			contactWithdrawn.Store(true)
+			w.WriteHeader(http.StatusNoContent)
 		case "/fixture/publish":
 			if published.CompareAndSwap(false, true) {
 				close(publish)
@@ -390,6 +393,10 @@ data: {"type":"remember","memory_id":"live","content":"unverified text"}
 		case "/v1/dashboard/federation/connections/south/sync":
 			_, _ = w.Write([]byte(`{"remote_chain_id":"south","subscription_version":"initial","remote_publish_domains":[],"subscribe_domains":[]}`))
 		case "/v1/dashboard/federation/connections/south/pipe-contacts":
+			if contactWithdrawn.Load() {
+				_, _ = w.Write([]byte(`{"remote_chain_id":"south","remote_known":true,"local_node_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch","available":true,"accepting":true,"authorization_mode":"node-messaging-v1"}]},"remote_contacts":{"contacts":[]}}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"remote_chain_id":"south","remote_known":true,"local_node_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch","available":true,"accepting":true,"authorization_mode":"node-messaging-v1"}]},"remote_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch","available":true,"accepting":true,"authorization_mode":"node-messaging-v1"}]}}`))
 		case "/v1/dashboard/federation/connections/south/status":
 			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))

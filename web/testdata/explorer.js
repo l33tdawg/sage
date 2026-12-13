@@ -534,6 +534,21 @@
       find(".fed-visibility-preview li")?.textContent.includes("Research desk") &&
       !find(".fed-directory-agent [role=switch]").checked && !button("Save visibility"));
     button("Dismiss comparison").click();
+    networkBoard.querySelectorAll(".fc-list-agent")[1].click();
+    const addressField = await until("remote agent before withdrawal", () =>
+      networkBoard.querySelector(".fc-scope code")?.textContent === "south" &&
+      networkBoard.querySelector(".fc-inspector input"));
+    addressField.focus();
+    await fetch("/fixture/withdraw-contact");
+    await until("retired contact receives focus", () =>
+      document.activeElement === networkBoard.querySelector(".fc-inspector [role=status]") &&
+      document.activeElement.textContent.includes("no longer listed"), 16000);
+    if (networkBoard.querySelector(".fc-inspector input, .fc-contacts, .fc-scope") ||
+        networkBoard.querySelectorAll(".fc-list-agent").length !== 1 || tool("Message local agent"))
+      throw Error("Remote withdrawal left a shortcut or switched to the local agent");
+    tool("Clear selection").click();
+    await until("focus returns to federation search", () =>
+      document.activeElement === networkBoard.querySelector(".fc-toolbar input"));
     button("Return to map").click();
     await until("return to domain controls", () =>
       document.activeElement === button("Browse domains"),
