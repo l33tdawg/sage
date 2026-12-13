@@ -227,7 +227,7 @@ func TestPipelineParticipantHistory(t *testing.T) {
 		row.ExpiresAt = now.Add(time.Hour)
 		require.NoError(t, f.sql.InsertPipeline(context.Background(), &row))
 	}
-	read := func(actor, query string, want int) (pipelineItemView, string) {
+	readPage := func(actor, query string, want, count int) (pipelineItemView, string) {
 		req := httptest.NewRequest("GET", "/v1/dashboard/pipeline?history=1&limit=1&"+query, nil)
 		signAgentGET(t, req, f.keys[actor])
 		w := httptest.NewRecorder()
@@ -251,8 +251,18 @@ func TestPipelineParticipantHistory(t *testing.T) {
 		require.Equal(t, req.URL.Query().Get("remote_chain_id"), body.Participant.RemoteChainID)
 		require.Equal(t, req.URL.Query().Get("sent_from"), body.Participant.SentFrom)
 		require.Equal(t, req.URL.Query().Get("sent_before"), body.Participant.SentBefore)
-		require.Len(t, body.Items, 1)
+		require.Equal(t, req.URL.Query().Get("activity_id"), body.Participant.ActivityID)
+		require.Equal(t, req.URL.Query().Get("activity_flow"), body.Participant.ActivityFlow)
+		require.Equal(t, req.URL.Query().Get("activity_kind"), body.Participant.ActivityKind)
+		require.Len(t, body.Items, count)
+		if count == 0 {
+			require.Empty(t, body.Next)
+			return pipelineItemView{}, ""
+		}
 		return body.Items[0], body.Next
+	}
+	read := func(actor, query string, want int) (pipelineItemView, string) {
+		return readPage(actor, query, want, 1)
 	}
 	for _, direction := range []string{"sent", "received"} {
 		q := "agent_id=" + agent + "&direction=" + direction
@@ -280,6 +290,24 @@ func TestPipelineParticipantHistory(t *testing.T) {
 	base := "agent_id=" + agent
 	network := base + "&direction=network&peer_id=" + peer
 	scoped := network + "&remote_chain_id=foreign"
+	link := "&activity_id=c&activity_flow=inbound&activity_kind=send"
+	exact, after := read("current-root", scoped+link, 200)
+	require.Equal(t, "c", exact.PipeID)
+	require.Empty(t, after)
+	// Wrong direction, incomplete reply, unrelated network and missing outbox
+	// event must never fall back to the newest message in the conversation.
+	for _, miss := range []string{
+		"&activity_id=d&activity_flow=inbound&activity_kind=send",
+		"&activity_id=reply:d&activity_flow=inbound&activity_kind=result",
+		"&activity_id=f&activity_flow=inbound&activity_kind=send",
+		"&activity_id=d&activity_flow=outbound&activity_kind=send",
+	} {
+		readPage("current-root", scoped+miss, 200, 0)
+	}
+	read("member", scoped+link, 403)
+	read("current-root", scoped+"&activity_id=c", 400)
+	read("current-root", scoped+link+"&activity_flow=outbound", 400)
+	read("current-root", base+"&direction=received"+link, 400)
 	outbound, cursor := read("current-root", scoped, 200)
 	require.Equal(t, "d", outbound.PipeID)
 	require.NotEmpty(t, cursor)

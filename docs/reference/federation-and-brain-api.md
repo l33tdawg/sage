@@ -1210,8 +1210,10 @@ history without pulses; changes on an uninterrupted stream may animate only
 when both endpoints are in the loaded diagram. Hidden pages close the stream.
 When both endpoints are present, **View retained conversation** requests
 local pipeline history separately with `direction=network`. The local agent is
-the outbound source or inbound target, including for replies. The activity
-identifier is not used as a pipeline message ID. No activity read claims,
+the outbound source or inbound target, including for replies. **Find linked message** adds
+the event ID, direction and kind to that scoped read. Outgoing events resolve
+through the local outbox. Incoming sends use the local message ID; incoming
+replies use `reply:` plus the original completed message ID. No activity read claims,
 acknowledges, retries, or sends work. See
 `web/federation_activity.go` (`handleFedActivity`) and
 `internal/store/federation_activity.go` (`RecentFederationActivity`).

@@ -859,7 +859,7 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
                         aria-label=${'View retained conversation · ' + activityLabel(item) + ' · ' + item.chain_id + ' · ' + new Date(item.at).toLocaleString()}
                         onClick=${event => {
                             historyTrigger.current = event.currentTarget;
-                            showHistory({ connection: connectionKey(localChain, network), kind: 'messages', fromTraffic: true,
+                            showHistory({ connection: connectionKey(localChain, network), kind: 'messages', fromTraffic: { activity_id: item.id, activity_flow: item.direction, activity_kind: item.kind },
                                 participant: { direction: 'network', agent_id: localID, peer_id: remoteID, remote_chain_id: item.chain_id } });
                         }}>View retained conversation</button>`}
                 </div>`;

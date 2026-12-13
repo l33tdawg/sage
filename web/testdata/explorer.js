@@ -439,6 +439,10 @@
       return dialog?.textContent.includes("Network · south") && dialog.textContent.includes("Southern report") &&
         dialog.textContent.includes("not a specific message") && dialog;
     });
+    tool("Find linked message").click();
+    await until("exact incoming message from activity", () =>
+      retainedDialog.textContent.includes("Linked message · Message ID: board-inbound") &&
+      retainedDialog.textContent.includes("Southern report") && retainedDialog.querySelectorAll("summary").length === 1);
     retainedDialog.close();
     await until("focus returns to the activity row", () => document.activeElement === trafficHistory);
     const satellite = await until("federation lattice", () => networkBoard.querySelectorAll(".fc-core-hit")[1]);

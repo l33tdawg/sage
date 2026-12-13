@@ -29,10 +29,15 @@ try {
       await expect(thread).toContainText("Remote agent · " + other);
       await expect(thread).toContainText("Network · " + chain);
       await expect(thread).toContainText("not a specific message");
+      await button("Find linked message").press("Enter");
+      const reply = (direction === "sent") === (state === "received");
+      await expect(thread).toContainText(reply ? "Linked reply · Message ID:" : "Linked message · Message ID:");
       await expect(thread.locator("summary")).toHaveCount(1);
       await thread.locator("summary").press("Enter");
       await expect(thread).toContainText("completed exactly once after restart");
       await expect(thread).not.toContainText("local discussion");
+      await button("Back to conversation").press("Enter");
+      await expect(thread.getByRole("searchbox")).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(shortcut).toBeFocused();
     }

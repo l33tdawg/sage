@@ -868,6 +868,9 @@ export async function fetchPipeline(params = {}) {
         q.set('direction', params.participant.direction);
         if (params.participant.remote_chain_id) q.set('remote_chain_id', params.participant.remote_chain_id);
         if (params.participant.peer_id) q.set('peer_id', params.participant.peer_id);
+        if (params.participant.activity_id) {
+            for (const key of ['activity_id', 'activity_flow', 'activity_kind']) q.set(key, params.participant[key]);
+        }
         if (params.participant.sent_from) q.set('sent_from', params.participant.sent_from);
         if (params.participant.sent_before) q.set('sent_before', params.participant.sent_before);
     }

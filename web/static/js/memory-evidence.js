@@ -520,6 +520,13 @@ function matchesParticipant(m, participant) {
   const { agent_id, direction, peer_id, remote_chain_id } = participant;
   if (direction === "network") {
     if (!remote_chain_id || !peer_id) return false;
+    if (participant.activity_id) {
+      const outbound = participant.activity_flow === "outbound";
+      const reply = participant.activity_kind === "result";
+      if (!!m.destination_chain_id !== (outbound !== reply)) return false;
+      if (!outbound && (participant.activity_id !== (reply ? "reply:" : "") + m.pipe_id ||
+          (reply && m.status !== "completed"))) return false;
+    }
     return (
       (!m.source_chain_id && !m.source_pipe_id && m.destination_chain_id === remote_chain_id &&
         m.from_agent === agent_id && m.to_agent === peer_id) ||
@@ -736,6 +743,10 @@ async function messagePage(
           returned?.direction !== scope.direction ||
           returned?.peer_id !== scope.peer_id ||
           returned?.remote_chain_id !== scope.remote_chain_id ||
+          returned?.activity_id !== scope.activity_id ||
+          returned?.activity_flow !== scope.activity_flow ||
+          returned?.activity_kind !== scope.activity_kind ||
+          (scope.activity_id && (items.length > 1 || more || next)) ||
           returned?.sent_from !== scope.sent_from ||
           returned?.sent_before !== scope.sent_before ||
           typeof more !== "boolean" ||
@@ -1447,7 +1458,11 @@ function MessageSearch({
       </label>`}
       <small>This is when the notification arrived here. It carries no message ID. A similar time doesn’t prove a match. Pages are ordered by send time.</small>
     </div>`}
-    <div class="mx-delivery">
+    ${page.participant?.activity_id
+      ? html`<p role="status">${index.length
+          ? (page.participant.activity_kind === "result" ? "Linked reply · Message ID: " : "Linked message · Message ID: ") + index[0].message.pipe_id
+          : "No linked message is available in retained history."}</p>`
+      : html`<div class="mx-delivery">
       <select
         title="Filter retained messages by delivery status"
         aria-label="Delivery status"
@@ -1495,6 +1510,7 @@ function MessageSearch({
     ${!results.length && (!index.length && path.length > 1 && !next
       ? html`<p>No messages remain on this older page for the current filters. Choose Newest messages to check recent activity.</p>`
       : html`<p>No matching messages in this view.</p>`)}
+    `}
     ${results.map(
       ({ message: m, references }) =>
         html`<details key=${m.pipe_id}>
@@ -1666,7 +1682,9 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   }
   const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
-  const { kind, pair, participant, taskID } = request;
+  const { kind, pair, taskID } = request;
+  const [lookup, setLookup] = useState(null);
+  const participant = lookup?.participant || request.participant;
   const activityTask = useRef(null);
   const target = request.record || activityTask.current;
   const network = participant?.direction === "network";
@@ -1856,6 +1874,12 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       <${ExplorerLock} />
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
+    ${lookup && html`<button disabled=${state.loading} onClick=${() => {
+      setLookup(null);
+      setStatus(lookup.status);
+      setQuery(lookup.query);
+      load(lookup.path, false, lookup.status);
+    }}>Back to conversation</button>`}
     ${taskID && !linked && !scope && !card && state.data && html`<small>Current ownership. The notification doesn’t identify which change occurred.</small>`}
     ${linked && !scope && html`<button onClick=${previousTask}>Back to previous task</button>
       ${state.data && html`<small>${edits.length === 1 ? "Following one local edit" : "Following " + edits.length + " local edits"} · Read only</small>`}`}
@@ -1899,7 +1923,13 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       !state.failed &&
       html`<p>Local agent · ${participant.agent_id}</p>
         ${network && html`<p>Remote agent · ${participant.peer_id}<br/>Network · ${participant.remote_chain_id}</p>
-          ${request.fromTraffic && html`<small>The activity identifies a conversation, not a specific message. Check the message ID and times.</small>`}
+          ${request.fromTraffic && !lookup && html`<small>This view shows the conversation, not a specific message.</small>
+            ${request.fromTraffic.activity_id?.trim() && state.data && html`<button onClick=${() => {
+              setLookup({ participant: { ...request.participant, ...request.fromTraffic }, path: state.data.path, status, query });
+              setStatus("");
+              setQuery("");
+              load([""], false, "");
+            }}>Find linked message</button>`}`}
           <small>Both directions on this SAGE, including earlier exchanges. This history doesn’t tell you whether the networks are still connected.</small>`}
         <small
           >Retained history only. Opening a message doesn’t claim it or mark it

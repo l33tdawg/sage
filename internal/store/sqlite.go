@@ -7322,6 +7322,9 @@ func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor
 }
 
 type PipelineParticipant struct {
+	ActivityID    string `json:"activity_id,omitempty"`
+	ActivityFlow  string `json:"activity_flow,omitempty"`
+	ActivityKind  string `json:"activity_kind,omitempty"`
 	RemoteChainID string `json:"remote_chain_id,omitempty"`
 	AgentID       string `json:"agent_id"`
 	Direction     string `json:"direction"`
@@ -7340,6 +7343,17 @@ func (p PipelineParticipant) sentRange() (time.Time, time.Time, bool) {
 
 // Valid keeps a missing conversation endpoint from widening into one-agent history.
 func (p PipelineParticipant) Valid() bool {
+	if p.ActivityID != "" || p.ActivityFlow != "" || p.ActivityKind != "" {
+		if p.ActivityFlow == "inbound" && p.ActivityKind == "result" &&
+			(!strings.HasPrefix(p.ActivityID, "reply:") || p.ActivityID == "reply:") {
+			return false
+		}
+		if p.Direction != "network" || strings.TrimSpace(p.ActivityID) == "" || len(p.ActivityID) > 1024 ||
+			(p.ActivityFlow != "inbound" && p.ActivityFlow != "outbound") ||
+			(p.ActivityKind != "send" && p.ActivityKind != "result") {
+			return false
+		}
+	}
 	if p.SentFrom != "" || p.SentBefore != "" {
 		if _, _, ok := p.sentRange(); !ok || (p.Direction != "local" && p.Direction != "conversation") {
 			return false
@@ -7405,6 +7419,29 @@ func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int
 			query += ` AND ((from_agent = ? AND to_agent = ? AND destination_chain_id = ? AND source_chain_id = '' AND source_pipe_id = '')
                         OR (to_agent = ? AND from_agent = ? AND source_chain_id = ? AND destination_chain_id = ''))`
 			args = append(args, id, peer, participant.RemoteChainID, id, peer, participant.RemoteChainID)
+			// Mirror RecentFederationActivity. A reply travels in the
+			// opposite direction to the original retained message.
+			if participant.ActivityID != "" {
+				outbound := participant.ActivityFlow == "outbound"
+				reply := participant.ActivityKind == "result"
+				if outbound != reply {
+					query += ` AND destination_chain_id != ''`
+				} else {
+					query += ` AND source_chain_id != ''`
+				}
+				if outbound {
+					query += ` AND pipe_id = (SELECT pipe_id FROM pipeline_transport_outbox
+						WHERE event_id = ? AND event_kind = ? AND remote_chain_id = ?
+						AND source_agent_id = ? AND target_agent_id = ?)`
+					args = append(args, participant.ActivityID, participant.ActivityKind, participant.RemoteChainID, id, peer)
+				} else if reply {
+					query += ` AND status = 'completed' AND completed_at IS NOT NULL AND pipe_id = ?`
+					args = append(args, strings.TrimPrefix(participant.ActivityID, "reply:"))
+				} else {
+					query += ` AND pipe_id = ?`
+					args = append(args, participant.ActivityID)
+				}
+			}
 		case "sent":
 			query += ` AND from_agent = ? AND source_chain_id = '' AND source_pipe_id = ''`
 			args = append(args, id)

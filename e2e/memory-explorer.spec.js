@@ -7369,7 +7369,7 @@ test("traffic history rechecks the pair and survives log eviction without switch
         payload:"Retained conversation",status:"pending",created_at:"2026-01-01T00:00:00Z"}]}});
   });
   const emit = source => page.evaluate(source => {
-    const items = source ? [{id:"transport",direction:"inbound",kind:"result",state:"received",
+    const items = source ? [{id:"reply:saved",direction:"inbound",kind:"result",state:"received",
       chain_id:"south",source,target:"local",at:new Date().toISOString()}] : [];
     window.feed.dispatchEvent(new MessageEvent("federation_activity",{data:JSON.stringify({items})}));
   }, source);
@@ -7381,6 +7381,12 @@ test("traffic history rechecks the pair and survives log eviction without switch
   const dialog = board.getByRole("dialog",{name:"Network conversation"});
   await expect(dialog).toContainText("Retained conversation");
   expect(reads[0]).toEqual({agent_id:"local",peer_id:"other",remote_chain_id:"south",direction:"network"});
+  // Older nodes may ignore the activity filter and echo only the conversation.
+  await dialog.getByRole("button",{name:"Find linked message"}).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Retained conversation");
+  await dialog.getByRole("button",{name:"Back to conversation"}).click();
+  await expect(dialog).toContainText("Retained conversation");
   await emit(null);
   await expect(board.locator(".fc-activity-row")).toHaveCount(0);
   await expect(dialog).toContainText("Remote agent · other");
