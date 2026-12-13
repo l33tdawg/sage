@@ -2644,6 +2644,8 @@ for (const view of ["explore", "search"]) {
       name: "Select 1 missed memory",
     });
     await expect(recover).toBeEnabled();
+    const result = page.locator(".mx-receipt [role=status]");
+    await expect(result).toBeFocused();
     const boxes = page.locator(".memory-card input[type=checkbox]");
     await boxes.last().check();
     await expect(recover).toBeDisabled();
@@ -2660,6 +2662,9 @@ for (const view of ["explore", "search"]) {
     );
     await expect(recover).toHaveCount(0);
     expect(writes[1]).toEqual({ ids: ["missed"], add_tags: ["review"] });
+    await expect(result).toBeFocused();
+    await page.getByRole("button", { name: "Dismiss tag result" }).press("Enter");
+    await expect(page.getByRole("region", { name: "Library results" })).toBeFocused();
   });
 }
 

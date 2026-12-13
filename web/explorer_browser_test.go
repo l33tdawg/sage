@@ -176,6 +176,13 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	var inspections atomic.Int32
 	var denySource atomic.Bool
 	var startupChecks atomic.Int32
+	// This result is visible in the search snapshot but temporarily absent
+	// from the local store. Restore it only after the first real bulk edit.
+	late := *record
+	late.MemoryID, late.Content = "late", "Original follow-up"
+	lateHash := sha256.Sum256([]byte(late.Content))
+	late.ContentHash = lateHash[:]
+	var tagWrites atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upload := r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/import/preview" || r.URL.Path == "/v1/dashboard/import/confirm")
 		order := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/order"
@@ -186,6 +193,22 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		if r.Method == http.MethodPost && r.URL.Path == "/fixture/deny-source" {
 			denySource.Store(true)
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/dashboard/memory/bulk" {
+			r.Host = "localhost:8080"
+			r.Header.Set("Origin", "http://localhost:8080")
+			r.Header.Set("Sec-Fetch-Site", "same-origin")
+			result := httptest.NewRecorder()
+			ui.ServeHTTP(result, r)
+			if tagWrites.Add(1) == 1 {
+				if err := db.InsertMemory(taskCtx, &late); err != nil {
+					t.Errorf("restore late memory: %v", err)
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(result.Code)
+			_, _ = w.Write(result.Body.Bytes())
 			return
 		}
 		if !readPreview && r.Method != http.MethodGet && !upload && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/fixture/purge-completed" || r.URL.Path == "/v1/dashboard/tasks/handoff/handoff-preview" || r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
@@ -314,7 +337,11 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				citations.ServeHTTP(w, r)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"memories": []any{record}, "total": 1})
+			rows := []*memory.MemoryRecord{record, &late}
+			if tagWrites.Load() > 0 {
+				rows[0], rows[1] = rows[1], rows[0]
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"memories": rows, "total": len(rows)})
 		case "/v1/dashboard/memory/handoff/lineage":
 			task, err := db.GetMemory(r.Context(), "handoff")
 			if err != nil {
@@ -356,4 +383,10 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	require.Contains(t, string(out), success)
 	// Each additional editor round trip checks the record before and after.
 	require.EqualValues(t, 10, inspections.Load())
+	require.EqualValues(t, 2, tagWrites.Load())
+	for _, id := range []string{"one", "late"} {
+		tags, err := db.GetTags(taskCtx, id)
+		require.NoError(t, err)
+		require.Equal(t, []string{"reviewed"}, tags)
+	}
 }

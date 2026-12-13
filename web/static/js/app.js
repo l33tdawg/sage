@@ -3996,6 +3996,12 @@ function SearchPage({ initial, back, forget, sse }) {
     const clearSelection = () => setSelected(new Set());
 
     const [tagResult, setTagResult] = useState(null);
+    const tagSummary = useRef(null);
+    useLayoutEffect(() => {
+        // Submitting removes the selection toolbar. Keep keyboard users at
+        // the outcome unless they have already moved to another control.
+        if (tagResult && document.activeElement === document.body) tagSummary.current?.focus();
+    }, [tagResult]);
     async function runBulk(fn, okMsg, tag) {
         const ids = Array.from(selected);
         if (!ids.length || bulkBusy) return;
@@ -4404,8 +4410,11 @@ function SearchPage({ initial, back, forget, sse }) {
                 ${forget?.notice(id => results.some(m => m.memory_id === id))}
                 ${tagResult && html`<section class="mx-receipt">
                     <div class="mx-row">
-                        <strong role=${tagResult.tone === 'error' ? 'alert' : 'status'}>${tagResult.message}</strong>
-                        <button onClick=${() => setTagResult(null)}>Dismiss tag result</button>
+                        <strong ref=${tagSummary} tabIndex="-1" role=${tagResult.tone === 'error' ? 'alert' : 'status'}>${tagResult.message}</strong>
+                        <button onClick=${() => {
+                            setTagResult(null);
+                            listRef.current?.focus();
+                        }}>Dismiss tag result</button>
                     </div>
                     ${tagResult.failed_ids?.length > 0 && !loading && html`
                         <small>Only memories you can still edit in the loaded results can be selected. Review the selection before adding the tag again.</small>

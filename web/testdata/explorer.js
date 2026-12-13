@@ -885,6 +885,34 @@
       throw Error("Stale evidence after access denial");
     trail.close();
     await until("closed trail", () => !find(".mx-trail"));
+    const selectAll = await until("select two library records", () =>
+      find('[aria-label="Select all loaded results"]'),
+    );
+    selectAll.click();
+    const tagField = () => find('[aria-label="Tag for selected memories"]');
+    const field = await until("tag selected records", tagField);
+    field.focus();
+    field.value = "reviewed";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    (await until("submit tag", () => button("Add tag"))).click();
+    const summaryFocused = (text) =>
+      document.activeElement.matches(".mx-receipt [role=status]") &&
+      document.activeElement.textContent.includes(text);
+    await until("focus partial tag result", () => summaryFocused("1 not updated"));
+    const retry = await until("review missed tag", () => button("Select 1 missed memory"));
+    retry.focus();
+    retry.click();
+    await until("restore tag on the reordered missed record only", () => {
+      const checked = document.querySelectorAll(".memory-card input:checked");
+      return document.activeElement === tagField() && tagField()?.value === "reviewed" &&
+        checked.length === 1 && checked[0].closest(".memory-card").textContent.includes("Original follow-up");
+    });
+    button("Add tag").click();
+    await until("focus confirmed tag without replay", () =>
+      summaryFocused("1 added · 0 already tagged"));
+    button("Dismiss tag result").click();
+    await until("return to library results", () =>
+      document.activeElement === find('[aria-label="Library results"]'));
     const filters = find(".library-toggle");
     if (filters.getAttribute("aria-expanded") === "true") filters.click();
     await until("library filter summary", () =>
