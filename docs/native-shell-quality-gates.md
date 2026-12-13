@@ -258,9 +258,9 @@ from daemon boot, model boot, consensus, and queries.
 | Incremental shell RSS, daemon excluded | <= 200 MiB p95 | **v11.11** | yes — process RSS |
 | Settled shell idle CPU | <= 1% p95 | first distribution (v12) | yes — sampled over the settle window |
 | Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — handoff is timable, "focused" needs a frontmost-window check |
-| Cold launch to bundled recovery paint | <= 1,000 ms p95 | first distribution (v12) | no — needs a paint signal |
+| Cold launch to bundled recovery paint | <= 1,000 ms p95 | first distribution (v12) | partly — [staged recovery](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss) checks visible controls across animation callbacks; installed paint outstanding |
 | Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | partly — setup and 250-task relaunch with instrumented UI; embedded release assets outstanding |
-| Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | no — needs a recovery-shown signal |
+| Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | partly — staged Mac interruption with focused heading, visible help and route restoration; installed timing outstanding |
 | Shell/navigation input response | <= 100 ms p95 | first distribution (v12) | partly — staged setup, Explorer and domain filter DOM response; native input and presentation outstanding |
 | Native overhead over same browser action | <= 25 ms p95 | first distribution (v12) | partly — [matched domain navigation](../desktop/cerebrum-v12/atlas-profile.md#matched-domain-navigation) in staged WebKit and visible Chromium; installed input and presentation outstanding |
 | MRI frame pacing | >= 55 FPS median; no recurring >100 ms stalls | first distribution (v12) | partly — [drawing callbacks](../desktop/cerebrum-v12/atlas-profile.md#current-checkout-idle-and-motion) on a real Mac; presentation timing outstanding |

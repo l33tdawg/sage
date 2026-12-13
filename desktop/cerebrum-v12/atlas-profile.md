@@ -129,6 +129,58 @@ startup evidence, not a pass for the 1% gate or a populated workspace.
 The [Chromium checks](../../e2e/dashboard-startup.spec.js) cover opening
 Home after setup, direct Explorer navigation, and a late setup response.
 
+### Recovery after a daemon loss
+
+Use a **disposable** export of the checkout under
+`/private/tmp/sage-outage.XXXXXX` (create the directory with `mktemp -d`).
+Stage the matching daemon in its `desktop/sage-shell/binaries` folder.
+From the original repository root, with `shell_dir` pointing at the exported
+`desktop/sage-shell`, prepare the temporary Rust source and build it:
+
+```sh
+node web/testdata/recovery-profile.mjs "$shell_dir"
+(
+  cd "$shell_dir" || exit 1
+  cargo tauri build --ci --target aarch64-apple-darwin --bundles app --config '{"identifier":"com.sage.recovery.profile","plugins":{"deep-link":{"desktop":{"schemes":["sage-recovery-profile"]}}}}'
+)
+node web/testdata/recovery-outage.mjs "$shell_dir/target/aarch64-apple-darwin/release/bundle/macos/SAGE Native Preview.app"
+```
+
+The [observer](../../web/testdata/recovery-profile.mjs) runs in the temporary
+app only. Each [run](../../web/testdata/recovery-outage.mjs) uses a fresh
+home, four loopback ports and the daemon’s embedded dashboard. With Explorer
+open, the runner checks the exact bundled child path, parent and process group,
+then abruptly terminates that child. It times from the signal to receipt of
+a fixed window-title marker. The unavailable page must have a focused heading
+and hit-testable help control, still visible on the next animation callback.
+A response over 2 seconds fails. The runner then starts a replacement daemon
+with the same home and verifies direct return to `#/explore` with a visible
+**Browse domains** button. This checks reconnection, not automatic restart.
+
+The launch measurement starts before spawning the shell and ends at the
+first observed starting screen using the same help check. Each process is
+new, but OS caches are not cleared. Neither measurement identifies the
+compositor’s first presented frame. An installed candidate, real input,
+and VoiceOver still need separate verification.
+
+**December 13, 2026 · `44b40cd7`**, M5 Max, 128 GiB, macOS 27.2.1 (26B131),
+arm64 preview 11.26.1. [Raw samples](mac-outage-44b40cd7.csv). Three
+consecutive batches of 20 fresh homes. Cells are median / nearest-rank
+p95 / maximum, in milliseconds. The first two columns of timings share
+the same launch time. The last starts immediately before replacement.
+
+| Batch | Starting screen | Initial Explorer | Loss to recovery help | Restart to Explorer |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 309 / 352 / 1,795 | 764 / 1,378 / 2,201 | 70 / 276 / 276 | 302 / 319 / 602 |
+| 2 | 301 / 328 / 384 | 520.5 / 806 / 851 | 70.5 / 300 / 301 | 293 / 302 / 319 |
+| 3 | 333 / 429 / 441 | 804.5 / 913 / 914 | 227 / 296 / 301 | 302 / 570 / 575 |
+
+All 60 interruptions returned to Explorer. The very first launch took
+1,795 ms to show the starting screen, above the 1,000 ms p95 target as
+an individual sample. Keep first-launch timing separate in release testing.
+SHA-256: shell `9f800164d6b01ffd9631e1378e016af58d2493f1f78c0270c9aa004125f09b88`;
+daemon `93079f422983945050541932a13cb84d7176f62cd1ebcb51df527cff86eba4fa`.
+
 ### Matched domain navigation
 
 Use the dedicated profiling app above, with the desktop visible. Each mode
