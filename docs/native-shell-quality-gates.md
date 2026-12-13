@@ -44,6 +44,17 @@ the package with the target, build version, packaged shell artifact size/hash,
 and bundled daemon path/size/hash. They establish the foundation; unsigned CI
 artifacts and their records are not release evidence.
 
+For macOS, run `scripts/verify-native-shell-bundle.sh` from the checkout
+that built the package. For both the app and the mounted DMG it checks the
+app name, bundle identifier, version strings, executable name and URL schemes
+against the shell configuration. It checks both single-architecture Mach-O
+executable headers and requires Go build metadata without running the daemon.
+The stager and verifier accept `aarch64-apple-darwin` and
+`x86_64-apple-darwin` for separate builds. Use separate checkouts: staging
+replaces the shared binaries directory. CI and distribution targets have
+not expanded. Matching a preview configuration does not approve an upgrade
+identity, signing team, minimum OS or production URL handler.
+
 ## The native shell is alpha and does not gate releases
 
 **Browser CEREBRUM is the product. The native shell is a background track.**
@@ -217,6 +228,16 @@ VoiceOver, signed upgrade or Intel qualification.
 
 - Unsigned test DMG SHA-256: `ee76d08304d3e156926706d5494ad002429f59cb0976e788c7036e7ba5809ed8`
 - Embedded daemon SHA-256: `854172d991da8464f0964c030e57993e67ac8acf4d17891c2d58e76cbfcae771`
+
+**Package checks (December 13).** The strengthened verifier passed both
+unsigned DMGs recorded here against their respective rehearsal configurations
+and the arm64 11.26.1 preview app. The fixture rejected mismatched identifiers,
+schemes, shell and daemon versions, and mixed architectures. A separate
+Go 1.26.12 cross-build of `./cmd/sage-gui` at `d8156cb4` with the rehearsal
+version 12.0.0 produced a darwin/amd64 Mach-O executable (SHA-256
+`3a96792d0deb8cc8e5f16b4e25319e436a6c081f6577a59e0582b3bd270b51ef`).
+This was a daemon build only. The Intel shell, its pairing and runtime,
+and the supported migration path for Intel users remain unverified.
 
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require

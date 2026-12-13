@@ -18,6 +18,11 @@ case "${TARGET_TRIPLE}" in
     GO_ARCH=arm64
     DAEMON_NAME=sage-gui
     ;;
+  x86_64-apple-darwin)
+    GO_OS=darwin
+    GO_ARCH=amd64
+    DAEMON_NAME=sage-gui
+    ;;
   x86_64-pc-windows-msvc)
     GO_OS=windows
     GO_ARCH=amd64

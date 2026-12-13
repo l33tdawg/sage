@@ -36,9 +36,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 case "${TARGET_TRIPLE}" in
-  aarch64-apple-darwin)
+  aarch64-apple-darwin|x86_64-apple-darwin)
     EXPECTED_GOOS=darwin
     EXPECTED_GOARCH=arm64
+    if [ "${TARGET_TRIPLE}" = x86_64-apple-darwin ]; then EXPECTED_GOARCH=amd64; fi
     DAEMON_NAME=sage-gui
     DAEMON_PATTERN='*/Contents/Resources/binaries/sage-gui'
     case "${PACKAGE_KIND:-app}" in
@@ -75,6 +76,48 @@ case "${TARGET_TRIPLE}" in
       echo "native-shell macOS app must contain exactly one shell executable; found ${SHELL_ARTIFACT_COUNT}" >&2
       exit 1
     fi
+    # Inspect the installed layout inside the image, not just the filename
+    # of the image or the build info of the daemon next to the shell.
+    CONFIG=$(dirname "$0")/../desktop/sage-shell/tauri.conf.json
+    python3 - "${APP_PATH}" "${CONFIG}" "${EXPECTED_VERSION#v}" "${EXPECTED_GOARCH}" <<'PYMAC'
+import json, os, pathlib, plistlib, struct, sys
+
+app = pathlib.Path(sys.argv[1]).resolve()
+config = json.loads(pathlib.Path(sys.argv[2]).read_text())
+version, arch = sys.argv[3:]
+contents = app / "Contents"
+with (contents / "Info.plist").open("rb") as stream:
+    info = plistlib.load(stream)
+
+def require(ok, field):
+    if not ok:
+        sys.exit("macOS bundle mismatch: " + field)
+
+require(config["version"] == version, "configured version")
+require(app.name == config["productName"] + ".app", "application name")
+for key, expected in {
+    "CFBundleIdentifier": config["identifier"],
+    "CFBundleName": config["productName"],
+    "CFBundleShortVersionString": version,
+    "CFBundleVersion": config["bundle"]["macOS"].get("bundleVersion", version),
+    "CFBundlePackageType": "APPL",
+    "CFBundleExecutable": "sage-shell",
+}.items():
+    require(info.get(key) == expected, key)
+schemes = [scheme for entry in info.get("CFBundleURLTypes", [])
+           for scheme in entry.get("CFBundleURLSchemes", [])]
+require(sorted(schemes) == sorted(config["plugins"]["deep-link"]["desktop"]["schemes"]), "URL schemes")
+
+# These are single-architecture packages. MH_MAGIC_64, cputype, cpusubtype,
+# MH_EXECUTE. Inspect both files without launching either on the build host.
+cpu = {"arm64": 0x0100000c, "amd64": 0x01000007}[arch]
+for path in [contents / "MacOS/sage-shell", contents / "Resources/binaries/sage-gui"]:
+    require(path.resolve() == path and path.is_file() and os.access(path, os.X_OK), str(path))
+    with path.open("rb") as binary:
+        header = binary.read(32)
+    require(len(header) == 32 and struct.unpack_from("<II4xI", header) == (0xfeedfacf, cpu, 2),
+            path.name + " executable architecture")
+PYMAC
     if [ "${PACKAGE_KIND:-app}" = dmg ]; then
       SHELL_ARTIFACT=${PACKAGE}
       SHELL_ARTIFACT_KIND=dmg
@@ -185,6 +228,10 @@ if BUILD_INFO=$(go version -m "${DAEMON_PATH}" 2>/dev/null); then
 fi
 
 if [ -z "${BUILD_INFO}" ]; then
+  if [ "${EXPECTED_GOOS}" = darwin ]; then
+    echo "missing macOS daemon build metadata" >&2
+    exit 1
+  fi
   VERSION_OUTPUT=$("${DAEMON_PATH}" version)
   case "${VERSION_OUTPUT}" in
     "sage-gui ${EXPECTED_VERSION} "*) ;;

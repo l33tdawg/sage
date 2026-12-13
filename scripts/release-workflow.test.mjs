@@ -319,10 +319,10 @@ test('native daemon staging rejects unsupported pairs before replacing resources
   writeFileSync(join(cwd, 'scripts/stage.sh'), daemonStager);
   writeFileSync(join(cwd, 'desktop/sage-shell/Cargo.toml'), 'version = "12.0.0-rc.1"\n');
   writeFileSync(join(cwd, 'git'), '#!/bin/sh\necho abc123\n', { mode: 0o755 });
-  writeFileSync(join(cwd, 'go'), '#!/bin/sh\nwhile [ "$1" != -o ]; do shift || exit 1; done\necho "$SAGE_DAEMON_VERSION" > "$2"\n', { mode: 0o755 });
+  writeFileSync(join(cwd, 'go'), '#!/bin/sh\nwhile [ "$1" != -o ]; do shift || exit 1; done\necho "$SAGE_DAEMON_VERSION" > "$2"\necho "$GOOS/$GOARCH" > target.txt\n', { mode: 0o755 });
   const resource = join(cwd, 'desktop/sage-shell/binaries/sage-gui');
-  function stage(version, status) {
-    const result = spawnSync('bash', ['scripts/stage.sh', 'aarch64-apple-darwin'], {
+  function stage(version, status, target = 'aarch64-apple-darwin') {
+    const result = spawnSync('bash', ['scripts/stage.sh', target], {
       cwd, env: { PATH: cwd + ':' + process.env.PATH, SAGE_DAEMON_VERSION: version },
     });
     assert.equal(result.status, status, version + ': ' + result.stderr);
@@ -331,6 +331,9 @@ test('native daemon staging rejects unsupported pairs before replacing resources
     stage(version, 0);
     assert.equal(readFileSync(resource, 'utf8').trim(), version);
   }
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
+  stage('v12.0.0-rc.1', 0, 'x86_64-apple-darwin');
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/amd64');
   for (const version of ['11.27.0', '12.0.0-rc.2', '12.0.0', '12.1.0', '12.0.01']) {
     stage(version, 2);
     assert.equal(readFileSync(resource, 'utf8').trim(), 'v12.0.0-rc.1');

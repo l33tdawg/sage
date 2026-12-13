@@ -11,35 +11,65 @@ trap cleanup EXIT INT TERM
 
 APP_PATH=${FIXTURE_ROOT}/bundle/macos/SAGE.app
 DAEMON_PATH=${APP_PATH}/Contents/Resources/binaries/sage-gui
-SHELL_PATH=${APP_PATH}/Contents/MacOS/SAGE
+SHELL_PATH=${APP_PATH}/Contents/MacOS/sage-shell
 EVIDENCE_PATH=${FIXTURE_ROOT}/bundle/native-shell-pair.json
-mkdir -p "$(dirname "${DAEMON_PATH}")"
-mkdir -p "$(dirname "${SHELL_PATH}")"
-printf '%s\n' '#!/usr/bin/env bash' 'echo "sage-gui 11.11.0-test.1 (commit fixture, built fixture)"' > "${DAEMON_PATH}"
-printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "${SHELL_PATH}"
-chmod +x "${DAEMON_PATH}" "${SHELL_PATH}"
+CONFIG=${FIXTURE_ROOT}/desktop/sage-shell/tauri.conf.json
+VERIFY=${FIXTURE_ROOT}/scripts/verify-native-shell-bundle.sh
+mkdir -p "$(dirname "${DAEMON_PATH}")" "$(dirname "${SHELL_PATH}")" "$(dirname "${CONFIG}")" "$(dirname "${VERIFY}")"
+cp "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" "${VERIFY}"
+cat > "${CONFIG}" <<'CONFIG'
+{"version":"12.0.0-rc.1","productName":"SAGE","identifier":"com.sage.fixture","bundle":{"macOS":{}},"plugins":{"deep-link":{"desktop":{"schemes":["fixture"]}}}}
+CONFIG
+plist() {
+  python3 - "${APP_PATH}/Contents/Info.plist" "${1:-com.sage.fixture}" "${2:-12.0.0-rc.1}" "${3:-fixture}" <<'PYMAC'
+import plistlib, sys
+with open(sys.argv[1], 'wb') as output:
+    plistlib.dump(dict(CFBundleExecutable='sage-shell', CFBundleIdentifier=sys.argv[2],
+        CFBundleName='SAGE', CFBundleVersion=sys.argv[3], CFBundleShortVersionString=sys.argv[3],
+        CFBundlePackageType='APPL', CFBundleURLTypes=[dict(CFBundleURLSchemes=[sys.argv[4]])]), output)
+PYMAC
+}
+printf '%s\n' 'package main' 'var version string' 'func main(){println(version)}' > "${FIXTURE_ROOT}/fixture.go"
+build() {
+  env CGO_ENABLED=0 GOOS=darwin GOARCH="$1" go build -ldflags "-X main.version=$2" -o "$3" "${FIXTURE_ROOT}/fixture.go"
+}
+verify() {
+  "${VERIFY}" "$1-apple-darwin" "${FIXTURE_ROOT}/bundle" 12.0.0-rc.1 "${EVIDENCE_PATH}"
+}
+reject() {
+  if verify aarch64 > "${FIXTURE_ROOT}/error" 2>&1; then
+    echo "accepted mismatch: $1" >&2
+    exit 1
+  fi
+  grep -F "$1" "${FIXTURE_ROOT}/error" >/dev/null
+}
 
-"${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" \
-  aarch64-apple-darwin \
-  "${FIXTURE_ROOT}/bundle" \
-  11.11.0-test.1 \
-  "${EVIDENCE_PATH}"
-
-test -s "${EVIDENCE_PATH}"
+plist
+build arm64 12.0.0-rc.1 "${DAEMON_PATH}"
+cp "${DAEMON_PATH}" "${SHELL_PATH}"
+verify aarch64
 grep -F '"schema": "dev.sage.native-shell.release-pair/v1"' "${EVIDENCE_PATH}" >/dev/null
-grep -F '"build_version": "11.11.0-test.1"' "${EVIDENCE_PATH}" >/dev/null
+grep -F '"build_version": "12.0.0-rc.1"' "${EVIDENCE_PATH}" >/dev/null
 grep -F '"kind": "app-executable"' "${EVIDENCE_PATH}" >/dev/null
-grep -F '"path": "macos/SAGE.app/Contents/MacOS/SAGE"' "${EVIDENCE_PATH}" >/dev/null
+grep -F '"path": "macos/SAGE.app/Contents/MacOS/sage-shell"' "${EVIDENCE_PATH}" >/dev/null
 grep -F '"package_path": "SAGE.app/Contents/Resources/binaries/sage-gui"' "${EVIDENCE_PATH}" >/dev/null
 grep -E '"sha256": "[0-9a-f]{64}"' "${EVIDENCE_PATH}" >/dev/null
 
-if "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" \
-  aarch64-apple-darwin \
-  "${FIXTURE_ROOT}/bundle" \
-  11.11.0-wrong; then
-  echo "bundle verifier accepted a mismatched daemon version" >&2
-  exit 1
-fi
+plist com.sage.other
+reject CFBundleIdentifier
+plist com.sage.fixture 12.0.0
+reject CFBundleShortVersionString
+plist com.sage.fixture 12.0.0-rc.1 other
+reject 'URL schemes'
+plist
+build arm64 12.0.0 "${DAEMON_PATH}"
+reject 'daemon metadata version mismatch'
+build amd64 12.0.0-rc.1 "${DAEMON_PATH}"
+reject 'sage-gui executable architecture'
+cp "${DAEMON_PATH}" "${SHELL_PATH}"
+reject 'sage-shell executable architecture'
+verify x86_64
+grep -F '"target": "x86_64-apple-darwin"' "${EVIDENCE_PATH}" >/dev/null
 
 APPIMAGE_PATH=${FIXTURE_ROOT}/bundle/appimage/SAGE_11.11.0-test.1_amd64.AppImage
 APPIMAGE_EVIDENCE_PATH=${FIXTURE_ROOT}/bundle/native-shell-pair-appimage.json
