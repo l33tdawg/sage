@@ -8,6 +8,31 @@
     [...document.querySelectorAll("button")].find(
       (el) => el.textContent.trim() === label && !el.disabled,
     );
+  // Diagnostics are limited to the retention step. Resource timing is
+  // optional in WebKit; never report a request URL, cursor or message text.
+  let retention;
+  function retentionTrace() {
+    if (!retention) return "";
+    const timings = performance.getEntriesByType("resource")
+      .filter(entry => {
+        const url = new URL(entry.name);
+        return entry.startTime >= retention.start &&
+          url.pathname === "/v1/dashboard/pipeline" &&
+          url.searchParams.get("direction") === "sent";
+      })
+      .map(entry => ({
+        phase: entry.startTime < retention.retry ? "check" : "retry",
+        ms: Math.round(entry.duration),
+        finished: entry.responseEnd > 0,
+      }));
+    return JSON.stringify({
+      hidden: retention.hidden,
+      offline: retention.offline,
+      retry: Number.isFinite(retention.retry),
+      elapsedMs: Math.round(performance.now() - retention.start),
+      timings,
+    });
+  }
   async function until(label, condition, timeout = 8000) {
     report("Checking: " + label);
     const deadline = performance.now() + timeout;
@@ -28,7 +53,7 @@
         loading: evidence.querySelector('[role="status"]')?.textContent.trim() === "Loading…",
         retry: !![...evidence.querySelectorAll("button")].find(b => b.textContent.trim() === "Try again"),
       }) : "closed");
-    throw Error("Timed out: " + label + " at " + location.hash + "; " + context);
+    throw Error("Timed out: " + label + " at " + location.hash + "; " + context + "; " + retentionTrace());
   }
   try {
     async function tooltipSetting() {
@@ -1715,6 +1740,12 @@
     retained.querySelector("summary").click();
     if (!retained.open || !retained.textContent.includes("fixture-000"))
       throw Error("Missing original completion");
+    performance.clearResourceTimings();
+    retention = { start: performance.now(), retry: Infinity, hidden: document.hidden, offline: false };
+    const observeVisibility = () => { retention.hidden ||= document.hidden; };
+    const observeOffline = () => { retention.offline = true; };
+    document.addEventListener("visibilitychange", observeVisibility);
+    window.addEventListener("offline", observeOffline);
     const purge = await fetch("/fixture/purge-completed", { method: "POST" });
     if (purge.status !== 204) throw Error("Fixture retention sweep failed");
     await until(
@@ -1729,6 +1760,7 @@
     const retryHistory = [...historyDialog().querySelectorAll("button")].find(
       (b) => b.textContent.trim() === "Try again",
     );
+    retention.retry = performance.now();
     retryHistory.click();
     await until(
       "same sent cursor after retention",
@@ -1737,9 +1769,13 @@
         historyDialog().textContent.includes("No messages remain") &&
         !historyDialog().querySelector("details"),
     );
+    document.removeEventListener("visibilitychange", observeVisibility);
+    window.removeEventListener("offline", observeOffline);
+    const timing = retentionTrace();
+    retention = null;
     historyDialog().close();
     await until(
-      "return to sender",
+      "return to sender · " + timing,
       () => document.activeElement === sent && picker.value === "Aster",
     );
     picker.value = "Birch";

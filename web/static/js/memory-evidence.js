@@ -1326,6 +1326,12 @@ function DeliveryMonitor({
   </section>`;
 }
 
+function historyFailure(retryPath, retryScan = false) {
+  return { failed: true, retryPath, retryScan, hidden: document.hidden };
+}
+
+const hiddenHistory = "Message history closed when this window was hidden. Choose Try again to recheck access.";
+
 function OlderPageRecovery({ path, load }) {
   if (!path || path.length < 2) return null;
   return html`<p>Try again checks the same older page. You can also return to the newest messages with your search and filters.</p>
@@ -1769,11 +1775,9 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       (signal) => readPage(attempt, signal),
       (data) => setState(trail || linked ? data : { data }),
       () =>
-        setState({
-          failed: true,
-          retryPath: scope || kind !== "task" ? attempt.path : undefined,
-          retryScan: attempt.scan,
-        }),
+        setState(scope || kind !== "task"
+          ? historyFailure(attempt.path, attempt.scan)
+          : { failed: true }),
       { repeat: kind === "task" && !scope },
     );
   }, [attempt, kind, request.record, taskID, pair, participant, card, scope, sse, edits]);
@@ -1902,7 +1906,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">${state.checkingTask ? "Checking ownership again… New tasks can take a few seconds to appear." : "Loading…"}</p>`
-          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} navigation=${navigation} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} activity=${request.activity} nearby=${nearby} setNearby=${setNearby} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">${state.hidden ? hiddenHistory : state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} navigation=${navigation} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} activity=${request.activity} nearby=${nearby} setNearby=${setNearby} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState(historyFailure(state.data.path))} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && !linked && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && html`<${OlderPageRecovery} path=${state.retryPath} load=${load} />`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
@@ -2046,7 +2050,7 @@ export function TrailMessages({ target, read, focus, sse }) {
       sse,
       (signal) => search(attempt, signal),
       set,
-      () => set({ retryPath: attempt.path, retryScan: attempt.scan }),
+      () => set(historyFailure(attempt.path, attempt.scan)),
     );
   }, [target, attempt, read, sse]);
   if (state === null)
@@ -2055,7 +2059,7 @@ export function TrailMessages({ target, read, focus, sse }) {
     </p>`;
   if (!state || state.retryPath)
     return html`<p role="alert">
-        Couldn’t verify the source or its messages. Check access and try again.
+        ${state?.hidden ? hiddenHistory : "Couldn’t verify the source or its messages. Check access and try again."}
       </p>
       <${OlderPageRecovery} path=${state.retryPath} load=${load} />
       <${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />
@@ -2094,7 +2098,7 @@ export function TrailMessages({ target, read, focus, sse }) {
       status=${status}
       setStatus=${setStatus}
       unavailable=${() => {
-        set({ retryPath: state.page.path });
+        set(historyFailure(state.page.path));
         focus();
       }}
       load=${load}

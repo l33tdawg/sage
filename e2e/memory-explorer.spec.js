@@ -4558,6 +4558,78 @@ test("agent history preserves direction, identity, keyboard return and remote pr
     await dialog.getByText("Close", { exact: true }).click();
   }
 });
+test("hiding a sent-history retry discards late rows and preserves the exact older page", async ({ page }) => {
+  await open(page);
+  await page.route("**/network/synapses", r => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", r => r.fulfill({ json: { agent_id: "Lin", engrams: [] } }));
+  const participant = { agent_id: "Lin", direction: "sent" };
+  const older = [];
+  const row = { pipe_id: "one", from_agent: "Lin", to_agent: "Mira", status: "pending", payload: "Review item" };
+  await page.route("**/dashboard/pipeline?**", r => {
+    const params = Object.fromEntries(new URL(r.request().url()).searchParams);
+    const base = { participant, status: params.status };
+    if (!params.cursor) return r.fulfill({ json: {
+      ...base, items: [row], has_more: true, next_cursor: "older",
+    } });
+    older.push(params);
+    if (older.length === 1) return r.fulfill({ status: 503 });
+    if (older.length === 2) return r.fulfill({ json: {
+      ...base, items: [{ ...row, pipe_id: "withdrawn", payload: "Review withdrawn" }], has_more: false,
+    } });
+    return r.fulfill({ json: { ...base, items: [], has_more: false } });
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  await page.getByRole("button", { name: "Sent messages" }).click();
+  const dialog = page.locator(".mx-evidence:not(.mx-channels)");
+  await dialog.getByLabel("Delivery status").selectOption("pending");
+  await dialog.getByRole("searchbox").fill("Review");
+  await dialog.getByText("Search older messages", { exact: true }).click();
+  const retry = dialog.getByRole("button", { name: "Try again" });
+  // Hold a fully decoded reply. Aborting fetch alone cannot stop this
+  // late result from reaching the consumer after the window is visible.
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await original(...args);
+      if (!response.url.includes("/dashboard/pipeline?")) return response;
+      window.fetch = original;
+      const read = response.json.bind(response);
+      response.json = async () => {
+        const data = await read();
+        await new Promise(resolve => { window.finishOlderRead = resolve; });
+        return data;
+      };
+      return response;
+    };
+  });
+  await retry.press("Enter");
+  await page.waitForFunction(() => !!window.finishOlderRead);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(dialog.getByRole("alert")).toContainText("window was hidden");
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(dialog.locator("details")).toHaveCount(0);
+  await expect(retry).toBeVisible();
+  await retry.press("Enter");
+  await expect(dialog).toContainText("No messages remain on this older page");
+  await page.evaluate(async () => {
+    window.finishOlderRead();
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(dialog).toContainText("No messages remain on this older page");
+  await expect(dialog.getByRole("searchbox")).toHaveValue("Review");
+  await expect(dialog.getByLabel("Delivery status")).toHaveValue("pending");
+  await expect(dialog).not.toContainText("Review withdrawn");
+  expect(older).toEqual(Array(3).fill({
+    ...participant, history: "1", limit: "25", cursor: "older", status: "pending",
+  }));
+});
+
 test("an unavailable older sent page offers a fresh start without widening scope", async ({ page }) => {
   await open(page);
   await page.route("**/network/synapses", r => r.fulfill({ json: channels }));
