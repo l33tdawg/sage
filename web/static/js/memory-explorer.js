@@ -395,6 +395,11 @@ function Workspace({
     setPlay(false);
     setRequest({ kind, record });
   }
+  function reviewSharing(target, resumePath, agent) {
+    setupButton.current = request.kind === "verify" ? "connect" : request.kind;
+    setRequest({ ...request, resumePath, agent });
+    connect(null, "federation", target);
+  }
   const { entries, loadedAt, partial, more } = snapshot;
   const domainButton = useRef();
   const libraryButton = useRef();
@@ -626,6 +631,7 @@ function Workspace({
         <div role="group" aria-label="Agent tools">
           <button
             disabled=${cut !== null}
+            data-tour="connections"
             onClick=${() => inspect("connections")}
           >
             ${icon("agents")}Agent connections
@@ -892,14 +898,16 @@ function Workspace({
             close=${() => setRequest(null)}
           />`
         : request.kind === "connections" || request.kind === "verify"
-          ? html`<${Connections}
+          ? !setupOpen && html`<${Connections}
               sse=${sse}
               verify=${request.kind === "verify"}
-              initial=${request.kind === "verify" ? "" : active?.agent}
+              initial=${request.agent ?? (request.kind === "verify" ? "" : active?.agent)}
+              resumePath=${request.resumePath}
+              review=${connect && reviewSharing}
               records=${records}
               scope=${scope}
               select=${select}
-              close=${() => setRequest(null)}
+              close=${() => setRequest(current => current === request ? null : current)}
             />`
           : request.kind === "board"
             ? html`<${TaskBoard}
@@ -934,11 +942,7 @@ function Workspace({
                         sse=${sse}
                         record=${request.record}
                         resumePath=${request.resumePath}
-                        review=${connect && ((target, resumePath) => {
-                          setupButton.current = "sources";
-                          setRequest({ ...request, resumePath });
-                          connect(null, "federation", target);
-                        })}
+                        review=${connect && reviewSharing}
                         close=${() => setRequest(current => current === request ? null : current)}
                       />`
                     : html`<${Evidence}

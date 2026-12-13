@@ -748,12 +748,22 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
     next.push(pin(state.data.record), pin(n));
     move(next);
   }
+  // Retire the trail before focus returns to its opener. A delayed native
+  // close event from an unmounted dialog must not dismiss its replacement.
+  function cancel(event) {
+    event.preventDefault();
+    close();
+  }
+  function closed(event) {
+    if (event.currentTarget.isConnected) close();
+  }
   if (inspection?.kind === "task")
     return html`<dialog
       class="mx-evidence mx-trail"
       aria-labelledby="mx-evidence-title"
       ref=${dialog}
-      onClose=${close}
+      onCancel=${cancel}
+      onClose=${closed}
     >
       <${Evidence}
         sse=${sse}
@@ -766,7 +776,8 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
     class="mx-evidence mx-trail"
     aria-labelledby="mx-source-title"
     ref=${dialog}
-    onClose=${close}
+    onCancel=${cancel}
+    onClose=${closed}
   >
     <div class="mx-row">
       <h2 tabindex="-1" id="mx-source-title" ref=${title}>
@@ -781,7 +792,7 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
                   Refresh
                 </button>`
         }
-        <button onClick=${() => dialog.current.close()}>Close</button>
+        <button onClick=${close}>Close</button>
       </div>
     </div>
     ${

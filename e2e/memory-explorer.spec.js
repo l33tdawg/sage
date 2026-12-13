@@ -9914,6 +9914,67 @@ async function trainingNetwork(page) {
   return { peer, writes };
 }
 
+test("agent sharing review rechecks the selected author before returning to a trail", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const { writes } = await trainingNetwork(page);
+  const memory = {
+    ...graph.nodes[1],
+    domain: "finance.training",
+    agent: "Mira",
+    status: "committed",
+  };
+  await mapFiling(page, memory);
+  let visible = true;
+  const authors = [];
+  await page.route("**/network/synapses", (r) => r.fulfill({ json: channels }));
+  await page.route("**/memory/engrams?**", (r) => {
+    const agent_id = new URL(r.request().url()).searchParams.get("agent");
+    authors.push(agent_id);
+    return r.fulfill({
+      json: {
+        agent_id,
+        engrams: agent_id === "Mira" && visible ? [memory] : [],
+      },
+    });
+  });
+  const agentWindow = page.locator(".mx-channels");
+  const picker = agentWindow.getByLabel("Inspect agent", { exact: true });
+  await page.getByText("Agent connections", { exact: true }).click();
+  await picker.selectOption("Mira");
+  const source = agentWindow.getByRole("button", { name: "View source trail" });
+  const check = page.getByRole("button", { name: "Check network sharing" });
+  const editor = page.getByRole("dialog", { name: "Federation" });
+  async function review() {
+    await source.press("Enter");
+    await check.press("Enter");
+    await page
+      .getByRole("button", { name: "Review sharing with Studio · west" })
+      .press("Enter");
+    await expect(
+      editor.getByLabel("Allow Studio to read finance.training"),
+    ).toBeVisible();
+    await expect(agentWindow).toHaveCount(0);
+  }
+  await review();
+  await editor.getByText("Return to source trail").click();
+  await expect(check).toBeFocused();
+  await expect(page.locator(".mx-trail")).toContainText(memory.content);
+  await page.keyboard.press("Escape");
+  await expect(source).toBeFocused();
+  await expect(picker).toHaveValue("Mira");
+  await review();
+  visible = false;
+  await page.keyboard.press("Escape");
+  await expect(agentWindow).toContainText("Couldn’t reopen the trail");
+  await expect(picker).toBeFocused();
+  await expect(agentWindow).not.toContainText(memory.content);
+  await expect(page.locator(".mx-trail")).toHaveCount(0);
+  expect(authors.slice(-3)).toEqual(["Mira", "Mira", "Mira"]);
+  expect(writes).toEqual([]);
+});
+
 for (const entry of ["Search", "Search library"]) {
   test(
     entry +

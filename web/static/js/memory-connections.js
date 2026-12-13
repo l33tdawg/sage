@@ -130,19 +130,33 @@ function Authored({
         ${peers.length > 0 && html`<small>Visible corroborators</small>${peers.map((id) => html`<button title=${id} aria-label=${"Inspect corroborator " + id} onClick=${() => visit(id)}>${roster.get(id).label}</button>`)}`}
         <div class="mx-actions">
           ${peers.length > 0 && html`<button onClick=${() => bridge(n.id)}>Map corroborators</button>`}
-          <button onClick=${() => trail(n.id)}>View source trail</button>
+          <button data-source-id=${n.id} onClick=${() => trail(n.id)}>
+            View source trail
+          </button>
           ${scope.get(n.id)?.agent === agent && html`<button onClick=${() => go(n.id)}>Show on map</button>`}
         </div>
       </article>`;
     })} `;
 }
 
-function Connections({ sse, records, scope, initial, close, select, verify }) {
+function Connections({
+  sse,
+  records,
+  scope,
+  initial,
+  close,
+  select,
+  verify,
+  resumePath,
+  review,
+}) {
   const dialog = useRef();
   const picker = useRef();
   const [graph, set] = useState(null);
   const [id, choose] = useState(initial);
   const [detail, open] = useState(null);
+  const pendingTrail = useRef(resumePath);
+  const [returnNotice, notify] = useState("");
   const [version, reload] = useState(0);
   const [copy, status] = useState("Copy ID");
   useLayoutEffect(() => {
@@ -192,6 +206,29 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
   const agent = roster.get(id);
   const rows = agent ? agentConnections(graph, id) : [];
   const [authored, retry] = useAuthored(agent?.agent_id, version, sse);
+  // A network review replaces both dialogs. Reopen only after checking
+  // the same agent and the authored root, never just a matching label.
+  useLayoutEffect(() => {
+    const path = pendingTrail.current;
+    if (!path || graph === null || (agent && authored === null)) return;
+    pendingTrail.current = null;
+    const root = path[0].id;
+    if (!agent || !authored?.engrams?.some((n) => n.id === root)) {
+      notify(
+        "Couldn’t reopen the trail. The agent or memory is no longer in the current results.",
+      );
+      return;
+    }
+    const source = [
+      ...dialog.current.querySelectorAll("[data-source-id]"),
+    ].find((button) => button.dataset.sourceId === root);
+    source?.focus();
+    open({ id: root, resumePath: path });
+  }, [graph, agent, authored]);
+  useLayoutEffect(() => {
+    if (returnNotice)
+      (picker.current || dialog.current.querySelector("button"))?.focus();
+  }, [returnNotice]);
   const [mapped, bridge] = useState(null);
   const record = authored?.engrams?.find((n) => n.id === mapped);
   const memory = record
@@ -207,6 +244,8 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
   }, [mapped, graph, authored]);
   const max = rows.length ? rows[0].total : 1;
   function visit(next) {
+    pendingTrail.current = null;
+    notify("");
     bridge(null);
     choose(next);
     status("Copy ID");
@@ -333,6 +372,9 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
     return html`<dialog
       class="mx-evidence mx-channels"
       aria-label="Agent connections"
+      onClickCapture=${() => {
+        pendingTrail.current = null;
+      }}
       ref=${dialog}
       onClose=${close}
     >
@@ -340,6 +382,7 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
         <h2>Agent connections</h2>
         <button onClick=${() => dialog.current.close()}>Close</button>
       </div>
+      ${returnNotice && html`<p role="status">${returnNotice}</p>`}
       ${
         verify &&
         !agent &&
@@ -391,7 +434,24 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
     </dialog>`;
   }
   return html`${inspector()}
-  ${valid && (detail.kind === "messages" ? html`<${Evidence} sse=${sse} request=${detail} records=${records} close=${() => open(null)} select=${go} />` : html`<${SourceTrail} sse=${sse} record=${detail} close=${() => open(null)} />`)}`;
+  ${
+    valid &&
+    (detail.kind === "messages"
+      ? html`<${Evidence}
+          sse=${sse}
+          request=${detail}
+          records=${records}
+          close=${() => open(null)}
+          select=${go}
+        />`
+      : html`<${SourceTrail}
+          sse=${sse}
+          record=${detail}
+          resumePath=${detail.resumePath}
+          review=${review && ((target, path) => review(target, path, id))}
+          close=${() => open(null)}
+        />`)
+  }`;
 }
 
 export { Connections };

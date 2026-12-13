@@ -1256,9 +1256,30 @@
       () => !find(".mx-arrivals") && !find(".mx-arrival-label"),
     );
     button("Agent connections").click();
-    const picker = await until("agent roster", () =>
-      find(".mx-channels select"),
+    const authoredSource = () =>
+      find('.mx-channels [data-source-id="two"]');
+    (await until("Mira’s authored source", authoredSource)).click();
+    (await until("sharing for authored memory", () =>
+      button("Check network sharing"),
+    )).click();
+    (await until("review South from agent", () =>
+      find('.mx-topic-preview [aria-label="Review sharing with South · south"]'),
+    )).click();
+    await until("scoped rules from agent", () =>
+      !find(".mx-channels") &&
+      find('#fed-connection-south [aria-label="Allow South to read review"]')?.checked,
     );
+    button("Return to source trail").click();
+    await until("rechecked Mira source", () =>
+      document.activeElement === button("Check network sharing") &&
+      find(".mx-trail")?.textContent.includes("Second review"),
+    );
+    find(".mx-trail").close();
+    const picker = await until("agent roster", () =>
+      document.activeElement === authoredSource() &&
+      find('.mx-channels select'),
+    );
+    if (picker.value !== "Mira") throw Error("Wrong agent after sharing review");
     await until("authored memories", () =>
       find(".mx-channel-grid")?.textContent.includes("Second review"),
     );
