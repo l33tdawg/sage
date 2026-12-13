@@ -128,4 +128,38 @@ assert r["window"] == "sustained" and r["span_seconds"] == 29.75
 assert r["max_gap_seconds"] == 0.25 and r["shell_idle_cpu_percent"]["p95"] == 1.3
 PY
 
+# The same sustained workload must fail on a named baseline, with its
+# diagnostic report preserved. Startup must never qualify as idle.
+baseline() {
+  python3 "${EVAL}" "${WORK}/$1.txt" 204800 "${WORK}/$1-baseline.json" 14.8 23J arm64 12.0.0 "${@:2}"
+}
+if baseline full --sustained --baseline lab-mac >"${WORK}/cpu.out" 2>&1; then
+  echo "sustained p95 above 1% passed" >&2
+  exit 1
+fi
+grep -Fq "exceeds the 1% ceiling" "${WORK}/cpu.out"
+if baseline under --baseline lab-mac >/dev/null 2>&1 || baseline full --sustained --baseline "  " >/dev/null 2>&1; then
+  echo "invalid baseline accepted" >&2
+  exit 1
+fi
+python3 - "${WORK}" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+assert not json.loads((root / "full.json").read_text())["budgets"]["idle_cpu_enforced"]
+failed = json.loads((root / "full-baseline.json").read_text())
+assert failed["baseline_machine"] == "lab-mac" and failed["budgets"]["idle_cpu_enforced"]
+for mode, cpu in (("limit", 0.6), ("sum", 0.7), ("invalid", "NaN")):
+    with (root / (mode + ".txt")).open("w") as out:
+        for i in range(120):
+            for role, pid, value in (("shell", 100, 0.4), ("shell", 101, cpu), ("daemon", 200, 35)):
+                print(i / 4, role, pid, 1, 70000, value, sep="\t", file=out)
+PY
+baseline limit --sustained --baseline lab-mac >/dev/null
+for mode in sum invalid; do
+  if baseline "$mode" --sustained --baseline lab-mac >/dev/null 2>&1; then
+    echo "incorrect CPU pass: $mode" >&2
+    exit 1
+  fi
+done
+
 echo "native-shell performance evaluator tests passed"

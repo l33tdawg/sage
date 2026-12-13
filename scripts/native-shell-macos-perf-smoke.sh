@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Measure the v11.11 performance rows that are observable without shell-side
 # instrumentation: incremental shell RSS (blocking) and settled idle CPU
-# (recorded only).
+# (blocking on a named baseline).
 #
 # RSS blocks because it is the premise of the framework decision, not because it
 # is convenient: desktop-shell-decision.md rejected Electron at 358,720 KiB
 # against this exact 200 MiB ceiling and selected Tauri at 142,544 KiB. The
 # other seven budgets need paint/interactive/frame signals the shell does not
-# emit, and become blocking in v11.14. See docs/native-shell-quality-gates.md.
+# emit. See docs/native-shell-quality-gates.md.
 #
 # Written for bash 3.2 so it runs against the system bash on an Apple runner.
 set -euo pipefail
@@ -16,13 +16,14 @@ if [ "$(uname -s)" != "Darwin" ]; then
   echo "native-shell performance smoke requires macOS" >&2
   exit 1
 fi
-if [ "$#" -ne 2 ]; then
-  echo "usage: $0 <tauri-bundle-root> <expected-version>" >&2
+if [ "$#" -ne 2 ] && ! { [ "$#" -eq 4 ] && [ "$3" = --baseline ] && [[ "$4" =~ [^[:space:]] ]]; }; then
+  echo "usage: $0 <tauri-bundle-root> <expected-version> [--baseline NAME]" >&2
   exit 1
 fi
 
 BUNDLE_ROOT=$1
 EXPECTED_VERSION=$2
+shift 2
 if [ ! -d "${BUNDLE_ROOT}" ]; then
   echo "native-shell bundle root does not exist: ${BUNDLE_ROOT}" >&2
   exit 1
@@ -304,7 +305,7 @@ measure_window() {
 }
 
 measure_window 12 "${SAMPLES}" "${DIAGNOSTICS}/performance.json"
-measure_window 30 "${DIAGNOSTICS}/sustained-samples.txt" "${DIAGNOSTICS}/sustained.json" --sustained
+measure_window 30 "${DIAGNOSTICS}/sustained-samples.txt" "${DIAGNOSTICS}/sustained.json" --sustained "$@"
 query_status | python3 -c '
 import json, sys
 with open(sys.argv[1]) as handle:

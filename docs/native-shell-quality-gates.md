@@ -298,8 +298,23 @@ either window. The sustained observation requires at least 60 samples spanning
 must be renderable at the end. This is a fixed observation period, not a
 WebKit readiness signal; it cannot prove that the dashboard is interactive.
 
-**Incremental shell RSS is enforced from v11.11**; settled idle CPU is recorded
-only. The threshold logic lives in `native-shell-perf-evaluate.py` so its
+**Incremental shell RSS is enforced from v11.11** in both windows. On the
+named Mac used for v12 qualification, run the following three consecutive
+times with the same staged bundle and machine label:
+
+```sh
+scripts/native-shell-macos-perf-smoke.sh "$bundle_root" "$version" --baseline "$machine_label"
+```
+
+The sustained window also fails if shell CPU p95 exceeds 1%. Keep both reports
+and both raw sample files for each run. Check `baseline_machine` and
+`budgets.idle_cpu_enforced` in `sustained.json`. A run without a baseline
+label records CPU for diagnostics only and cannot qualify the release.
+The label identifies the machine by operator declaration; record hardware,
+workload and build identity separately. A fresh smoke home does not replace
+the representative large-store benchmarks.
+
+The threshold logic lives in `native-shell-perf-evaluate.py` so its
 FAILING path is testable without a macOS runner: the suite drives it over the
 ceiling, exactly at it, with zero samples, and with two shell processes whose
 sum breaches it. A harness whose failure path has never executed is not

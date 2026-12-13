@@ -10,32 +10,42 @@ framework decision -- desktop-shell-decision.md rejected Electron at 358,720 KiB
 against it and selected Tauri at 142,544 KiB -- so it is the one performance
 number with a live decision riding on it.
 
-Recorded only: settled idle CPU. v11.14 is the instrumentation/hardening
-milestone; this becomes blocking for the first distributed native shell in v12
-and needs a named baseline machine because hosted-runner variance is wider than
-the 1% budget. See docs/native-shell-quality-gates.md.
+Enforce settled idle CPU only for sustained samples on a named baseline.
+Hosted-runner variance is wider than the 1% budget.
 
 usage: native-shell-perf-evaluate.py <samples> <ceiling-kib> <out-json>
-                                     <os-version> <os-build> <arch> <version> [--sustained]
+                                     <os-version> <os-build> <arch> <version>
+                                     [--sustained [--baseline NAME]]
 """
 import json
+import math
 import sys
 from collections import defaultdict
 
 samples_path, ceiling_kib, out_path = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 os_version, os_build, arch, expected_version = sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]
 
-if sys.argv[8:] not in ([], ["--sustained"]):
+mode = sys.argv[8:]
+baseline = None
+if len(mode) == 3 and mode[:2] == ["--sustained", "--baseline"]:
+    baseline = mode[2].strip()
+    if not baseline:
+        raise SystemExit("baseline machine name required")
+elif mode not in ([], ["--sustained"]):
     raise SystemExit("unexpected sampling mode")
-sustained = bool(sys.argv[8:])
+sustained = bool(mode)
+cpu_ceiling = 1.0
 
 by_stamp = defaultdict(lambda: {"shell_rss": 0, "shell_cpu": 0.0, "daemon_rss": 0, "shell_pids": set()})
 with open(samples_path) as handle:
     for line in handle:
         parts = line.rstrip("\n").split("\t")
         if len(parts) != 6:
-            continue
+            raise SystemExit("incomplete process sample")
         stamp, role, pid, _ppid, rss, cpu = parts
+        if (role not in ("shell", "daemon") or not math.isfinite(float(stamp))
+                or not math.isfinite(float(cpu)) or float(cpu) < 0 or int(rss) < 0):
+            raise SystemExit("invalid process sample")
         bucket = by_stamp[stamp]
         if role == "shell":
             bucket["shell_rss"] += int(rss)
@@ -90,6 +100,7 @@ record = {
     "os_build": os_build,
     "arch": arch,
     "build_version": expected_version,
+    "baseline_machine": baseline,
     "window": "sustained" if sustained else "after_ready",
     "span_seconds": round(span, 3),
     "max_gap_seconds": round(gap, 3),
@@ -106,7 +117,8 @@ record = {
     "budgets": {
         "shell_rss_kib_ceiling": ceiling_kib,
         "shell_rss_blocking_from": "v11.11",
-        "idle_cpu_percent_ceiling": 1.0,
+        "idle_cpu_percent_ceiling": cpu_ceiling,
+        "idle_cpu_enforced": bool(baseline),
         "idle_cpu_blocking_from": "first-native-distribution-v12",
     },
     "measurement_limits": [
@@ -114,9 +126,8 @@ record = {
         "content/GPU/network processes are XPC services rather than children and are "
         "not attributed here; the ADR baseline of 142,544 KiB was likewise a single "
         "process, so this is comparable to it but is not whole-system cost.",
-        "Idle CPU is recorded only. v11.14 is the hardening milestone; it becomes "
-        "blocking for the first distributed native shell in v12 and needs a named "
-        "baseline machine because hosted runner variance is wider than the 1% budget.",
+        "CPU covers the shell only. The fixed observation window does not verify "
+        "WebKit interactivity or that a particular screen is open.",
     ],
 }
 with open(out_path, "w") as handle:
@@ -127,6 +138,10 @@ print(json.dumps(record["shell_rss_kib"], sort_keys=True))
 print(f"window={record['window']} samples={len(by_stamp)} shell_processes_max={max(process_counts)} "
       f"idle_cpu_p95={cpu_p95:.2f}% daemon_rss_p95={pct(daemon_rss, 95)} KiB")
 
+if baseline and cpu_p95 > cpu_ceiling:
+    print(f"shell idle CPU p95 {cpu_p95:g}% exceeds the {cpu_ceiling:g}% ceiling "
+          f"on {baseline}", file=sys.stderr)
+    raise SystemExit(1)
 if rss_p95 > ceiling_kib:
     print(f"shell RSS p95 {rss_p95} KiB exceeds the {ceiling_kib} KiB ceiling that the "
           f"framework decision rests on", file=sys.stderr)
