@@ -9261,6 +9261,7 @@ test("domain browser separates copy origins, live grants and last-known routes, 
     if (path.endsWith("/west/permissions")) return r.fulfill({ status: 503 });
     return r.fulfill({
       json: {
+        remote_chain_id: path.split("/").at(-2),
         remote_publish_domains: ["earlier"],
         subscribe_domains: ["earlier"],
       },
@@ -9272,7 +9273,7 @@ test("domain browser separates copy origins, live grants and last-known routes, 
   await d.getByText("Check sharing").click();
   await expect(d).toContainText("Includes copies from Node east · 3");
   await expect(d).toContainText(
-    "Node west · Last-known copy route · Subscribed",
+    "Node west · Previous Copy offer, not verified · Save here selected",
   );
   await expect(d).toContainText("Node east · Read");
   await expect(d).not.toContainText("not-granted");
@@ -9315,6 +9316,53 @@ test("domain browser separates copy origins, live grants and last-known routes, 
     page.getByRole("button", { name: "Browse domains" }),
   ).toBeFocused();
 });
+test("domain browser ties same-name networks to their own copies and choices", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await open(page, byDomain);
+  const ids = ["east", "west"];
+  let narrow = false;
+  await page.route("**/federation/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    const id = path.split("/").at(-2);
+    if (path.endsWith("/connections"))
+      return r.fulfill({ json: { connections: ids.map(remote_chain_id => ({
+        remote_chain_id, peer_name: "Studio", status: "active",
+      })) } });
+    if (path.endsWith("/shareable-domains"))
+      return r.fulfill({ json: { domains: [{ domain: "Design", copy_sources: [
+        { chain_id: "east", memory_count: 2 }, { chain_id: "west", memory_count: 5 },
+      ] }] } });
+    if (path.endsWith("/permissions"))
+      return r.fulfill({ json: {
+        remote_chain_id: id, remote_known: true,
+        remote_permissions: [{ domain: "Design.art", read: true, copy: true }],
+      } });
+    if (narrow)
+      return r.fulfill({ json: { remote_chain_id: id,
+        subscribe_domains: id === "west" ? ["Design.art.posters"] : [],
+      } });
+    // A reply for east must never confirm west’s selection.
+    return r.fulfill({ json: { remote_chain_id: "east", subscribe_domains: ["Design"] } });
+  });
+  await page.getByText("Browse domains").click();
+  const d = page.getByRole("dialog");
+  await d.getByText("Check sharing").click();
+  const local = d.locator(".mx-domain-list");
+  await expect(local).toContainText("Includes copies from Studio · 2 · Network ID · east");
+  await expect(local).toContainText("Includes copies from Studio · 5 · Network ID · west");
+  const incoming = d.getByRole("region", { name: "What other networks offer you" });
+  await expect(incoming).toContainText("Copy offered for some topics below this one");
+  await expect(incoming).not.toContainText("Copy no longer offered");
+  await expect(incoming).toContainText("Studio · Read and copy · Save here selected · Network ID · east");
+  await expect(incoming).toContainText("Studio · Read and copy · Save here not verified · Network ID · west");
+  narrow = true;
+  await d.getByText("Refresh sharing").click();
+  await d.getByLabel("Filter domains").fill("Design.art.posters");
+  await expect(incoming).toContainText("Save here selected for: Design.art.posters · Network ID · west");
+  await expect(incoming).toContainText("Save here not selected · Network ID · east");
+  expect(await d.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
 test("domain browser opens only the selected network and rejects changed connections", async ({
   page,
 }) => {

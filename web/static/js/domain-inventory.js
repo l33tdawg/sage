@@ -107,8 +107,11 @@ export function buildBrainDomainInventory({
     const permissions = state.permissions || {};
     const sync = state.sync || {};
     const remoteKnown = permissions.remote_known === true;
-    const remotePaused = permissions.remote_paused === true;
-    const subscribed = new Set(stringList(sync.subscribe_domains));
+    const paused = permissions.remote_paused === true ||
+      permissions.local_paused === true || connection.sharing_paused === true;
+    const choicesKnown = Array.isArray(sync.subscribe_domains) &&
+      sync.subscribe_domains.every(d => typeof d === 'string' && d && d === d.trim());
+    const subscribed = choicesKnown ? stringList(sync.subscribe_domains) : [];
     const grants = [];
 
     if (remoteKnown) {
@@ -133,8 +136,9 @@ export function buildBrainDomainInventory({
     if (remoteKnown) {
       const offers = grants.filter(g => g.copy).map(g => g.domain);
       for (const domain of subscribed) {
-        if (remotePaused || !domainCoveredBy(offers, domain)) {
-          inactiveSubscriptions.push({ domain, chainID, peerName, paused: remotePaused });
+        if (paused || !domainCoveredBy(offers, domain)) {
+          const partial = !paused && offers.some(topic => domainCoveredBy([domain], topic));
+          inactiveSubscriptions.push({ domain, chainID, peerName, paused, partial });
         }
       }
     }
@@ -166,8 +170,12 @@ export function buildBrainDomainInventory({
         peerName,
         read: grant.read,
         copy: grant.copy,
-        savedHere: domainCoveredBy(Array.from(subscribed), grant.domain),
-        paused: remotePaused,
+        choicesKnown,
+        savedHere: domainCoveredBy(subscribed, grant.domain),
+        narrowerChoices: subscribed.filter(topic =>
+          topic !== grant.domain && domainCoveredBy([grant.domain], topic),
+        ),
+        paused,
         lastKnown: grant.lastKnown,
       };
       domain.sources.push(source);

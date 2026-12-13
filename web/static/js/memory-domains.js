@@ -321,9 +321,10 @@ async function sharing(signal) {
         fedSyncGet(id, options),
       ]);
       const policy = permissions.value;
-      if (policy?.remote_chain_id != null && policy.remote_chain_id !== id)
-        return [id, { sync: sync.value }];
-      return [id, { permissions: policy, sync: sync.value }];
+      return [id, {
+        permissions: policy?.remote_chain_id === id ? policy : undefined,
+        sync: sync.value?.remote_chain_id === id ? sync.value : undefined,
+      }];
     }),
   );
   const inventory = buildBrainDomainInventory({
@@ -352,6 +353,18 @@ async function sharing(signal) {
       inventory.localDomains.map((row) => [row.domain, row.copySources]),
     ),
   };
+}
+
+function sourceID(source) {
+  return source.peerName === source.chainID ? "" : " · Network ID · " + source.chainID;
+}
+
+function incomingChoice(source) {
+  if (!source.choicesKnown) return " · Save here not verified";
+  if (source.savedHere) return " · Save here selected";
+  if (source.narrowerChoices.length)
+    return " · Save here selected for: " + source.narrowerChoices.join(", ");
+  return source.copy ? " · Save here not selected" : "";
 }
 
 function DomainBrowser({ colors, snapshot, choose, close, review }) {
@@ -464,7 +477,7 @@ function DomainBrowser({ colors, snapshot, choose, close, review }) {
               <span
                 >${colors && swatch(name)}<strong>${name}</strong>
                 ${latest != null && html`<small>${count == null ? "Latest loaded" : "Last activity"} · ${new Date(latest).toLocaleString()}</small>`}
-                ${remote?.copies?.get(name)?.map((source) => html`<small>Includes copies from ${source.peerName} · ${source.memoryCount}</small>`)}</span
+                ${remote?.copies?.get(name)?.map((source) => html`<small>Includes copies from ${source.peerName} · ${source.memoryCount}${sourceID(source)}</small>`)}</span
               >
               <span
                 >${count != null && html`<b>${count.toLocaleString()} on node</b>`}<small
@@ -507,18 +520,22 @@ function DomainBrowser({ colors, snapshot, choose, close, review }) {
                     review=${(id) => review(remote.target(id))}
                     query=${query}
                   />
-                  <section>
+                  <section aria-label="What other networks offer you">
                     <h3>What other networks offer you</h3>
-                    ${inactive.map((s) => html`<div class="mx-domain-peer"><strong>${s.domain}</strong><small>${s.peerName} · ${s.paused ? "Sharing paused · Subscription saved" : "Copy no longer offered · Subscription saved"}</small></div>`)}
+                    <small>Compare network IDs when names match. Save here is your choice, not proof that a copy arrived.</small>
+                    ${inactive.map((s) => html`<div class="mx-domain-peer">
+                      <strong>${s.domain}</strong>
+                      <small>${s.peerName} · ${s.paused ? "Sharing paused" : s.partial ? "Copy offered for some topics below this one" : "Copy no longer offered"} · Save here selected${sourceID(s)}</small>
+                    </div>`)}
                     ${!shared.length && !inactive.length && !remote.unavailablePeers.length && html`<p>No matching shared domains.</p>`}
                     ${shared.map(
                       (row) =>
                         html`<div class="mx-domain-peer">
                           <strong>${ruleName(row.domain, query.trim())}</strong>
-                          ${row.sources.map((s) => html`<small>${s.peerName} · ${s.lastKnown ? "Last-known copy route" : s.copy ? "Read and copy" : "Read"}${s.paused ? " · Paused" : ""}${s.savedHere ? " · Subscribed" : ""}</small>`)}
+                          ${row.sources.map((s) => html`<small>${s.peerName} · ${s.lastKnown ? "Previous Copy offer, not verified" : s.copy ? "Read and copy" : "Read"}${s.paused ? " · Paused" : ""}${incomingChoice(s)}${sourceID(s)}</small>`)}
                         </div>`,
                     )}
-                    ${remote.unavailablePeers.map((peer) => html`<p>${peer.peerName} · Couldn’t verify permissions.</p>`)}
+                    ${remote.unavailablePeers.map((peer) => html`<p>${peer.peerName} · Couldn’t verify permissions.${sourceID(peer)}</p>`)}
                   </section>`
           }`
         }

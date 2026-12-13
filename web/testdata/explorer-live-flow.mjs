@@ -272,14 +272,14 @@ async function domains(n, domain, count, state) {
   await expect(row).toContainText(count + " on node");
   await expect(row).toContainText(count + " loaded");
   await expect(row).toContainText("Includes copies from explorer-a · " + count);
-  const shared = dialog.locator(".mx-domain-peer");
+  const shared = dialog.getByRole("region", { name: "What other networks offer you" }).locator(".mx-domain-peer");
   if (state === "active" || state === "resumed") {
-    await expect(shared).toContainText("Read and copy · Subscribed");
+    await expect(shared).toContainText("Read and copy · Save here selected");
   } else if (state === "paused" || state === "withdrawn") {
     await expect(shared).toContainText(
       state === "paused"
-        ? "Sharing paused · Subscription saved"
-        : "Copy no longer offered · Subscription saved",
+        ? "Sharing paused · Save here selected"
+        : "Copy no longer offered · Save here selected",
     );
     await expect(shared).not.toContainText("Read and copy");
   } else {

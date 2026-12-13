@@ -372,7 +372,7 @@
       return offer?.textContent.includes("South") &&
         offer.textContent.includes("review") &&
         offer.textContent.includes("Read only") &&
-        find(".mx-domains").textContent.includes("finance");
+        find('[aria-label="What other networks offer you"]')?.textContent.includes("South · Read · Network ID · south");
     });
     find('[aria-label="Review sharing with South · south"]').click();
     await until("review exact network", () =>
