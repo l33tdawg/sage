@@ -164,6 +164,18 @@ export function permittedNodePair(enabled, remote, localAgent, remoteAgent) {
             acceptsNodeMessages(localContact) && acceptsNodeMessages(remoteAgent);
 }
 
+function connectionKey(localChain, conn = {}) {
+    return JSON.stringify([localChain, conn.remote_chain_id, conn.peer_agent_id, conn.local_role]);
+}
+
+// Each side issues its own agreement ID. Compare each to its own previous
+// value, never to the other side or to an agent's display name.
+function selectionKey(localChain, node, source, agent) {
+    const peer = node.local ? source : node;
+    return JSON.stringify([peer && connectionKey(localChain, peer.conn),
+        agent && peer?.localGrant?.agreement_id, agent && !node.local && peer?.grant?.agreement_id]);
+}
+
 function acceptsNodeMessages(agent) {
     return agent?.authorization_mode === 'node-messaging-v1' && agent.accepting === true && agent.available === true;
 }
@@ -319,30 +331,46 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
     const localSourceChain = visibleConnections.find(c => c.remote_chain_id === directoryPeer)?.remote_chain_id
         || visibleConnections[0]?.remote_chain_id;
     useEffect(() => { if (page !== activePage) { setPage(activePage); setSelection(null); } }, [page, activePage]);
-    const chainsKey = JSON.stringify(visibleConnections.map(c => [c.remote_chain_id, c.peer_agent_id, c.local_role]));
+    const chainsKey = JSON.stringify(visibleConnections.map(c => [connectionKey(localChain, c), !!c.sharing_paused]));
     const cursorKey = JSON.stringify(cursors);
     useEffect(() => {
         let live = true, timer;
+        const pending = new Set();
         const refresh = async () => {
             // A bounded two-worker queue; an offline peer cannot cause a burst
             // of directory requests or erase a different peer's last result.
             const queue = [...visibleConnections];
             const worker = async () => { while (live && queue.length) {
                 const conn = queue.shift(), chain = conn.remote_chain_id;
+                const owner = connectionKey(localChain, conn);
+                const position = JSON.stringify(cursors[owner] || {});
+                const controller = new AbortController();
+                pending.add(controller);
+                const deadline = setTimeout(() => controller.abort(), 15000);
                 try {
-                    const data = await fedPipeContactsGet(chain, true, '', cursors[chain] || {});
+                    const data = await fedPipeContactsGet(chain, true, '', cursors[owner] || {}, controller.signal);
                     if (data.remote_chain_id !== chain) throw Error('Directory changed');
-                    if (live) setDirectories(old => ({ ...old, [chain]: { data, stale: false } }));
+                    if (live) setDirectories(old => ({ ...old, [chain]: { owner, position, data, stale: false } }));
                 } catch {
-                    if (live) setDirectories(old => ({ ...old, [chain]: { data: null, stale: true } }));
+                    if (live) setDirectories(old => ({ ...old, [chain]: { owner, data: null, stale: true } }));
+                } finally {
+                    clearTimeout(deadline);
+                    pending.delete(controller);
                 }
             } };
             await Promise.all([worker(), worker()]);
             if (live) timer = setTimeout(refresh, 10000);
         };
-        setDirectories({});
+        setDirectories(old => Object.fromEntries(visibleConnections.flatMap(conn => {
+            const entry = old[conn.remote_chain_id];
+            return enabled && entry?.owner === connectionKey(localChain, conn) ? [[conn.remote_chain_id, entry]] : [];
+        })));
         if (enabled) refresh();
-        return () => { live = false; clearTimeout(timer); };
+        return () => {
+            live = false;
+            clearTimeout(timer);
+            for (const controller of pending) controller.abort();
+        };
     }, [chainsKey, cursorKey, enabled]);
     useEffect(() => {
         if (!enabled) { setStreamState('Paused'); setActivity([]); setPulses([]); activitySeen.current = null; return; }
@@ -375,7 +403,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
     useEffect(() => { if (!pulses.length) return; const timer = setTimeout(() => setPulses([]), 2500); return () => clearTimeout(timer); }, [pulses]);
     const remoteNodes = visibleConnections.map(conn => {
         const entry = directories[conn.remote_chain_id];
-        const data = entry && entry.data;
+        const owner = connectionKey(localChain, conn);
+        const data = enabled && entry?.owner === owner && entry.position === JSON.stringify(cursors[owner] || {}) && entry.data;
         const status = health(conn.remote_chain_id);
         return { id: conn.remote_chain_id, name: conn.peer_name || conn.remote_chain_id, conn,
             state: !enabled ? 'Federation off' : conn.sharing_paused ? 'Paused' : status?.reachable ? 'Reachable' : status?.checking ? 'Checking' : status?.reachable === false ? 'Unreachable' : 'Not verified',
@@ -386,7 +415,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
     });
     // A local continuation cursor is agreement-bound: never silently switch
     // its source peer when a different request wins a race or fails.
-    const localGrant = directories[localSourceChain]?.data?.local_node_contacts;
+    const sourcePeer = remoteNodes.find(n => n.id === localSourceChain);
+    const localGrant = sourcePeer?.localGrant;
     const localNode = { id: localChain || 'local', name: localName || localChain || 'Viewing this node', state: enabled ? 'Viewing this node' : 'Federation off', agents: localGrant?.contacts || [], grant: localGrant, known: !!localGrant, local: true };
     const roster = useMemo(() => [localNode, ...remoteNodes].map(node => {
         const loadedAgents = node.agents;
@@ -410,31 +440,41 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
     // current zoom or camera.
     const nodeLabels = useMemo(() => new Map(roster.map(node => [node.id, nodeLabel(node.name)])), [roster]);
     const matches = useMemo(() => new Set(roster.flatMap(n => filterFederationAgents(n.loadedAgents, query).map(a => `${n.id}:${a.agent_id}`))), [roster, query]);
-    const selectedNode = nodes.find(n => n.id === selection?.nodeID);
+    const candidate = nodes.find(n => n.id === selection?.nodeID);
+    const changed = selection && (!candidate ||
+        selection.key !== selectionKey(localChain, candidate, sourcePeer, !!selection.agentID));
+    const selectedNode = !changed ? candidate : null;
     const selectedAgent = selectedNode?.agents.find(a => a.agent_id === selection?.agentID);
-    const missingAgent = !!selection?.agentID && !selectedAgent;
-    useEffect(() => {
-        if (missingAgent || (selection && !selectedNode)) setTour(false);
-    }, [missingAgent, selection, !!selectedNode]);
-    const selectedConn = !missingAgent && selectedNode?.conn;
+    const retired = selection?.retired || (changed ? "connection" : selection?.agentID && !selectedAgent ? "agent" : null);
+    preactHooks.useLayoutEffect(() => {
+        if (!retired || selection.retired) return;
+        setTour(false);
+        fly(null);
+        setSelection({ retired });
+    }, [retired, selection]);
+    const selectedConn = !retired && selectedNode?.conn;
+    const pausedContact = selectedAgent && selectedConn && (selectedConn.sharing_paused ||
+        selectedNode.grant?.paused || selectedNode.localGrant?.paused);
     const groups = useMemo(() => messagingGroups(enabled, remoteNodes, selection, localNode),
         [enabled, directories, selection, localNode.id, localNode.name, connections, activePage]);
-    const center = spatial && !missingAgent && nodes.find(n => n.id === flight);
+    const center = spatial && !retired && nodes.find(n => n.id === flight);
     const zoom = camera.zoom * (center ? fitHeight / (235 * center.scale) : 1);
     const tx = camera.x + 600 - (center?.x ?? 600) * zoom;
     const ty = camera.y + 380 - (center?.y ?? 380) * zoom;
     const fit = () => { fly(null); setAngle(homeAngle); setCamera(homeCamera); };
     const select = (node, agent) => {
         if (spatial && view === 'graph') { fly(node.id); setCamera(homeCamera); }
-        setSelection({ nodeID: node.id, agentID: agent?.agent_id });
+        setSelection({ nodeID: node.id, agentID: agent?.agent_id, key: selectionKey(localChain, node, sourcePeer, !!agent) });
     };
     const inspectList = (event, node, agent) => {
         listTrigger.current = event.currentTarget;
         select(node, agent);
     };
     preactHooks.useLayoutEffect(() => {
-        if (selection && inspectorTitle.current) inspectorTitle.current.closest('.fc-inspector-selection').scrollTop = 0;
-        if (view === 'list' && selection && inspectorTitle.current) {
+        const panel = inspectorTitle.current?.closest('.fc-inspector-selection');
+        if (!selection || retired || !panel) return;
+        panel.scrollTop = 0;
+        if (view === 'list') {
             inspectorTitle.current.focus({ preventScroll: true });
             inspectorTitle.current.scrollIntoView({ block: 'nearest' });
         }
@@ -449,9 +489,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
     const nodeVisible = n => !query.trim() || nodeMatches(n) || n.loadedAgents.some(a => matches.has(`${n.id}:${a.agent_id}`));
     const copy = async agent => { try { await navigator.clipboard.writeText(agent.address); setNotice('Message address copied.'); } catch { setNotice('Could not copy. Select and copy the address in the panel.'); } };
     const navigate = (node, side, cursor) => {
-        const chain = node.local ? localSourceChain : node.id;
-        if (!chain) return;
-        setCursors(old => ({ ...old, [chain]: { ...(old[chain] || {}), [side]: cursor } })); setSelection(null);
+        const owner = connectionKey(localChain, node.local ? sourcePeer.conn : node.conn);
+        setCursors(old => ({ ...old, [owner]: { ...(old[owner] || {}), [side]: cursor } })); setSelection(null);
     };
     const point = event => {
         const matrix = svgRef.current?.getScreenCTM();
@@ -479,12 +518,12 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
     };
     const shownActivity = useMemo(() => activity.filter(item => {
         if (clock - Date.parse(item.at) > 86400000) return false;
-        if (missingAgent || !connections.some(c => c.remote_chain_id === item.chain_id)) return false;
+        if (retired || !connections.some(c => c.remote_chain_id === item.chain_id)) return false;
         if (selectedConn && item.chain_id !== selectedConn.remote_chain_id) return false;
         if (!selectedAgent) return true;
         const sender = !!selectedNode.local === (item.direction === 'outbound');
         return (sender ? item.source : item.target) === selectedAgent.agent_id;
-    }), [activity, clock, selection, connections, missingAgent, selectedConn, selectedAgent?.agent_id]);
+    }), [activity, clock, selection, connections, retired, selectedConn, selectedAgent?.agent_id]);
     const chart = useMemo(() => shownActivity.length ? html`<${Traffic} items=${shownActivity}/>` : null, [shownActivity]);
     const access = (node, agent) => !enabled ? 'Federation off' : !node.local && (node.conn?.sharing_paused || node.grant?.paused || node.localGrant?.paused) ? 'Connection paused' : agent.accepting === true && agent.available === true ? 'Accepts messages' : 'Not accepting messages';
     // Directory membership is not a pairwise permission proof. Draw only
@@ -622,18 +661,20 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
                     onClick=${() => setAngle(a => ({ ...a, yaw:a.yaw + step*Math.PI/8 }))}>${step < 0 ? '↶' : '↷'}</button>`)}
                 <button class="btn" aria-pressed=${motionOn && !reducedMotion} disabled=${reducedMotion} title="Decorative movement; pauses over an agent, during keyboard inspection, or while dragging. It does not indicate agent presence." onClick=${() => setMotionOn(value => !value)}>${reducedMotion ? 'Reduced motion' : motionOn ? 'Pause motion' : 'Resume motion'}</button><button class="btn" aria-label="Zoom in" onClick=${() => setCamera(c => ({ ...c, zoom: Math.min(2.5,c.zoom + .2) }))}>+</button><button class="btn" aria-label="Zoom out" onClick=${() => setCamera(c => ({ ...c, zoom: Math.max(.5,c.zoom - .2) }))}>−</button><button class="btn" onClick=${fit}>Fit view</button></div><div class="fc-map-hint">${spatial ? center ? 'Click empty space to pull back' : 'Drag to rotate · select a network to fly in' : 'Drag space to pan · select a dot to inspect an agent'}</div></div>` : html`<div class="fc-list">${nodes.filter(nodeVisible).map(node => html`<section key=${node.id}><button class="fc-list-node" onClick=${e => inspectList(e, node)}>${node.name}<small>${node.state}${!node.known ? " · Directory unavailable" : ""}</small></button>${filterFederationAgents(node.loadedAgents,nodeMatches(node) ? '' : query).map(agent => html`<button class="fc-list-agent" key=${agent.agent_id} onClick=${e => inspectList(e, node, agent)}><strong>${agentLabel(agent)}</strong><small>${access(node,agent)}</small></button>`)}</section>`)}</div>`}
         ${view === 'graph' && html`<div class="fc-legend"><span>● Agent</span><span>─ Trusted connection</span><span>┄ Allowed messaging on selection</span><span>Pulse = message status update</span><span>Ring = successful check</span><span>Drift is decorative</span></div>`}
-        <div class="fc-pagination">${nodes.filter(n => n.grant?.next_cursor || (n.local ? cursors[localSourceChain]?.local : cursors[n.id]?.remote)).map(n => html`<div key=${n.id}><span>${n.name}</span><button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote','')}>First agents</button>${n.grant?.next_cursor && html`<button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote',n.grant.next_cursor)}>Next agents</button>`}</div>`)}
+        <div class="fc-pagination">${nodes.filter(n => n.grant?.next_cursor || (n.local ? cursors[connectionKey(localChain, sourcePeer?.conn)]?.local : cursors[connectionKey(localChain, n.conn)]?.remote)).map(n => html`<div key=${n.id}><span>${n.name}</span><button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote','')}>First agents</button>${n.grant?.next_cursor && html`<button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote',n.grant.next_cursor)}>Next agents</button>`}</div>`)}
             ${connections.length > pageSize && html`<button class="btn" disabled=${activePage === 0} onClick=${() => { setPage(activePage-1);setSelection(null); }}>Previous nodes</button><span>Node page ${activePage+1}</span><button class="btn" disabled=${(activePage+1)*pageSize>=connections.length} onClick=${() => {setPage(activePage+1);setSelection(null);}}>Next nodes</button>`}</div>
         <p class="fc-footnote">Search covers loaded pages. Map shows up to 24 matches per network. List shows all loaded matches. A listed agent may be offline.</p>
         </div><aside class="fc-inspector" aria-label="Federation selection details">
-            ${missingAgent ? html`<p role="status">This agent is no longer listed. Check the network and select an agent again.</p>
+            ${retired ? html`<p role="status">${retired === 'agent' ? 'This agent is no longer listed.' : 'The connection changed or could not be verified.'} Check the network and select again.</p>
+                <p>To review retained messages, open Agent connections and choose the local agent’s sent or received messages.</p>
                 <button class="btn" onClick=${clearSelection}>Clear selection</button>`
                 : selectedNode ? html`<div class="fc-inspector-selection"><span class="fc-eyebrow">${selectedAgent ? 'AGENT' : 'NETWORK'}</span><h3 ref=${inspectorTitle} tabIndex="-1">${selectedAgent ? agentLabel(selectedAgent) : selectedNode.name}</h3><p>${selectedAgent ? access(selectedNode,selectedAgent) : selectedNode.state}</p>
-                ${selectedAgent && html`<p class="muted">${selectedAgent.provider || 'Agent'} · ${selectedNode.name}</p><label>Exact message address<input readonly value=${selectedAgent.address || ''}/></label><button class="btn btn-primary" disabled=${!selectedAgent.address} onClick=${() => copy(selectedAgent)}>Copy message address</button><p class="fc-footnote">Messaging does not grant access to memories.</p>
+                ${selectedAgent && html`<p class="muted">${selectedAgent.provider || 'Agent'} · ${selectedNode.name}</p><label>Exact message address<input readonly value=${selectedAgent.address || ''}/></label><button class="btn btn-primary" disabled=${!selectedAgent.address || pausedContact} onClick=${() => copy(selectedAgent)}>Copy message address</button><p class="fc-footnote">Messaging does not grant access to memories.</p>
                     ${selectedNode.local && LocalMessages && html`<${LocalMessages}
                         key=${JSON.stringify([selectedNode.id, selectedAgent.agent_id])}
                         agentID=${selectedAgent.agent_id} sse=${sse} />`}
-                    ${!selectedNode.local && html`<p class="fc-footnote">To message this agent, use its address from an authorized local agent. Operator notes stay on this SAGE.</p>`}
+                    ${pausedContact ? html`<p role="status">Messaging is paused. To review earlier exchanges, use the local agent’s sent or received messages in Agent connections.</p>`
+                        : !selectedNode.local && html`<p class="fc-footnote">To message this agent, use its address from an authorized local agent. Operator notes stay on this SAGE.</p>`}
                     <${MessagingReview} key=${JSON.stringify(selection)} groups=${groups} LocalMessages=${LocalMessages} sse=${sse}
                         remote=${!selectedNode.local && { peer_id: selectedAgent.agent_id, remote_chain_id: selectedNode.id }} />`}
                 ${selectedConn && !selectedAgent && html`<${NetworkVitals} connection=${selectedConn} status=${health(selectedNode.id)}

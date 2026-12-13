@@ -107,7 +107,68 @@ test('a mismatched directory retires the selected agent without opening network 
  await expect(inspector.getByRole('status')).toContainText('no longer listed');
  await expect(inspector.locator('.fc-contacts, input')).toHaveCount(0);
  await expect(inspector).not.toContainText(/codex\/tii-sage|Different network|Manage memory sharing|Pause connection/);
+ mismatch=false;
+ await page.clock.fastForward(10500);
+ await expect(page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Accepts messages'})).toBeVisible();
+ await expect(inspector.getByRole('status')).toContainText('no longer listed');
+ await expect(inspector.locator('.fc-contacts, input')).toHaveCount(0);
  expect(await page.evaluate(()=>window.actions)).toEqual([]);
+});
+
+test('a paused or replaced agreement cannot silently restore the same contact', async ({page})=>{
+ await page.clock.install();
+ await page.emulateMedia({reducedMotion:'reduce'});
+ let paused=false, agreement='first';
+ await openMap(page,(tii,agent,local)=>({
+   remote_chain_id:tii?'tii':'studio',
+   local_node_contacts:{contacts:local,agreement_id:'local'},
+   remote_known:tii,
+   remote_contacts:{paused,agreement_id:agreement,contacts:[agent('same','codex/tii-sage')]},
+ }));
+ const inspector=page.locator('.fc-inspector');
+ const select=page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Accepts messages'});
+ await select.press('Enter');
+ await inspector.locator('.fc-contacts summary').press('Enter');
+ await expect(inspector.locator('.fc-contacts li')).toHaveCount(24);
+ paused=true;
+ await page.clock.fastForward(10500);
+ await expect(inspector.getByRole('status')).toContainText('Messaging is paused');
+ await expect(inspector.locator('.fc-contacts li')).toHaveCount(0);
+ await expect(inspector.getByText('Copy message address')).toBeDisabled();
+ paused=false;
+ agreement='replacement';
+ await page.clock.fastForward(10500);
+ await expect(inspector.getByRole('status')).toContainText('connection changed');
+ await expect(inspector.locator('.fc-contacts, input, .fc-scope')).toHaveCount(0);
+ await expect(select).toBeVisible();
+ await select.press('Enter');
+ await expect(inspector.getByText('Copy message address')).toBeEnabled();
+ expect(await page.evaluate(()=>window.actions)).toEqual([]);
+});
+
+test('a stalled directory stops offering its last confirmed contacts',async({page})=>{
+ await page.clock.install();
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await openMap(page);
+ await page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Accepts messages'}).press('Enter');
+ const inspector=page.locator('.fc-inspector');
+ await expect(inspector.getByText('Copy message address')).toBeEnabled();
+ let release;
+ const stalled=new Promise(resolve=>{release=resolve;});
+ await page.route('**/tii/pipe-contacts*',async route=>{
+   await stalled;
+   await route.abort().catch(()=>{});
+ });
+ try {
+   const request=page.waitForRequest('**/tii/pipe-contacts*');
+   await page.clock.fastForward(10500);
+   await request;
+   await page.clock.fastForward(15500);
+   await expect(inspector.getByRole('status')).toContainText('select again');
+   await expect(inspector.locator('.fc-contacts, input, .fc-scope')).toHaveCount(0);
+ } finally {
+   release();
+ }
 });
 
 test('real activity changes pulse; history and reconnect do not; mobile fits',async({page})=>{

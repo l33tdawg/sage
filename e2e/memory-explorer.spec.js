@@ -6451,16 +6451,17 @@ test("network tour fits a narrow screen and returns to the unchanged board", asy
 });
 
 test("federation board sends reviewed operator notes only to the selected local ID", async ({ page }) => {
+  await page.clock.install();
   const { writes } = await openSharingEditor(page, []);
   const agent = { agent_id: "birch", name: "Birch", provider: "codex" };
   const contact = { ...agent, display_name: agent.name, available: true, accepting: true, authorization_mode: "node-messaging-v1" };
   const messages = [];
-  let active = false;
+  let active = false, paused = false;
   let origin = "south";
   await page.route("**/south/pipe-contacts*", r => r.fulfill({ json: {
     remote_chain_id: "south", remote_known: true,
     local_node_contacts: { contacts: [contact] },
-    remote_contacts: { contacts: [{ ...contact, address: "birch@south" }] },
+    remote_contacts: { paused, contacts: [{ ...contact, address: "birch@south" }] },
   } }));
   await page.route("**/pipeline/recipients", r => r.fulfill({ json: {
     agents: [{ ...agent, agent_id: "other" }, ...(active ? [agent] : [])],
@@ -6536,6 +6537,15 @@ test("federation board sends reviewed operator notes only to the selected local 
   await expect(remote).not.toContainText("Incoming report");
   await page.keyboard.press("Escape");
   await expect(conversation).toBeFocused();
+  origin = "south";
+  await conversation.press("Enter");
+  await expect(remote).toContainText("Incoming report");
+  paused = true;
+  await page.clock.fastForward(10500);
+  await expect(board.locator(".fc-inspector")).toContainText("Messaging is paused");
+  await expect(remote).toHaveCount(0);
+  await expect(conversation).toHaveCount(0);
+  await expect(board).not.toContainText("Incoming report");
   await entries.first().press("Enter");
   await start.press("Enter");
   const note = board.locator(".mx-note");
