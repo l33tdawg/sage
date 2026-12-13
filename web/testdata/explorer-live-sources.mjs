@@ -70,6 +70,16 @@ export async function exerciseSources(a, b, c, binary, restart) {
     const origin = b.page.getByRole("region", { name: "Copy origin" });
     await expect(origin).toContainText(record.chain_id);
     await expect(origin).toContainText(record.record.id);
+    const review = origin.getByRole("button", { name: "Review incoming copies" });
+    await review.click();
+    const network = b.page.locator('[id="fed-connection-' + record.chain_id + '"]');
+    await expect(network.getByRole("tab", { name: /What I receive/ })).toHaveAttribute("aria-selected", "true");
+    await expect(network.getByLabel("Exact topic name")).toHaveValue(domain);
+    await expect(network.locator(".fed-topic-check")).toContainText(
+      record === first ? "Save here: Not selected" : "Save here: Selected through " + domain,
+    );
+    await b.page.getByRole("button", { name: "Return to source trail" }).click();
+    await expect(review).toBeFocused();
   }
   console.log("PASS: independent copy choices and retained origins across three nodes");
 }

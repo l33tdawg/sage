@@ -1061,6 +1061,17 @@
       "returned to task source",
       () => document.activeElement === trailTask(),
     );
+    find(".mx-trail .mx-item").click();
+    (await until("review copied source", () => button("Review incoming copies"))).click();
+    await until("incoming review on the original network", () =>
+      find("#fed-connection-south .fed-topic-check input")?.value === "finance" &&
+      find("#fed-connection-south .fed-perm-remote")?.textContent.includes("Reviewing finance"));
+    button("Return to source trail").click();
+    await until("return to the copied source", () =>
+      document.activeElement === button("Review incoming copies") &&
+      find(".mx-trail")?.textContent.includes("original-budget"));
+    button("Back").click();
+    await until("return to original task", trailTask);
     find(".mx-trail").close();
     await until("closed task source", () => !find(".mx-trail"));
     button("Task ownership").click();

@@ -17813,7 +17813,7 @@ function SharingChanges({ before, after, copies = false, discard, busy, extra = 
     </section>`;
 }
 
-function TopicSharingCheck({ peerName, initialTopic, saved, draft, remote, paused, outdated,
+function TopicSharingCheck({ peerName, initialTopic, expanded, saved, draft, remote, paused, outdated,
     subscribeSaved, subscribeDraft, copiesOutdated, syncKnown }) {
     const [value, setValue] = useState(initialTopic || '');
     const topic = value.trim();
@@ -17836,7 +17836,7 @@ function TopicSharingCheck({ peerName, initialTopic, saved, draft, remote, pause
     };
     const before = describe(saved), after = describe(draft);
     const kept = choice(subscribeSaved), proposed = choice(subscribeDraft);
-    return html`<details class="fed-topic-check">
+    return html`<details class="fed-topic-check" open=${expanded}>
         <summary>Check one topic</summary>
         <p>Try a topic before you share it. Capital letters matter. This check won’t change sharing.
             <${HelpTip} label="How broader topics work" text="If you share finance, you also share finance.payroll and future topics under finance. To leave payroll out, remove the finance rule and select only the topics you want to share." /></p>
@@ -17868,7 +17868,7 @@ function TopicSharingCheck({ peerName, initialTopic, saved, draft, remote, pause
 
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
-function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
+function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, incomingReview, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
     const chain = conn.remote_chain_id;
     const peerName = conn.peer_name || 'Other SAGE';
     const automaticNodeMessaging = connectionStatus ? (connectionStatus.capabilities || []).includes('federated-node-messaging-v1') : null;
@@ -17952,7 +17952,8 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
     }
     const [syncStatus, setSyncStatus] = useState(null);
     const [filter, setFilter] = useState('');
-    const [directionView, setDirectionView] = useState('outgoing');
+    const initialDirection = incomingReview ? 'incoming' : 'outgoing';
+    const [directionView, setDirectionView] = useState(initialDirection);
     const [topicOnly, setTopicOnly] = useState(!!reviewTopic);
     const [localRowLimit, setLocalRowLimit] = useState(fedPermissionRenderBatch);
     const [remoteRowLimit, setRemoteRowLimit] = useState(fedPermissionRenderBatch);
@@ -18058,7 +18059,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
 
     useEffect(() => { setLocalRowLimit(fedPermissionRenderBatch); }, [chain]);
     useEffect(() => { setRemoteRowLimit(fedPermissionRenderBatch); }, [chain]);
-    useEffect(() => { setDirectionView('outgoing'); }, [chain]);
+    useEffect(() => { setDirectionView(initialDirection); }, [chain, initialDirection]);
 
     // The parent runs the one live reachability probe for this connection.
     // Consume that authenticated response here so opening the panel never
@@ -18216,6 +18217,10 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
         ...remoteRows.filter(([domain]) => retained.has(domain)),
         ...remoteRows.filter(([domain]) => !retained.has(domain)),
     ];
+    if (incomingReview && reviewTopic) {
+        const relevant = new Set([reviewTopic, ...broaderDomains(reviewTopic)]);
+        orderedRemoteRows.sort(([a], [b]) => Number(relevant.has(b)) - Number(relevant.has(a)));
+    }
     const renderedRemoteRows = orderedRemoteRows.slice(0, remoteRowLimit);
     const hiddenRemoteRowCount = Math.max(0, orderedRemoteRows.length - renderedRemoteRows.length);
     const dirty = !fedPermissionMapsEqual(saved, draft);
@@ -18847,7 +18852,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
                 })}
             </div>
             <p>Last reported settings. Agent exports can grant additional Read access. To stop a direct grant, clear Read and save. The networks stay paired.</p>
-            <${TopicSharingCheck} key=${chain + ':' + (reviewTopic || '')} initialTopic=${reviewTopic}
+            <${TopicSharingCheck} key=${chain + ':' + (reviewTopic || '')} initialTopic=${reviewTopic} expanded=${incomingReview}
                 peerName=${peerName} saved=${saved} draft=${draft} outdated=${outdated}
                 remote=${remoteKnown ? remote : null} paused=${conn.sharing_paused || remotePaused}
                 subscribeSaved=${subscribeSaved} subscribeDraft=${subscribeDraft}
@@ -18966,6 +18971,7 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
             <div class="fed-perm-section-head">
                 <div>
                     <h4>${peerName} → this SAGE</h4>
+                    ${incomingReview && html`<p>Reviewing <strong>${reviewTopic}</strong>. Matching rules appear first. Clearing a broader choice also affects other topics. Copies already saved stay here.</p>`}
                     <p>${peerName} chooses what to offer. <strong>Read</strong> lets you look up memories without adding them to your backup. When ${peerName} offers Copy, choose <strong>Save here</strong> to keep copies you can back up. <${HelpTip} label="Which memories will I save?" text="Choosing Finance also covers Payroll if it sits under Finance and they offer Copy for it. To save only the training budget, choose that topic instead of Finance." /></p>
                 </div>
                 <button class="btn" disabled=${refreshing || busy || syncBusy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
@@ -20021,7 +20027,7 @@ function FederationPage({ navigation, target } = {}) {
                         ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
                             Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
                         </h3>`}
-                        <${FedPermissionsPanel} conn=${c} pauseReceipt=${pauseReceipt} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
+                        <${FedPermissionsPanel} conn=${c} pauseReceipt=${pauseReceipt} incomingReview=${target?.id === c.remote_chain_id && !reviewMissing && target.incoming} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
                             onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
                     </div>`}
                 </div>`; })}

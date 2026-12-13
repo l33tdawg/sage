@@ -785,7 +785,7 @@ export function TaskCardReview({ sse, children }) {
 
 // Cover the initial request and every retry as well as displayed evidence.
 // A late response from before a disconnect must never repopulate the dialog.
-function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
+export function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   let timer,

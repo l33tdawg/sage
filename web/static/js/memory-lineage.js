@@ -2,6 +2,7 @@ import {
   Evidence,
   TrailMessages,
   watchEvidence,
+  readEvidence,
 } from "./memory-evidence.js?v=1";
 import { topicOffers } from "./memory-domains.js?v=4";
 import { Brain } from "./memory-brain.js?v=1";
@@ -9,6 +10,7 @@ import { AccessGuide, classifications, TopicChanges, validTopicAction } from "./
 import { PolicyFacts, selectPolicy } from "./agent-access.js?v=5";
 import {
   fetchLineage,
+  fedConnections,
   fetchAppV23Access,
   previewMemoryRead,
 } from "./api.js?v=1";
@@ -481,6 +483,46 @@ function ReadPreview({ data, sse }) {
   </section>`;
 }
 
+function CopyReview({ data, sse, trigger, review, unavailable }) {
+  const [status, setStatus] = useState("");
+  const checking = status === "checking";
+  useLayoutEffect(() => {
+    if (!checking) return;
+    const { record, copy_origin: origin, chain_id: local } = data;
+    const id = origin.chain_id;
+    let verified = false;
+    return readEvidence(sse, async (signal) => {
+      const fresh = checkTrail(await fetchLineage(record.id, signal), {
+        id: record.id, chain: local, hash: record.content_hash,
+      });
+      if (
+        fresh.record.status !== "committed" || fresh.record.domain !== record.domain ||
+        fresh.copy_origin?.unavailable || fresh.copy_origin?.chain_id !== id ||
+        fresh.copy_origin.memory_id !== origin.memory_id ||
+        fresh.copy_origin.task_copy !== origin.task_copy
+      ) throw Error("Copy changed");
+      verified = true;
+      const result = await fedConnections({ signal, cache: "no-store" });
+      const peers = result.connections.filter(p => p.remote_chain_id === id);
+      if (result.local_chain_id !== local || peers.length !== 1) return null;
+      const [peer] = peers;
+      if (peer.status !== "active" || peer.expired !== false ||
+          typeof peer.peer_agent_id !== "string" || !peer.peer_agent_id.trim() ||
+          !["host", "guest"].includes(peer.local_role)) return null;
+      return { id, local, operator: peer.peer_agent_id, role: peer.local_role,
+        topic: record.domain, incoming: true };
+    }, target => target ? review(target) : setStatus("missing"),
+    () => verified ? setStatus("missing") : unavailable());
+  }, [checking, data, sse]);
+  return html`<div>
+    <button ref=${trigger} aria-disabled=${checking}
+      onClick=${() => !checking && setStatus("checking")}>Review incoming copies</button>
+    <div role="status">${checking ? "Checking the original network…" : status === "missing"
+      ? "Couldn’t verify an active connection to the original network. This copy stays here."
+      : ""}</div>
+  </div>`;
+}
+
 function TopicPreview({ data, sse, review, trigger }) {
   const [open, expand] = useState(false);
   const [offers, show] = useState(null);
@@ -690,6 +732,9 @@ function TrailBody({
                 edit it. This copy can remain in local backups after sync
                 stops.</small
               >
+              ${review && n.status === "committed" && n.domain && html`<${CopyReview}
+                data=${data} sse=${sse} trigger=${networkTrigger} review=${review}
+                unavailable=${() => unavailable(null, false)} />`}
             </section>`)
       }
       ${
@@ -930,7 +975,7 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
                       taskTrigger=${taskTrigger}
                       citationNote=${citationNote}
                       trigger=${trigger}
-                      unavailable=${(fresh) => {
+                      unavailable=${(fresh, citation = true) => {
                         if (fresh) {
                           if (
                             dialog.current
@@ -943,7 +988,8 @@ function SourceTrail({ record, close, sse, review, resumePath }) {
                         }
                         setState({
                           error: true,
-                          citation: true,
+                          citation,
+                          interrupted: !citation,
                           retry: pin(state.data.record),
                         });
                         focus();

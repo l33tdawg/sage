@@ -188,6 +188,11 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 	late.MemoryID, late.Content = "late", "Original follow-up"
 	lateHash := sha256.Sum256([]byte(late.Content))
 	late.ContentHash = lateHash[:]
+	copied := *record
+	copied.MemoryID, copied.Content, copied.DomainTag = "south-copy", "Budget from South", "finance"
+	copyHash := sha256.Sum256([]byte(copied.Content))
+	copied.ContentHash = copyHash[:]
+	sourceCopy := makeLineageRecord(&copied, "Atlas", true)
 	var tagWrites atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upload := r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/import/preview" || r.URL.Path == "/v1/dashboard/import/confirm")
@@ -348,6 +353,11 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 				rows[0], rows[1] = rows[1], rows[0]
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"memories": rows, "total": len(rows)})
+		case "/v1/dashboard/memory/south-copy/lineage":
+			_ = json.NewEncoder(w).Encode(lineageView{
+				ChainID: "fixture", Record: sourceCopy, CopyOrigin: &lineageOrigin{Chain: "south", ID: "original-budget"},
+				Sources: []lineageRecord{}, Derivatives: []lineageRecord{}, Signers: []string{},
+			})
 		case "/v1/dashboard/memory/handoff/lineage":
 			task, err := db.GetMemory(r.Context(), "handoff")
 			if err != nil {
@@ -356,7 +366,7 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 			}
 			_ = json.NewEncoder(w).Encode(lineageView{
 				ChainID: "fixture", Record: makeLineageRecord(task, task.SubmittingAgent, true), LocalTask: true,
-				Sources: []lineageRecord{}, Derivatives: []lineageRecord{}, Signers: []string{},
+				Sources: []lineageRecord{sourceCopy}, Derivatives: []lineageRecord{}, Signers: []string{},
 			})
 		case "/v1/dashboard/memory/one/lineage":
 			inspection := inspections.Add(1)

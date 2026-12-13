@@ -11170,6 +11170,44 @@ async function trainingNetwork(page, ownerReview) {
   return { peer, writes };
 }
 
+test("copied memory reviews incoming choices only for a verified origin", async ({ page }) => {
+  await liveShell(page, r => r.fulfill({ json: evidenceGraph }));
+  const record = await mapFiling(page);
+  const { writes, peer } = await trainingNetwork(page);
+  let original = "first";
+  await page.route("**/dashboard/memory/*/lineage*", r => r.fulfill({ json: {
+    record, chain_id: "local", sources: [], derivatives: [], signers: [],
+    copy_origin: { chain_id: "west", memory_id: original },
+  } }));
+  await page.route("**/connections/west/sync", r => {
+    if (r.request().method() !== "GET") writes.push(r.request().method());
+    return r.fulfill({ json: {
+      remote_chain_id: "west", subscription_version: "saved",
+      subscribe_domains: [...Array.from({ length: 90 }, (_, i) => "a" + i), record.domain],
+    } });
+  });
+  await page.getByText("View source trail").click();
+  const check = page.getByRole("button", { name: "Review incoming copies" });
+  const editor = page.getByRole("dialog", { name: "Federation" });
+  peer.status = "revoked";
+  await check.press("Enter");
+  await expect(page.getByRole("region", { name: "Copy origin" })).toContainText("Couldn’t verify an active connection");
+  await expect(editor).toHaveCount(0);
+  peer.status = "active";
+  await check.press("Enter");
+  await expect(editor.getByRole("tab", { name: /What I receive/ })).toHaveAttribute("aria-selected", "true");
+  await expect(editor.getByLabel("Exact topic name")).toHaveValue(record.domain);
+  await expect(editor.getByLabel("Save synchronized copies of " + record.domain + " on this computer")).toBeChecked();
+  await editor.getByText("Return to source trail").click();
+  await expect(check).toBeFocused();
+  original = "replacement";
+  await check.press("Enter");
+  await expect(page.locator(".mx-trail").getByRole("alert")).toContainText("source trail changed");
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Copy origin" })).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 test("owner review checks the whole rule again before stopping only that agent", async ({ page }) => {
   await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
   const filing = await mapFiling(page);
