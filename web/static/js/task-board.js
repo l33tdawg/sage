@@ -1,5 +1,5 @@
 import { fetchTasks } from "./api.js?v=1";
-import { Evidence } from "./memory-evidence.js?v=1";
+import { Evidence, ExplorerLock } from "./memory-evidence.js?v=1";
 import { TaskOrder } from "./task-order.js?v=1";
 import { TaskDrop } from "./task-drop.js?v=1";
 import { TaskEdit } from "./task-edit.js?v=1";
@@ -258,6 +258,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
       <button ref=${refresh} aria-disabled=${!!state.loading} onClick=${() => !state.loading && reload.current()}>
         Refresh board
       </button>
+      <${ExplorerLock} />
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
     ${

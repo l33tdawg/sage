@@ -1,4 +1,5 @@
 // Driven by the macOS runtime harness after it verifies the process and origin.
+import { text } from "node:stream/consumers";
 import { chromium, expect } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 
@@ -6,6 +7,10 @@ const [, , origin, path, phase] = process.argv;
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) ||
     !path.includes("/sage-native-shell-macos-runtime.") ||
     !["install", "reinstall"].includes(phase)) throw Error("Expected a temporary installation");
+
+const encrypted = process.env.SAGE_CHECK_EXPLORER_LOCK === "1";
+const fixture = encrypted ? await text(process.stdin) : null;
+if (encrypted && !/^[a-f0-9]{64}$/.test(fixture)) throw Error("Missing test fixture");
 
 const browser = await chromium.launch();
 try {
@@ -16,6 +21,16 @@ try {
   // The installed shell may have already claimed first-run onboarding.
   await page.addLocatorHandler(button("Close setup"), (close) => close.click());
   page.setDefaultTimeout(12000);
+  async function unlock() {
+    const field = page.getByLabel("Vault passphrase", { exact: true });
+    await expect(field).toBeFocused();
+    await expect(button("Try v12")).toHaveCount(0);
+    // Avoid including input in a Playwright error report.
+    await field.fill(fixture).catch(() => { throw Error("Could not fill disposable secure field"); });
+    await field.press("Enter");
+    await expect(button("Lock CEREBRUM")).toBeVisible();
+  }
+  if (encrypted && phase === "reinstall") await unlock();
   await button("Try v12").click();
   const tour = button("Quick tour");
   await tour.press("Enter");
@@ -55,6 +70,26 @@ try {
   await expect(ownership).toBeVisible({ timeout: 20000 });
   await ownership.click();
   await expect(button("Open board card")).toBeVisible();
+  if (encrypted && phase === "reinstall") {
+    const dialog = page.locator("dialog").filter({ has: button("Open board card") }).last();
+    await dialog.getByRole("button", { name: "Lock CEREBRUM" }).press("Enter");
+    await expect(page.locator(".memory-explorer")).toHaveCount(0);
+    await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    await unlock();
+    await expect(button("Quick tour")).toBeVisible();
+    await expect(board).toHaveCount(0);
+    await button("Task board").click();
+    await expect(row).toContainText(id);
+    console.log("PASS: lock from ownership, unlock and reopen original task");
+  }
+  if (encrypted && phase === "install") {
+    const enabled = await page.evaluate(async value => {
+      const { enableLedger } = await import("/ui/js/api.js");
+      return (await enableLedger(value)).ok;
+    }, fixture);
+    expect(enabled).toBe(true);
+    console.log("Enabled encryption in disposable installed profile");
+  }
   console.log("PASS: installed daemon Explorer", phase);
 } finally {
   await browser.close();

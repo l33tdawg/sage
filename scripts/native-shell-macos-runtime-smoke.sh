@@ -14,6 +14,17 @@ if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
   exit 1
 fi
 
+# The test-only passphrase stays out of arguments, environment and diagnostics.
+unset explorer_fixture
+if [ "${SAGE_CHECK_EXPLORER_LOCK:-0}" = 1 ]; then
+  if [ "${SAGE_CHECK_EXPLORER_BROWSER:-0}" != 1 ] || [ "$#" != 2 ]; then
+    echo "Encrypted Explorer checks require the browser journey and a fresh profile" >&2
+    exit 1
+  fi
+  set +x
+  explorer_fixture=$(openssl rand -hex 32)
+fi
+
 BUNDLE_ROOT=$1
 EXPECTED_VERSION=$2
 BRIDGE_APP=${3:-}
@@ -542,7 +553,7 @@ if [ -n "${BRIDGE_APP}" ]; then check_board upgrade; fi
 check_explorer() {
   if [ "${SAGE_CHECK_EXPLORER_BROWSER:-0}" = 1 ]; then
     test -z "${BRIDGE_APP}"
-    node "$(dirname "$0")/../web/testdata/explorer-installed.mjs" \
+    printf '%s' "${explorer_fixture:-}" | node "$(dirname "$0")/../web/testdata/explorer-installed.mjs" \
       "${EXPECTED_UI_ORIGIN}" "${DIAGNOSTICS}/explorer.json" "$1"
   fi
 }
@@ -620,7 +631,7 @@ test "${REINSTALLED_GENERATION}" != "${STAGED_GENERATION}"
 if [ -n "${BRIDGE_APP}" ]; then check_board reinstall; fi
 test "$(process_path "${REINSTALLED_DAEMON_PID}")" = "${REINSTALLED_APP}/Contents/Resources/binaries/sage-gui"
 if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
-  "${SMOKE_ROOT}/explorer-ax" \
+  printf '%s' "${explorer_fixture:-}" | "${SMOKE_ROOT}/explorer-ax" \
     "${REINSTALLED_SHELL_PID}" "${REINSTALLED_EXECUTABLE}" reinstall
 fi
 check_explorer reinstall

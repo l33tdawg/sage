@@ -10,6 +10,13 @@ import {
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
+// A modal makes the toolbar inert. Keep the same lock action within reach.
+export const ExplorerLockContext = preact.createContext(null);
+export function ExplorerLock() {
+  const lock = preactHooks.useContext(ExplorerLockContext);
+  return lock && html`<button type="button" onClick=${lock}>Lock CEREBRUM</button>`;
+}
+
 export const TaskCardContext = preact.createContext(null);
 const labels = new Map([
   ["planned", "Planned"],
@@ -1752,6 +1759,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
         ${participant ? (network ? "Network conversation" : participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
       ${trail && !linked && !scope && html`<button onClick=${trail.back}>Back to source trail</button>`}
+      <${ExplorerLock} />
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
     ${linked && !scope && html`<button onClick=${previousTask}>Back to previous task</button>

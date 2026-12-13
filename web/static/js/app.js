@@ -13,7 +13,7 @@ import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { ExplorerTour } from './memory-tour.js?v=3';
 import { MemoryExplorer } from './memory-explorer.js?v=12';
-import { Evidence, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
+import { Evidence, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
@@ -16568,7 +16568,9 @@ function App() {
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
             ${page === 'explore' && html`
-                <${ExplorerPage} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
+                <${ExplorerLockContext.Provider} value=${isEncrypted ? requestLock : null}>
+                    <${ExplorerPage} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
+                </${ExplorerLockContext.Provider}>
                 ${explorerPanel === 'import' && html`<${ImportReview} sse=${sseRef.current} close=${()=>showPanel(null)} legacy=${()=>navigate('import')} />`}
                 ${explorerPanel === 'readings' && html`<${NodeHealth} sse=${sseRef.current} close=${()=>showPanel(null)}
                     cleanup=${CleanupSettings} maintenance=${()=>{ showPanel(null); setSettingsTabRequest(prev=>({tab:'maintenance', nonce:prev.nonce+1})); navigate('settings'); }}

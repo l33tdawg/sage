@@ -50,7 +50,7 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
             for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
                 guard let text = attribute(item, key) as? String else { continue }
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if ["Live activity", "Activity offline", "Pause display", "Resume display"].contains(name) {
+                if ["Unlock", "Live activity", "Activity offline", "Pause display", "Resume display"].contains(name) {
                     let expanded = attribute(item, kAXExpandedAttribute) as? Bool
                     let enabled = attribute(item, kAXEnabledAttribute) as? Bool
                     observations.insert("\(name) \(role) expanded=\(String(describing: expanded)) enabled=\(String(describing: enabled))")
@@ -103,6 +103,7 @@ func checkEnabled(_ name: String, pressed: Bool? = nil) {
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     }
+    print("Observed control states:", observations.sorted())
     fail("Expected an enabled installed app control: " + name)
 }
 
@@ -136,7 +137,56 @@ func press(_ name: String, dismissWelcome: Bool = false) {
     fail("Could not operate installed app control: " + name)
 }
 
-press("Try v12", dismissWelcome: true)
+func unlockFixture(_ value: String) {
+    let deadline = Date().addingTimeInterval(15)
+    while !app.isTerminated && Date() < deadline {
+        if let focused = attribute(root, kAXFocusedUIElementAttribute),
+           CFGetTypeID(focused) == AXUIElementGetTypeID() {
+            let field = focused as! AXUIElement
+            if attribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole {
+                guard find(["Try v12", "Quick tour", "Task board", "Open board card", "Back to ownership"]) == nil else {
+                    fail("Dashboard controls still visible while locked")
+                }
+                // WebKit accepts AXValue writes without firing the form's input
+                // event. Deliver text only to this verified shell's secure field.
+                let keys = Dictionary(uniqueKeysWithValues: zip("0123456789abcdef".utf16,
+                    [CGKeyCode](arrayLiteral: 29, 18, 19, 20, 21, 23, 22, 26, 28, 25, 0, 11, 8, 2, 14, 3)))
+                for unit in value.utf16 {
+                    guard let key = keys[unit], !app.isTerminated, app.isActive,
+                          let current = attribute(root, kAXFocusedUIElementAttribute),
+                          CFEqual(field, current),
+                          let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
+                          let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
+                    else { fail("Lost the disposable secure field") }
+                    var character = unit
+                    down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+                    down.postToPid(pid)
+                    up.postToPid(pid)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+                }
+                press("Unlock")
+                checkEnabled("Lock CEREBRUM")
+                return
+            }
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+    fail("Expected focused secure field in installed app")
+}
+
+if args[3] == "reinstall", ProcessInfo.processInfo.environment["SAGE_CHECK_EXPLORER_LOCK"] == "1" {
+    guard let fixture = readLine(), fixture.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+    else { fail("Missing disposable fixture") }
+    unlockFixture(fixture)
+    press("Try v12", dismissWelcome: true)
+    press("Task board")
+    press("View ownership")
+    checkEnabled("Open board card")
+    press("Lock CEREBRUM")
+    unlockFixture(fixture)
+} else {
+    press("Try v12", dismissWelcome: true)
+}
 checkEnabled("Quick tour")
 if args[3] == "reinstall" {
     checkEnabled("Switch to dark theme")

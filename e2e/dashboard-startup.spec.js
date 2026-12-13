@@ -60,6 +60,24 @@ test("a direct Explorer link skips the Home renderer", async ({ page }) => {
   expect(await page.evaluate(() => window.homeMounts)).toBe(0);
 });
 
+test("task board can lock without closing the dialog first", async ({ page }) => {
+  await open(page, "#/explore",
+    r => r.fulfill({ json: { done: true } }),
+    r => r.fulfill({ json: { auth_required: true, authenticated: true } }),
+  );
+  const pending = Promise.withResolvers();
+  await page.route("**/dashboard/auth/lock", r => pending.resolve(r));
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  await board.getByRole("button", { name: "Lock CEREBRUM" }).press("Enter");
+  const request = await pending.promise;
+  await expect(board).toHaveCount(0);
+  await expect(page.locator(".memory-explorer")).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("dashboard is hidden");
+  await request.fulfill({ json: { ok: true, locked: true } });
+  await expect(page.getByLabel("Vault passphrase")).toBeFocused();
+});
+
 test("lock hides the workspace before confirmation and keeps retry separate from unlock", async ({
   page,
 }) => {
