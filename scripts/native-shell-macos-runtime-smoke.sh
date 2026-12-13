@@ -550,9 +550,10 @@ check_explorer() {
 # Opt in on an unlocked desktop that already grants Accessibility access.
 # Keep headless package checks independent of the user's system preferences.
 if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
+  test -z "${BRIDGE_APP}"
   swiftc "$(dirname "$0")/native-shell-macos-explorer.swift" -o "${SMOKE_ROOT}/explorer-ax"
   "${SMOKE_ROOT}/explorer-ax" \
-    "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}"
+    "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" install
 fi
 
 check_explorer install
@@ -618,6 +619,10 @@ test "${REINSTALLED_GENERATION}" != "${FIRST_GENERATION}"
 test "${REINSTALLED_GENERATION}" != "${STAGED_GENERATION}"
 if [ -n "${BRIDGE_APP}" ]; then check_board reinstall; fi
 test "$(process_path "${REINSTALLED_DAEMON_PID}")" = "${REINSTALLED_APP}/Contents/Resources/binaries/sage-gui"
+if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
+  "${SMOKE_ROOT}/explorer-ax" \
+    "${REINSTALLED_SHELL_PID}" "${REINSTALLED_EXECUTABLE}" reinstall
+fi
 check_explorer reinstall
 
 stop_exact_pid "${REINSTALLED_SHELL_PID}" "${REINSTALLED_EXECUTABLE}"

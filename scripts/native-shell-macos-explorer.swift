@@ -9,7 +9,7 @@ func fail(_ message: String) -> Never {
 }
 
 let args = CommandLine.arguments
-guard args.count == 3, let pid = pid_t(args[1]), pid > 0,
+guard args.count == 4, ["install", "reinstall"].contains(args[3]), let pid = pid_t(args[1]), pid > 0,
       args[2].contains("/sage-native-shell-macos-runtime."),
       args[2].hasSuffix(".app/Contents/MacOS/sage-shell")
 else { fail("Expected the temporary installed shell process") }
@@ -45,7 +45,7 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
         let role = attribute(item, kAXRoleAttribute) as? String ?? "unknown"
         roles.insert(role)
         if role == kAXMenuBarRole { return }
-        if role == kAXButtonRole || role == kAXDisclosureTriangleRole || role == "AXSummary" {
+        if role == kAXButtonRole || role == "AXToggle" || role == kAXCheckBoxRole || role == kAXDisclosureTriangleRole || role == "AXSummary" {
             for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
                 guard let text = attribute(item, key) as? String else { continue }
                 let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,12 +91,13 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
     return nil
 }
 
-func checkEnabled(_ name: String) {
+func checkEnabled(_ name: String, pressed: Bool? = nil) {
     let deadline = Date().addingTimeInterval(10)
     while !app.isTerminated && Date() < deadline {
         if let (_, element) = find([name]),
-           attribute(element, kAXEnabledAttribute) as? Bool == true {
-            print("Verified enabled: " + name)
+           attribute(element, kAXEnabledAttribute) as? Bool == true,
+           pressed == nil || attribute(element, kAXValueAttribute) as? Bool == pressed {
+            print("Verified enabled: " + name + (pressed == true ? " (pressed)" : ""))
             return
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
@@ -123,6 +124,12 @@ func press(_ name: String, dismissWelcome: Bool = false) {
 
 press("Try v12", dismissWelcome: true)
 checkEnabled("Quick tour")
+if args[3] == "reinstall" {
+    checkEnabled("Switch to dark theme")
+    checkEnabled("Large text", pressed: true)
+    print("Verified installed display preferences after reinstall")
+    exit(0)
+}
 press("Live activity", dismissWelcome: true)
 press("Pause display")
 checkEnabled("Live activity · Display paused")
@@ -135,5 +142,9 @@ press("Next")
 // Back is disabled on the first step.
 checkEnabled("Back")
 press("End tour")
+press("Large text")
+checkEnabled("Large text", pressed: true)
+press("Switch to light theme")
+checkEnabled("Switch to dark theme")
 press("Home")
 checkEnabled("Try v12")
