@@ -20096,7 +20096,7 @@ function FederationPage({ navigation, target, sse } = {}) {
                 <summary>
                     <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
                 </summary>
-                <${FederationConnectome} Tour=${ExplorerTour} LocalMessages=${LocalAgentMessages} sse=${sse}
+                <${FederationConnectome} Tour=${ExplorerTour} Evidence=${Evidence} LocalMessages=${LocalAgentMessages} sse=${sse}
                     connections=${liveConns} visibilityRules=${fedSummaries} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
                     enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
                     onManage=${(conn, review) => {

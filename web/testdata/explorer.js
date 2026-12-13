@@ -431,6 +431,16 @@
       networkBoard.querySelector(".fc-activity-row").textContent.includes("Failure time unavailable"));
     logFilter.value = "";
     logFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    const trafficHistory = await until("conversation from an incoming activity row", () => tool("View retained conversation"));
+    trafficHistory.focus();
+    trafficHistory.click();
+    const retainedDialog = await until("history checked separately from activity", () => {
+      const dialog = networkBoard.querySelector(".mx-evidence");
+      return dialog?.textContent.includes("Network · south") && dialog.textContent.includes("Southern report") &&
+        dialog.textContent.includes("not a specific message") && dialog;
+    });
+    retainedDialog.close();
+    await until("focus returns to the activity row", () => document.activeElement === trafficHistory);
     const satellite = await until("federation lattice", () => networkBoard.querySelectorAll(".fc-core-hit")[1]);
     satellite.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await until("focused network and matched operator", () =>

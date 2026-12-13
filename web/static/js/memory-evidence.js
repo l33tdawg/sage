@@ -1899,6 +1899,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       !state.failed &&
       html`<p>Local agent · ${participant.agent_id}</p>
         ${network && html`<p>Remote agent · ${participant.peer_id}<br/>Network · ${participant.remote_chain_id}</p>
+          ${request.fromTraffic && html`<small>The activity identifies a conversation, not a specific message. Check the message ID and times.</small>`}
           <small>Both directions on this SAGE, including earlier exchanges. This history doesn’t tell you whether the networks are still connected.</small>`}
         <small
           >Retained history only. Opening a message doesn’t claim it or mark it

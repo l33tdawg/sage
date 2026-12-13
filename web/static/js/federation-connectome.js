@@ -312,7 +312,7 @@ function Traffic({ items }) {
     </svg>`;
 }
 
-export function FederationConnectome({ Tour, LocalMessages, sse, connections, visibilityRules, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
+export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, connections, visibilityRules, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
     const html = window.html;
     const { useState, useEffect, useRef, useMemo } = preactHooks;
     const [directories, setDirectories] = useState({});
@@ -392,6 +392,28 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     const [expandedLog, expandLog] = useState(false);
     const [delivery, chooseDelivery] = useState('');
     const logFilter = useRef();
+    const [history, showHistory] = useState(null);
+    const historyTrigger = useRef();
+    function closeHistory() {
+        showHistory(null);
+        const opener = historyTrigger.current;
+        historyTrigger.current = null;
+        requestAnimationFrame(() => {
+            if (!document.hidden && document.activeElement === document.body)
+                (opener?.isConnected ? opener : logFilter.current)?.focus();
+        });
+    }
+    // A rolling status window is not a permission check. Keep the independent
+    // history read stable when a row moves, changes status or ages out.
+    preactHooks.useLayoutEffect(() => {
+        if (!history) return;
+        const off = ['access', 'recovery'].map(name => sse?.on(name, closeHistory));
+        document.addEventListener('visibilitychange', closeHistory);
+        return () => {
+            off.forEach(stop => stop?.());
+            document.removeEventListener('visibilitychange', closeHistory);
+        };
+    }, [history, sse]);
     const pageSize = 6;
     const lastPage = Math.max(0, Math.ceil(connections.length / pageSize) - 1);
     const activePage = Math.min(page, lastPage);
@@ -442,6 +464,10 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
         };
     }, [chainsKey, cursorKey, enabled]);
     const streamScope = JSON.stringify(connections.map(c => connectionKey(localChain, c)));
+    const historyActive = history && enabled && connections.some(c => connectionKey(localChain, c) === history.connection);
+    preactHooks.useLayoutEffect(() => {
+        if (history && !historyActive) closeHistory();
+    }, [history, historyActive]);
     preactHooks.useLayoutEffect(() => {
         const clearActivity = () => { activitySeen.current = null; setPulses([]); setActivity([]); };
         clearActivity();
@@ -810,6 +836,9 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
                 const inbound = item.direction === 'inbound';
                 const peer = nodes.slice(1).find(n => n.id === item.chain_id);
                 const remoteID = inbound ? item.source : item.target;
+                const localID = inbound ? item.target : item.source;
+                const hasPair = [localID, remoteID, item.chain_id].every(id =>
+                    typeof id === 'string' && id.length > 0 && id === id.trim());
                 const agent = peer?.loadedAgents.find(a => remoteID && a.agent_id === remoteID);
                 const network = connections.find(c => c.remote_chain_id === item.chain_id);
                 const pair = activityNodes(item);
@@ -826,11 +855,21 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
                         select(peer, agent);
                     }}>${agent ? 'Inspect ' + agentLabel(agent) : 'Inspect network'}</button>`
                         : html`<small>Network on another page</small>`}
+                    ${Evidence && hasPair && html`<button class="fc-inspect-traffic" type="button"
+                        aria-label=${'View retained conversation · ' + activityLabel(item) + ' · ' + item.chain_id + ' · ' + new Date(item.at).toLocaleString()}
+                        onClick=${event => {
+                            historyTrigger.current = event.currentTarget;
+                            showHistory({ connection: connectionKey(localChain, network), kind: 'messages', fromTraffic: true,
+                                participant: { direction: 'network', agent_id: localID, peer_id: remoteID, remote_chain_id: item.chain_id } });
+                        }}>View retained conversation</button>`}
                 </div>`;
             })}
             ${!logRows.length && html`<p class="muted">${streamState !== 'Live' ? 'Waiting for activity status…' :
                 delivery ? 'No recent records with this status.' : 'No recent activity in this view.'}</p>`}</div>
         </aside></div>
+        ${historyActive && html`<div class="memory-explorer mx-board-overlay">
+            <${Evidence} request=${history} records=${[]} sse=${sse} close=${closeHistory} />
+        </div>`}
         ${tour && Tour && html`<div class="memory-explorer mx-board-overlay">
             <${Tour} board=${board} trigger=${tourTrigger} close=${() => setTour(false)} />
         </div>`}

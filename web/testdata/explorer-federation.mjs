@@ -18,6 +18,24 @@ try {
     await explore.press("Enter");
     const board = page.locator(".fed-connectome");
     await board.getByRole("button", { name: "List", exact: true }).click();
+    const log = board.locator(".fc-activity");
+    for (const state of ["received", "delivered"]) {
+      await log.getByLabel("Filter message log").selectOption(state);
+      const shortcut = log.getByRole("button", { name: /View retained conversation/ });
+      await expect(shortcut).toHaveCount(1);
+      await shortcut.press("Enter");
+      const thread = board.getByRole("dialog", {name:"Network conversation"});
+      await expect(thread).toContainText("Local agent · " + agent);
+      await expect(thread).toContainText("Remote agent · " + other);
+      await expect(thread).toContainText("Network · " + chain);
+      await expect(thread).toContainText("not a specific message");
+      await expect(thread.locator("summary")).toHaveCount(1);
+      await thread.locator("summary").press("Enter");
+      await expect(thread).toContainText("completed exactly once after restart");
+      await expect(thread).not.toContainText("local discussion");
+      await page.keyboard.press("Escape");
+      await expect(shortcut).toBeFocused();
+    }
     const remote = board.locator(".fc-list section").filter({ hasText: chain });
     await remote.locator(".fc-list-agent").filter({ hasText: direction === "sent" ? "target-agent" : "source-agent" }).press("Enter");
     await expect(board.getByLabel("Exact message address")).toHaveValue(other + "@" + chain);

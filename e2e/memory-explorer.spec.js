@@ -7354,6 +7354,46 @@ async function openSharingEditor(
   return { button, writes, withdraw: () => (offered = false) };
 }
 
+test("traffic history rechecks the pair and survives log eviction without switching agents", async ({page}) => {
+  const { writes } = await openSharingEditor(page, []);
+  await page.locator("summary").filter({hasText:"Explore agents"}).click();
+  const board = page.locator(".fed-connectome");
+  const reads = [];
+  let denied = false;
+  await page.route("**/dashboard/pipeline?**", r => {
+    const q = new URL(r.request().url()).searchParams;
+    const participant = Object.fromEntries(["agent_id","direction","peer_id","remote_chain_id"].map(k => [k,q.get(k)]));
+    reads.push(participant);
+    return denied ? r.fulfill({status:403}) : r.fulfill({json:{participant, has_more:false,
+      items:[{pipe_id:"saved",from_agent:"local",to_agent:"other",destination_chain_id:"south",
+        payload:"Retained conversation",status:"pending",created_at:"2026-01-01T00:00:00Z"}]}});
+  });
+  const emit = source => page.evaluate(source => {
+    const items = source ? [{id:"transport",direction:"inbound",kind:"result",state:"received",
+      chain_id:"south",source,target:"local",at:new Date().toISOString()}] : [];
+    window.feed.dispatchEvent(new MessageEvent("federation_activity",{data:JSON.stringify({items})}));
+  }, source);
+  await emit("other");
+  const shortcut = board.getByRole("button",{name:/View retained conversation/});
+  await expect(shortcut).toBeVisible();
+  expect(reads).toEqual([]);
+  await shortcut.press("Enter");
+  const dialog = board.getByRole("dialog",{name:"Network conversation"});
+  await expect(dialog).toContainText("Retained conversation");
+  expect(reads[0]).toEqual({agent_id:"local",peer_id:"other",remote_chain_id:"south",direction:"network"});
+  await emit(null);
+  await expect(board.locator(".fc-activity-row")).toHaveCount(0);
+  await expect(dialog).toContainText("Remote agent · other");
+  await page.keyboard.press("Escape");
+  await expect(board.getByLabel("Filter message log")).toBeFocused();
+  denied = true;
+  await emit("other");
+  await shortcut.press("Enter");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Retained conversation");
+  expect(writes).toEqual([]);
+});
+
 test("network tour fits a narrow screen and returns to the unchanged board", async ({ page }) => {
   const { writes } = await openSharingEditor(page, []);
   await page.setViewportSize({ width: 360, height: 560 });
