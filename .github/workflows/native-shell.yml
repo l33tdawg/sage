@@ -3,6 +3,8 @@ name: Native shell quality
 on:
   pull_request:
     paths:
+      - "cmd/sage-tray/**"
+      - "scripts/test-dock-menu.sh"
       - "desktop/sage-shell/**"
       - "internal/shellcontrol/**"
       - "internal/**"
@@ -35,6 +37,8 @@ on:
   push:
     branches: [main]
     paths:
+      - "cmd/sage-tray/**"
+      - "scripts/test-dock-menu.sh"
       - "desktop/sage-shell/**"
       - "internal/shellcontrol/**"
       - "internal/**"
@@ -97,6 +101,9 @@ jobs:
       - name: Type-check legacy macOS tray launcher
         if: runner.os == 'macOS'
         run: swiftc -typecheck -framework Cocoa cmd/sage-tray/main.swift
+      - name: Exercise macOS Dock controls with disposable processes
+        if: runner.os == 'macOS'
+        run: bash scripts/test-dock-menu.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

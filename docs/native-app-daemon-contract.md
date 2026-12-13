@@ -139,3 +139,15 @@ daemon the fallback remains withheld until startup proof succeeds, unless the
 child's dedicated lock-contention exit proves that an existing daemon won the
 race. Window close and explicit "Stop SAGE node" remain separate operations;
 SSCP/1 provides no stop operation.
+
+The separate macOS Dock app offers Stop and Restart only for its own
+running child. Each command targets the process shown when the menu opened.
+After Stop, clicking the Dock icon asks before starting again. A pending
+restart or health check during startup does not offer a second Start.
+For a service already running elsewhere, the menu offers Open CEREBRUM
+and Quit Dock App Only. This menu distinction does not disable the Dock
+app’s existing health and CPU monitoring of adopted services.
+
+On macOS, `bash scripts/test-dock-menu.sh` exercises the delegate with
+AppKit menus and temporary child processes. It does not exercise the
+installed Dock icon, VoiceOver or a live connection between the two apps.

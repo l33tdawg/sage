@@ -1763,10 +1763,7 @@ test('contextual help escapes clipped rows and stays inside a narrow viewport', 
 });
 
 test('macOS tray focuses an existing CEREBRUM tab before opening a new one', () => {
-    const launch = traySource.slice(
-        traySource.indexOf('func applicationDidFinishLaunching'),
-        traySource.indexOf('// Clicking dock icon'),
-    );
+    const launch = traySource.match(/func applicationDidFinishLaunching[\s\S]+?\n    \}/)?.[0] || '';
     const reopen = traySource.match(/func applicationShouldHandleReopen[\s\S]+?\n    \}/)?.[0] || '';
     const open = traySource.match(/private func openDashboardOnce\(\)[\s\S]+?\n    \}/)?.[0] || '';
     assert.match(launch, /self\.openDashboard\(\)/,

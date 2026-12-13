@@ -32,6 +32,10 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
     await expect(heading).toHaveText(title);
     await expect(heading).toBeFocused();
     await expect(page).toHaveTitle(title + " · SAGE");
+    if (state === "unavailable") {
+      await expect(page.getByText(/SAGE is running outside this app/)).toBeVisible();
+      await expect(page.getByText(/Don’t start a second copy/)).toBeVisible();
+    }
     await expect(page.locator("details[open], input, a:visible")).toHaveCount(
       0,
     );

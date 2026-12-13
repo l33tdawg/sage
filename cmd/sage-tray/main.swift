@@ -31,7 +31,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private var lastCPUTimeSeconds: Double?
     private var lastCPUWallSample: Date?
     private var serverStopIntent: ServerStopIntent = .none
-    private var operatorStoppedServer = false
+    private var checkingForServer = false
     private var terminationRequestedPID: Int32?
     private var pendingServerRestart: DispatchWorkItem?
     private var stableServerReset: DispatchWorkItem?
@@ -83,57 +83,78 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    // Clicking dock icon when app is already running → open dashboard
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if operatorStoppedServer ||
-            (serverProcess == nil && !adoptedExternalServer &&
-             !awaitingExternalServer && !recoveringInstanceLock) {
-            consecutiveServerFailures = 0
-            startOrAdoptServer()
-            return false
+    private enum DockState {
+        case stopped, running, external, checking, stopping, restarting
+    }
+
+    private var dockState: DockState {
+        if isTerminating || serverStopIntent == .operatorStop { return .stopping }
+        if recoveringInstanceLock || pendingServerRestart != nil || serverStopIntent != .none {
+            return .restarting
         }
-        openDashboard()
+        if checkingForServer || awaitingExternalServer { return .checking }
+        if adoptedExternalServer { return .external }
+        guard let process = serverProcess else { return .stopped }
+        // Wait for serverDidExit to decide whether a retry is due.
+        return process.isRunning ? .running : .checking
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        switch dockState {
+        case .running, .external:
+            openDashboard()
+        case .stopped:
+            let alert = NSAlert()
+            alert.messageText = "SAGE is stopped"
+            alert.informativeText = "Start SAGE to use CEREBRUM on this Mac."
+            alert.addButton(withTitle: "Start SAGE")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn { startServerFromMenu() }
+        default:
+            break
+        }
         return false
     }
 
-    // Right-click dock menu
     @objc func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        let state = dockState
 
-        let dashItem = NSMenuItem(title: "Open CEREBRUM", action: #selector(openDashboard), keyEquivalent: "")
-        dashItem.target = self
-        menu.addItem(dashItem)
+        func add(_ title: String, _ action: Selector? = nil, process: Process? = nil, help: String? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = process
+            item.isEnabled = action != nil
+            item.toolTip = help
+            menu.addItem(item)
+        }
 
-        let running = serverProcess?.isRunning == true
-        let serverItem = NSMenuItem(
-            title: running ? "Stop SAGE" : "Start SAGE",
-            action: #selector(toggleServerFromMenu),
-            keyEquivalent: ""
-        )
-        serverItem.target = self
-        serverItem.isEnabled = !adoptedExternalServer
-        menu.addItem(serverItem)
-
-        if running && !adoptedExternalServer {
-            let restartItem = NSMenuItem(
-                title: "Restart SAGE",
-                action: #selector(restartServerFromMenu),
-                keyEquivalent: ""
-            )
-            restartItem.target = self
-            menu.addItem(restartItem)
+        let available = state == .running || state == .external
+        add("Open CEREBRUM", available ? #selector(openDashboard) : nil)
+        switch state {
+        case .stopped:
+            add("Start SAGE", #selector(startServerFromMenu))
+        case .running:
+            add("Stop SAGE", #selector(stopServerFromMenu(_:)), process: serverProcess,
+                help: "Agents using this SAGE will lose access until you start it again.")
+            add("Restart SAGE", #selector(restartServerFromMenu(_:)), process: serverProcess,
+                help: "Briefly interrupt access for agents using this SAGE.")
+        case .external:
+            add("SAGE is running outside this app", help: "To stop or restart SAGE, use the app that started it.")
+        case .checking: add("Checking for SAGE…")
+        case .stopping: add("Stopping SAGE…")
+        case .restarting: add("Restarting SAGE…")
         }
 
         menu.addItem(NSMenuItem.separator())
 
-        let logItem = NSMenuItem(title: "Show Log", action: #selector(showLog), keyEquivalent: "")
-        logItem.target = self
-        menu.addItem(logItem)
-
-        let quitItem = NSMenuItem(title: "Quit SAGE", action: #selector(quitFromMenu), keyEquivalent: "")
-        quitItem.target = self
-        menu.addItem(quitItem)
-
+        add("Show Log", #selector(showLog))
+        if state == .external {
+            add("Quit Dock App Only", #selector(quitDockOnly))
+        } else {
+            add("Quit SAGE", #selector(quitFromMenu))
+        }
         return menu
     }
 
@@ -184,6 +205,8 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     // MARK: - Server Management
 
     private func startOrAdoptServer() {
+        guard dockState == .stopped else { return }
+        checkingForServer = true
         probeServerHealth { [weak self] healthy in
             DispatchQueue.main.async {
                 guard let self, !self.isTerminating else { return }
@@ -214,6 +237,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     }
 
     func startServer() {
+        checkingForServer = false
         pendingServerRestart?.cancel()
         pendingServerRestart = nil
         stableServerReset?.cancel()
@@ -223,7 +247,6 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         awaitingExternalServer = false
         conflictAlertShown = false
         serverStopIntent = .none
-        operatorStoppedServer = false
         terminationRequestedPID = nil
         resetCPUTracking()
 
@@ -288,20 +311,17 @@ class SAGEApp: NSObject, NSApplicationDelegate {
 
         guard !isTerminating else { return }
         if exitIntent == .operatorStop {
-            operatorStoppedServer = true
             appendServerLog("daemon stopped by operator; automatic restart is disabled")
             return
         }
         if exitIntent == .none &&
             process.terminationReason == .uncaughtSignal &&
             (process.terminationStatus == SIGTERM || process.terminationStatus == SIGINT) {
-            operatorStoppedServer = true
             appendServerLog(
                 "daemon received an external stop signal; leaving it stopped instead of respawning"
             )
             return
         }
-        operatorStoppedServer = false
         if process.terminationStatus == 73 {
             appendServerLog("another SAGE daemon already owns the instance lock; checking whether it can be adopted")
             beginAdoptionPolling()
@@ -310,36 +330,25 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         scheduleServerRestart(afterFailure: exitIntent != .operatorRestart)
     }
 
-    @objc private func toggleServerFromMenu() {
-        if let process = serverProcess, process.isRunning {
-            operatorStoppedServer = true
-            serverStopIntent = .operatorStop
-            requestTermination(of: process, reason: "operator stop")
-            return
-        }
-        if adoptedExternalServer {
-            let alert = NSAlert()
-            alert.messageText = "SAGE was started outside the tray"
-            alert.informativeText = "Stop it from the process that launched it, then reopen SAGE."
-            alert.alertStyle = .informational
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
-            return
-        }
+    @objc private func startServerFromMenu() {
+        guard dockState == .stopped else { return }
         consecutiveServerFailures = 0
         startOrAdoptServer()
     }
 
-    @objc private func restartServerFromMenu() {
-        guard let process = serverProcess, process.isRunning else {
-            consecutiveServerFailures = 0
-            startOrAdoptServer()
-            return
-        }
-        guard !adoptedExternalServer else { return }
-        operatorStoppedServer = false
-        serverStopIntent = .operatorRestart
-        requestTermination(of: process, reason: "operator restart")
+    @objc private func stopServerFromMenu(_ item: NSMenuItem) {
+        guard let process = item.representedObject as? Process else { return }
+        requestTermination(of: process, intent: .operatorStop, reason: "operator stop")
+    }
+
+    @objc private func restartServerFromMenu(_ item: NSMenuItem) {
+        guard let process = item.representedObject as? Process else { return }
+        requestTermination(of: process, intent: .operatorRestart, reason: "operator restart")
+    }
+
+    @objc private func quitDockOnly() {
+        guard dockState == .external else { return }
+        NSApp.terminate(nil)
     }
 
     @objc private func quitFromMenu() {
@@ -378,6 +387,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     }
 
     private func adoptExternalServer() {
+        checkingForServer = false
         awaitingExternalServer = false
         adoptedExternalServer = true
         adoptedExternalServerPID = nil
@@ -489,11 +499,11 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     private func scheduleServerRestart(afterFailure: Bool) {
         guard !isTerminating else { return }
         pendingServerRestart?.cancel()
+        pendingServerRestart = nil
         if afterFailure {
             consecutiveServerFailures += 1
         }
         guard consecutiveServerFailures <= maximumAutomaticRestarts else {
-            operatorStoppedServer = true
             appendServerLog(
                 "daemon restart budget exhausted after \(maximumAutomaticRestarts) attempts; leaving SAGE stopped"
             )
@@ -713,8 +723,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
                 if adoptedExternalServer {
                     recoverUnresponsiveInstanceLock(reason: "sustained CPU on adopted daemon")
                 } else if let process, serverProcess === process, process.isRunning {
-                    serverStopIntent = .supervisedRestart
-                    requestTermination(of: process, reason: "sustained CPU")
+                    requestTermination(of: process, intent: .supervisedRestart, reason: "sustained CPU")
                 }
             }
             return
@@ -768,10 +777,11 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         lastCPUWallSample = nil
     }
 
-    private func requestTermination(of process: Process, reason: String) {
-        guard serverProcess === process, process.isRunning, !isTerminating else { return }
+    private func requestTermination(of process: Process, intent: ServerStopIntent, reason: String) {
+        guard serverProcess === process, dockState == .running else { return }
         let pid = process.processIdentifier
         guard terminationRequestedPID != pid else { return }
+        serverStopIntent = intent
         terminationRequestedPID = pid
         unhealthySince = nil
         appendServerLog("asking daemon pid \(pid) to stop (\(reason))")
@@ -820,16 +830,16 @@ class SAGEApp: NSObject, NSApplicationDelegate {
                 ) { [weak self] stopped in
                     DispatchQueue.main.async {
                         guard let self else { return }
-                        self.recoveringInstanceLock = false
                         guard stopped else {
+                            self.recoveringInstanceLock = false
                             self.showLockRecoveryFailureAlert()
                             return
                         }
                         self.consecutiveServerFailures = 0
-                        self.operatorStoppedServer = false
                         self.appendServerLog("instance lock released; starting a fresh SAGE daemon")
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                             guard let self, !self.isTerminating else { return }
+                            self.recoveringInstanceLock = false
                             self.startServer()
                         }
                     }
@@ -970,8 +980,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
         appendServerLog(
             "daemon pid \(process.processIdentifier) did not recover after \(Int(unhealthyRestartGrace))s; terminating it so the supervisor can restart"
         )
-        serverStopIntent = .supervisedRestart
-        requestTermination(of: process, reason: "unresponsive health probe")
+        requestTermination(of: process, intent: .supervisedRestart, reason: "unresponsive health probe")
     }
 
     private func appendServerLog(_ message: String) {
@@ -1015,6 +1024,7 @@ class SAGEApp: NSObject, NSApplicationDelegate {
     }
 
     @objc func openDashboard() {
+        guard dockState != .stopped && dockState != .stopping else { return }
         dashboardOpenQueue.async { [weak self] in
             self?.openDashboardOnce()
         }
