@@ -23,6 +23,9 @@
   "bundle": {
     "active": true,
     "category": "Productivity",
+    "macOS": {
+      "entitlements": "Entitlements.plist"
+    },
     "copyright": "Copyright 2026 Dhillon Andrew Kannabhiran",
     "resources": [
       "binaries/*"

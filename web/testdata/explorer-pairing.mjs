@@ -34,6 +34,47 @@ async function transfer(from, to) {
   await to.getByLabel("Paste a federation connection code").fill(value);
   await button(to, "Use this code").click();
 }
+// Present the other fixture's rendered QR as a video track. No real camera,
+// clipboard or external image service participates in either direction.
+async function scan(from, to) {
+  await button(from, "Enlarge connection QR code").click();
+  const qr = from.locator(".fed-qr-lightbox-canvas canvas");
+  await qr.waitFor({ state: "attached" });
+  const image = await qr.evaluate((el) => el.toDataURL());
+  await from.keyboard.press("Escape");
+  await to.evaluate(async (image) => {
+    const img = new Image();
+    img.src = image;
+    await img.decode();
+    const frame = document.createElement("canvas");
+    frame.width = frame.height = img.width + 100;
+    const ctx = frame.getContext("2d");
+    const stream = frame.captureStream(10);
+    window.fixtureTrack = stream.getVideoTracks()[0];
+    const draw = () => {
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, frame.width, frame.height);
+      ctx.drawImage(img, 50, 50);
+    };
+    draw();
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: async () => {
+          setTimeout(draw, 100);
+          return stream;
+        },
+      },
+    });
+    // Exercise the fallback when the native decoder exists but fails.
+    window.BarcodeDetector = class {
+      detect() {
+        throw Error("Unavailable");
+      }
+    };
+  }, image);
+  await button(to, "Scan with camera").press("Enter");
+  await to.waitForFunction(() => window.fixtureTrack.readyState === "ended");
+}
 async function compare(from, to, name) {
   const field = to.getByLabel("Type the number on their screen");
   await field.waitFor();
@@ -47,10 +88,10 @@ async function compare(from, to, name) {
   );
   await approve.click();
 }
-async function completePairing(host, guest) {
+async function completePairing(host, guest, exchange = transfer) {
   await button(host, "Show connection code").click();
-  await transfer(host, guest);
-  await transfer(guest, host);
+  await exchange(host, guest);
+  await exchange(guest, host);
   await host.getByText(/Waiting for their request/).waitFor();
   await button(guest, /They used my code/).click();
   await compare(guest, host, /Yes, they match/);
@@ -192,7 +233,7 @@ try {
   const guest = await open(process.argv[3]);
   await button(host, /Create a connection code/).click();
   await button(guest, /I have a connection code/).click();
-  await completePairing(host, guest);
+  await completePairing(host, guest, scan);
   await checkpoint("paired");
   await checkSharing(host, guest);
   const revoke = button(host, "Revoke trust…");

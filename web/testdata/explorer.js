@@ -441,6 +441,60 @@
       !find("aside blockquote").textContent.includes("Original finding")
     )
       throw Error("Selection lost after setup");
+    // Simulate denial without ever invoking the computer's camera.
+    const media = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: async () => {
+          throw Error("No fixture camera");
+        },
+      },
+    });
+    const containing = (text) =>
+      [...document.querySelectorAll("button")].find(
+        (el) => el.textContent.includes(text) && !el.disabled,
+      );
+    try {
+      find('[data-tour="connect"]').click();
+      (
+        await until("pair networks", () =>
+          containing("Pair independent SAGE networks"),
+        )
+      ).click();
+      (
+        await until("choose guest", () =>
+          containing("I have a connection code"),
+        )
+      ).click();
+      (
+        await until("request fixture camera", () => button("Scan with camera"))
+      ).click();
+      await until(
+        "camera denial and paste focus",
+        () =>
+          document.activeElement.matches(".fed-paste") &&
+          find("#fed-camera-status")?.textContent.includes(
+            "Camera unavailable",
+          ),
+      );
+      find(".fed-scan button").click();
+      await until(
+        "return to camera choice",
+        () => document.activeElement === button("Scan with camera"),
+      );
+      find(".mx-federation .fed-back").click();
+      (
+        await until("return to explorer", () => button("Return to map"))
+      ).click();
+      await until(
+        "pairing focus return",
+        () => document.activeElement === find('[data-tour="connect"]'),
+      );
+    } finally {
+      if (media) Object.defineProperty(navigator, "mediaDevices", media);
+      else delete navigator.mediaDevices;
+    }
     find('[data-tour="connect"]').click();
     (
       await until("check activity", () => button("Check agent activity"))

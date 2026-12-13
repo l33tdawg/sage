@@ -16582,92 +16582,139 @@ function FedQr({ text, size = 220, caption }) {
 
 // FedScanInput - get a connection code from the peer: live camera scan (Chrome's
 // native BarcodeDetector, jsQR fallback) OR paste. Both feed the same handler.
-// A camera-denied path silently offers paste (never a weaker default).
 function FedScanInput({ onValue, busy }) {
     const videoRef = useRef(null);
-    const streamRef = useRef(null);
-    const rafRef = useRef(null);
-    const activeRef = useRef(false); // true only while the camera view is live
-    const [mode, setMode] = useState('choose'); // choose | camera | paste
+    const inputRef = useRef(null);
+    const choiceRef = useRef(null);
+    const attempt = useRef(null);
+    const submit = useRef(onValue);
+    const [mode, setMode] = useState('choose');
     const [pasted, setPasted] = useState('');
     const [camErr, setCamErr] = useState('');
+    const [ready, setReady] = useState(false);
 
+    // Permission, video playback and barcode detection can each settle after
+    // cancellation, including while another scan is already in progress.
     const stop = () => {
-        activeRef.current = false;
-        if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        const scan = attempt.current;
+        if (!scan) return;
+        attempt.current = null;
+        cancelAnimationFrame(scan.frame);
+        scan.stream?.getTracks().forEach(t => t.stop());
+        if (videoRef.current) videoRef.current.srcObject = null;
     };
-    useEffect(() => () => stop(), []);
+    const choose = () => {
+        stop();
+        setPasted('');
+        setCamErr('');
+        setMode('choose');
+    };
+    const paste = (message = '') => {
+        stop();
+        setCamErr(message);
+        setMode('paste');
+    };
+    useLayoutEffect(() => stop, []);
+    useLayoutEffect(() => {
+        submit.current = onValue;
+        if (busy && attempt.current) choose();
+    }, [busy, onValue]);
+    useLayoutEffect(() => {
+        // Let the wizard focus its heading on initial entry.
+        if (mode !== 'choose' || choiceRef.current) inputRef.current?.focus();
+        choiceRef.current = mode;
+    }, [mode]);
 
     const startCamera = async () => {
-        setCamErr(''); setMode('camera'); activeRef.current = true;
+        stop();
+        const scan = {};
+        attempt.current = scan;
+        const current = () => attempt.current === scan;
+        const fallback = () => {
+            if (current()) paste('Camera unavailable. Paste the connection code instead.');
+        };
+        setReady(false);
+        setMode('camera');
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-            // If the user cancelled / navigated away WHILE the permission prompt
-            // was open, stop() already ran (activeRef=false) but this stream was
-            // granted afterwards - release it now so the camera light goes off.
-            if (!activeRef.current) { stream.getTracks().forEach(t => t.stop()); return; }
-            streamRef.current = stream;
+            if (!current()) { stream.getTracks().forEach(t => t.stop()); return; }
+            scan.stream = stream;
             const v = videoRef.current;
-            if (!v) { stream.getTracks().forEach(t => t.stop()); return; }
-            v.srcObject = stream; await v.play();
-            let detector = null;
+            if (!v || !stream.getVideoTracks().length) return fallback();
+            stream.getVideoTracks().forEach(t => t.addEventListener('ended', fallback, { once: true }));
+            v.srcObject = stream;
+            await v.play();
+            if (!current()) return;
+            setReady(true);
+            let detector;
             if ('BarcodeDetector' in window) {
-                try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+                try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch {}
             }
             const canvas = document.createElement('canvas');
             const scanLoop = async () => {
-                if (!streamRef.current || !videoRef.current) return;
-                try {
-                    let value = null;
-                    if (detector) {
-                        const codes = await detector.detect(videoRef.current);
-                        if (codes && codes.length) value = codes[0].rawValue;
-                    } else if (window.jsQR && v.videoWidth) {
-                        canvas.width = v.videoWidth; canvas.height = v.videoHeight;
-                        const ctx = canvas.getContext('2d');
-                        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-                        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                        const r = window.jsQR(img.data, img.width, img.height);
-                        if (r) value = r.data;
+                if (!current()) return;
+                let value;
+                if (detector) {
+                    try {
+                        const codes = await detector.detect(v);
+                        value = codes[0]?.rawValue;
+                    } catch {
+                        detector = null; // Try the bundled decoder on this frame.
                     }
-                    if (value) { stop(); onValue(value, 'camera'); return; }
-                } catch (e) {}
-                rafRef.current = requestAnimationFrame(scanLoop);
+                    if (!current()) return;
+                }
+                if (!detector) {
+                    if (!window.jsQR) return fallback();
+                    if (v.videoWidth && v.videoHeight) {
+                        try {
+                            const scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+                            canvas.width = Math.round(v.videoWidth * scale);
+                            canvas.height = Math.round(v.videoHeight * scale);
+                            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                            ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+                            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                            value = window.jsQR(img.data, img.width, img.height)?.data;
+                        } catch { return fallback(); }
+                    }
+                }
+                if (value) {
+                    choose();
+                    submit.current(value, 'camera');
+                    return;
+                }
+                scan.frame = requestAnimationFrame(scanLoop);
             };
-            rafRef.current = requestAnimationFrame(scanLoop);
-        } catch (e) {
-            setCamErr('Camera unavailable - paste the code instead.');
-            setMode('paste');
-        }
+            scan.frame = requestAnimationFrame(scanLoop);
+        } catch { fallback(); }
     };
 
     if (mode === 'camera') {
         return html`<div class="fed-scan">
-            <video class="fed-scan-video" ref=${videoRef} playsinline muted></video>
-            <div class="fed-scan-hint muted">Point your camera at their code.</div>
+            <video class="fed-scan-video" ref=${videoRef} playsinline muted aria-label="Connection code preview"></video>
+            <div class="fed-scan-hint muted" role="status">${ready ? 'Point your camera at their connection code.' : 'Waiting for camera access…'}</div>
             <div class="fed-scan-actions">
-                <button class="btn" onClick=${() => { stop(); setMode('paste'); }}>Paste it instead</button>
-                <button class="btn" onClick=${() => { stop(); setMode('choose'); }}>Cancel</button>
+                <button class="btn" ref=${inputRef} onClick=${() => paste()}>Paste it instead</button>
+                <button class="btn" onClick=${choose}>Cancel scan</button>
             </div>
         </div>`;
     }
     if (mode === 'paste') {
         const v = pasted.trim();
         return html`<div class="fed-scan">
-            ${camErr && html`<div class="muted">${camErr}</div>`}
+            ${camErr && html`<div class="muted" role="status" id="fed-camera-status">${camErr}</div>`}
             <textarea class="fed-paste" rows="3" placeholder="Paste the connection code (starts with otpauth://…)"
-                aria-label="Paste a federation connection code"
+                aria-label="Paste a federation connection code" ref=${inputRef}
+                aria-describedby=${camErr ? 'fed-camera-status' : undefined} spellcheck="false" autocomplete="off"
                 value=${pasted} onInput=${e => setPasted(e.target.value)}></textarea>
             <div class="fed-scan-actions">
-                <button class="btn" onClick=${() => setMode('choose')}>Back</button>
+                <button class="btn" onClick=${choose}>Back</button>
                 <button class="btn btn-primary" disabled=${!v || busy} onClick=${() => onValue(v, 'paste')}>Use this code</button>
             </div>
         </div>`;
     }
     return html`<div class="fed-scan-choose">
-        <button class="btn btn-primary" disabled=${busy} onClick=${startCamera}>📷 Scan with camera</button>
-        <button class="fed-linkbtn" disabled=${busy} onClick=${() => setMode('paste')}>Can’t scan? Paste a connection code</button>
+        <button class="btn btn-primary" ref=${inputRef} disabled=${busy} onClick=${startCamera}>Scan with camera</button>
+        <button class="fed-linkbtn" disabled=${busy} onClick=${() => paste()}>Paste a connection code</button>
     </div>`;
 }
 

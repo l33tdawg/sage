@@ -8978,3 +8978,115 @@ test("copied task searches only local copy references and rejects conflicting ow
   await expect(d.getByText("Task ownership")).toHaveCount(0);
   await expect(d).not.toContainText(remote);
 });
+
+test("Explorer federation camera releases late streams, ignores canceled codes and focuses paste on failure", async ({
+  page,
+}) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const writes = [];
+  await page.route("**/settings/federation", (r) =>
+    r.fulfill({ json: { enabled: true } }),
+  );
+  await page.route("**/dashboard/federation/**", (r) => {
+    const path = new URL(r.request().url()).pathname.split("/federation/")[1];
+    if (r.request().method() !== "GET") writes.push(path);
+    return r.fulfill({
+      json:
+        {
+          connections: { connections: [], local_chain_id: "north" },
+          readiness: { ready: true },
+          "lan-endpoint": { suggested_endpoint: "https://north.example:9443" },
+          "join/routes": {
+            state: "ready",
+            candidates: [{ kind: "direct", ready: true }],
+          },
+        }[path] || {},
+    });
+  });
+  await page.evaluate(() => {
+    const camera = (window.camera = { pending: [], tracks: [], frames: [] });
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: () =>
+          new Promise((resolve, reject) => {
+            const canvas = document.createElement("canvas");
+            const stream = canvas.captureStream();
+            camera.tracks.push(stream.getTracks()[0]);
+            camera.pending.push({
+              allow: () => resolve(stream),
+              deny: () => {
+                stream.getTracks()[0].stop();
+                reject(Error("No camera"));
+              },
+            });
+          }),
+      },
+    });
+    HTMLMediaElement.prototype.play = async () => {
+      if (camera.fail) throw Error("Playback failed");
+    };
+    window.BarcodeDetector = class {
+      detect() {
+        return new Promise((resolve) => camera.frames.push(resolve));
+      }
+    };
+  });
+  const btn = (name) => page.getByRole("button", { name });
+  await btn(/^Connect agent$/).click();
+  await btn(/Pair independent SAGE networks/).click();
+  await btn(/I have a connection code/).click();
+  const scan = btn("Scan with camera");
+  const paste = page.getByLabel("Paste a federation connection code");
+  const back = async () => {
+    await page
+      .locator(".fed-scan")
+      .getByText("Back", { exact: true })
+      .press("Enter");
+    await expect(scan).toBeFocused();
+  };
+  const start = async () => {
+    await expect(scan).toBeEnabled();
+    await scan.press("Enter");
+    await expect(btn("Paste it instead")).toBeFocused();
+  };
+  await start();
+  await btn("Cancel scan").press("Enter");
+  await expect(scan).toBeFocused();
+  await start();
+  await page.evaluate(() => {
+    camera.pending[1].allow();
+    camera.pending[0].allow();
+  });
+  await page.waitForFunction(() => camera.frames.length === 1);
+  await btn("Paste it instead").press("Enter");
+  await expect(paste).toBeFocused();
+  await back();
+  await start();
+  await page.evaluate(() => {
+    camera.frames[0]([{ rawValue: "cancelled" }]);
+    camera.pending[2].deny();
+  });
+  await expect(paste).toBeFocused();
+  await expect(paste).toHaveAccessibleDescription(/Camera unavailable/);
+  await back();
+  await start();
+  await page.evaluate(() => {
+    camera.fail = true;
+    camera.pending[3].allow();
+  });
+  await expect(paste).toBeFocused();
+  await back();
+  await start();
+  await page.evaluate(() => {
+    camera.fail = false;
+    camera.pending[4].allow();
+  });
+  await page.waitForFunction(() => camera.frames.length === 2);
+  await send("access");
+  await expect(page.locator(".mx-federation")).toHaveCount(0);
+  await page.evaluate(() => camera.frames[1]([{ rawValue: "expired" }]));
+  expect(
+    await page.evaluate(() => camera.tracks.map((t) => t.readyState)),
+  ).toEqual(["ended", "ended", "ended", "ended", "ended"]);
+  expect(writes).toEqual([]);
+});

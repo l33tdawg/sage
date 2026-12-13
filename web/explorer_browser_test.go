@@ -248,6 +248,14 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 				return
 			}
 			_, _ = w.Write(graph)
+		case "/v1/dashboard/settings/federation":
+			_, _ = w.Write([]byte(`{"enabled":true,"configurable":true}`))
+		case "/v1/dashboard/federation/readiness":
+			_, _ = w.Write([]byte(`{"ready":true}`))
+		case "/v1/dashboard/federation/lan-endpoint":
+			_, _ = w.Write([]byte(`{"suggested_endpoint":"https://north.example:9443"}`))
+		case "/v1/dashboard/federation/join/routes":
+			_, _ = w.Write([]byte(`{"state":"ready","candidates":[{"kind":"direct","ready":true}]}`))
 		case "/v1/dashboard/memory/adoption-progress", "/v1/dashboard/health", "/v1/dashboard/chain/validators", "/v1/dashboard/network/agents", "/v1/dashboard/network/activity", "/v1/dashboard/stats", "/v1/dashboard/federation/connections",
 			"/v1/dashboard/pipeline/fixture-000/completion",
 			"/v1/dashboard/pipeline/recipients", "/v1/dashboard/pipeline/send", "/v1/dashboard/pipeline/stats":
