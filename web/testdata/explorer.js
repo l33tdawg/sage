@@ -594,6 +594,20 @@
         document.activeElement === find(".fed-readers select") &&
         find(".fed-readers").textContent.includes("Saved: Blocked: finance.payroll"),
       );
+      find('.fed-readers [aria-label="Remove block for finance.payroll"]').click();
+      await until("broader searches lose the reader block", () => {
+        const preview = find(".fed-reader-impact")?.textContent;
+        return preview?.includes("finance.payroll") && preview.includes("No local limits will remain");
+      });
+      find(".fed-domain-review > summary").click();
+      await until("compare saved and proposed reader counts", () => {
+        const counts = find(".fed-domain-review [role=status]")?.textContent;
+        return counts?.includes("Saved: 1 blocked") && counts.includes("After saving: 0 blocked");
+      });
+      find(".fed-readers .fed-perm-actions button:last-child").click();
+      await until("discard reader edits and restore focus", () =>
+        !find(".fed-reader-impact") && document.activeElement === find(".fed-readers select"),
+      );
       find(".fed-conn-expand").click();
       (await until("another network", () => button("Connect a SAGE"))).click();
       (

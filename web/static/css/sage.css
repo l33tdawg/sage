@@ -5408,6 +5408,19 @@ input[type="range"]::-moz-range-thumb {
 .fed-readers code { white-space: normal; overflow-wrap: anywhere; }
 .fed-domain-review { padding: 12px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
 .fed-domain-review .fed-share-input { box-sizing: border-box; display: block; width: 100%; margin: 4px 0 8px; }
+.fed-reader-impact {
+    border-inline-start: 3px solid var(--primary);
+    padding: 10px 14px;
+    margin-block: 12px;
+    overflow-wrap: anywhere;
+}
+.fed-readers .fed-reader-impact p {
+    white-space: pre-line;
+    max-height: 14rem;
+    overflow: auto;
+    margin-bottom: 0;
+}
+.fed-readers .fed-perm-actions { flex-wrap: wrap; }
 .fed-reader-list { max-height: 20rem; overflow: auto; }
 .fed-reader-list > div, .fed-reader-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 0; }
 .fed-reader-list > div { border-block-start: 1px solid var(--border); }

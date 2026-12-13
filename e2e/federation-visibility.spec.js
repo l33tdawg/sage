@@ -300,12 +300,12 @@ test('reader limits preview overlapping scopes and confirm only a reduction of l
     await action('Block finance.payroll').press('Enter');
     await expect(picker).toBeDisabled();
     const row = name => panel.locator('.fed-reader-list > div').filter({ has: page.getByText(name, { exact: true }) });
-    await expect(row('finance')).toContainText('No local block → Blocked by finance.payroll');
+    await expect(action('Block finance')).toHaveAccessibleDescription('Saved: No local block After saving: Blocked by finance.payroll');
     await expect(row('finance.travel')).not.toContainText('Blocked by');
     await expect(panel).toContainText('After saving: Blocked: finance.payroll');
     expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await action('Save reader limits').click();
-    await expect(panel).toContainText('Reader limits saved');
+    await expect(panel.getByRole('status').filter({ hasText: 'Reader limits saved for Sage' })).toBeFocused();
     expect(await page.evaluate(() => window.reviews)).toEqual([]);
     expect(await page.evaluate(() => window.limitWrites)).toEqual([{
         chain: 'amy-chain', agent_id: 'a'.repeat(64), state: 'active', deny_all: false,
@@ -315,12 +315,80 @@ test('reader limits preview overlapping scopes and confirm only a reduction of l
     await page.evaluate(() => { window.cancelReview = true; });
     await action('Save reader limits').click();
     await expect.poll(() => page.evaluate(() => window.reviews[0])).toContain('After saving: No extra limits');
+    await expect(action('Save reader limits')).toBeFocused();
     expect(await page.evaluate(() => window.limitWrites)).toHaveLength(1);
     await page.evaluate(() => { window.cancelReview = false; });
     await action('Save reader limits').click();
     await expect(panel).toContainText('Reader limits saved');
     expect(await page.evaluate(() => window.limitWrites[1])).toMatchObject({state: 'revoked', expected_revision: 1});
     expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+});
+
+test('removing a parent block identifies siblings that reopen and ignores redundant changes', async ({ page }) => {
+    await openVisibility(page);
+    const panel = await readers(page);
+    await panel.getByLabel('Local agent').selectOption('a'.repeat(64));
+    const action = name => panel.getByRole('button', { name, exact: true });
+    await action('Block finance.payroll').click();
+    await action('Block finance').click();
+    await action('Save reader limits').click();
+    await expect(panel).toContainText('Reader limits saved');
+    await action('Remove block for finance').click();
+    const impact = panel.locator('.fed-reader-impact');
+    await expect(impact).toContainText('finance.travel');
+    await expect(impact).not.toContainText('finance.payroll');
+    await expect(action('Block finance')).toHaveAccessibleDescription('Saved: Blocked by finance After saving: Blocked by finance.payroll');
+    await page.evaluate(() => { window.cancelReview = true; });
+    await action('Save reader limits').click();
+    const review = await page.evaluate(() => window.reviews[0]);
+    expect(review).toContain('Known searches losing their local block:\nfinance.travel\n\n');
+    expect(await page.evaluate(() => window.limitWrites)).toHaveLength(1);
+    await action('Discard edits').click();
+    await action('Remove block for finance.payroll').click();
+    await expect(impact).toHaveCount(0);
+    await action('Save reader limits').click();
+    await expect(panel).toContainText('Reader limits saved');
+    expect(await page.evaluate(() => window.reviews)).toHaveLength(1);
+    expect(await page.evaluate(() => window.limitWrites[1].denied_domains)).toEqual(['finance']);
+});
+
+test('a checked topic stays with the selected reader and the audit separates drafts from saved counts', async ({ page }) => {
+    await page.setViewportSize({ width: 350, height: 690 });
+    await openVisibility(page);
+    const panel = await readers(page);
+    const summary = panel.locator('.fed-domain-review > summary');
+    await summary.press('Enter');
+    await panel.getByLabel('Domain to check').fill('finance.training');
+    await panel.getByRole('button', { name: /^Review Research / }).press('Enter');
+    const block = panel.getByRole('button', { name: 'Block finance.training', exact: true });
+    await expect(block).toHaveAccessibleDescription('Saved: No local block');
+    await block.press('Enter');
+    await summary.press('Enter');
+    const audit = panel.locator('.fed-domain-review');
+    await expect(audit).toContainText('Saved: 0 blocked · 3 without a local block');
+    await expect(audit).toContainText('After saving: 1 blocked · 2 without a local block');
+    await expect(audit.getByRole('button', { name: /^Review Research / })).toBeDisabled();
+    await expect(audit.locator('.fed-reader-list > div').filter({ hasText: 'Research' })).toContainText('After saving: Blocked by finance.training');
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await panel.getByRole('button', { name: 'Discard edits' }).click();
+    await expect(block).toBeVisible();
+    await expect(audit).not.toContainText('After saving:');
+    expect(await page.evaluate(() => window.limitWrites)).toEqual([]);
+});
+
+test('a renamed reader must be reviewed again before a block can be lifted', async ({ page }) => {
+    await openVisibility(page);
+    await page.evaluate(() => window.changeReaders());
+    const panel = await readers(page);
+    await panel.getByLabel('Local agent').selectOption('a'.repeat(64));
+    await panel.getByRole('checkbox').uncheck();
+    await page.evaluate(() => { window.fixtureRoster[0].name = 'New name'; });
+    await panel.getByRole('button', { name: 'Save reader limits' }).click();
+    await expect(panel.getByRole('alert')).toContainText('Couldn’t confirm');
+    expect(await page.evaluate(() => window.limitWrites)).toEqual([]);
+    await panel.getByText('Discard edits and reload').click();
+    await expect(panel.getByLabel('Local agent').locator('option:checked')).toContainText('New name');
+    await expect(panel.getByRole('checkbox')).toBeChecked();
 });
 
 test('reader controls reject unknown rules, stale changes and another agent’s receipt', async ({ page }) => {

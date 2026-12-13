@@ -59,7 +59,7 @@ async function snapshot(chain, roster, restrictions) {
   for (const agent of directory.agents) {
     if (!idOK(agent.agent_id) || agents.has(agent.agent_id))
       throw Error("Ambiguous reader");
-    agents.set(agent.agent_id, agent);
+    agents.set(agent.agent_id, { ...agent });
   }
   for (const row of data.restrictions) {
     if (rules.has(row.local_agent_id)) throw Error("Ambiguous limits");
@@ -89,7 +89,15 @@ function readerLabel(agent) {
   );
 }
 
-function DomainReview({ data, offers, chain, choose, disabled }) {
+// Removing a narrow block under a retained parent cannot expand access.
+// Keeping a child block instead still opens other branches under that parent.
+function reducesLimits(saved, draft) {
+  return !draft.all && (saved.all || saved.domains.some((name) =>
+    !draft.domains.some((d) => name === d || name.startsWith(d + ".")),
+  ));
+}
+
+function DomainReview({ data, offers, chain, choose, disabled, selected, draft }) {
   const html = window.html;
   const { useState, useRef } = preactHooks;
   const [domain, setDomain] = useState("");
@@ -99,12 +107,14 @@ function DomainReview({ data, offers, chain, choose, disabled }) {
   const topic = domain.trim();
   const terms = search.trim().toLowerCase().split(/\s+/);
   const rows = [];
-  let blocked = 0;
+  let blocked = 0, proposed = 0;
   if (domainOK(topic)) {
     for (const [id, agent] of data.agents) {
       const rule = data.rules.get(id) || empty;
       const block = blockedBy(rule, topic);
+      const after = id === selected ? blockedBy(draft, topic) : block;
       if (block) blocked++;
+      if (after) proposed++;
       const names = [
         readerLabel(agent),
         agent.registered_name,
@@ -114,7 +124,7 @@ function DomainReview({ data, offers, chain, choose, disabled }) {
         .join(" ")
         .toLowerCase();
       if (terms.every((term) => names.includes(term)))
-        rows.push({ id, agent, block });
+        rows.push({ id, agent, block, after });
     }
   }
   return html`<details ref=${review} class="fed-domain-review">
@@ -144,8 +154,8 @@ function DomainReview({ data, offers, chain, choose, disabled }) {
       (domainOK(topic)
         ? html`<div>
             <p role="status">
-              ${blocked} blocked · ${data.agents.size - blocked} without a local
-              block
+              Saved: ${blocked} blocked · ${data.agents.size - blocked} without a local block
+              ${proposed !== blocked && html`<br /><strong>After saving: ${proposed} blocked · ${data.agents.size - proposed} without a local block</strong>`}
             </p>
             <label
               >Filter readers
@@ -164,19 +174,20 @@ function DomainReview({ data, offers, chain, choose, disabled }) {
             ${!rows.length && html`<p>No matching agents.</p>`}
             <div class="fed-reader-list">
               ${rows.slice(0, limit).map(
-                ({ id, agent, block }) =>
+                ({ id, agent, block, after }) =>
                   html`<div key=${id}>
                     <div>
                       <strong>${readerLabel(agent)}</strong> ${agent.provider}
                       <small><code>${id}</code></small>
-                      <small>${block || "No local block"}</small>
+                      <small>Saved: ${block || "No local block"}</small>
+                      ${after !== block && html`<small><strong>After saving: ${after || "No local block"}</strong></small>`}
                     </div>
                     <button
                       class="btn"
                       disabled=${disabled}
                       aria-label=${"Review " + readerLabel(agent) + " " + id}
                       onClick=${() => {
-                        choose(id);
+                        choose(id, topic);
                         review.current.open = false;
                         document.getElementById("fed-reader-" + chain)?.focus();
                       }}
@@ -220,14 +231,26 @@ function ReaderEditor({
   const { useState, useEffect, useRef } = preactHooks;
   const [data, setData] = useState(null);
   const [id, select] = useState("");
+  const [reviewTopic, setReviewTopic] = useState("");
   const [draft, edit] = useState(empty);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const live = useRef(false);
+  const noticeRef = useRef();
+  const saveButton = useRef();
+  const picker = useRef();
+  const nextFocus = useRef();
+  preactHooks.useLayoutEffect(() => {
+    if (!busy && nextFocus.current) {
+      nextFocus.current.focus();
+      nextFocus.current = null;
+    }
+  });
 
-  function choose(value, source = data) {
+  function choose(value, topic = "", source = data) {
+    setReviewTopic(topic);
     select(value);
     edit(source.rules.get(value) || empty);
     setName("");
@@ -242,7 +265,8 @@ function ReaderEditor({
       const next = await snapshot(chain, roster, restrictions);
       if (!live.current) return;
       setData(next);
-      choose(next.agents.has(id) ? id : "", next);
+      const retained = next.agents.has(id);
+      choose(retained ? id : "", retained ? reviewTopic : "", next);
     } catch {
       setData(null);
       setError(
@@ -277,27 +301,51 @@ function ReaderEditor({
     change({ ...draft, domains });
   }
 
+  const names = [...new Set([...(offers || []), ...saved.domains, ...draft.domains])]
+    .filter((name) => domainOK(name) && name !== reviewTopic).sort();
+  if (reviewTopic) names.unshift(reviewTopic);
+  const broader = dirty && reducesLimits(saved, draft);
+  const released = broader
+    ? names.filter((name) => blockedBy(saved, name) && !blockedBy(draft, name))
+    : [];
+  const impact = broader
+    ? [
+        released.length
+          ? "Known searches losing their local block:\n" + released.join("\n")
+          : "No known search loses its local block, but a narrower search may become possible.",
+        !draft.domains.length
+          ? "No local limits will remain for this agent. This includes topics shared later."
+          : "Other topics, including future ones, may also become available outside the remaining blocks.",
+        "The other network must still share the topic. Clearance and other access checks still apply.",
+      ].join("\n\n")
+    : "";
+
   async function submit() {
     if (!dirty || busy || error || pending || !agent) return;
     setBusy(true);
     try {
-      const broader =
-        !draft.all &&
-        (saved.all || saved.domains.some((d) => !draft.domains.includes(d)));
       if (
         broader &&
         !(await confirm(
-          `${readerLabel(agent)} (${id})\nFrom: ${peerName} (${chain})\n\nSaved: ${describe(saved)}\nAfter saving: ${describe(draft)}\n\nThis may allow live lookups in current and future domains offered by this network. Other access checks still apply.`,
-          { title: "Reduce reader limits?", confirmLabel: "Reduce limits" },
+          `${readerLabel(agent)} (${id})\nFrom: ${peerName} (${chain})\n\nSaved: ${describe(saved)}\nAfter saving: ${describe(draft)}\n\n${impact}`,
+          {
+            title: "Reduce reader limits?",
+            confirmLabel: "Reduce limits",
+            acknowledgement: `I understand this may let ${readerLabel(agent)} look up more from ${peerName}.`,
+          },
         ))
-      )
+      ) {
+        nextFocus.current = saveButton.current;
         return;
+      }
       if (!live.current) return;
       const current = await snapshot(chain, roster, restrictions);
       if (!live.current) return;
       if (
         !equal(current.connection, data.connection) ||
         !current.agents.has(id) ||
+        readerLabel(current.agents.get(id)) !== readerLabel(agent) ||
+        current.agents.get(id).provider !== agent.provider ||
         !equal(current.rules.get(id) || empty, saved)
       )
         throw Error("Changed reader");
@@ -321,7 +369,8 @@ function ReaderEditor({
       current.rules.set(id, checked);
       setData(current);
       edit(checked);
-      setNotice("Reader limits saved.");
+      setNotice(`Reader limits saved for ${readerLabel(agent)}. These limits only affect live lookups from ${peerName}.`);
+      nextFocus.current = noticeRef.current;
     } catch {
       setError(
         "Couldn’t confirm these limits. Reload to see what is saved before trying again.",
@@ -331,9 +380,6 @@ function ReaderEditor({
     }
   }
 
-  const names = [
-    ...new Set([...(offers || []), ...saved.domains, ...draft.domains]),
-  ].sort();
   return html`<section aria-label="Local reader limits">
     <p>
       Choose what an agent here can look up on ${peerName}.
@@ -350,8 +396,8 @@ function ReaderEditor({
         </li>
         <li>
           Choose <strong>Review</strong> beside the agent. Check its name, tool
-          and ID. “No local block” means this rule allows the request. The other
-          network can still refuse it.
+          and ID. The topic you checked appears first, even if the other
+          network hasn’t offered it. “No local block” does not grant access.
         </li>
         <li>
           Block a topic or remove a block. Compare the proposed changes with the
@@ -372,11 +418,14 @@ function ReaderEditor({
           chain=${chain}
           offers=${offers}
           choose=${choose}
+          selected=${id}
+          draft=${draft}
           disabled=${busy || dirty || !!pending}
         />
         <label for=${"fed-reader-" + chain}>Local agent</label>
         <select
           id=${"fed-reader-" + chain}
+          ref=${picker}
           value=${id}
           disabled=${busy || dirty || !!pending || !data.agents.size}
           onChange=${(e) => choose(e.target.value)}
@@ -424,20 +473,24 @@ function ReaderEditor({
               </p>`
         }
         <div class="fed-reader-list">
-          ${names.map((domain) => {
+          ${names.map((domain, index) => {
+            const description = `fed-reader-rule-${chain}-${index}`;
             const exact = draft.domains.includes(domain);
             const before = blockedBy(saved, domain) || "No local block",
               after = blockedBy(draft, domain) || "No local block";
             return html`<div key=${domain}>
               <div>
-                <code>${domain}</code
-                ><small
-                  >${before}${before !== after ? " → " + after : ""}</small
-                >
+                ${domain === reviewTopic && html`<small>Topic you checked</small>`}
+                <code>${domain}</code>
+                <div id=${description}>
+                  <small>Saved: ${before}</small>
+                  ${before !== after && html`<small><strong>After saving: ${after}</strong></small>`}
+                </div>
               </div>
               <button
                 class="btn"
                 disabled=${busy || draft.all}
+                aria-describedby=${description}
                 aria-label=${(exact ? "Remove block for " : "Block ") + domain}
                 onClick=${() => toggle(domain)}
               >
@@ -477,17 +530,25 @@ function ReaderEditor({
         </form>
         ${pending && html`<p role="status">${canAdd ? "Choose Add block before saving." : "Use one domain that isn’t already blocked. Use the switch above to block everything."}</p>`}
         ${dirty && html`<p><strong>After saving:</strong> ${describe(draft)}</p>`}
+        ${broader && html`<div class="fed-reader-impact">
+          <strong>More live lookups may be possible</strong>
+          <p tabindex="0">${impact}</p>
+        </div>`}
         <div class="fed-perm-actions">
           <button
             class="btn btn-primary"
+            ref=${saveButton}
             disabled=${busy || !dirty || !!pending}
             onClick=${submit}
           >
             Save reader limits
           </button>
-          ${(dirty || pending) && html`<button class="btn" disabled=${busy} onClick=${() => choose(id)}>Discard edits</button>`}
+          ${(dirty || pending) && html`<button class="btn" disabled=${busy} onClick=${() => {
+            nextFocus.current = picker.current;
+            choose(id, reviewTopic);
+          }}>Discard edits</button>`}
         </div>
-        <span role="status">${notice}</span>
+        <span role="status" ref=${noticeRef} tabindex="-1">${notice}</span>
       </div>`
     }
     ${
