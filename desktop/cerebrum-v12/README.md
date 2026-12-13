@@ -131,7 +131,7 @@ In **Federated networks → Explore agents**, use **Show my agents listed for** 
 
 Choose **Manage memory sharing** to open that network’s saved access rules. Pause and removal affect the whole connection, even if you opened it from one agent. To hide an agent without stopping the network, use **Your agents**. Check memory sharing separately.
 
-Choose a connection, then **Your agents**. Check the tool and ID for each project, even if the same person uses both. **Show matching** selects current matches only. **Show all agents** also includes future enrollments and requires confirmation at save. Look under **Agents on …** for the contacts the other network makes visible. Discovery does not grant memory access.
+Choose a connection, then **Your agents**. Check the tool and ID for each project, even if the same person uses both. **Show matching** selects current matches only. Before saving, compare the network ID and every pending change under **What will change**. If your search hides a change, clear the filters or review the full list and check the box. Changing the draft resets that check. Removing an old saved ID that is no longer on the eligible roster also requires review. **Show all agents** also includes future enrollments and requires confirmation at save. Look under **Agents on …** for the contacts the other network makes visible. Discovery does not grant memory access.
 
 To change several sharing rules together, filter by name and show all matches. **Allow read** and **Offer copy** require a smaller list than the full catalog. The number beside each action counts rules that would change. A single rule can still include many topics. Check **Unsaved changes** before saving, including edits made under another filter.
 

@@ -53,7 +53,7 @@ export function stageFederationDomains(draft, catalog, domains, permission) {
     return next;
 }
 
-export function FederationDirectory({ agentReview, peerName, localName, local, remote, automatic, copyAddress, loadMore, catalog, stageDomains, draft, disabled, visibility, showSharing = true }) {
+export function FederationDirectory({ networkID, agentReview, peerName, localName, local, remote, automatic, copyAddress, loadMore, catalog, stageDomains, draft, disabled, visibility, showSharing = true }) {
     const html = window.html;
     const { useState, useEffect } = preactHooks;
     const [dismissed, dismiss] = useState(null);
@@ -68,6 +68,7 @@ export function FederationDirectory({ agentReview, peerName, localName, local, r
     const [provider, setProvider] = useState('');
     const [visibilityFilter, setVisibilityFilter] = useState('all');
     const [visibilityDraft, setVisibilityDraft] = useState(null);
+    const [acknowledged, acknowledge] = useState(null);
     const [domainQuery, setDomainQuery] = useState('');
     const [selected, setSelected] = useState([]);
     const [notice, setNotice] = useState('');
@@ -84,7 +85,7 @@ export function FederationDirectory({ agentReview, peerName, localName, local, r
     const changedRule = review && visibilityReady && savedVisibility.revision !== review.revision;
     // A fixed list is rebuilt from the eligible roster. If a previously
     // selected ID fell out of it, saving could remove more than this one ID.
-    const eligibleIDs = review && new Set(roster.map(a => a.agent_id));
+    const eligibleIDs = new Set(roster.map(a => a.agent_id));
     const incomplete = review && savedVisibility?.agent_ids?.some(id => !eligibleIDs.has(id));
     const visibilityDisabled = !visibilityReady || visibility.saving || !!changedRule || !!incomplete;
     const visibilityDirty = visibilityReady && !federationVisibilityEqual(policy, savedVisibility);
@@ -156,7 +157,16 @@ export function FederationDirectory({ agentReview, peerName, localName, local, r
     const providers = [...new Set(allAgents.map(agent => agent.provider || 'Agent'))].sort();
     const visibleCount = roster.filter(agent => federationAgentVisible(policy, agent.agent_id)).length;
     const savedVisibleCount = roster.filter(agent => federationAgentVisible(savedVisibility, agent.agent_id)).length;
-    const changedCount = roster.filter(agent => federationAgentVisible(policy, agent.agent_id) !== federationAgentVisible(savedVisibility, agent.agent_id)).length;
+    const changedAgents = visibilityDirty ? roster.filter(agent =>
+        federationAgentVisible(policy, agent.agent_id) !== federationAgentVisible(savedVisibility, agent.agent_id)) : [];
+    const changedCount = changedAgents.length;
+    const shownIDs = new Set(agents.map(agent => agent.agent_id));
+    const outside = changedAgents.filter(agent => !shownIDs.has(agent.agent_id)).length;
+    const removedIDs = visibilityDirty ? savedVisibility.agent_ids.filter(id =>
+        !eligibleIDs.has(id) && !policy.agent_ids.includes(id)) : [];
+    const needsReview = !review && (outside > 0 || removedIDs.length > 0);
+    const reviewed = acknowledged === visibilityDraft;
+    const additions = changedAgents.filter(agent => federationAgentVisible(policy, agent.agent_id)).length;
     const filtersActive = !review && (!!query.trim() || !!provider || visibilityFilter !== 'all');
     // Never let a one-agent review commit unrelated choices from an earlier draft.
     const unrelated = review && visibilityDirty && (policy.mode === 'all' ||
@@ -232,11 +242,32 @@ export function FederationDirectory({ agentReview, peerName, localName, local, r
             })}</div>
             ${!review && !agents.length && html`<div class="fed-directory-empty"><strong>${operatorRoster && !visibilityReady ? 'Agent visibility is unavailable' : filtersActive ? 'No agents match these filters' : 'No agents listed'}</strong>
                 <p>${operatorRoster && !visibilityReady ? 'Refresh to load the current agents and visibility policy.' : filtersActive ? 'Try another name or clear the filters.' : operatorRoster ? 'Active, enrolled agents will appear here.' : 'This page has no available contacts. Check the next page if one is offered.'}</p></div>`}
+            ${operatorRoster && !review && visibilityDirty && html`<section class="fed-visibility-preview" aria-label="Pending visibility changes">
+                <strong>What will change for ${peerName}</strong>
+                <code>Network ID · ${networkID}</code>
+                <p role="status">Show ${additions} · Hide ${changedCount - additions}${outside ? ` · ${outside} outside the current filters` : ''}</p>
+                ${policy.mode === 'all' ? html`<p>Future eligible agents will also be visible.</p>` :
+                    savedVisibility.mode === 'all' ? html`<p>Future agents will no longer appear automatically.</p>` :
+                    html`<p>Future agents stay hidden until you choose them.</p>`}
+                ${(changedCount > 0 || removedIDs.length > 0) && html`<ul tabindex="0" aria-label="Changes across all filters">
+                    ${changedAgents.map(agent => html`<li key=${agent.agent_id}>
+                        <strong>${federationAgentVisible(policy, agent.agent_id) ? 'Show' : 'Hide'}</strong>
+                        ${agent.display_name || agent.name || agent.registered_name || agent.provider || 'Agent'}
+                        ${!shownIDs.has(agent.agent_id) && html`<small>Outside current filters</small>`}
+                        <code>${agent.agent_id}</code>
+                    </li>`)}
+                    ${removedIDs.map(id => html`<li key=${id}><strong>Remove saved ID</strong> · No longer on the eligible roster<code>${id}</code></li>`)}
+                </ul>`}
+                <p>These changes affect discovery only. Memory access stays the same.</p>
+                ${needsReview && html`<label><input type="checkbox" checked=${reviewed} disabled=${visibilityDisabled}
+                    onChange=${e => acknowledge(e.currentTarget.checked ? visibilityDraft : null)} />
+                    I reviewed the changes outside the current list.</label>`}
+            </section>`}
             ${operatorRoster && html`<div class="fed-visibility-save" aria-live="polite">
                 <div><strong>${visibility.saving ? 'Saving visibility…' : !visibilityReady ? 'Visibility unavailable' : visibilityDirty ? (changedCount ? `${changedCount} ${changedCount === 1 ? 'agent changed' : 'agents changed'}` : 'Visibility mode changed') : 'Visibility saved'}</strong>
                     <span>${visibilityDirty ? 'Review your choices, then save for this connection.' : 'Visibility grants discovery only. Memory access is separate.'}</span></div>
                 <div class="fed-visibility-save-actions"><button type="button" class="btn" disabled=${!visibilityDirty || visibilityDisabled || !!unrelated} onClick=${() => setVisibilityDraft(null)}>Discard</button>
-                    <button type="button" class="btn btn-primary" disabled=${!visibilityDirty || visibilityDisabled || !!unrelated} onClick=${() => visibility.save(policy.mode, policy.agent_ids)}>Save visibility</button></div>
+                    <button type="button" class="btn btn-primary" disabled=${!visibilityDirty || visibilityDisabled || !!unrelated || (needsReview && !reviewed)} onClick=${() => visibility.save(policy.mode, policy.agent_ids)}>Save visibility</button></div>
             </div>
                 ${visibility.error && html`<div class="fed-visibility-error" role="alert">${visibility.error}<button type="button" class="btn" disabled=${visibility.saving} onClick=${visibility.refresh}>Refresh visibility</button></div>`}`}
             ${!review && !operatorRoster && html`<div class="fed-directory-pagination">

@@ -202,6 +202,51 @@ test('search, provider and visibility filters scope bulk changes; selecting all 
     await expect(page.getByRole('button', { name: 'Save visibility' })).toBeDisabled();
 });
 
+test('review all changes across searches and invalidate review after a further edit', async ({page}) => {
+    await page.setViewportSize({width: 360, height: 820});
+    await openVisibility(page, 'selected');
+    const editor = page.locator('.fed-directory');
+    const search = editor.getByRole('searchbox');
+    await search.fill('Sage');
+    await editor.getByRole('switch').uncheck();
+    await search.fill('research');
+    await editor.getByRole('switch').check();
+    const preview = editor.getByRole('region', { name: 'Pending visibility changes' });
+    await expect(preview).toContainText('Network ID · amy-chain');
+    await expect(preview).toContainText('Show 1 · Hide 1 · 1 outside the current filters');
+    await expect(preview.locator('li code')).toHaveText(['a'.repeat(64), 'b'.repeat(64)]);
+    const save = editor.getByText('Save visibility');
+    await expect(save).toBeDisabled();
+    const ack = preview.getByRole('checkbox');
+    await ack.press('Space');
+    await expect(save).toBeEnabled();
+    await editor.getByRole('switch').uncheck();
+    await expect(ack).not.toBeChecked();
+    await expect(save).toBeDisabled();
+    await expect(preview.locator('li')).toHaveCount(1);
+    expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await editor.getByText('Clear filters').click();
+    await expect(save).toBeEnabled();
+    await expect(ack).toHaveCount(0);
+    await editor.getByText('Discard').click();
+    await expect(preview).toHaveCount(0);
+    expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+});
+
+test('removing a missing saved ID requires review even without filters', async ({page}) => {
+    await openVisibility(page, 'selected', '&missing=1');
+    const editor = page.locator('.fed-directory');
+    await editor.getByRole('switch', {name:/Research/}).check();
+    await expect(editor).toContainText('Remove saved ID');
+    const save = editor.getByText('Save visibility');
+    await expect(save).toBeDisabled();
+    await editor.getByRole('checkbox', {name:/I reviewed/}).check();
+    await save.click();
+    await expect.poll(() => page.evaluate(() => window.exposureRequests)).toEqual([
+        {chain:'amy-chain',mode:'selected',agent_ids:['b'.repeat(64)],expected_revision:7}
+    ]);
+});
+
 test('save conflicts preserve the draft and expose refresh beside the choices', async ({ page }) => {
     await openVisibility(page, 'selected');
     await page.evaluate(() => { window.rejectSave = true; });

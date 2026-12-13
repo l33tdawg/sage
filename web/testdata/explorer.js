@@ -511,6 +511,20 @@
     button("Open full directory").click();
     await until("eligible roster restored", () =>
       find(".fed-directory-agent")?.textContent.includes("Research desk"));
+    const research = find(".fed-directory-agent [role=switch]");
+    research.click();
+    const rosterSearch = find(".fed-agent-search input");
+    rosterSearch.value = "no matching agent";
+    rosterSearch.dispatchEvent(new Event("input", { bubbles: true }));
+    const preview = await until("disclose an edit outside the current search", () =>
+      find(".fed-visibility-preview input") && find(".fed-visibility-preview"));
+    if (!preview.textContent.includes("Network ID · south") ||
+        !preview.textContent.includes("Research desk") || button("Save visibility"))
+      throw Error("Missing pending discovery impact");
+    preview.querySelector("input").click();
+    await until("reviewed changes ready to save", () => button("Save visibility"));
+    find(".fed-visibility-save-actions button").click();
+    await until("discarded visibility edit", () => !find(".fed-visibility-preview"));
     button("Return to map").click();
     await until("return to domain controls", () =>
       document.activeElement === button("Browse domains"),

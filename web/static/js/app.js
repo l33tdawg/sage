@@ -18876,7 +18876,7 @@ function FedPermissionsPanel({ conn, agentReview, pauseReceipt, reviewTopic, inc
                 save=${fedReaderRestrictionSet} confirm=${showConfirmation} />
             <${AccessGuide} />
         </section>`}
-		${roleKnown && html`<${FederationDirectory} key=${chain} agentReview=${agentReview}
+		${roleKnown && html`<${FederationDirectory} key=${chain} networkID=${chain} agentReview=${agentReview}
             peerName=${peerName} localName=${localName} local=${localNodeContacts} remote=${remotePipeContacts}
             automatic=${automaticNodeMessaging}
             showSharing=${false}
