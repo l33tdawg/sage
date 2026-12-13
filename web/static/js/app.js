@@ -8421,27 +8421,27 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
             icon: html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
             summary: 'Share memory with people you trust.',
             content: html`
-                <p>This is the part that makes SAGE more than a personal notebook. You can link your memory to someone else's - a partner, a family member, a colleague - so your two AIs can draw on each other's knowledge. You can be in the same room or on opposite sides of the world; it works the same either way. Look for the sharing area of the app (its icon is two linked dots, labelled Federation).</p>
+                <p>Open <strong>Federation</strong> to connect two SAGEs. Connecting lets you find visible agents. You choose which memories to share separately.</p>
                 <div class="guide-steps">
-                    <div class="guide-step"><span class="guide-step-num">1</span><div><strong>Both of you say yes</strong> - Nothing is shared until both sides agree. One of you picks <strong>Let someone join mine</strong> and shows a code; the other picks <strong>Join someone's network</strong> and scans it. If either of you does not confirm, nothing happens.</div></div>
-                    <div class="guide-step"><span class="guide-step-num">2</span><div><strong>You confirm it is really them</strong> - Near the end you each read the other a short number, over a phone or video call. If the numbers match, you know you are connecting to the right person and not an impostor. If they do not match, you stop. Only ever connect when you can see or hear that it is genuinely them.</div></div>
-                    <div class="guide-step"><span class="guide-step-num">3</span><div><strong>Trust comes first, permissions come next</strong> - Once trust is established, each of you independently selects which existing domains to share for live reading or optional synchronized copies, and can change those grants later without pairing again. Connection-bound contributions are reserved until SAGE can enforce them safely.</div></div>
+                    <div class="guide-step"><span class="guide-step-num">1</span><div><strong>Connect.</strong> One person selects <strong>Create a connection code</strong>. The other selects <strong>I have a connection code</strong> and scans or pastes it.</div></div>
+                    <div class="guide-step"><span class="guide-step-num">2</span><div><strong>Check the number together.</strong> In person or on a call you placed yourself, follow the prompts to compare the numbers on both screens. If they differ, stop and do not approve the connection.</div></div>
+                    <div class="guide-step"><span class="guide-step-num">3</span><div><strong>Choose a topic.</strong> Open the connection and select <strong>Manage sharing</strong> → <strong>What I share</strong>. A domain is a topic. For example, share the team picnic, not the whole department. Sharing a broader topic includes everything under it, even topics added later.</div></div>
                 </div>
                 <div class="guide-detail-grid">
                     <div class="guide-detail-item">
-                        <div class="guide-detail-label">What the other side can see</div>
-                        <div class="guide-detail-desc">When your AI looks something up, it can also read domains the other person granted to you and mark the answer as coming from them. Nothing is copied into your own memory unless they offer Copy and you independently choose <strong>Save here</strong>.</div>
+                        <div class="guide-detail-label">Can they look it up?</div>
+                        <div class="guide-detail-desc"><strong>Read</strong> lets their permitted agents look up memories without adding them to their SAGE backup. The other network decides which of its agents can ask. Check who needs access before sharing.</div>
                     </div>
                     <div class="guide-detail-item">
-                        <div class="guide-detail-label">You stay in control</div>
-                        <div class="guide-detail-desc">Turn a connection off whenever you like - it deletes nothing on either side, it just stops the two of you reaching each other. You can also narrow or change what you share at any time.</div>
+                        <div class="guide-detail-label">Can they keep it?</div>
+                        <div class="guide-detail-desc"><strong>Copy</strong> includes Read. If you offer Copy and they choose <strong>Save here</strong> under <strong>What I receive</strong>, their SAGE can save and back up copies. You own the originals. They cannot change them.</div>
                     </div>
                     <div class="guide-detail-item">
-                        <div class="guide-detail-label">Keeping a local copy (optional)</div>
-                        <div class="guide-detail-desc">The owner of each domain decides whether the other computer may keep a synchronized copy; the receiver then decides whether to save it. That permission is directional: either person can offer Copy for their own domains without controlling what the other person shares back.</div>
+                        <div class="guide-detail-label">How do I stop sharing?</div>
+                        <div class="guide-detail-desc">Clear <strong>Copy offer</strong> to keep Read, or clear <strong>Read</strong> to remove both. Review and save. Check broader topics, groups and sharing through agents too. Another rule may still give access. You can stay connected.</div>
                     </div>
                 </div>
-                <div class="guide-callout"><strong>The one thing that keeps it safe</strong> is that human moment of checking the number with someone you can actually see or hear. The app will always nudge you towards doing it in person or on a call you placed yourself. If anything ever looks off, stop, and reach the person another way before you connect.</div>
+                <div class="guide-callout"><strong>They can keep copies and backups they already have.</strong> Stopping sharing won’t erase them. If someone only needs to look something up, start with Read.</div>
             `,
         },
         {

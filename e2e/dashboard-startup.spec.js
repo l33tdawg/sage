@@ -303,6 +303,14 @@ test("guide opens on memory evidence and stays usable with keyboard, zoom and re
     await select.selectOption(key);
     const title = await select.locator("option:checked").textContent();
     await expect(region).toHaveAccessibleName(title);
+    if (key === "sharing") {
+      for (const label of ["Create a connection code", "I have a connection code",
+        "Manage sharing", "What I share", "What I receive", "Save here"]) {
+        await expect(region.getByText(label, { exact: true })).toBeVisible();
+      }
+      await expect(region).toContainText("You own the originals");
+      await expect(region).toContainText("Stopping sharing won’t erase them");
+    }
     expect(
       await region.evaluate(
         (el) => el.scrollTop === 0 && el.scrollWidth <= el.clientWidth + 1,
