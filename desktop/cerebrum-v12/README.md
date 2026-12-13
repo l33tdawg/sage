@@ -18,6 +18,8 @@ Choose **View source trail** on a committed memory to check its ledger record, c
 
 A queued message does not confirm delivery. **Memory submitted** changes to **Memory committed** when the explorer can match the ID to a committed memory you can see. The log omits message bodies, memory text and search queries.
 
+Under **Governance**, expand **Check proposal status** on a proposal, vote or cancellation to look up the current record on this SAGE. The log checks the exact proposal ID and shows the recorded status, type of change, time of the check and execution block when available. Choose **Refresh status** for a new read. A vote alone does not tell you the outcome. The record can lag behind the chain, and an executed change may take effect at a later block. If the notification has no usable proposal ID, it has no lookup. The log does not display the proposal reason, target or individual votes.
+
 Choose **Chain** in Live activity and expand **Block details** to compare a block with the ledger. The block hash identifies it. The previous hash links it to its predecessor, even if the log missed that notification. Block time is recorded in UTC; the time beside the row is local arrival. Older nodes show only height and transaction count. The count alone cannot confirm that a particular action succeeded.
 
 A block that schedules a validator change appears under both **Governance** and **Chain**. Choose **Check voting power** to compare its effective block with the current validator list. A later list cannot tell you exactly who could vote at the earlier block. A proposal or vote alone does not trigger this notice. Close Node health to return to the notification. If newer events pushed it out of the log, focus returns to **Live activity**.

@@ -904,8 +904,8 @@ export async function fetchGovProposals(status) {
     return res.json();
 }
 
-export async function fetchGovProposalDetail(proposalId) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/governance/proposals/${proposalId}`);
+export async function fetchGovProposalDetail(proposalId, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/governance/proposals/${proposalId}`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error(await res.text());
     return res.json();
 }

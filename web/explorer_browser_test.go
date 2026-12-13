@@ -41,6 +41,12 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 	seedCorroboration(t, db, "two", "Atlas", time.Now().UTC())
 	insertTestTask(t, db, "handoff", "review", "codex")
 	taskCtx := context.Background()
+	execution := int64(374)
+	require.NoError(t, db.InsertGovProposal(taskCtx, &store.GovProposal{
+		ProposalID: "0123456789abcdef0123456789abcdef", Operation: "update_power",
+		Status: "executed", CreatedHeight: 340, ExpiryHeight: 450, ExecutedHeight: &execution,
+		Reason: "private proposal reason", ProposerID: "private proposer", TargetAgentID: "private target",
+	}))
 	require.NoError(t, db.PublishLegacyMemoryAdoptionProgress(taskCtx, store.LegacyMemoryAdoptionProgress{
 		State: "migrating", Discovered: 83, Converted: 78, Remaining: 4, Recovery: 1, Revision: 11,
 	}))
@@ -249,7 +255,7 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 			citations.ServeHTTP(w, r)
 			return
 		}
-		if upload || r.URL.Path == "/v1/dashboard/tasks" || strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") {
+		if upload || strings.HasPrefix(r.URL.Path, "/v1/dashboard/governance/proposals/") || r.URL.Path == "/v1/dashboard/tasks" || strings.HasPrefix(r.URL.Path, "/v1/dashboard/tasks/") {
 			r.Host = "localhost:8080"
 			r.Header.Set("Origin", "http://localhost:8080")
 			r.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -277,7 +283,7 @@ event: recall
 data: {"type":"recall","content":"2 memories"}
 
 event: governance
-data: {"type":"governance","data":{"action":"propose"}}
+data: {"type":"governance","data":{"action":"propose","proposal_id":"0123456789abcdef0123456789abcdef"}}
 
 event: block
 data: {"type":"block","data":{"height":"42","transactions":2}}

@@ -1832,6 +1832,60 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toBeHidden();
 });
 
+test("live proposal checks require a matching read and clear on access change", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 740 });
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  const id = "a".repeat(32);
+  let reads = 0, release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route("**/dashboard/governance/proposals/**", async route => {
+    expect(route.request().method()).toBe("GET");
+    expect(new URL(route.request().url()).pathname).toBe("/v1/dashboard/governance/proposals/" + id);
+    const n = ++reads;
+    if (n === 3) return route.fulfill({ status: 403, body: "private denial" });
+    if (n === 4) await delayed;
+    return route.fulfill({ json: { proposal: {
+      proposal_id: n === 1 ? "b".repeat(32) : id, status: "rejected",
+      operation: "private operation", reason: "private reason", executed_height: 777,
+    } } });
+  });
+  await page.evaluate(id => {
+    window.feed.onopen();
+    for (const proposal_id of ["../wrong", id]) {
+      window.feed.dispatchEvent(new MessageEvent("governance", {
+        data: JSON.stringify({ data: { action: "vote", proposal_id, status: "executed" } }),
+      }));
+    }
+  }, id);
+  const feed = page.locator(".mx-live-feed");
+  await feed.locator(".mx-live-toggle").click();
+  await expect(feed.locator("li")).toHaveCount(2);
+  const summary = feed.getByText("Check proposal status");
+  await expect(summary).toHaveCount(1);
+  expect(reads).toBe(0);
+  await summary.press("Enter");
+  await expect(feed).toContainText("Couldn’t verify");
+  await expect(feed).not.toContainText(/Rejected|Executed|private/);
+  const refresh = feed.getByRole("button", { name: "Refresh status" });
+  await refresh.click();
+  await expect(feed).toContainText("Rejected");
+  await expect(feed).toContainText(id);
+  await expect(feed).not.toContainText(/777|private/);
+  expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await refresh.click();
+  await expect(feed).toContainText("Couldn’t verify");
+  await expect(feed).not.toContainText(/Rejected|private/);
+  await refresh.click();
+  await expect.poll(() => reads).toBe(4);
+  await expect(refresh).toBeFocused();
+  await send("access");
+  await expect(feed).toContainText("Access updated");
+  release();
+  await expect(feed.locator(".mx-live-toggle")).toBeFocused();
+  await expect(summary).toHaveCount(0);
+  await expect(feed).not.toContainText(/Rejected|private/);
+});
+
 test("live task ownership verifies an off-map card and withdraws changed or denied evidence", async ({ page }) => {
   const send = await liveShell(page, r => r.fulfill({ json: graph }));
   let reads = 0, denied = false;

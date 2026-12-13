@@ -2686,7 +2686,13 @@ does not imply successful execution (`cmd/sage-gui/dashboard_blocks.go`).
 
 REST governance notifications identify
 proposal actions via `data.action` (`propose`, `vote`, `cancel`;
-`api/rest/governance_handler.go`). A stored local operator note emits
+`api/rest/governance_handler.go`). The dashboard also emits `propose` and
+`vote` with `data.proposal_id` (`web/governance_handler.go`). The Explorer
+uses the ID for an operator-requested `GET /v1/dashboard/governance/proposals/{id}`
+and checks `proposal.proposal_id` before displaying the stored outcome. This
+is a dashboard projection, not proof of activation at the current chain tip
+(`web/governance_handler.go:64`, `internal/store/sqlite.go:7651`).
+A stored local operator note emits
 `pipeline_send`, indicating queueing, not delivery (`web/handler_pipeline.go`).
 Notifications are best effort. Reconnecting does not replay missed events.
 

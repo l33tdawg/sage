@@ -1,3 +1,4 @@
+import { fetchGovProposalDetail } from "./api.js?v=1";
 import { filingLabel } from "./memory-thread.js?v=2";
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
@@ -58,6 +59,66 @@ function blockDetails(block) {
   </details>`;
 }
 
+const proposalStates = new Map([
+  ["voting", "Open for voting"], ["executed", "Executed"], ["rejected", "Rejected"],
+  ["expired", "Expired"], ["cancelled", "Cancelled"],
+]);
+const proposalKinds = new Map([
+  ["add_validator", "Add a validator"], ["remove_validator", "Remove a validator"],
+  ["update_power", "Change voting power"], ["domain_reassign", "Transfer domain ownership"],
+  ["upgrade", "Network upgrade"], ["memory_domain_repair", "Repair memory domains"],
+  ["scope_action", "Change access scope"], ["memory_taint", "Memory review"],
+]);
+
+// The notification identifies a record to check, not its outcome. Keep only
+// reviewed display fields from the operator read, never the proposal payload.
+function ProposalStatus({ id }) {
+  const [result, show] = useState(null);
+  const request = useRef(null);
+  useLayoutEffect(() => () => request.current?.abort(), []);
+  async function check() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    show(null);
+    try {
+      const { proposal } = await fetchGovProposalDetail(id, controller.signal);
+      if (controller.signal.aborted) return;
+      const status = proposalStates.get(proposal?.status);
+      const height = proposal?.executed_height;
+      if (!status || proposal.proposal_id !== id) throw Error("Unverified proposal");
+      show({
+        status, operation: proposalKinds.get(proposal.operation) || "Governance change",
+        executed: proposal.status === "executed" && Number.isSafeInteger(height) && height > 0 ? height : null,
+        checked: new Date().toLocaleTimeString(),
+      });
+    } catch {
+      if (!controller.signal.aborted) show({ unavailable: true });
+    }
+  }
+  return html`<details class="mx-live-block" onToggle=${event => {
+    if (event.currentTarget.open) check();
+    else {
+      request.current?.abort();
+      show(null);
+    }
+  }}>
+    <summary>Check proposal status</summary>
+    <div role="status">
+      ${!result ? "Checking this SAGE…" : result.unavailable
+        ? "Couldn’t verify the proposal. It may be unavailable or you may no longer have access."
+        : html`<dl>
+          <dt>${result.operation}</dt><dd>${result.status}</dd>
+          ${result.executed && html`<dt>Execution block</dt><dd>#${result.executed}</dd>`}
+          <dt>Proposal ID</dt><dd><code>${id}</code></dd>
+          <dt>Checked on this SAGE</dt><dd>${result.checked}</dd>
+        </dl>`}
+    </div>
+    <small>Checked separately from the notification. This record can lag behind the chain. Execution and activation can happen at different blocks.</small>
+    <button type="button" onClick=${check}>Refresh status</button>
+  </details>`;
+}
+
 // Keep only fixed labels, bounded counters, block identifiers and a lookup key.
 // Never render event text, queries, message bodies or transaction attributes.
 function entry(type, event, sequence) {
@@ -83,7 +144,9 @@ function entry(type, event, sequence) {
   // Reordering the board has no single task. An ID is a lookup hint only.
   const taskID = type === "task" && typeof event?.memory_id === "string" &&
     /^[A-Za-z0-9_-]{1,128}$/.test(event.memory_id) ? event.memory_id : null;
-  return { group, label, key, taskID, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
+  const proposalID = type === "governance" && ["propose", "vote", "cancel"].includes(data?.action) &&
+    typeof data.proposal_id === "string" && /^[a-f0-9]{32}$/.test(data.proposal_id) ? data.proposal_id : null;
+  return { group, label, key, taskID, proposalID, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
 }
 
 export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }) {
@@ -92,6 +155,16 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
   const [filter, choose] = useState("");
   const [online, connect] = useState(sse.connected && !document.hidden);
   const summary = useRef();
+  const list = useRef();
+  // Capture focus before Preact removes a row. An access reset or a burst
+  // can retire an open detail while the operator is reading it.
+  const active = document.activeElement;
+  const focusedRow = list.current?.contains(active) && active !== list.current ? active : null;
+  useLayoutEffect(() => {
+    if (focusedRow && !focusedRow.isConnected && document.activeElement === document.body &&
+        !document.hidden && !paused)
+      summary.current?.focus({ preventScroll: true });
+  });
   const [expanded, expand] = useState(false);
   const rosterOpener = useRef(null);
   useLayoutEffect(() => {
@@ -213,11 +286,12 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
         </span>`}
       </div>
       <small>This SAGE · Latest 100 notifications, newest first. Times show local arrival. Gaps are possible. The log clears when you leave or disconnect.</small>
-      <ol tabindex="0" aria-label="Recent activity">
+      <ol ref=${list} tabindex="0" aria-label="Recent activity">
         ${shown.map(e => html`<li key=${e.sequence} data-kind=${e.group}>
           <time datetime=${e.at.toISOString()}>${e.at.toLocaleTimeString()}</time>
           <b>${e.group}</b><span>${describe(e)}${action(e)}</span>
           ${expanded && e.block && blockDetails(e.block)}
+          ${expanded && e.proposalID && html`<${ProposalStatus} id=${e.proposalID} />`}
         </li>`)}
       </ol>
       ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}

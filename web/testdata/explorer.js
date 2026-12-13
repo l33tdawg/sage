@@ -1674,6 +1674,15 @@
     await until("live activity uses verified memory and event counts", () =>
       ["Memory committed · Cedar", "Block minted · #42", "Proposal submitted", "Memory recall · 2 results", "Message queued"]
         .every(label => feed.textContent.includes(label)) && !feed.textContent.includes("unverified text"));
+    const proposal = await until("live proposal lookup", () =>
+      [...feed.querySelectorAll("summary")].find(el => el.textContent === "Check proposal status"));
+    proposal.click();
+    await until("recorded proposal execution", () =>
+      ["Change voting power", "Executed", "#374", "0123456789abcdef0123456789abcdef"]
+        .every(text => proposal.parentElement.textContent.includes(text)));
+    if (/private proposal reason|private target|private proposer/.test(feed.textContent))
+      throw Error("Unnecessary proposal fields in live activity");
+    proposal.click();
     const liveTaskButton = await until("live task notification", () =>
       feed.querySelector('[aria-label^="View ownership"]'),
     );
