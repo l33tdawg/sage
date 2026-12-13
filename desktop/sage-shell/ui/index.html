@@ -22,6 +22,20 @@
         <p>On a Mac, if you normally use SAGE in the Dock, right-click its icon. If <strong>Start SAGE</strong> is available, choose it once. If you see <strong>Stop SAGE</strong>, leave it running.</p>
       </section>
 
+      <section class="state" id="retrying" aria-labelledby="retrying-title">
+        <h1 id="retrying-title" tabindex="-1">SAGE stopped unexpectedly</h1>
+        <p>Leave this window open. We’ll try to restart SAGE in a few seconds and reopen your last page. You don’t need to start another copy.</p>
+        <details>
+          <summary>How many times will SAGE try?</summary>
+          <p>If SAGE keeps stopping, this window waits 2, 4 and then 8 seconds before trying again. After three retries, automatic restarts stop.</p>
+        </details>
+      </section>
+
+      <section class="state" id="exhausted" aria-labelledby="exhausted-title">
+        <h1 id="exhausted-title" tabindex="-1">SAGE keeps stopping</h1>
+        <p>We’ve stopped trying to restart SAGE after three retries. Check the startup messages below or ask your administrator for help. This window can still reconnect if SAGE comes back online.</p>
+      </section>
+
       <section class="state" id="locked" aria-labelledby="locked-title">
         <h1 id="locked-title" tabindex="-1">Your memory vault is locked</h1>
         <p>Your memories stay encrypted. Unlock them in your usual CEREBRUM dashboard. This recovery window never asks for a passphrase.</p>

@@ -101,12 +101,30 @@ RBAC role, agent identity, federation identity, or signing authority.
 ## Lifecycle and recovery
 
 Repeated launch focuses the one window and queues a validated `sage://` route.
-On its first unavailable control check, the shell may start exactly one fixed
+If its initial control check finds no service, the shell may start one fixed
 daemon executable bundled in its resource directory with `serve` and
 `SAGE_NO_BROWSER=1`; it never resolves a command from `PATH`. The daemon's
 instance lock remains authoritative. If an already-starting daemon wins that
 race, the losing child exits and the shell attaches through SSCP instead. A
-startup timeout does not start a second daemon. Daemon loss becomes visible
+startup timeout does not start a second daemon. If the shell first sees an
+existing service, it remains a client even when that service disappears.
+
+On macOS, the open shell watches only a bundled child that proved its
+identity and reached a renderable state. It retries after an unexpected
+exit (Go panic exit 2 or a fatal signal including SIGKILL) **and** an
+unavailable endpoint. A missed status check alone never triggers a restart.
+Normal exit, SIGINT, SIGTERM, draining, failure, incompatibility or a new
+generation releases supervision. The daemon handles coordinated restarts;
+the shell does not manage services started by the Dock app or an operator.
+
+Retries wait 2, 4 and 8 seconds. A responding endpoint cancels a pending
+launch. Every replacement must pass the same startup checks. A replacement
+that never becomes renderable is not retried. After three retries, another
+crash leaves the window checking for a service without starting one. A
+continuous minute of ready status restores the budget. Closing the shell
+ends its supervision without stopping the service.
+
+Daemon loss becomes visible
 within two seconds and leaves the shell open with retry, browser fallback, and
 log-location guidance. Output from a daemon started by the shell is appended to
 the existing `$SAGE_HOME/logs/sage.log`. A browser-fallback action is shown only

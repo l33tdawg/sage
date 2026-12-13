@@ -19,6 +19,8 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
   await expect(heading).toHaveText("Connecting to SAGE");
   for (const [state, title] of [
     ["unavailable", "Waiting for SAGE to reconnect"],
+    ["retrying", "SAGE stopped unexpectedly"],
+    ["exhausted", "SAGE keeps stopping"],
     ["failed", "SAGE couldn’t finish starting"],
     ["locked", "Your memory vault is locked"],
     ["draining", "SAGE is finishing work"],
@@ -33,12 +35,20 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
     await expect(page.locator("details[open], input, a:visible")).toHaveCount(
       0,
     );
-    if (["unavailable", "failed", "locked"].includes(state)) {
+    if (
+      ["unavailable", "failed", "locked", "retrying", "exhausted"].includes(
+        state,
+      )
+    ) {
       await page.keyboard.press("Tab");
       await expect(page.locator("summary:visible")).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(page.locator("details[open]")).toContainText(
-        state === "locked" ? "Use recovery key" : "Go to Folder",
+        state === "locked"
+          ? "Use recovery key"
+          : state === "retrying"
+            ? "2, 4 and then 8 seconds"
+            : "Go to Folder",
       );
     }
     expect(

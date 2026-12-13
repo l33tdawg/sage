@@ -151,17 +151,35 @@ app only. Each [run](../../web/testdata/recovery-outage.mjs) uses a fresh
 home, four loopback ports and the daemon’s embedded dashboard. With Explorer
 open, the runner checks the exact bundled child path, parent and process group,
 then abruptly terminates that child. It times from the signal to receipt of
-a fixed window-title marker. The unavailable page must have a focused heading
+a fixed window-title marker. The recovery page must have a focused heading
 and hit-testable help control, still visible on the next animation callback.
-A response over 2 seconds fails. The runner then starts a replacement daemon
-with the same home and verifies direct return to `#/explore` with a visible
-**Browse domains** button. This checks reconnection, not automatic restart.
+A crash response over 2 seconds fails. The runner checks direct return to
+`#/explore` with a visible **Browse domains** button after recovery.
+
+Run the command above with each scenario after the app path. Each checks
+the number of launches in the fresh shell log, including short-lived attempts.
+
+| Scenario | Expected behavior | Mac observation, December 13, 2026 |
+| --- | --- | --- |
+| `automatic` (default) | Shell restarts its verified child | Help at 290 ms, Explorer at 2,613 ms; 2 launches including initial startup |
+| `stop` | SIGTERM instead of a crash; no restart for 3 seconds after shutdown | 1 launch |
+| `handoff` | Runner supplies a replacement while the shell waits; no competing launch | Explorer at 807 ms; 1 shell launch |
+| `exhaust` | Four successive crashes; no fifth launch for at least 9 seconds | Explorer returned after 2,579 / 4,490 / 8,465 ms. Retry limit shown in 121 ms; 4 launches |
+
+These are staged checks on the M5 Max below, with a new supervisor and the
+`deb980d8` daemon. The first automatic run returned to Explorer in 2,602 ms
+but missed the starting marker and failed. The marker requires two animation
+callbacks before navigation; a missing marker is not proof of a painted
+starting page. Three further automatic runs observed it at 408–417 ms.
 
 The launch measurement starts before spawning the shell and ends at the
 first observed starting screen using the same help check. Each process is
 new, but OS caches are not cleared. Neither measurement identifies the
 compositor’s first presented frame. An installed candidate, real input,
 and VoiceOver still need separate verification.
+
+**Earlier manual replacement baseline**: the following samples predate
+automatic restart. The runner itself started the replacement in every case.
 
 **December 13, 2026 · `44b40cd7`**, M5 Max, 128 GiB, macOS 27.2.1 (26B131),
 arm64 preview 11.26.1. [Raw samples](mac-outage-44b40cd7.csv). Three

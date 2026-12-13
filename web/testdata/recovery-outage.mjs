@@ -1,13 +1,16 @@
 // Only run against the instrumented, disposable macOS build.
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { observeReady } from "./atlas-startup.mjs";
 
+const scenario = process.argv[3] || "automatic";
+if (!["automatic", "stop", "exhaust", "handoff"].includes(scenario))
+  throw Error("Unknown recovery scenario");
 const contents = resolve(process.argv[2] || "", "Contents");
 const daemon = contents + "/Resources/binaries/sage-gui";
 if (
@@ -76,16 +79,15 @@ try {
   sockets.forEach((s) => s.close());
   const measurements = {};
   const signals = new Map(
-    ["explorer", "unavailable", "restored"].map((name) => [
-      name,
-      Promise.withResolvers(),
-    ]),
+    ["explorer", "unavailable", "restored", "retrying", "exhausted"].map(
+      (name) => [name, Promise.withResolvers()],
+    ),
   );
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
   timer = setTimeout(
     () => stopped.reject(Error("Timed out after " + last)),
-    30000,
+    50000,
   );
   const start = performance.now();
   const shell = launch(contents + "/MacOS/sage-shell", [], env);
@@ -108,30 +110,68 @@ try {
   await Promise.race([ready(start), stopped.promise]);
   measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
   // Only interrupt the exact bundled child of this run's detached shell.
-  const children = execFileSync("ps", ["-axo", "pid=,ppid=,pgid=,comm="], {
-    encoding: "utf8",
-  })
-    .split("\n")
-    .map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/))
-    .filter(
-      (m) => m && +m[2] === shell.pid && +m[3] === shell.pid && m[4] === daemon,
-    );
-  if (children.length !== 1) throw Error("Expected exactly one test daemon");
-  const lost = performance.now();
-  process.kill(Number(children[0][1]), "SIGKILL");
-  const shown = await wait("unavailable");
-  if (shown < lost) throw Error("Recovery preceded interruption");
-  measurements.lossToHelpMs = Math.ceil(shown - lost);
-  const restart = performance.now();
-  launch(daemon, ["serve"], env).stdout.resume();
-  await Promise.race([ready(restart), stopped.promise]);
-  const restored = await wait("restored");
-  if (restored < restart) throw Error("Unexpected route before replacement");
-  measurements.restartToExplorerMs = Math.ceil(restored - restart);
+  const children = () =>
+    execFileSync("ps", ["-axo", "pid=,ppid=,pgid=,comm="], {
+      encoding: "utf8",
+    })
+      .split("\n")
+      .map((line) => line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/))
+      .filter(
+        (m) =>
+          m && +m[2] === shell.pid && +m[3] === shell.pid && m[4] === daemon,
+      );
+  const onlyChild = () => {
+    const matches = children();
+    if (matches.length !== 1) throw Error("Expected exactly one test daemon");
+    return Number(matches[0][1]);
+  };
+  const stoppedCheck = async (ms) => {
+    await Promise.race([delay(ms), stopped.promise]);
+    if (children().length || last === "restored" || last === "starting")
+      throw Error("Unexpected relaunch");
+  };
+  measurements.scenario = scenario;
+  measurements.interruptions = [];
+  const count = scenario === "exhaust" ? 4 : 1;
+  for (let i = 0; i < count; i++) {
+    const pid = onlyChild();
+    for (const key of ["retrying", "unavailable", "restored", "exhausted"])
+      signals.set(key, Promise.withResolvers());
+    const lost = performance.now();
+    process.kill(pid, scenario === "stop" ? "SIGTERM" : "SIGKILL");
+    const state =
+      scenario === "stop" ? "unavailable" : i === 3 ? "exhausted" : "retrying";
+    const shown = await wait(state);
+    const row = { state, lossToHelpMs: Math.ceil(shown - lost) };
+    measurements.interruptions.push(row);
+    if (state !== "retrying") {
+      await stoppedCheck(state === "exhausted" ? 9000 : 3000);
+      break;
+    }
+    if (scenario === "handoff") launch(daemon, ["serve"], env).stdout.resume();
+    await Promise.race([ready(shown), stopped.promise]);
+    const restored = await wait("restored");
+    row.lossToExplorerMs = Math.ceil(restored - lost);
+    if (scenario === "handoff") {
+      await delay(3000);
+      if (children().length)
+        throw Error("Competed with an external replacement");
+    } else if (onlyChild() === pid || restored - lost < 2000 * 2 ** i)
+      throw Error("Expected replacement after backoff");
+  }
+  const log = await readFile(home + "/logs/sage.log", "utf8");
+  measurements.launches =
+    log.split("--- SAGE native shell daemon launch ---").length - 1;
   console.log(JSON.stringify(measurements));
+  const expectedLaunches = { automatic: 2, handoff: 1, stop: 1, exhaust: 4 };
+  if (measurements.launches !== expectedLaunches[scenario])
+    throw Error("Unexpected shell launch count");
   if (measurements.startingMs === undefined)
     throw Error("Missing initial recovery observation");
-  if (measurements.lossToHelpMs > 2000)
+  if (
+    scenario !== "stop" &&
+    measurements.interruptions.some((r) => r.lossToHelpMs > 2000)
+  )
     throw Error("Recovery exceeded two seconds");
 } finally {
   controller.abort();

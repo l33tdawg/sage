@@ -21,6 +21,7 @@ tauri-plugin-single-instance = { version = "=2.4.3", features = ["deep-link"] }
 url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSSavePanel", "NSAlert", "NSApplication", "NSPanel", "NSWindow", "NSResponder"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL", "NSArray"] }
 

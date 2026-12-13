@@ -8,6 +8,8 @@ window.addEventListener("load", async () => {
       "locked",
       "draining",
       "unavailable",
+      "retrying",
+      "exhausted",
       "failed",
       "incompatible",
       "starting",

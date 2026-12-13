@@ -25,14 +25,16 @@ function observe() {
     async function check() {
       const state = document.querySelector(".state:target")?.id || "starting";
       const heading = "#" + state + "-title";
+      const help =
+        state === "retrying" ? "#retrying summary" : "#support summary";
       if (
         reported !== state &&
         visible(heading) &&
         document.activeElement === document.querySelector(heading) &&
-        visible("#support summary")
+        visible(help)
       ) {
         await frame();
-        if (visible(heading) && visible("#support summary")) {
+        if (visible(heading) && visible(help)) {
           reported = state;
           report(state);
         }
@@ -85,6 +87,7 @@ await writeFile(
   .initialization_script(r###"(${observe})();"###)
   .on_document_title_changed(|_, title| {
       match title.as_str() {
+          "PROFILE:retrying" | "PROFILE:exhausted" |
           "PROFILE:starting" | "PROFILE:unavailable" | "PROFILE:explorer" |
           "PROFILE:restored" => println!("{}", title),
           _ => (),

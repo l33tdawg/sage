@@ -3,6 +3,7 @@
 #[cfg(target_os = "macos")]
 mod backup;
 mod control;
+mod restart;
 
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -11,7 +12,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
@@ -45,6 +46,8 @@ enum RecoveryView {
     Draining,
     Failed,
     Unavailable,
+    Retrying,
+    Exhausted,
     Incompatible,
 }
 
@@ -56,6 +59,8 @@ impl RecoveryView {
             Self::Draining => "draining",
             Self::Failed => "failed",
             Self::Unavailable => "unavailable",
+            Self::Retrying => "retrying",
+            Self::Exhausted => "exhausted",
             Self::Incompatible => "incompatible",
         }
     }
@@ -98,14 +103,6 @@ impl LaunchAttempt {
     fn allows_existing_attachment(&mut self) -> Result<bool, String> {
         self.observe_exit()?;
         Ok(self.attach_existing)
-    }
-
-    fn hand_off(mut self) {
-        if let Some(mut child) = self.child.take() {
-            thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
     }
 }
 
@@ -216,13 +213,20 @@ fn supervise<R: tauri::Runtime>(
     mut initialized: Option<mpsc::SyncSender<()>>,
 ) {
     let mut launch_attempt = None;
-    let mut launch_attempted = false;
+    let mut supervisor = restart::Supervisor::default();
     loop {
-        match control::status(&sage_home) {
+        let response = control::status(&sage_home);
+        let now = Instant::now();
+        match &response {
+            Ok(status) => supervisor.contact(&status.instance_generation, status.state, now),
+            Err(error) if error.is_incompatible() => supervisor.incompatible(),
+            _ => (),
+        }
+        match response {
             Ok(status) if status.state.can_render() => {
                 if status_matches_launch_attempt(&status, &mut launch_attempt) {
-                    if let Some(attempt) = launch_attempt.take() {
-                        attempt.hand_off();
+                    if let Some(child) = launch_attempt.take().and_then(|attempt| attempt.child) {
+                        supervisor.track(status.instance_generation.clone(), child);
                     }
                     attach_ready(&app, &session, &status);
                 } else {
@@ -252,17 +256,18 @@ fn supervise<R: tauri::Runtime>(
                 let view = if error.is_incompatible() {
                     RecoveryView::Incompatible
                 } else {
-                    if !launch_attempted {
-                        launch_attempted = true;
-                        if let Ok(attempt) = launch_bundled_daemon(&app, &sage_home) {
-                            launch_attempt = Some(attempt);
-                            show_recovery(&app, &session, RecoveryView::Starting, None);
-                            signal_initialized(&mut initialized);
-                            thread::sleep(Duration::from_millis(250));
-                            continue;
-                        }
+                    match supervisor.unavailable(now) {
+                        restart::Action::Launch => match launch_bundled_daemon(&app, &sage_home) {
+                            Ok(attempt) => {
+                                launch_attempt = Some(attempt);
+                                RecoveryView::Starting
+                            }
+                            Err(_) => RecoveryView::Failed,
+                        },
+                        restart::Action::Waiting => RecoveryView::Retrying,
+                        restart::Action::Exhausted => RecoveryView::Exhausted,
+                        restart::Action::Offline => RecoveryView::Unavailable,
                     }
-                    RecoveryView::Unavailable
                 };
                 if view == RecoveryView::Incompatible {
                     let browser_fallback_allowed =
