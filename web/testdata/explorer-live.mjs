@@ -21,6 +21,7 @@ import { chromium } from "@playwright/test";
 const sdk = process.argv[3] === "--message-sdk";
 const mixed = process.argv[3] === "--mixed";
 const upgradeBoard = process.argv[3] === "--upgrade-board";
+const upgradePeers = process.argv[3] === "--upgrade-peers";
 const overlap = process.argv[3] === "--overlap";
 const locking = process.argv[3] === "--lock";
 const encrypted = process.argv[3] === "--encrypted-search";
@@ -32,7 +33,7 @@ const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
 if (
   process.argv.length !==
-  (sdk || mixed || upgradeBoard || (messages && process.argv[4])
+  (sdk || mixed || upgradeBoard || upgradePeers || (messages && process.argv[4])
     ? 5
     : locking ||
         encrypted ||
@@ -47,7 +48,7 @@ if (
       : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages [older-client], --message-sdk <v11-python-src>, --handoff, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -88,7 +89,7 @@ async function restart(n, offline, { keepPage = false } = {}) {
 }
 // Recover the same disposable node, never run a second copy of its chain.
 async function recover(n, backupBinary = binary) {
-  const archive = join(root, "handoff.tar.gz");
+  const archive = join(root, n.name + ".tar.gz");
   const cli = (args) =>
     promisify(execFile)(args[0] === "backup" ? backupBinary : binary, args, {
       cwd: root,
@@ -134,7 +135,7 @@ async function recover(n, backupBinary = binary) {
     if (backupBinary === binary || manifest.app_version !== undefined)
       assert.equal(manifest.app_version, version);
     assert.ok(manifest.persisted_height >= Number(height));
-    await rename(n.home, join(root, "original"));
+    await rename(n.home, join(root, n.name + "-original"));
     await cli(["restore", "--from", archive]);
   });
   const restored = await block(height);
@@ -207,7 +208,7 @@ network_name: explorer-${name}
     const child = await launch(
       home,
       env,
-      upgradeBoard || (mixed && name === "b")
+      upgradeBoard || upgradePeers || (mixed && name === "b")
         ? resolve(process.argv[4])
         : binary,
     );
@@ -304,7 +305,17 @@ try {
     const b = await start("b");
     await warm(b);
     await openPage(b);
-    if (mixed) {
+    if (upgradePeers) {
+      const { exercisePeerUpgrade } = await import("./explorer-live-peers.mjs");
+      await exercisePeerUpgrade(
+        a,
+        b,
+        resolve(process.argv[4]),
+        binary,
+        recover,
+        restart,
+      );
+    } else if (mixed) {
       const { exerciseMixed } = await import("./explorer-live-flow.mjs");
       await exerciseMixed(a, b, binary, restart);
     } else if (overlap) {

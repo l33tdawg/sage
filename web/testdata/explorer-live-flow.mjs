@@ -186,7 +186,17 @@ export async function runStdio(
   if (reply.result.isError) throw Error(name + ": " + text.slice(0, 200));
   return JSON.parse(text);
 }
-export { api, mcp, waitForRecord, openMap };
+export {
+  api,
+  mcp,
+  waitForRecord,
+  openMap,
+  pair,
+  file,
+  verifyCopy,
+  localID,
+  checkAbsent,
+};
 async function file(binary, n, content, domain = n.domain) {
   const result = await mcp(binary, n, "sage_remember", {
     content,
