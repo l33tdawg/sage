@@ -109,6 +109,52 @@ function agentRule(review, peer, topic) {
     owner: rule.owner_agent_id,
     name: typeof rule.owner_name === "string" ? rule.owner_name.trim() : "",
     level: rule.max_classification,
+    revision: Number.isSafeInteger(rule.revision) && rule.revision > 0 ? rule.revision : null,
+  };
+}
+
+// Recheck just the selected connection. Do not use the messaging directory:
+// its bounded contact sample isn't the complete set of owned topics.
+export async function ownerScope(target, signal) {
+  const { local, id, operator, role, topic, owner, revision, level, version } = target;
+  const options = { signal, cache: "no-store" };
+  const result = await fedConnections(options);
+  const peers = result?.connections?.filter((p) => p.remote_chain_id === id);
+  const peer = peers?.[0];
+  if (
+    result?.local_chain_id !== local || peers?.length !== 1 ||
+    peer.status !== "active" || peer.expired !== false ||
+    peer.peer_agent_id !== operator || peer.local_role !== role ||
+    typeof peer.sharing_paused !== "boolean"
+  ) throw Error("Connection changed");
+  const policy = await fedPermissionsGet(id, false, {
+    ...options,
+    headers: {
+      "X-SAGE-Local-Topic": encodeURIComponent(topic),
+      "X-SAGE-Review-Owner": owner,
+    },
+  });
+  const report = outgoingOffer(peer, policy);
+  const review = policy.local_agent_review;
+  const rule = agentRule(review, peer, topic);
+  const validList = (items) => Array.isArray(items) &&
+    items.every((v) => typeof v === "string" && v.trim() && v !== "*") &&
+    new Set(items).size === items.length;
+  const covers = (parent, child) => parent === child || child.startsWith(parent + ".");
+  if (
+    !report.grants || policy.local_legacy !== false ||
+    !version || policy.sharing_version !== version ||
+    !rule || rule.owner !== owner || rule.level !== level ||
+    !revision || rule.revision !== revision ||
+    !validList(review.owned_topics) || !validList(review.exclusions) ||
+    !review.owned_topics.some((d) => covers(d, topic)) ||
+    review.exclusions.some((d) => covers(d, topic) || covers(topic, d))
+  ) throw Error("Owner sharing changed");
+  return {
+    ...report, rule,
+    topics: review.owned_topics,
+    exclusions: review.exclusions,
+    remaining: report.grants.filter(({ domain }) => domain === "*" || covers(domain, topic)),
   };
 }
 
@@ -156,6 +202,7 @@ export async function topicOffers(chain, topic, signal) {
           operator: peer.peer_agent_id,
           role: peer.local_role,
           agentRule: agentRule(policy.local_agent_review, peer, topic),
+          version: typeof policy.sharing_version === "string" ? policy.sharing_version.trim() : "",
           legacy: policy.local_legacy,
           grants: report.grants.filter(
             ({ domain }) =>

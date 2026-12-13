@@ -568,6 +568,16 @@ function TopicPreview({ data, sse, review, trigger }) {
                             ? html`<div>No matching rule through the topic owner.</div>`
                             : html`<p><strong>Through the topic owner${n.agentRule.name && ": " + n.agentRule.name}</strong> · Read up to ${classifications[n.agentRule.level]}. This rule doesn’t allow copies.</p>
                                 <div>Owner agent ID · <code>${n.agentRule.owner}</code></div>
+                                ${review && n.agentRule.revision && n.version && n.operator &&
+                                  ["host", "guest"].includes(n.role) && html`<button
+                                    aria-label=${"Review owner sharing with " + n.name + " · " + n.id}
+                                    onClick=${() => review({
+                                      id: n.id, local: data.chain_id, operator: n.operator,
+                                      role: n.role, topic: domain, version: n.version,
+                                      owner: n.agentRule.owner, revision: n.agentRule.revision,
+                                      level: n.agentRule.level,
+                                    })}
+                                  >Review owner sharing</button>`}
                                 ${n.grants.length > 0 && html`<p>Removing the topic rule alone leaves this separate Read rule in place.</p>`}`}
                       </div>`,
                   )}

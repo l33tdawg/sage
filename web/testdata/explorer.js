@@ -815,7 +815,24 @@
         peer.textContent.includes("Removing the topic rule alone") &&
         peer.textContent.replace(/\s+/g, " ").includes("review · Read only");
     });
-    find('.mx-topic-preview [aria-label="Review sharing with South · south"]').click();
+    find('.mx-topic-preview [aria-label="Review owner sharing with South · south"]').click();
+    await until("owner sharing includes other topics and separate rules", () => {
+      const scope = find(".mx-owner-review");
+      return scope?.textContent.includes("research.private") &&
+        scope.textContent.includes("review · Read only") &&
+        scope.scrollWidth <= scope.clientWidth;
+    });
+    button("Return to source trail").click();
+    trail = await until("return from owner review", () =>
+      document.activeElement === button("Check network sharing") &&
+      find(".mx-trail")?.textContent.includes("Fixture reviewer") &&
+      find(".mx-trail"),
+    );
+    button("Check network sharing").click();
+    const reviewTopic = await until("review separate topic rule", () =>
+      find('.mx-topic-preview [aria-label="Review sharing with South · south"]'),
+    );
+    reviewTopic.click();
     await until("library topic editor", () =>
       !trail.isConnected &&
       find('#fed-connection-south [aria-label="Allow South to read review"]')?.checked &&
@@ -847,6 +864,8 @@
         trail.textContent.includes("Fixture reviewer") &&
         document.activeElement === button("Search messages for this record"),
     );
+    const denial = await fetch("/fixture/deny-source", { method: "POST" });
+    if (!denial.ok) throw Error("Could not revoke fixture source access");
     [...trail.querySelectorAll("button")]
       .find((el) => el.textContent.trim() === "Refresh")
       .click();

@@ -2892,6 +2892,22 @@ dialog.mx-import {
   overscroll-behavior: contain;
   padding: 20px;
 }
+.mx-setup .mx-owner-review {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mx-owner-review h2 { margin: 0; font-size: 20px; }
+.mx-owner-review small { color: var(--text-muted); }
+.mx-owner-review ul { margin: 0; padding-inline-start: 20px; }
+.mx-owner-review details {
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--setup-line);
+}
+.mx-owner-review summary { cursor: pointer; font-weight: 600; }
+.mx-owner-review details[open] summary { margin-bottom: 8px; }
+.mx-owner-review button { white-space: normal; justify-self: start; }
 .mx-setup .wizard-modal.mx-federation {
   max-width: 1120px;
   width: 96vw;

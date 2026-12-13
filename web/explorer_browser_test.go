@@ -174,6 +174,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	citations := testRouter(cf.handler)
 	ui := testRouter(h)
 	var inspections atomic.Int32
+	var denySource atomic.Bool
 	var startupChecks atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upload := r.Method == http.MethodPost && (r.URL.Path == "/v1/dashboard/import/preview" || r.URL.Path == "/v1/dashboard/import/confirm")
@@ -182,6 +183,11 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		edit := r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/tasks/second-card/replace"
 		handoff := r.Method == http.MethodPut && (r.URL.Path == "/v1/dashboard/tasks/handoff/handoff" || r.URL.Path == "/v1/dashboard/tasks/handoff/transition")
 		readPreview := r.Method == http.MethodPost && r.URL.Path == "/v1/dashboard/memory/one/read-preview"
+		if r.Method == http.MethodPost && r.URL.Path == "/fixture/deny-source" {
+			denySource.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if !readPreview && r.Method != http.MethodGet && !upload && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/fixture/purge-completed" || r.URL.Path == "/v1/dashboard/tasks/handoff/handoff-preview" || r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -275,7 +281,11 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))
 		case "/v1/dashboard/federation/connections/south/permissions":
 			if r.Header.Get("X-SAGE-Local-Topic") == "review" && r.URL.Query().Get("live") == "0" {
-				_, _ = fmt.Fprintf(w, `{"remote_chain_id":"south","local_legacy":false,"local_paused":false,"copy_alignment_pending":false,"local_permissions":[{"domain":"review","read":true,"write":false,"copy":false}],"local_agent_review":{"topic":"review","operator":"operator","rule":{"owner_agent_id":"%s","owner_name":"Research desk","max_classification":2}}}`, cf.ids["manager"])
+				scope := ""
+				if r.Header.Get("X-SAGE-Review-Owner") == cf.ids["manager"] {
+					scope = `"owned_topics":["review","research"],"exclusions":["research.private"],`
+				}
+				_, _ = fmt.Fprintf(w, `{"remote_chain_id":"south","sharing_version":"first","local_legacy":false,"local_paused":false,"copy_alignment_pending":false,"local_permissions":[{"domain":"review","read":true,"write":false,"copy":false}],"local_agent_review":{%s"topic":"review","operator":"operator","rule":{"owner_agent_id":"%s","owner_name":"Research desk","max_classification":2,"revision":1}}}`, scope, cf.ids["manager"])
 				return
 			}
 			_, _ = w.Write([]byte(`{"remote_chain_id":"south","local_legacy":false,"local_paused":false,"copy_alignment_pending":false,"local_permissions":[{"domain":"review","read":true,"write":false,"copy":false}],"remote_known":true,"remote_permissions":[{"domain":"finance","read":true}]}`))
@@ -317,8 +327,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			})
 		case "/v1/dashboard/memory/one/lineage":
 			inspection := inspections.Add(1)
-			// Recheck before showing network rules and again after returning from the editor.
-			if inspection > 7 {
+			if denySource.Load() {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
@@ -345,5 +354,6 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	t.Log(string(out))
 	require.NoError(t, err)
 	require.Contains(t, string(out), success)
-	require.EqualValues(t, 8, inspections.Load())
+	// Each additional editor round trip checks the record before and after.
+	require.EqualValues(t, 10, inspections.Load())
 }

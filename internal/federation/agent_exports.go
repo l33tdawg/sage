@@ -175,9 +175,11 @@ func (m *Manager) SetFederatedAgentExport(
 // AgentTopicRule is the local operator's view of a saved owner-based Read
 // rule. It is not a record-level decision and must never be sent to a peer.
 type AgentTopicRule struct {
-	Owner             string `json:"owner_agent_id"`
-	Name              string `json:"owner_name,omitempty"`
-	MaxClassification uint8  `json:"max_classification"`
+	Owner             string   `json:"owner_agent_id"`
+	Name              string   `json:"owner_name,omitempty"`
+	MaxClassification uint8    `json:"max_classification"`
+	Revision          int64    `json:"revision"`
+	Exclusions        []string `json:"-"`
 }
 
 // LocalAgentTopicRule checks the same owner and exclusions as peer queries,
@@ -235,7 +237,10 @@ func (m *Manager) resolveAgentTopic(ctx context.Context, chain string, policy *s
 			return nil, nil
 		}
 	}
-	return &AgentTopicRule{Owner: owner, MaxClassification: export.MaxClassification}, nil
+	return &AgentTopicRule{
+		Owner: owner, MaxClassification: export.MaxClassification,
+		Revision: export.Revision, Exclusions: export.DomainExclusions,
+	}, nil
 }
 
 func (m *Manager) peerDomainExportCeiling(

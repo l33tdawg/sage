@@ -32,7 +32,7 @@ func (d *pauseContractDriver) LocalAgentTopicRule(_ context.Context, policy *sto
 	if policy.RemoteChainID != d.policy.RemoteChainID || topic != "tii.notes" {
 		return nil, errors.New("unavailable")
 	}
-	return &federation.AgentTopicRule{Owner: "owner", MaxClassification: 0}, nil
+	return &federation.AgentTopicRule{Owner: "owner", MaxClassification: 0, Revision: 3, Exclusions: []string{"tii.private"}}, nil
 }
 
 func (d *pauseContractDriver) ResolvePeerOperatorAgentID(context.Context, string) (string, error) {
@@ -448,8 +448,21 @@ func TestFederationPauseEndpointPreservesPolicyAndReportsBothDirections(t *testi
 	require.Equal(t, "no-store", review.Header().Get("Cache-Control"))
 	var result map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(review.Body.Bytes(), &result))
-	require.JSONEq(t, `{"operator":"peer-agent","topic":"tii.notes","rule":{"owner_agent_id":"owner","max_classification":0}}`, string(result["local_agent_review"]))
+	require.JSONEq(t, `{"operator":"peer-agent","topic":"tii.notes","rule":{"owner_agent_id":"owner","max_classification":0,"revision":3}}`, string(result["local_agent_review"]))
 	require.JSONEq(t, "true", string(result["local_paused"]))
+	localOnlyReq.Header.Set("X-SAGE-Review-Owner", "different")
+	mismatch := httptest.NewRecorder()
+	h.handleFedPermissionsGet(mismatch, localOnlyReq)
+	require.Equal(t, http.StatusConflict, mismatch.Code)
+	require.NotContains(t, mismatch.Body.String(), "tii.private")
+	require.NoError(t, bs.RegisterDomain("tii", "owner", "", 1))
+	h.NodeOperatorAgentID = "owner"
+	localOnlyReq.Header.Set("X-SAGE-Review-Owner", "owner")
+	scope := httptest.NewRecorder()
+	h.handleFedPermissionsGet(scope, localOnlyReq)
+	require.Equal(t, http.StatusOK, scope.Code, scope.Body.String())
+	require.NoError(t, json.Unmarshal(scope.Body.Bytes(), &result))
+	require.JSONEq(t, `{"operator":"peer-agent","topic":"tii.notes","rule":{"owner_agent_id":"owner","max_classification":0,"revision":3},"owned_topics":["tii"],"exclusions":["tii.private"]}`, string(result["local_agent_review"]))
 	permissionsReq.Header.Set("X-SAGE-Local-Topic", "tii.notes")
 	liveReview := httptest.NewRecorder()
 	h.handleFedPermissionsGet(liveReview, permissionsReq)

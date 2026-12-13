@@ -292,7 +292,8 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 	chain := chi.URLParam(r, "chain_id")
 	// Keep the operator's selected topic out of URLs and never forward it.
 	topic, err := url.PathUnescape(r.Header.Get("X-SAGE-Local-Topic"))
-	if err != nil || topic != "" && (r.URL.Query().Get("live") != "0" || store.ValidateAppV23DomainName(topic) != nil) {
+	owner := r.Header.Get("X-SAGE-Review-Owner")
+	if err != nil || (owner != "" && topic == "") || topic != "" && (r.URL.Query().Get("live") != "0" || store.ValidateAppV23DomainName(topic) != nil) {
 		fedWriteErr(w, http.StatusBadRequest, "Topic review requires a valid local topic and live=0.")
 		return
 	}
@@ -322,14 +323,31 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 	}
 	localPublish, publishErr := ss.GetDirectionalSyncDomains(r.Context(), chain, store.SyncDirectionLocalPublish)
 	var topicReview map[string]any
+	var selected *federation.AgentTopicRule
 	if topic != "" && localPolicy != nil && localPolicy.RemoteChainID == chain {
 		if reviewer, ok := driver.(agentTopicRuleDriver); ok {
 			if rule, reviewErr := reviewer.LocalAgentTopicRule(r.Context(), localPolicy, topic); reviewErr == nil {
 				topicReview = map[string]any{"topic": topic, "operator": localPolicy.PeerAgentID, "rule": rule}
+				if owner != "" && rule != nil && rule.Owner == owner {
+					selected = rule
+				}
 			}
 		}
 	}
 	unlock()
+	if owner != "" {
+		if selected == nil {
+			fedWriteErr(w, http.StatusConflict, "The topic owner or sharing rule changed.")
+			return
+		}
+		owned, err := h.federatedAgentOwnedShareableDomains(r.Context(), owner)
+		if err != nil || len(owned) == 0 {
+			fedWriteErr(w, http.StatusConflict, "Could not verify the owner's topics.")
+			return
+		}
+		topicReview["owned_topics"] = owned
+		topicReview["exclusions"] = append([]string{}, selected.Exclusions...)
+	}
 	if publishErr != nil {
 		fedWriteErr(w, http.StatusInternalServerError, "Failed to verify Copy delivery alignment.")
 		return

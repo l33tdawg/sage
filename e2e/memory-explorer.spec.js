@@ -10644,7 +10644,7 @@ for (const state of ["collapsed", "hidden again", "reading", "denied"]) {
   );
 }
 
-async function trainingNetwork(page) {
+async function trainingNetwork(page, ownerReview) {
   const peer = {
     remote_chain_id: "west",
     peer_agent_id: "operator",
@@ -10657,7 +10657,11 @@ async function trainingNetwork(page) {
   const writes = [];
   await page.route("**/federation/**", (r) => {
     const path = new URL(r.request().url()).pathname;
-    if (r.request().method() !== "GET") writes.push(path);
+    if (r.request().method() !== "GET") {
+      writes.push(path);
+      if (ownerReview && path.endsWith("/agent-exports"))
+        return ownerReview.save(r);
+    }
     if (path.endsWith("/connections"))
       return r.fulfill({
         json: { local_chain_id: "local", connections: [peer] },
@@ -10666,6 +10670,7 @@ async function trainingNetwork(page) {
       return r.fulfill({
         json: {
           remote_chain_id: "west",
+          ...(ownerReview && ownerReview.read(r.request().headers())),
           local_legacy: false,
           local_paused: false,
           copy_alignment_pending: false,
@@ -10687,6 +10692,77 @@ async function trainingNetwork(page) {
   });
   return { peer, writes };
 }
+
+test("owner review checks the whole rule again before stopping only that agent", async ({ page }) => {
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  const filing = await mapFiling(page);
+  const owner = "b".repeat(64);
+  const topics = [filing.domain, "Payroll"];
+  let active = true;
+  const { writes } = await trainingNetwork(page, {
+    read(headers) {
+      expect(headers["x-sage-local-topic"]).toBe(encodeURIComponent(filing.domain));
+      const selected = headers["x-sage-review-owner"];
+      if (selected) expect(selected).toBe(owner);
+      return {
+        sharing_version: "current",
+        local_agent_review: {
+          topic: filing.domain,
+          operator: "operator",
+          rule: active ? { owner_agent_id: owner, owner_name: "Desk", max_classification: 2, revision: 7 } : null,
+          ...(selected && { owned_topics: topics, exclusions: ["Payroll.private"] }),
+        },
+      };
+    },
+    save(route) {
+      expect(route.request().method()).toBe("PUT");
+      expect(route.request().postDataJSON()).toEqual({
+        agent_id: owner, state: "paused", expected_revision: 7,
+        max_classification: 2, domain_exclusions: ["Payroll.private"],
+      });
+      active = false;
+      return route.fulfill({ json: {
+        remote_chain_id: "west",
+        export: { remote_chain_id: "west", local_agent_id: owner, peer_agent_id: "operator", state: "paused", revision: 8 },
+      } });
+    },
+  });
+  await page.getByText("View source trail").click();
+  const check = page.getByRole("button", { name: "Check network sharing" });
+  const panel = page.getByRole("region", { name: "Owner sharing" });
+  const stop = panel.getByRole("button", { name: /Stop sharing through/ });
+  const dialog = page.getByRole("alertdialog");
+  const confirm = dialog.getByRole("button", { name: "Stop owner sharing" });
+  async function review() {
+    await check.press("Enter");
+    await page.getByRole("button", { name: "Review owner sharing with Studio · west" }).press("Enter");
+    await expect(panel).toContainText("Payroll.private");
+    await expect(panel).toContainText(owner);
+    await expect(panel.getByText("Payroll", { exact: true })).toBeVisible();
+    await stop.press("Enter");
+    await expect(confirm).toBeDisabled();
+  }
+  await review();
+  await page.keyboard.press("Escape");
+  await expect(stop).toBeFocused();
+  await stop.press("Enter");
+  topics.push("New project");
+  await dialog.getByRole("checkbox").check();
+  await confirm.click();
+  await expect(panel.getByRole("alert")).toContainText("Nothing was sent");
+  expect(writes).toEqual([]);
+  await page.getByRole("button", { name: "Return to source trail" }).click();
+  await expect(check).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await review();
+  await dialog.getByRole("checkbox").check();
+  await confirm.click();
+  await expect(panel.getByRole("status")).toContainText("Owner sharing stopped");
+  expect(writes).toEqual(["/v1/dashboard/federation/connections/west/agent-exports"]);
+  await page.getByRole("button", { name: "Return to source trail" }).click();
+  await check.press("Enter");
+  await expect(page.locator(".mx-topic-preview")).toContainText("No matching rule through the topic owner");
+});
 
 test("agent sharing review rechecks the selected author before returning to a trail", async ({
   page,

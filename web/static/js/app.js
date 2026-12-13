@@ -1,4 +1,5 @@
 import { ReaderLimits } from './federation-readers.js';
+import { OwnerSharing } from './owner-sharing.js';
 import { AccessGuide, classifications } from "./access-guide.js";
 import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
 import { ImportReview, RestoreSummary, validRestore, importFileError } from './import-review.js?v=4';
@@ -14604,11 +14605,12 @@ function ExplorerFederation({ back, close, target }) {
         else close();
     });
     return html`<div class="wizard-overlay mx-setup">
-        <div class="wizard-modal mx-federation" role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
-            <${FederationPage} target=${target} navigation=${html`<div class="wizard-header">
+        <div class=${target?.owner ? "wizard-modal" : "wizard-modal mx-federation"} role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
+            ${target?.owner ? html`<${OwnerSharing} target=${target} close=${close} confirm=${showConfirmation} />`
+              : html`<${FederationPage} target=${target} navigation=${html`<div class="wizard-header">
                 ${!target?.topic && html`<button class="btn" onClick=${back}>← Back to setup</button>`}
                 <button class="btn" onClick=${close}>${target?.topic ? 'Return to source trail' : 'Return to map'}</button>
-            </div>`} />
+            </div>`} />`}
         </div>
     </div>`;
 }
