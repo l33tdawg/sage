@@ -80,9 +80,12 @@ impl std::fmt::Display for StatusError {
     }
 }
 
-pub fn status(sage_home: &std::path::Path) -> Result<Status, StatusError> {
+pub fn status(sage_home: &std::path::Path) -> Result<(Status, Option<u32>), StatusError> {
     let request = br#"{"control_protocol":1,"shell_protocol":1,"operation":"status"}"#;
     let mut stream = connect(sage_home).map_err(StatusError::Unavailable)?;
+    // The server closes this one-request socket as soon as it writes the
+    // response. Query the live connection before sending any bytes.
+    let peer = stream.peer_pid();
     stream
         .set_timeouts(Duration::from_secs(1))
         .map_err(|error| StatusError::Unavailable(error.to_string()))?;
@@ -104,7 +107,7 @@ pub fn status(sage_home: &std::path::Path) -> Result<Status, StatusError> {
             startup_proof,
         });
     }
-    Ok(status)
+    Ok((status, peer))
 }
 
 fn browser_fallback_origin(status: &Status) -> Option<url::Url> {
@@ -225,6 +228,9 @@ pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
 }
 
 trait ControlStream: Send {
+    fn peer_pid(&self) -> Option<u32> {
+        None
+    }
     fn set_timeouts(&mut self, duration: Duration) -> std::io::Result<()>;
     fn write_all(&mut self, payload: &[u8]) -> std::io::Result<()>;
     fn read_exact(&mut self, payload: &mut [u8]) -> std::io::Result<()>;
@@ -232,6 +238,26 @@ trait ControlStream: Send {
 
 #[cfg(unix)]
 impl ControlStream for std::os::unix::net::UnixStream {
+    #[cfg(target_os = "macos")]
+    fn peer_pid(&self) -> Option<u32> {
+        use std::os::fd::AsRawFd;
+        let mut pid: libc::pid_t = 0;
+        let size = std::mem::size_of_val(&pid) as libc::socklen_t;
+        let mut len = size;
+        // SAFETY: the connected stream owns this fd for the call and both
+        // output pointers have the sizes required by LOCAL_PEERPID.
+        let result = unsafe {
+            libc::getsockopt(
+                self.as_raw_fd(),
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERPID,
+                std::ptr::addr_of_mut!(pid).cast(),
+                &mut len,
+            )
+        };
+        (result == 0 && len == size && pid > 0).then_some(pid as u32)
+    }
+
     fn set_timeouts(&mut self, duration: Duration) -> std::io::Result<()> {
         self.set_read_timeout(Some(duration))?;
         self.set_write_timeout(Some(duration))

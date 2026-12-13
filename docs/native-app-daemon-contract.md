@@ -113,9 +113,14 @@ On macOS, the open shell watches only a bundled child that proved its
 identity and reached a renderable state. It retries after an unexpected
 exit (Go panic exit 2 or a fatal signal including SIGKILL) **and** an
 unavailable endpoint. A missed status check alone never triggers a restart.
-Normal exit, SIGINT, SIGTERM, draining, failure, incompatibility or a new
-generation releases supervision. The daemon handles coordinated restarts;
-the shell does not manage services started by the Dock app or an operator.
+Normal exit, SIGINT, SIGTERM, failure or incompatibility ends supervision.
+Draining suspends retries. The daemon handles coordinated restarts by
+replacing its process image. The Mac shell resumes supervision only when a
+new generation can render, the original child has not exited and macOS
+identifies that child as the peer on the new control connection. Missing
+or different peer identity at the transition leaves the shell a client.
+This is a lifecycle check only; it does not replace startup verification.
+The shell does not manage services started by the Dock app or an operator.
 
 Retries wait 2, 4 and 8 seconds. A responding endpoint cancels a pending
 launch. Every replacement must pass the same startup checks. A replacement

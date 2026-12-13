@@ -9,7 +9,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { observeReady } from "./atlas-startup.mjs";
 
 const scenario = process.argv[3] || "automatic";
-if (!["automatic", "stop", "exhaust", "handoff"].includes(scenario))
+if (
+  !["automatic", "stop", "exhaust", "handoff", "coordinated"].includes(scenario)
+)
   throw Error("Unknown recovery scenario");
 const contents = resolve(process.argv[2] || "", "Contents");
 const daemon = contents + "/Resources/binaries/sage-gui";
@@ -70,6 +72,7 @@ try {
   );
   const env = {
     SAGE_HOME: home,
+    SAGE_RECOVERY_TEST: scenario,
     SAGE_NO_BROWSER: "1",
     REST_ADDR: rest,
     SAGE_TLS_ADDR: tls,
@@ -79,9 +82,14 @@ try {
   sockets.forEach((s) => s.close());
   const measurements = {};
   const signals = new Map(
-    ["explorer", "unavailable", "restored", "retrying", "exhausted"].map(
-      (name) => [name, Promise.withResolvers()],
-    ),
+    [
+      "explorer",
+      "unavailable",
+      "restored",
+      "retrying",
+      "exhausted",
+      "settings",
+    ].map((name) => [name, Promise.withResolvers()]),
   );
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
@@ -94,6 +102,8 @@ try {
   createInterface({ input: shell.stdout }).on("line", (line) => {
     if (!line.startsWith("PROFILE:")) return;
     last = line.slice(8);
+    if (scenario === "coordinated") console.error("Window:", last);
+    if (last.startsWith("failed ")) stopped.reject(Error(last));
     const time = performance.now();
     if (
       last === "starting" &&
@@ -107,7 +117,7 @@ try {
     Promise.race([signals.get(name).promise, stopped.promise]);
   const ready = (since) =>
     observeReady(home, "http://" + rest, since, controller.signal);
-  await Promise.race([ready(start), stopped.promise]);
+  const initial = await Promise.race([ready(start), stopped.promise]);
   measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
   // Only interrupt the exact bundled child of this run's detached shell.
   const children = () =>
@@ -131,6 +141,23 @@ try {
       throw Error("Unexpected relaunch");
   };
   measurements.scenario = scenario;
+  if (scenario === "coordinated") {
+    const before = onlyChild();
+    const settings = await wait("settings");
+    const after = await wait("restored");
+    const current = await Promise.race([ready(settings), stopped.promise]);
+    if (
+      !initial.generation ||
+      !current.generation ||
+      initial.generation === current.generation ||
+      before !== onlyChild() ||
+      after < settings
+    )
+      throw Error("Expected a new session in the same process");
+    measurements.settingsReturnedMs =
+      Math.ceil(settings - start) - measurements.explorerMs;
+    console.error("Verified in-place restart");
+  }
   measurements.interruptions = [];
   const count = scenario === "exhaust" ? 4 : 1;
   for (let i = 0; i < count; i++) {
@@ -163,7 +190,13 @@ try {
   measurements.launches =
     log.split("--- SAGE native shell daemon launch ---").length - 1;
   console.log(JSON.stringify(measurements));
-  const expectedLaunches = { automatic: 2, handoff: 1, stop: 1, exhaust: 4 };
+  const expectedLaunches = {
+    automatic: 2,
+    coordinated: 2,
+    handoff: 1,
+    stop: 1,
+    exhaust: 4,
+  };
   if (measurements.launches !== expectedLaunches[scenario])
     throw Error("Unexpected shell launch count");
   if (measurements.startingMs === undefined)

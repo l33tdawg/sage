@@ -47,10 +47,14 @@ function observe() {
     location.pathname === "/ui/"
   ) {
     const first = location.hash === "";
+    const returnedToSettings = location.hash === "#/settings";
     let switched = false,
       closed = false;
     function check() {
-      if (first && !closed && visible('[aria-label="Close setup"]')) {
+      if (returnedToSettings && visible(".settings-tab")) {
+        report("settings");
+        location.hash = "#/explore";
+      } else if (first && !closed && visible('[aria-label="Close setup"]')) {
         closed = true;
         document.querySelector('[aria-label="Close setup"]').click();
       } else if (first && !switched && visible(".mx-switch")) {
@@ -69,6 +73,38 @@ function observe() {
   }
 }
 
+// Only injected by the temporary build when the runner opts in on its own
+// isolated loopback address. Exercise the real confirmation, not an API stub.
+async function restart() {
+  const click = async (selector, label) => {
+    for (let i = 0; i < 300; i++) {
+      await new Promise((resume) => requestAnimationFrame(resume));
+      const el = [...document.querySelectorAll(selector)].find(
+        (node) => !node.disabled && node.textContent.trim() === label,
+      );
+      if (!el) continue;
+      el.scrollIntoView({ block: "center" });
+      const box = el.getBoundingClientRect();
+      if (
+        el.contains(
+          document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + box.height / 2,
+          ),
+        )
+      ) {
+        el.click();
+        return;
+      }
+    }
+    throw Error(label);
+  };
+  location.hash = "#/settings";
+  await click(".settings-tab", "Maintenance");
+  await click(".settings-row button", "Restart…");
+  await click(".cerebrum-confirm-actions button", "Restart SAGE");
+}
+
 const dir = resolve(process.argv[2] || "");
 if (!/^\/private\/tmp\/sage-outage\.[\w-]+\/desktop\/sage-shell$/.test(dir))
   throw Error("Expected a disposable sage-outage checkout");
@@ -85,8 +121,17 @@ await writeFile(
       anchor +
       `
   .initialization_script(r###"(${observe})();"###)
-  .on_document_title_changed(|_, title| {
+  .on_document_title_changed(|window, title| {
+      if title == "PROFILE:explorer" && std::env::var("SAGE_RECOVERY_TEST").as_deref() == Ok("coordinated") {
+          let address = std::env::var("REST_ADDR").unwrap();
+          let url = window.url().unwrap();
+          if address.starts_with("127.0.0.1:") && url.origin().ascii_serialization() == format!("http://{}",address) {
+              window.eval(r###"(${restart})().catch(e => document.title = 'PROFILE:failed ' + e.message);"###).unwrap();
+          }
+      }
+      if title.starts_with("PROFILE:failed ") { println!("{}", title); }
       match title.as_str() {
+          "PROFILE:settings" |
           "PROFILE:retrying" | "PROFILE:exhausted" |
           "PROFILE:starting" | "PROFILE:unavailable" | "PROFILE:explorer" |
           "PROFILE:restored" => println!("{}", title),

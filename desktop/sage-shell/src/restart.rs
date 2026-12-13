@@ -4,10 +4,17 @@ use std::time::{Duration, Instant};
 
 use crate::control::DaemonState;
 
+struct Owner {
+    pid: u32,
+    generation: String,
+    suspended: bool,
+    exit: mpsc::Receiver<ExitStatus>,
+}
+
 #[derive(Default)]
 pub struct Supervisor {
     observed: bool,
-    owner: Option<(String, mpsc::Receiver<ExitStatus>)>,
+    owner: Option<Owner>,
     ready_since: Option<Instant>,
     retries: u32,
     retry_at: Option<Instant>,
@@ -58,25 +65,54 @@ impl Supervisor {
     // Called only after this child has proved its identity and become renderable.
     pub fn track(&mut self, generation: String, mut child: Child) {
         let (tx, rx) = mpsc::channel();
+        let pid = child.id();
         std::thread::spawn(move || {
             if let Ok(status) = child.wait() {
                 let _ = tx.send(status);
             }
         });
-        self.owner = Some((generation, rx));
+        self.owner = Some(Owner {
+            pid,
+            generation,
+            suspended: false,
+            exit: rx,
+        });
     }
 
     // A live endpoint always cancels a queued launch. Never take over a
     // previously observed external service just because it goes quiet.
-    pub fn contact(&mut self, generation: &str, state: DaemonState, now: Instant) {
+    pub fn contact(
+        &mut self,
+        generation: &str,
+        state: DaemonState,
+        peer: Option<u32>,
+        now: Instant,
+    ) {
         self.observed = true;
         self.retry_at = None;
-        if self.owner.as_ref().is_some_and(|(id, _)| id != generation)
-            || matches!(state, DaemonState::Draining | DaemonState::Failed)
-        {
-            self.owner = None;
+        if let Some(owner) = &mut self.owner {
+            // An in-place restart can skip the draining observation. Never
+            // extend supervision to a new generation based on its name alone.
+            if state == DaemonState::Failed || peer.is_some_and(|pid| pid != owner.pid) {
+                self.owner = None;
+            } else if owner.generation != generation {
+                self.ready_since = None;
+                if peer != Some(owner.pid)
+                    || !matches!(owner.exit.try_recv(), Err(mpsc::TryRecvError::Empty))
+                {
+                    self.owner = None;
+                } else if state.can_render() {
+                    owner.generation = generation.to_owned();
+                    owner.suspended = false;
+                } else {
+                    owner.suspended = true;
+                }
+            } else if state == DaemonState::Draining {
+                owner.suspended = true;
+            }
         }
-        if self.owner.is_some() && state == DaemonState::Ready {
+        if self.owner.as_ref().is_some_and(|owner| !owner.suspended) && state == DaemonState::Ready
+        {
             if now.duration_since(*self.ready_since.get_or_insert(now)) >= Duration::from_secs(60) {
                 self.retries = 0;
             }
@@ -91,12 +127,13 @@ impl Supervisor {
             self.observed = true;
             return Action::Launch;
         }
-        if let Some((_, rx)) = &self.owner {
-            let Ok(exit) = rx.try_recv() else {
+        if let Some(owner) = &self.owner {
+            let suspended = owner.suspended;
+            let Ok(exit) = owner.exit.try_recv() else {
                 return Action::Offline;
             };
             self.owner = None;
-            if crashed(exit) {
+            if !suspended && crashed(exit) {
                 self.retries += 1;
                 if self.retries <= 3 {
                     self.retry_at = Some(now + Duration::from_secs(1 << self.retries));
@@ -124,10 +161,15 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(ExitStatus::from_raw(raw)).unwrap();
         let mut s = Supervisor {
-            owner: Some(("mine".into(), rx)),
+            owner: Some(Owner {
+                pid: 42,
+                generation: "mine".into(),
+                suspended: false,
+                exit: rx,
+            }),
             ..Default::default()
         };
-        s.contact("mine", DaemonState::Ready, now);
+        s.contact("mine", DaemonState::Ready, Some(42), now);
         s
     }
 
@@ -138,14 +180,14 @@ mod tests {
             assert_eq!(owned(now, raw).unavailable(now), Action::Offline);
         }
         let mut s = owned(now, libc::SIGKILL);
-        s.contact("mine", DaemonState::Draining, now);
+        s.contact("mine", DaemonState::Draining, Some(42), now);
         assert_eq!(s.unavailable(now), Action::Offline);
         let mut s = owned(now, libc::SIGKILL);
         assert_eq!(s.unavailable(now), Action::Waiting);
-        s.contact("external", DaemonState::Starting, now);
+        s.contact("external", DaemonState::Starting, Some(42), now);
         assert_eq!(s.unavailable(now + Duration::from_secs(5)), Action::Offline);
         let mut s = Supervisor::default();
-        s.contact("external", DaemonState::Ready, now);
+        s.contact("external", DaemonState::Ready, Some(42), now);
         assert_eq!(s.unavailable(now), Action::Offline);
     }
 
@@ -156,8 +198,13 @@ mod tests {
         let mut s = Supervisor::default();
         assert_eq!(s.unavailable(now), Action::Launch);
         assert_eq!(s.unavailable(now), Action::Offline);
-        s.owner = Some(("mine".into(), rx));
-        s.contact("mine", DaemonState::Ready, now);
+        s.owner = Some(Owner {
+            pid: 42,
+            generation: "mine".into(),
+            suspended: false,
+            exit: rx,
+        });
+        s.contact("mine", DaemonState::Ready, Some(42), now);
         assert_eq!(s.unavailable(now), Action::Offline);
         tx.send(ExitStatus::from_raw(libc::SIGKILL)).unwrap();
         assert_eq!(s.unavailable(now), Action::Waiting);
@@ -169,13 +216,44 @@ mod tests {
     }
 
     #[test]
+    fn only_the_same_live_child_can_resume_after_a_coordinated_restart() {
+        let now = Instant::now();
+        for (peer, state, expected) in [
+            (Some(42), DaemonState::Ready, Action::Waiting),
+            (Some(42), DaemonState::Starting, Action::Offline),
+            (Some(43), DaemonState::Ready, Action::Offline),
+            (None, DaemonState::Ready, Action::Offline),
+        ] {
+            let (tx, exit) = mpsc::channel();
+            let mut s = Supervisor {
+                owner: Some(Owner {
+                    pid: 42,
+                    generation: "before".into(),
+                    suspended: false,
+                    exit,
+                }),
+                ..Default::default()
+            };
+            s.contact("before", DaemonState::Draining, Some(42), now);
+            assert_eq!(s.unavailable(now), Action::Offline);
+            s.contact("after", state, peer, now);
+            let _ = tx.send(ExitStatus::from_raw(libc::SIGKILL));
+            assert_eq!(s.unavailable(now), expected);
+        }
+        // An already reaped child cannot be revived by a reused PID.
+        let mut dead = owned(now, libc::SIGKILL);
+        dead.contact("after", DaemonState::Ready, Some(42), now);
+        assert_eq!(dead.unavailable(now), Action::Offline);
+    }
+
+    #[test]
     fn only_continuous_ready_time_restores_the_retry_budget() {
         let now = Instant::now();
         for seconds in [59, 60] {
             let mut s = owned(now, 2 << 8);
             s.retries = 3;
             let later = now + Duration::from_secs(seconds);
-            s.contact("mine", DaemonState::Ready, later);
+            s.contact("mine", DaemonState::Ready, Some(42), later);
             if seconds == 59 {
                 assert_eq!(s.unavailable(later), Action::Exhausted);
             } else {

@@ -172,6 +172,22 @@ but missed the starting marker and failed. The marker requires two animation
 callbacks before navigation; a missing marker is not proof of a painted
 starting page. Three further automatic runs observed it at 408–417 ms.
 
+**Planned restart followed by a crash.** Use the `coordinated` scenario
+on the dedicated recovery build. It opens Settings → Maintenance, clicks
+Restart and confirms in the dashboard. It checks that Settings returns,
+the session generation changes and the same child process still serves
+SAGE. It then returns to Explorer and interrupts that child. Exactly two
+shell launches are expected: initial startup and crash recovery. The
+planned restart must not count as a new shell launch.
+
+On the same Mac, three consecutive runs of the supervision fix on top
+of `62ae2ab7` returned to Settings in 555, 637 and 656 ms from starting
+the scripted navigation. After the subsequent crash, help appeared in
+68, 121 and 106 ms and Explorer returned in 2,387, 2,439 and 2,441 ms.
+The first launch showed the starting page after 1,374 ms; the next two
+took 295 and 294 ms. Separate stop and handoff checks each recorded
+only the initial shell launch.
+
 The launch measurement starts before spawning the shell and ends at the
 first observed starting screen using the same help check. Each process is
 new, but OS caches are not cleared. Neither measurement identifies the

@@ -218,12 +218,14 @@ fn supervise<R: tauri::Runtime>(
         let response = control::status(&sage_home);
         let now = Instant::now();
         match &response {
-            Ok(status) => supervisor.contact(&status.instance_generation, status.state, now),
+            Ok((status, peer)) => {
+                supervisor.contact(&status.instance_generation, status.state, *peer, now)
+            }
             Err(error) if error.is_incompatible() => supervisor.incompatible(),
             _ => (),
         }
         match response {
-            Ok(status) if status.state.can_render() => {
+            Ok((status, _)) if status.state.can_render() => {
                 if status_matches_launch_attempt(&status, &mut launch_attempt) {
                     if let Some(child) = launch_attempt.take().and_then(|attempt| attempt.child) {
                         supervisor.track(status.instance_generation.clone(), child);
@@ -233,7 +235,7 @@ fn supervise<R: tauri::Runtime>(
                     show_recovery(&app, &session, RecoveryView::Incompatible, None);
                 }
             }
-            Ok(status) => {
+            Ok((status, _)) => {
                 if status_matches_launch_attempt(&status, &mut launch_attempt) {
                     let view = match status.state {
                         control::DaemonState::Starting => RecoveryView::Starting,

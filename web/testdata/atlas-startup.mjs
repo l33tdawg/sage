@@ -52,7 +52,11 @@ export async function observeReady(home, origin, start, signal) {
         reply.state !== "ready"
       )
         throw Error("Expected ready daemon on the isolated listener");
-      return { earliest: last, observed: performance.now() };
+      return {
+        earliest: last,
+        observed: performance.now(),
+        generation: reply.instance_generation,
+      };
     }
     if (reply && reply.state !== "starting")
       throw Error("Unexpected startup state");

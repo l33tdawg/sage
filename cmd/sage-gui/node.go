@@ -310,7 +310,8 @@ func runServe(startupProof string) (rerr error) {
 		logger.Warn().Err(controlErr).Msg("native shell control endpoint unavailable — browser CEREBRUM remains available")
 	} else {
 		defer func() {
-			if rerr != nil {
+			// A coordinated exec is a successful drain, not a failed launch.
+			if rerr != nil && !errors.Is(rerr, errCoordinatedRestart) {
 				_ = nativeControl.SetState(shellcontrol.StateFailed)
 			}
 			if closeErr := nativeControl.Close(); closeErr != nil {
