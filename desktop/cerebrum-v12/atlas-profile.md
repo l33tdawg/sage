@@ -17,11 +17,53 @@ node web/testdata/atlas-native.mjs "desktop/sage-shell/target/aarch64-apple-darw
 node web/testdata/atlas-native.mjs "desktop/sage-shell/target/aarch64-apple-darwin/release/bundle/macos/SAGE Native Preview.app" 500
 ```
 
+Append `--frames /path/to/new-file.json` to either command to save raw
+measurements without overwriting an earlier run. Each interaction's `draws`
+array contains one row per drawing callback, in milliseconds: frame timestamp
+relative to the first draw, synchronous callback duration, and callback start
+relative to the beginning of the interaction. Subtract consecutive timestamps
+within one interaction to check gaps. `over100` counts gaps strictly over
+100 ms. These callbacks do not measure display presentation.
+
 The [runner](../../web/testdata/atlas-native.mjs) starts the bundled daemon with
 a fresh SAGE home and four private loopback ports. It serves a temporary copy
 of the checkout UI via `SAGE_UI_DIR`, replacing the entry page and graph response
 for the same synthetic workload used below. This exercises the actual shell
 window, not the installed dashboard entry point or a production data set.
+
+### Current checkout: idle and motion
+
+**December 13, 2026 · `4a86a18d`** · arm64 11.26.1 profiling build,
+Apple M5 Max, 128 GiB, macOS 27.2.1 (26B131). SHA-256 of the shell:
+`a546c0a26292a32d0baba47ec3678b4ad98176d03dca10eaf82e432cc3ae5bd8`;
+bundled daemon: `4cfc84c31ff63327085a99134e7537b5931d1b5c6fa22f9f7dba42b05d2df02a`.
+
+Three consecutive launches with fresh homes passed the [named Mac check](../../docs/native-shell-quality-gates.md).
+[Shell samples](mac-idle-4a86a18d.csv) measure the bundled dashboard from the
+first observation after daemon readiness. The table shows p95 for each window.
+
+| Run | First 12 s CPU | First 12 s RSS (KiB) | Next 30 s CPU | Next 30 s RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5.8% | 110,896 | 0.1% | 104,480 |
+| 2 | 4.0% | 111,120 | 0.0% | 110,688 |
+| 3 | 4.7% | 110,784 | 0.1% | 110,640 |
+
+One of 288 sustained samples exceeded 1% (1.9% in run 3). Zero is below
+the resolution of `ps`. The shell measurement excludes the daemon and WebKit
+services. Early CPU p95 was higher than in all three `a1bd716e` runs below.
+Neither build is a published release baseline.
+
+The same app ran three pairs of 250- and 500-memory synthetic scenes at
+1180 × 768, scale 2, canvas 1492 × 600. [Raw draws](mac-draws-4a86a18d.jsonl)
+cover link flow, selection, rotation, dragging, zoom and time playback.
+All 36 interaction windows had a median draw interval of 17 ms (about
+59 callbacks per second). Across 2,971 drawing callbacks the largest
+within-interaction gap was 19 ms. The slowest interaction p95 callback
+duration was 2 ms. All six runs stopped drawing after simulated Reduce
+Motion, redrew once for an arrow key and selected the expected point.
+This does not establish presented FPS or real input latency.
+
+### Earlier staged build
 
 **December 13, 2026 · arm64 preview 11.26.1 at `497ccbde`** · M5 Max,
 macOS 27.2.1, 1180 × 768 viewport, scale 2, 1492 × 600 canvas. Median draw
@@ -162,11 +204,10 @@ After checking the generated Cursor configuration, the runner calls
 registrations** from the receipt. The full ID must match in the queue,
 the review link and the Agents detail. The runner stops before approval.
 
-On December 13, 2026 **browser-contact** passed in headless Chromium.
-This does not exercise Cursor itself, approval or subsequent activity.
-**contact** requires a visible native window. The desktop was locked during
-the attempted native runs; the setup interaction timed out. Rerun on an
-unlocked Mac before claiming native coverage.
+On December 13, 2026 **browser-contact** passed in headless Chromium and
+**contact** passed in the visible Mac profiling build at `4a86a18d`.
+The native run matched the pending ID through Agents review. This does
+not exercise Cursor itself, approval or subsequent activity.
 
 ### Approval and activity
 
@@ -183,9 +224,11 @@ starts a second stdio session. It checks the ID and readiness returned by
 show newer activity for that same ID. This verifies a successful lookup,
 not a nonempty result or attribution of the timestamp to a specific call.
 
-On December 13, 2026 **browser-activity** passed in headless Chromium with
-the bundled daemon and checkout UI. Native **activity**, VoiceOver and an
-installed release with embedded assets remain unverified.
+On December 13, 2026 **browser-activity** passed in headless Chromium and
+**activity** passed in a separate fresh profile on the same Mac build.
+The native run verified the approved ID, baseline and subsequent activity
+after a local lookup. Both use the bundled daemon and checkout UI. Keyboard
+and VoiceOver in an installed release with embedded assets remain unverified.
 
 ### Returning to a committed task
 

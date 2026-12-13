@@ -8,7 +8,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { denseScene, fixture } from "./explorer-scene.mjs";
 import { observeReady, probe } from "./atlas-startup.mjs";
 
-const [, , bundle, count] = process.argv;
+const [, , bundle, count, option, output] = process.argv;
+const trace = option === "--frames" && !!output;
 const activity = ["activity", "browser-activity"].includes(count);
 const headless = ["browser-contact", "browser-activity"].includes(count);
 let browser;
@@ -29,6 +30,7 @@ const samples = [];
 if (
   process.platform !== "darwin" ||
   !bundle ||
+  (option !== undefined && (!trace || startup || process.argv.length !== 6)) ||
   (!startup && ![250, 500].includes(size))
 )
   throw Error(
@@ -96,7 +98,7 @@ try {
       req.method !== "POST" ||
       req.url !== "/result" ||
       req.headers.origin !== "http://" + rest ||
-      !(Number(req.headers["content-length"]) < 4096)
+      !(Number(req.headers["content-length"]) < (trace ? 131072 : 4096))
     )
       return res.writeHead(403).end();
     try {
@@ -244,6 +246,7 @@ try {
         `<head>
  <script>
  window.atlasSize=${size};
+ window.atlasTrace=${trace};
  const originalFetch=window.fetch.bind(window);
  window.fetch=(url,opts)=>new URL(url,location.href).pathname==="/v1/dashboard/memory/graph"
  ? originalFetch("/ui/graph.json"):originalFetch(url,opts);
@@ -364,7 +367,15 @@ try {
         ),
       }),
     );
-  } else console.log(await done.promise);
+  } else {
+    const metrics = await done.promise;
+    if (trace) {
+      await writeFile(output, JSON.stringify(metrics) + "\n", { flag: "wx" });
+      for (const phase of Object.values(metrics))
+        if (phase?.draws) delete phase.draws;
+    }
+    console.log(metrics);
+  }
 } finally {
   controller.abort();
   await browser?.close();

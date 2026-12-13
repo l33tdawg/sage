@@ -96,7 +96,16 @@
         p95: p95(rows.map((r) => r[1])),
         gap95: p95(gaps),
         over25: gaps.filter((g) => g > 25).length,
+        over100: gaps.filter((g) => g > 100).length,
       };
+      // Preserve callback timestamps and costs outside the measured loop.
+      // These are drawing callbacks, not compositor presentation times.
+      if (window.atlasTrace)
+        results[name].draws = rows.map(([timestamp, cost, start]) => [
+          timestamp - rows[0][0],
+          cost,
+          start - began,
+        ]);
     }
     find(".mx-options-toggle").click();
     await until(() => find(".mx-options"), "options unavailable");
