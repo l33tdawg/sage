@@ -129,6 +129,48 @@ startup evidence, not a pass for the 1% gate or a populated workspace.
 The [Chromium checks](../../e2e/dashboard-startup.spec.js) cover opening
 Home after setup, direct Explorer navigation, and a late setup response.
 
+### Matched domain navigation
+
+Use the dedicated profiling app above, with the desktop visible. Each mode
+starts a fresh home with the same bundled daemon and checkout UI. Run from
+the repository root with `app` set to the profiling .app path:
+
+```sh
+(
+  set -e
+  for mode in navigation browser-navigation browser-navigation navigation navigation browser-navigation; do
+    node web/testdata/atlas-native.mjs "$app" "$mode"
+  done
+) > navigation.jsonl
+node web/testdata/atlas-navigation.mjs navigation.jsonl
+```
+
+**December 13, 2026** · same M5 Max and staged binaries at `4a86a18d`
+as the idle test. WKWebView and visible Chromium 145.0.7632.6 both used
+1180 × 768 at scale 2. Each fresh Explorer opened **Browse domains** and
+closed it 25 times. Starting on an animation callback, the probe clicks
+a visible control and waits for the first callback with the expected focus
+and an unobstructed target: the filter on open, the original button on close.
+Setup and first entry into Explorer are outside these timings.
+
+[Raw timings](mac-navigation-4a86a18d.jsonl) are in execution order. Each
+cell below shows nearest-rank p95 in ms: Mac / Chromium / paired difference.
+Pair each action by repetition number within its batch before taking p95.
+The evaluator fails if Mac p95 exceeds 100 ms or the difference exceeds
+25 ms for either action in any batch.
+
+| Batch | Open and focus filter | Close and return focus |
+| --- | ---: | ---: |
+| 1 | 18 / 9.4 / 13.5 | 18 / 8.9 / 10.5 |
+| 2 | 18 / 9.3 / 9.9 | 18 / 8.8 / 13.1 |
+| 3 | 18 / 9.0 / 10.7 | 18 / 10.2 / 10.8 |
+
+The longest Mac response was 39 ms. Chromium's second open in batch 1
+took 618.9 ms. This unexplained pause is retained in the comparison.
+The result includes differences in engine scheduling. It cannot isolate
+shell cost or establish physical input or display latency. Repeat with
+representative data and real input on the installed release.
+
 ### First-run interaction
 
 Run the dedicated build above with `startup` instead of a graph size:

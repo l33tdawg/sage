@@ -12,17 +12,21 @@ const [, , bundle, count, option, output] = process.argv;
 const trace = option === "--frames" && !!output;
 const activity = ["activity", "browser-activity"].includes(count);
 const headless = ["browser-contact", "browser-activity"].includes(count);
+const cycles = ["navigation", "browser-navigation"].includes(count) ? 25 : 0;
+const browserMode = headless || count === "browser-navigation";
 let browser;
 const contact = activity || headless || count === "contact";
 const guide = contact || count === "guide";
 const populated = count === "populated";
 const returning = count === "returning" || populated;
-const startup = count === "startup" || returning || guide;
+const startup = count === "startup" || returning || guide || !!cycles;
 const size = Number(count);
 const controller = new AbortController();
-const stages = returning
-  ? ["map", "ownership", "back"]
-  : ["setup", "explorer", guide ? "guide" : "domains"];
+const stages = cycles
+  ? ["setup", "explorer", ...Array(cycles).fill(["domains", "return"]).flat()]
+  : returning
+    ? ["map", "ownership", "back"]
+    : ["setup", "explorer", guide ? "guide" : "domains"];
 const seeded = Promise.withResolvers();
 let expectedID;
 let progress = "waiting for document";
@@ -34,7 +38,7 @@ if (
   (!startup && ![250, 500].includes(size))
 )
   throw Error(
-    "Expected profiling .app path and startup, guide, contact, browser-contact, activity, browser-activity, returning, populated, 250 or 500 on macOS",
+    "Expected profiling .app path and startup, navigation, browser-navigation, guide, contact, browser-contact, activity, browser-activity, returning, populated, 250 or 500 on macOS",
   );
 const contents = resolve(bundle, "Contents");
 const field = (key) =>
@@ -178,7 +182,11 @@ try {
         return;
       }
       if (startup) {
-        const { stage, ms, id } = JSON.parse(body);
+        const { stage, ms, id, display } = JSON.parse(body);
+        if (cycles && JSON.stringify(display) !== "[1180,768,2]")
+          throw Error(
+            "Mismatched viewport or scale: " + JSON.stringify(display),
+          );
         if (
           populated &&
           !expectedID &&
@@ -230,7 +238,7 @@ try {
       source.replace(
         "</body>",
         () =>
-          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)},${contact},${activity})</script></body>`,
+          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)},${contact},${activity},${cycles})</script></body>`,
       ),
     );
   }
@@ -264,10 +272,10 @@ try {
   servers.slice(0, 4).forEach((s) => s.close());
   function openShell() {
     child = spawn(
-      headless
+      browserMode
         ? contents + "/Resources/binaries/sage-gui"
         : contents + "/MacOS/sage-shell",
-      headless ? ["serve"] : [],
+      browserMode ? ["serve"] : [],
       {
         detached: true,
         stdio: "ignore",
@@ -284,7 +292,7 @@ try {
     );
     child.on("error", done.reject);
     child.once("exit", unexpectedExit);
-    console.log("Profiling process PID", child.pid);
+    (cycles ? console.error : console.log)("Profiling process PID", child.pid);
   }
   function unexpectedExit(code) {
     done.reject(Error("Shell exited: " + code));
@@ -308,11 +316,25 @@ try {
   }
   const launch = performance.now();
   openShell();
-  if (headless) {
+  function reportNavigation(result) {
+    const times = (name) =>
+      result.filter(({ stage }) => stage === name).map(({ ms }) => ms);
+    console.log(
+      JSON.stringify({
+        engine: browserMode ? "Chromium " + browser.version() : "WKWebView",
+        domains: times("domains"),
+        back: times("return"),
+      }),
+    );
+  }
+  if (browserMode) {
     const { chromium } = await import("@playwright/test");
-    browser = await chromium.launch();
+    browser = await chromium.launch({ headless });
     const page = await browser.newPage({
-      viewport: { width: 1300, height: 850 },
+      viewport: cycles
+        ? { width: 1180, height: 768 }
+        : { width: 1300, height: 850 },
+      deviceScaleFactor: cycles ? 2 : 1,
     });
     const origin = "http://" + rest;
     while (!controller.signal.aborted) {
@@ -328,13 +350,16 @@ try {
       await Promise.race([delay(200), done.promise]);
     }
     await page.goto(origin + "/ui/");
-    await done.promise;
-    if (!registeredID || expectedCall) throw Error("Missing MCP contact");
-    console.log(
-      activity
-        ? "Chromium approval and activity verified"
-        : "Chromium pending registration verified",
-    );
+    const result = await done.promise;
+    if (cycles) reportNavigation(result);
+    else {
+      if (!registeredID || expectedCall) throw Error("Missing MCP contact");
+      console.log(
+        activity
+          ? "Chromium approval and activity verified"
+          : "Chromium pending registration verified",
+      );
+    }
   } else if (startup) {
     // Never wait indefinitely for an SSCP transition after the page has
     // finished reporting. A late observation cannot measure this run.
@@ -356,17 +381,19 @@ try {
     if (!ready || ready.observed > received)
       throw Error("Missed daemon readiness");
     const { earliest, observed } = ready;
-    console.log(
-      JSON.stringify({
-        launchToReadyMs: Math.ceil(observed - launch),
-        readyObservationWidthMs: Math.ceil(observed - earliest),
-        [returning ? "readyToMapUpperMs" : "readyToSetupResponseUpperMs"]:
-          Math.ceil(received - earliest),
-        interactionsMs: Object.fromEntries(
-          result.map(({ stage, ms }) => [stage, Math.ceil(ms)]),
-        ),
-      }),
-    );
+    if (cycles) reportNavigation(result);
+    else
+      console.log(
+        JSON.stringify({
+          launchToReadyMs: Math.ceil(observed - launch),
+          readyObservationWidthMs: Math.ceil(observed - earliest),
+          [returning ? "readyToMapUpperMs" : "readyToSetupResponseUpperMs"]:
+            Math.ceil(received - earliest),
+          interactionsMs: Object.fromEntries(
+            result.map(({ stage, ms }) => [stage, Math.ceil(ms)]),
+          ),
+        }),
+      );
   } else {
     const metrics = await done.promise;
     if (trace) {

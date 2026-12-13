@@ -64,14 +64,27 @@ export async function observeReady(home, origin, start, signal) {
 // Serialized into a temporary dashboard entry page. The returning-user
 // fixture uses the app's own submission and receipt checks in the first
 // launch. No endpoint overrides or production timing hooks.
-export async function probe(report, mode, count, project, contact, activity) {
+export async function probe(
+  report,
+  mode,
+  count,
+  project,
+  contact,
+  activity,
+  cycles,
+) {
   fetch(report, { method: "POST", credentials: "omit", body: "document" });
   const post = (stage, ms, id) =>
     fetch(report, {
       method: "POST",
       credentials: "omit",
       referrerPolicy: "no-referrer",
-      body: JSON.stringify({ stage, ms, id }),
+      body: JSON.stringify({
+        stage,
+        ms,
+        id,
+        ...(cycles && { display: [innerWidth, innerHeight, devicePixelRatio] }),
+      }),
     }).then((r) => {
       if (!r.ok) throw Error("report");
     });
@@ -387,15 +400,33 @@ export async function probe(report, mode, count, project, contact, activity) {
     );
     await post(stage, performance.now() - switched);
     if (project) return await setupGuide();
-    stage = "domains";
-    const action = performance.now();
-    domains.click();
-    await wait(
-      () =>
-        find(".mx-domains[open] input") === document.activeElement &&
-        document.activeElement,
-    );
-    await post(stage, performance.now() - action);
+    for (let i = 0; i < (cycles || 1); i++) {
+      stage = "domains";
+      // Start each measured action from a visible target on a fresh frame.
+      const trigger = cycles
+        ? await wait(() => find('[data-tour="domains"]'))
+        : domains;
+      const action = performance.now();
+      trigger.click();
+      await wait(
+        () =>
+          find(".mx-domains[open] input") === document.activeElement &&
+          document.activeElement,
+      );
+      await post(stage, performance.now() - action);
+      if (!cycles) return;
+      stage = "return";
+      const close = await wait(() =>
+        button("Close", find(".mx-domains[open]")),
+      );
+      const before = performance.now();
+      close.click();
+      await wait(
+        () =>
+          !find(".mx-domains") && document.activeElement === trigger && trigger,
+      );
+      await post(stage, performance.now() - before);
+    }
   } catch {
     await post(stage, -1);
   }
