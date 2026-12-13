@@ -865,6 +865,23 @@
           "Revised second card",
         ),
     );
+    const revised = find(".mx-task-board article");
+    const ownership = [...revised.querySelectorAll("button")].find(el => el.textContent.trim() === "View ownership");
+    ownership.focus();
+    ownership.click();
+    const compare = await until("inspect linked original", () => button("Compare with original"));
+    compare.focus();
+    compare.click();
+    await until("verify both sides of stored edit", () => {
+      const cards = document.querySelectorAll(".mx-edit-comparison > div");
+      return cards.length === 2 && cards[0].querySelector("p").textContent === "second-card" &&
+        cards[0].textContent.includes("Dropped") && cards[1].textContent.includes("Revised second card") &&
+        cards[1].textContent.includes("Planned");
+    });
+    compare.click();
+    await until("close comparison in place", () => !find(".mx-edit-comparison") && document.activeElement === compare);
+    compare.closest("dialog").close();
+    await until("return to revised task", () => document.activeElement === ownership);
     (
       await until("review active column", () =>
         button("Review move to Dropped · 2"),

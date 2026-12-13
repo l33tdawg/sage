@@ -293,7 +293,73 @@ function closedTask(t) {
   return ["done", "dropped"].includes(t.task_status);
 }
 
-function TaskDetails({ task: t, search, history, move }) {
+// An edit creates another task. Never infer an edit from similar wording,
+// an assignee or the board order. Both current cards must attest the same link.
+async function readEdit(task, link, signal) {
+  const ids = [link.original_id, link.replacement_id];
+  return Promise.all(ids.map(async id => {
+    const card = await fetchTaskOwnership(id, true, signal);
+    if (card.memory_id !== id || card.domain_tag !== task.domain_tag ||
+        typeof card.content !== "string" || !card.content.trim() ||
+        typeof card.submitting_agent !== "string" || !card.submitting_agent ||
+        typeof card.assignee !== "string" ||
+        (card.task_status !== "" && !labels.has(card.task_status)) ||
+        !Array.isArray(card.replacements) ||
+        !card.replacements.some(edge => edge && sameFields(edge, link,
+          ["original_id", "replacement_id", "sequence", "recorded_at"])) ||
+        (id === task.memory_id && !sameFields(card, task,
+          ["submitting_agent", "task_status", "assignee", "task_picked_up_by", "task_status_updated_at"])))
+      throw Error("Task edit changed");
+    const { label } = taskParticipants(card, true);
+    const closed = closedTask(card);
+    return {
+      id, text: card.content.replace(/^\[TASK\] /, ""),
+      author: card.agent_is_root ? "CEREBRUM Root" : label(card.submitting_agent),
+      status: stateName(card.task_status),
+      responsibility: closed
+        ? "Attributed to " + (label(card.assignee || card.task_picked_up_by) || "Not recorded")
+        : card.assignee ? "Assigned to " + label(card.assignee) : "Unassigned",
+    };
+  }));
+}
+
+function EditComparison({ task, link, sse }) {
+  const [cards, show] = useState(null);
+  useLayoutEffect(() => watchEvidence(sse, signal => readEdit(task, link, signal),
+    show, () => show(false)), [task, link, sse]);
+  if (cards === false) return html`<p role="alert">SAGE couldn’t verify both tasks and their edit history. Refresh records to check again.</p>`;
+  if (!cards) return html`<p role="status">Checking both tasks…</p>`;
+  return html`<section class="mx-edit-comparison" aria-label="Task comparison">
+    <small role="status">Both tasks verified. Status and assignment are current, not a snapshot at the time of the edit.</small>
+    ${cards.map((card, i) => html`<div key=${card.id}>
+      <strong>${i ? "Replacement" : "Original"}${card.id === task.memory_id ? " · Viewing" : ""}</strong>
+      <p>${card.text}</p>
+      <small>Filed by ${card.author}</small>
+      <small>${card.status} · ${card.responsibility}</small>
+      <small>Task ID · ${card.id}</small>
+    </div>`)}
+    <small>The edit links the two tasks. It doesn’t transfer ownership or prove who completed the work.</small>
+  </section>`;
+}
+
+function TaskEdits({ task, sse }) {
+  const [selected, choose] = useState(null);
+  return html`<h3>Local task edits</h3>
+    ${task.replacements.map(link => {
+      const next = link.original_id === task.memory_id;
+      const open = link === selected;
+      return html`<div key=${link.sequence}>
+        <p>${next ? "Replaced by " + link.replacement_id : "Replaces " + link.original_id}
+          <small>${time(link.recorded_at) + " · Local event " + link.sequence}</small></p>
+        <button aria-expanded=${open} onClick=${() => choose(open ? null : link)}>
+          ${open ? "Hide comparison" : next ? "Compare with replacement" : "Compare with original"}
+        </button>
+        ${open && html`<${EditComparison} task=${task} link=${link} sse=${sse} />`}
+      </div>`;
+    })}`;
+}
+
+function TaskDetails({ task: t, search, history, move, sse }) {
   const { label, names } = taskParticipants(t);
   const terminal = closedTask(t);
   return html`<dl>
@@ -313,11 +379,7 @@ function TaskDetails({ task: t, search, history, move }) {
       <dd>${time(t.task_status_updated_at)}</dd>
     </dl>
     ${terminal && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
-    ${
-      t.replacements?.length > 0 &&
-      html`<h3>Local task edits</h3>
-        ${t.replacements.map((link) => html`<p>${link.original_id === t.memory_id ? "Replaced by " + link.replacement_id : "Replaces " + link.original_id}<small>${time(link.recorded_at) + " · Local event " + link.sequence}</small></p>`)}`
-    }
+    ${t.replacements?.length > 0 && html`<${TaskEdits} task=${t} sse=${sse} />`}
     ${
       names.size > 0 &&
       html`<details class="mx-task-identities">
@@ -1690,7 +1752,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
               ${

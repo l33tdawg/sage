@@ -5112,9 +5112,36 @@ for (const mode of [
     await expect(board.getByRole("searchbox")).toBeFocused();
     await expect(board.getByRole("searchbox")).toHaveValue("Atlas");
     if (mode === "verified") {
+      const history = board.locator("dialog");
+      await board.locator("article").filter({ hasText: taskId }).getByText("View ownership").click();
+      await history.getByText("Compare with replacement").press("Enter");
+      const before = history.getByRole("region", { name: "Task comparison" });
+      await expect(before).toContainText("Original · Viewing");
+      await expect(before).toContainText("Revised");
+      await page.keyboard.press("Escape");
+      await expect(history).toHaveCount(0);
       await board.getByRole("searchbox").fill("Revised");
       await board.getByText("View ownership").click();
-      await expect(board.locator("dialog")).toContainText("Replaces " + taskId);
+      await expect(history).toContainText("Replaces " + taskId);
+      const compare = history.getByRole("button", { name: "Compare with original" });
+      const panel = history.getByRole("region", { name: "Task comparison" });
+      original.replacements = [{ ...replacement.replacements[0], sequence: "19" }];
+      await compare.press("Enter");
+      await expect(history.getByRole("alert")).toContainText("couldn’t verify both tasks");
+      await expect(history).not.toContainText("Review Atlas");
+      await history.getByText("Hide comparison").press("Enter");
+      original.replacements = replacement.replacements;
+      await compare.press("Enter");
+      await expect(panel).toContainText("Review Atlas");
+      await expect(panel).toContainText("Dropped · Attributed to Birch");
+      await expect(panel).toContainText("Filed by Robin");
+      await expect(panel).toContainText("Planned · Unassigned");
+      expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await send("access");
+      await expect(panel).toHaveCount(0);
+      await expect(board.locator("dialog")).toHaveCount(0);
+      expect(creates).toHaveLength(1);
+      expect(retirements).toHaveLength(1);
     }
   });
 }

@@ -700,6 +700,21 @@
   display: block;
   margin-bottom: 8px;
 }
+.mx-edit-comparison {
+  margin-block: 12px 20px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.mx-edit-comparison > div {
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.mx-edit-comparison p {
+  white-space: pre-wrap;
+  margin-block: 6px 12px;
+}
 .mx-evidence details {
   border-top: 1px solid var(--line);
   padding-block: 12px;
