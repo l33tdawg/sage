@@ -393,11 +393,10 @@ function ReadPreview({ data, sse }) {
   </section>`;
 }
 
-function TopicPreview({ data, sse }) {
+function TopicPreview({ data, sse, review, trigger }) {
   const [open, expand] = useState(false);
   const [offers, show] = useState(null);
   const [revision, retry] = useState(0);
-  const trigger = useRef();
   const { id, domain, content_hash } = data.record;
   useLayoutEffect(() => {
     if (!open) return;
@@ -460,6 +459,18 @@ function TopicPreview({ data, sse }) {
                       html`<div class="mx-domain-peer" key=${n.id}>
                         <strong>${n.name}</strong>
                         ${n.name !== n.id && html`<div>Network ID · ${n.id}</div>`}
+                        ${
+                          review &&
+                          typeof n.operator === "string" &&
+                          n.operator.trim() &&
+                          ["host", "guest"].includes(n.role) &&
+                          html`<button
+                            aria-label=${"Review sharing with " + n.name + " · " + n.id}
+                            onClick=${() => review({ id: n.id, local: data.chain_id, operator: n.operator, role: n.role, topic: domain })}
+                          >
+                            Review sharing
+                          </button>`
+                        }
                         ${n.paused && html`<p>Sharing paused · Rules saved</p>`}
                         ${n.legacy && html`<div>Older connection rules</div>`}
                         ${n.pending && html`<div>Copy settings are still being applied.</div>`}
@@ -491,6 +502,8 @@ function TrailBody({
   trigger,
   taskTrigger,
   citationNote,
+  review,
+  networkTrigger,
   unavailable,
 }) {
   const { record: n, signers, sources, derivatives } = data;
@@ -587,7 +600,7 @@ function TrailBody({
             </p>`
       }
       ${n.status === "committed" && html`<${ReadPreview} key=${data.record.id} data=${data} sse=${sse} />`}
-      ${n.status === "committed" && n.domain && !data.copy_origin && html`<${TopicPreview} key=${n.id} data=${data} sse=${sse} />`}
+      ${n.status === "committed" && n.domain && !data.copy_origin && html`<${TopicPreview} key=${n.id} data=${data} sse=${sse} review=${review} trigger=${networkTrigger} />`}
       ${localTask(data) && html`<button ref=${taskTrigger} onClick=${() => search("task")}>Task ownership</button>`}
       <button ref=${trigger} onClick=${() => search("messages")}>
         ${data.copy_origin?.task_copy ? "Search local messages for this copy" : "Search messages for this record"}
@@ -665,15 +678,16 @@ export async function readSource(target, signal, reveal = false) {
     throw Error("Task unavailable");
   return data.record;
 }
-function SourceTrail({ record, close, sse }) {
+function SourceTrail({ record, close, sse, review, resumePath }) {
   const dialog = useRef(),
     title = useRef();
   const [inspection, search] = useState(null);
   const taskTrigger = useRef(),
     citationNote = useRef();
   const trigger = useRef(),
-    restore = useRef(null);
-  const [path, setPath] = useState([{ id: record.id }]);
+    networkTrigger = useRef(),
+    restore = useRef(resumePath ? networkTrigger : null);
+  const [path, setPath] = useState(resumePath || [{ id: record.id }]);
   const [state, setState] = useState({ loading: true });
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -793,6 +807,8 @@ function SourceTrail({ record, close, sse }) {
                   : html`<${TrailBody}
                       sse=${sse}
                       data=${state.data}
+                      networkTrigger=${networkTrigger}
+                      review=${review && ((target) => review(target, [...path.slice(0, -1), pin(state.data.record)]))}
                       follow=${follow}
                       search=${inspect}
                       taskTrigger=${taskTrigger}

@@ -9870,6 +9870,120 @@ for (const state of ["collapsed", "hidden again", "reading", "denied"]) {
   );
 }
 
+test("source trail opens the exact network and rechecks the record on return", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  const root = await mapFiling(page);
+  const filing = {
+    ...root,
+    id: "budget-source",
+    domain: "finance.training",
+    content: "Training budget evidence",
+  };
+  await page.route("**/dashboard/memory/*/lineage*", (r) => {
+    const parent = r.request().url().includes("/" + root.id + "/");
+    return r.fulfill({
+      json: {
+        chain_id: "local",
+        record: parent ? root : filing,
+        sources: parent ? [filing] : [],
+        derivatives: [],
+        signers: [],
+      },
+    });
+  });
+  const peer = {
+    remote_chain_id: "west",
+    peer_agent_id: "operator",
+    peer_name: "Studio",
+    local_role: "host",
+    expired: false,
+    sharing_paused: false,
+    status: "active",
+  };
+  const writes = [];
+  await page.route("**/federation/**", (r) => {
+    const path = new URL(r.request().url()).pathname;
+    if (r.request().method() !== "GET") writes.push(path);
+    if (path.endsWith("/connections"))
+      return r.fulfill({
+        json: { local_chain_id: "local", connections: [peer] },
+      });
+    if (path.endsWith("/permissions"))
+      return r.fulfill({
+        json: {
+          remote_chain_id: "west",
+          local_legacy: false,
+          local_paused: false,
+          copy_alignment_pending: false,
+          local_permissions: [
+            { domain: "finance", read: true, write: false, copy: false },
+          ],
+          remote_known: true,
+          remote_permissions: [],
+        },
+      });
+    return r.fulfill({
+      json: {
+        enabled: true,
+        domains: ["finance", "finance.training", "finance.payroll"].map(
+          (domain) => ({ domain, can_share: true }),
+        ),
+      },
+    });
+  });
+  await page.getByText("View source trail").click();
+  const trail = page.locator(".mx-trail");
+  const follow = trail.getByRole("button", { name: /Training budget evidence/ });
+  await follow.click();
+  const check = page.getByRole("button", { name: "Check network sharing" });
+  const review = page.getByRole("button", {
+    name: "Review sharing with Studio · west",
+  });
+  const dialog = page.getByRole("dialog", { name: "Federation" });
+  await check.press("Enter");
+  await review.press("Enter");
+  await expect(
+    dialog.getByRole("heading", { name: "Review sharing with Studio · west" }),
+  ).toBeFocused();
+  await expect(
+    dialog.getByLabel("Allow Studio to read finance", { exact: true }),
+  ).toBeChecked();
+  await expect(
+    dialog.getByLabel("Allow Studio to read finance.training"),
+  ).toBeVisible();
+  await expect(
+    dialog.getByLabel("Allow Studio to read finance.payroll"),
+  ).toHaveCount(0);
+  await expect(dialog.getByText(/Offer copy \(/)).toHaveCount(0);
+  await dialog.getByText("Show all domains").click();
+  await expect(dialog.getByLabel("Filter existing domains")).toBeFocused();
+  await expect(
+    dialog.getByLabel("Allow Studio to read finance.payroll"),
+  ).toBeVisible();
+  await dialog.getByText("Return to source trail").click();
+  await expect(check).toBeFocused();
+  await expect(review).toHaveCount(0);
+  await expect(trail).toContainText(filing.content);
+  await trail.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(follow).toBeVisible();
+  await follow.click();
+  await check.click();
+  await expect(review).toBeVisible();
+  peer.peer_agent_id = "different";
+  await review.click();
+  await expect(dialog.getByText(/connection to west changed/)).toBeFocused();
+  await expect(dialog.locator(".fed-permissions-panel")).toHaveCount(0);
+  filing.content_hash = "d".repeat(64);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".mx-trail")).toContainText(
+    "Couldn’t verify this source trail",
+  );
+  await expect(check).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
 test("source trail checks saved network rules locally and retires stale offers", async ({
   page,
 }) => {

@@ -516,7 +516,10 @@ export async function exerciseOverlap(a, b, binary) {
   await verifyCopy(b, seed);
   async function inspect(node, record) {
     await openMap(node);
-    await node.page.locator(".mx-list").getByText(record.record.content).click();
+    await node.page
+      .locator(".mx-list")
+      .getByText(record.record.content)
+      .click();
     await button(node.page, "View source trail").click();
     await expect(button(node.page, "Check read access")).toBeVisible();
     return node.page.getByRole("region", { name: "Network sharing rules" });
@@ -525,14 +528,26 @@ export async function exerciseOverlap(a, b, binary) {
   await button(outgoing, "Check network sharing").click();
   await expect(outgoing).toContainText(child + " · Read and copy offered");
   await expect(outgoing).toContainText(a.peer);
+  await button(outgoing, /Review sharing with/).click();
+  const federation = a.page.getByRole("dialog", { name: "Federation" });
+  await expect(
+    federation.getByRole("heading", { name: /Review sharing with/ }),
+  ).toContainText(a.peer);
+  await expect(field("copy", child)).toBeChecked();
+  await expect(field("read", parent)).toHaveCount(0);
+  await button(federation, "Return to source trail").click();
+  await expect(button(outgoing, "Check network sharing")).toBeFocused();
+  await expect(a.page.locator(".mx-trail")).toContainText(sent.record.content);
   const excluded = await inspect(a, held);
   await button(excluded, "Check network sharing").click();
   await expect(excluded).toContainText("No matching domain rule.");
   await expect(excluded).not.toContainText(child);
   const received = await inspect(b, sent);
   await expect(received).toHaveCount(0);
-  await expect(b.page.getByRole("region", { name: "Copy origin" })).toContainText(
-    sent.record.id,
+  await expect(
+    b.page.getByRole("region", { name: "Copy origin" }),
+  ).toContainText(sent.record.id);
+  console.log(
+    "PASS: overlapping offers, source trail rules and retained copies",
   );
-  console.log("PASS: overlapping offers, source trail rules and retained copies");
 }

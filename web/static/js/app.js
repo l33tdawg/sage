@@ -14518,8 +14518,8 @@ function ExplorerFederation({ back, close, target }) {
     return html`<div class="wizard-overlay mx-setup">
         <div class="wizard-modal mx-federation" role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
             <${FederationPage} target=${target} navigation=${html`<div class="wizard-header">
-                <button class="btn" onClick=${back}>← Back to setup</button>
-                <button class="btn" onClick=${close}>Return to map</button>
+                ${!target?.topic && html`<button class="btn" onClick=${back}>← Back to setup</button>`}
+                <button class="btn" onClick=${close}>${target?.topic ? 'Return to source trail' : 'Return to map'}</button>
             </div>`} />
         </div>
     </div>`;
@@ -17639,7 +17639,7 @@ function SharingChanges({ before, after, copies = false, discard, busy }) {
 
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
-function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
+function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
     const chain = conn.remote_chain_id;
     const peerName = conn.peer_name || 'Other SAGE';
     const automaticNodeMessaging = connectionStatus ? (connectionStatus.capabilities || []).includes('federated-node-messaging-v1') : null;
@@ -17684,6 +17684,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const [syncStatus, setSyncStatus] = useState(null);
     const [filter, setFilter] = useState('');
     const [directionView, setDirectionView] = useState('outgoing');
+    const [topicOnly, setTopicOnly] = useState(!!reviewTopic);
     const [localRowLimit, setLocalRowLimit] = useState(fedPermissionRenderBatch);
     const [remoteRowLimit, setRemoteRowLimit] = useState(fedPermissionRenderBatch);
     const [busy, setBusy] = useState(false);
@@ -17903,7 +17904,10 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         const meta = catalog[domain];
         return { domain, meta, canShare: !!meta && meta.can_share !== false };
     });
-    const visibleRows = localRows.filter(row => fedDomainMatchesFilter(row.domain, filter));
+    const parents = topicOnly ? new Set(broaderDomains(reviewTopic)) : null;
+    const visibleRows = localRows.filter(row => topicOnly
+        ? row.domain === reviewTopic || (parents.has(row.domain) && fedPermissionIsEnabled(saved[row.domain]))
+        : fedDomainMatchesFilter(row.domain, filter));
     // Group by the persisted snapshot rather than the draft so a row does not
     // jump away while someone is checking or clearing its controls. The row
     // moves after Save confirms the new sharing state.
@@ -18503,7 +18507,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 return normalizeFedPipeContactGrant(side === 'local' ? page.local_node_contacts : page.remote_contacts);
             }} />`}
 
-		<details ref=${settingsRef} class="fed-memory-settings">
+		<details ref=${settingsRef} class="fed-memory-settings" open=${!!reviewTopic}>
 			<summary><span>Memory sharing and access<small>Read permissions, agent exports, and copies</small></span><span class="fed-memory-optional">Optional${dirty || subscribeDirty ? ' · unsaved changes' : ''}</span></summary>
 			<p class="fed-memory-intro">${relationshipRole}. This trusted connection is its own federation group; neither side creates a matching local group. Each SAGE independently chooses which memory domains it shares and which copies it keeps.</p>
 		<div class="fed-direction-tabs" role="tablist" aria-label=${`Domain sharing direction for ${peerName}`}>
@@ -18535,6 +18539,14 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 <span class="muted">${outgoingSaveStatus}</span>
             </div>
             ${dirty && html`<${SharingChanges} before=${saved} after=${draft} busy=${busy} discard=${() => setDraft(saved)} />`}
+            ${topicOnly ? html`<div class="fed-perm-toolbar">
+                <span>Showing <strong>${reviewTopic}</strong> and its saved broader rules. Changing a broader rule affects other topics too.</span>
+                <button type="button" class="btn" onClick=${event => {
+                    const panel = event.currentTarget.closest('.fed-perm-section');
+                    setTopicOnly(false);
+                    requestAnimationFrame(() => panel?.querySelector('.fed-perm-search')?.focus());
+                }}>Show all domains</button>
+            </div>` : html`
             <div class="fed-perm-toolbar">
                 <input class="fed-share-input fed-perm-search" value=${filter}
                     placeholder="Filter existing domains (try tii*)"
@@ -18546,6 +18558,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 </div>
             </div>
             <div class="fed-perm-count muted" role="status">Showing ${renderedLocalCount} of ${visibleRows.length} matches (${localRows.length} total). ${bulkHint || 'Counts show how many domains would change. Review before saving.'}</div>
+            `}
             <div class="fed-perm-table" role="table" aria-label=${`Domains this computer shares with ${peerName}`}>
             <div class="fed-perm-grid fed-perm-grid-head" role="row">
                 <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Copy offer</span>
@@ -19621,7 +19634,7 @@ function FederationPage({ navigation, target } = {}) {
                         ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
                             Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
                         </h3>`}
-                        <${FedPermissionsPanel} conn=${c} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
+                        <${FedPermissionsPanel} conn=${c} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
                             onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
                     </div>`}
                 </div>`; })}

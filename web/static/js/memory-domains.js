@@ -129,6 +129,7 @@ export async function topicOffers(chain, topic, signal) {
         return {
           ...report,
           operator: peer.peer_agent_id,
+          role: peer.local_role,
           legacy: policy.local_legacy,
           grants: report.grants.filter(
             ({ domain }) =>

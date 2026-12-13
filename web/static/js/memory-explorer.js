@@ -377,6 +377,7 @@ function Workspace({
   view,
   saved,
   setupButton,
+  setupOpen,
   paused,
   forget,
   sse,
@@ -929,10 +930,16 @@ function Workspace({
                       }}
                     />`
                   : request.kind === "sources"
-                    ? html`<${SourceTrail}
+                    ? !setupOpen && html`<${SourceTrail}
                         sse=${sse}
                         record=${request.record}
-                        close=${() => setRequest(null)}
+                        resumePath=${request.resumePath}
+                        review=${connect && ((target, resumePath) => {
+                          setupButton.current = "sources";
+                          setRequest({ ...request, resumePath });
+                          connect(null, "federation", target);
+                        })}
+                        close=${() => setRequest(current => current === request ? null : current)}
                       />`
                     : html`<${Evidence}
                         readSource=${readSource}
@@ -1139,6 +1146,7 @@ function ExplorerMap({
                 view=${route.view}
                 saved=${route.saved}
                 setupButton=${setupButton}
+                setupOpen=${setupOpen}
                 paused=${paused || !!modal}
                 forget=${forget}
                 sse=${sse}
