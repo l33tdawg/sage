@@ -21,7 +21,7 @@ import { TransferReview } from './memory-transfer.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
-import { FederationDirectory, stageFederationDomains } from './federation-directory.js';
+import { FederationDirectory, stageFederationDomains, normalizeFedAgentExposure } from './federation-directory.js';
 import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, createPairingCode, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
 rerankerSetupStatus, rerankerSetupDownload, rerankerSetupStart, rerankerSetupStop, rerankerSetupInstallEngine, fetchTasks, updateTaskStatus, reorderTasks, createTask, assignTask, fetchUnregisteredAgents, mergeAgent, fetchAgentDomains, reassignDomainOwnership, bulkUpdateMemories, fetchMemoryMode, saveMemoryMode, fetchPipeline, fetchPipelineStats, sendPipelineNote, fetchGovProposals, fetchGovProposalDetail, submitGovProposal, submitGovVote, fetchMemoryReanchorPlan, wizardCheckCloudflared, wizardInstallCloudflared, wizardStartLogin, wizardLoginStatus, wizardCreateTunnel, wizardMintToken, connectProvider, connectRemoteUrl, fetchUpdateStatus, selectEmbeddingProvider,
 embeddingsStatus, checkOllamaEmbed, installOllamaRuntime, startOllamaRuntime, pullEmbedModel, reembedMemories, reembedProgress, enableSemanticEmbeddings,
@@ -17656,19 +17656,6 @@ function normalizeFedPipeContactGrant(value) {
     };
 }
 
-// A legacy peer may explicitly report "all". Missing or malformed policy
-// is never evidence that the operator chose to show every agent.
-function normalizeFedAgentExposure(response, chain) {
-    const exposure = response?.exposure;
-    if (response?.remote_chain_id !== chain || !exposure ||
-        !['all', 'selected', 'none'].includes(exposure.mode) ||
-        !Number.isSafeInteger(exposure.revision) || exposure.revision < 0) return null;
-    const ids = exposure.agent_ids ?? [];
-    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) ||
-        new Set(ids).size !== ids.length || (ids.length > 0) !== (exposure.mode === 'selected')) return null;
-    return { mode: exposure.mode, agent_ids: [...ids].sort(), revision: exposure.revision, configured: exposure.configured === true };
-}
-
 // The ordinary endpoint is an authoritative but bounded sample. Exact agent
 // lookups may extend it, but only for the explicitly requested identities.
 // Rebuilding from the latest base on every poll makes a revoked or ineligible
@@ -20102,7 +20089,7 @@ function FederationPage({ navigation, target, sse } = {}) {
                     <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
                 </summary>
                 <${FederationConnectome} Tour=${ExplorerTour} LocalMessages=${LocalAgentMessages} sse=${sse}
-                    connections=${liveConns} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
+                    connections=${liveConns} visibilityRules=${fedSummaries} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
                     enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
                     onManage=${conn => {
                         const chain = conn.remote_chain_id;

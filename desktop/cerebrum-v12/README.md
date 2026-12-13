@@ -111,6 +111,8 @@ Open **Federated networks → Explore agents → Network tour** for a guided wal
 
 Open **Federated networks → Explore agents → 3D**. Each cluster is a SAGE network. Drag empty space to rotate or use the rotation buttons. Choose a cluster to fly in. Select a dot to inspect an agent. Click empty space to pull back, or choose **Clear selection**. **Map** offers a flat view and **List** shows all loaded matches. Reduce Motion makes transitions instant.
 
+Select a connected network and choose **Check agent visibility** to read this SAGE’s saved rule. **All eligible agents** includes future agents. To check one local agent, select it and open **Who can exchange messages?** Choose **Check agent visibility** under the network ID you want to check. **Review connection settings** opens that connection without changing it. The saved rule describes discovery, not whether the other network is online, can send a message or can read a memory.
+
 If a directory check fails, an agent vanishes or the selected agent’s agreement changes, the board clears that selection. Check the network and select the agent again. A paused connection removes the live conversation shortcut and disables copying the remote address.
 
 If the networks have disconnected, go to **Agent connections**, select the local agent, and open **Sent messages** or **Received messages**. Expand a retained exchange and choose **View network conversation**. You’ll see both directions for those exact agents and that network, including earlier exchanges. Close it to return to your original search. This needs access to the local agent’s history, not a new connection.

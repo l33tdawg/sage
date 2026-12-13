@@ -1,3 +1,16 @@
+// A legacy peer may explicitly report "all". Missing or malformed policy
+// is never evidence that the operator chose to show every agent.
+export function normalizeFedAgentExposure(response, chain) {
+    const exposure = response?.exposure;
+    if (response?.remote_chain_id !== chain || !exposure ||
+        !['all', 'selected', 'none'].includes(exposure.mode) ||
+        !Number.isSafeInteger(exposure.revision) || exposure.revision < 0) return null;
+    const ids = exposure.agent_ids ?? [];
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) ||
+        new Set(ids).size !== ids.length || (ids.length > 0) !== (exposure.mode === 'selected')) return null;
+    return { mode: exposure.mode, agent_ids: [...ids].sort(), revision: exposure.revision, configured: exposure.configured === true };
+}
+
 // Federation membership and memory grants are separate product controls.
 export function federationAgentVisible(policy, agentID) {
     return !!policy && (policy.mode === 'all' || (policy.mode === 'selected' && (policy.agent_ids || []).includes(agentID)));

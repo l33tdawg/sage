@@ -198,7 +198,7 @@ function networkSteps(root) {
   add(".fc-view-switch", "Choose how to explore",
     "In 3D, select a network to fly in. Select empty space to pull back. List shows every loaded match, including agents that don’t fit on the map.");
   add(".fc-directory-scope select", "Who can find my agents?",
-    "Pick a network to see which of your agents it lists. Switching networks here only changes your view. Being listed doesn’t let anyone read memories.");
+    "Pick a network to see a page of listed agents. Select its network on the map and choose Check agent visibility for the saved rule. Listing agents doesn’t share memories.");
   add(".fc-metrics", "Check the connection",
     "Reachable means a recent check succeeded. Sharing can still be paused. Incoming and outgoing count recent deliveries on this SAGE, not everything stored on the other network.");
   add(".fc-inspector-empty", "Choose a network or agent",
@@ -210,7 +210,7 @@ function networkSteps(root) {
   add(".fc-contacts > summary", "Who can exchange messages?",
     root.querySelector(".fc-scope")
       ? "Both networks must allow messaging. Under a listed local contact, choose View conversation to search what this SAGE kept for this pair and network. Opening history doesn’t mark messages read or give access to memories."
-      : "Each network can list different contacts. Both sides must allow messaging. To find a conversation, select the agent on the other network, then look for your local contact.",
+      : "Choose Check agent visibility under a network to see whether its listing rule includes this agent. Both sides must allow messaging. To find a conversation, select the agent on the other network, then look for your local contact.",
     "Go to messaging contacts");
   add(".fc-scope", "Check the network before changing access",
     "Even when you select one agent, the controls below apply to the whole connection. Use Manage memory sharing to narrow a topic. Pause stops sharing and work requests for everyone on this link. Removing trust means pairing again.");

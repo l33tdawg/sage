@@ -1,5 +1,5 @@
-import { fedPipeContactsGet } from './api.js';
-import { filterFederationAgents } from './federation-directory.js';
+import { fedPipeContactsGet, fedAgentExposureGet } from './api.js';
+import { filterFederationAgents, normalizeFedAgentExposure, federationAgentVisible } from './federation-directory.js';
 
 export const agentLabel = agent => agent.display_name || agent.registered_name || String(agent.agent_id || '').slice(0, 12);
 
@@ -196,17 +196,76 @@ function messagingGroups(enabled, remotes, selection, here) {
         else if (!agent) reason = 'Agent not listed on this page';
         else if (!acceptsNodeMessages(agent)) reason = 'Messaging not confirmed for this agent';
         const contacts = reason ? [] : to.contacts.filter(acceptsNodeMessages);
-        return { id: peer.id, name: local ? peer.name : here.name, contacts, reason };
+        return { id: peer.id, name: local ? peer.name : here.name, contacts, reason, conn: peer.conn, binding: selectionKey(here.id, peer, null, true) };
     });
 }
 
-function MessagingReview({ groups, LocalMessages, remote, sse }) {
+// Directory pages show messaging contacts, not the saved discovery policy.
+// Retain only the answer to this check, never the returned operator roster.
+function VisibilityCheck({ conn, agentID, onManage }) {
+    const html = window.html;
+    const [answer, setAnswer] = preactHooks.useState(null);
+    const pending = preactHooks.useRef();
+    const chain = conn.remote_chain_id;
+    preactHooks.useLayoutEffect(() => {
+        const clear = () => { pending.current?.abort(); setAnswer(null); };
+        document.addEventListener('visibilitychange', clear);
+        return () => {
+            pending.current?.abort();
+            document.removeEventListener('visibilitychange', clear);
+        };
+    }, []);
+    async function check() {
+        if (answer?.checking) return;
+        pending.current?.abort();
+        const controller = pending.current = new AbortController();
+        const timeout = setTimeout(() => {
+            controller.abort();
+            setAnswer({ failed: true });
+        }, 15000);
+        controller.signal.onabort = () => clearTimeout(timeout);
+        setAnswer({ checking: true });
+        try {
+            const data = await fedAgentExposureGet(chain, controller.signal);
+            if (controller.signal.aborted) return;
+            const policy = normalizeFedAgentExposure(data, chain);
+            if (!policy || data.exposure.remote_chain_id !== chain || !conn.peer_agent_id ||
+                data.exposure.peer_agent_id !== conn.peer_agent_id) throw Error();
+            const rule = policy.mode === 'all' ? 'All eligible agents, including future agents.' :
+                policy.mode === 'none' ? 'No agents selected.' : 'Only selected agents.';
+            const included = agentID && federationAgentVisible(policy, agentID);
+            const eligible = included && Array.isArray(data.agents) && data.agents.some(a => a?.agent_id === agentID);
+            const detail = !agentID ? '' : !included ? 'This agent is excluded by the rule.' :
+                eligible ? 'This agent is included by the rule.' : 'This agent’s eligibility could not be confirmed.';
+            setAnswer({ rule, detail, checked: new Date().toLocaleTimeString() });
+        } catch {
+            if (!controller.signal.aborted) setAnswer({ failed: true });
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+    return html`<div class="fc-visibility">
+        <button class="btn" onClick=${check} aria-disabled=${!!answer?.checking}
+            aria-label=${'Check agent visibility · ' + chain}>Check agent visibility</button>
+        <div role="status">${answer?.checking ? 'Checking this SAGE…' : answer?.failed ?
+            'Couldn’t verify the visibility rule. Check the connection and try again.' :
+            answer && html`<strong>${answer.rule}</strong>
+                <p>${answer.detail} Saved discovery rule for <code>${chain}</code>Checked at ${answer.checked}.</p>
+                <p>Listing an agent helps others find it. Messaging and memory access have separate rules.</p>`}
+        </div>
+        ${agentID && answer?.rule && html`<button class="btn" onClick=${() => onManage(conn)}>Review connection settings</button>`}
+    </div>`;
+}
+
+function MessagingReview({ groups, LocalMessages, remote, sse, agentID, onManage, visibilityRules }) {
     const html = window.html;
     return html`<details class="fc-contacts">
         <summary>Who can exchange messages? · ${groups.reduce((count, g) => count + g.contacts.length, 0)}</summary>
         <p>Both networks must allow messaging. This checks loaded directory pages, even when you search. Other pages or older connections may have more contacts.</p>
         ${groups.map(group => html`<section key=${group.id}>
             <strong>${group.name}</strong>
+            ${!remote && html`<code>${group.id}</code><${VisibilityCheck} key=${JSON.stringify([group.binding, visibilityRules?.[group.id]?.revision])}
+                conn=${group.conn} agentID=${agentID} onManage=${onManage} />`}
             ${group.contacts.length ? html`<ul>${group.contacts.map(agent => html`<li key=${agent.agent_id}>
                 ${agentLabel(agent)}<code>${agent.address || agent.agent_id}</code>
                 ${remote && LocalMessages && html`<${LocalMessages} agentID=${agent.agent_id} remote=${remote} sse=${sse} />`}
@@ -251,7 +310,7 @@ function Traffic({ items }) {
     </svg>`;
 }
 
-export function FederationConnectome({ Tour, LocalMessages, sse, connections, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
+export function FederationConnectome({ Tour, LocalMessages, sse, connections, visibilityRules, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
     const html = window.html;
     const { useState, useEffect, useRef, useMemo } = preactHooks;
     const [directories, setDirectories] = useState({});
@@ -684,7 +743,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
                         agentID=${selectedAgent.agent_id} sse=${sse} />`}
                     ${pausedContact ? html`<p role="status">Messaging is paused. To review earlier exchanges, use the local agent’s sent or received messages in Agent connections.</p>`
                         : !selectedNode.local && html`<p class="fc-footnote">To message this agent, use its address from an authorized local agent. Operator notes stay on this SAGE.</p>`}
-                    <${MessagingReview} key=${JSON.stringify(selection)} groups=${groups} LocalMessages=${LocalMessages} sse=${sse}
+                    <${MessagingReview} key=${JSON.stringify(selection)} groups=${groups} visibilityRules=${visibilityRules} agentID=${selectedAgent.agent_id} onManage=${onManage} LocalMessages=${LocalMessages} sse=${sse}
                         remote=${!selectedNode.local && { peer_id: selectedAgent.agent_id, remote_chain_id: selectedNode.id }} />`}
                 ${selectedConn && !selectedAgent && html`<${NetworkVitals} connection=${selectedConn} status=${health(selectedNode.id)}
                     agents=${selectedNode.loadedAgents} inspect=${agent => select(selectedNode, agent)} />
@@ -693,6 +752,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
                     <div class="fc-roster">${selectedNode.loadedAgents.map(agent => html`<button class="btn" key=${agent.agent_id}
                         onClick=${() => select(selectedNode, agent)}>${agentLabel(agent)}</button>`)}</div></details>`}`}
                 ${selectedConn && html`<p class="fc-scope">Network ID <code>${selectedNode.id}</code>These controls apply to the whole connection with ${selectedNode.name}.</p>`}
+                ${enabled && selectedConn && !selectedAgent && html`<${VisibilityCheck}
+                    key=${JSON.stringify([selectionKey(localChain, selectedNode, null, true), visibilityRules?.[selectedNode.id]?.revision])} conn=${selectedConn} />`}
                 ${selectedConn && html`<button class="btn btn-primary" onClick=${() => onManage(selectedConn)}>Manage memory sharing</button><button class="btn" disabled=${busyChain === selectedConn.remote_chain_id || !enabled} onClick=${() => onPause(selectedConn,!selectedConn.sharing_paused)}>${selectedConn.sharing_paused ? 'Resume connection' : 'Pause connection'}</button><button class="btn btn-danger" disabled=${busyChain === selectedConn.remote_chain_id} onClick=${() => onRevoke(selectedConn)}>Remove trusted connection…</button><p class="fc-footnote">Pause stops sharing and work requests while preserving trust. Removing trust requires pairing again.</p>`}
                 ${selectedNode.local && html`<p class="fc-footnote">Select a connected SAGE to manage its sharing or remove its trusted connection.</p>`}
                 <button class="btn btn-sm" onClick=${() => { setView('graph'); focus(selectedNode, selectedAgent); }}>Focus on map</button><button class="btn btn-sm" onClick=${clearSelection}>Clear selection</button></div>` : html`<div class="fc-inspector-empty"><span class="fc-eyebrow">EXPLORE THE NETWORK</span><h3>Choose a network or agent</h3><p>Each dot is an agent. Select one to see its network and messaging contacts.</p><p>Solid lines show trusted connections. A connection alone does not share memories.</p></div>`}

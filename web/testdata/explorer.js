@@ -427,6 +427,10 @@
       networkBoard.querySelector(".fc-frame")?.textContent.includes("FOCUS") &&
       networkBoard.querySelector(".fc-vitals")?.textContent.includes("operator") &&
       networkBoard.querySelector(".fc-scope code")?.textContent === "south");
+    tool("Check agent visibility").click();
+    await until("saved discovery rule for the selected network", () =>
+      networkBoard.querySelector(".fc-visibility")?.textContent.includes("No agents selected.") &&
+      networkBoard.querySelector(".fc-visibility code")?.textContent === "south");
     tool("Clear selection").click();
     await until("network overview restored", () => networkBoard.querySelector(".fc-frame")?.textContent.includes("OVERVIEW"));
     tool("List").click();

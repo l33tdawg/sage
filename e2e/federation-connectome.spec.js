@@ -88,6 +88,43 @@ test('network directory controls only the view; contacts and activity use exact 
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
 
+test('saved discovery checks bind the operator and exact local agent without exposing the roster', async ({page}) => {
+ await page.setViewportSize({width:390,height:844});
+ const id='a'.repeat(64), other='b'.repeat(64);
+ await openMap(page,(tii,agent)=>({
+   remote_chain_id:tii?'tii':'studio',local_node_contacts:{contacts:[agent(id,'My agent')]},
+   remote_known:true,remote_contacts:{contacts:[agent(id,tii?'codex/tii-sage':'Studio')]},
+ }));
+ let mode='all', operator='operator-tii';
+ const reads=[];
+ await page.route('**/tii/agent-exposure',route=>{
+   reads.push(route.request().method());
+   return route.fulfill({json:{remote_chain_id:'tii',
+     exposure:{remote_chain_id:'tii',peer_agent_id:operator,revision:1,mode,agent_ids:mode==='selected'?[other]:[]},
+     agents:[{agent_id:id},{agent_id:other,display_name:'Unrelated person'}]}});
+ });
+ await page.locator('.fc-list-agent').filter({hasText:'My agent'}).press('Enter');
+ const inspector=page.locator('.fc-inspector');
+ await inspector.locator('.fc-contacts summary').press('Enter');
+ const check=inspector.getByRole('button',{name:'Check agent visibility · tii'});
+ await check.press('Enter');
+ await expect(inspector).toContainText('including future agents');
+ await expect(check).toBeFocused();
+ await expect(inspector).toContainText('This agent is included');
+ await expect(inspector).not.toContainText('Unrelated person');
+ mode='selected';
+ await check.press('Enter');
+ await expect(inspector).toContainText('This agent is excluded');
+ await inspector.getByText('Review connection settings').click();
+ expect(await page.evaluate(()=>window.actions)).toEqual([['manage','tii']]);
+ operator='another';
+ await check.press('Enter');
+ await expect(inspector).toContainText('Couldn’t verify');
+ await expect(inspector).not.toContainText('This agent is excluded');
+ await expect(inspector.getByText('Review connection settings')).toHaveCount(0);
+ expect(reads).toEqual(['GET','GET','GET']);
+});
+
 test('a mismatched directory retires the selected agent without opening network controls', async ({page}) => {
  await page.clock.install();
  await page.emulateMedia({reducedMotion:'reduce'});

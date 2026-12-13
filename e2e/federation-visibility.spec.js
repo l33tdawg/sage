@@ -13,7 +13,7 @@ import { ReaderLimits } from '/ui/js/federation-readers.js';
 import { AccessGuide, classifications } from '/ui/js/access-guide.js';
 import * as directory from '/ui/js/federation-directory.js';
 import { federationPeerAgentCompatibility } from '/ui/js/federation-peer-capabilities.js';
-const { FederationDirectory, stageFederationDomains } = directory;
+const { FederationDirectory, stageFederationDomains, normalizeFedAgentExposure } = directory;
 const html = window.html = htm.bind(preact.h);
 const { useState, useEffect, useRef } = preactHooks;
 const icons = {};
