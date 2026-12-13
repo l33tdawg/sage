@@ -4446,6 +4446,90 @@ const boardTask = {
   created_at: "2023-01-01T00:00:00Z",
   notices: [],
 };
+test("board verifies approval without losing focus or trusting a block as evidence", async ({ page }) => {
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  const task = { ...boardTask, task_status: "planned", memory_status: "proposed" };
+  let reads = 0;
+  await page.route("**/dashboard/tasks?all=true&limit=500", r => {
+    reads++;
+    return r.fulfill({ json: { tasks: [task], total: 1 } });
+  });
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  const search = board.getByRole("searchbox");
+  await search.fill("Atlas");
+  await send("block", "block", "block");
+  await expect.poll(() => reads).toBeGreaterThan(1);
+  const inspect = board.getByText("View ownership");
+  await expect(inspect).toHaveCount(0);
+  await expect(board.locator("article")).toContainText("Memory awaiting approval");
+  task.memory_status = "committed";
+  await expect(inspect).toBeVisible({ timeout: 6000 });
+  await expect(search).toHaveValue("Atlas");
+  await expect(search).toBeFocused();
+  await expect(board.locator(".mx-board-count")).not.toContainText("awaiting approval");
+  const settled = reads;
+  await send("block", "block");
+  await page.clock.install();
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(settled);
+});
+
+test("a quiet board backs off, then coalesces block bursts to recheck a late approval", async ({ page }) => {
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.clock.install();
+  const pending = { ...boardTask, memory_status: "proposed" };
+  let reads = 0;
+  await page.route("**/dashboard/tasks?all=true&limit=500", r => {
+    reads++;
+    return r.fulfill({ json: { tasks: [{ ...pending, content: "[TASK] Snapshot " + reads }], total: 1 } });
+  });
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  const card = board.locator("article");
+  await expect(card).toContainText("Snapshot 1");
+  for (let i = 2; i <= 5; i++) {
+    await page.clock.fastForward(10000);
+    await expect(card).toContainText("Snapshot " + i);
+  }
+  await page.clock.fastForward(60000);
+  await expect(card).toContainText("Memory awaiting approval");
+  expect(reads).toBe(5);
+  pending.memory_status = "committed";
+  await send(...Array(30).fill("block"));
+  await page.clock.fastForward(2500);
+  await expect(card.getByText("View ownership")).toBeVisible();
+  expect(reads).toBe(6);
+});
+
+test("board stops approval checks after access denial and on close", async ({ page }) => {
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.clock.install();
+  let reads = 0;
+  const pending = { ...boardTask, memory_status: "proposed" };
+  await page.route("**/dashboard/tasks?all=true&limit=500", r =>
+    ++reads === 2 ? r.fulfill({ status: 403 }) :
+      r.fulfill({ json: { tasks: [pending], total: 1 } }),
+  );
+  const open = page.getByRole("button", { name: "Task board", exact: true });
+  await open.click();
+  const board = page.locator(".mx-task-board");
+  await expect(board.locator("article")).toBeVisible();
+  await page.clock.fastForward(1500);
+  await expect(board.getByRole("alert")).toContainText("don’t have access");
+  await expect(board.locator("article")).toHaveCount(0);
+  await send("block");
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(2);
+  await board.getByText("Refresh board").click();
+  await expect(board.locator("article")).toBeVisible();
+  await board.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(board).toHaveCount(0);
+  await send("block");
+  await page.clock.fastForward(30000);
+  expect(reads).toBe(3);
+});
+
 test("board separates ledger state from work status, uses transition time and retains the exact filtered row", async ({
   page,
 }) => {

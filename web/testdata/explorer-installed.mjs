@@ -51,12 +51,8 @@ try {
   await expect(row).toHaveCount(1, { timeout: 15000 });
   await expect(row).toContainText(id);
   const ownership = row.getByText("View ownership");
-  await expect.poll(async () => {
-    if (await ownership.isVisible()) return true;
-    if (await row.getByText(/Memory awaiting approval/).isVisible())
-      await button("Refresh board").click();
-    return false;
-  }, { timeout: 20000, intervals: [500, 1000, 2000] }).toBe(true);
+  // Approval should surface without a manual refresh or resubmission.
+  await expect(ownership).toBeVisible({ timeout: 20000 });
   await ownership.click();
   await expect(button("Open board card")).toBeVisible();
   console.log("PASS: installed daemon Explorer", phase);

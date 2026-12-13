@@ -87,7 +87,25 @@ export function TaskBoard({ close, records, select, sse, forget }) {
     const el = dialog.current;
     el.showModal();
     let current, delay, disconnected = false;
+    // A submitted task can be approved after its last task notification.
+    // Share one short retry window across all proposals, then wait for a
+    // chain signal. Never infer approval from a timer, vote or block.
+    const waits = [1000, 2000, 4000, 8000];
+    let pending = new Set(), attempt = 0, approvalTimer;
+    function cancelApproval() {
+      clearTimeout(approvalTimer);
+      approvalTimer = null;
+    }
+    function checkApproval(ms) {
+      if (!pending.size || disconnected || document.hidden || delay || approvalTimer) return;
+      approvalTimer = setTimeout(() => {
+        approvalTimer = null;
+        if (!document.hidden && !disconnected && !delay) read(true);
+      }, ms);
+    }
     function clearBoard(reason) {
+      cancelApproval();
+      pending.clear();
       clearTimeout(delay);
       delay = null;
       current?.abort();
@@ -106,19 +124,24 @@ export function TaskBoard({ close, records, select, sse, forget }) {
       disconnected = false;
       schedule();
     }
-    async function read() {
+    async function read(background = false) {
+      cancelApproval();
       clearTimeout(delay);
       delay = null;
       current?.abort();
       const c = (current = new AbortController());
       const timeout = setTimeout(() => c.abort(), 15000);
-      set((prev) => ({ rows: prev.rows, loading: true }));
+      if (!background) set((prev) => ({ rows: prev.rows, loading: true }));
       try {
         const rows = checked(
           await fetchTasks({ all: true, limit, signal: c.signal }),
         );
         if (current !== c) return;
         if (c.signal.aborted) throw Error();
+        const proposed = rows.filter(t => t.memory_status === "proposed").map(t => t.memory_id);
+        if (proposed.some(id => !pending.has(id))) attempt = 0;
+        pending = new Set(proposed);
+        if (pending.size && attempt < waits.length) checkApproval(waits[attempt++]);
         set({ rows });
         inspect((prev) =>
           prev &&
@@ -137,6 +160,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
         if (current !== c) return;
         clearBoard([401, 403].includes(error.status) ? error.status : "unavailable");
       } finally {
+        if (current === c) current = null;
         clearTimeout(timeout);
       }
     }
@@ -149,6 +173,10 @@ export function TaskBoard({ close, records, select, sse, forget }) {
           (name) => sse.on(name, schedule),
         )
       : [];
+    if (sse) off.push(sse.on("block", () => {
+      // Never interrupt a slow board read or let busy chains poll per block.
+      if (!current) checkApproval(2000);
+    }));
     if (sse) off.push(sse.on("connection", ({ connected }) => {
       if (connected) reconnect();
       else disconnect();
@@ -156,13 +184,15 @@ export function TaskBoard({ close, records, select, sse, forget }) {
     window.addEventListener("offline", disconnect);
     window.addEventListener("online", reconnect);
     const visible = () => {
-      if (!document.hidden) schedule();
+      if (document.hidden) cancelApproval();
+      else schedule();
     };
     document.addEventListener("visibilitychange", visible);
     read();
     return () => {
       current?.abort();
       current = null;
+      cancelApproval();
       clearTimeout(delay);
       window.removeEventListener("offline", disconnect);
       window.removeEventListener("online", reconnect);
@@ -195,6 +225,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
   const shown = recent.filter(
     (t) => filters.status === undefined || t.task_status === filters.status,
   );
+  const awaiting = shown.filter(t => t.memory_status === "proposed").length;
   const old = matches.length - recent.length;
   const column = filters.status;
   const eligible = column
@@ -278,7 +309,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
               <div class="mx-board-count">
                 <small role="status"
                   >${shown.length} of ${rows.length} loaded · Up to 500
-                  tasks${state.loading ? " · Refreshing…" : ""}</small
+                  tasks${awaiting ? " · " + awaiting + " awaiting approval" : ""}${state.loading ? " · Refreshing…" : ""}</small
                 >
                 <button onClick=${() => filter({})}>Reset filters</button>
               </div>
@@ -331,7 +362,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
                     ${t.memory_status === "committed"
                       ? html`<button onClick=${() => inspect({ id: t.memory_id, domain: t.domain_tag, agent: t.submitting_agent, content: t.content })}>View ownership</button>`
                       : t.memory_status === "proposed"
-                        ? html`<small>Memory awaiting approval. ${t.task_status === "done" ? "Done describes the work, not the approval. " : ""}Once SAGE accepts this memory, you can view its ownership history. Choose Refresh board to check again.</small>`
+                        ? html`<small>Memory awaiting approval. ${t.task_status === "done" ? "Done describes the work, not the approval. " : ""}The board checks automatically. Choose Refresh board to check now. Ownership appears after approval.</small>`
                         : html`<small>Memory status: ${t.memory_status || "unverified"}. Ownership history is only available for accepted memories.</small>`}
                     ${
                       t.memory_status === "committed" &&
