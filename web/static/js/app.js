@@ -1,3 +1,4 @@
+import { CleanupPreview, validatePreview } from './cleanup-preview.js?v=1';
 import { ImportReview } from './import-review.js?v=2';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { RecallSettings } from './recall-settings.js?v=1';
@@ -5600,7 +5601,11 @@ function MemoryMode() {
     `;
 }
 
-function CleanupSettings() {
+function CleanupSettings({ previewOnly = false, maintenance }) {
+    const saved = useRef(null);
+    const scan = useRef(null);
+    const [readError, setReadError] = useState('');
+    const [retry, reload] = useState(0);
     const [config, setConfig] = useState(null);
     const [saving, setSaving] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -5612,26 +5617,49 @@ function CleanupSettings() {
     const [expanded, setExpanded] = useState(false);
     const active = lastResult && ['queued', 'scanning', 'running', 'confirmation_pending'].includes(lastResult.state);
 
-    useEffect(() => {
-        let cancelled = false;
+    useLayoutEffect(() => () => scan.current?.abort(), []);
+    useLayoutEffect(() => {
+        if (saving || busy) return;
+        const controller = new AbortController();
         let timer;
         const refresh = async () => {
+            const timeout = setTimeout(() => controller.abort(), 12000);
             try {
-                const data = await fetchCleanupSettings();
-                if (cancelled) return;
-                setConfig(prev => prev || data.config);
+                const data = await fetchCleanupSettings(controller.signal);
+                if (cancelled || controller.signal.aborted) return;
+                const next = data.config;
+                if (!next || typeof next.enabled !== 'boolean' || typeof data.authorized !== 'boolean' ||
+                    typeof data.worker_available !== 'boolean' || !data.last_result ||
+                    ![next.session_ttl_days, next.observation_ttl_days, next.cleanup_interval_hours, next.stale_threshold].every(Number.isFinite))
+                    throw Error('Incomplete cleanup settings.');
+                const key = JSON.stringify(next);
+                if (saved.current !== key) {
+                    if (saved.current !== null) setError('Saved rules changed elsewhere. Review the new rules before continuing.');
+                    saved.current = key;
+                    setConfig(next);
+                    setPreview(null);
+                }
+                setReadError('');
                 setLastResult(data.last_result);
                 setAvailable(data.worker_available);
                 setAuthorized(data.authorized);
             } catch (e) {
-                if (!cancelled) setError(e.message);
+                if (cancelled) return;
+                saved.current = null;
+                setConfig(null);
+                setPreview(null);
+                setError('');
+                setReadError(controller.signal.aborted ? 'Cleanup settings timed out.' : e.message);
+                return;
             } finally {
-                if (!cancelled) timer = setTimeout(refresh, 3000);
+                clearTimeout(timeout);
             }
+            if (!cancelled) timer = setTimeout(refresh, 3000);
         };
+        let cancelled = false;
         refresh();
-        return () => { cancelled = true; clearTimeout(timer); };
-    }, []);
+        return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
+    }, [saving, busy, retry]);
 
     const updateField = (field, value) => {
         setPreview(null);
@@ -5639,6 +5667,7 @@ function CleanupSettings() {
     };
     const save = async (next) => {
         const data = await saveCleanupSettings(next);
+        saved.current = JSON.stringify(data.config);
         setConfig(data.config);
         setAuthorized(true);
         setPreview(null);
@@ -5666,17 +5695,27 @@ function CleanupSettings() {
         finally { setSaving(false); }
     };
     const handleDryRun = async () => {
+        if (scan.current || saving || busy || active) return;
+        const controller = new AbortController();
+        scan.current = controller;
+        setPreview(null);
         setBusy(true);
         setError('');
         try {
-            setPreview(await runCleanup(true, config));
-        } catch (e) { setError(e.message); }
-        finally { setBusy(false); }
+            const result = await runCleanup(true, config, controller.signal);
+            if (!controller.signal.aborted) setPreview(validatePreview(result));
+        } catch (e) {
+            setError(controller.signal.aborted ? 'Preview cancelled.' : e.message);
+        } finally {
+            scan.current = null;
+            setBusy(false);
+        }
     };
     const handleCleanup = async () => {
-        const count = preview && preview.complete ? preview.eligible : null;
+        if (!preview?.eligible) return;
+        const count = preview.eligible;
         if (!await showConfirmation(
-            (count === null ? 'Preview first to inspect the full eligible count. ' : `The latest full scan found ${count} eligible memories. `) +
+            `The latest full scan found ${count} eligible memories. ` +
             'Run consensus cleanup with these rules? Eligibility is checked again before each submission. Confirmed retirements stop normal recall but retain audit history; some memories require further challenge votes.',
             { title: 'Clean Synaptic Ledger?', confirmLabel: 'Queue cleanup', tone: 'danger' }
         )) return;
@@ -5689,18 +5728,38 @@ function CleanupSettings() {
         finally { setBusy(false); }
     };
 
-    if (!config) return html`<div class="settings-section">${error || 'Loading memory cleanup…'}</div>`;
+    if (!config) return html`<div role="status">${readError || 'Loading memory cleanup…'}
+        ${readError && html`<button class="btn" onClick=${()=>{setReadError(''); reload(retry+1);}}>Retry cleanup settings</button>`}
+    </div>`;
     const controls = [
         ['observation_ttl_days', 'Observation lifetime (days)', 1, 90, 1],
         ['session_ttl_days', 'Session-context lifetime (days)', 1, 30, 1],
         ['stale_threshold', 'Computed confidence threshold', 0.01, 0.5, 0.01],
         ['cleanup_interval_hours', 'Automatic interval (hours)', 1, 168, 1],
     ];
+    const review = html`
+        <div class="cleanup-actions">
+            <button class="btn" onClick=${handleDryRun} disabled=${busy || saving || active}>${scan.current ? 'Scanning…' : 'Preview cleanup'}</button>
+            ${scan.current && html`<button class="btn" onClick=${()=>scan.current?.abort()}>Cancel preview</button>`}
+            ${previewOnly ? html`<button onClick=${maintenance}>Open Maintenance</button>` : html`
+                <button class="btn" onClick=${() => setExpanded(!expanded)} aria-expanded=${expanded}>Cleanup rules</button>
+                <button class="btn btn-danger" onClick=${handleCleanup} disabled=${busy || saving || active || !available || !preview?.eligible}>Clean Synaptic Ledger…</button>
+            `}
+        </div>
+        ${preview && html`<${CleanupPreview} preview=${preview} config=${config} />`}
+    `;
     return html`
-        <div class="settings-section cleanup-section">
-            <h3>Memory Auto-Cleanup</h3>
-            <p class="setting-help">Retire expired observations and low-confidence memories through consensus. Open tasks and internal records are protected. Audit history is retained.</p>
-            ${error && html`<p role="alert" style="color:var(--danger)">${error}</p>`}
+        <div class=${previewOnly ? 'nh-cleanup' : 'settings-section cleanup-section'}>
+            ${previewOnly ? html`
+                <p>Scan the entire node using saved rules. This preview won’t change memories or enable automatic cleanup.</p>
+                <p>Observation lifetime: ${config.observation_ttl_days} d. Session context: ${config.session_ttl_days} d. Other records may qualify below ${Number((config.stale_threshold*100).toFixed(6))}% confidence. Open tasks and internal records are protected.</p>
+                <p>Automatic cleanup: ${!config.enabled ? 'Off' : !authorized ? 'Needs authorization' : !available ? 'Worker unavailable' : 'Enabled'}.</p>
+            ` : html`
+                <h3>Memory Auto-Cleanup</h3>
+                <p class="setting-help">Preview these rules before running consensus cleanup. Open tasks and internal records are protected. Audit history is retained.</p>
+            `}
+            ${error && html`<p role="alert">${error}</p>`}
+            ${!previewOnly && html`
             ${!available && html`<p role="status">Cleanup worker is unavailable. No new cleanup can run.</p>`}
             ${config.enabled && !authorized && html`<p role="status">Automatic cleanup authorization is no longer valid. Disable, review the rules, then enable again to authorize the current Root.</p>`}
             <div class="settings-row">
@@ -5712,18 +5771,8 @@ function CleanupSettings() {
                 </label>
             </div>
             <p class="setting-help">OFF prevents new automatic submissions; an already-submitted transaction may still complete. Legacy settings require fresh authorization after upgrading.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
-                <button class="btn btn-danger" onClick=${handleCleanup} disabled=${busy || saving || active || !available}>Clean Synaptic Ledger…</button>
-                <button class="btn" onClick=${handleDryRun} disabled=${busy || saving || active}>${busy ? 'Working…' : 'Preview'}</button>
-                <button class="btn" onClick=${() => setExpanded(!expanded)} aria-expanded=${expanded}>Cleanup rules</button>
-            </div>
-            ${preview && html`
-                <div class="cleanup-result">
-                    <strong>${preview.complete ? 'Full preview' : 'Incomplete preview'}</strong>:
-                    ${preview.eligible} eligible · ${preview.checked} scanned · ${preview.skipped} unverifiable rows skipped.
-                    <p class="setting-help">All pages scanned; no 500-memory total limit. Counts reflect this scan, not a frozen snapshot. Every target is rechecked before submission.</p>
-                </div>
             `}
+            ${review}
             ${lastResult && lastResult.state && html`
                 <div class="cleanup-result" role="status">
                     <strong>Cleanup: ${lastResult.state.replaceAll('_', ' ')}</strong>
@@ -16366,6 +16415,7 @@ function App() {
                 <${ExplorerPage} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
                 ${explorerPanel === 'import' && html`<${ImportReview} sse=${sseRef.current} close=${()=>showPanel(null)} legacy=${()=>navigate('import')} />`}
                 ${explorerPanel === 'readings' && html`<${NodeHealth} sse=${sseRef.current} close=${()=>showPanel(null)}
+                    cleanup=${CleanupSettings} maintenance=${()=>{ showPanel(null); setSettingsTabRequest(prev=>({tab:'maintenance', nonce:prev.nonce+1})); navigate('settings'); }}
                     overview=${()=>{ showPanel(null); navigate('overview'); }} setup=${showPanel} />`}
                 ${explorerPanel === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showPanel('readings')} />`}
                 ${explorerPanel === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showPanel('readings')} />`}

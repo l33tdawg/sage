@@ -24,23 +24,30 @@ type cleanupPolicy struct {
 	Generation uint64               `json:"generation"`
 }
 
+type cleanupReasons struct {
+	ExpiredObservations int `json:"expired_observations"`
+	ExpiredSessions     int `json:"expired_sessions"`
+	LowConfidence       int `json:"low_confidence"`
+}
+
 type cleanupRun struct {
-	State            string `json:"state"`
-	Checked          int    `json:"checked"`
-	Eligible         int    `json:"eligible"`
-	Submitted        int    `json:"submitted"`
-	Deprecated       int    `json:"deprecated"`
-	Challenged       int    `json:"challenged"`
-	Skipped          int    `json:"skipped"`
-	Complete         bool   `json:"complete"`
-	DryRun           bool   `json:"dry_run"`
-	Error            string `json:"error,omitempty"`
-	Started          string `json:"started_at,omitempty"`
-	Finished         string `json:"finished_at,omitempty"`
-	Pending          string `json:"pending_id,omitempty"`
-	PendingBytes     []byte `json:"pending_bytes,omitempty"`
-	PendingConfirmed bool   `json:"pending_confirmed"`
-	Unchanged        int    `json:"unchanged"`
+	Reasons          cleanupReasons `json:"-"` // preview only, never part of a durable plan
+	State            string         `json:"state"`
+	Checked          int            `json:"checked"`
+	Eligible         int            `json:"eligible"`
+	Submitted        int            `json:"submitted"`
+	Deprecated       int            `json:"deprecated"`
+	Challenged       int            `json:"challenged"`
+	Skipped          int            `json:"skipped"`
+	Complete         bool           `json:"complete"`
+	DryRun           bool           `json:"dry_run"`
+	Error            string         `json:"error,omitempty"`
+	Started          string         `json:"started_at,omitempty"`
+	Finished         string         `json:"finished_at,omitempty"`
+	Pending          string         `json:"pending_id,omitempty"`
+	PendingBytes     []byte         `json:"pending_bytes,omitempty"`
+	PendingConfirmed bool           `json:"pending_confirmed"`
+	Unchanged        int            `json:"unchanged"`
 	// The immutable, complete plan is retained locally for crash reconciliation.
 	IDs       []string      `json:"ids,omitempty"`
 	Next      int           `json:"next"`
@@ -49,10 +56,14 @@ type cleanupRun struct {
 }
 
 func (r cleanupRun) public() map[string]any {
-	return map[string]any{"state": r.State, "checked": r.Checked, "eligible": r.Eligible,
+	result := map[string]any{"state": r.State, "checked": r.Checked, "eligible": r.Eligible,
 		"submitted": r.Submitted, "deprecated": r.Deprecated, "challenged": r.Challenged,
 		"skipped": r.Skipped, "unchanged": r.Unchanged, "complete": r.Complete, "dry_run": r.DryRun, "error": r.Error,
 		"started_at": r.Started, "finished_at": r.Finished, "confirmation_pending": r.Pending != ""}
+	if r.DryRun && r.Complete {
+		result["reasons"] = r.Reasons
+	}
+	return result
 }
 
 func validCleanupConfig(c memory.CleanupConfig) bool {
@@ -176,7 +187,7 @@ func (h *DashboardHandler) cleanupPlan(ctx context.Context, p cleanupPolicy, own
 				run.Skipped++
 				continue
 			}
-			if cleanupEligible(rec, p.Config, at, counts[rec.MemoryID]) {
+			if classifyCleanup(rec, p.Config, at, counts[rec.MemoryID], &run.Reasons) {
 				run.IDs = append(run.IDs, rec.MemoryID)
 				run.Eligible++
 			}
@@ -193,6 +204,11 @@ func (h *DashboardHandler) cleanupPlan(ctx context.Context, p cleanupPolicy, own
 }
 
 func cleanupEligible(rec *memory.MemoryRecord, cfg memory.CleanupConfig, now time.Time, corr int) bool {
+	return classifyCleanup(rec, cfg, now, corr, nil)
+}
+
+// Expiration takes precedence so an old, low-confidence record is counted once.
+func classifyCleanup(rec *memory.MemoryRecord, cfg memory.CleanupConfig, now time.Time, corr int, reasons *cleanupReasons) bool {
 	if rec == nil || rec.Status != memory.StatusCommitted || rec.IsOpenTask() || isCerebrumInternalMemoryDomain(rec.DomainTag) || rec.CreatedAt.After(now) {
 		return false
 	}
@@ -202,10 +218,21 @@ func cleanupEligible(rec *memory.MemoryRecord, cfg memory.CleanupConfig, now tim
 			ttl = cfg.SessionTTLDays
 		}
 		if now.Sub(rec.CreatedAt) > time.Duration(ttl)*24*time.Hour {
+			if reasons != nil {
+				if rec.DomainTag == "session-context" {
+					reasons.ExpiredSessions++
+				} else {
+					reasons.ExpiredObservations++
+				}
+			}
 			return true
 		}
 	}
-	return memory.ComputeConfidenceForRecord(rec, now, corr) < cfg.StaleThreshold
+	eligible := memory.ComputeConfidenceForRecord(rec, now, corr) < cfg.StaleThreshold
+	if eligible && reasons != nil {
+		reasons.LowConfidence++
+	}
+	return eligible
 }
 
 func cleanupActive(s string) bool {

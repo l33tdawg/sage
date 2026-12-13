@@ -117,6 +117,31 @@ export async function exerciseHealth(node, restart) {
   await reopened.getByText("Recall defaults", { exact: true }).click();
   await expect(reopened.getByLabel("Results per query")).toHaveValue("8");
   await expect(reopened.getByLabel("Minimum confidence")).toHaveValue("60");
+  const requests = [];
+  node.page.on("request", (req) => {
+    if (req.method() === "POST" && /\/cleanup(\/run)?$/.test(req.url()))
+      requests.push(req.postDataJSON());
+  });
+  await reopened.getByText("Memory cleanup", { exact: true }).press("Enter");
+  const review = reopened.locator(".nh-cleanup");
+  await expect(review).toContainText("Automatic cleanup: Off");
+  await review.getByText("Preview cleanup").press("Enter");
+  await expect(review.locator(".cleanup-preview")).toContainText(
+    "0 eligible out of",
+  );
+  await expect(review.locator(".cleanup-preview li")).toHaveCount(3);
+  await review.getByText("Open Maintenance").click();
+  const maintenance = node.page.locator(".cleanup-section");
+  await expect(
+    maintenance.getByLabel("Enable automatic memory cleanup"),
+  ).not.toBeChecked();
+  await maintenance.getByText("Preview cleanup").click();
+  await expect(maintenance.locator(".cleanup-preview")).toContainText(
+    "0 eligible out of",
+  );
+  await expect(maintenance.getByText("Clean Synaptic Ledger…")).toBeDisabled();
+  expect(requests.map((body) => body.dry_run)).toEqual([true, true]);
+  console.log("Verified read-only cleanup scans from Explorer and Maintenance");
   console.log("Verified recall defaults after restart");
   console.log(
     "Verified validator identity and power, chain height and fingerprint, peers, pending transactions and hash runtime",

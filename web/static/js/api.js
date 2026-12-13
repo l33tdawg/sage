@@ -304,15 +304,16 @@ export async function importConfirm(importId) {
     return res.json();
 }
 
-export async function fetchCleanupSettings() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/cleanup`);
+export async function fetchCleanupSettings(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/settings/cleanup`, { signal, cache: 'no-store', redirect: 'error' });
     return cleanupResponse(res);
 }
 
 async function cleanupResponse(res) {
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `Cleanup request failed (${res.status})`);
-    return data;
+    if ([401, 403].includes(res.status)) throw new Error('Only the current local Root can review cleanup.');
+    if (res.status === 409) throw new Error('A cleanup is already active. Check its progress.');
+    if (!res.ok) throw new Error('Cleanup request failed (' + res.status + '). Check the node and try again.');
+    return res.json();
 }
 
 export async function saveCleanupSettings(config) {
@@ -324,8 +325,9 @@ export async function saveCleanupSettings(config) {
     return cleanupResponse(res);
 }
 
-export async function runCleanup(dryRun = true, config = undefined) {
+export async function runCleanup(dryRun = true, config = undefined, signal) {
     const res = await fetch(`${API_BASE}/v1/dashboard/cleanup/run`, {
+        signal, redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dry_run: dryRun, config }),

@@ -8504,3 +8504,148 @@ test("recall defaults require valid reads and never replay uncertain writes", as
   }
   expect(writes).toBe(3);
 });
+
+async function cleanupPanel(page) {
+  const { trigger, panel } = await healthPanel(page);
+  const config = {
+    enabled: false,
+    observation_ttl_days: 7,
+    session_ttl_days: 2,
+    stale_threshold: 0.1,
+    cleanup_interval_hours: 24,
+    auto_challenge_conflicts: false,
+  };
+  const state = {
+    status: 200,
+    config,
+    preview: {
+      state: "preview",
+      complete: true,
+      dry_run: true,
+      checked: 2051,
+      eligible: 601,
+      skipped: 10,
+      reasons: {
+        expired_observations: 590,
+        expired_sessions: 10,
+        low_confidence: 1,
+      },
+    },
+    requests: [],
+  };
+  await page.route("**/dashboard/settings/cleanup", (r) =>
+    r.fulfill({
+      status: state.status,
+      json: {
+        config,
+        authorized: false,
+        worker_available: true,
+        last_result: {},
+      },
+    }),
+  );
+  await page.route("**/dashboard/cleanup/run", (r) => {
+    state.requests.push(r.request().postDataJSON());
+    return r.fulfill({ json: state.preview });
+  });
+  await trigger.click();
+  await panel.getByText("Memory cleanup", { exact: true }).press("Enter");
+  return {
+    panel,
+    state,
+    scan: panel.getByText("Preview cleanup"),
+    result: panel.locator(".cleanup-preview"),
+  };
+}
+
+test("cleanup preview shows an exclusive breakdown and clears stale or inconsistent totals", async ({
+  page,
+}) => {
+  const { panel, state, scan, result } = await cleanupPanel(page);
+  expect(state.requests).toHaveLength(0);
+  await scan.press("Enter");
+  await expect(result).toContainText("601 eligible out of 2,051 scanned");
+  await expect(result).toContainText("below 10% confidence");
+  await expect(result.locator("li b")).toHaveText(["590", "10", "1"]);
+  await expect(panel.getByText("Clean Synaptic Ledger…")).toHaveCount(0);
+  expect(state.requests).toEqual([{ dry_run: true, config: state.config }]);
+  state.preview.eligible = 600;
+  await scan.click();
+  await expect(panel.getByRole("alert")).toContainText("counts disagree");
+  await expect(result).toHaveCount(0);
+  state.preview.complete = false;
+  await scan.click();
+  await expect(panel.getByRole("alert")).toContainText("complete preview");
+  await expect(result).toHaveCount(0);
+  state.preview.complete = true;
+  state.preview.eligible = 601;
+  await scan.click();
+  await expect(result).toBeVisible();
+  state.status = 403;
+  await expect(panel).toContainText("Only the current local Root");
+  await expect(result).toHaveCount(0);
+  state.status = 200;
+  await panel.getByText("Retry cleanup settings").click();
+  await expect(scan).toBeEnabled();
+  await expect(result).toHaveCount(0);
+});
+test("cleanup preview invalidates a changed policy and requires a fresh scan after editing rules", async ({
+  page,
+}) => {
+  const { panel, state, scan, result } = await cleanupPanel(page);
+  await scan.click();
+  await expect(result).toBeVisible();
+  state.config.observation_ttl_days = 9;
+  await expect(panel).toContainText("changed elsewhere");
+  await expect(result).toHaveCount(0);
+  await panel.getByText("Open Maintenance").click();
+  const section = page.locator(".cleanup-section");
+  const run = section.getByText("Clean Synaptic Ledger…");
+  await expect(run).toBeDisabled();
+  await section.getByText("Preview cleanup").click();
+  await expect(run).toBeEnabled();
+  await section.getByText("Cleanup rules").click();
+  await section.getByLabel("Observation lifetime (days)").fill("5");
+  await expect(run).toBeDisabled();
+  await expect(section.locator(".cleanup-preview")).toHaveCount(0);
+  await section.getByText("Preview cleanup").click();
+  await expect(section.locator(".cleanup-preview")).toContainText("5 days");
+  expect(
+    state.requests.map((x) => [x.dry_run, x.config.observation_ttl_days]),
+  ).toEqual([
+    [true, 7],
+    [true, 9],
+    [true, 5],
+  ]);
+});
+
+test("cleanup preview cancellation discards late totals and never queues a run", async ({
+  page,
+}) => {
+  const { panel, scan, result, state } = await cleanupPanel(page);
+  let release;
+  const paused = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    "**/dashboard/cleanup/run",
+    async (r) => {
+      state.requests.push(r.request().postDataJSON());
+      await paused;
+      await r.fulfill({ json: state.preview }).catch(() => {});
+    },
+    { times: 1 },
+  );
+  const start = page.waitForRequest("**/dashboard/cleanup/run");
+  await scan.click();
+  await start;
+  await panel.getByText("Cancel preview").click();
+  await expect(panel.getByRole("alert")).toContainText("cancelled");
+  release();
+  await expect(result).toHaveCount(0);
+  state.preview = { ...state.preview, reasons: undefined, eligible: 42 };
+  await scan.click();
+  await expect(result).toContainText("42 eligible");
+  await expect(result).toContainText("only reports totals");
+  expect(state.requests.map((x) => x.dry_run)).toEqual([true, true]);
+});

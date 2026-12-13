@@ -47,6 +47,7 @@ func TestCanonicalCleanupPlanHasNo500Cap(t *testing.T) {
 	require.True(t, run.Complete)
 	require.Equal(t, 2051, run.Checked)
 	require.Equal(t, 2051, run.Eligible)
+	require.Equal(t, cleanupReasons{ExpiredObservations: 2051}, run.public()["reasons"])
 	require.Len(t, run.IDs, 2051)
 	require.Equal(t, "cleanup-2050", run.IDs[2050], "equal timestamps must cross multiple pages without omissions")
 	require.Zero(t, run.Deprecated)
@@ -288,4 +289,19 @@ func TestCanonicalCleanupIgnoresLegacyOptIn(t *testing.T) {
 	value, err := f.sql.GetPreference(ctx, cleanupRunKey)
 	require.NoError(t, err)
 	require.Empty(t, value)
+}
+
+func TestCanonicalCleanupReasonsCountEachRecordOnce(t *testing.T) {
+	now := time.Now()
+	cfg := memory.DefaultCleanupConfig()
+	var counts cleanupReasons
+	r := memory.MemoryRecord{Status: memory.StatusCommitted, MemoryType: memory.TypeObservation, CreatedAt: now.Add(-10 * 24 * time.Hour), DomainTag: "session-context", ConfidenceScore: 0.01}
+	require.True(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	r.DomainTag = "general"
+	require.True(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	r.MemoryType = memory.TypeFact
+	require.True(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	r.Status = memory.StatusDeprecated
+	require.False(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	require.Equal(t, cleanupReasons{ExpiredSessions: 1, ExpiredObservations: 1, LowConfidence: 1}, counts)
 }

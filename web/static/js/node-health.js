@@ -273,8 +273,16 @@ function ValidatorList({ rows }) {
   </details>`;
 }
 
-export function NodeHealth({ sse, close, overview, setup }) {
+export function NodeHealth({
+  sse,
+  close,
+  overview,
+  setup,
+  cleanup: Cleanup,
+  maintenance,
+}) {
   const dialog = useRef();
+  const [cleanup, showCleanup] = useState(false);
   const [recall, showRecall] = useState(false);
   const [now, tick] = useState(Date.now());
   const [readings, reload] = useReadings(sse, close);
@@ -506,6 +514,12 @@ export function NodeHealth({ sse, close, overview, setup }) {
         <details onToggle=${(e) => showRecall(e.currentTarget.open)}>
           <summary>Recall defaults</summary>
           ${recall && html`<${RecallSettings} />`}
+        </details>
+      </section>
+      <section class="nh-recall">
+        <details onToggle=${(e) => showCleanup(e.currentTarget.open)}>
+          <summary>Memory cleanup</summary>
+          ${cleanup && html`<${Cleanup} previewOnly maintenance=${maintenance} />`}
         </details>
       </section>
     </div>

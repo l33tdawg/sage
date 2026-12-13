@@ -3103,3 +3103,34 @@ dialog.mx-import {
     margin-bottom: 6px;
   }
 }
+
+.cleanup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.cleanup-preview {
+  margin-block: 16px;
+  padding: 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, #2584f5 8%, transparent);
+  font-size: 14px;
+}
+.cleanup-preview ul {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+.cleanup-preview li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.cleanup-preview p {
+  font-size: 13px;
+  line-height: 1.5;
+}
