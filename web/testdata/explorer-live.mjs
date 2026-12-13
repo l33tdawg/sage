@@ -11,7 +11,10 @@ import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { once } from "node:events";
-import { spawn } from "node:child_process";
+import { readFile, rename } from "node:fs/promises";
+import { promisify } from "node:util";
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
@@ -51,13 +54,65 @@ async function stop(n) {
   await done;
   clearTimeout(timer);
 }
-async function restart(n) {
+async function restart(n, offline) {
   await n.page.context().close();
   await stop(n);
   if (n.child.exitCode !== 0) throw Error("Node did not shut down cleanly");
+  if (offline) await offline();
   n.child = await launch(n.home, n.env);
   await warm(n);
   await openPage(n);
+}
+// Recover the same disposable node, never run a second copy of its chain.
+async function recover(n) {
+  const archive = join(root, "handoff.tar.gz");
+  const cli = (args) =>
+    promisify(execFile)(binary, args, {
+      cwd: root,
+      env: n.env,
+      timeout: 60000,
+      signal: shutdown.signal,
+    });
+  const block = async (height = "") => {
+    const res = await fetch(
+      n.rpc + "/block" + (height ? "?height=" + height : ""),
+      {
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    const { result } = await res.json();
+    assert.ok(result?.block_id?.hash && result.block.header.height);
+    return result;
+  };
+  const version = Number(
+    (
+      await (
+        await fetch(n.rpc + "/abci_info", {
+          signal: AbortSignal.timeout(5000),
+        })
+      ).json()
+    ).result.response.app_version,
+  );
+  assert.ok(version >= 30);
+  const anchor = await block();
+  const height = anchor.block.header.height;
+  await restart(n, async () => {
+    await cli(["backup", "--full", "--out", archive]);
+    const manifest = JSON.parse(
+      await readFile(archive + ".manifest.json", "utf8"),
+    );
+    assert.equal(manifest.kind, "sage-complete-stopped-node-backup-v1");
+    assert.equal(manifest.sage_home, n.home);
+    assert.equal(manifest.data_dir_nested, true);
+    // A clean macOS shutdown must report the fresh genesis version even
+    // when this node has never applied a single upgrade.
+    assert.equal(manifest.app_version, version);
+    assert.ok(manifest.persisted_height >= Number(height));
+    await rename(n.home, join(root, "original"));
+    await cli(["restore", "--from", archive]);
+  });
+  assert.deepEqual((await block(height)).block_id, anchor.block_id);
+  console.log("Recovered full archive and matched the pre-backup block");
 }
 async function openPage(n) {
   n.page = await browser.newPage();
@@ -182,7 +237,7 @@ try {
     await exerciseHealth(a, restart);
   } else if (handoff) {
     const { exerciseHandoff } = await import("./explorer-live-handoff.mjs");
-    await exerciseHandoff(a, binary, restart);
+    await exerciseHandoff(a, binary, restart, recover);
   } else {
     const b = await start("b");
     await warm(b);

@@ -35,6 +35,11 @@ export async function exerciseBackup(a, b, binary, restart) {
     .locator(".settings-tab")
     .filter({ hasText: "Maintenance" })
     .click();
+  const guide = page.locator(".settings-recovery-guide");
+  await guide.locator("summary").press("Enter");
+  await expect(guide.locator("code")).toHaveText("sage-gui backup --full");
+  await expect(guide).toContainText("never upload it to Import");
+  await guide.locator("summary").press("Enter");
   const backup = page.getByText("Download memory backup…", { exact: true });
   let requests = 0;
   page.on("request", (req) => {

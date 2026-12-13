@@ -1562,6 +1562,22 @@ body {
     margin-bottom: 16px;
 }
 
+.settings-recovery-guide {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 13px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+.settings-recovery-guide summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text);
+}
+.settings-recovery-guide p { margin: 10px 0 0; color: var(--text-dim); }
+.settings-recovery-guide code { color: var(--text); user-select: all; }
+
 .settings-section h3 {
     font-size: 14px;
     font-weight: 600;

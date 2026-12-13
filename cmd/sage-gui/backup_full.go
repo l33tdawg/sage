@@ -242,7 +242,7 @@ func requireStoppedNode(sageHome string) error {
 	return nil
 }
 
-// readNodeMetadata best-effort reads the height and highest applied app version
+// readNodeMetadata best-effort reads the height and active app version
 // for the manifest. It must never block a backup: Badger refuses read-only opens
 // on Windows entirely, and an unclean shutdown needs a replay this command will
 // not perform. Zero values simply mean "unknown".
@@ -259,7 +259,26 @@ func readNodeMetadata(badgerPath string) (height int64, appVersion uint64) {
 	if state, stateErr := sageabci.LoadState(bs); stateErr == nil && state != nil {
 		height = state.Height
 	}
+	// A chain born at a version has no applied upgrade for that version.
+	// Use its validated origin as a floor, preserving any later upgrades.
 	appVersion = highestAppliedVersion(bs, sageabci.MaxCompiledAppVersion())
+	fresh, err := bs.GetFreshGenesisActivation()
+	if err != nil {
+		return height, 0
+	}
+	if fresh != nil {
+		if bs.ValidateFreshGenesisLineage() != nil {
+			return height, 0
+		}
+		appVersion = max(appVersion, fresh.AppVersion)
+	} else if legacy, err := bs.GetAppV23GenesisActivation(); err != nil {
+		return height, 0
+	} else if legacy != nil {
+		if bs.ValidateAppV23GenesisLineage() != nil {
+			return height, 0
+		}
+		appVersion = max(appVersion, 23)
+	}
 	return height, appVersion
 }
 

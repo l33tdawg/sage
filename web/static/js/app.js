@@ -6985,7 +6985,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ? 'Your Synaptic Ledger is encrypted on this computer, but the downloaded file will not be encrypted. '
             : '';
         const confirmed = await showConfirmation(
-            `${encryptionNote}The file contains a readable copy of your active memories. Memories you chose to forget are not included. Restoring creates new submissions under the importing account. Tasks become observations. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
+            `${encryptionNote}The file contains a readable copy of your active memories. Memories you chose to forget are not included. Restoring creates new submissions under the importing account. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
             { title: 'Download memory backup?', confirmLabel: 'Download unencrypted backup' }
         );
         if (!confirmed) return;
@@ -7380,8 +7380,14 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                             <button class="btn" onClick=${handleMemoryExport}>Download memory backup…</button>
                         </div>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-top:12px;">
-                            This is not a complete node backup: trusted connections, sharing groups, access rules, AI-tool credentials, settings, and chain history are not included. To restore memories, open <strong>Import</strong> and upload the <code>.jsonl</code> file.
+                            To restore memories, open <strong>Import</strong> and choose the <code>.jsonl</code> file. The receipt pairs each submitted task with its new observation ID.
                         </p>
+                        <details class="settings-recovery-guide">
+                            <summary>How do I keep task history and messages?</summary>
+                            <p>For recovery of this same node, make a full backup while SAGE is stopped. It keeps the original IDs, assignments, acknowledgments, messages and chain history.</p>
+                            <p>The memory download above excludes that history, trusted connections, sharing groups, access rules, AI-tool credentials and settings.</p>
+                            <p>Ask your administrator to stop SAGE and run <code>sage-gui backup --full</code> on the node. The archive includes private keys and is unencrypted. Keep it on encrypted storage and never upload it to Import.</p>
+                        </details>
                     </div>
                     <div class="settings-section" style="margin-top:16px">
                         <h3>Node <${HelpTip} text="Restart this SAGE node. Restarting re-locks the vault (you will need to unlock again) and briefly takes the node offline." /></h3>

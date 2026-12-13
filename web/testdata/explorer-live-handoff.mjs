@@ -2,7 +2,7 @@ import { api, mcp, waitForRecord, openMap } from "./explorer-live-flow.mjs";
 import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-export async function exerciseHandoff(n, binary, restart) {
+export async function exerciseHandoff(n, binary, restart, recover) {
   const a = (name, args = {}) => mcp(binary, n, name, args);
   const b = (name, args = {}) =>
     mcp(binary, n, name, args, {
@@ -234,8 +234,25 @@ export async function exerciseHandoff(n, binary, restart) {
   }
   const head = await ownership();
   assert.ok(head.truncated && head.changes_truncated);
+  const earlier = () =>
+    api(n, "fetchTaskOwnership", task.memory_id, false, null, {
+      change: head.changes.at(-1).sequence,
+      notice: head.notices.at(-1).version,
+    });
+  const tail = await earlier();
+  assert.ok(!tail.truncated && !tail.changes_truncated);
+  assert.ok(
+    tail.notices.some(
+      (item) =>
+        item.version === notice.assignment_version && item.acknowledged_at,
+    ),
+  );
   await restart(n);
   assert.deepEqual(await ownership(), head);
+  assert.deepEqual(await earlier(), tail);
+  await recover(n);
+  assert.deepEqual(await ownership(), head);
+  assert.deepEqual(await earlier(), tail);
   await inspect();
   const old = n.page.locator(".mx-changes");
   await expect(old).not.toContainText("Completed by");
@@ -253,12 +270,18 @@ export async function exerciseHandoff(n, binary, restart) {
   const evidence = n.page.locator(".mx-evidence");
   await evidence.locator("summary").first().click();
   await expect(evidence).toContainText("shipment total is 417");
+  await button("Find citing memories").click();
+  await evidence.getByText("Cited the request · committed").click();
+  await expect(evidence.locator(".mx-full-record")).toHaveText(
+    "The cobalt shipment total is 417.",
+  );
+  await expect(evidence).toContainText(fact.memory_id);
   await button("Back to ownership").click();
   await expect(transfer).toBeFocused();
   await button("Newer changes").click();
   await expect(old.locator("li")).toHaveCount(100);
   assert.deepEqual(await ownership(), head);
   console.log(
-    "PASS: handoff, both completions, older notices and message evidence after two restarts",
+    "PASS: handoff, both completions, older notices and message evidence after two restarts and full recovery",
   );
 }
