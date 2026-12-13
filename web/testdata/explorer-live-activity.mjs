@@ -51,6 +51,22 @@ export async function exerciseActivity(node, binary, restart) {
   }
 
   const before = await commitAndCheck("before restart");
+  const taskTitle = "Review local transit schedules";
+  const created = await page.evaluate(async title => {
+    const { submitTask } = await import("/ui/js/create-task.js");
+    return submitTask(title, "general");
+  }, taskTitle);
+  expect(created.step).toBe("checking");
+  const action = rows.getByRole("button", { name: /^View ownership/ }).first();
+  await expect(action).toBeVisible({ timeout });
+  await expect(rows).not.toContainText(taskTitle);
+  await action.press("Enter");
+  const ownership = page.getByRole("dialog", { name: "Task ownership" });
+  await expect(ownership).toContainText(created.record.id, { timeout });
+  await expect(ownership).toContainText(taskTitle);
+  await page.keyboard.press("Escape");
+  await expect(action).toBeFocused();
+  console.log("Verified task notification against the new ownership record");
   await restart(node, async () => {
     await expect(state).toHaveText("Activity offline", { timeout });
     await expect(rows.locator("li")).toHaveCount(0);

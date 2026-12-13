@@ -1832,6 +1832,129 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toBeHidden();
 });
 
+test("live task ownership verifies an off-map card and withdraws changed or denied evidence", async ({ page }) => {
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  let reads = 0, denied = false;
+  const card = {
+    memory_id: taskId, domain_tag: "Design", submitting_agent: "Lin",
+    task_status: "done", assignee: "Mira", task_picked_up_by: "Iris",
+    notices: [{ version: 1, agent: "Mira" }], content: "[TASK] Verified handoff",
+    created_at: "2026-01-01T00:00:00Z", provider: "codex",
+  };
+  await page.route(`**/dashboard/tasks/${taskId}/ownership?card=true`, route => {
+    reads++;
+    if (reads === 1) return route.fulfill({ status: 404 });
+    return route.fulfill(denied ? { status: 403 } : { json: card });
+  });
+  await page.route("**/dashboard/pipeline?**", route => route.fulfill({
+    json: { items: [
+      { from_agent: "Iris", to_agent: "Mira", pipe_id: "pipe-one", payload: taskId, status: "pending" },
+      { from_agent: "Elsewhere", to_agent: "Mira", pipe_id: "pipe-two", payload: taskId + "-extra", status: "pending" },
+    ], has_more: false },
+  }));
+  await page.getByRole("slider").fill("0");
+  await page.evaluate(id => {
+    window.feed.onopen();
+    for (const memory_id of [id, undefined, "../other"])
+      window.feed.dispatchEvent(new MessageEvent("task", {
+        data: JSON.stringify({ memory_id, content: "untrusted event text", assignee: "Invented" }),
+      }));
+  }, taskId);
+  const feed = page.locator(".mx-live-feed");
+  await feed.locator(".mx-live-toggle").press("Enter");
+  await feed.getByLabel("Filter live activity").selectOption("Tasks");
+  await expect(feed.locator("li")).toHaveCount(3);
+  const action = feed.getByRole("button", { name: /^View ownership/ });
+  await expect(action).toHaveCount(1);
+  await expect(feed).not.toContainText(taskId);
+  expect(reads).toBe(0);
+  await action.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Task ownership" });
+  await expect(dialog).toContainText("Checking ownership again");
+  await expect(dialog).toContainText("Verified handoff");
+  expect(reads).toBe(2);
+  await dialog.getByText("Search task references").click();
+  const messages = page.getByRole("dialog", { name: "Task messages" });
+  await expect(messages.locator("summary")).toHaveCount(1);
+  await expect(messages.locator("summary")).toContainText("Iris");
+  await messages.getByText("Back to ownership").click();
+  await expect(dialog).toContainText("Filed by Lin");
+  await expect(dialog).toContainText("Mira");
+  await expect(page.locator("body")).not.toContainText(/untrusted event text|Invented/);
+  await dialog.getByText("Open board card").click();
+  await expect(page.locator(".mx-board-card")).toContainText("Verified handoff");
+  await page.getByText("Back to ownership").click();
+  await expect(dialog).toContainText("Verified handoff");
+  card.submitting_agent = "Changed";
+  await dialog.getByText("Refresh records").click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText(/Verified handoff|Changed|Mira/);
+  await page.keyboard.press("Escape");
+  await expect(action).toBeFocused();
+  card.memory_id = "wrong";
+  await action.press("Enter");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Verified handoff");
+  denied = true;
+  const before = reads;
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog.getByText("Open board card")).toHaveCount(0);
+  await send("access");
+  await expect(dialog).toHaveCount(0);
+  await expect(action).toHaveCount(0);
+});
+
+test("live task checks stop on dismissal, disconnect, denial and persistent absence", async ({ page }) => {
+  await page.clock.install();
+  await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.clock.pauseAt(new Date(Date.now() + 500));
+  let status = 404, reads = 0;
+  await page.route(`**/dashboard/tasks/${taskId}/ownership?card=true`, route => {
+    reads++;
+    return route.fulfill({ status });
+  });
+  await page.evaluate(id => {
+    window.feed.onopen();
+    window.feed.dispatchEvent(new MessageEvent("task", { data: JSON.stringify({ memory_id: id }) }));
+  }, taskId);
+  await page.clock.fastForward(150);
+  await page.locator(".mx-live-toggle").press("Enter");
+  const view = page.getByRole("button", { name: /^View ownership/ });
+  const dialog = page.getByRole("dialog", { name: "Task ownership" });
+  await view.press("Enter");
+  await expect(dialog).toContainText("Checking ownership again");
+  await page.keyboard.press("Escape");
+  await page.clock.fastForward(12000);
+  await expect(dialog).toHaveCount(0);
+  expect(reads).toBe(1);
+
+  status = 403;
+  await view.press("Enter");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await page.clock.fastForward(12000);
+  expect(reads).toBe(2);
+
+  status = 404;
+  const retry = dialog.getByRole("button", { name: "Try again" });
+  await retry.click();
+  await expect(dialog).toContainText("Checking ownership again");
+  for (const [index, delay] of [1000, 2000, 4000].entries()) {
+    const response = page.waitForResponse(r => r.url().includes("/ownership?card=true"));
+    await page.clock.fastForward(delay);
+    await response;
+    expect(reads).toBe(4 + index);
+  }
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await retry.click();
+  await expect(dialog).toContainText("Checking ownership again");
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await page.clock.fastForward(12000);
+  expect(reads).toBe(7);
+});
+
 test("live block details keep exact ledger time and hashes without inferring missing headers", async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 760 });
   const send = await liveShell(page, r => r.fulfill({ json: graph }));
@@ -1977,6 +2100,28 @@ test("live activity checks a committed source outside the filtered map and retir
   await expect(trail).toHaveCount(0);
   await expect(action).toHaveCount(0);
   expect(reads).toEqual(Array(4).fill("/v1/dashboard/memory/1/lineage"));
+});
+
+test("live graph reconnect starts a fresh retry window after stale projections", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  await liveShell(page, route => route.fulfill({ json: ++reads <= 5
+    ? { ...graph, stale_cache: true }
+    : { ...graph, nodes: [...graph.nodes, { ...graph.nodes[0], id: "newly-committed" }] },
+  }));
+  await page.clock.pauseAt(new Date(Date.now() + 500));
+  for (const [n, delay] of [1000, 2000, 4000].entries()) {
+    await page.clock.fastForward(delay);
+    await expect.poll(() => reads).toBe(n + 2);
+    await expect(page.locator(".memory-explorer")).not.toContainText("Updating…");
+  }
+  await page.evaluate(() => window.feed.onopen());
+  await page.clock.fastForward(1500);
+  await expect.poll(() => reads).toBe(5);
+  await expect(page.locator(".memory-explorer")).not.toContainText("Updating…");
+  await page.clock.fastForward(1000);
+  await expect(page.locator(".mx-list button")).toHaveCount(5);
+  expect(reads).toBe(6);
 });
 
 test("live graph coalesces events, respects rewound threads and catches up after reconnect", async ({

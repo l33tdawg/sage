@@ -1589,6 +1589,20 @@
     await until("live activity uses verified memory and event counts", () =>
       ["Memory committed · Cedar", "Block minted · #42", "Proposal submitted", "Memory recall · 2 results", "Message queued"]
         .every(label => feed.textContent.includes(label)) && !feed.textContent.includes("unverified text"));
+    const liveTaskButton = await until("live task notification", () =>
+      feed.querySelector('[aria-label^="View ownership"]'),
+    );
+    liveTaskButton.focus();
+    liveTaskButton.click();
+    await until("live task history checks the saved completion", () =>
+      find(".mx-changes")?.textContent.includes("Completed by Aster"),
+    );
+    if (!find(".mx-evidence").textContent.includes("Memory ID: handoff"))
+      throw Error("Wrong task from live activity");
+    find(".mx-evidence").close();
+    await until("return to task notification", () =>
+      !find(".mx-evidence") && document.activeElement === liveTaskButton,
+    );
     const checkPower = await until("scheduled validator change", () =>
       feed.querySelector('[aria-label="Check voting power · #376"]'),
     );

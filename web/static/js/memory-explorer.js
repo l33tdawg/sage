@@ -400,16 +400,19 @@ function Workspace({
 }) {
   const [tour, setTour] = useState(null);
   const [request, setRequest] = useState(null);
+  const liveInspection = useRef(0);
   function inspect(kind, record) {
     setPlay(false);
     setRequest({ kind, record });
   }
   useLayoutEffect(() => {
     // Live activity describes the present, even when the map is rewound.
-    activityInspect.current = ({ id, activity }, returnFocus) => {
-      if (activity) {
+    activityInspect.current = ({ id, activity, taskID }, returnFocus) => {
+      if (taskID || activity) {
         setPlay(false);
-        setRequest({ kind: "messages", activity, returnFocus });
+        // Reopening the same row can beat the prior dialog’s queued close.
+        setRequest({ kind: taskID ? "task" : "messages", taskID, activity,
+          inspection: ++liveInspection.current, returnFocus });
         return;
       }
       const record = snapshot.entries.find(n => n.id === id);
@@ -1014,7 +1017,7 @@ function Workspace({
                         close=${() => setRequest(current => current === request ? null : current)}
                       />`
                     : html`<${Evidence}
-                        key=${request.activity?.sequence}
+                        key=${request.inspection}
                         readSource=${readSource}
                         sse=${sse}
                         request=${request}
@@ -1050,6 +1053,9 @@ function useGraph(sse, initial) {
       retry = 0,
       dirty = false;
     function schedule() {
+      // Fresh activity or a reconnect supersedes the old projection's
+      // backoff. A stale response still retries, even after a long outage.
+      retry = 0;
       dirty = true;
       // A fixed window also gives continuous writers a bounded refresh delay.
       if (!timer && !pending && !document.hidden)

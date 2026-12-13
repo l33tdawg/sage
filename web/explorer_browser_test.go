@@ -285,6 +285,9 @@ data: {"type":"block","data":{"height":"42","transactions":2}}
 event: block
 data: {"type":"block","data":{"height":"374","transactions":0,"validator_update":true,"block_time":"2025-11-30T23:59:59Z","block_hash":"ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"}}
 
+event: task
+data: {"type":"task","memory_id":"handoff"}
+
 event: remember
 data: {"type":"remember","memory_id":"live","content":"unverified text"}
 

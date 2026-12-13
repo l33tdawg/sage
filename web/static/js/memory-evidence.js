@@ -44,6 +44,35 @@ function confirmsEdit(card, link) {
 // can identify an agent who closed the work.
 export async function taskSnapshot(record, card = false, signal, page = {}) {
   const t = await fetchTaskOwnership(record.id, card, signal, page);
+  return checkedTask(record, t, card, page);
+}
+
+// Task submission can arrive before the committed card is readable. A 404
+// also covers hidden records, so never infer approval or even existence.
+async function firstActivityCard(id, signal, waiting) {
+  const delays = [1000, 2000, 4000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchTaskOwnership(id, true, signal);
+    } catch (err) {
+      if (signal.aborted || err.status !== 404 || attempt >= delays.length) throw err;
+      if (!attempt) waiting();
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", stop);
+          resolve();
+        }, delays[attempt]);
+        function stop() {
+          clearTimeout(timer);
+          reject(signal.reason);
+        }
+        signal.addEventListener("abort", stop, { once: true });
+      });
+    }
+  }
+}
+
+function checkedTask(record, t, card, page) {
   if (
     t.memory_id !== record.id ||
     t.domain_tag !== record.domain ||
@@ -1608,7 +1637,9 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   }
   const restore = useRef(null);
   const [state, setState] = useState({ loading: true });
-  const { kind, record: target, pair, participant } = request;
+  const { kind, pair, participant, taskID } = request;
+  const activityTask = useRef(null);
+  const target = request.record || activityTask.current;
   const network = participant?.direction === "network";
   const titleID = network ? "mx-network-history-title" : "mx-evidence-title";
   const [edits, setEdits] = useState([]);
@@ -1687,6 +1718,25 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
         boundaries,
       );
     if (scope) return taskMessages(record, scope, params, signal);
+    if (taskID) {
+      // Only the permission-checked card can identify an off-map task.
+      // Pin it across retries, history pages, board edits and message searches.
+      const t = activityTask.current
+        ? await fetchTaskOwnership(taskID, true, signal, boundaries)
+        : await firstActivityCard(taskID, signal, () =>
+            setState({ loading: true, checkingTask: true }));
+      if (signal.aborted || typeof t.domain_tag !== "string" || !t.domain_tag ||
+          typeof t.submitting_agent !== "string" || !t.submitting_agent ||
+          typeof t.content !== "string" || !t.content.trim())
+        throw Error("Task unavailable");
+      const source = activityTask.current || {
+        id: taskID, agent: t.submitting_agent, domain: t.domain_tag,
+        content: t.content, expectedContent: t.content,
+      };
+      const data = checkedTask(source, t, true, boundaries);
+      activityTask.current = source;
+      return data;
+    }
     if (kind === "task") return taskSnapshot(record, false, signal, boundaries);
     if (record && readSource) {
       return sourceMessages(
@@ -1726,7 +1776,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
         }),
       { repeat: kind === "task" && !scope },
     );
-  }, [attempt, kind, target, pair, participant, card, scope, sse, edits]);
+  }, [attempt, kind, request.record, taskID, pair, participant, card, scope, sse, edits]);
   useLayoutEffect(() => {
     if (state.failed && !composing) dialog.current.querySelector("h2").focus();
     if (restore.current === "period" && !state.loading) {
@@ -1779,6 +1829,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       <${ExplorerLock} />
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
+    ${taskID && !linked && !scope && !card && state.data && html`<small>Current ownership. The notification doesn’t identify which change occurred.</small>`}
     ${linked && !scope && html`<button onClick=${previousTask}>Back to previous task</button>
       ${state.data && html`<small>${edits.length === 1 ? "Following one local edit" : "Following " + edits.length + " local edits"} · Read only</small>`}`}
     ${
@@ -1850,7 +1901,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
               Back to ownership</button
             >${renderCard(record)}`
         : state.loading
-          ? html`<p role="status">Loading…</p>`
+          ? html`<p role="status">${state.checkingTask ? "Checking ownership again… New tasks can take a few seconds to appear." : "Loading…"}</p>`
           : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} navigation=${navigation} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} activity=${request.activity} nearby=${nearby} setNearby=${setNearby} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && !linked && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && html`<${OlderPageRecovery} path=${state.retryPath} load=${load} />`}

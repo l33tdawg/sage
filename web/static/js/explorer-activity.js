@@ -80,7 +80,10 @@ function entry(type, event, sequence) {
   }
   const key = type === "remember" && typeof event?.memory_id === "string" &&
     event.memory_id.length <= 128 ? event.memory_id : null;
-  return { group, label, key, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
+  // Reordering the board has no single task. An ID is a lookup hint only.
+  const taskID = type === "task" && typeof event?.memory_id === "string" &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(event.memory_id) ? event.memory_id : null;
+  return { group, label, key, taskID, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
 }
 
 export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }) {
@@ -158,13 +161,13 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
           checkRoster(e.block.effective);
         }}>Check voting power</button>`;
     const messages = e.group === "Messages";
-    if (!expanded || !snapshot || (!messages && !records.has(e.key))) return null;
-    const label = messages ? "Search near this time" : "View source trail";
+    if (!expanded || !snapshot || (!messages && !e.taskID && !records.has(e.key))) return null;
+    const label = e.taskID ? "View ownership" : messages ? "Search near this time" : "View source trail";
     return html`<button type="button"
       aria-label=${label + " · " + describe(e) + " · " + e.at.toLocaleTimeString()}
       onClick=${event => {
         const opener = event.currentTarget;
-        const target = messages
+        const target = e.taskID ? { taskID: e.taskID } : messages
           ? { activity: { at: e.at.getTime(), completion: e.completion, sequence: e.sequence } }
           : { id: e.key };
         inspect.current?.(target, () => (opener.isConnected ? opener : summary.current)?.focus());
