@@ -1,4 +1,4 @@
-// Run against two fresh personal nodes, never a developer's running SAGE.
+// Run against fresh personal nodes, never a developer's running SAGE.
 import {
   mkdtempSync,
   mkdirSync,
@@ -22,6 +22,7 @@ const sdk = process.argv[3] === "--message-sdk";
 const mixed = process.argv[3] === "--mixed";
 const upgradeBoard = process.argv[3] === "--upgrade-board";
 const upgradePeers = process.argv[3] === "--upgrade-peers";
+const sources = process.argv[3] === "--sources";
 const overlap = process.argv[3] === "--overlap";
 const locking = process.argv[3] === "--lock";
 const encrypted = process.argv[3] === "--encrypted-search";
@@ -38,6 +39,7 @@ if (
     : locking ||
         encrypted ||
         ranked ||
+        sources ||
         overlap ||
         messages ||
         handoff ||
@@ -48,7 +50,7 @@ if (
       : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --sources, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -153,7 +155,7 @@ async function openPage(n) {
     waitUntil: "domcontentloaded",
   });
 }
-async function start(name) {
+async function start(name, identity = name) {
   const home = join(root, name);
   mkdirSync(home);
   const sockets = [];
@@ -166,7 +168,7 @@ async function start(name) {
     const [rest, fed, rpc, p2p, tls] = sockets.map(
       (s) => "127.0.0.1:" + s.address().port,
     );
-    const domain = "mynah-" + name + "-home";
+    const domain = "mynah-" + identity + "-home";
     const env = {
       PATH: process.env.PATH,
       SAGE_HOME: home,
@@ -201,7 +203,7 @@ data_dir: ${home}/data
 rest_addr: ${rest}
 agent_key_file: ${home}/agent.key
 block_time: ${encrypted || ranked ? "100ms" : "500ms"}
-network_name: explorer-${name}
+network_name: explorer-${identity}
 `,
     );
     for (const s of sockets.splice(0)) s.close();
@@ -318,6 +320,12 @@ try {
     } else if (mixed) {
       const { exerciseMixed } = await import("./explorer-live-flow.mjs");
       await exerciseMixed(a, b, binary, restart);
+    } else if (sources) {
+      const c = await start("c", "a");
+      await warm(c);
+      await openPage(c);
+      const { exerciseSources } = await import("./explorer-live-sources.mjs");
+      await exerciseSources(a, b, c, binary, restart);
     } else if (overlap) {
       const { exerciseOverlap } = await import("./explorer-live-flow.mjs");
       await exerciseOverlap(a, b, binary);

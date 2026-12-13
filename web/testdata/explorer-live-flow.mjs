@@ -15,7 +15,7 @@ async function api(node, name, ...args) {
     { name, args },
   );
 }
-async function pair(a, b) {
+export async function connect(a, b) {
   const { session_id, otpauth_uri } = await api(
     a,
     "fedHostCreate",
@@ -42,6 +42,10 @@ async function pair(a, b) {
     endpoint: b.endpoint,
     host_scope,
   });
+}
+
+async function pair(a, b) {
+  await connect(a, b);
   for (const n of [a, b]) {
     const { connections } = await api(n, "fedConnections");
     assert.equal(connections.length, 1);
