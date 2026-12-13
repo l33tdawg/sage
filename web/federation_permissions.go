@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -256,6 +257,22 @@ func peerRBACGrantPermissions(in []federation.PeerRBACDomainGrant) []store.PeerR
 	return clonePeerPermissions(out)
 }
 
+// The editor replaces every outgoing rule. Bind the review to this pairing,
+// including legacy grants, pause state and the monotonically advancing revision.
+// Do not include remote offers or subscriptions: they are separate edits.
+func sharingVersion(agreement *store.CrossFedRecord, policy *store.PeerRBACPolicy) string {
+	if policy != nil {
+		snapshot := *policy
+		snapshot.Domains = clonePeerPermissions(policy.Domains)
+		policy = &snapshot
+	}
+	data, _ := json.Marshal(struct {
+		Agreement *store.CrossFedRecord
+		Policy    *store.PeerRBACPolicy
+	}{agreement, policy})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 // handleFedPermissionsGet presents the two independent directions together:
 // local grants are editable here; remote grants are an authenticated snapshot
 // advertised by the peer and remain read-only on this node.
@@ -335,6 +352,7 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 	fedWriteJSON(w, http.StatusOK, map[string]any{
 		"remote_chain_id":        chain,
 		"local_permissions":      local,
+		"sharing_version":        sharingVersion(agreement, localPolicy),
 		"local_legacy":           localLegacy,
 		"local_paused":           localPolicy != nil && localPolicy.Paused,
 		"copy_alignment_pending": copyAlignmentPending,
@@ -444,10 +462,28 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		return
 	}
 	var body struct {
-		Permissions []store.PeerRBACDomainPermission `json:"permissions"`
+		Permissions     []store.PeerRBACDomainPermission `json:"permissions"`
+		ExpectedVersion string                           `json:"expected_version"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 		fedWriteErr(w, http.StatusBadRequest, "Expected {\"permissions\": [...]}.")
+		return
+	}
+	if body.Permissions == nil {
+		fedWriteErr(w, http.StatusBadRequest, "Provide the complete permissions list. Use an empty list to stop sharing all topics.")
+		return
+	}
+	if body.ExpectedVersion == "" {
+		fedWriteErr(w, http.StatusPreconditionRequired, "Reload sharing rules before saving changes.")
+		return
+	}
+	currentPolicy, err := driver.GetPeerRBACPolicy(r.Context(), chain)
+	if err != nil {
+		fedWriteErr(w, http.StatusInternalServerError, "Failed to recheck the local peer policy.")
+		return
+	}
+	if body.ExpectedVersion != sharingVersion(agreement, currentPolicy) {
+		fedWriteErr(w, http.StatusPreconditionFailed, "Sharing rules changed since you opened this review. Your changes were not saved.")
 		return
 	}
 	desired, err := normalizeRequestedPeerPermissions(body.Permissions)
@@ -510,11 +546,6 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		fedWriteErr(w, http.StatusConflict, "Permissions were not changed because existing Copy delivery could not be made safe. Retry Save what I share. ("+reconcileErr.Error()+")")
 		return
 	}
-	currentPolicy, err := driver.GetPeerRBACPolicy(r.Context(), chain)
-	if err != nil {
-		fedWriteErr(w, http.StatusInternalServerError, "Failed to recheck the local peer policy.")
-		return
-	}
 	policyChanged := currentPolicy == nil || currentPolicy.Revision <= 0 || !slices.Equal(clonePeerPermissions(currentPolicy.Domains), desired)
 	policy := currentPolicy
 	if policyChanged {
@@ -525,7 +556,14 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		}
 	}
 	if _, syncErr := syncDriver.UpdateDirectionalSyncPolicy(r.Context(), chain, &copyDomains, nil); syncErr != nil {
-		fedWriteErr(w, http.StatusConflict, "Permissions were saved, but Copy delivery could not finish. No new copies will be sent until it is aligned. Retry Save what I share. ("+syncErr.Error()+")")
+		fedWriteJSON(w, http.StatusConflict, map[string]any{
+			"error":                  "Permissions were saved, but Copy delivery could not finish. Retry copy delivery to apply the saved rules.",
+			"remote_chain_id":        chain,
+			"local_permissions":      clonePeerPermissions(policy.Domains),
+			"sharing_version":        sharingVersion(agreement, policy),
+			"policy_replaced":        policyChanged,
+			"copy_alignment_pending": true,
+		})
 		return
 	}
 	warnings := make([]string, 0)
@@ -580,6 +618,7 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 	fedWriteJSON(w, http.StatusOK, map[string]any{
 		"remote_chain_id":   chain,
 		"local_permissions": clonePeerPermissions(policy.Domains),
+		"sharing_version":   sharingVersion(agreement, policy),
 		"local_paused":      policy.Paused,
 		"grant_results":     grantResults,
 		"warnings":          warnings,

@@ -5961,6 +5961,8 @@ async function openSharingEditor(
             peer_rbac_grant: { domains: grant },
           },
           "connections/south/permissions": {
+            remote_chain_id: "south",
+            sharing_version: "original",
             local_permissions: rules,
             remote_known: true,
             remote_permissions: grant,
@@ -5976,6 +5978,107 @@ async function openSharingEditor(
   await page.locator(".fed-memory-settings > summary").click();
   return { button, writes, withdraw: () => (offered = false) };
 }
+
+test("copy delivery retry uses the saved review and does not grant access twice", async ({
+  page,
+}) => {
+  const { button } = await openSharingEditor(page, [
+    { domain: "training", can_share: true },
+  ]);
+  const versions = [];
+  await page.route("**/connections/south/permissions", (r) => {
+    const body = r.request().postDataJSON();
+    versions.push(body.expected_version);
+    const pending = versions.length === 1;
+    return r.fulfill({
+      status: pending ? 409 : 200,
+      json: {
+        remote_chain_id: "south",
+        sharing_version: "after-save",
+        local_permissions: body.permissions,
+        copy_alignment_pending: pending,
+        policy_replaced: pending,
+      },
+    });
+  });
+  await page.getByLabel("Allow South to copy training").check();
+  await button("Save what I share").click();
+  await button("Grant access").click();
+  await expect(page.getByRole("tabpanel").getByRole("alert")).toContainText(
+    "Sharing rules saved",
+  );
+  await expect(
+    page.getByRole("region", { name: "Unsaved changes" }),
+  ).toHaveCount(0);
+  await button("Retry copy delivery").click();
+  await expect(button("Save what I share")).toBeDisabled();
+  expect(versions).toEqual(["original", "after-save"]);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});
+
+test("outdated sharing review reloads only outgoing rules before a fresh save", async ({
+  page,
+}) => {
+  const { button } = await openSharingEditor(
+    page,
+    ["payroll", "training"].map((domain) => ({ domain, can_share: true })),
+    [{ domain: "payroll", read: true }],
+  );
+  const incoming = page.getByRole("tab", { name: /What I receive/ });
+  const outgoing = page.getByRole("tab", { name: /What I share/ });
+  await incoming.click();
+  const keep = page.getByLabel(/Save synchronized copies of shared/);
+  await keep.check();
+  await outgoing.click();
+  const training = page.getByLabel("Allow South to read training");
+  const payroll = page.getByLabel("Allow South to read payroll");
+  await expect(payroll).toBeChecked();
+  await training.check();
+  const writes = [];
+  await page.route("**/connections/south/permissions*", (r) => {
+    if (r.request().method() === "GET")
+      return r.fulfill({
+        json: {
+          remote_chain_id: "south",
+          sharing_version: "revoked",
+          local_permissions: [],
+        },
+      });
+    const body = r.request().postDataJSON();
+    writes.push(body);
+    if (writes.length === 1)
+      return r.fulfill({ status: 412, json: { error: "Changed" } });
+    return r.fulfill({
+      json: {
+        remote_chain_id: "south",
+        sharing_version: "saved",
+        local_permissions: body.permissions,
+      },
+    });
+  });
+  const save = button("Save what I share");
+  await save.click();
+  await button("Grant access").click();
+  const reload = button("Discard outgoing draft and reload");
+  await expect(reload).toBeFocused();
+  await expect(save).toBeDisabled();
+  await expect(training).toBeChecked();
+  expect(writes[0].expected_version).toBe("original");
+  await reload.press("Enter");
+  await expect(outgoing).toBeFocused();
+  await expect(payroll).not.toBeChecked();
+  await expect(training).not.toBeChecked();
+  await incoming.click();
+  await expect(keep).toBeChecked();
+  await outgoing.click();
+  await training.check();
+  await save.click();
+  await button("Grant access").click();
+  await expect(save).toBeDisabled();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1].expected_version).toBe("revoked");
+  expect(writes[1].permissions.map((p) => p.domain)).toEqual(["training"]);
+});
 
 test("broad sharing names hidden topics and needs fresh consent for inherited Copy", async ({
   page,

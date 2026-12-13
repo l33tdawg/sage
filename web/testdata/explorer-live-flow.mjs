@@ -324,7 +324,13 @@ export async function exercise(a, b, binary, signal, restart) {
     console.log("Verified task origin and local fact boundary");
   }
   const grant = [{ domain: a.domain, read: true, copy: true }];
-  await api(a, "fedPermissionsSet", a.peer, grant);
+  await api(
+    a,
+    "fedPermissionsSet",
+    a.peer,
+    grant,
+    (await api(a, "fedPermissionsGet", a.peer, false)).sharing_version,
+  );
   await api(b, "fedSyncSet", b.peer, [a.domain]);
   await checkTaskCopy();
   await domains(b, a.domain, 1, "active");
@@ -352,7 +358,13 @@ export async function exercise(a, b, binary, signal, restart) {
   await expect(button(a.page, /Pause sharing with/)).toBeVisible();
   await verifyCopy(b, held);
   await domains(b, a.domain, 2, "resumed");
-  await api(a, "fedPermissionsSet", a.peer, []);
+  await api(
+    a,
+    "fedPermissionsSet",
+    a.peer,
+    [],
+    (await api(a, "fedPermissionsGet", a.peer, false)).sharing_version,
+  );
   const withheld = await file(
     binary,
     a,
@@ -434,10 +446,14 @@ export async function exerciseOverlap(a, b, binary) {
     );
   }
   await field("copy", parent).check();
-  await expect(review).toContainText(child + " · Read + Copy through " + parent);
+  await expect(review).toContainText(
+    child + " · Read + Copy through " + parent,
+  );
   const dialog = page.getByRole("alertdialog");
   const confirm = button(dialog, "Grant access");
-  const include = dialog.getByRole("checkbox", { name: /Include the additional/ });
+  const include = dialog.getByRole("checkbox", {
+    name: /Include the additional/,
+  });
   const openReview = () => button(page, "Save what I share").first().click();
   await openReview();
   await expect(confirm).toBeDisabled();
@@ -452,7 +468,24 @@ export async function exerciseOverlap(a, b, binary) {
   await confirm.click();
   await expect(review).toHaveCount(0, { timeout: 30000 });
   const granted = await api(a, "fedPermissionsGet", a.peer, false);
-  assert.deepEqual(granted.local_permissions.map(r => r.domain), [parent]);
+  assert.deepEqual(
+    granted.local_permissions.map((r) => r.domain),
+    [parent],
+  );
+  await field("copy", child).check();
+  // A second editor revokes the parent while this editor has an unsaved child.
+  await api(a, "fedPermissionsSet", a.peer, [], granted.sharing_version);
+  await openReview();
+  await confirm.click();
+  const reload = button(page, "Discard outgoing draft and reload");
+  await expect(reload).toBeFocused();
+  const revoked = await api(a, "fedPermissionsGet", a.peer, false);
+  assert.deepEqual(revoked.local_permissions, []);
+  await reload.press("Enter");
+  await expect(field("copy", child)).not.toBeChecked();
+  await expect(field("copy", parent)).not.toBeChecked();
+  console.log("Verified stale draft cannot restore revoked access");
+  await field("copy", parent).check();
   await field("copy", child).check();
   await save([parent, child]);
   await api(b, "fedSyncSet", b.peer, [parent, child]);

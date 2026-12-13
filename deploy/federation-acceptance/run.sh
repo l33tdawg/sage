@@ -238,10 +238,14 @@ if [ "$MODE" = full ]; then
   remember_committed node-b "$remember_b_initial" >/dev/null
 
   phase "bidirectional Copy: each owner offers Copy and each receiver independently subscribes"
-  permission_a='{"permissions":[{"domain":"mynah-a-home","read":true,"copy":true}]}'
-  permission_b='{"permissions":[{"domain":"mynah-b-home","read":true,"copy":true}]}'
-  api node-a PUT "/v1/dashboard/federation/connections/$chain_a/permissions" "$permission_a" >/dev/null
-  api node-b PUT "/v1/dashboard/federation/connections/$chain_b/permissions" "$permission_b" >/dev/null
+  offer_copy() {
+    snapshot=$(api "$1" GET "/v1/dashboard/federation/connections/$2/permissions?live=0")
+    version=$(jfield "$snapshot" sharing_version)
+    permission=$(node -e 'process.stdout.write(JSON.stringify({expected_version:process.argv[1],permissions:[{domain:process.argv[2],read:true,copy:true}]}))' "$version" "$3")
+    api "$1" PUT "/v1/dashboard/federation/connections/$2/permissions" "$permission" >/dev/null
+  }
+  offer_copy node-a "$chain_a" mynah-a-home
+  offer_copy node-b "$chain_b" mynah-b-home
   subscribe_a='{"subscribe_domains":["mynah-b-home"]}'
   subscribe_b='{"subscribe_domains":["mynah-a-home"]}'
   i=0

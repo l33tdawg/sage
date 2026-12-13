@@ -246,14 +246,32 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 		h.Federation = driver
 		return h, ss, bs
 	}
-	request := func(h *DashboardHandler) *httptest.ResponseRecorder {
-		body := bytes.NewBufferString(`{"permissions":[{"domain":"tii.work","copy":true}]}`)
+	version := func(h *DashboardHandler) string {
+		req := withFederationChain(httptest.NewRequest(http.MethodGet,
+			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions?live=0", nil), "chain-peer")
+		markLocalCEREBRUM(h, req)
+		rr := httptest.NewRecorder()
+		h.handleFedPermissionsGet(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var response struct {
+			Version string `json:"sharing_version"`
+		}
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &response))
+		require.NotEmpty(t, response.Version)
+		return response.Version
+	}
+	put := func(h *DashboardHandler, expected, permissions string) *httptest.ResponseRecorder {
+		body := bytes.NewBufferString(`{"expected_version":"` + expected + `","permissions":` + permissions + `}`)
 		req := withFederationChain(httptest.NewRequest(http.MethodPut,
 			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions", body), "chain-peer")
 		markLocalCEREBRUM(h, req)
 		rr := httptest.NewRecorder()
 		h.handleFedPermissionsPut(rr, req)
 		return rr
+	}
+	const grant = `[{"domain":"tii.work","copy":true}]`
+	request := func(h *DashboardHandler) *httptest.ResponseRecorder {
+		return put(h, version(h), grant)
 	}
 	basePolicy := func() *store.PeerRBACPolicy {
 		return &store.PeerRBACPolicy{
@@ -262,6 +280,26 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 			PolicyVersion: federation.SyncPolicyVersionPeerRBAC,
 		}
 	}
+
+	t.Run("an older editor cannot restore revoked sharing", func(t *testing.T) {
+		driver := &pauseContractDriver{policy: basePolicy(), subscribe: []string{"peer.offered"}}
+		h, _, _ := setup(t, driver)
+		require.Equal(t, http.StatusPreconditionRequired, put(h, "", grant).Code)
+		require.Equal(t, http.StatusOK, request(h).Code)
+		reviewed := version(h)
+		require.Equal(t, http.StatusBadRequest, put(h, reviewed, "null").Code)
+		revoked := put(h, reviewed, "[]")
+		require.Equal(t, http.StatusOK, revoked.Code)
+		require.Contains(t, revoked.Body.String(), version(h))
+		require.Equal(t, http.StatusPreconditionFailed, put(h, reviewed, grant).Code)
+		require.Empty(t, driver.policy.Domains)
+		require.Empty(t, driver.publish)
+		require.Equal(t, []string{"peer.offered"}, driver.subscribe)
+		require.Equal(t, 2, driver.replaceCalls)
+		current := version(h)
+		driver.policy.PolicyEpoch = "new-pairing"
+		require.Equal(t, http.StatusPreconditionFailed, put(h, current, grant).Code)
+	})
 
 	t.Run("missing copy alignment leaves RBAC unchanged", func(t *testing.T) {
 		driver := &policyOnlyContractDriver{policy: basePolicy()}
@@ -285,12 +323,7 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 	t.Run("synthetic revision zero policy is persisted before alignment", func(t *testing.T) {
 		driver := &pauseContractDriver{policy: basePolicy(), subscribe: []string{"peer.offered"}}
 		h, _, _ := setup(t, driver)
-		body := bytes.NewBufferString(`{"permissions":[]}`)
-		req := withFederationChain(httptest.NewRequest(http.MethodPut,
-			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions", body), "chain-peer")
-		markLocalCEREBRUM(h, req)
-		rr := httptest.NewRecorder()
-		h.handleFedPermissionsPut(rr, req)
+		rr := put(h, version(h), "[]")
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 		require.Equal(t, 1, driver.replaceCalls, "a synthesized deny-all policy is not a durable stored revision")
 		require.Equal(t, int64(1), driver.policy.Revision)
@@ -306,7 +339,9 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 		require.Equal(t, 1, driver.replaceCalls)
 		require.Equal(t, []store.PeerRBACDomainPermission{{Domain: "tii.work", Read: true, Copy: true}}, driver.policy.Domains)
 		require.Contains(t, rr.Body.String(), "Permissions were saved")
-		require.Contains(t, rr.Body.String(), "Retry Save what I share")
+		require.Contains(t, rr.Body.String(), "Retry copy delivery")
+		require.Contains(t, rr.Body.String(), version(h))
+		require.Contains(t, rr.Body.String(), `"copy_alignment_pending":true`)
 
 		getReq := withFederationChain(httptest.NewRequest(http.MethodGet,
 			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions", nil), "chain-peer")

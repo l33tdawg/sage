@@ -27,7 +27,7 @@ deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPre
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
 joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
-fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=2';
+fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=3';
 
 import { mountMriBrain } from './mri-brain.js';
 import {
@@ -17796,6 +17796,9 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
     const roleKnown = conn.local_role === 'host' || conn.local_role === 'guest';
     const relationshipRole = localIsHost ? 'This SAGE created the original connection code' : (conn.local_role === 'guest' ? `${peerName} created the original connection code` : 'This older direct relationship needs its role restored');
     const [catalog, setCatalog] = useState(null);
+    const [sharingVersion, setSharingVersion] = useState('');
+    const [outdated, setOutdated] = useState(false);
+    const reloadSharing = useRef(null);
     const [saved, setSaved] = useState(null);
     const [draft, setDraft] = useState(null);
     const [remote, setRemote] = useState({});
@@ -17870,6 +17873,7 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             if (permissionsResult.status === 'fulfilled') {
                 const p = permissionsResult.value || {};
                 const local = normalizeFedPermissionList(p.local_permissions);
+                setSharingVersion(p.sharing_version || '');
                 setSaved(local); setDraft(local);
                 if (p.remote_known === true) {
                     setRemote(normalizeFedPermissionList(p.remote_permissions));
@@ -18148,7 +18152,27 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         });
     };
 
+    async function reloadOutgoing() {
+        setBusy(true);
+        try {
+            const latest = await fedPermissionsGet(chain, false);
+            if (latest?.remote_chain_id !== chain || !latest.sharing_version || !Array.isArray(latest.local_permissions)) {
+                throw Error('Could not verify the latest sharing rules. Try reloading again.');
+            }
+            const local = normalizeFedPermissionList(latest.local_permissions);
+            setSaved(local); setDraft(local);
+            setSharingVersion(latest.sharing_version);
+            setAlignmentPending(latest.copy_alignment_pending === true);
+            setOutdated(false); setErr('');
+            setFilter(''); setLocalRowLimit(fedPermissionRenderBatch);
+            settingsRef.current?.querySelector('[aria-selected="true"]')?.focus();
+            showToast('Latest sharing rules loaded. Review them before making changes.', 'success');
+        } catch (e) { setErr(String(e.message || e)); }
+        finally { setBusy(false); }
+    }
+
     const save = async () => {
+        if (outdated || !sharingVersion || refreshing) return;
         if (pipeContactMutationRef.current || pipeContactLookupBusy) return;
         const expanded = fedPermissionSnapshot(draft).filter(p =>
             !saved[p.domain]?.read || (p.copy && !saved[p.domain]?.copy));
@@ -18171,13 +18195,18 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         setBusy(true); setErr('');
 		try {
 			const permissions = fedPermissionSnapshot(draft);
-			const response = await fedPermissionsSet(chain, permissions);
+			const response = await fedPermissionsSet(chain, permissions, sharingVersion).catch(error => {
+                if (error.status === 409 && error.data?.copy_alignment_pending === true) return error.data;
+                throw error;
+            });
 			const warnings = Array.isArray(response.warnings)
 				? response.warnings.map(value => String(value || '').trim()).filter(Boolean)
 				: [];
             const nextLocal = confirmedSharing(response, chain, draft);
+            if (!response.sharing_version) throw Error('Could not confirm the saved permissions. Reopen this connection to check before retrying.');
+            setSharingVersion(response.sharing_version);
             setSaved(nextLocal); setDraft(nextLocal);
-            setAlignmentPending(false);
+            setAlignmentPending(response.copy_alignment_pending === true);
             if (Array.isArray(response.remote_permissions)) setRemote(normalizeFedPermissionList(response.remote_permissions));
             if (Object.prototype.hasOwnProperty.call(response, 'remote_known')) setRemoteKnown(response.remote_known === true);
             if (Object.prototype.hasOwnProperty.call(response, 'remote_paused')) setRemotePaused(response.remote_paused === true);
@@ -18210,13 +18239,20 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
 					}
                 }
             }
-			if (warnings.length > 0) {
+			if (response.copy_alignment_pending === true) {
+                setErr('Sharing rules saved. Retry copy delivery to finish applying them.');
+            } else if (warnings.length > 0) {
 				setErr(`Permissions were saved, but SAGE is still cleaning up: ${warnings.join('; ')}`);
 				showToast(`Permissions saved for ${peerName}, with cleanup still in progress`, 'warning', 10000);
 			} else {
 				showToast(`Permissions updated for ${peerName}`, 'success');
 			}
-        } catch (e) { setErr(String(e.message || e)); }
+        } catch (e) {
+            if (e.status === 412 || e.status === 428) {
+                setOutdated(true);
+                requestAnimationFrame(() => reloadSharing.current?.focus());
+            } else setErr(String(e.message || e));
+        }
         setBusy(false);
     };
 
@@ -18505,7 +18541,8 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
             setSyncStatus(syncStatusResponse || {});
             // A manual refresh may adopt server-side local changes only when it
             // cannot discard edits made in this panel.
-            if (!dirty) {
+            if (!dirty && !outdated && !busy) {
+                setSharingVersion(permissionResponse.sharing_version || '');
                 const local = normalizeFedPermissionList(permissionResponse.local_permissions);
                 setSaved(local); setDraft(local);
             }
@@ -18574,9 +18611,9 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
         tabs[index].focus();
         tabs[index].click();
     };
-    const outgoingSaveDisabled = (!dirty && !alignmentPending) || busy || !!pipeContactBusy || pipeContactLookupBusy;
-    const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy alignment' : 'Save what I share');
-    const outgoingSaveStatus = dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
+    const outgoingSaveDisabled = outdated || !sharingVersion || refreshing || (!dirty && !alignmentPending) || busy || !!pipeContactBusy || pipeContactLookupBusy;
+    const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy delivery' : 'Save what I share');
+    const outgoingSaveStatus = outdated ? 'Review required' : dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
     const offerLost = subscribeDraft.some(domain => !retained.has(domain) && (!remoteKnown || remotePaused || !incomingOffer(domain).copy));
     const copySaveDisabled = !syncKnown || !subscribeDirty || syncBusy || offerLost;
     const copySaveLabel = syncBusy ? 'Saving…' : 'Save copy choices';
@@ -18689,6 +18726,11 @@ function FedPermissionsPanel({ conn, reviewTopic, connectionStatus, onRevoke, re
                     <p>Each rule includes current and future topics below it. Clearing Read also clears Copy for that rule. An unchecked box does not override a broader rule. <${HelpTip} text="If you share all of Finance, clearing Payroll alone still leaves it visible. Check Finance, shared agents and groups too. Saving cannot erase earlier copies or backups." /></p>
                 </div>
             </div>
+            ${outdated && html`<div class="fed-changes">
+                <p role="alert">Sharing rules changed while you were reviewing them. Your changes were not saved. Reload to see what ${peerName} can read or copy. Your choices in What I receive will stay as they are.</p>
+                <button class="btn" ref=${reloadSharing} disabled=${busy || refreshing} onClick=${reloadOutgoing}>Discard outgoing draft and reload</button>
+            </div>`}
+            ${!sharingVersion && html`<p role="alert">Couldn’t verify the saved sharing rules. Reopen this connection with an updated dashboard before saving.</p>`}
             <div class="fed-perm-actions fed-perm-actions-top">
                 <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
                 <span class="muted">${outgoingSaveStatus}</span>

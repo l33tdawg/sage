@@ -130,7 +130,7 @@ other node's frozen operator:
 
 For A → B, A edits “what A shares with B”; B can only observe that snapshot.
 B edits its own independent “what B shares with A” snapshot for the reverse
-direction (`web/federation_permissions.go:262-345`). `Copy` implies `Read`,
+direction (`web/federation_permissions.go:279-364`). `Copy` implies `Read`,
 domains are concrete, and replacing the snapshot does not re-run JOIN
 (`internal/store/peer_rbac_policy.go:34-53`, `113-142`, `226-260`). A node may
 therefore start with zero shared domains, later add every existing `tii*`
@@ -768,12 +768,12 @@ Every route 501s when the transport is not wired (`fedReady`,
 |---|---|---|
 | `GET /v1/dashboard/federation/shareable-domains` | `handleFedShareableDomains` (`web/federation_permissions.go`) | List existing registered/observed local domains and whether this operator may share them; never creates a domain. A row may include durable `copy_sources:[{chain_id,memory_count}]` from admitted local copies, without peer endpoints, keys, content, or policy metadata. |
 | `GET /v1/dashboard/federation/connections` | `handleFedConnections` (`web/federation_join.go:853-916`) | List agreements with `sharing_paused` and durable end-event context for past rows. |
-| `GET /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsGet` (`web/federation_permissions.go:262-345`) | Return editable `local_permissions`, `local_paused`, and the authenticated peer's read-only permissions/pause state. `?live=0` deliberately skips the peer probe and returns the durable local snapshot immediately with `remote_known:false`; CEREBRUM uses that for first paint, then consumes the single authenticated connection-status refresh owned by the parent page. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsPut` (`web/federation_permissions.go:425-588`) | Replace this node's complete existing-domain Read/Copy snapshot for the frozen peer. A true `write` field is rejected. |
+| `GET /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsGet` (`web/federation_permissions.go:279-364`) | Return `sharing_version`, editable `local_permissions`, `local_paused`, and the authenticated peer's read-only permissions/pause state. `?live=0` deliberately skips the peer probe and returns the durable local snapshot immediately with `remote_known:false`; CEREBRUM uses that for first paint, then consumes the single authenticated connection-status refresh owned by the parent page. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsPut` (`web/federation_permissions.go:443-626`) | Replace this node's complete existing-domain Read/Copy snapshot for the frozen peer. A true `write` field is rejected. |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/agent-exposure` | `handleFedAgentExposureGet/Put` (`web/federation_agent_exposure.go`) | Operator-only discovery policy for this connection. GET returns `{remote_chain_id, exposure, agents}`; `agents` is the complete active ordinary roster admitted by the same consensus eligibility checks as PUT, independent of the exposure-filtered contact pages. Metadata includes `agent_id`, `display_name`, `registered_name`, `provider`, and optional `messaging_blocked`. PUT accepts `{mode: "all" | "selected" | "none", agent_ids, expected_revision}`; selected IDs are exact, while all mode includes future eligible agents. Root identities, inactive enrollments, stale Admin generations, and inconsistent projections are excluded. Discovery never grants memory Read or delivery authority. CEREBRUM stages individual/filtered changes beside the directory and applies them with Save visibility. See `internal/federation/agent_exposure.go` (`ListFederatedAgentExposureAgents`, `SetFederatedAgentExposure`). |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/agent-exports` | `handleFedAgentExportsGet/Put` (`web/federation_agent_exports.go`) | List or CAS-mutate (`active`/`paused`) the exact active ordinary local agents exported into this pairwise federation. Current owned domains are derived live; classification ceiling and domain exclusions may narrow them. Pause removes the derived memory Read grant. On peers using `node-messaging-v1`, discovery and messaging are independent of exports; legacy contacts still require an export. Revocation is reserved for internal generation retirement. |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/reader-restrictions` | `handleFedReaderRestrictionsGet/Put` (`web/federation_reader_restrictions.go`) | List or CAS-mutate receiver-local per-agent deny-all/domain-subtree exceptions. Absent/revoked means default allow; ceremony binding is server-derived and cannot be supplied by the browser. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/pause` | `handleFedPause` (`web/federation_permissions.go:351-388`) | Set `{"paused":true|false}` for this node's directional grant without deleting trust or saved domains. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/pause` | `handleFedPause` (`web/federation_permissions.go:369-406`) | Set `{"paused":true|false}` for this node's directional grant without deleting trust or saved domains. |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/sync` | `handleFedSyncGet/Set` (`web/federation_join.go:344-579`) | Read or change directional copy lanes; current UI changes only the receiver's `subscribe_domains` choice. |
 | `GET /v1/dashboard/federation/connections/{chain_id}/pipe-contacts` | `handleFedPipeContactsGet` (`web/federation_pipe_contacts.go:34-119`) | Return the explicit memory-export projection as `local_contacts`, automatic messaging membership as `local_node_contacts`, and the peer's authenticated contacts. `local_cursor` and `remote_cursor` continue bounded node-agent pages. Manual domain-only policy never creates a legacy contact. `?live=0` skips the peer probe and reports `remote_known:false`. |
 | `PUT /v1/dashboard/federation/connections/{chain_id}/pipe-contacts` | `handleFedPipeContactsPut` (`web/federation_pipe_contacts.go:145-192`) | Legacy exact-contact acceptance control. Current exported agents accept messaging by membership unless `DenyFederatedPipe`; this route never creates export membership or memory authority. |
@@ -882,21 +882,27 @@ while suspending delivery
 `web/federation_pipe_contacts.go:20-107`).
 
 The permissions `PUT` body is
-`{"permissions":[{"domain":"tii.work","read":true,"write":false,"copy":true}]}`.
+`{"expected_version":"<sharing_version from GET>","permissions":[{"domain":"tii.work","read":true,"write":false,"copy":true}]}`.
+Use the opaque version returned with the reviewed local rules. A missing version
+returns 428; a changed pairing or policy returns 412 before replacement. Never
+replay a draft against a new version without review. Successful responses
+return the saved version. A 409 with `copy_alignment_pending:true` also returns
+the saved rules and version: retry delivery using that same snapshot.
+A missing or null permissions list returns 400.
 It is a full snapshot: omitted domains are removed, and an empty array is
 deny-all. Only concrete domains already present in the local catalogue and
 controlled by the operator may be enabled
-(`web/federation_permissions.go:425-473`). A trailing `*` in the UI
+(`web/federation_permissions.go:443-506`). A trailing `*` in the UI
 is a prefix filter, and bulk actions affect only visible rows, so filtering
 `tii*` is a convenient way to grant the same verb across existing TII domains
 without creating a wildcard permission (`web/static/js/app.js:12014-12021`,
 `12153-12165`). Read and Copy stay boundary permissions and do not create an
 ordinary AccessGrant. The versioned `write` member must remain false;
 `write:true` returns `400` with the consensus-bound-ingress explanation
-(`web/federation_permissions.go:390-420`, `445-459`). Saving Copy also aligns
+(`web/federation_permissions.go:408-437`, `463-494`). Saving Copy also aligns
 the source's transport Publish lane while
 preserving this node's independent Subscribe choices
-(`web/federation_permissions.go:500-544`).
+(`web/federation_permissions.go:530-571`).
 
 **Trust boundary:** JOIN/revoke changes trust with the operator's ordinary
 tx-33/tx-34. Read and Copy policy remains off-consensus. Permission updates do
@@ -1005,7 +1011,7 @@ remain: selecting `hr` covers `hr.public`.
 
 The permissions endpoint keeps the local Publish lane aligned with the current
 peer-RBAC `Copy` rows while preserving the receiver's separate Subscribe lane
-(`web/federation_permissions.go:500-544`). `SetDirectionalSyncPolicy` also
+(`web/federation_permissions.go:530-571`). `SetDirectionalSyncPolicy` also
 rejects any v3 Publish domain that lacks the source's current `Copy` grant, so a
 caller cannot bypass the permissions UI (`internal/federation/sync_policy.go:252-306`).
 

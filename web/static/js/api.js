@@ -1245,7 +1245,12 @@ export function fedPermissionsGet(chainId, live = true, options) {
     const suffix = live ? '' : '?live=0';
     return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions${suffix}`, options);
 }
-export function fedPermissionsSet(chainId, permissions) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions`, { permissions }); }
+export function fedPermissionsSet(chainId, permissions, expectedVersion) {
+    if (!expectedVersion) throw new Error('Reload sharing rules before saving changes.');
+    return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions`, {
+        permissions, expected_version: expectedVersion,
+    });
+}
 export function fedAgentExportsGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exports`); }
 export function fedAgentExportSet(chainId, exportPolicy) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exports`, exportPolicy); }
 export function fedAgentExposureGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exposure`); }

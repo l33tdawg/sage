@@ -1117,7 +1117,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
 
     assert.match(apiSource, /\/v1\/dashboard\/federation\/shareable-domains/);
     assert.match(apiSource, /connections\/\$\{encodeURIComponent\(chainId\)\}\/permissions/);
-    assert.match(apiSource, /\{ permissions \}/,
+    assert.match(apiSource, /permissions, expected_version: expectedVersion/,
         'permission updates must replace a complete directional permission snapshot');
     assert.match(panel, /local_permissions/);
     assert.match(panel, /remote_permissions/);
@@ -1316,7 +1316,7 @@ test('federation agent membership stays administrative and message RBAC remains 
 		'cleanup warnings must stay beside the local Save controls and suppress the green success toast');
 	assert.match(panel, /copy_alignment_pending === true/,
 		'permission loads must surface a durable Copy/RBAC alignment retry');
-	assert.match(panel, /const outgoingSaveDisabled = \(!dirty && !alignmentPending\) \|\| busy \|\| !!pipeContactBusy \|\| pipeContactLookupBusy;[\s\S]*const outgoingSaveLabel = [^;]*Retry copy alignment/,
+	assert.match(panel, /const outgoingSaveDisabled = outdated \|\| !sharingVersion \|\| refreshing \|\| \(!dirty && !alignmentPending\) \|\| busy \|\| !!pipeContactBusy \|\| pipeContactLookupBusy;[\s\S]*const outgoingSaveLabel = [^;]*Retry copy delivery/,
 		'a pure alignment retry must remain actionable after reload');
 	assert.match(panel, /response\.policy_replaced !== false/,
 		'a pure alignment retry must not reset unchanged agent acceptance switches');
