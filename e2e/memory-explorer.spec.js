@@ -955,12 +955,18 @@ test("Home to guided setup keeps the filtered explorer mounted through cancellat
   const initial = loads;
   await button("Quick tour").click();
   const tour = page.locator(".mx-tour");
-  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowRight");
-  await tour.getByRole("button", { name: "Open setup" }).click();
+  const action = tour.getByRole("button", { name: "Open setup" });
+  for (let i = 0; i < 15 && !await action.isVisible(); i++)
+    await page.keyboard.press("ArrowRight");
+  await expect(tour.getByRole("heading")).toHaveText("Connect an agent");
+  await action.click();
   const setup = page.getByRole("dialog", { name: "Connect an AI tool" });
   await expect(setup).toBeFocused();
   await expect(page).toHaveURL(/#\/explore$/);
   await page.keyboard.press("Tab");
+  await expect(setup.getByRole("button", { name: "Lock CEREBRUM" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(button("Close AI tool setup")).toBeFocused();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(button("← Back")).toBeFocused();
@@ -6558,9 +6564,7 @@ test("explorer import cancellation discards a late preview before the next file"
   await expect(panel).not.toContainText("Review restore");
 });
 
-test("Explorer federation setup preserves the selected memory through code review and cancellation", async ({
-  page,
-}) => {
+async function pairingShell(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   const errors = [],
     writes = [];
@@ -6594,6 +6598,37 @@ test("Explorer federation setup preserves the selected memory through code revie
         }[path] || {},
     });
   });
+  return { send, writes, errors };
+}
+
+test("locking from the enlarged federation code hides it without confirming or cancelling pairing", async ({ page }) => {
+  const { writes, errors } = await pairingShell(page);
+  const pending = Promise.withResolvers();
+  await page.route("**/dashboard/auth/lock", route => pending.resolve(route));
+  const button = name => page.getByRole("button", { name });
+  await button(/^Connect agent$/).click();
+  await button(/Pair independent SAGE networks/).click();
+  await button(/Create a connection code/).click();
+  await button("Show connection code").click();
+  await button("Enlarge connection QR code").click();
+  const code = page.getByRole("dialog", { name: "Enlarged connection QR code" });
+  await expect(code.locator("canvas")).toBeInViewport({ ratio: 1 });
+  await expect(code.getByRole("button", { name: "Close code" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(code.getByRole("button", { name: "Lock CEREBRUM" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const request = await pending.promise;
+  await expect(page.locator(".fed-qr, .mx-setup, .memory-explorer")).toHaveCount(0);
+  await request.fulfill({ json: { ok: true, locked: true } });
+  await expect(page.getByLabel("Vault passphrase")).toBeFocused();
+  expect(writes).toEqual(["join/host/create"]);
+  expect(errors).toEqual([]);
+});
+
+test("Explorer federation setup preserves the selected memory through code review and cancellation", async ({
+  page,
+}) => {
+  const { send, writes, errors } = await pairingShell(page);
   const btn = (name) => page.getByRole("button", { name });
   const search = page.getByRole("searchbox", {
     name: "Search loaded memories",
@@ -6627,6 +6662,10 @@ test("Explorer federation setup preserves the selected memory through code revie
   await qr.click();
   await page.keyboard.press("Escape");
   await expect(qr).toBeFocused();
+  const larger = btn(/Make it bigger/);
+  await larger.press("Enter");
+  await btn("Close code").press("Enter");
+  await expect(larger).toBeFocused();
   expect(await fits()).toBe(true);
   await btn(/Paste a connection code/).click();
   await panel

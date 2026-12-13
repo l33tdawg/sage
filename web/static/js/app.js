@@ -13,7 +13,7 @@ import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { ExplorerTour } from './memory-tour.js?v=3';
 import { MemoryExplorer } from './memory-explorer.js?v=12';
-import { Evidence, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
+import { Evidence, ExplorerLock, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
 import { MemoryTags } from './memory-tags.js?v=1';
@@ -14610,8 +14610,6 @@ function ExplorerPage({ sse, panelOpen }) {
 function ExplorerFederation({ back, close, target, sse }) {
     const dialog = useModalDialog(() => {
         // Escape must take the wizard’s own cancellation path during pairing.
-        const enlarged = dialog.current.querySelector('.fed-qr-lightbox');
-        if (enlarged) return enlarged.click();
         const cancel = dialog.current.querySelector('.fed-back');
         if (cancel) cancel.click();
         else close();
@@ -14620,6 +14618,7 @@ function ExplorerFederation({ back, close, target, sse }) {
         <div class=${target?.owner ? "wizard-modal" : "wizard-modal mx-federation"} role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
             ${target?.owner ? html`<${OwnerSharing} target=${target} close=${close} confirm=${showConfirmation} />`
               : html`<${FederationPage} sse=${sse} target=${target} navigation=${html`<div class="wizard-header">
+                <${ExplorerLock} className="btn" />
                 ${!target?.topic && html`<button class="btn" onClick=${back}>← Back to setup</button>`}
                 <button class="btn" onClick=${close}>${target?.topic ? 'Return to source trail' : 'Return to map'}</button>
             </div>`} />`}
@@ -14758,6 +14757,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="connect-tool-title" style="max-width:640px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2 id="connect-tool-title">Connect an AI tool</h2>
+                    <${ExplorerLock} className="btn" />
                     <button class="detail-close" onClick=${onClose} aria-label="Close AI tool setup">×</button>
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
@@ -16672,26 +16672,24 @@ function FedQr({ text, size = 220, caption }) {
 
     // Enlarged view: fill most of the viewport height so a laptop camera held up
     // to the screen can lock on from across a desk.
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!big) return;
-        // Leave room for dialog padding, the white QR surround, hint text and
-        // gap. Sizing from the raw viewport at 80% clipped landscape laptops.
-        const px = Math.min(640,
-            Math.max(96, Math.floor(window.innerWidth - 96)),
-            Math.max(96, Math.floor(window.innerHeight - 180)));
+        const dialog = dialogRef.current;
+        dialog.showModal();
+        const px = Math.max(96, Math.min(640, window.innerWidth - 96, window.innerHeight - 240));
         paintQr(bigRef.current, text, px);
-        if (dialogRef.current) dialogRef.current.focus();
-        const onKey = (e) => {
-            if (e.key === 'Escape') closeBig();
-            if (e.key === 'Tab') { e.preventDefault(); if (dialogRef.current) dialogRef.current.focus(); }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        return () => dialog.close();
     }, [big, text]);
 
+    const canLock = preactHooks.useContext(ExplorerLockContext);
+    const enlarge = event => {
+        if (!rendered) return;
+        triggerRef.current = event.currentTarget;
+        setBig(true);
+    };
     const closeBig = () => {
         setBig(false);
-        requestAnimationFrame(() => { if (triggerRef.current) triggerRef.current.focus(); });
+        requestAnimationFrame(() => triggerRef.current?.focus());
     };
     const copy = async () => {
         setCopyError(false);
@@ -16699,16 +16697,16 @@ function FedQr({ text, size = 220, caption }) {
         catch (e) { setCopyError(true); }
     };
     return html`<div class="fed-qr">
-        <div class="fed-qr-canvas" ref=${el => { ref.current = el; triggerRef.current = el; }}
-            onClick=${() => rendered && setBig(true)}
-            onKeyDown=${e => { if (rendered && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setBig(true); } }}
+        <div class="fed-qr-canvas" ref=${ref}
+            onClick=${enlarge}
+            onKeyDown=${e => { if (rendered && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); enlarge(e); } }}
             role=${rendered ? 'button' : null} tabindex=${rendered ? '0' : '-1'}
             aria-label=${rendered ? 'Enlarge connection QR code' : null}
             title=${rendered ? 'Click to enlarge for scanning' : null}></div>
         ${!rendered && html`<div class="fed-qr-fallback muted">QR unavailable - share the code below instead.</div>`}
         ${caption && html`<div class="fed-qr-caption muted">${caption}</div>`}
         <div class="fed-qr-actions" style="display:flex;gap:8px;">
-            ${rendered && html`<button class="btn fed-qr-enlarge" onClick=${() => setBig(true)}>⤢ Make it bigger</button>`}
+            ${rendered && html`<button class="btn fed-qr-enlarge" onClick=${enlarge}>⤢ Make it bigger</button>`}
             <button class="btn fed-copy-btn" onClick=${copy}>${copied ? '✓ Copied' : 'Copy code instead'}</button>
         </div>
         ${(copyError || !rendered) && html`<div class="fed-qr-manual">
@@ -16716,11 +16714,18 @@ function FedQr({ text, size = 220, caption }) {
             <textarea class="fed-qr-manual-code" readonly aria-label="Connection code for manual copy"
                 value=${text} onFocus=${e => e.currentTarget.select()} onClick=${e => e.currentTarget.select()}></textarea>
         </div>`}
-        ${big && html`<div class="fed-qr-lightbox" ref=${dialogRef} role="dialog" aria-modal="true"
-            aria-label="Enlarged connection QR code" tabindex="-1" onClick=${closeBig}>
-            <div class="fed-qr-lightbox-canvas" ref=${bigRef} onClick=${e => e.stopPropagation()}></div>
-            <div class="fed-qr-lightbox-hint">Point the other computer's camera at this. Click anywhere or press Esc to close.</div>
-        </div>`}
+        ${big && html`<dialog class="fed-qr-lightbox" ref=${dialogRef}
+            aria-label="Enlarged connection QR code" onCancel=${e => { e.preventDefault(); closeBig(); }}
+            onClick=${e => { if (e.target === e.currentTarget) closeBig(); }}>
+            <div class="fed-qr-lightbox-actions">
+                <button type="button" class="btn" onClick=${closeBig}>Close code</button>
+                <${ExplorerLock} className="btn" />
+            </div>
+            <div class="fed-qr-lightbox-canvas" ref=${bigRef}></div>
+            <div class="fed-qr-lightbox-hint">Point the other computer’s camera at this code. Press Esc to close.
+                ${canLock && html`<br />Locking hides the code without cancelling pairing.`}
+            </div>
+        </dialog>`}
     </div>`;
 }
 
@@ -17168,6 +17173,7 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     return html`<div class="fed-wizard" ref=${wizardRef}>
         <div class="fed-wizard-head">
             <button class="btn fed-back" disabled=${busy} onClick=${exitGuest}>← Back</button>
+            <${ExplorerLock} className="btn" />
             <span class="fed-wizard-title">${recoveryPeer ? `Pair again with ${recoveryPeer}` : 'Use a connection code'}</span>
         </div>
         ${!['aborted', 'ended', 'interrupted'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
@@ -17440,6 +17446,7 @@ function HostJoinWizard({ onExit }) {
     return html`<div class="fed-wizard ${step === 'showqr' ? 'fed-wizard-wide' : ''}" ref=${wizardRef}>
         <div class="fed-wizard-head">
             <button class="btn fed-back" disabled=${busy} onClick=${canLeave ? onExit : abort}>← ${canLeave ? 'Back' : 'Cancel'}</button>
+            <${ExplorerLock} className="btn" />
             <span class="fed-wizard-title">Connect another SAGE</span>
         </div>
         ${!['aborted', 'ended', 'interrupted'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}

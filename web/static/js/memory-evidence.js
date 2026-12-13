@@ -12,9 +12,9 @@ const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 // A modal makes the toolbar inert. Keep the same lock action within reach.
 export const ExplorerLockContext = preact.createContext(null);
-export function ExplorerLock() {
+export function ExplorerLock({ className = "" }) {
   const lock = preactHooks.useContext(ExplorerLockContext);
-  return lock && html`<button type="button" onClick=${lock}>Lock CEREBRUM</button>`;
+  return lock && html`<button class=${className} type="button" onClick=${lock}>Lock CEREBRUM</button>`;
 }
 
 export const TaskCardContext = preact.createContext(null);

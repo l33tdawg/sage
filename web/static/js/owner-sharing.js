@@ -1,7 +1,7 @@
 import { classifications } from "./access-guide.js";
 import { fedAgentExportSet } from "./api.js?v=4";
 import { ownerScope } from "./memory-domains.js?v=5";
-import { watchEvidence } from "./memory-evidence.js?v=1";
+import { ExplorerLock, watchEvidence } from "./memory-evidence.js?v=1";
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
@@ -82,6 +82,7 @@ export function OwnerSharing({ target, close, confirm }) {
 
   return html`<div class="wizard-header">
       <button class="btn" onClick=${close}>Return to source trail</button>
+      <${ExplorerLock} className="btn" />
     </div>
     <section class="wizard-body mx-owner-review" aria-label="Owner sharing">
       <h2 ref=${heading} tabindex="-1">Sharing through the topic owner</h2>
