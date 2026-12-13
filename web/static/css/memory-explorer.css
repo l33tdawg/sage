@@ -949,6 +949,9 @@
   border-bottom: 1px solid var(--line);
 }
 .mx-access-compare th:first-child { width: 38%; }
+.mx-compare-reasons, .mx-compare-settings { margin-block: 12px; }
+.mx-compare-reasons small, .mx-compare-settings small { display: block; margin-top: 4px; }
+.mx-compare-settings td > div + div { margin-top: 10px; }
 .mx-read-preview p[role] {
   white-space: normal;
   margin: 8px 0 0;

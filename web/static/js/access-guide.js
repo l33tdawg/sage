@@ -60,11 +60,19 @@ export function topicActionLabel(code) {
   return code === "allowed" ? "Allowed" : topicDenials.has(code) ? "Not allowed" : "Not verified";
 }
 
+export function TopicReasons({ access }) {
+  const html = window.html;
+  if (!access) return html`<small>Write and Modify weren’t checked by this SAGE.</small>`;
+  const { write, modify } = access;
+  return [...new Set([write, modify])].filter(code => code !== "allowed").map(code =>
+    html`<small>${write === modify ? "Write and Modify" : code === write ? "Write" : "Modify"}: ${topicDenials.get(code) || "SAGE couldn’t verify this permission."}</small>`,
+  );
+}
+
 export function TopicChanges({ access, copy }) {
   const html = window.html;
   if (!access) return html`<small>Write and Modify weren’t checked by this SAGE.</small>`;
   const { topic, write, modify } = access;
-  const reason = (code) => topicDenials.get(code);
   return html`<section class="mx-topic-actions" aria-label="Local topic permissions">
     <h4>On this SAGE · ${topic}</h4>
     ${[["Write", "Add new memories", write], ["Modify", "Change existing memories", modify]].map(
@@ -73,9 +81,7 @@ export function TopicChanges({ access, copy }) {
         <strong>${topicActionLabel(code)}</strong>
       </div>`,
     )}
-    ${[...new Set([write, modify])].filter(reason).map((code) =>
-      html`<small>${write === modify ? "Both" : code === write ? "Write" : "Modify"}: ${reason(code)}</small>`,
-    )}
+    <${TopicReasons} access=${access} />
     <small>These are topic permissions. SAGE checks the individual memory and action before accepting a change.
       ${copy ? "Local permissions never change the original on the other network." : ""}</small>
   </section>`;

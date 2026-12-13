@@ -996,6 +996,12 @@
         comparison.rows[2].cells[1].textContent !== "Allowed" ||
         comparison.rows[3].cells[1].textContent !== "Not allowed")
       throw Error("The comparison changed the manager’s checked permissions");
+    button("Compare profiles and groups").click();
+    const settingsTable = await until("compare local agent settings", () => find(".mx-compare-settings table"));
+    if (settingsTable.rows[1].cells[1].textContent !== "Manager" ||
+        settingsTable.rows[3].cells[1].textContent !== "manager.home" ||
+        settingsTable.querySelector("a"))
+      throw Error("Incorrect comparison settings");
     button("End comparison").click();
     await until("single manager access restored", () =>
       document.activeElement === button("Compare another agent") && find(".mx-topic-actions"),

@@ -12067,8 +12067,15 @@ test("local comparison rechecks both same-name IDs and withdraws conflicting evi
   await page.route("**/dashboard/memory/*/lineage", r => r.fulfill({ json: {
     chain_id: "local", record, signers: [], sources: [], derivatives: [],
   } }));
+  let revision = 1;
   await page.route("**/dashboard/network/access", r => r.fulfill({
-    json: accessState(...ids.map(agent_id => ({ ...enrolled, agent_id }))),
+    json: {
+      ...accessState(...ids.map((agent_id, i) => ({
+        ...enrolled, agent_id, clearance: 2, profile: i ? "read_only" : "standard",
+      }))),
+      group_authority_active: true,
+      groups: [{ ...localGroup, members: ids, member_authority: "read_write_modify", revision }],
+    },
   }));
   let changed = false, calls = [];
   await page.route("**/dashboard/memory/*/read-preview", r => {
@@ -12101,11 +12108,38 @@ test("local comparison rechecks both same-name IDs and withdraws conflicting evi
     "Confidential", "Confidential",
   ]);
   expect(calls.slice(1).sort()).toEqual(ids);
+  await expect(panel).toContainText("Clearance covers this level");
+  await expect(panel).toContainText("Write: No matching permission");
+  await expect(panel).toContainText("Modify: The agent’s profile limits changes");
+  await expect(panel).toContainText("Modify: SAGE couldn’t verify");
+  const settings = panel.getByRole("region", { name: "Local settings comparison" });
+  await settings.getByRole("button").press("Enter");
+  await expect(settings.getByRole("row", { name: /Profile/ }).getByRole("cell"))
+    .toHaveText(["Standard", "Read-only"]);
+  await expect(settings.getByText("Group ID · lab_a")).toHaveCount(2);
+  await expect(settings).toContainText("Read-only blocks changes");
+  await expect(settings.getByRole("link")).toHaveCount(0);
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await settings.getByRole("button").press("Enter");
+  await expect(settings.getByRole("button")).toBeFocused();
+  await expect(settings.getByRole("table")).toHaveCount(0);
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await panel.getByText("End comparison").press("Enter");
   await expect(start).toBeFocused();
   await expect(table).toHaveCount(0);
   await expect(panel.getByRole("status")).toHaveText("Read allowed");
+  await start.press("Enter");
+  await other.selectOption(ids[1]);
+  await expect(table).toBeVisible();
+  await settings.getByRole("button").click();
+  await expect(settings.getByRole("table")).toBeVisible();
+  revision++;
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await expect(panel).not.toContainText("Research");
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
+  await panel.getByLabel("Local agent").selectOption(ids[0]);
   await start.press("Enter");
   await other.selectOption(ids[1]);
   await expect(table).toBeVisible();

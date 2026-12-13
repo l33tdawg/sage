@@ -87,6 +87,17 @@ export async function exerciseHandoff(n, binary, restart, recover) {
     ]);
     await expect(comparison.getByRole("row").nth(2).getByRole("cell")).toHaveText([write, "Allowed"]);
     await expect(panel.locator("code")).toHaveText([reviewer, task.assignee]);
+    await button("Compare profiles and groups").press("Enter");
+    const settings = panel.getByRole("table", { name: "Local settings" });
+    await expect(settings).toContainText("review-home");
+    const groups = settings.getByRole("row", { name: /Local groups/ });
+    if (expected === "Read allowed") {
+      await expect(groups.getByText("Group ID · handoff-review", { exact: true })).toHaveCount(2);
+      const rule = write === "Allowed" ? "Read + write" : "Read";
+      await expect(groups.getByText(rule, { exact: true })).toHaveCount(2);
+    } else {
+      await expect(groups).not.toContainText("handoff-review");
+    }
     await button("Close").click();
     console.log("Reviewer:", expected, "· Write:", write, "· Modify: Not allowed");
   }

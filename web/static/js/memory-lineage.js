@@ -6,7 +6,7 @@ import {
 } from "./memory-evidence.js?v=1";
 import { topicOffers } from "./memory-domains.js?v=4";
 import { Brain } from "./memory-brain.js?v=1";
-import { AccessGuide, classifications, TopicChanges, validTopicAction, topicActionLabel } from "./access-guide.js";
+import { AccessGuide, classifications, TopicChanges, TopicReasons, validTopicAction, topicActionLabel } from "./access-guide.js";
 import { PolicyFacts, selectPolicy } from "./agent-access.js?v=5";
 import {
   fetchLineage,
@@ -356,15 +356,63 @@ async function checkAgent(data, agent, signal) {
   return { allowed, classification, clearance, access };
 }
 
-function AccessComparison({ pair, agents, data }) {
+function ComparisonHeader({ agents, label }) {
+  return html`<thead><tr><th scope="col">${label}</th>
+    ${agents.map((a, i) => html`<th scope="col">${i ? "B" : "A"} · ${a.name}</th>`)}
+  </tr></thead>`;
+}
+
+function ComparedSettings({ pair, agents, sse, invalidate }) {
+  const [open, expand] = useState(false);
+  const [policies, show] = useState(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    return watchEvidence(sse, async () => {
+      const roster = await fetchAppV23Access();
+      return agents.map(({ id }, index) => {
+        const policy = selectPolicy(roster, id);
+        if (!policy?.role || policy.clearance !== pair[index].clearance)
+          throw Error("Agent settings changed");
+        return policy;
+      });
+    }, show, invalidate);
+  }, [open, pair, sse]);
+  return html`<section class="mx-compare-settings" aria-label="Local settings comparison">
+    <button aria-expanded=${open} onClick=${() => {
+      show(null);
+      expand(!open);
+    }}>${open ? "Hide profiles and groups" : "Compare profiles and groups"}</button>
+    ${open && (!policies ? html`<p role="status">Checking both agents’ settings…</p>` : html`
+      <table>
+        <caption>Local settings</caption>
+        <${ComparisonHeader} agents=${agents} label="Setting" />
+        <tbody>
+          ${[["Role", "role"], ["Profile", "profile"], ["Home domain", "home"]].map(([label, key]) =>
+            html`<tr><th scope="row">${label}</th>${policies.map(p => html`<td>${p[key]}</td>`)}</tr>`)}
+          <tr><th scope="row">Local groups</th>${policies.map(({ groups }) => html`<td>
+            ${groups.message || groups.rows.map(g => html`<div key=${g.id}>
+              <strong>${g.name || g.id}</strong>
+              ${g.name && html`<small>Group ID · ${g.id}</small>`}
+              <small>${g.rule || "Membership needs review"}</small>
+              ${g.solo && html`<small>No other local members</small>`}
+            </div>`)}
+          </td>`)}</tr>
+        </tbody>
+      </table>
+      <small>Group rules apply to other members’ own domains. A group alone doesn’t decide access to this memory.</small>
+      ${policies.some(p => p.profileKey === "read_only") && html`<small>Read-only blocks changes even when a group allows them.</small>`}
+      ${policies.some(p => p.profileKey === "companion") && html`<small>Companion limits writes to the agent’s home domain.</small>`}
+    `)}
+  </section>`;
+}
+
+function AccessComparison({ pair, agents, data, sse, invalidate }) {
   const level = n => n === undefined ? "Not reported" : classifications[n];
   return html`<div class="mx-access-compare">
     <p role="status">Both agents checked · Memory classification: ${level(pair[0].classification)}</p>
     <table>
       <caption>Local access · ${data.record.domain}</caption>
-      <thead><tr><th scope="col">Permission</th>
-        ${agents.map((a, i) => html`<th scope="col">${i ? "B" : "A"} · ${a.name}</th>`)}
-      </tr></thead>
+      <${ComparisonHeader} agents=${agents} label="Permission" />
       <tbody>
         ${[
           ["Read this memory", r => r.allowed ? "Allowed" : "Not allowed"],
@@ -376,9 +424,24 @@ function AccessComparison({ pair, agents, data }) {
         </tr>`)}
       </tbody>
     </table>
+    ${pair.map((r, i) => {
+      const restricted = r.access?.write !== "allowed" || r.access?.modify !== "allowed";
+      const above = r.classification > r.clearance;
+      if (!restricted && !above && (r.allowed || r.classification === undefined)) return null;
+      return html`<div class="mx-compare-reasons">
+        <strong>${i ? "B" : "A"} · ${agents[i].name}</strong>
+        ${above ? html`<small>${r.allowed
+          ? "An earlier rule allows reading above this agent’s current clearance."
+          : "This memory is above the agent’s clearance."}</small>`
+          : !r.allowed && r.classification !== undefined && html`<small>Clearance covers this level, but doesn’t grant Read.</small>`}
+        ${restricted && html`<${TopicReasons} access=${r.access} />`}
+      </div>`;
+    })}
     <small>SAGE checks each agent separately. Write and Modify apply to this topic.
       SAGE checks each change again when submitted.
       ${data.copy_origin ? "These permissions apply to the local copy only." : ""}</small>
+    ${pair.every(r => r.clearance !== undefined) && html`<${ComparedSettings}
+      pair=${pair} agents=${agents} sse=${sse} invalidate=${invalidate} />`}
     <${AccessGuide} />
   </div>`;
 }
@@ -522,7 +585,7 @@ function ReadPreview({ data, sse }) {
                             : result === null
                               ? html`<p role="status">Checking this memory…</p>`
                               : result.pair
-                                ? html`<${AccessComparison} pair=${result.pair} data=${data}
+                                ? html`<${AccessComparison} pair=${result.pair} data=${data} sse=${sse} invalidate=${invalidate}
                                     agents=${[agent, other].map(id => agents.find(a => a.id === id))} />`
                               : html`<${ReadDecision}
                                   key=${agent}
