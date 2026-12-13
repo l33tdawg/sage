@@ -57,6 +57,7 @@ export function ExplorerActivity({ sse, snapshot }) {
   const [filter, choose] = useState("");
   const [online, connect] = useState(sse.connected && !document.hidden);
   const summary = useRef();
+  const [expanded, expand] = useState(false);
   useLayoutEffect(() => {
     let sequence = 0, buffer = [], timer, live = sse.connected && !document.hidden;
     function reset(connected) {
@@ -95,6 +96,7 @@ export function ExplorerActivity({ sse, snapshot }) {
       window.removeEventListener("online", visibility);
     };
   }, [sse]);
+  const stateLabel = !online ? "Activity offline" : held ? "Display paused" : "Live activity";
   const events = held || rows;
   const latest = events[0];
   const pending = (rows[0]?.sequence || 0) - (latest?.sequence || 0);
@@ -104,36 +106,44 @@ export function ExplorerActivity({ sse, snapshot }) {
     const record = records.get(e.key);
     return record ? "Memory committed · " + filingLabel(record) : e.label;
   };
-  return html`<details class="mx-live-feed" data-tour="activity"
-    onToggle=${e => { if (!e.currentTarget.open) hold(null); }}
+  function toggle() {
+    if (expanded) hold(null);
+    expand(!expanded);
+  }
+  return html`<div class="mx-live-feed" data-tour="activity"
     onKeyDown=${e => {
-      if (e.key === "Escape" && e.currentTarget.open) {
+      if (e.key === "Escape" && expanded) {
         e.preventDefault();
         e.stopPropagation();
-        e.currentTarget.open = false;
+        toggle();
         summary.current.focus();
       }
     }}>
-    <summary ref=${summary} aria-label="Live activity">
+    <button type="button" class="mx-live-toggle" ref=${summary}
+      aria-expanded=${expanded} aria-controls="mx-live-log" onClick=${toggle} aria-label=${held ? "Live activity · Display paused" : stateLabel}>
       <span class="mx-live-state" data-online=${online}>
         <i key=${latest?.sequence} class=${latest && !held ? "mx-live-pulse" : ""}></i>
-        ${!online ? "Activity offline" : held ? "Display paused" : "Live activity"}
+        ${stateLabel}
       </span>
       <span class="mx-live-latest">${latest ? describe(latest) : online ? "Waiting for events" : "Waiting for a connection"}</span>
       <span class="mx-live-tape" aria-hidden="true">
         ${events.slice(0, 24).reverse().map(e => html`<i key=${e.sequence} data-kind=${e.group}></i>`)}
       </span>
       <span aria-hidden="true" class="mx-live-arrow">⌄</span>
-    </summary>
-    <div class="mx-live-body">
+    </button>
+    <div class="mx-live-body" id="mx-live-log" hidden=${!expanded}>
       <div class="mx-row">
         <select aria-label="Filter live activity" value=${filter} onChange=${e => choose(e.currentTarget.value)}>
           <option value="">All activity</option>
           ${groups.map(group => html`<option value=${group}>${group}</option>`)}
         </select>
-        <button disabled=${!online} onClick=${() => hold(held ? null : rows)}>
-          ${held ? "Resume display" + (pending ? " · " + pending + " new" : "") : "Pause display"}
+        <button disabled=${!online} aria-describedby=${held && pending ? "mx-live-pending" : undefined}
+          onClick=${() => hold(held ? null : rows)}>
+          ${held ? "Resume display" : "Pause display"}
         </button>
+        ${held && pending > 0 && html`<span id="mx-live-pending">
+          ${pending} new ${pending === 1 ? "notification" : "notifications"}${pending > 100 ? " · Latest 100 kept" : ""}
+        </span>`}
       </div>
       <small>This SAGE · Latest 100 notifications, newest first. Times show local arrival. Gaps are possible. The log clears when you leave or disconnect.</small>
       <ol tabindex="0" aria-label="Recent activity">
@@ -144,5 +154,5 @@ export function ExplorerActivity({ sse, snapshot }) {
       </ol>
       ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}
     </div>
-  </details>`;
+  </div>`;
 }

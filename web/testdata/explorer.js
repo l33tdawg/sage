@@ -1585,11 +1585,11 @@
     )
       throw Error("Live update reset selection or camera");
     const feed = find(".mx-live-feed");
-    feed.querySelector("summary").click();
+    feed.querySelector(".mx-live-toggle").click();
     await until("live activity uses verified memory and event counts", () =>
       ["Memory committed · Cedar", "Block minted · #42", "Proposal submitted", "Memory recall · 2 results", "Message queued"]
         .every(label => feed.textContent.includes(label)) && !feed.textContent.includes("unverified text"));
-    feed.querySelector("summary").click();
+    feed.querySelector(".mx-live-toggle").click();
     await until("live map counts", () => counts()?.includes("4 memories"));
     await until(
       "newly visible memory highlighted",

@@ -1771,7 +1771,11 @@ test("live activity groups real notifications without rendering event content or
   await page.evaluate(() => window.feed.onopen());
   const feed = page.locator(".mx-live-feed");
   const log = feed.locator("ol");
-  await feed.locator("summary").press("Enter");
+  const toggle = feed.getByRole("button", { name: "Live activity", exact: true });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(log).toBeHidden();
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await page.evaluate(() => {
     const emit = (type, data) => window.feed.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
     emit("remember", { memory_id: "private", content: "sensitive body" });
@@ -1792,11 +1796,20 @@ test("live activity groups real notifications without rendering event content or
   expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && !el.getAnimations({subtree:true}).length)).toBe(true);
   await feed.getByLabel("Filter live activity").selectOption("Messages");
   await expect(log.locator("li")).toHaveCount(1);
-  await feed.getByText("Pause display").click();
-  await send(...Array(105).fill("pipeline_complete"));
-  await expect(feed.getByText("Resume display · 105 new")).toBeVisible();
+  await feed.getByText("Pause display").press("Enter");
+  const resume = feed.getByRole("button", { name: "Resume display", exact: true });
+  await expect(resume).toBeFocused();
+  await expect(feed.locator(".mx-live-toggle")).toHaveAccessibleName("Live activity · Display paused");
+  await send("pipeline_complete");
+  await expect(resume).toHaveAccessibleDescription("1 new notification");
+  await send(...Array(104).fill("pipeline_complete"));
+  await expect(resume).toHaveAccessibleDescription("105 new notifications · Latest 100 kept");
+  await expect(resume).toBeFocused();
+  expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await expect(log).toContainText("Message queued");
-  await feed.getByText("Resume display · 105 new").click();
+  await resume.press("Enter");
+  await expect(feed.getByRole("button", { name: "Pause display" })).toBeFocused();
+  await expect(feed.locator(".mx-live-toggle")).toHaveAccessibleName("Live activity");
   await expect(log.locator("li")).toHaveCount(100);
   await expect(log).not.toContainText("Message queued");
   await send("access");
@@ -1805,9 +1818,12 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toContainText("Access updated");
   await page.evaluate(() => window.feed.onerror());
   await expect(feed).toContainText("Activity offline");
+  await expect(feed.locator(".mx-live-toggle")).toHaveAccessibleName("Activity offline");
   await expect(log.locator("li")).toHaveCount(0);
   await log.press("Escape");
-  await expect(feed.locator("summary")).toBeFocused();
+  await expect(feed.locator(".mx-live-toggle")).toBeFocused();
+  await expect(feed.locator(".mx-live-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(log).toBeHidden();
 });
 
 test("live graph coalesces events, respects rewound threads and catches up after reconnect", async ({

@@ -2208,15 +2208,20 @@
   margin-bottom: 12px;
   font-size: 13px;
 }
-.mx-live-feed summary {
+.memory-explorer .mx-live-toggle {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 10px 14px;
   cursor: pointer;
-  list-style: none;
 }
-.mx-live-feed summary::-webkit-details-marker { display: none; }
 .mx-live-state, .mx-live-tape {
   display: flex;
   align-items: center;
@@ -2248,7 +2253,7 @@
 .mx-live-feed [data-kind="Tasks"] { --mark: #7787db; }
 .mx-live-tape i { width: 4px; height: 14px; border-radius: 2px; background: var(--mark); }
 .mx-live-arrow { font-size: 18px; line-height: 1; }
-.mx-live-feed[open] .mx-live-arrow { transform: rotate(180deg); }
+.mx-live-toggle[aria-expanded="true"] .mx-live-arrow { transform: rotate(180deg); }
 .mx-live-body { border-top: 1px solid var(--line); padding: 12px 14px; }
 .mx-live-body small { display: block; margin-block: 8px; color: var(--muted); font-size: 12px; }
 .mx-live-body ol {

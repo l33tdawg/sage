@@ -9,7 +9,7 @@ export async function exerciseActivity(node, binary, restart) {
   const state = feed.locator(".mx-live-state");
   const timeout = 20000;
   await expect(state).toHaveText("Live activity", { timeout });
-  await feed.locator("summary").press("Enter");
+  await feed.locator(".mx-live-toggle").press("Enter");
 
   async function commitAndCheck(phase) {
     const content = "Orchid transit timetable " + phase;
@@ -43,7 +43,7 @@ export async function exerciseActivity(node, binary, restart) {
     await expect(rows.locator("li")).toHaveCount(0);
   }, { keepPage: true });
   await expect(state).toHaveText("Live activity", { timeout });
-  await expect(feed).toHaveJSProperty("open", true);
+  await expect(feed.locator(".mx-live-toggle")).toHaveAttribute("aria-expanded", "true");
   await expect(rows).not.toContainText("Memory committed");
   const after = await commitAndCheck("after restart");
   expect(after).toBeGreaterThan(before);

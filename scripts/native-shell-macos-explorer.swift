@@ -35,6 +35,7 @@ func attribute(_ element: AXUIElement, _ key: String) -> AnyObject? {
 }
 
 var roles = Set<String>()
+var observations = Set<String>()
 func find(_ names: [String]) -> (String, AXUIElement)? {
     var matches = [String: AXUIElement]()
     var visited = 0
@@ -46,7 +47,14 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
         if role == kAXMenuBarRole { return }
         if role == kAXButtonRole || role == kAXDisclosureTriangleRole || role == "AXSummary" {
             for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
-                if let name = attribute(item, key) as? String, names.contains(name) {
+                guard let text = attribute(item, key) as? String else { continue }
+                let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if ["Live activity", "Activity offline", "Pause display", "Resume display"].contains(name) {
+                    let expanded = attribute(item, kAXExpandedAttribute) as? Bool
+                    let enabled = attribute(item, kAXEnabledAttribute) as? Bool
+                    observations.insert("\(name) \(role) expanded=\(String(describing: expanded)) enabled=\(String(describing: enabled))")
+                }
+                if names.contains(name), attribute(item, kAXEnabledAttribute) as? Bool != false {
                     matches[name] = item
                 }
             }
@@ -55,6 +63,17 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
         if AXUIElementCopyAttributeValues(item, kAXChildrenAttribute as CFString, 0, 1500, &children) == .success,
            let elements = children as? [AXUIElement] {
             for child in elements { visit(child, depth: depth + 1) }
+        }
+    }
+    // A WebKit modal can become the focused subtree before the window's
+    // child list catches up. Walk the focused control and its nearby group.
+    if let focused = attribute(root, kAXFocusedUIElementAttribute),
+       CFGetTypeID(focused) == AXUIElementGetTypeID() {
+        let element = focused as! AXUIElement
+        visit(element, depth: 0)
+        if let parent = attribute(element, kAXParentAttribute),
+           CFGetTypeID(parent) == AXUIElementGetTypeID() {
+            visit(parent as! AXUIElement, depth: 0)
         }
     }
     if let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] {
@@ -72,6 +91,19 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
     return nil
 }
 
+func checkEnabled(_ name: String) {
+    let deadline = Date().addingTimeInterval(10)
+    while !app.isTerminated && Date() < deadline {
+        if let (_, element) = find([name]),
+           attribute(element, kAXEnabledAttribute) as? Bool == true {
+            print("Verified enabled: " + name)
+            return
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+    fail("Expected an enabled installed app control: " + name)
+}
+
 func press(_ name: String, dismissWelcome: Bool = false) {
     let deadline = Date().addingTimeInterval(16)
     let names = dismissWelcome ? ["Close setup", "Close guide", name] : [name]
@@ -85,15 +117,23 @@ func press(_ name: String, dismissWelcome: Bool = false) {
     }
     print("Test shell active:", app.isActive, "launched:", app.isFinishedLaunching, "hidden:", app.isHidden)
     print("Windows:", (attribute(root, "AXWindows") as? [AXUIElement])?.count ?? -1)
-    print("Observed roles:", roles.sorted())
+    print("Observed roles:", roles.sorted(), "Activity states:", observations.sorted())
     fail("Could not operate installed app control: " + name)
 }
 
 press("Try v12", dismissWelcome: true)
+checkEnabled("Quick tour")
 press("Live activity", dismissWelcome: true)
 press("Pause display")
+checkEnabled("Live activity · Display paused")
 press("Resume display")
+checkEnabled("Pause display")
+press("Live activity")
 press("Quick tour")
+checkEnabled("End tour")
 press("Next")
+// Back is disabled on the first step.
+checkEnabled("Back")
 press("End tour")
 press("Home")
+checkEnabled("Try v12")

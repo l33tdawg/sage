@@ -25,7 +25,7 @@ try {
 
   const feed = page.locator(".mx-live-feed");
   await expect(feed.locator(".mx-live-state")).toHaveText("Live activity");
-  await feed.locator("summary").press("Enter");
+  await feed.locator(".mx-live-toggle").press("Enter");
   await button("Pause display").press("Enter");
   await button("Resume display").press("Enter");
   const title = "Review temporary installation inventory";
@@ -44,7 +44,7 @@ try {
   } else {
     ({ id } = JSON.parse(await readFile(path, "utf8")));
   }
-  await feed.locator("summary").press("Enter");
+  await feed.locator(".mx-live-toggle").press("Enter");
   await button("Task board").click();
   const board = page.locator(".mx-task-board");
   const row = board.locator("article").filter({ hasText: title });
