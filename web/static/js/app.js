@@ -18490,7 +18490,7 @@ function FedPermissionsPanel({ conn, agentReview, pauseReceipt, reviewTopic, inc
 				expected_revision: Number(agentExposure.revision || 0),
 			});
 			const next = normalizeFedAgentExposure(response, chain);
-            if (!next || next.mode !== canonicalMode || next.revision <= agentExposure.revision ||
+            if (!next || next.binding !== agentExposure.binding || next.mode !== canonicalMode || next.revision <= agentExposure.revision ||
                 JSON.stringify(next.agent_ids) !== JSON.stringify(ids)) {
                 throw new Error('Could not verify saved visibility. Refresh this connection.');
             }
@@ -18514,10 +18514,15 @@ function FedPermissionsPanel({ conn, agentReview, pauseReceipt, reviewTopic, inc
 			const response = await fedAgentExposureGet(chain);
 			if (!Array.isArray(response.agents)) throw new Error('Update this SAGE to load eligible agents for visibility controls.');
 			const next = normalizeFedAgentExposure(response, chain);
-            if (!next) throw new Error('Could not verify agent visibility.');
+            if (!next || (agentExposure && (next.revision < agentExposure.revision ||
+                next.binding !== agentExposure.binding))) {
+                throw new Error('Could not verify this connection. Close and reopen its settings.');
+            }
             setAgentExposure(next);
+            onVisibility?.(next);
 			setExposureAgents(response.agents);
 			setExposureErr('');
+            return next;
 		} catch (e) { setExposureErr(String(e.message || e)); }
 		finally { exposureMutationRef.current = false; setExposureBusy(false); }
 	};

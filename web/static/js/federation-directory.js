@@ -8,7 +8,9 @@ export function normalizeFedAgentExposure(response, chain) {
     const ids = exposure.agent_ids ?? [];
     if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) ||
         new Set(ids).size !== ids.length || (ids.length > 0) !== (exposure.mode === 'selected')) return null;
-    return { mode: exposure.mode, agent_ids: [...ids].sort(), revision: exposure.revision, configured: exposure.configured === true };
+    const binding = exposure.remote_chain_id === chain && exposure.peer_agent_id && exposure.policy_epoch &&
+        exposure.remote_ca_pin ? JSON.stringify([chain, exposure.peer_agent_id, exposure.policy_epoch, exposure.remote_ca_pin]) : null;
+    return { binding, mode: exposure.mode, agent_ids: [...ids].sort(), revision: exposure.revision, configured: exposure.configured === true };
 }
 
 // Federation membership and memory grants are separate product controls.
@@ -68,6 +70,8 @@ export function FederationDirectory({ networkID, agentReview, peerName, localNam
     const [provider, setProvider] = useState('');
     const [visibilityFilter, setVisibilityFilter] = useState('all');
     const [visibilityDraft, setVisibilityDraft] = useState(null);
+    const [comparison, compare] = useState(null);
+    const comparisonHeading = preactHooks.useRef(null);
     const [acknowledged, acknowledge] = useState(null);
     const [domainQuery, setDomainQuery] = useState('');
     const [selected, setSelected] = useState([]);
@@ -77,7 +81,15 @@ export function FederationDirectory({ networkID, agentReview, peerName, localNam
     const [copied, setCopied] = useState('');
     const [domainLimit, setDomainLimit] = useState(24);
     const savedVisibility = visibility && visibility.policy;
-    useEffect(() => { setVisibilityDraft(null); }, [savedVisibility]);
+    // A draft belongs to one saved revision. Never apply an old selection
+    // over a newly loaded policy, even briefly while the panel rerenders.
+    preactHooks.useLayoutEffect(() => {
+        setVisibilityDraft(null);
+        acknowledge(null);
+    }, [savedVisibility]);
+    preactHooks.useLayoutEffect(() => {
+        if (comparison) comparisonHeading.current?.focus();
+    }, [comparison]);
     const policy = visibilityDraft || savedVisibility;
     const roster = visibility && Array.isArray(visibility.agents) ? visibility.agents : [];
     const visibilityReady = !!savedVisibility && visibility && Array.isArray(visibility.agents);
@@ -172,6 +184,16 @@ export function FederationDirectory({ networkID, agentReview, peerName, localNam
     const unrelated = review && visibilityDirty && (policy.mode === 'all' ||
         changedCount !== 1 || !agents.length ||
         federationAgentVisible(policy, review.agentID) === federationAgentVisible(savedVisibility, review.agentID));
+    async function refreshVisibility() {
+        const next = await visibility.refresh();
+        if (!next || !visibilityDirty || !next.binding || next.binding !== savedVisibility.binding) return;
+        // Only IDs edited on the previous roster were part of the operator's
+        // decision. Resolve names and eligibility from the new roster below.
+        compare({ current: next, requested: policy,
+            ids: new Set(changedAgents.map(agent => agent.agent_id)) });
+    }
+    const previous = comparison?.current === savedVisibility && visibilityReady ? comparison : null;
+    const compared = previous ? roster.filter(agent => previous.ids.has(agent.agent_id)) : [];
     const clearFilters = () => { setQuery(''); setProvider(''); setVisibilityFilter('all'); };
     const matchingVisible = agents.filter(agent => federationAgentVisible(policy, agent.agent_id)).length;
     return html`<section class="fed-directory" aria-label="Federation agent directory">
@@ -242,6 +264,22 @@ export function FederationDirectory({ networkID, agentReview, peerName, localNam
             })}</div>
             ${!review && !agents.length && html`<div class="fed-directory-empty"><strong>${operatorRoster && !visibilityReady ? 'Agent visibility is unavailable' : filtersActive ? 'No agents match these filters' : 'No agents listed'}</strong>
                 <p>${operatorRoster && !visibilityReady ? 'Refresh to load the current agents and visibility policy.' : filtersActive ? 'Try another name or clear the filters.' : operatorRoster ? 'Active, enrolled agents will appear here.' : 'This page has no available contacts. Check the next page if one is offered.'}</p></div>`}
+            ${operatorRoster && previous && html`<section class="fed-visibility-preview" aria-label="Visibility comparison">
+                <strong tabindex="-1" ref=${comparisonHeading}>Compare your earlier choices</strong>
+                <p>${peerName} · ${networkID}</p>
+                <p>Showing the latest saved rule. Refresh did not send your changes. Use the switches to stage any changes you still want.</p>
+                <p>Future agents · You chose ${previous.requested.mode === 'all' ? 'visible' : 'hidden'} · Saved now: ${savedVisibility.mode === 'all' ? 'visible' : 'hidden'}</p>
+                ${compared.length > 0 && html`<ul tabindex="0" aria-label="Earlier choices">
+                    ${compared.map(agent => html`<li key=${agent.agent_id}>
+                        <strong>${agent.display_name || agent.name || agent.registered_name || 'Agent'}</strong>
+                        <code>${agent.agent_id}</code>
+                        You chose ${federationAgentVisible(previous.requested, agent.agent_id) ? 'visible' : 'hidden'} ·
+                        Saved now: ${federationAgentVisible(savedVisibility, agent.agent_id) ? 'visible' : 'hidden'}
+                    </li>`)}
+                </ul>`}
+                ${compared.length < previous.ids.size && html`<p>Some agents are no longer on the eligible roster.</p>`}
+                <button type="button" class="btn" onClick=${() => { compare(null); heading.current?.focus(); }}>Dismiss comparison</button>
+            </section>`}
             ${operatorRoster && !review && visibilityDirty && html`<section class="fed-visibility-preview" aria-label="Pending visibility changes">
                 <strong>What will change for ${peerName}</strong>
                 <code>Network ID · ${networkID}</code>
@@ -267,9 +305,9 @@ export function FederationDirectory({ networkID, agentReview, peerName, localNam
                 <div><strong>${visibility.saving ? 'Saving visibility…' : !visibilityReady ? 'Visibility unavailable' : visibilityDirty ? (changedCount ? `${changedCount} ${changedCount === 1 ? 'agent changed' : 'agents changed'}` : 'Visibility mode changed') : 'Visibility saved'}</strong>
                     <span>${visibilityDirty ? 'Review your choices, then save for this connection.' : 'Visibility grants discovery only. Memory access is separate.'}</span></div>
                 <div class="fed-visibility-save-actions"><button type="button" class="btn" disabled=${!visibilityDirty || visibilityDisabled || !!unrelated} onClick=${() => setVisibilityDraft(null)}>Discard</button>
-                    <button type="button" class="btn btn-primary" disabled=${!visibilityDirty || visibilityDisabled || !!unrelated || (needsReview && !reviewed)} onClick=${() => visibility.save(policy.mode, policy.agent_ids)}>Save visibility</button></div>
+                    <button type="button" class="btn btn-primary" disabled=${!visibilityDirty || visibilityDisabled || !!unrelated || !!visibility.error || (needsReview && !reviewed)} onClick=${() => visibility.save(policy.mode, policy.agent_ids)}>Save visibility</button></div>
             </div>
-                ${visibility.error && html`<div class="fed-visibility-error" role="alert">${visibility.error}<button type="button" class="btn" disabled=${visibility.saving} onClick=${visibility.refresh}>Refresh visibility</button></div>`}`}
+                ${visibility.error && html`<div class="fed-visibility-error" role="alert">${visibility.error}<button type="button" class="btn" disabled=${visibility.saving} onClick=${refreshVisibility}>Refresh visibility</button></div>`}`}
             ${!review && !operatorRoster && html`<div class="fed-directory-pagination">
                 ${activePage && html`<button type="button" class="btn" disabled=${!!loading} onClick=${() => setPages(current => { const next = { ...current }; delete next[side]; return next; })}>First agents</button>`}
                 ${activePage && activePage.error && html`<span role="status">This page could not be refreshed.</span><button type="button" class="btn" disabled=${!!loading} onClick=${() => more(side, activePage.cursor)}>Retry page</button>`}

@@ -36,6 +36,10 @@ let exposure = { ...binding, mode: initialMode, agent_ids: initialMode === 'sele
 window.exposureRequests = [];
 window.rejectSave = false;
 window.visibilityRefreshes = 0;
+window.otherOperator = () => {
+    exposure = { ...exposure, revision: 8, mode: 'selected', agent_ids: [id('c')] };
+};
+window.replaceConnection = () => { exposure = { ...exposure, policy_epoch: 'replacement' }; };
 const fedAgentExposureGet = async () => { window.visibilityRefreshes++; return { remote_chain_id: 'amy-chain', exposure, agents: location.search.includes('missing=1') ? agents.slice(1) : agents }; };
 const fedAgentExposureSet = async (chain, body) => {
     window.exposureRequests.push({ chain, ...body });
@@ -258,6 +262,45 @@ test('save conflicts preserve the draft and expose refresh beside the choices', 
     await expect.poll(() => page.evaluate(() => window.visibilityRefreshes)).toBe(2);
     await expect(page.getByRole('switch', { name: 'Make Research visible to Aimee MAir' })).not.toBeChecked();
     await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('refresh compares a failed edit without overwriting another operator’s choices', async ({ page }) => {
+    await openVisibility(page, 'selected');
+    const editor = page.locator('.fed-directory');
+    const research = editor.getByRole('switch', {name:/Research/});
+    const save = editor.getByText('Save visibility');
+    await research.check();
+    await page.evaluate(() => window.otherOperator());
+    await save.click();
+    await expect(save).toBeDisabled();
+    await editor.getByText('Refresh visibility').click();
+    const comparison = editor.getByRole('region', {name:'Visibility comparison'});
+    await expect(comparison.getByText('Compare your earlier choices')).toBeFocused();
+    await expect(comparison.locator('li')).toContainText('You chose visible · Saved now: hidden');
+    await expect(comparison.locator('code')).toHaveText('b'.repeat(64));
+    await expect(research).not.toBeChecked();
+    await expect(editor.getByRole('switch',{name:/Quiettype/})).toBeChecked();
+    await expect(editor.getByRole('switch',{name:/Sage/})).not.toBeChecked();
+    await expect(save).toBeDisabled();
+    expect(await page.evaluate(() => window.exposureRequests.length)).toBe(1);
+    await research.check();
+    await save.click();
+    await expect(comparison).toHaveCount(0);
+    expect(await page.evaluate(() => window.exposureRequests[1])).toEqual({
+        chain:'amy-chain', expected_revision:8, mode:'selected', agent_ids:['b'.repeat(64),'c'.repeat(64)]
+    });
+});
+
+test('a replaced connection cannot inherit earlier visibility choices', async ({page}) => {
+    await openVisibility(page, 'selected');
+    const editor = page.locator('.fed-directory');
+    await editor.getByRole('switch', {name:/Research/}).check();
+    await page.evaluate(() => { window.rejectSave = true; window.replaceConnection(); });
+    await editor.getByText('Save visibility').click();
+    await editor.getByText('Refresh visibility').click();
+    await expect(editor.getByRole('alert')).toContainText('Close and reopen');
+    await expect(editor.getByText('Save visibility')).toBeDisabled();
+    await expect(editor.getByRole('region', {name:'Visibility comparison'})).toHaveCount(0);
 });
 
 test('remote contacts stay read-only and layouts fit mobile and increased text size', async ({ page }) => {

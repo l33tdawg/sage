@@ -525,6 +525,15 @@
     await until("reviewed changes ready to save", () => button("Save visibility"));
     find(".fed-visibility-save-actions button").click();
     await until("discarded visibility edit", () => !find(".fed-visibility-preview"));
+    find(".fed-directory-clear").click();
+    (await until("restored roster switch", () => find(".fed-directory-agent [role=switch]"))).click();
+    (await until("stage a conflicting visibility edit", () => button("Save visibility"))).click();
+    (await until("refresh after visibility conflict", () => button("Refresh visibility"))).click();
+    await until("compare earlier visibility choices without applying them", () =>
+      find(".fed-visibility-preview strong") === document.activeElement &&
+      find(".fed-visibility-preview li")?.textContent.includes("Research desk") &&
+      !find(".fed-directory-agent [role=switch]").checked && !button("Save visibility"));
+    button("Dismiss comparison").click();
     button("Return to map").click();
     await until("return to domain controls", () =>
       document.activeElement === button("Browse domains"),

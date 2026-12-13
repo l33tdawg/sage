@@ -242,6 +242,12 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 			_, _ = w.Write(result.Body.Bytes())
 			return
 		}
+		if r.Method == http.MethodPut && r.URL.Path == "/v1/dashboard/federation/connections/south/agent-exposure" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprint(w, `{"error":"Visibility changed. Refresh to check the saved rule."}`)
+			return
+		}
 		if !readPreview && r.Method != http.MethodGet && !upload && !handoff && !order && !drop && !edit && !(r.Method == http.MethodPost && (r.URL.Path == "/fixture/purge-completed" || r.URL.Path == "/v1/dashboard/tasks/handoff/handoff-preview" || r.URL.Path == "/v1/dashboard/pipeline/send" || r.URL.Path == "/v1/dashboard/tasks")) {
 			t.Errorf("unexpected %s %s during tour", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusMethodNotAllowed)
