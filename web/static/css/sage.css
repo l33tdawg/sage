@@ -8167,6 +8167,9 @@ input[type="range"]::-moz-range-thumb {
 .fc-activity h3 small { color:var(--accent); font-weight:400; }
 .fc-activity-row { position:relative; display:grid; gap:5px; border-left:2px solid var(--accent); padding:3px 10px; margin:15px 0; font-size:12px; }
 .fc-log-filter { margin-block:12px; }
+.fc-activity .fc-log-search input { font:inherit; font-size:13px; color:var(--text-primary); }
+.fc-log-search { margin-bottom:8px; }
+.fc-search-result { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px; color:var(--text-secondary); }
 .fc-log-filter select { width:100%; padding:7px; color:var(--text-primary); background:var(--bg-primary); border:1px solid var(--border); border-radius:6px; font:inherit; }
 .fc-activity-row[data-state="failed"] { border-left-color:var(--danger, #d16726); }
 .fc-activity-row[data-state="pending"] { border-left-style:dashed; }

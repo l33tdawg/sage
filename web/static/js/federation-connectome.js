@@ -391,7 +391,9 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
     const inspectTraffic = useRef(false);
     const [expandedLog, expandLog] = useState(false);
     const [delivery, chooseDelivery] = useState('');
+    const [logQuery, setLogQuery] = useState('');
     const logFilter = useRef();
+    const logSearch = useRef();
     const [history, showHistory] = useState(null);
     const historyTrigger = useRef();
     function closeHistory() {
@@ -642,8 +644,32 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
         return (sender ? item.source : item.target) === selectedAgent.agent_id;
     }), [activity, clock, selection, connections, retired, selectedConn, selectedAgent?.agent_id]);
     // Filter only the log. Network totals and the chart describe the whole selection.
-    const logRows = useMemo(() => delivery ? shownActivity.filter(item => item.state === delivery) : shownActivity,
-        [shownActivity, delivery]);
+    // Use the directory for this agreement, independent of which names fit on
+    // the map or which peer is currently selected for the local directory.
+    const logRows = useMemo(() => {
+        const terms = logQuery.toLowerCase().trim().split(/\s+/).filter(Boolean);
+        const rows = [];
+        for (const item of shownActivity) {
+            if (delivery && item.state !== delivery) continue;
+            const network = connections.find(c => c.remote_chain_id === item.chain_id);
+            const peer = roster.slice(1).find(n => n.id === item.chain_id);
+            const local = peer?.localGrant?.contacts || [];
+            const remote = peer?.loadedAgents || [];
+            const inbound = item.direction === 'inbound';
+            const endpoint = (agents, id) => {
+                if (typeof id !== 'string' || !id.trim()) return '';
+                const agent = agents.find(a => a.agent_id === id);
+                return agent?.display_name || agent?.registered_name || id;
+            };
+            const from = endpoint(inbound ? remote : local, item.source);
+            const to = endpoint(inbound ? local : remote, item.target);
+            const fields = [network.peer_name, item.chain_id, from, to, item.source, item.target, activityLabel(item)]
+                .filter(value => typeof value === 'string').map(value => value.toLowerCase());
+            if (terms.every(term => fields.some(field => field.includes(term))))
+                rows.push({ item, network, from, to });
+        }
+        return rows;
+    }, [shownActivity, delivery, logQuery, connections, roster]);
     const activeRow = board.current?.contains(document.activeElement) && document.activeElement.closest('.fc-activity')
         ? document.activeElement : null;
     preactHooks.useLayoutEffect(() => {
@@ -830,9 +856,20 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
                     </option>`)}
                 </select>
             </label>
+            <label class="fc-log-search">Search recent activity
+                <input ref=${logSearch} type="text" placeholder="Network, agent or ID" maxlength="512" autocomplete="off" spellcheck="false"
+                    value=${logQuery} onInput=${event => { setLogQuery(event.currentTarget.value); expandLog(false); }} />
+            </label>
+            ${logQuery && html`<div class="fc-search-result">
+                <small>${streamState === 'Live' ? logRows.length + ' matching · ' : ''}Message text excluded</small>
+                <button class="btn btn-sm" onClick=${() => {
+                    logSearch.current.focus();
+                    setLogQuery(''); expandLog(false);
+                }}>Clear search</button>
+            </div>`}
             ${logRows.length > 8 && html`<button class="btn btn-sm" aria-expanded=${expandedLog}
                 onClick=${() => expandLog(!expandedLog)}>${expandedLog ? 'Show latest 8' : 'Show all ' + logRows.length}</button>`}
-            ${logRows.slice(0, expandedLog ? 100 : 8).map(item => {
+            ${logRows.slice(0, expandedLog ? 100 : 8).map(({ item, network, from, to }) => {
                 const inbound = item.direction === 'inbound';
                 const peer = nodes.slice(1).find(n => n.id === item.chain_id);
                 const remoteID = inbound ? item.source : item.target;
@@ -840,12 +877,10 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
                 const hasPair = [localID, remoteID, item.chain_id].every(id =>
                     typeof id === 'string' && id.length > 0 && id === id.trim());
                 const agent = peer?.loadedAgents.find(a => remoteID && a.agent_id === remoteID);
-                const network = connections.find(c => c.remote_chain_id === item.chain_id);
-                const pair = activityNodes(item);
                 return html`<div class="fc-activity-row" data-state=${item.state} key=${activityKey(item)}>
                     <strong>${activityLabel(item)}</strong>
                     <small>${inbound ? 'From' : 'To'} ${network.peer_name || 'connected node'} · Network ID · ${item.chain_id}</small>
-                    ${pair && html`<small>${agentLabel(pair.source)} → ${agentLabel(pair.target)}</small>`}
+                    ${from && to && html`<small>${from} → ${to}</small>`}
                     <time datetime=${item.at}>${inbound ? 'Received' : item.state === 'delivered' ? 'Delivered' : 'Queued'} · ${new Date(item.at).toLocaleString()}</time>
                     ${item.state === 'failed' && html`<small>Failure time unavailable.</small>`}
                     ${network.sharing_paused && html`<small>Connection currently paused</small>`}
@@ -865,7 +900,7 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
                 </div>`;
             })}
             ${!logRows.length && html`<p class="muted">${streamState !== 'Live' ? 'Waiting for activity status…' :
-                delivery ? 'No recent records with this status.' : 'No recent activity in this view.'}</p>`}</div>
+                logQuery.trim() ? 'No recent activity matches this search and status.' : delivery ? 'No recent records with this status.' : 'No recent activity in this view.'}</p>`}</div>
         </aside></div>
         ${historyActive && html`<div class="memory-explorer mx-board-overlay">
             <${Evidence} request=${history} records=${[]} sse=${sse} close=${closeHistory} />

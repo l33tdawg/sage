@@ -430,6 +430,14 @@
     }
     await until("guide moves to log without opening history", () =>
       document.activeElement === logFilter && !networkBoard.querySelector(".mx-evidence"));
+    const logQuery = networkBoard.querySelector(".fc-log-search input");
+    logQuery.value = "SOUTH birch";
+    logQuery.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("search activity by network and agent", () =>
+      networkBoard.querySelectorAll(".fc-activity-row").length === 1 && tool("View retained conversation"));
+    tool("Clear search").click();
+    await until("clear log search", () => document.activeElement === logQuery &&
+      networkBoard.querySelectorAll(".fc-activity-row").length === 2);
     logFilter.value = "failed";
     logFilter.dispatchEvent(new Event("change", { bubbles: true }));
     await until("failure time distinguished from queue time", () =>
@@ -570,7 +578,7 @@
     networkBoard.querySelectorAll(".fc-list-agent")[1].click();
     const addressField = await until("remote agent before withdrawal", () =>
       networkBoard.querySelector(".fc-scope code")?.textContent === "south" &&
-      networkBoard.querySelector(".fc-inspector input"));
+      networkBoard.querySelector(".fc-inspector input:not(.fc-log-search input)"));
     addressField.focus();
     networkBoard.querySelector(".fc-contacts").open = true;
     const liveConversation = await until("live conversation shortcut", () => tool("View conversation"));
@@ -584,7 +592,7 @@
     await until("retired contact receives focus", () =>
       document.activeElement === networkBoard.querySelector(".fc-inspector [role=status]") &&
       document.activeElement.textContent.includes("no longer listed"), 16000);
-    if (networkBoard.querySelector(".fc-inspector input, .fc-contacts, .fc-scope, .mx-evidence") ||
+    if (networkBoard.querySelector(".fc-inspector input:not(.fc-log-search input), .fc-contacts, .fc-scope, .mx-evidence") ||
         networkBoard.querySelectorAll(".fc-list-agent").length !== 1 || tool("Message local agent"))
       throw Error("Remote withdrawal left a shortcut or switched to the local agent");
     tool("Clear selection").click();

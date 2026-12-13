@@ -143,14 +143,14 @@ test('a mismatched directory retires the selected agent without opening network 
  mismatch=true;
  await page.clock.fastForward(10500);
  await expect(inspector.getByRole('status')).toContainText('Directory unavailable');
- await expect(inspector.locator('.fc-contacts, input')).toHaveCount(0);
+ await expect(inspector.locator('.fc-contacts, input:not(.fc-log-search input)')).toHaveCount(0);
  await expect(inspector.getByRole('status')).toBeFocused();
  await expect(inspector).not.toContainText(/codex\/tii-sage|Different network|Manage memory sharing|Pause connection/);
  mismatch=false;
  await page.clock.fastForward(10500);
  await expect(page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Accepts messages'})).toBeVisible();
  await expect(inspector.getByRole('status')).toContainText('Directory unavailable');
- await expect(inspector.locator('.fc-contacts, input')).toHaveCount(0);
+ await expect(inspector.locator('.fc-contacts, input:not(.fc-log-search input)')).toHaveCount(0);
  expect(await page.evaluate(()=>window.actions)).toEqual([]);
 });
 
@@ -180,7 +180,7 @@ test('a paused or replaced agreement cannot silently restore the same contact', 
  await page.clock.fastForward(10500);
  await expect(inspector.getByRole('status')).toContainText('connection changed');
  await expect(page.getByRole('searchbox')).toBeFocused();
- await expect(inspector.locator('.fc-contacts, input, .fc-scope')).toHaveCount(0);
+ await expect(inspector.locator('.fc-contacts, input:not(.fc-log-search input), .fc-scope')).toHaveCount(0);
  await expect(select).toBeVisible();
  await select.press('Enter');
  await expect(inspector.getByText('Copy message address')).toBeEnabled();
@@ -206,7 +206,7 @@ test('a stalled directory stops offering its last confirmed contacts',async({pag
    await request;
    await page.clock.fastForward(15500);
    await expect(inspector.getByRole('status')).toContainText('select again');
-   await expect(inspector.locator('.fc-contacts, input, .fc-scope')).toHaveCount(0);
+   await expect(inspector.locator('.fc-contacts, input:not(.fc-log-search input), .fc-scope')).toHaveCount(0);
  } finally {
    release();
  }
@@ -378,6 +378,40 @@ test('network-only events animate between networks, never invent agents or repla
  await expect(core).toContainText('Not verified');
  await page.evaluate(()=>window.streams.at(-1).onerror());
  await expect(metrics).toHaveText(['0 / 2','0','—','—']);
+});
+
+test('search the live log by network and both endpoints without mixing same-ID agents', async ({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await openMap(page);
+ const item={id:'shared',chain_id:'tii',source:'remote-0',target:'local-0',direction:'inbound',kind:'send',state:'received',at:new Date().toISOString()};
+ const other={...item,chain_id:'studio'};
+ const feed=items=>page.evaluate(items=>window.emitActivity(items),items);
+ await feed([item,other]);
+ const log=page.locator('.fc-activity');
+ const search=log.getByLabel('Search recent activity');
+ const rows=log.locator('.fc-activity-row');
+ await expect(rows).toHaveCount(2);
+ const totals=await page.locator('.fc-metrics').innerText();
+ await page.getByRole('searchbox').fill('studio');
+ await search.fill('CODEX/tii-sage local-0');
+ await expect(rows).toHaveCount(1);
+ await expect(rows).toContainText('Network ID · tii');
+ await expect(page.locator('.fc-metrics')).toHaveText(totals,{useInnerText:true});
+ await search.fill('MACMINI remote-0');
+ await expect(rows).toHaveCount(1);
+ await expect(rows).not.toContainText('codex/tii-sage');
+ await expect(rows).toContainText('Network ID · studio');
+ await log.getByLabel('Filter message log').selectOption('delivered');
+ await expect(rows).toHaveCount(0);
+ await expect(log).toContainText('No recent activity matches');
+ await feed([item,{...other,direction:'outbound',source:'local-0',target:'remote-0',state:'delivered'}]);
+ await expect(rows).toHaveCount(1);
+ await expect(rows).toContainText('Delivered');
+ await log.getByRole('button',{name:'Clear search'}).press('Enter');
+ await expect(search).toBeFocused();
+ await expect(page.getByRole('searchbox')).toHaveValue('studio');
+ await expect(log.getByLabel('Filter message log')).toHaveValue('delivered');
+ expect(await page.evaluate(()=>window.actions)).toEqual([]);
 });
 
 test('inspect traffic by exact remote endpoint and fall back to the network without a directory', async ({page})=>{
