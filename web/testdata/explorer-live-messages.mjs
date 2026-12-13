@@ -107,6 +107,8 @@ export async function exerciseMessages(n, binary, restart, older, sdk) {
     await expect(lookup()).toBeVisible();
   }
   await openHistory();
+  const activityLog = n.page.locator(".mx-live-feed");
+  await expect(activityLog.locator(".mx-live-state")).toHaveText("Live activity");
   await button("New note").click();
   const note = n.page.locator(".mx-note");
   await note.getByLabel("Recipient").selectOption(to);
@@ -115,6 +117,8 @@ export async function exerciseMessages(n, binary, restart, older, sdk) {
   await expect(note).toContainText(to);
   await button("Send note").click();
   await expect(note).toContainText("Note queued");
+  await expect(activityLog.locator("ol")).toContainText("Message queued");
+  await expect(activityLog).not.toContainText(noteText);
   await button("Find in history").click();
   await expect(lookup()).toHaveValue(/^pipe-/);
   const noteID = await lookup().inputValue();
@@ -139,6 +143,9 @@ export async function exerciseMessages(n, binary, restart, older, sdk) {
   const message_id = sent.message_id;
   assert.ok(message_id);
   assert.notEqual(message_id, noteID);
+  await expect(activityLog.locator("ol")).toContainText("Local message sent");
+  await expect(activityLog).not.toContainText(question);
+  await expect(activityLog).not.toContainText(message_id);
   const status = async (workflow, read) => {
     const s = await sender("sage_message_status", { message_id });
     assert.equal(s.transport_status, "delivered");

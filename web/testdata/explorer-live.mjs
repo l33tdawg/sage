@@ -29,6 +29,7 @@ const encrypted = process.argv[3] === "--encrypted-search";
 const ranked = process.argv[3] === "--search";
 const backup = process.argv[3] === "--backup";
 const cleanup = process.argv[3] === "--cleanup";
+const activity = process.argv[3] === "--activity";
 const health = process.argv[3] === "--health";
 const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
@@ -43,6 +44,7 @@ if (
         overlap ||
         messages ||
         handoff ||
+        activity ||
         health ||
         cleanup ||
         backup
@@ -50,7 +52,7 @@ if (
       : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --sources, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --sources, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup, --activity or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -264,7 +266,10 @@ try {
   browser = await chromium.launch();
   await openPage(a);
   shutdown.signal.throwIfAborted();
-  if (upgradeBoard) {
+  if (activity) {
+    const { exerciseActivity } = await import("./explorer-live-activity.mjs");
+    await exerciseActivity(a, binary, restart);
+  } else if (upgradeBoard) {
     const { exerciseBoardUpgrade } = await import("./explorer-live-board.mjs");
     await exerciseBoardUpgrade(
       a,
