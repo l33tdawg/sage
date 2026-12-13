@@ -20,6 +20,12 @@ if args.count == 4, args[1] == "plain", let width = Double(args[2]), let height 
     plain.setFrame(frame, display: false)
     plain.center()
     plain.title = "SAGE · Plain AppKit comparison"
+    // Record uptime inside the callback, not when the parent reads the pipe.
+    _ = NotificationCenter.default.addObserver(forName: NSWindow.didDeminiaturizeNotification,
+                                                object: plain, queue: nil) { _ in
+        let stamp = ProcessInfo.processInfo.systemUptime
+        FileHandle.standardOutput.write(Data("\(stamp)\n".utf8))
+    }
     plain.makeKeyAndOrderFront(nil)
     control.activate(ignoringOtherApps: true)
     let deadline = Date().addingTimeInterval(240)
@@ -123,7 +129,8 @@ if comparing || args[3] == "focus" {
               panel.isKeyWindow, !owner.isHidden, minimized(target) == minimize
         else { fail("Unexpected initial window state") }
     }
-    func restore(_ target: AXUIElement, _ owner: NSRunningApplication, _ ax: AXUIElement) -> Double {
+    func restore(_ target: AXUIElement, _ owner: NSRunningApplication, _ ax: AXUIElement,
+                 recordInterval: ((Double, Double) -> Void)? = nil) -> Double {
         func originalFocused() -> Bool {
             guard let active = focusedWindow(owner.processIdentifier, ax) else { return false }
             return CFEqual(active, target)
@@ -134,9 +141,11 @@ if comparing || args[3] == "focus" {
         let start = now()
         guard AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success,
               observe({ minimized(target) == false }) else { fail("Direct restoration failed") }
-        let elapsed = (now() - start) * 1000
+        let end = now()
+        let elapsed = (end - start) * 1000
         _ = owner.activate(options: [])
         guard observe(originalFocused) else { fail("Original window unavailable after direct restore") }
+        recordInterval?(start, now())
         return elapsed
     }
     if comparing {
@@ -150,7 +159,8 @@ if comparing || args[3] == "focus" {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: args[0])
         child.arguments = ["plain", String(Double(frame.width)), String(Double(frame.height))]
-        child.standardOutput = FileHandle.nullDevice
+        let notifications = Pipe()
+        child.standardOutput = notifications
         try child.run()
         let id = child.processIdentifier
         let ax = AXUIElementCreateApplication(id)
@@ -159,14 +169,26 @@ if comparing || args[3] == "focus" {
         else { fail("No matching plain AppKit window") }
         var sage = [Double]()
         var control = [Double]()
+        var intervals = [(Double, Double)]()
         for i in 0..<20 {
             if i.isMultiple(of: 2) { sage.append(restore(window, app, root)) }
-            control.append(restore(plain, owner, ax))
+            control.append(restore(plain, owner, ax) { intervals.append(($0, $1)) })
             if !i.isMultiple(of: 2) { sage.append(restore(window, app, root)) }
         }
         child.terminate()
         guard observe({ !child.isRunning }) else { fail("Control did not exit") }
+        let data = notifications.fileHandleForReading.readDataToEndOfFile()
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+        guard lines.count == intervals.count else { fail("Missing or duplicate restore notification") }
+        var native = [Double]()
+        for (line, (start, end)) in zip(lines, intervals) {
+            guard let stamp = Double(line), stamp >= start, stamp <= end else {
+                fail("Restore notification outside the observed interval")
+            }
+            native.append((stamp - start) * 1000)
+        }
         let report: [String: Any] = [
+            "appkit_notification_ms": native,
             "frame_points": [frame.width, frame.height], "sage_ms": sage, "appkit_ms": control
         ]
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: report))
@@ -220,7 +242,7 @@ if comparing || args[3] == "focus" {
 
 var roles = Set<String>()
 var observations = Set<String>()
-func find(_ names: [String]) -> (String, AXUIElement)? {
+func find(_ names: [String], includeDisabled: Bool = false) -> (String, AXUIElement)? {
     var matches = [String: AXUIElement]()
     var visited = 0
     func visit(_ item: AXUIElement, depth: Int) {
@@ -239,7 +261,7 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
                     let enabled = attribute(item, kAXEnabledAttribute) as? Bool
                     observations.insert("\(name) \(role) expanded=\(String(describing: expanded)) enabled=\(String(describing: enabled))")
                 }
-                if names.contains(name), attribute(item, kAXEnabledAttribute) as? Bool != false {
+                if names.contains(name), includeDisabled || attribute(item, kAXEnabledAttribute) as? Bool != false {
                     matches[name] = item
                 }
             }
@@ -256,9 +278,15 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
        CFGetTypeID(focused) == AXUIElementGetTypeID() {
         let element = focused as! AXUIElement
         visit(element, depth: 0)
-        if let parent = attribute(element, kAXParentAttribute),
-           CFGetTypeID(parent) == AXUIElementGetTypeID() {
-            visit(parent as! AXUIElement, depth: 0)
+        var ancestor = element
+        for _ in 0..<8 {
+            guard let parent = attribute(ancestor, kAXParentAttribute),
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            ancestor = parent as! AXUIElement
+            let role = attribute(ancestor, kAXRoleAttribute) as? String
+            if role == "AXWebArea" || role == kAXWindowRole { break }
+            visit(ancestor, depth: 0)
+            if !matches.isEmpty { break }
         }
     }
     if let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] {
@@ -276,19 +304,37 @@ func find(_ names: [String]) -> (String, AXUIElement)? {
     return nil
 }
 
-func checkEnabled(_ name: String, pressed: Bool? = nil) {
+func checkEnabled(_ name: String, pressed: Bool? = nil, focused: Bool = false) {
     let deadline = Date().addingTimeInterval(10)
     while !app.isTerminated && Date() < deadline {
         if let (_, element) = find([name]),
            attribute(element, kAXEnabledAttribute) as? Bool == true,
+           !focused || attribute(element, kAXFocusedAttribute) as? Bool == true,
            pressed == nil || attribute(element, kAXValueAttribute) as? Bool == pressed {
-            print("Verified enabled: " + name + (pressed == true ? " (pressed)" : ""))
+            print("Verified enabled: " + name + (focused ? " (focused)" : "") +
+                  (pressed.map { $0 ? " (pressed)" : " (not pressed)" } ?? ""))
             return
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
     }
     print("Observed control states:", observations.sorted())
     fail("Expected an enabled installed app control: " + name)
+}
+
+func checkDisabled(_ name: String) {
+    let deadline = Date().addingTimeInterval(10)
+    var found = false
+    while !app.isTerminated && Date() < deadline {
+        if let (_, control) = find([name], includeDisabled: true) {
+            found = true
+            if attribute(control, kAXEnabledAttribute) as? Bool == false {
+                print("Verified disabled: " + name)
+                return
+            }
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    }
+    fail((found ? "Not disabled: " : "Missing control: ") + name)
 }
 
 func checkColors(_ expected: String) {
@@ -407,6 +453,47 @@ press("Next")
 // Back is disabled on the first step.
 checkEnabled("Back")
 press("End tour")
+press("Quick tour")
+press("Practice sharing safely →")
+press("Iris · Review · N14")
+checkEnabled("Iris · Review · N14", pressed: true)
+checkDisabled("Continue")
+press("Iris · Notes · N27")
+press("Continue")
+press("Block Sam · Personal · S12")
+press("Save reader limits")
+press("Continue")
+press("Read all of Finance")
+press("Read training budget")
+checkEnabled("Read training budget", pressed: true)
+checkEnabled("Read all of Finance", pressed: true)
+checkDisabled("Continue")
+press("Read all of Finance")
+press("Continue")
+press("Offer Copy")
+press("Save here")
+press("Continue")
+press("Read")
+press("Continue")
+press("Share both topics through Training desk")
+checkEnabled("Share the course schedule separately", pressed: true)
+press("Continue")
+checkEnabled("Save here", pressed: true)
+press("Save here")
+press("Discard changes")
+checkEnabled("Save here", pressed: true)
+press("Save here")
+press("Save copy choices")
+press("Continue")
+press("The copy already saved")
+press("Finish practice")
+checkEnabled("Quick tour", focused: true)
+press("Quick tour")
+press("Practice sharing safely →")
+checkEnabled("Iris · Notes · N27", pressed: false)
+checkDisabled("Continue")
+press("End practice")
+checkEnabled("Quick tour", focused: true)
 press("2D links")
 checkEnabled("2D links", pressed: true)
 press("Map options ▾")

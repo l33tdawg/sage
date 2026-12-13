@@ -434,9 +434,17 @@ rehearsal and 531/542 ms for AppKit. The median paired difference (SAGE
 minus AppKit) was +0.3 ms. Every direct restoration exceeded 500 ms in
 both apps. This reproduces the delay without WebKit, Tauri or a daemon
 in the control process. Both measurements still include Accessibility
-and system window handling. Before changing the shell, compare the timing
-of native window notifications with the external observations. Do not
-subtract the control from the user-facing budget.
+and system window handling. Do not subtract the control from the user-facing budget.
+
+In a [second 20-pair run](../desktop/cerebrum-v12/mac-restore-notifications-ff4f0e34.json),
+the empty window recorded system uptime in `didDeminiaturizeNotification`.
+The helper matched one event to each request through focus confirmation.
+AppKit reported restoration at 537/543 ms p50/p95 (minimum 526 ms).
+Accessibility observed it 0.14–0.49 ms later, with a median gap of 0.39 ms.
+SAGE direct restoration measured 540/548 ms. Late polling does not explain
+the control's miss. The notification does not measure display presentation
+or the duration of an individual animation. Keep the minimized case open
+for release review with the system settings and candidate recorded.
 
 ### Startup and idle measurements
 
