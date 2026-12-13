@@ -198,7 +198,7 @@ function networkSteps(root) {
   add(".fc-view-switch", "Choose how to explore",
     "In 3D, select a network to fly in. Select empty space to pull back. List shows every loaded match, including agents that don’t fit on the map.");
   add(".fc-directory-scope select", "Who can find my agents?",
-    "Pick a network to see a page of listed agents. Select its network on the map and choose Check agent visibility for the saved rule. Listing agents doesn’t share memories.");
+    "Switching networks here only changes your view. On the map, select a network and choose Check agent visibility to see its saved rule. Listing agents doesn’t share memories.");
   add(".fc-metrics", "Check the connection",
     "Reachable means a recent check succeeded. Sharing can still be paused. Incoming and outgoing count recent deliveries on this SAGE, not everything stored on the other network.");
   add(".fc-inspector-empty", "Choose a network or agent",

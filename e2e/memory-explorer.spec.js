@@ -7388,11 +7388,11 @@ test("federation board sends reviewed operator notes only to the selected local 
   const agent = { agent_id: "birch", name: "Birch", provider: "codex" };
   const contact = { ...agent, display_name: agent.name, available: true, accepting: true, authorization_mode: "node-messaging-v1" };
   const messages = [];
-  let active = false, paused = false;
+  let active = false, paused = false, listed = true;
   let origin = "south";
   await page.route("**/south/pipe-contacts*", r => r.fulfill({ json: {
     remote_chain_id: "south", remote_known: true,
-    local_node_contacts: { contacts: [contact] },
+    local_node_contacts: { contacts: listed ? [contact] : [] },
     remote_contacts: { paused, contacts: [{ ...contact, address: "birch@south" }] },
   } }));
   await page.route("**/pipeline/recipients", r => r.fulfill({ json: {
@@ -7472,12 +7472,27 @@ test("federation board sends reviewed operator notes only to the selected local 
   origin = "south";
   await conversation.press("Enter");
   await expect(remote).toContainText("Incoming report");
+  await remote.getByRole("searchbox").focus();
+  listed = false;
+  await page.clock.fastForward(10500);
+  await expect(remote).toHaveCount(0);
+  await expect(conversation).toHaveCount(0);
+  await expect(summary).toBeFocused();
+  await expect(board).not.toContainText("Incoming report");
+  listed = true;
+  await page.clock.fastForward(10500);
+  await expect(conversation).toBeVisible();
+  await expect(remote).toHaveCount(0);
+  await conversation.press("Enter");
+  await expect(remote).toContainText("Incoming report");
+  await remote.getByRole("searchbox").focus();
   paused = true;
   await page.clock.fastForward(10500);
   await expect(board.locator(".fc-inspector")).toContainText("Messaging is paused");
   await expect(remote).toHaveCount(0);
   await expect(conversation).toHaveCount(0);
   await expect(board).not.toContainText("Incoming report");
+  await expect(board.getByRole("status").filter({hasText:"Messaging is paused"})).toBeFocused();
   await entries.first().press("Enter");
   await start.press("Enter");
   const note = board.locator(".mx-note");

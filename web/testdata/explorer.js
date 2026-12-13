@@ -539,11 +539,19 @@
       networkBoard.querySelector(".fc-scope code")?.textContent === "south" &&
       networkBoard.querySelector(".fc-inspector input"));
     addressField.focus();
+    networkBoard.querySelector(".fc-contacts").open = true;
+    const liveConversation = await until("live conversation shortcut", () => tool("View conversation"));
+    liveConversation.focus();
+    liveConversation.click();
+    const historySearch = await until("open history before remote withdrawal", () =>
+      networkBoard.querySelector(".mx-evidence")?.textContent.includes("Southern report") &&
+      networkBoard.querySelector('.mx-evidence input[type="search"]'));
+    historySearch.focus();
     await fetch("/fixture/withdraw-contact");
     await until("retired contact receives focus", () =>
       document.activeElement === networkBoard.querySelector(".fc-inspector [role=status]") &&
       document.activeElement.textContent.includes("no longer listed"), 16000);
-    if (networkBoard.querySelector(".fc-inspector input, .fc-contacts, .fc-scope") ||
+    if (networkBoard.querySelector(".fc-inspector input, .fc-contacts, .fc-scope, .mx-evidence") ||
         networkBoard.querySelectorAll(".fc-list-agent").length !== 1 || tool("Message local agent"))
       throw Error("Remote withdrawal left a shortcut or switched to the local agent");
     tool("Clear selection").click();

@@ -319,6 +319,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     const [view, setView] = useState(() => window.matchMedia('(max-width:720px)').matches ? 'list' : 'graph');
     const inspectorTitle = useRef();
     const retiredNotice = useRef();
+    const pauseNotice = useRef();
     const searchField = useRef();
     const listTrigger = useRef();
     const [selection, setSelection] = useState(null);
@@ -518,7 +519,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     const retired = selection?.retired || (unavailable ? "directory" : changed ? "connection" :
         selection?.agentID && !selectedAgent ? "agent" : null);
     // Capture focus before Preact removes an obsolete inspector or map target.
-    const activeControl = retired && !selection.retired && board.current?.contains(document.activeElement)
+    const activeControl = selection && !selection.retired && board.current?.contains(document.activeElement)
         ? document.activeElement : null;
     preactHooks.useLayoutEffect(() => {
         if (!retired || selection.retired) return;
@@ -533,6 +534,14 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
         selectedNode.grant?.paused || selectedNode.localGrant?.paused);
     const groups = useMemo(() => messagingGroups(enabled, remoteNodes, selection, localNode),
         [enabled, directories, selection, localNode.id, localNode.name, connections, activePage]);
+    // The remote agent can remain listed while its local contact or message
+    // permission disappears. Recover focus only if that control was removed.
+    preactHooks.useLayoutEffect(() => {
+        if (retired || !selectedAgent || !activeControl || document.hidden || document.activeElement !== document.body) return;
+        if (activeControl.isConnected && !activeControl.disabled) return;
+        const target = pausedContact ? pauseNotice.current : board.current?.querySelector('.fc-contacts > summary');
+        target?.focus();
+    }, [groups, pausedContact]);
     const center = spatial && !retired && nodes.find(n => n.id === flight);
     const zoom = camera.zoom * (center ? fitHeight / (235 * center.scale) : 1);
     const tx = camera.x + 600 - (center?.x ?? 600) * zoom;
@@ -754,7 +763,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
                     ${selectedNode.local && LocalMessages && html`<${LocalMessages}
                         key=${JSON.stringify([selectedNode.id, selectedAgent.agent_id])}
                         agentID=${selectedAgent.agent_id} sse=${sse} />`}
-                    ${pausedContact ? html`<p role="status">Messaging is paused. To review earlier exchanges, use the local agent’s sent or received messages in Agent connections.</p>`
+                    ${pausedContact ? html`<p role="status" tabindex="-1" ref=${pauseNotice}>Messaging is paused. To review earlier exchanges, use the local agent’s sent or received messages in Agent connections.</p>`
                         : !selectedNode.local && html`<p class="fc-footnote">To message this agent, use its address from an authorized local agent. Operator notes stay on this SAGE.</p>`}
                     <${MessagingReview} key=${JSON.stringify(selection)} groups=${groups} visibilityRules=${visibilityRules} agentID=${selectedAgent.agent_id} onManage=${onManage} LocalMessages=${LocalMessages} sse=${sse}
                         remote=${!selectedNode.local && { peer_id: selectedAgent.agent_id, remote_chain_id: selectedNode.id }} />`}
