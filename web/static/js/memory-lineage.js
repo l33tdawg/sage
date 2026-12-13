@@ -509,8 +509,9 @@ function TopicPreview({ data, sse, review, trigger }) {
       html`<div>
         <strong>Saved rules for ${domain}</strong>
         <p>
-          These rules cover the topic. They don’t prove another network can read
-          this memory or has a copy. Check shared agents and groups separately.
+          A network can have a rule for this topic, a rule through its owner,
+          or both. Neither proves anyone read this memory or saved a copy.
+          Check group sharing separately.
         </p>
         ${
           offers === null
@@ -561,6 +562,13 @@ function TopicPreview({ data, sse, review, trigger }) {
                                   </div>`,
                               )
                         }
+                        ${n.agentRule === undefined
+                          ? html`<p>Couldn’t verify sharing through the topic owner. Check shared agents before assuming access has stopped.</p>`
+                          : n.agentRule === null
+                            ? html`<div>No matching rule through the topic owner.</div>`
+                            : html`<p><strong>Through the topic owner${n.agentRule.name && ": " + n.agentRule.name}</strong> · Read up to ${classifications[n.agentRule.level]}. This rule doesn’t allow copies.</p>
+                                <div>Owner agent ID · <code>${n.agentRule.owner}</code></div>
+                                ${n.grants.length > 0 && html`<p>Removing the topic rule alone leaves this separate Read rule in place.</p>`}`}
                       </div>`,
                   )}
                   ${offers.length > 0 && html`<p>To change a rule, open Federated networks, choose the network by ID and select Manage sharing. Stopping sharing won’t erase earlier copies.</p>`}`

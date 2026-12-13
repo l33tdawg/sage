@@ -10918,8 +10918,19 @@ test("source trail checks saved network rules locally and retires stale offers",
   );
   const requests = [];
   let changed = false;
+  const owner = "e".repeat(64);
+  const ownerRule = {
+    owner_agent_id: owner,
+    owner_name: "Training desk",
+    max_classification: 0,
+  };
+  let review = { topic: record.domain, operator: "operator", rule: ownerRule };
+  let direct = true;
   await page.route("**/dashboard/federation/**", (r) => {
     const url = new URL(r.request().url());
+    expect(r.request().headers()["x-sage-local-topic"]).toBe(
+      url.pathname.endsWith("/permissions") ? "Design.payroll" : undefined,
+    );
     requests.push(
       r.request().method() +
         " " +
@@ -10933,6 +10944,7 @@ test("source trail checks saved network rules locally and retires stale offers",
           connections: [
             {
               remote_chain_id: "south",
+              peer_agent_id: "operator",
               peer_name: "Studio",
               status: "active",
               expired: false,
@@ -10951,10 +10963,11 @@ test("source trail checks saved network rules locally and retires stale offers",
     return r.fulfill({
       json: {
         remote_chain_id: changed ? "west" : "south",
+        local_agent_review: review,
         local_legacy: false,
         local_paused: true,
         copy_alignment_pending: true,
-        local_permissions: [
+        local_permissions: !direct ? [] : [
           "Design",
           "Design.payroll",
           "Design.payroll.sub",
@@ -10978,6 +10991,10 @@ test("source trail checks saved network rules locally and retires stale offers",
   await expect(panel).toContainText("Through Design · Read and copy offered");
   await expect(panel).toContainText("Design.payroll · Read only");
   await expect(panel).toContainText("All topics · Read only");
+  await expect(panel).toContainText("Through the topic owner: Training desk");
+  await expect(panel).toContainText("Read up to Public");
+  await expect(panel).toContainText("Removing the topic rule alone");
+  await expect(panel.locator("code")).toHaveText(owner);
   await expect(panel).toContainText("Network ID · south");
   await expect(panel).toContainText("Sharing paused");
   await expect(panel).toContainText("still being applied");
@@ -10998,6 +11015,32 @@ test("source trail checks saved network rules locally and retires stale offers",
   await expect(panel.getByRole("alert")).toBeVisible();
   await expect(panel).not.toContainText("Studio");
   expect(requests).toHaveLength(6);
+  record.domain = "Design.payroll";
+  direct = false;
+  const retry = panel.getByText("Check again");
+  await retry.click();
+  await expect(panel).toContainText("No matching domain rule");
+  await expect(panel).toContainText("Read up to Public");
+  await expect(panel).not.toContainText("Removing the topic rule alone");
+  for (const invalid of [
+    undefined,
+    { topic: "Design", operator: "operator", rule: ownerRule },
+    { topic: record.domain, operator: "old", rule: ownerRule },
+    { topic: record.domain, operator: "operator", rule: { ...ownerRule, max_classification: 5 } },
+  ]) {
+    review = invalid;
+    await page.clock.fastForward(15500);
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await expect(panel).not.toContainText(owner);
+    await retry.click();
+    await expect(panel).toContainText("Couldn’t verify sharing through the topic owner");
+    await expect(panel).not.toContainText("No matching rule through the topic owner");
+    review = { topic: record.domain, operator: "operator", rule: null };
+    await page.clock.fastForward(15500);
+    await expect(panel.getByRole("alert")).toBeVisible();
+    await retry.click();
+    await expect(panel).toContainText("No matching rule through the topic owner");
+  }
 });
 
 test("source trail checks exact local read policy without stale decisions", async ({

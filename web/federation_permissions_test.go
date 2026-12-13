@@ -28,6 +28,13 @@ type pauseContractDriver struct {
 	syncErr      error
 }
 
+func (d *pauseContractDriver) LocalAgentTopicRule(_ context.Context, policy *store.PeerRBACPolicy, topic string) (*federation.AgentTopicRule, error) {
+	if policy.RemoteChainID != d.policy.RemoteChainID || topic != "tii.notes" {
+		return nil, errors.New("unavailable")
+	}
+	return &federation.AgentTopicRule{Owner: "owner", MaxClassification: 0}, nil
+}
+
 func (d *pauseContractDriver) ResolvePeerOperatorAgentID(context.Context, string) (string, error) {
 	return d.policy.PeerAgentID, nil
 }
@@ -433,6 +440,21 @@ func TestFederationPauseEndpointPreservesPolicyAndReportsBothDirections(t *testi
 	require.NoError(t, json.NewDecoder(localOnlyRR.Body).Decode(&localOnlyBody))
 	require.True(t, localOnlyBody.LocalPaused)
 	require.False(t, localOnlyBody.RemoteKnown)
+	require.NotContains(t, localOnlyRR.Body.String(), "local_agent_review")
+	localOnlyReq.Header.Set("X-SAGE-Local-Topic", "tii%2Enotes")
+	review := httptest.NewRecorder()
+	h.handleFedPermissionsGet(review, localOnlyReq)
+	require.Equal(t, http.StatusOK, review.Code)
+	require.Equal(t, "no-store", review.Header().Get("Cache-Control"))
+	var result map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(review.Body.Bytes(), &result))
+	require.JSONEq(t, `{"operator":"peer-agent","topic":"tii.notes","rule":{"owner_agent_id":"owner","max_classification":0}}`, string(result["local_agent_review"]))
+	require.JSONEq(t, "true", string(result["local_paused"]))
+	permissionsReq.Header.Set("X-SAGE-Local-Topic", "tii.notes")
+	liveReview := httptest.NewRecorder()
+	h.handleFedPermissionsGet(liveReview, permissionsReq)
+	require.Equal(t, http.StatusBadRequest, liveReview.Code)
+	require.Equal(t, 1, driver.statusCalls, "topic review must never dial the peer")
 
 	resumeReq := withFederationChain(httptest.NewRequest(http.MethodPut,
 		"http://localhost/v1/dashboard/federation/connections/chain-peer/pause",

@@ -274,6 +274,10 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 		case "/v1/dashboard/federation/connections/south/status":
 			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))
 		case "/v1/dashboard/federation/connections/south/permissions":
+			if r.Header.Get("X-SAGE-Local-Topic") == "review" && r.URL.Query().Get("live") == "0" {
+				_, _ = fmt.Fprintf(w, `{"remote_chain_id":"south","local_legacy":false,"local_paused":false,"copy_alignment_pending":false,"local_permissions":[{"domain":"review","read":true,"write":false,"copy":false}],"local_agent_review":{"topic":"review","operator":"operator","rule":{"owner_agent_id":"%s","owner_name":"Research desk","max_classification":2}}}`, cf.ids["manager"])
+				return
+			}
 			_, _ = w.Write([]byte(`{"remote_chain_id":"south","local_legacy":false,"local_paused":false,"copy_alignment_pending":false,"local_permissions":[{"domain":"review","read":true,"write":false,"copy":false}],"remote_known":true,"remote_permissions":[{"domain":"finance","read":true}]}`))
 		case "/v1/dashboard/federation/connections/south/agent-exposure":
 			_, _ = fmt.Fprintf(w, `{"remote_chain_id":"south","exposure":{"remote_chain_id":"south","peer_agent_id":"operator","policy_epoch":"first","remote_ca_pin":"fixture","mode":"none","revision":1},"agents":[{"agent_id":"%s","display_name":"Research desk"}]}`, cf.ids["manager"])

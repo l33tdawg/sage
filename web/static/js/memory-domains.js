@@ -87,6 +87,31 @@ function outgoingOffer(peer, policy) {
   };
 }
 
+// undefined means the local check was unavailable, null a verified non-match.
+function agentRule(review, peer, topic) {
+  if (
+    review?.topic !== topic ||
+    !peer.peer_agent_id ||
+    review.operator !== peer.peer_agent_id
+  )
+    return undefined;
+  const rule = review.rule;
+  if (rule === null) return null;
+  if (
+    typeof rule?.owner_agent_id !== "string" ||
+    !/^[a-f0-9]{64}$/.test(rule.owner_agent_id) ||
+    !Number.isInteger(rule.max_classification) ||
+    rule.max_classification < 0 ||
+    rule.max_classification > 4
+  )
+    return undefined;
+  return {
+    owner: rule.owner_agent_id,
+    name: typeof rule.owner_name === "string" ? rule.owner_name.trim() : "",
+    level: rule.max_classification,
+  };
+}
+
 // Source trail checks local settings only. A filter match in Browse domains
 // is not enough here: the rule must cover this exact topic.
 export async function topicOffers(chain, topic, signal) {
@@ -121,7 +146,7 @@ export async function topicOffers(chain, topic, signal) {
         const policy = await fedPermissionsGet(
           peer.remote_chain_id,
           false,
-          options,
+          { ...options, headers: { "X-SAGE-Local-Topic": encodeURIComponent(topic) } },
         );
         const report = outgoingOffer(peer, policy);
         if (!report.grants || typeof policy.local_legacy !== "boolean")
@@ -130,6 +155,7 @@ export async function topicOffers(chain, topic, signal) {
           ...report,
           operator: peer.peer_agent_id,
           role: peer.local_role,
+          agentRule: agentRule(policy.local_agent_review, peer, topic),
           legacy: policy.local_legacy,
           grants: report.grants.filter(
             ({ domain }) =>
@@ -143,7 +169,10 @@ export async function topicOffers(chain, topic, signal) {
     reports.push(...batch);
   }
   return reports.sort(
-    (a, b) => b.grants.length - a.grants.length || a.id.localeCompare(b.id),
+    (a, b) =>
+      b.grants.length + Number(!!b.agentRule) -
+        (a.grants.length + Number(!!a.agentRule)) ||
+      a.id.localeCompare(b.id),
   );
 }
 

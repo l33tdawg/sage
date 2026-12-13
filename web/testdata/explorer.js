@@ -810,6 +810,9 @@
     await until("local topic rule for South", () => {
       const peer = find(".mx-topic-preview .mx-domain-peer");
       return peer?.textContent.includes("Network ID · south") &&
+        peer.textContent.includes("Through the topic owner: Research desk") &&
+        peer.textContent.includes("Read up to Confidential") &&
+        peer.textContent.includes("Removing the topic rule alone") &&
         peer.textContent.replace(/\s+/g, " ").includes("review · Read only");
     });
     find('.mx-topic-preview [aria-label="Review sharing with South · south"]').click();

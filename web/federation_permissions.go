@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -273,6 +274,10 @@ func sharingVersion(agreement *store.CrossFedRecord, policy *store.PeerRBACPolic
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+type agentTopicRuleDriver interface {
+	LocalAgentTopicRule(context.Context, *store.PeerRBACPolicy, string) (*federation.AgentTopicRule, error)
+}
+
 // handleFedPermissionsGet presents the two independent directions together:
 // local grants are editable here; remote grants are an authenticated snapshot
 // advertised by the peer and remain read-only on this node.
@@ -285,6 +290,13 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		return
 	}
 	chain := chi.URLParam(r, "chain_id")
+	// Keep the operator's selected topic out of URLs and never forward it.
+	topic, err := url.PathUnescape(r.Header.Get("X-SAGE-Local-Topic"))
+	if err != nil || topic != "" && (r.URL.Query().Get("live") != "0" || store.ValidateAppV23DomainName(topic) != nil) {
+		fedWriteErr(w, http.StatusBadRequest, "Topic review requires a valid local topic and live=0.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	agreement := h.findAgreement(chain)
 	if agreement == nil {
 		fedWriteErr(w, http.StatusConflict, "No active agreement for this connection.")
@@ -309,6 +321,14 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		return
 	}
 	localPublish, publishErr := ss.GetDirectionalSyncDomains(r.Context(), chain, store.SyncDirectionLocalPublish)
+	var topicReview map[string]any
+	if topic != "" && localPolicy != nil && localPolicy.RemoteChainID == chain {
+		if reviewer, ok := driver.(agentTopicRuleDriver); ok {
+			if rule, reviewErr := reviewer.LocalAgentTopicRule(r.Context(), localPolicy, topic); reviewErr == nil {
+				topicReview = map[string]any{"topic": topic, "operator": localPolicy.PeerAgentID, "rule": rule}
+			}
+		}
+	}
 	unlock()
 	if publishErr != nil {
 		fedWriteErr(w, http.StatusInternalServerError, "Failed to verify Copy delivery alignment.")
@@ -349,7 +369,7 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		}
 	}
 
-	fedWriteJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"remote_chain_id":        chain,
 		"local_permissions":      local,
 		"sharing_version":        sharingVersion(agreement, localPolicy),
@@ -360,7 +380,11 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		"remote_known":           remoteKnown,
 		"remote_legacy":          remoteLegacy,
 		"remote_paused":          statusErr == nil && status != nil && status.PeerRBACGrant != nil && status.PeerRBACGrant.Paused,
-	})
+	}
+	if topicReview != nil {
+		response["local_agent_review"] = topicReview
+	}
+	fedWriteJSON(w, http.StatusOK, response)
 }
 
 // handleFedPause is the everyday temporary disconnect control. It preserves

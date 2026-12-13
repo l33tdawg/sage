@@ -172,57 +172,70 @@ func (m *Manager) SetFederatedAgentExport(
 	}, expectedRevision)
 }
 
-// peerAgentExportCeiling resolves the requested domain's live owner and checks
-// whether that exact active ordinary local agent is explicitly exported to the
-// authenticated peer. Ownership and standing are re-evaluated on every plan,
-// query and record filter; stale membership never follows a transferred domain.
-func (m *Manager) peerAgentExportCeiling(
-	ctx context.Context,
-	peer *peerIdentity,
-	policy *store.PeerRBACPolicy,
-	domain string,
-) (uint8, bool, error) {
-	if peer == nil || policy == nil || m.badger == nil || domain == "" {
-		return 0, false, nil
+// AgentTopicRule is the local operator's view of a saved owner-based Read
+// rule. It is not a record-level decision and must never be sent to a peer.
+type AgentTopicRule struct {
+	Owner             string `json:"owner_agent_id"`
+	Name              string `json:"owner_name,omitempty"`
+	MaxClassification uint8  `json:"max_classification"`
+}
+
+// LocalAgentTopicRule checks the same owner and exclusions as peer queries,
+// even when a direct topic rule also exists or the connection is paused.
+func (m *Manager) LocalAgentTopicRule(ctx context.Context, policy *store.PeerRBACPolicy, domain string) (*AgentTopicRule, error) {
+	if policy == nil || policy.RemoteChainID == "" || m.badger == nil || store.ValidateAppV23DomainName(domain) != nil {
+		return nil, errors.New("agent sharing unavailable")
 	}
+	rule, err := m.resolveAgentTopic(ctx, policy.RemoteChainID, policy, domain)
+	if rule != nil {
+		if agent, lookupErr := m.badger.GetRegisteredAgent(rule.Owner); lookupErr == nil && agent != nil && agent.AgentID == rule.Owner {
+			rule.Name = agent.Name
+		}
+	}
+	return rule, err
+}
+
+// Re-evaluate ownership and standing on every plan, query and record filter;
+// stale membership never follows a transferred domain.
+func (m *Manager) resolveAgentTopic(ctx context.Context, chain string, policy *store.PeerRBACPolicy, domain string) (*AgentTopicRule, error) {
 	owner, owningDomain, err := m.badger.ResolveAppV23OwningAncestor(domain)
 	if err != nil {
-		return 0, false, err
+		return nil, err
 	}
 	if owner == "" || owningDomain == "" || !isCanonicalAgentID(owner) {
-		return 0, false, nil
+		return nil, nil
 	}
 	owner = strings.ToLower(owner)
 	shared, err := m.badger.IsAppV23SharedDomain(owningDomain)
 	if err != nil || shared {
-		return 0, false, err
+		return nil, err
 	}
 	ss := m.syncStore()
 	if ss == nil {
-		return 0, false, errors.New("agent exports require the SQLite store backend")
+		return nil, errors.New("agent exports require the SQLite store backend")
 	}
-	export, err := ss.GetFederatedAgentExport(ctx, peer.ChainID, owner)
+	export, err := ss.GetFederatedAgentExport(ctx, chain, owner)
 	if err != nil || export == nil {
-		return 0, false, err
+		return nil, err
 	}
 	if export.State != store.FederatedAgentExportStateActive ||
 		export.PeerAgentID != policy.PeerAgentID ||
 		export.PolicyEpoch != policy.PolicyEpoch ||
 		export.RemoteCAPin != policy.RemoteCAPin {
-		return 0, false, nil
+		return nil, nil
 	}
 	eligible, err := m.localFederatedGuestAgentEligible(owner)
 	if err != nil || !eligible {
-		return 0, false, err
+		return nil, err
 	}
 	for _, excluded := range export.DomainExclusions {
 		// An ancestor query can return a denied child, so either-direction
 		// overlap is denied. Sibling subtrees remain independent.
 		if DomainAllowed([]string{excluded}, domain) || DomainAllowed([]string{domain}, excluded) {
-			return 0, false, nil
+			return nil, nil
 		}
 	}
-	return export.MaxClassification, true, nil
+	return &AgentTopicRule{Owner: owner, MaxClassification: export.MaxClassification}, nil
 }
 
 func (m *Manager) peerDomainExportCeiling(
@@ -241,12 +254,15 @@ func (m *Manager) peerDomainExportCeiling(
 	if peerRBACAllowsRead(policy, domain) {
 		return uint8(store.ClearanceTopSecret), nil
 	}
-	ceiling, allowed, err := m.peerAgentExportCeiling(ctx, peer, policy, domain)
+	if peer == nil || m.badger == nil || domain == "" {
+		return 0, fmt.Errorf("domain %q is not exported to this peer", domain)
+	}
+	rule, err := m.resolveAgentTopic(ctx, peer.ChainID, policy, domain)
 	if err != nil {
 		return 0, err
 	}
-	if !allowed {
+	if rule == nil {
 		return 0, fmt.Errorf("domain %q is not exported to this peer", domain)
 	}
-	return ceiling, nil
+	return rule.MaxClassification, nil
 }
