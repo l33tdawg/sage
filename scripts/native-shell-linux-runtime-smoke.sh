@@ -5,12 +5,13 @@ if [ "$(uname -s)" != "Linux" ]; then
   echo "native-shell installed runtime smoke requires Linux" >&2
   exit 1
 fi
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 <tauri-bundle-root>" >&2
+if [ "$#" -ne 2 ] || [ -z "$2" ]; then
+  echo "usage: $0 <tauri-bundle-root> <expected-version>" >&2
   exit 1
 fi
 
 BUNDLE_ROOT=$1
+EXPECTED_VERSION=$2
 if [ ! -d "${BUNDLE_ROOT}" ]; then
   echo "native-shell bundle root does not exist: ${BUNDLE_ROOT}" >&2
   exit 1
@@ -107,7 +108,7 @@ trap 'cleanup $?' EXIT
 trap 'exit 130' INT TERM
 
 query_status() {
-  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" <<'PY'
+  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${EXPECTED_VERSION}" <<'PY'
 import json
 import re
 import socket
@@ -117,6 +118,7 @@ import time
 
 endpoint = sys.argv[1]
 expected_origin = sys.argv[2]
+expected_version = sys.argv[3]
 request = json.dumps(
     {"control_protocol": 1, "shell_protocol": 1, "operation": "status"},
     separators=(",", ":"),
@@ -150,11 +152,8 @@ def validate(status):
     if minimum > maximum:
         raise ValueError("SSCP shell protocol range is inverted")
     version = status["daemon_version"]
-    if not isinstance(version, str) or not re.fullmatch(
-        r"v?11\.(?:10|11)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
-        version,
-    ):
-        raise ValueError("SSCP daemon version is unsupported")
+    if not isinstance(version, str) or version != expected_version:
+        raise ValueError(f"SSCP daemon version mismatch: expected {expected_version}, got {version!r}")
     generation = status["instance_generation"]
     if not isinstance(generation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", generation):
         raise ValueError("SSCP generation is malformed")

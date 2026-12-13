@@ -204,6 +204,25 @@ staged offline check were loopback.
 This does not qualify a signed install, blocked-network startup, visible
 Explorer paint, real data preservation, upgrade or rollback.
 
+**Stable-version rehearsal (December 13, 2026).** On the same arm64 Mac,
+an isolated checkout of `ff4f0e34` used `12.0.0` in Cargo, its lockfile,
+Tauri and the staged daemon. The app used a separate identifier and URL
+scheme. The mounted HFS+ image passed the bundle verifier. The runtime
+harness verified the exact daemon version and lifecycle in temporary
+Applications and data directories. With `SAGE_CHECK_EXPLORER_BROWSER=1`,
+Chromium opened the submitted task from Live activity, checked the title
+and ID, returned focus to the notification and found the same task after
+reinstall. This is unsigned test evidence, not a published version or a
+VoiceOver, signed upgrade or Intel qualification.
+
+- Unsigned test DMG SHA-256: `ee76d08304d3e156926706d5494ad002429f59cb0976e788c7036e7ba5809ed8`
+- Embedded daemon SHA-256: `854172d991da8464f0964c030e57993e67ac8acf4d17891c2d58e76cbfcae771`
+
+Native shell CI checks the version in `server.json` against the release
+metadata before staging. Linux, macOS and Windows runtime checks require
+the exact packaged version, even when a different bridge daemon would be
+compatible with the shell.
+
 **Stopped-profile upgrade and rollback rehearsal (December 13, 2026).**
 The optional third argument runs a locally built 11.26.1 app before the
 candidate and again against the stopped pre-upgrade snapshot afterward:

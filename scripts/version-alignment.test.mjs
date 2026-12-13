@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const root = new URL('../', import.meta.url);
-const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const read = (path) => readFileSync(new URL(path, root), 'utf8').replaceAll('\r\n', '\n');
 const server = JSON.parse(read('server.json'));
 const version = server.version;
 const federationProjectVersion = version
@@ -84,7 +84,7 @@ test('release-facing version metadata stays aligned', () => {
     ['docs/UPGRADING.md', '| v11.23.25 | A domainless '],
     ['docs/UPGRADING.md', '| v11.25.0 | Fresh chains start at the supported app version: '],
     ['docs/UPGRADING.md', `| v11.26.0 | App-v30 becomes the automatic upgrade ceiling`],
-    ['docs/UPGRADING.md', `| v${version} | Optional local [Secrets]`],
+    ['docs/UPGRADING.md', `| v11.26.1 | Optional local [Secrets]`],
     ['docs/ROADMAP.md', `## v${version} release`],
     ['docs/UPGRADING.md', 'The recovery commands in this guide require SAGE v11.18.0 or later.'],
     ['docs/UPGRADING.md', '`backup --full`, `restore --from`,'],

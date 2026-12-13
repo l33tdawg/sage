@@ -55,6 +55,14 @@ try {
     expect(id).toBeTruthy();
     await expect(feed.locator("ol")).toContainText("Block minted", { timeout: 15000 });
     await expect(feed).not.toContainText(title);
+    const inspect = feed.getByRole("button", { name: /^View ownership/ });
+    await inspect.press("Enter", { timeout: 15000 });
+    const history = page.getByRole("dialog", { name: "Task ownership" });
+    await expect(history).toContainText(id, { timeout: 15000 });
+    await expect(history).toContainText(title);
+    await page.keyboard.press("Escape");
+    await expect(inspect).toBeFocused();
+    console.log("PASS: installed task notification opened the submitted record");
     await writeFile(path, JSON.stringify({ id }), { flag: "wx" });
   } else {
     ({ id } = JSON.parse(await readFile(path, "utf8")));

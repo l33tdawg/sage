@@ -13,6 +13,8 @@ on:
       - "web/**"
       - "go.mod"
       - "go.sum"
+      - "server.json"
+      - "scripts/version-alignment.test.mjs"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -47,6 +49,8 @@ on:
       - "web/**"
       - "go.mod"
       - "go.sum"
+      - "server.json"
+      - "scripts/version-alignment.test.mjs"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -79,8 +83,6 @@ concurrency:
 
 jobs:
   compile-and-contract:
-    env:
-      NATIVE_SHELL_VERSION: 11.11.0-ci.${{ github.run_number }}
     strategy:
       fail-fast: false
       matrix:
@@ -98,6 +100,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check release metadata and select the checked-in version
+        shell: bash
+        run: |
+          node --test scripts/version-alignment.test.mjs
+          version=$(node -p "require('./server.json').version")
+          echo "NATIVE_SHELL_VERSION=${version}" >> "${GITHUB_ENV}"
       - name: Type-check legacy macOS tray launcher
         if: runner.os == 'macOS'
         run: swiftc -typecheck -framework Cocoa cmd/sage-tray/main.swift
@@ -203,7 +211,8 @@ jobs:
         run: |
           dbus-run-session -- xvfb-run -a \
             scripts/native-shell-linux-runtime-smoke.sh \
-            desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle
+            desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle \
+            "${NATIVE_SHELL_VERSION}"
       - name: Upload installed Linux runtime diagnostics
         if: runner.os == 'Linux' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
