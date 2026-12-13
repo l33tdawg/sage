@@ -156,6 +156,14 @@ export async function exerciseMessages(n, binary, restart, older, sdk) {
   assert.equal((await inbox(message_id))?.requires_reply, false);
   await status("pending", "not_confirmed");
   const row = () => dialog().locator("details").filter({ hasText: message_id });
+  await n.page.keyboard.press("Escape");
+  await activityLog.locator(".mx-live-toggle").click();
+  await activityLog.getByRole("button", { name: /Search near this time · Local message sent/ }).first().click();
+  const windowFilter = dialog().getByRole("checkbox", { name: /Sent within 5 minutes/ });
+  await expect(windowFilter).toBeChecked();
+  await expect(row().locator("summary")).toContainText("pending");
+  await status("pending", "not_confirmed");
+  await windowFilter.uncheck();
   await lookup().fill(message_id);
   await expect(row().locator("summary")).toContainText("pending", {
     timeout: 20000,

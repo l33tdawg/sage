@@ -48,10 +48,10 @@ function entry(type, event, sequence) {
   }
   const key = type === "remember" && typeof event?.memory_id === "string" &&
     event.memory_id.length <= 128 ? event.memory_id : null;
-  return { group, label, key, sequence, at: new Date() };
+  return { group, label, key, sequence, at: new Date(), completion: type === "pipeline_complete" };
 }
 
-export function ExplorerActivity({ sse, snapshot, trail }) {
+export function ExplorerActivity({ sse, snapshot, inspect }) {
   const [rows, publish] = useState([]);
   const [held, hold] = useState(null);
   const [filter, choose] = useState("");
@@ -106,6 +106,20 @@ export function ExplorerActivity({ sse, snapshot, trail }) {
     const record = records.get(e.key);
     return record ? "Memory committed · " + filingLabel(record) : e.label;
   };
+  function action(e) {
+    const messages = e.group === "Messages";
+    if (!expanded || !snapshot || (!messages && !records.has(e.key))) return null;
+    const label = messages ? "Search near this time" : "View source trail";
+    return html`<button type="button"
+      aria-label=${label + " · " + describe(e) + " · " + e.at.toLocaleTimeString()}
+      onClick=${event => {
+        const opener = event.currentTarget;
+        const target = messages
+          ? { activity: { at: e.at.getTime(), completion: e.completion, sequence: e.sequence } }
+          : { id: e.key };
+        inspect.current?.(target, () => (opener.isConnected ? opener : summary.current)?.focus());
+      }}>${label}</button>`;
+  }
   function toggle() {
     if (expanded) hold(null);
     expand(!expanded);
@@ -149,14 +163,7 @@ export function ExplorerActivity({ sse, snapshot, trail }) {
       <ol tabindex="0" aria-label="Recent activity">
         ${shown.map(e => html`<li key=${e.sequence} data-kind=${e.group}>
           <time datetime=${e.at.toISOString()}>${e.at.toLocaleTimeString()}</time>
-          <b>${e.group}</b><span>${describe(e)}
-            ${expanded && records.has(e.key) && html`<button type="button"
-              aria-label=${"View source trail · " + describe(e) + " · " + e.at.toLocaleTimeString()}
-              onClick=${event => {
-                const opener = event.currentTarget;
-                trail.current?.(e.key, () => (opener.isConnected ? opener : summary.current)?.focus());
-              }}>View source trail</button>`}
-          </span>
+          <b>${e.group}</b><span>${describe(e)}${action(e)}</span>
         </li>`)}
       </ol>
       ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}

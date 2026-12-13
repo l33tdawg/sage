@@ -1832,6 +1832,56 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toBeHidden();
 });
 
+test("live messages search by arrival time without guessing an ID or losing older completions", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 780 });
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.evaluate(() => window.feed.onopen());
+  const feed = page.locator(".mx-live-feed");
+  await feed.locator(".mx-live-toggle").click();
+  const now = new Date().toISOString(), old = "2020-01-01T00:00:00Z";
+  const item = (pipe_id, created_at, completed_at) => ({
+    pipe_id, from_agent: "A", to_agent: "B", payload: "report " + pipe_id,
+    status: "completed", created_at, completed_at,
+  });
+  const cursors = [];
+  await page.route("**/dashboard/pipeline?**", r => {
+    const cursor = new URL(r.request().url()).searchParams.get("cursor") || "";
+    cursors.push(cursor);
+    const [items, next_cursor] = {
+      "": [[item("recent", now), item("prior", old, old)], "second"],
+      second: [[item("missing", old, "invalid")], "third"],
+      third: [[item("resolved", old, now)], ""],
+    }[cursor];
+    return r.fulfill({ json: { items, next_cursor, has_more: !!next_cursor } });
+  });
+  await send("pipeline_send", "pipeline_complete");
+  const search = feed.getByRole("button", { name: /Search near this time/ });
+  await expect(search).toHaveCount(2);
+  expect(cursors).toEqual([]);
+  const history = page.getByRole("dialog", { name: "Agent messages" });
+  const rows = history.locator("details");
+  await search.last().press("Enter");
+  await expect(history.getByText(/carries no message ID/)).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("report recent");
+  await history.getByRole("checkbox", { name: /Sent within/ }).uncheck();
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(search.last()).toBeFocused();
+  await search.first().press("Enter");
+  await expect(history.getByRole("checkbox", { name: /Completed within/ })).toBeChecked();
+  await expect(rows).toHaveCount(0);
+  await history.getByRole("searchbox").fill("report");
+  await history.getByRole("button", { name: "Search older messages" }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("report resolved");
+  await expect(rows.locator("summary")).toContainText("Completed ·");
+  expect(cursors.slice(-2)).toEqual(["second", "third"]);
+  await send("access");
+  await expect(history).toHaveCount(0);
+  await expect(search).toHaveCount(0);
+});
+
 test("live activity checks a committed source outside the filtered map and retires it on access change", async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 770 });
   const send = await liveShell(page, r => r.fulfill({ json: graph }));
@@ -1872,7 +1922,7 @@ test("live activity checks a committed source outside the filtered map and retir
     if (index === 3) break;
     if (index === 2) {
       await send(...Array(101).fill("pipeline_complete"));
-      await expect(feed.locator("li button")).toHaveCount(0);
+      await expect(feed.locator('li[data-kind="Memory"] button')).toHaveCount(0);
       await page.keyboard.press("Escape");
       await expect(feed.locator(".mx-live-toggle")).toBeFocused();
       await page.evaluate(() => window.feed.dispatchEvent(new MessageEvent("remember", {

@@ -118,7 +118,7 @@ function buildSteps(root, { empty, partial, historical }) {
   add(
     "activity",
     "Watch this SAGE",
-    "Open Live activity for messages, lookups, filings, proposals and new blocks. Pause the display to read while updates continue. A submitted memory still needs confirmation. The log follows this node even when the map is rewound.",
+    "Live activity shows this SAGE now, even on a rewound map. Pause to read. Check a committed memory’s source trail or search messages near a notification. Timing alone can’t identify the message.",
   );
   add(
     "connect",

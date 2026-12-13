@@ -771,6 +771,13 @@
 .mx-totals small {
   margin: 6px 0 0;
 }
+.mx-activity-window {
+  margin-block: 12px;
+  border-inline-start: 3px solid #378bed;
+  padding-inline-start: 12px;
+  overflow-wrap: anywhere;
+}
+.mx-activity-window label { cursor: pointer; font-weight: 600; }
 .mx-delivery {
   display: flex;
   align-items: center;

@@ -379,7 +379,7 @@ function useArrivals(snapshot, scope, latest) {
 }
 
 function Workspace({
-  activityTrail,
+  activityInspect,
   display,
   drill,
   navigate,
@@ -406,17 +406,24 @@ function Workspace({
   }
   useLayoutEffect(() => {
     // Live activity describes the present, even when the map is rewound.
-    activityTrail.current = (id, returnFocus) => {
+    activityInspect.current = ({ id, activity }, returnFocus) => {
+      if (activity) {
+        setPlay(false);
+        setRequest({ kind: "messages", activity, returnFocus });
+        return;
+      }
       const record = snapshot.entries.find(n => n.id === id);
       if (!record) return;
       setPlay(false);
       setRequest({ kind: "sources", record, fromActivity: true, returnFocus });
     };
-    return () => { activityTrail.current = null; };
+    return () => { activityInspect.current = null; };
   }, [snapshot]);
   const activityFocus = useRef(null);
   useLayoutEffect(() => {
-    if (!request) activityFocus.current?.();
+    // Native close restores focus before its queued close event. Do not
+    // pull it back from a different row the user has already moved to.
+    if (!request && document.activeElement === document.body) activityFocus.current?.();
     activityFocus.current = request?.returnFocus;
   }, [request]);
   function reviewSharing(target, resumePath, agent) {
@@ -1007,12 +1014,13 @@ function Workspace({
                         close=${() => setRequest(current => current === request ? null : current)}
                       />`
                     : html`<${Evidence}
+                        key=${request.activity?.sequence}
                         readSource=${readSource}
                         sse=${sse}
                         request=${request}
                         records=${records}
                         select=${select}
-                        close=${() => setRequest(null)}
+                        close=${() => setRequest(current => current === request ? null : current)}
                       />`)
     }`;
 }
@@ -1168,7 +1176,7 @@ function ExplorerMap({
     sse,
     initial,
   );
-  const activityTrail = useRef(null);
+  const activityInspect = useRef(null);
   const setupButton = useRef(null);
   const returnToSetup = useRef(false);
   useLayoutEffect(() => {
@@ -1192,7 +1200,7 @@ function ExplorerMap({
   }, [forget.refresh, reload]);
   return [
     html`<div class="memory-explorer">
-      ${sse && snapshot !== false && html`<${ExplorerActivity} sse=${sse} snapshot=${snapshot} trail=${activityTrail} />`}
+      ${sse && snapshot !== false && html`<${ExplorerActivity} sse=${sse} snapshot=${snapshot} inspect=${activityInspect} />`}
       ${notice}
       ${forget.notice((id) => snapshot?.entries?.some((n) => n.id === id))}
       ${
@@ -1206,7 +1214,7 @@ function ExplorerMap({
                 <button onClick=${reload}>Try again</button>
                 ${route.drill && html`<button onClick=${() => navigate("", {})}>Back to overview</button>`}`
             : html`<${Workspace}
-                activityTrail=${activityTrail}
+                activityInspect=${activityInspect}
                 display=${display}
                 key=${route.drill}
                 drill=${route.drill}

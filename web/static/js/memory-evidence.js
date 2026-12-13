@@ -608,10 +608,15 @@ function mentions(records, messages) {
     return { message: m, references };
   });
 }
-function matching(index, record, query, only, status) {
+function matching(index, record, query, only, status, nearby) {
   const terms = query.toLowerCase().trim().split(/\s+/);
   return index.filter(({ message: m, references }) => {
     if (status && m.status !== status) return false;
+    if (nearby) {
+      const stamp = nearby.completion ? m.completed_at : m.created_at;
+      const ms = typeof stamp === "string" ? Date.parse(stamp) : NaN;
+      if (!Number.isFinite(ms) || Math.abs(ms - nearby.at) > 5 * 60000) return false;
+    }
     if (only && !references.some((r) => r.record.id === record.id))
       return false;
     const content = [
@@ -704,7 +709,7 @@ async function messagePage(
       !scan ||
       !next ||
       pageNumber === 4 ||
-      matching(index, record, query, only, attempt.status).length
+      matching(index, record, query, only, attempt.status, attempt.nearby).length
     ) {
       return {
         index,
@@ -1311,6 +1316,9 @@ function ResetDelivery({ status, setStatus, load }) {
 }
 
 function MessageSearch({
+  activity,
+  nearby,
+  setNearby,
   compose,
   reread,
   paused,
@@ -1332,9 +1340,9 @@ function MessageSearch({
   load,
 }) {
   const { index, next, path, checked, legacy } = page;
-  const results = matching(index, record, query, only, status);
+  const results = matching(index, record, query, only, status, nearby);
   function sameRows(next) {
-    const rows = matching(next.index, record, query, only, status);
+    const rows = matching(next.index, record, query, only, status, nearby);
     return (
       rows.length === results.length &&
       rows.every(
@@ -1342,7 +1350,7 @@ function MessageSearch({
       )
     );
   }
-  const filtered = only || !!query.trim();
+  const filtered = !!nearby || only || !!query.trim();
   // Keep a held page in place. New arrivals may coexist with the original
   // rows, but a changed or missing row invalidates the whole reading.
   useLayoutEffect(() => {
@@ -1376,6 +1384,13 @@ function MessageSearch({
   }
   return html`
     ${!record && !page.pair && !page.participant && html`<${DeliveryMonitor} sameRows=${sameRows} paused=${paused} pause=${pause} sse=${sse} newest=${path.length === 1} refresh=${refresh} unavailable=${unavailable} />`}
+    ${activity && html`<div class="mx-activity-window">
+      <label><input type="checkbox" checked=${!!nearby}
+        onChange=${event => setNearby(event.currentTarget.checked ? activity : null)} />
+        ${activity.completion ? "Completed" : "Sent"} within 5 minutes of ${new Date(activity.at).toLocaleString()}
+      </label>
+      <small>This is when the notification arrived here. It carries no message ID. A similar time doesn’t prove a match. Pages are ordered by send time.</small>
+    </div>`}
     <div class="mx-delivery">
       <select
         title="Filter retained messages by delivery status"
@@ -1433,6 +1448,7 @@ function MessageSearch({
             <small
               >${[m.intent, time(m.created_at), m.status === "completed" && m.completion_kind === "closed_without_reply" ? "Closed without reply" : m.status].filter(Boolean).join(" · ")}</small
             >
+            ${nearby?.completion && html`<small>Completed · ${time(m.completed_at)}</small>`}
             ${(sourceScope || (page.citation && page.citation.message_id === m.pipe_id)) && html`<small>${references[0].label}</small>`}
             ${taskScope && html`<small>${references.length ? references[0].label : "Participant match only · No task reference found"}</small>`}
           </summary>
@@ -1622,6 +1638,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const pin = useRef(null);
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState(request.messageID || "");
+  const [nearby, setNearby] = useState(request.activity);
   const [only, setOnly] = useState(!!target);
   const [paused, pause] = useState(false);
   const [composing, compose] = useState(false);
@@ -1643,7 +1660,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
     focusFilter = false,
   ) {
     setState({ loading: true });
-    retry({ path, scan, query, only, status: delivery, focusFilter });
+    retry({ path, scan, query, only, status: delivery, focusFilter, nearby });
     dialog.current.scrollTop = 0;
     dialog.current.querySelector("h2").focus({ preventScroll: true });
   }
@@ -1834,7 +1851,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} navigation=${navigation} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} navigation=${navigation} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} activity=${request.activity} nearby=${nearby} setNearby=${setNearby} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
               ${kind === "task" && !scope && !trail && !linked && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && html`<${OlderPageRecovery} path=${state.retryPath} load=${load} />`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
@@ -1876,6 +1893,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
           compose(false);
           setStatus("");
           setQuery(id);
+          setNearby(null);
           load([""], false, "");
         }}
       />`
