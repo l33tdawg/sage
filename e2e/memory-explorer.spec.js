@@ -6697,6 +6697,59 @@ if (process.env.SAGE_ATLAS_PROFILE)
     });
   }
 
+test("center selected memory pauses rotation and preserves zoom and the filtered evidence", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const prototype = CanvasRenderingContext2D.prototype,
+      arc = prototype.arc;
+    prototype.arc = function (x, y, r, ...rest) {
+      if (this.canvas.isConnected && r === 6)
+        window.offset = Math.hypot(
+          x - this.canvas.clientWidth / 2,
+          y - this.canvas.clientHeight / 2,
+        );
+      return arc.call(this, x, y, r, ...rest);
+    };
+  });
+  await open(page, denseScene(500));
+  const center = page.getByRole("button", { name: "Center selected memory" });
+  const offset = () => page.evaluate(() => window.offset);
+  const search = page.getByLabel("Search loaded memories");
+  await search.fill("Finding 498");
+  await expect(page.locator("aside blockquote")).toHaveText("Finding 498");
+  await page.locator(".mx-options-toggle").click();
+  await page.getByLabel("Link flow").selectOption("off");
+  await page.getByText("Auto-rotate").click();
+  await center.press("Enter");
+  await expect(page.getByText("Auto-rotate")).toBeVisible();
+  await expect.poll(offset).toBeLessThan(0.01);
+  await expect(center).toBeFocused();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const canvas = page.locator("canvas");
+  await canvas.press("ArrowRight");
+  await expect.poll(offset).toBeGreaterThan(0.1);
+  const original = await offset();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect.poll(offset).toBeCloseTo(original * 1.2);
+  await center.press("Enter");
+  await expect.poll(offset).toBeLessThan(0.01);
+  await canvas.press("ArrowRight");
+  await expect.poll(offset).toBeCloseTo(original * 1.2);
+  await expect(search).toHaveValue("Finding 498");
+  await expect(page.locator("aside blockquote")).toHaveText("Finding 498");
+  await page.setViewportSize({ width: 350, height: 740 });
+  await center.click();
+  await expect.poll(offset).toBeLessThan(0.01);
+  expect(
+    await page
+      .locator(".mx-controls")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await search.fill("missing record");
+  await expect(center).toBeDisabled();
+});
+
 test("dense brain suspends offscreen and selects the painted memory after rotate, zoom and filtering", async ({
   page,
 }) => {

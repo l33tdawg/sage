@@ -315,6 +315,19 @@
     await until("selection", () =>
       find("aside blockquote")?.textContent.includes("Original finding"),
     );
+    canvas.scrollIntoView({ block: "center", behavior: "instant" });
+    button("Center").click();
+    await until("selection at brain center", () => {
+      const pixels = canvas.getContext("2d");
+      const x = Math.floor(canvas.width / 2),
+        y = Math.floor(canvas.height / 2);
+      // The selected memory is drawn last, with an opaque 6px core.
+      const core = pixels.getImageData(x - 2, y - 2, 5, 5).data;
+      return core.every((v, i) => v >= [80, 206, 255, 255][i % 4]);
+    });
+    if (!find("aside blockquote").textContent.includes("Original finding"))
+      throw Error("Center changed the selected memory");
+    button("Reset view").click();
     const browse = button("Browse domains");
     browse.click();
     const domain = await until("review domain", () =>

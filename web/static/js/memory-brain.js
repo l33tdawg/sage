@@ -20,6 +20,7 @@ function Brain({
   highlight,
   hover,
   options,
+  pauseRotation,
 }) {
   const canvas = useRef(),
     pins = useRef(new Map()),
@@ -182,7 +183,26 @@ function Brain({
               >
                 −
               </button>
-              <button onClick=${() => atlas.current?.reset()}>
+              ${
+                pauseRotation &&
+                html`<button
+                  aria-label="Center selected memory"
+                  title="Center selected memory"
+                  disabled=${!ready || !active}
+                  onClick=${() => {
+                    pauseRotation();
+                    atlas.current?.center();
+                  }}
+                >
+                  Center
+                </button>`
+              }
+              <button
+                onClick=${() => {
+                  pauseRotation?.();
+                  atlas.current?.reset();
+                }}
+              >
                 Reset view
               </button>
             </div>`

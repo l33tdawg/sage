@@ -523,6 +523,9 @@
   bottom: 14px;
   right: 14px;
   display: flex;
+  max-width: calc(100% - 28px);
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
 }
 .mx-map button,

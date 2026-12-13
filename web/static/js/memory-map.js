@@ -305,6 +305,7 @@ function MemoryMap({
         records=${visible}
         active=${focus?.id}
         select=${select}
+        pauseRotation=${() => rotate(false)}
         options=${options}
       />
     </div>

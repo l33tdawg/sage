@@ -157,7 +157,7 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       vy *= decay;
       if (Math.abs(vx) + Math.abs(vy) < 0.00004) vx = vy = 0;
     }
-    camera.pitch = clamp(camera.pitch, -1.2, 1.2);
+    camera.pitch = clamp(camera.pitch, -Math.PI / 2, Math.PI / 2);
     const smooth = still || drag ? 1 : 1 - Math.exp(-dt / 85);
     yaw += (camera.yaw - yaw) * smooth;
     pitch += (camera.pitch - pitch) * smooth;
@@ -410,9 +410,18 @@ function mountAtlas(canvas, points, onSelect, onProject) {
     )
       schedule();
   }
+  // Keep the current orientation, but discard whole revolutions accumulated
+  // during auto-rotation. Ease from the painted angle, not a pending target.
+  function aim(targetYaw, targetPitch) {
+    vx = vy = 0;
+    yaw -= Math.round((yaw - targetYaw) / (2 * Math.PI)) * 2 * Math.PI;
+    camera.yaw = targetYaw;
+    camera.pitch = targetPitch;
+    schedule();
+  }
   function rotate(dx, dy) {
     camera.yaw += dx;
-    camera.pitch = clamp(camera.pitch + dy, -1.2, 1.2);
+    camera.pitch = clamp(camera.pitch + dy, -Math.PI / 2, Math.PI / 2);
     schedule();
   }
   canvas.addEventListener(
@@ -577,10 +586,17 @@ function mountAtlas(canvas, points, onSelect, onProject) {
       camera.zoom = clamp(camera.zoom + amount, 0.65, 1.8);
       schedule();
     },
+    center() {
+      if (!focus) return;
+      // Aim at the final coordinates even mid-transition between layouts.
+      const [x, y, z] = nodes.find((n) => n.id === selected).point;
+      const depth = Math.hypot(x, z);
+      if (depth || y)
+        aim(depth ? Math.atan2(-x, z) : yaw, Math.atan2(y, depth));
+    },
     reset() {
-      vx = vy = 0;
-      Object.assign(camera, { yaw: 0, pitch: 0, zoom: 1 });
-      schedule();
+      camera.zoom = 1;
+      aim(0, 0);
     },
     dispose() {
       disposed = true;
