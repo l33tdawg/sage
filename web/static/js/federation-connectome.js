@@ -66,6 +66,8 @@ export function activityLabel(item) {
     if (item.state === 'delivered') return item.kind === 'result' ? 'Reply delivered' : 'Delivered';
     return item.kind === 'result' ? 'Reply queued' : 'Queued';
 }
+const deliveryFilters = [['', 'All statuses'], ['pending', 'Queued'], ['failed', 'Failed'],
+    ['delivered', 'Delivered'], ['received', 'Received here']];
 const activityKey = item => JSON.stringify([item.chain_id, item.direction, item.kind, item.id, item.source, item.target]);
 export function reconcileActivity(previous, items) {
     const next = new Map(items.map(item => [activityKey(item), `${item.state}:${item.at}`]));
@@ -388,6 +390,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     const activitySeen = useRef(null);
     const inspectTraffic = useRef(false);
     const [expandedLog, expandLog] = useState(false);
+    const [delivery, chooseDelivery] = useState('');
+    const logFilter = useRef();
     const pageSize = 6;
     const lastPage = Math.max(0, Math.ceil(connections.length / pageSize) - 1);
     const activePage = Math.min(page, lastPage);
@@ -451,7 +455,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
                 try {
                     const data = JSON.parse(event.data);
                     if (!Array.isArray(data.items)) throw Error('Invalid activity');
-                    const items = data.items.slice(0, 100).filter(item => item && typeof item.id === 'string' && typeof item.chain_id === 'string' && ['inbound','outbound'].includes(item.direction) && ['send','result'].includes(item.kind) && ['pending','received','delivered','failed'].includes(item.state) && Number.isFinite(Date.parse(item.at)));
+                    const items = data.items.slice(0, 100).filter(item => item && typeof item.id === 'string' && typeof item.chain_id === 'string' && ['inbound','outbound'].includes(item.direction) && ['send','result'].includes(item.kind) && (item.direction === 'inbound' ? item.state === 'received' : ['pending','delivered','failed'].includes(item.state)) && Number.isFinite(Date.parse(item.at)));
                     const delta = reconcileActivity(activitySeen.current, items);
                     activitySeen.current = delta.next;
                     setActivity(items); setStreamState('Live');
@@ -537,7 +541,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
     // The remote agent can remain listed while its local contact or message
     // permission disappears. Recover focus only if that control was removed.
     preactHooks.useLayoutEffect(() => {
-        if (retired || !selectedAgent || !activeControl || document.hidden || document.activeElement !== document.body) return;
+        if (retired || !selectedAgent || !activeControl || activeControl.closest('.fc-activity-row') || document.hidden || document.activeElement !== document.body) return;
         if (activeControl.isConnected && !activeControl.disabled) return;
         const target = pausedContact ? pauseNotice.current : board.current?.querySelector('.fc-contacts > summary');
         target?.focus();
@@ -611,6 +615,15 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
         const sender = !!selectedNode.local === (item.direction === 'outbound');
         return (sender ? item.source : item.target) === selectedAgent.agent_id;
     }), [activity, clock, selection, connections, retired, selectedConn, selectedAgent?.agent_id]);
+    // Filter only the log. Network totals and the chart describe the whole selection.
+    const logRows = useMemo(() => delivery ? shownActivity.filter(item => item.state === delivery) : shownActivity,
+        [shownActivity, delivery]);
+    const activeRow = board.current?.contains(document.activeElement) && document.activeElement.closest('.fc-activity')
+        ? document.activeElement : null;
+    preactHooks.useLayoutEffect(() => {
+        if (activeRow && !activeRow.isConnected && !document.hidden && document.activeElement === document.body)
+            logFilter.current?.focus({ preventScroll: true });
+    }, [logRows, expandedLog]);
     const chart = useMemo(() => shownActivity.length ? html`<${Traffic} items=${shownActivity}/>` : null, [shownActivity]);
     const access = (node, agent) => !enabled ? 'Federation off' : !node.local && (node.conn?.sharing_paused || node.grant?.paused || node.localGrant?.paused) ? 'Connection paused' : agent.accepting === true && agent.available === true ? 'Accepts messages' : 'Not accepting messages';
     // Directory membership is not a pairwise permission proof. Draw only
@@ -747,7 +760,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
                 ${spatial && [-1,1].map(step => html`<button class="btn" aria-label=${step < 0 ? "Rotate left" : "Rotate right"}
                     onClick=${() => setAngle(a => ({ ...a, yaw:a.yaw + step*Math.PI/8 }))}>${step < 0 ? '↶' : '↷'}</button>`)}
                 <button class="btn" aria-pressed=${motionOn && !reducedMotion} disabled=${reducedMotion} title="Decorative movement; pauses over an agent, during keyboard inspection, or while dragging. It does not indicate agent presence." onClick=${() => setMotionOn(value => !value)}>${reducedMotion ? 'Reduced motion' : motionOn ? 'Pause motion' : 'Resume motion'}</button><button class="btn" aria-label="Zoom in" onClick=${() => setCamera(c => ({ ...c, zoom: Math.min(2.5,c.zoom + .2) }))}>+</button><button class="btn" aria-label="Zoom out" onClick=${() => setCamera(c => ({ ...c, zoom: Math.max(.5,c.zoom - .2) }))}>−</button><button class="btn" onClick=${fit}>Fit view</button></div><div class="fc-map-hint">${spatial ? center ? 'Click empty space to pull back' : 'Drag to rotate · select a network to fly in' : 'Drag space to pan · select a dot to inspect an agent'}</div></div>` : html`<div class="fc-list">${nodes.filter(nodeVisible).map(node => html`<section key=${node.id}><button class="fc-list-node" onClick=${e => inspectList(e, node)}>${node.name}<small>${node.state}${!node.known ? " · Directory unavailable" : ""}</small></button>${filterFederationAgents(node.loadedAgents,nodeMatches(node) ? '' : query).map(agent => html`<button class="fc-list-agent" key=${agent.agent_id} onClick=${e => inspectList(e, node, agent)}><strong>${agentLabel(agent)}</strong><small>${access(node,agent)}</small></button>`)}</section>`)}</div>`}
-        ${view === 'graph' && html`<div class="fc-legend"><span>● Agent</span><span>─ Trusted connection</span><span>┄ Allowed messaging on selection</span><span>Pulse = message status update</span><span>Ring = successful check</span><span>Drift is decorative</span></div>`}
+        ${view === 'graph' && html`<div class="fc-legend"><span>● Agent</span><span>─ Trusted connection</span><span>┄ Allowed messaging on selection</span><span>Short pulse = queued or failed</span><span>Full trail = delivered or received</span><span>Ring = successful check</span><span>Drift is decorative</span></div>`}
         <div class="fc-pagination">${nodes.filter(n => n.grant?.next_cursor || (n.local ? cursors[connectionKey(localChain, sourcePeer?.conn)]?.local : cursors[connectionKey(localChain, n.conn)]?.remote)).map(n => html`<div key=${n.id}><span>${n.name}</span><button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote','')}>First agents</button>${n.grant?.next_cursor && html`<button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote',n.grant.next_cursor)}>Next agents</button>`}</div>`)}
             ${connections.length > pageSize && html`<button class="btn" disabled=${activePage === 0} onClick=${() => { setPage(activePage-1);setSelection(null); }}>Previous nodes</button><span>Node page ${activePage+1}</span><button class="btn" disabled=${(activePage+1)*pageSize>=connections.length} onClick=${() => {setPage(activePage+1);setSelection(null);}}>Next nodes</button>`}</div>
         <p class="fc-footnote">Search covers loaded pages. Map shows up to 24 matches per network. List shows all loaded matches. A listed agent may be offline.</p>
@@ -779,22 +792,34 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
                 ${selectedConn && html`<button class="btn btn-primary" onClick=${() => onManage(selectedConn)}>Manage memory sharing</button><button class="btn" disabled=${busyChain === selectedConn.remote_chain_id || !enabled} onClick=${() => onPause(selectedConn,!selectedConn.sharing_paused)}>${selectedConn.sharing_paused ? 'Resume connection' : 'Pause connection'}</button><button class="btn btn-danger" disabled=${busyChain === selectedConn.remote_chain_id} onClick=${() => onRevoke(selectedConn)}>Remove trusted connection…</button><p class="fc-footnote">Pause stops sharing and work requests while preserving trust. Removing trust requires pairing again.</p>`}
                 ${selectedNode.local && html`<p class="fc-footnote">Select a connected SAGE to manage its sharing or remove its trusted connection.</p>`}
                 <button class="btn btn-sm" onClick=${() => { setView('graph'); focus(selectedNode, selectedAgent); }}>Focus on map</button><button class="btn btn-sm" onClick=${clearSelection}>Clear selection</button></div>` : html`<div class="fc-inspector-empty"><span class="fc-eyebrow">EXPLORE THE NETWORK</span><h3>Choose a network or agent</h3><p>Each dot is an agent. Select one to see its network and messaging contacts.</p><p>Solid lines show trusted connections. A connection alone does not share memories.</p></div>`}
-            <div class="fc-activity"><h3>Message activity <small>${streamState}</small></h3><p class="fc-footnote">Recent message and reply delivery on this SAGE. Up to 100 records from the last 24 hours.</p>
+            <div class="fc-activity"><h3>Message activity <small>${streamState}</small></h3><p class="fc-footnote">Up to 100 messages and replies from the last 24 hours. Delivery doesn’t confirm a read.</p>
             ${chart && html`<div class="fc-chart">${chart}<small>↑ Incoming · ↓ Outgoing · Latest at right</small></div>`}
-            ${shownActivity.length > 8 && html`<button class="btn btn-sm" aria-expanded=${expandedLog}
-                onClick=${() => expandLog(!expandedLog)}>${expandedLog ? 'Show latest 8' : 'Show all ' + shownActivity.length}</button>`}
-            ${shownActivity.slice(0, expandedLog ? 100 : 8).map(item => {
+            <label class="fc-log-filter">Filter message log
+                <select ref=${logFilter} value=${delivery} onChange=${event => {
+                    chooseDelivery(event.currentTarget.value);
+                    expandLog(false);
+                }}>
+                    ${deliveryFilters.map(([value, label]) => html`<option key=${value} value=${value}>
+                        ${label}${streamState === 'Live' ? ' · ' + (value ? shownActivity.filter(item => item.state === value).length : shownActivity.length) : ''}
+                    </option>`)}
+                </select>
+            </label>
+            ${logRows.length > 8 && html`<button class="btn btn-sm" aria-expanded=${expandedLog}
+                onClick=${() => expandLog(!expandedLog)}>${expandedLog ? 'Show latest 8' : 'Show all ' + logRows.length}</button>`}
+            ${logRows.slice(0, expandedLog ? 100 : 8).map(item => {
                 const inbound = item.direction === 'inbound';
                 const peer = nodes.slice(1).find(n => n.id === item.chain_id);
                 const remoteID = inbound ? item.source : item.target;
                 const agent = peer?.loadedAgents.find(a => remoteID && a.agent_id === remoteID);
                 const network = connections.find(c => c.remote_chain_id === item.chain_id);
                 const pair = activityNodes(item);
-                return html`<div class="fc-activity-row" key=${activityKey(item)}>
+                return html`<div class="fc-activity-row" data-state=${item.state} key=${activityKey(item)}>
                     <strong>${activityLabel(item)}</strong>
                     <small>${inbound ? 'From' : 'To'} ${network.peer_name || 'connected node'} · Network ID · ${item.chain_id}</small>
                     ${pair && html`<small>${agentLabel(pair.source)} → ${agentLabel(pair.target)}</small>`}
-                    <time datetime=${item.at}>${new Date(item.at).toLocaleTimeString()}</time>
+                    <time datetime=${item.at}>${inbound ? 'Received' : item.state === 'delivered' ? 'Delivered' : 'Queued'} · ${new Date(item.at).toLocaleString()}</time>
+                    ${item.state === 'failed' && html`<small>Failure time unavailable.</small>`}
+                    ${network.sharing_paused && html`<small>Connection currently paused</small>`}
                     ${peer ? html`<button class="fc-inspect-traffic" onClick=${() => {
                         inspectTraffic.current = true;
                         setQuery('');
@@ -803,7 +828,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, vi
                         : html`<small>Network on another page</small>`}
                 </div>`;
             })}
-            ${!shownActivity.length && html`<p class="muted">${streamState === 'Live' ? 'No recent activity in this view.' : 'Waiting for activity status…'}</p>`}</div>
+            ${!logRows.length && html`<p class="muted">${streamState !== 'Live' ? 'Waiting for activity status…' :
+                delivery ? 'No recent records with this status.' : 'No recent activity in this view.'}</p>`}</div>
         </aside></div>
         ${tour && Tour && html`<div class="memory-explorer mx-board-overlay">
             <${Tour} board=${board} trigger=${tourTrigger} close=${() => setTour(false)} />

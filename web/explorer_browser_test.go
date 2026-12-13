@@ -280,6 +280,11 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]bool{"auth_required": true, "authenticated": true})
+		case "/v1/dashboard/federation/activity":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "event: federation_activity\ndata: "+`{"items":[{"id":"attempt","chain_id":"south","direction":"outbound","kind":"send","state":"failed","at":"%s"},{"id":"reply","chain_id":"south","direction":"inbound","kind":"result","state":"received","at":"%s"}]}`+"\n\n", time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
 		case "/v1/dashboard/events":
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, ": connected\n\n")

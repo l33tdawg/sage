@@ -421,6 +421,16 @@
     networkBoard.closest("details").open = true;
     const tool = name => [...networkBoard.querySelectorAll("button")].find(el => el.textContent.trim() === name);
     tool("3D").click();
+    const logFilter = await until("federation activity filter", () =>
+      networkBoard.querySelectorAll(".fc-activity-row").length === 2 && networkBoard.querySelector(".fc-log-filter select"));
+    logFilter.value = "failed";
+    logFilter.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("failure time distinguished from queue time", () =>
+      networkBoard.querySelectorAll(".fc-activity-row").length === 1 &&
+      networkBoard.querySelector(".fc-activity-row time").textContent.includes("Queued ·") &&
+      networkBoard.querySelector(".fc-activity-row").textContent.includes("Failure time unavailable"));
+    logFilter.value = "";
+    logFilter.dispatchEvent(new Event("change", { bubbles: true }));
     const satellite = await until("federation lattice", () => networkBoard.querySelectorAll(".fc-core-hit")[1]);
     satellite.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await until("focused network and matched operator", () =>

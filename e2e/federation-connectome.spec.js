@@ -212,6 +212,40 @@ test('a stalled directory stops offering its last confirmed contacts',async({pag
  }
 });
 
+test('queued and failed events stay near the sender and filtering never changes traffic totals', async ({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await openMap(page);
+ await page.getByRole('button',{name:'3D',exact:true}).click();
+ const item={id:'pending',chain_id:'tii',source:'local-0',target:'remote-0',direction:'outbound',kind:'send',state:'pending',at:new Date().toISOString()};
+ const failure={...item,id:'failed',state:'failed',kind:'result'};
+ const arrival={...item,id:'receipt',state:'received',direction:'inbound',source:'remote-0',target:'local-0'};
+ const feed=items=>page.evaluate(items=>window.emitActivity(items),items);
+ await feed([]);
+ await feed([item,failure,arrival,{...item,id:'bad',direction:'inbound'}]);
+ const log=page.locator('.fc-activity');
+ const filter=log.getByLabel('Filter message log');
+ const rows=log.locator('.fc-activity-row');
+ await expect(rows).toHaveCount(3);
+ await expect(page.locator('.fc-pulse-pending path')).toHaveCSS('animation-name','fc-message-at-source');
+ await expect(page.locator('.fc-pulse-failed path')).toHaveCSS('animation-name','fc-message-at-source');
+ await expect(page.locator('.fc-pulse-received path')).toHaveCSS('animation-name','fc-message-flight');
+ await filter.selectOption('failed');
+ await expect(rows).toHaveCount(1);
+ await expect(rows).toContainText('Reply failed');
+ await expect(rows.locator('time')).toContainText('Queued ·');
+ await expect(rows).toContainText('Failure time unavailable');
+ await filter.selectOption('pending');
+ await rows.getByRole('button').focus();
+ await feed([{...item,state:'delivered'},failure,arrival]);
+ await expect(filter).toBeFocused();
+ await expect(log).toContainText('No recent records with this status');
+ await expect(page.locator('.fc-metrics b')).toHaveText(['1 / 2','0','1','2']);
+ await filter.selectOption('delivered');
+ await expect(rows.locator('time')).toContainText('Delivered ·');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ expect(await page.evaluate(()=>window.actions)).toEqual([]);
+});
+
 test('real activity changes pulse; history and reconnect do not; mobile fits',async({page})=>{
  await openMap(page);
  const item={id:'test',chain_id:'tii',source:'local-0',target:'remote-0',direction:'outbound',kind:'send',state:'pending',at:new Date().toISOString()};
