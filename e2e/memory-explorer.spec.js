@@ -5971,7 +5971,7 @@ const waiting = (agent_id) => ({
   enrollment_revision: 0,
   role_revision: 0,
 });
-async function pendingSetup(page) {
+async function pendingSetup(page, activated = null) {
   const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
   const data = {
     ...accessState(
@@ -5998,6 +5998,7 @@ async function pendingSetup(page) {
       new URL(request.url()).pathname + new URL(request.url()).search,
     ]);
     data.agents = data.agents.filter((a) => a.agent_id !== "Mira");
+    if (activated) data.agents.push(activated);
     return r.fulfill({ json: { ok: true, mode: "approve" } });
   });
   await page
@@ -6053,6 +6054,46 @@ test("pending setup never substitutes the first registration after the selected 
   ).toBeVisible();
   await expect(page.getByText("Approve & activate")).toHaveCount(0);
 });
+test("approved registration checks the same ID and drops activity on access change", async ({
+  page,
+}) => {
+  const { target, data, send, writes } = await pendingSetup(page, enrolled);
+  const ids = [];
+  await page.route("**/network/activity?**", (r) => {
+    ids.push(new URL(r.request().url()).searchParams.get("agent"));
+    return r.fulfill({
+      json: ids.length === 1 ? reading(1000, null) : reading(3000, 2000),
+    });
+  });
+  await target.press("Enter");
+  await page.getByRole("button", { name: "Approve & activate" }).press("Enter");
+  const panel = page.getByRole("region", { name: "Active registration" });
+  await expect(panel.locator('[tabindex="-1"]')).toBeFocused();
+  await expect(panel).toContainText("No activity recorded");
+  await panel.getByRole("button", { name: "Check again" }).press("Enter");
+  await expect(panel).toContainText("New activity recorded");
+  expect(ids).toEqual(["Mira", "Mira"]);
+  data.agents = data.agents.filter((a) => a.agent_id !== "Mira");
+  await send("access");
+  await expect(panel).toHaveCount(0);
+  await expect(
+    page
+      .locator(".v23-access-banner")
+      .filter({ hasText: "Agent access may have changed" }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.locator(".v23-access-banner").getByRole("button", { name: "Retry" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("This registration is no longer pending."),
+  ).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(ids).toHaveLength(2);
+});
+
 for (const action of ["approve", "reject", "stale"]) {
   test(
     "pending setup reviews only the requested identity: " + action,

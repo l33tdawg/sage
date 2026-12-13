@@ -2958,6 +2958,19 @@ dialog.mx-import {
   color: var(--muted);
   font-size: 12px;
 }
+.memory-explorer.mx-registration {
+  flex: none;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+  padding: 16px 0;
+}
+.mx-registration h3 {
+  margin: 0 0 8px;
+}
+.mx-registration a {
+  color: var(--text);
+}
+.mx-registration .mx-contact,
 .mx-channels .mx-contact {
   border: 1px solid var(--line);
   border-radius: 12px;

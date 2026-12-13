@@ -87,7 +87,15 @@ async function mcp(binary, n, name, args, identity = {}) {
   );
 }
 
-export async function runStdio(binary, cwd, env, name, args, signal) {
+export async function runStdio(
+  binary,
+  cwd,
+  env,
+  name,
+  args,
+  signal,
+  verifyBoot,
+) {
   const cp = spawn(binary, ["mcp"], {
     cwd,
     env,
@@ -130,6 +138,10 @@ export async function runStdio(binary, cwd, env, name, args, signal) {
         reply = JSON.parse(line.value);
       } while (reply.id !== id);
       if (reply.error) throw Error(name + ": " + reply.error.message);
+      if (verifyBoot && params.name === "sage_inception") {
+        if (reply.result.isError) throw Error("Inception failed");
+        verifyBoot(JSON.parse(reply.result.content[0].text));
+      }
     }
   } finally {
     cp.stdin.end();

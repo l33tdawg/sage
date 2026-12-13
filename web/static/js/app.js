@@ -4,6 +4,7 @@ import { NodeHealth } from './node-health.js?v=1';
 import { TaskStatus } from './task-status.js?v=1';
 import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
+import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { MemoryExplorer } from './memory-explorer.js?v=9';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
@@ -9258,6 +9259,7 @@ function AppV23AccessControl() {
         navigateReview = null,
         onDirectoryChanged = null,
         onReviewQueueChanged = null,
+        reviewEvents = null,
     } = arguments[0] || {};
     const initialRoute = accessControlRouteState(window.location.hash);
     const [queueHash] = useState(() => reviewQueueOnly ? window.location.hash : '');
@@ -9622,9 +9624,20 @@ function AppV23AccessControl() {
         setDisplayNameDraft(selected?.name || '');
     }, [selected?.agent_id, selected?.name]);
 
+    const reviewActive = reviewID !== null && !selected && agents.some(agent =>
+        agent.agent_id === reviewID && agent.enrollment_active === true &&
+        agent.needs_approval === false && agent.needs_reauthorization === false &&
+        agent.status !== 'removed');
+    useLayoutEffect(() => {
+        if (!reviewActive || error || !reviewEvents) return;
+        const invalidate = () => setError('Agent access may have changed. Retry to verify this registration.');
+        const off = ['access', 'agent', 'connection'].map(event => reviewEvents.on(event, invalidate));
+        return () => off.forEach(stop => stop());
+    }, [reviewActive, reviewEvents, error]);
+
     const reviewFocus = useRef(null);
     useLayoutEffect(() => {
-        if (reviewID !== null && !loading && !error) reviewFocus.current?.focus();
+        if (reviewID !== null && !loading) reviewFocus.current?.focus();
     }, [reviewID, loading, error, selected?.agent_id, !!draft]);
 
     // Pending registrations carry a restricted mask until activation. Compare
@@ -10363,7 +10376,17 @@ function AppV23AccessControl() {
     };
 
     if (loading) return html`<div class="v23-access-loading">Loading consensus access policy…</div>`;
-    if (error) return html`<div class="v23-access-banner danger"><strong>Access policy unavailable</strong><span>${error}</span><button class="btn" onClick=${load}>Retry</button></div>`;
+    if (error) return html`<div class="v23-access-banner danger" ref=${reviewFocus} tabIndex=${reviewID !== null ? -1 : undefined}><strong>Access policy unavailable</strong><span>${error}</span><button class="btn" onClick=${load}>Retry</button></div>`;
+    if (reviewActive) return html`
+        <section class="memory-explorer mx-registration" aria-label="Active registration">
+            <div ref=${reviewFocus} tabIndex="-1">
+                <h3>Registration active</h3>
+                <code>${reviewID}</code>
+                <p>In your AI tool, run <code>sage_inception</code> again. Check that it reports this full agent ID.</p>
+            </div>
+            <${AgentActivity} key=${reviewID} id=${reviewID} />
+            <a href="#/network">View all agents</a>
+        </section>`;
     if (reviewID !== null && !selected) return html`
         <div class="v23-access-banner warning" role="status" ref=${reviewFocus} tabIndex="-1">
             <strong>This registration is no longer pending.</strong>
@@ -12322,7 +12345,7 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
             </div>
 
             <${AppV23AccessControl} reviewQueueOnly=${true} navigateReview=${navigateReview} onDirectoryChanged=${loadAgents}
-                onReviewQueueChanged=${setPendingReviewIDs} />
+                reviewEvents=${sse} onReviewQueueChanged=${setPendingReviewIDs} />
 
             <${FederatedAgentDirectory} />
 

@@ -9,9 +9,10 @@ import { denseScene, fixture } from "./explorer-scene.mjs";
 import { observeReady, probe } from "./atlas-startup.mjs";
 
 const [, , bundle, count] = process.argv;
-const headless = count === "browser-contact";
+const activity = ["activity", "browser-activity"].includes(count);
+const headless = ["browser-contact", "browser-activity"].includes(count);
 let browser;
-const contact = headless || count === "contact";
+const contact = activity || headless || count === "contact";
 const guide = contact || count === "guide";
 const populated = count === "populated";
 const returning = count === "returning" || populated;
@@ -31,7 +32,7 @@ if (
   (!startup && ![250, 500].includes(size))
 )
   throw Error(
-    "Expected profiling .app path and startup, guide, contact, browser-contact, returning, populated, 250 or 500 on macOS",
+    "Expected profiling .app path and startup, guide, contact, browser-contact, activity, browser-activity, returning, populated, 250 or 500 on macOS",
   );
 const contents = resolve(bundle, "Contents");
 const field = (key) =>
@@ -88,8 +89,8 @@ try {
       );
     return client.env;
   }
-  let started = false,
-    registered = false;
+  let expectedCall = "first",
+    registeredID;
   const report = await reserve(async (req, res) => {
     if (
       req.method !== "POST" ||
@@ -107,8 +108,8 @@ try {
           .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
           .end();
       }
-      if (contact && body === "first" && !started) {
-        started = true;
+      if (contact && expectedCall && body === expectedCall) {
+        expectedCall = null;
         progress = "MCP " + body;
         const {
           SAGE_PROVIDER,
@@ -130,24 +131,42 @@ try {
             SAGE_PROJECT,
             SAGE_IDENTITY_PATH,
           },
-          "sage_inception",
-          {},
+          body === "first" ? "sage_inception" : "sage_recall",
+          body === "first" ? {} : { query: "inventory", scope: "local" },
           controller.signal,
+          body === "first"
+            ? undefined
+            : (boot) => {
+                if (
+                  boot.agent_id !== registeredID ||
+                  !["awakened", "inception_complete"].includes(boot.status) ||
+                  boot.memory_access === "temporarily_unavailable"
+                )
+                  throw Error("Unconfirmed identity");
+              },
         ).catch(() => {
           throw Error("MCP call failed: " + body);
         });
-        if (
+        if (body === "first") {
+          if (
+            result.error ||
+            typeof result.agent_id !== "string" ||
+            !result.agent_id ||
+            result.status !== "pending_review" ||
+            result.approval_required !== true
+          )
+            throw Error("Expected a pending registration on the fresh profile");
+          registeredID = result.agent_id;
+          if (activity) expectedCall = "recall";
+        } else if (
           result.error ||
-          typeof result.agent_id !== "string" ||
-          !result.agent_id ||
-          result.status !== "pending_review" ||
-          result.approval_required !== true
+          !Array.isArray(result.memories) ||
+          !result.recall_mode
         )
-          throw Error("Expected a pending registration on the fresh profile");
-        registered = true;
+          throw Error("Recall failed");
         return res
           .writeHead(200, { "Access-Control-Allow-Origin": "http://" + rest })
-          .end(JSON.stringify({ id: result.agent_id }));
+          .end(JSON.stringify({ id: registeredID }));
       }
       res
         .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
@@ -209,7 +228,7 @@ try {
       source.replace(
         "</body>",
         () =>
-          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)},${contact})</script></body>`,
+          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)},${contact},${activity})</script></body>`,
       ),
     );
   }
@@ -271,7 +290,7 @@ try {
   process.once("SIGTERM", cancel);
   const timeout = () =>
     done.reject(Error("Native profile timeout: " + progress));
-  timer = setTimeout(timeout, populated ? 900000 : 45000);
+  timer = setTimeout(timeout, populated ? 900000 : activity ? 90000 : 45000);
   if (returning) {
     openShell();
     expectedID = await Promise.race([seeded.promise, done.promise]);
@@ -307,8 +326,12 @@ try {
     }
     await page.goto(origin + "/ui/");
     await done.promise;
-    if (!registered) throw Error("Missing MCP contact");
-    console.log("Chromium pending registration verified");
+    if (!registeredID || expectedCall) throw Error("Missing MCP contact");
+    console.log(
+      activity
+        ? "Chromium approval and activity verified"
+        : "Chromium pending registration verified",
+    );
   } else if (startup) {
     // Never wait indefinitely for an SSCP transition after the page has
     // finished reporting. A late observation cannot measure this run.
@@ -324,7 +347,8 @@ try {
     }, done.reject);
     const result = await done.promise;
     if (guide) await checkConfig();
-    if (contact && !registered) throw Error("Missing MCP contact");
+    if (contact && (!registeredID || expectedCall))
+      throw Error("Missing MCP contact");
     const received = result[0].received;
     if (!ready || ready.observed > received)
       throw Error("Missed daemon readiness");

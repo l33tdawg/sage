@@ -64,7 +64,7 @@ export async function observeReady(home, origin, start, signal) {
 // Serialized into a temporary dashboard entry page. The returning-user
 // fixture uses the app's own submission and receipt checks in the first
 // launch. No endpoint overrides or production timing hooks.
-export async function probe(report, mode, count, project, contact) {
+export async function probe(report, mode, count, project, contact, activity) {
   fetch(report, { method: "POST", credentials: "omit", body: "document" });
   const post = (stage, ms, id) =>
     fetch(report, {
@@ -303,6 +303,50 @@ export async function probe(report, mode, count, project, contact) {
         const q = find(".review-queue-only");
         return q?.textContent.includes(id) && q.querySelector("h3");
       });
+      if (activity) {
+        stage = "approve exact registration";
+        const visible = (el) => {
+          el?.scrollIntoView({ block: "center" });
+          return el;
+        };
+        const approve = await wait(() =>
+          visible(button("Approve & activate", find(".review-queue-only"))),
+        );
+        if (
+          !find("#v23-agent-name-identity")?.textContent.includes(
+            " · " + id + ".",
+          )
+        )
+          throw Error("identity");
+        approve.click();
+        stage = "activity baseline";
+        await wait(
+          () =>
+            find(".mx-registration code")?.textContent === id &&
+            visible(find(".mx-registration .mx-contact details")),
+        );
+        stage = "recall";
+        const response = await fetch(report, {
+          method: "POST",
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          body: "recall",
+        }).then((r) => r.json());
+        if (response.id !== id) throw Error("identity");
+        stage = "later activity";
+        (
+          await wait(() =>
+            visible(button("Check again", find(".mx-registration"))),
+          )
+        ).click();
+        await wait(
+          () =>
+            find(".mx-registration code")?.textContent === id &&
+            find(".mx-registration .mx-contact strong")?.textContent ===
+              "New activity recorded" &&
+            visible(find(".mx-registration .mx-contact strong")),
+        );
+      }
       return post("guide", performance.now() - began);
     } else button("Done").click();
     stage = "return";

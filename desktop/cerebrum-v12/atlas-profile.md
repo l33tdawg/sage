@@ -168,6 +168,25 @@ This does not exercise Cursor itself, approval or subsequent activity.
 the attempted native runs; the setup interaction timed out. Rerun on an
 unlocked Mac before claiming native coverage.
 
+### Approval and activity
+
+```sh
+node web/testdata/atlas-native.mjs "/path/to/Applications/SAGE Native Preview.app" browser-activity
+node web/testdata/atlas-native.mjs "/path/to/Applications/SAGE Native Preview.app" activity
+```
+
+These modes continue from the pending review and approve only the test
+identity inside the disposable profile. The runner checks the selected ID
+before approval and on the active registration, waits for a baseline, and
+starts a second stdio session. It checks the ID and readiness returned by
+`sage_inception` before requesting a local `sage_recall`. **Check again** must
+show newer activity for that same ID. This verifies a successful lookup,
+not a nonempty result or attribution of the timestamp to a specific call.
+
+On December 13, 2026 **browser-activity** passed in headless Chromium with
+the bundled daemon and checkout UI. Native **activity**, VoiceOver and an
+installed release with embedded assets remain unverified.
+
 ### Returning to a committed task
 
 ```sh
