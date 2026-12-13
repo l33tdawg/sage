@@ -262,15 +262,67 @@ function uptime(raw, elapsed) {
   );
 }
 
-function ValidatorList({ rows }) {
+function ValidatorChanges({ height }) {
+  const before = String(BigInt(height) - 1n);
+  const [result, set] = useState(null);
+  const pending = useRef(null);
+  useLayoutEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
+  async function compare() {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const deadline = setTimeout(() => controller.abort(), 10000);
+    set({ loading: true });
+    async function snapshot(at) {
+      const response = await fetch("/v1/dashboard/chain/validators?height=" + at, {
+        signal: controller.signal, cache: "no-store", redirect: "error",
+      });
+      if (!response.ok) throw Error();
+      const data = project("validators", await response.json());
+      if (data.height !== at) throw Error();
+      return new Map(data.rows.map(row => [row.id, row.power]));
+    }
+    try {
+      const [old, next] = await Promise.all([snapshot(before), snapshot(height)]);
+      if (controller.signal.aborted) throw Error();
+      const rows = [];
+      for (const id of new Set([...old.keys(), ...next.keys()])) {
+        if (old.get(id) === next.get(id)) continue;
+        const change = !old.has(id) ? "Added" : !next.has(id) ? "Removed" : "Voting power";
+        rows.push({ id, change: change + " · " + (old.get(id) || "Not listed") + " → " +
+          (next.get(id) || "Not listed") });
+      }
+      set({ rows });
+    } catch {
+      controller.abort();
+      if (pending.current === controller) set({ unavailable: true });
+    } finally {
+      clearTimeout(deadline);
+    }
+  }
+  return html`<div class="nh-changes">
+    <button onClick=${compare}>Compare voting power · #${before} and #${height}</button>
+    <p role="status">${!result ? "Check which validators joined, left or changed voting power."
+      : result.loading ? "Checking both validator lists…"
+      : result.unavailable ? "Couldn’t verify both lists. This SAGE may not have both heights available."
+      : result.rows.length ? "Changes between these lists: " + result.rows.length + ". This includes all changes at this height. The lists do not show who signed."
+      : "The same validators had the same voting power at both heights."}</p>
+    ${result?.rows?.length > 0 && html`<${ValidatorList} rows=${result.rows} changes />`}
+  </div>`;
+}
+
+function ValidatorList({ rows, changes }) {
   const [query, search] = useState("");
   const [limit, show] = useState(20);
   const term = query.trim().toLowerCase();
   const matches = term ? rows.filter((row) => row.id.includes(term)) : rows;
   return html`<details class="nh-validators">
-    <summary>Inspect validators</summary>
+    <summary>${changes ? "Inspect changes" : "Inspect validators"}</summary>
     <label
-      >Find a validator by ID
+      >${changes ? "Find a changed validator by ID" : "Find a validator by ID"}
       <input
         type="search"
         value=${query}
@@ -285,7 +337,7 @@ function ValidatorList({ rows }) {
       >${matches.length ? "Showing " + Math.min(limit, matches.length) + " of " + matches.length : "No matching validators"}</small
     >
     <ul>
-      ${matches.slice(0, limit).map((row) => html`<li key=${row.id}><code>${row.id}</code><small>Voting power · ${row.power}</small></li>`)}
+      ${matches.slice(0, limit).map((row) => html`<li key=${row.id}><code>${row.id}</code><small>${row.change || "Voting power · " + row.power}</small></li>`)}
     </ul>
     ${matches.length > limit && html`<button onClick=${() => show(limit + 20)}>Show more validators</button>`}
   </details>`;
@@ -381,6 +433,7 @@ export function NodeHealth({
       ${v ? compareRoster(targetHeight, v.height) : missing(validators)}
       ${v && "See Quorum and nodes below for voting power."}
     </p>`}
+    ${targetHeight && v && html`<${ValidatorChanges} key=${targetHeight} height=${targetHeight} />`}
     <div class="nh-summary">
       <div>
         <strong role="status">${status}</strong>

@@ -6296,6 +6296,63 @@ async function healthPanel(page) {
   return { trigger, panel, data, refresh, send };
 }
 
+test("executed validator proposals compare only exact height pairs and discard unavailable history", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 780 });
+  const { panel, send } = await healthPanel(page);
+  const id = "f".repeat(32);
+  let operation = "domain_reassign";
+  await page.route("**/dashboard/governance/proposals/" + id, r => r.fulfill({ json: {
+    proposal: { proposal_id: id, operation, status: "executed", executed_height: 500 },
+  } }));
+  let mode = "ok";
+  const row = (key, power) => ({ agent_id: key.repeat(64), voting_power: power });
+  await page.route("**/dashboard/chain/validators?height=*", r => {
+    const height = new URL(r.request().url()).searchParams.get("height");
+    const before = height === "501";
+    if (mode === "denied" && before) return r.fulfill({ status: 403 });
+    return r.fulfill({ json: {
+      block_height: mode === "stale" ? "544" : height,
+      count: 3, total_voting_power: before ? "23" : "24",
+      validators: [row("a", "10"), row("b", before ? "6" : "7"), row(before ? "c" : "d", "7")],
+    } });
+  });
+  await page.evaluate(id => {
+    window.feed.onopen();
+    window.feed.dispatchEvent(new MessageEvent("governance", {
+      data: JSON.stringify({ data: { action: "propose", proposal_id: id } }),
+    }));
+  }, id);
+  await page.locator(".mx-live-toggle").press("Enter");
+  await page.getByText("Check proposal status").press("Enter");
+  await expect(page.getByText("Transfer domain ownership")).toBeVisible();
+  const check = page.getByRole("button", { name: "Check voting power · #502" });
+  await expect(check).toHaveCount(0);
+  operation = "update_power";
+  await page.getByText("Refresh status").click();
+  await check.press("Enter");
+  await expect(panel).toContainText("Voting power may have changed again");
+  const compare = panel.getByRole("button", { name: "Compare voting power · #501 and #502" });
+  await compare.press("Enter");
+  await panel.getByText("Inspect changes").press("Enter");
+  const changes = panel.locator(".nh-changes");
+  await expect(changes.locator("li")).toHaveCount(3);
+  await expect(changes).toContainText("Voting power · 6 → 7");
+  await expect(changes).toContainText("Removed · 7 → Not listed");
+  await expect(changes).toContainText("Added · Not listed → 7");
+  await expect(changes).not.toContainText("a".repeat(64));
+  await changes.getByLabel("Find a changed validator by ID").fill("c".repeat(64));
+  await expect(changes.locator("li")).toHaveCount(1);
+  await expect(changes).toContainText("Removed · 7 → Not listed");
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  for (mode of ["stale", "denied"]) {
+    await compare.press("Enter");
+    await expect(changes).toContainText("Couldn’t verify both lists");
+    await expect(changes.locator("li")).toHaveCount(0);
+  }
+  await send("access");
+  await expect(panel).toHaveCount(0);
+});
+
 test("live validator change compares the scheduled height with fresh voting power", async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 780 });
   const { panel, data, refresh, send } = await healthPanel(page);

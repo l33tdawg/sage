@@ -122,3 +122,39 @@ func TestChainValidatorsRequiresCompleteSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestChainValidatorsAtExactHeight(t *testing.T) {
+	const requested = "9007199254740993"
+	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		height := r.URL.Query().Get("height")
+		if height != requested && height != "15" {
+			t.Errorf("unexpected RPC height %q", height)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
+			"block_height": requested, "total": "1",
+			"validators": []map[string]any{{
+				"pub_key":      map[string]string{"value": base64.StdEncoding.EncodeToString(make([]byte, 32))},
+				"voting_power": "7",
+			}},
+		}})
+	}))
+	defer rpc.Close()
+	h := &DashboardHandler{CometBFTRPC: rpc.URL}
+	for _, height := range []string{requested, "15", "0", "01", "-1", "", "5&height=7", "9223372036854775808"} {
+		rr := httptest.NewRecorder()
+		h.handleChainValidators(rr, httptest.NewRequest(http.MethodGet, "/v1/dashboard/chain/validators?height="+height, nil))
+		var data struct {
+			Height     string `json:"block_height"`
+			Validators []json.RawMessage
+			Error      string
+		}
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &data))
+		if height == requested {
+			require.Equal(t, requested, data.Height)
+			require.Len(t, data.Validators, 1)
+		} else {
+			require.NotEmpty(t, data.Error, height)
+			require.Empty(t, data.Validators)
+		}
+	}
+}

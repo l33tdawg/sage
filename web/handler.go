@@ -5461,10 +5461,22 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 	// Bounded to 50 pages (5000 validators) so a misbehaving RPC can't loop us.
 	var collected []cometVal
 	var total int
-	var height string
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		fail("invalid validator query")
+		return
+	}
+	height := query.Get("height")
+	if query.Has("height") {
+		n, err := strconv.ParseInt(height, 10, 64)
+		if len(query["height"]) != 1 || err != nil || n < 1 || strconv.FormatInt(n, 10) != height {
+			fail("invalid validator height")
+			return
+		}
+	}
 	for page := 1; page <= 50; page++ {
 		url := cometRPC + "/validators?per_page=100&page=" + strconv.Itoa(page)
-		if page > 1 {
+		if height != "" {
 			// A block may commit between pages. Never combine different sets.
 			url += "&height=" + height
 		}
@@ -5494,7 +5506,10 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 			return
 		}
 		if page == 1 {
-			total, height = size, result.Height
+			total = size
+			if height == "" {
+				height = result.Height
+			}
 			if total > 100 || height != "" {
 				n, err := strconv.ParseInt(height, 10, 64)
 				if err != nil || n < 1 || strconv.FormatInt(n, 10) != height {

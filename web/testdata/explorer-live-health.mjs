@@ -38,6 +38,20 @@ export async function exerciseHealth(node, restart) {
   await expect(panel.locator(".nh-validators code")).toHaveText(id);
   await expect(metric("Total voting power")).toHaveText(validator.voting_power);
   await expect(metric("Validators")).toHaveText("1");
+  // Ask for a different set than the default live one. A server ignoring the
+  // height would appear correct if we checked only the public key or power.
+  const previous = String(BigInt(height) - 1n);
+  const historical = await read("/validators?height=" + previous);
+  const snapshot = await page.evaluate(async at => {
+    const response = await fetch("/v1/dashboard/chain/validators?height=" + at, { cache: "no-store" });
+    return response.json();
+  }, previous);
+  expect(historical.block_height).toBe(previous);
+  expect(snapshot.block_height).toBe(previous);
+  expect(snapshot.validators.map(v => [v.agent_id, v.voting_power])).toEqual(
+    historical.validators.map(v => [Buffer.from(v.pub_key.value, "base64").toString("hex"), v.voting_power]),
+  );
+  console.log("Verified historical validator identities and power at #" + previous);
   // During startup a final block can land between polls. Match one
   // complete reading rather than mixing a height and hash from two blocks.
   await expect

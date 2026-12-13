@@ -92,7 +92,7 @@ const proposalKinds = new Map([
 
 // The notification identifies a record to check, not its outcome. Keep only
 // reviewed display fields from the operator read, never the proposal payload.
-function ProposalStatus({ id, label }) {
+function ProposalStatus({ id, label, rosterAction }) {
   const [result, show] = useState(null);
   const request = useRef(null);
   useLayoutEffect(() => () => request.current?.abort(), []);
@@ -107,9 +107,12 @@ function ProposalStatus({ id, label }) {
       const status = proposalStates.get(proposal?.status);
       const height = proposal?.executed_height;
       if (!status || proposal.proposal_id !== id) throw Error("Unverified proposal");
+      const executed = proposal.status === "executed" && Number.isSafeInteger(height) && height > 0 ? height : null;
       show({
         status, operation: proposalKinds.get(proposal.operation) || "Governance change",
-        executed: proposal.status === "executed" && Number.isSafeInteger(height) && height > 0 ? height : null,
+        executed,
+        scheduled: executed && ["add_validator", "remove_validator", "update_power"].includes(proposal.operation)
+          ? String(BigInt(executed) + 2n) : null,
         checked: new Date().toLocaleTimeString(),
       });
     } catch {
@@ -130,12 +133,16 @@ function ProposalStatus({ id, label }) {
         : html`<dl>
           <dt>${result.operation}</dt><dd>${result.status}</dd>
           ${result.executed && html`<dt>Execution block</dt><dd>#${result.executed}</dd>`}
+          ${result.scheduled && html`<dt>Scheduled voting change</dt><dd>#${result.scheduled}</dd>`}
           <dt>Proposal ID</dt><dd><code>${id}</code></dd>
           <dt>Checked on this SAGE</dt><dd>${result.checked}</dd>
         </dl>`}
     </div>
     <small>Checked separately from the notification. This record can lag behind the chain. Execution and activation can happen at different blocks.</small>
-    <button type="button" onClick=${check}>Refresh status</button>
+    <div class="mx-row">
+      <button type="button" onClick=${check}>Refresh status</button>
+      ${result?.scheduled && rosterAction(result.scheduled)}
+    </div>
   </details>`;
 }
 
@@ -245,14 +252,17 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
     const record = records.get(e.key);
     return record ? "Memory committed · " + filingLabel(record) : e.label;
   };
+  function rosterAction(height) {
+    if (!checkRoster) return null;
+    return html`<button type="button" aria-label=${"Check voting power · #" + height}
+      onClick=${event => {
+        rosterOpener.current = event.currentTarget;
+        event.currentTarget.focus({ preventScroll: true });
+        checkRoster(height);
+      }}>Check voting power</button>`;
+  }
   function action(e) {
-    if (expanded && e.block?.effective && checkRoster)
-      return html`<button type="button" aria-label=${"Check voting power · #" + e.block.effective}
-        onClick=${event => {
-          rosterOpener.current = event.currentTarget;
-          event.currentTarget.focus({ preventScroll: true });
-          checkRoster(e.block.effective);
-        }}>Check voting power</button>`;
+    if (expanded && e.block?.effective) return rosterAction(e.block.effective);
     const messages = e.group === "Messages";
     if (!expanded || !snapshot || (!messages && !e.taskID && !records.has(e.key))) return null;
     const label = e.taskID ? "View ownership" : messages ? "Search near this time" : "View source trail";
@@ -312,11 +322,11 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
           <b>${e.group}</b><span>${describe(e)}${action(e)}</span>
           ${expanded && e.block && blockDetails(e.block)}
           ${expanded && e.block?.proposals.map(({ id, label }, i) =>
-            html`<${ProposalStatus} key=${id} id=${id}
+            html`<${ProposalStatus} rosterAction=${rosterAction} key=${id} id=${id}
               label=${e.block.proposals.length > 1 ? (i + 1) + ". " + label : label} />`)}
           ${expanded && e.block?.more && e.block.proposals.length > 0 &&
             html`<small class="mx-live-block">Only the first eight proposal actions are shown.</small>`}
-          ${expanded && e.proposalID && html`<${ProposalStatus} id=${e.proposalID} />`}
+          ${expanded && e.proposalID && html`<${ProposalStatus} rosterAction=${rosterAction} id=${e.proposalID} />`}
         </li>`)}
       </ol>
       ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}

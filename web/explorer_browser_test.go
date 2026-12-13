@@ -133,6 +133,10 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 			fmt.Fprint(w, `{"result":{"n_txs":"0"}}`)
 			return
 		case "/validators":
+			if r.URL.Query().Get("height") == "375" {
+				fmt.Fprint(w, `{"result":{"block_height":"375","total":"1","validators":[{"pub_key":{"value":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"voting_power":"12"}]}}`)
+				return
+			}
 			fmt.Fprint(w, `{"result":{"block_height":"376","total":"1","validators":[{"pub_key":{"value":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},"voting_power":"21"}]}}`)
 			return
 		}

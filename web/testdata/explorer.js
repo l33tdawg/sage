@@ -1682,6 +1682,15 @@
         .every(text => proposal.parentElement.textContent.includes(text)));
     if (/private proposal reason|private target|private proposer/.test(feed.textContent))
       throw Error("Unnecessary proposal fields in live activity");
+    const proposalRoster = proposal.parentElement.querySelector('[aria-label="Check voting power · #376"]');
+    proposalRoster.click();
+    (await until("compare activation heights", () => find(".nh-changes button"))).click();
+    (await until("changed validator list", () => find(".nh-changes summary"))).click();
+    await until("power at scheduled height", () =>
+      find(".nh-changes li")?.textContent.includes("Voting power · 12 → 21"));
+    find(".mx-health header button:last-child").click();
+    await until("return to proposal status", () =>
+      document.activeElement === proposalRoster && !find(".mx-health"));
     proposal.click();
     const liveTaskButton = await until("live task notification", () =>
       feed.querySelector('[aria-label^="View ownership"]'),

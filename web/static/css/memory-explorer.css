@@ -2705,6 +2705,10 @@ dialog.mx-health {
   padding-block: 7px;
   border-top: 1px solid var(--rule);
 }
+.mx-health > p[role="status"], .nh-changes {
+  padding: 10px 20px 0;
+}
+.nh-changes button { max-width: 100%; white-space: normal; }
 .nh-validators {
   margin-top: 12px;
 }
