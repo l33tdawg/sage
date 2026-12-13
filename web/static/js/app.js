@@ -11,6 +11,7 @@ import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
+import { ExplorerTour } from './memory-tour.js?v=3';
 import { MemoryExplorer } from './memory-explorer.js?v=12';
 import { Evidence, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
@@ -20078,7 +20079,7 @@ function FederationPage({ navigation, target, sse } = {}) {
                 <summary>
                     <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
                 </summary>
-                <${FederationConnectome} LocalMessages=${LocalAgentMessages} sse=${sse}
+                <${FederationConnectome} Tour=${ExplorerTour} LocalMessages=${LocalAgentMessages} sse=${sse}
                     connections=${liveConns} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
                     enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
                     onManage=${conn => {

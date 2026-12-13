@@ -6422,6 +6422,34 @@ async function openSharingEditor(
   return { button, writes, withdraw: () => (offered = false) };
 }
 
+test("network tour fits a narrow screen and returns to the unchanged board", async ({ page }) => {
+  const { writes } = await openSharingEditor(page, []);
+  await page.setViewportSize({ width: 360, height: 560 });
+  await page.locator("summary").filter({ hasText: "Explore agents" }).click();
+  const board = page.locator(".fed-connectome");
+  await board.getByRole("button", { name: "List", exact: true }).click();
+  await board.getByRole("searchbox").fill("south");
+  const start = board.getByRole("button", { name: "Network tour" });
+  await start.press("Enter");
+  const coach = board.locator(".mx-coach");
+  for (const name of ["Choose how", "Who can find", "Check the connection", "Choose a network", "Read recent"]) {
+    await expect(coach.locator("h2")).toContainText(name);
+    await expect.poll(() => coach.evaluate(card => {
+      const box = card.getBoundingClientRect();
+      const spot = card.parentElement.querySelector(".mx-spot").getBoundingClientRect();
+      return box.left >= 0 && box.top >= 0 && box.right <= innerWidth + 1 &&
+        box.bottom <= innerHeight + 1 && card.scrollWidth <= card.clientWidth + 1 &&
+        spot.width > 0 && spot.height > 0 &&
+        (spot.bottom <= box.top || spot.top >= box.bottom || spot.right <= box.left || spot.left >= box.right);
+    })).toBe(true);
+    await coach.locator(".mx-primary").press("Enter");
+  }
+  await expect(start).toBeFocused();
+  await expect(board.getByRole("searchbox")).toHaveValue("south");
+  await expect(board.getByRole("button", { name: "List", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(writes).toEqual([]);
+});
+
 test("federation board sends reviewed operator notes only to the selected local ID", async ({ page }) => {
   const { writes } = await openSharingEditor(page, []);
   const agent = { agent_id: "birch", name: "Birch", provider: "codex" };
@@ -6471,7 +6499,30 @@ test("federation board sends reviewed operator notes only to the selected local 
   await entries.last().press("Enter");
   await expect(start).toHaveCount(0);
   await expect(board.locator(".fc-inspector")).toContainText("Operator notes stay on this SAGE");
-  await board.locator(".fc-contacts > summary").click();
+  const tour = board.getByRole("button", { name: "Network tour" });
+  await tour.press("Enter");
+  const coach = board.locator(".mx-tour");
+  await coach.getByText("Practice sharing safely", { exact: false }).press("Enter");
+  await expect(board.locator(".mx-practice h2")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(tour).toBeFocused();
+  await tour.press("Enter");
+  const next = coach.getByRole("button", { name: "Next" });
+  await next.press("Enter");
+  await expect(coach).toContainText("only changes your view");
+  await next.press("Enter");
+  await expect(coach).toContainText("Sharing can still be paused");
+  await next.press("Enter");
+  await expect(coach).toContainText("what this SAGE kept");
+  await next.press("Enter");
+  await expect(coach).toContainText("apply to the whole connection");
+  await page.keyboard.press("ArrowLeft");
+  await coach.getByText("Go to messaging contacts").press("Enter");
+  const summary = board.locator(".fc-contacts > summary");
+  await expect(summary).toBeFocused();
+  expect(messages).toEqual([]);
+  expect(writes).toEqual([]);
+  await summary.press("Enter");
   const conversation = board.getByRole("button", { name: "View conversation" });
   await conversation.press("Enter");
   const remote = board.locator(".mx-evidence");

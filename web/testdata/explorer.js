@@ -409,7 +409,18 @@
     await until("remote address only", () =>
       networkBoard.querySelector(".fc-inspector").textContent.includes("Operator notes stay") &&
       !tool("Message local agent"));
-    networkBoard.querySelector(".fc-contacts").open = true;
+    const networkTour = tool("Network tour");
+    networkTour.focus();
+    networkTour.click();
+    await until("network tour open", () => networkBoard.querySelector(".mx-tour[open] .mx-primary"));
+    for (const title of ["Who can find my agents?", "Check the connection", "Who can exchange messages?"]) {
+      networkBoard.querySelector(".mx-tour .mx-primary").click();
+      await until(title, () => networkBoard.querySelector(".mx-coach h2")?.textContent === title);
+    }
+    networkBoard.querySelector(".mx-tour .mx-try").click();
+    const contactSummary = networkBoard.querySelector(".fc-contacts > summary");
+    await until("tour hands focus to contacts", () => document.activeElement === contactSummary);
+    contactSummary.click();
     const viewConversation = await until("eligible local contact", () => tool("View conversation"));
     viewConversation.focus();
     viewConversation.click();

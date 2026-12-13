@@ -238,7 +238,7 @@ function Traffic({ items }) {
     </svg>`;
 }
 
-export function FederationConnectome({ LocalMessages, sse, connections, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
+export function FederationConnectome({ Tour, LocalMessages, sse, connections, statuses, localChain, localName, enabled, onManage, onPause, onRevoke, busyChain }) {
     const html = window.html;
     const { useState, useEffect, useRef, useMemo } = preactHooks;
     const [directories, setDirectories] = useState({});
@@ -272,6 +272,8 @@ export function FederationConnectome({ LocalMessages, sse, connections, statuses
     const [motionOn, setMotionOn] = useState(true);
     const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const board = useRef();
+    const tourTrigger = useRef();
+    const [tour, setTour] = useState(false);
     const [visible, setVisible] = useState(true);
     useEffect(() => {
         if (!window.IntersectionObserver) return;
@@ -284,7 +286,7 @@ export function FederationConnectome({ LocalMessages, sse, connections, statuses
     const [mapFocused, setMapFocused] = useState(false);
     const [ambientTime, setAmbientTime] = useState(0);
     const ambientClock = useRef(0);
-    const ambientRunning = visible && motionOn && !reducedMotion && enabled && view === 'graph' && !agentHovered && !mapFocused && !mapDragging;
+    const ambientRunning = visible && !tour && motionOn && !reducedMotion && enabled && view === 'graph' && !agentHovered && !mapFocused && !mapDragging;
     useEffect(() => {
         const media = window.matchMedia('(prefers-reduced-motion: reduce)');
         const changed = () => setReducedMotion(media.matches);
@@ -411,6 +413,9 @@ export function FederationConnectome({ LocalMessages, sse, connections, statuses
     const selectedNode = nodes.find(n => n.id === selection?.nodeID);
     const selectedAgent = selectedNode?.agents.find(a => a.agent_id === selection?.agentID);
     const missingAgent = !!selection?.agentID && !selectedAgent;
+    useEffect(() => {
+        if (missingAgent || (selection && !selectedNode)) setTour(false);
+    }, [missingAgent, selection, !!selectedNode]);
     const selectedConn = !missingAgent && selectedNode?.conn;
     const groups = useMemo(() => messagingGroups(enabled, remoteNodes, selection, localNode),
         [enabled, directories, selection, localNode.id, localNode.name, connections, activePage]);
@@ -529,6 +534,7 @@ export function FederationConnectome({ LocalMessages, sse, connections, statuses
                     aria-pressed=${mode === (view === 'list' ? 'List' : spatial ? '3D' : 'Map')}
                     onClick=${() => changeView(mode)}>${mode}</button>`)}
             </div>
+            ${Tour && html`<button class="btn" ref=${tourTrigger} onClick=${() => setTour(true)}>Network tour</button>`}
             <span class="muted">${connections.length} trusted ${connections.length === 1 ? 'node' : 'nodes'} · ${nodes.reduce((n, node) => n + node.loadedAgents.length, 0)} agents loaded</span>
         </div>
         <div class="fc-directory-scope">
@@ -644,6 +650,10 @@ export function FederationConnectome({ LocalMessages, sse, connections, statuses
             ${chart && html`<div class="fc-chart">${chart}<small>↑ Incoming · ↓ Outgoing · Latest at right</small></div>`}
             ${shownActivity.slice(0,8).map(item => { const e = activityNodes(item); return html`<div class="fc-activity-row" key=${item.id}><strong>${activityLabel(item)}</strong><small>${e ? `${agentLabel(e.source)} → ${agentLabel(e.target)}` : `${item.direction === 'inbound' ? 'From' : 'To'} ${connections.find(c => c.remote_chain_id === item.chain_id)?.peer_name || 'connected node'}`}</small><time>${new Date(item.at).toLocaleTimeString()}</time></div>`; })}
             ${!shownActivity.length && html`<p class="muted">${streamState === 'Live' ? 'No recent activity in this view.' : 'Waiting for activity status…'}</p>`}</div>
-        </aside></div>${notice && html`<p role="status">${notice}</p>`}
+        </aside></div>
+        ${tour && Tour && html`<div class="memory-explorer mx-board-overlay">
+            <${Tour} board=${board} trigger=${tourTrigger} close=${() => setTour(false)} />
+        </div>`}
+        ${notice && html`<p role="status">${notice}</p>`}
     </section>`;
 }

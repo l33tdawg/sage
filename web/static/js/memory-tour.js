@@ -182,6 +182,38 @@ function place(dialog, element) {
   });
 }
 
+// Follow the current board without selecting a different network, opening
+// message content or activating a control that could change access.
+function networkSteps(root) {
+  const steps = [];
+  function add(selector, title, body, action) {
+    const element = root.querySelector(selector);
+    if (element) steps.push({ element, title, body, action });
+  }
+  add(".fc-view-switch", "Choose how to explore",
+    "In 3D, select a network to fly in. Select empty space to pull back. List shows every loaded match, including agents that don’t fit on the map.");
+  add(".fc-directory-scope select", "Who can find my agents?",
+    "Pick a network to see which of your agents it lists. Switching networks here only changes your view. Being listed doesn’t let anyone read memories.");
+  add(".fc-metrics", "Check the connection",
+    "Reachable means a recent check succeeded. Sharing can still be paused. Incoming and outgoing count recent deliveries on this SAGE, not everything stored on the other network.");
+  add(".fc-inspector-empty", "Choose a network or agent",
+    "Select a network to check its identity and sharing rules. Select an agent to see who can exchange messages. Take this tour again with a selection for help with those controls.");
+  add(".fc-vitals", "Check who runs this network",
+    "Compare the network ID with the one its operator gives you. A familiar name or address alone doesn’t identify a network.");
+  add(".fc-local-messages > .btn-primary", "Send a note as yourself",
+    "Operator notes stay on this SAGE. Check the local agent’s full ID before sending. Received and sent history can include exchanges with other networks.");
+  add(".fc-contacts > summary", "Who can exchange messages?",
+    root.querySelector(".fc-scope")
+      ? "Both networks must allow messaging. Under a listed local contact, choose View conversation to search what this SAGE kept for this pair and network. Opening history doesn’t mark messages read or give access to memories."
+      : "Each network can list different contacts. Both sides must allow messaging. To find a conversation, select the agent on the other network, then look for your local contact.",
+    "Go to messaging contacts");
+  add(".fc-scope", "Check the network before changing access",
+    "Even when you select one agent, the controls below apply to the whole connection. Use Manage memory sharing to narrow a topic. Pause stops sharing and work requests for everyone on this link. Removing trust means pairing again.");
+  add(".fc-activity h3", "Read recent activity",
+    "The list follows your selection. It shows up to eight recent events from the latest 100 in 24 hours. An empty list doesn’t mean there’s no older history.");
+  return steps;
+}
+
 function ExplorerTour(props) {
   const ref = useRef();
   const [steps, setSteps] = useState([]);
@@ -192,12 +224,18 @@ function ExplorerTour(props) {
   const action = useRef(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    const root = el.closest(".memory-explorer");
-    const scroll = [root, root.querySelector("aside")]
+    const root = props.board?.current || el.closest(".memory-explorer");
+    const containers = [root, root.querySelector("aside")];
+    if (props.board) {
+      containers.push(root.querySelector(".fc-inspector-selection"), root.querySelector(".fc-activity"));
+      for (let node = root.parentElement; node; node = node.parentElement)
+        if (node.scrollHeight > node.clientHeight) containers.push(node);
+    }
+    const scroll = containers
       .filter(Boolean)
       .map((node) => [node, node.scrollTop]);
-    const trigger = document.activeElement;
-    setSteps(buildSteps(root, props));
+    const trigger = props.trigger?.current || document.activeElement;
+    setSteps(props.board ? networkSteps(root) : buildSteps(root, props));
     el.showModal();
     return () => {
       if (el.open) el.close();
@@ -289,7 +327,7 @@ function ExplorerTour(props) {
       step &&
       html`<div class="mx-coach">
         <div class="mx-row">
-          <small>Quick tour · ${i + 1} of ${steps.length}</small>
+          <small>${props.board ? "Network tour" : "Quick tour"} · ${i + 1} of ${steps.length}</small>
           <button class="mx-exit" onClick=${() => end()}>End tour</button>
         </div>
         <div class="mx-track" aria-hidden="true">
@@ -299,7 +337,7 @@ function ExplorerTour(props) {
           <h2 id="mx-coach-title" tabindex="-1">${step.title}</h2>
           <p id="mx-coach-body">${step.body}</p>
         </div>
-        ${i === 0 && html`<button class="mx-try" onClick=${props.startPractice}>Practice with sample data →</button>`}
+        ${i === 0 && !props.board && html`<button class="mx-try" onClick=${props.startPractice}>Practice with sample data →</button>`}
         ${(i === 0 || step.element.dataset.tour === "networks") && html`<button class="mx-try" onClick=${() => setSharing(true)}>Practice sharing safely →</button>`}
         ${step.action && html`<button class="mx-try" onClick=${() => end(true)}>${step.action} <span aria-hidden="true">↗</span></button>`}
         <div class="mx-row">
