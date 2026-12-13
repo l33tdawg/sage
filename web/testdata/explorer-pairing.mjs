@@ -290,7 +290,13 @@ async function checkSharing(host, guest) {
   await expect(keep).not.toBeChecked();
   await checkpoint("offered");
   await checkBackup(guest, false);
+  const check = guest.locator(".fed-topic-check");
+  await check.locator("summary").click();
+  await check.getByLabel("Exact topic name").fill("reports.monthly");
+  await expect(check).toContainText("reports (Read + Copy)");
+  await expect(check).toContainText("Save here: Not selected");
   await keep.check();
+  await expect(check).toContainText("After saving choices: Selected through reports");
   const subscribe = button(incoming, "Save copy choices").first();
   await subscribe.click();
   await button(guest.getByRole("alertdialog"), "Start sync").click();
@@ -299,6 +305,7 @@ async function checkSharing(host, guest) {
   await expect(keep).toBeChecked();
   await expect(read).toBeChecked();
   await expect(copy).toBeChecked();
+  await expect(check).toContainText("Save here: Selected through reports");
   await checkpoint("subscribed");
   await checkBackup(guest, true);
   await button(host, /Pause sharing with/).click();
@@ -328,6 +335,7 @@ async function checkSharing(host, guest) {
   await expect(preview).toHaveCount(0);
   await refresh();
   await expect(incoming).toContainText("copy no longer offered");
+  await expect(check).toContainText("Selected through reports · Copy not offered");
   await checkpoint("withdrawn");
   await expect(keep).toBeChecked();
   await keep.uncheck();

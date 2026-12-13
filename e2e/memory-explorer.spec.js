@@ -6515,12 +6515,17 @@ test("unknown copy choices never look like an opt-out", async ({ page }) => {
   ).toBeVisible();
   const budget = page.getByLabel(/Save synchronized copies of budget/);
   await expect(budget).toHaveCount(0);
+  const check = page.locator(".fed-topic-check");
+  await check.locator("summary").click();
+  await check.getByLabel("Exact topic name").fill("budget");
+  await expect(check).toContainText("Save here: Choices not verified");
   versions.saved = ["budget"];
   await page
     .locator(".fed-memory-settings")
     .getByRole("button", { name: "Refresh", exact: true })
     .click();
   await expect(budget).toBeChecked();
+  await expect(check).toContainText("Save here: Selected through budget");
   expect(writes).toEqual([]);
 });
 
@@ -6654,8 +6659,13 @@ test("outdated sharing review reloads only outgoing rules before a fresh save", 
   await expect(save).toBeDisabled();
   await expect(training).toBeChecked();
   expect(writes[0].expected_version).toBe("original");
+  const check = page.locator(".fed-topic-check");
+  await check.locator("summary").click();
+  await check.getByLabel("Exact topic name").fill("payroll");
+  await expect(check).toContainText("Sharing changed. Reload your rules");
   await reload.press("Enter");
   await expect(outgoing).toBeFocused();
+  await expect(check).toContainText("Saved: No matching topic rule");
   const comparison = page.getByRole("region", {
     name: "Changes to saved sharing rules",
   });
@@ -6809,6 +6819,15 @@ test("Explorer federation distinguishes removing a rule from ending access", asy
     { domain: "finance", read: true, copy: true },
     { domain: "finance.payroll", read: true },
   ]);
+  const check = page.locator(".fed-topic-check");
+  await check.locator("summary").press("Enter");
+  const topic = check.getByLabel("Exact topic name");
+  await topic.fill("Finance.payroll");
+  await expect(check).toContainText("Saved: No matching topic rule");
+  await topic.fill("finance.*");
+  await expect(check).toContainText("Enter one topic");
+  await topic.fill("finance.payroll.future");
+  await expect(check).toContainText("Saved: finance.payroll (Read), finance (Read + Copy)");
   const read = (domain) =>
     page.getByLabel("Allow South to read " + domain, { exact: true });
   const changes = page.getByRole("region", { name: "Unsaved changes" });
@@ -6829,6 +6848,7 @@ test("Explorer federation distinguishes removing a rule from ending access", asy
   await button("Allow read (12)").click();
   await filter.fill("payroll");
   await read("finance.payroll").uncheck();
+  await expect(check).toContainText("After saving: finance (Read + Copy)");
   await expect(changes).toContainText("13 changes to save");
   await expect(changes.getByRole("listitem").first()).toContainText(
     "Broader rules after saving: finance (Read + Copy)",
@@ -6844,6 +6864,7 @@ test("Explorer federation distinguishes removing a rule from ending access", asy
   );
   await expect(changes).not.toContainText("finances.payroll");
   await read("finance.payroll").uncheck();
+  await expect(check).toContainText("After saving: No matching topic rule");
   await expect(changes).not.toContainText("Separate rules remain");
   await expect(read("finance.payroll.staff")).toHaveAccessibleDescription("");
   await button("Discard changes").click();

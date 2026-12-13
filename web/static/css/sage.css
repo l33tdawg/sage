@@ -5435,6 +5435,9 @@ input[type="range"]::-moz-range-thumb {
 .access-guide summary { cursor: pointer; font-weight: 600; }
 .access-guide h4 { margin: 14px 0 4px; }
 .access-guide ol { padding-left: 24px; }
+.fed-topic-check { border-top: 1px solid var(--border); padding: 10px 0; }
+.fed-topic-check summary { cursor: pointer; font-weight: 600; }
+.fed-topic-check input { display: block; width: 100%; box-sizing: border-box; margin: 4px 0 12px; }
 .fed-access-overview > h4 { margin: 0; }
 .fed-access-overview > code { font-size: 12px; color: var(--text-muted); }
 .fed-access-lanes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }

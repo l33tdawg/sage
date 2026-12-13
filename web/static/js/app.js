@@ -17813,6 +17813,59 @@ function SharingChanges({ before, after, copies = false, discard, busy, extra = 
     </section>`;
 }
 
+function TopicSharingCheck({ peerName, initialTopic, saved, draft, remote, paused, outdated,
+    subscribeSaved, subscribeDraft, copiesOutdated, syncKnown }) {
+    const [value, setValue] = useState(initialTopic || '');
+    const topic = value.trim();
+    const valid = topic && !topic.includes('*') && topic.split('.').every(part => part.trim());
+    const names = valid ? [topic, ...broaderDomains(topic)] : [];
+    const label = name => name === '*' ? 'All topics' : name;
+    const describe = rules => {
+        if (!rules) return 'Offers not verified';
+        const matches = names.filter(name => fedPermissionIsEnabled(rules[name]));
+        return matches.map(name => label(name) + (rules[name].copy ? ' (Read + Copy)' : ' (Read)')).join(', ')
+            || 'No matching topic rule';
+    };
+    const choice = selections => {
+        if (!syncKnown) return 'Choices not verified';
+        const matches = names.filter(name => selections.includes(name));
+        if (!matches.length) return 'Not selected';
+        const reason = !remote ? ' · Copy offer not verified'
+            : !names.some(name => remote[name]?.copy) ? ' · Copy not offered' : '';
+        return 'Selected through ' + matches.map(label).join(', ') + reason;
+    };
+    const before = describe(saved), after = describe(draft);
+    const kept = choice(subscribeSaved), proposed = choice(subscribeDraft);
+    return html`<details class="fed-topic-check">
+        <summary>Check one topic</summary>
+        <p>Try a topic before you share it. Capital letters matter. This check won’t change sharing.
+            <${HelpTip} label="How broader topics work" text="If you share finance, you also share finance.payroll and future topics under finance. To leave payroll out, remove the finance rule and select only the topics you want to share." /></p>
+        <label>Exact topic name<input class="input" placeholder="finance.payroll" value=${value}
+            autocomplete="off" autocapitalize="off" spellcheck="false"
+            onInput=${e => setValue(e.currentTarget.value)} /></label>
+        <div role="status" aria-atomic="true">
+            ${topic && (!valid ? 'Enter one topic, such as finance.payroll, without a star or empty parts.' : html`
+                ${paused && html`<p><strong>Sharing paused.</strong> Saved choices can apply again when sharing resumes.</p>`}
+                <div class="fed-access-lanes">
+                    <div><strong>What you offer ${peerName}</strong>
+                        ${outdated ? 'Sharing changed. Reload your rules to compare.' : html`
+                            <span>Saved: ${before}</span>
+                            ${before !== after && html`<span>After saving: ${after}</span>`}`}
+                    </div>
+                    <div><strong>What ${peerName} offers you</strong>
+                        <span>${describe(remote)}</span>
+                        ${copiesOutdated ? 'Copy choices changed. Reload them to compare.' : html`
+                            <span>Save here: ${kept}</span>
+                            ${kept !== proposed && html`<span>After saving choices: ${proposed}</span>`}`}
+                    </div>
+                </div>
+                <p>Any matching Copy offer includes this topic, even if a more specific rule says Read. Saving a copy also requires the receiving network to choose it. The original stays with its owner.</p>
+                <p>These are the last reported topic rules. Sharing through an agent can also allow reading. Individual memories and readers may have further limits.</p>
+            `)}
+        </div>
+    </details>`;
+}
+
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
 function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
@@ -18794,6 +18847,11 @@ function FedPermissionsPanel({ conn, pauseReceipt, reviewTopic, connectionStatus
                 })}
             </div>
             <p>Last reported settings. Agent exports can grant additional Read access. To stop a direct grant, clear Read and save. The networks stay paired.</p>
+            <${TopicSharingCheck} key=${chain + ':' + (reviewTopic || '')} initialTopic=${reviewTopic}
+                peerName=${peerName} saved=${saved} draft=${draft} outdated=${outdated}
+                remote=${remoteKnown ? remote : null} paused=${conn.sharing_paused || remotePaused}
+                subscribeSaved=${subscribeSaved} subscribeDraft=${subscribeDraft}
+                copiesOutdated=${copiesOutdated} syncKnown=${syncKnown} />
             <${ReaderLimits} key=${chain} chain=${chain} peerName=${peerName} HelpTip=${HelpTip}
                 offers=${remoteKnown ? fedPermissionSnapshot(remote).map(row => row.domain) : null}
                 paused=${conn.sharing_paused || remotePaused}
