@@ -1328,6 +1328,36 @@ test("thread steps check the exact source without leaving the selected memory", 
   await expect(page.locator("aside blockquote")).toHaveText("Independent review");
 });
 
+test("thread names stay tied to filing IDs and disappear on lost directory access", async ({ page }) => {
+  await open(page);
+  let reads = 0;
+  await page.route("**/pipeline/recipients", route => {
+    reads++;
+    return route.fulfill({ json: { agents: [
+      { agent_id: "Atlas", name: "Review desk", provider: "local" },
+      { agent_id: "Mira", name: "Review desk", provider: "local" },
+      { agent_id: "Lin", name: "CEREBRUM Root", provider: "local" },
+      { agent_id: "other", name: "Unrelated person", provider: "local" },
+    ] } });
+  });
+  await page.getByText("Follow thread").click();
+  const picker = page.getByLabel("Browse thread by contributor");
+  await expect(picker).toContainText("Review desk · Mira");
+  await expect(picker).toContainText("Review desk · Atlas");
+  await expect(page.locator(".memory-explorer")).not.toContainText(/Unrelated person|CEREBRUM Root/);
+  await picker.selectOption("Mira");
+  await expect(page.locator("aside dl").first()).toContainText("Review desk");
+  await expect(page.locator("aside dl small").first()).toHaveText("Mira");
+  await page.getByText("2D links", { exact: true }).click();
+  await expect(page.locator(".mx-hub")).toContainText("Review desk · Mira");
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(page.locator(".memory-explorer")).not.toContainText("Review desk");
+  await expect(picker).toHaveValue("Mira");
+  await expect(page.locator(".mx-hub")).toContainText("Mira");
+  await expect(page.locator("aside blockquote")).toHaveText("Independent review");
+  expect(reads).toBe(1);
+});
+
 test("contributor navigation keeps identities distinct, retains bridges and restores the entry date", async ({
   page,
 }) => {

@@ -8,20 +8,22 @@ import {
   signalLabel,
   signalStyle,
 } from "./map-display.js?v=1";
+import { filingLabel } from "./memory-thread.js?v=2";
 import { Brain } from "./memory-brain.js?v=1";
 
 const { useLayoutEffect, useMemo, useRef, useState } = preactHooks;
 const html = window.html;
 
-function caption(n, colors, backing, signal, loadedAt) {
+function caption(n, colors, backing, signal, loadedAt, names) {
   return html`<strong>${n.content || "No excerpt"}</strong
     ><small
-      >${colors && swatch(n.domain)}${n.agent_label || n.agent || "Unknown author"}
+      >${colors && swatch(n.domain)}${filingLabel(n, names)}
       ·
       ${n.domain || "No domain"}${backing && html`<br />${backingLabel(n)}`}${signal !== "none" && html`<br />${signalLabel(n, signal, loadedAt)}`}</small
     >`;
 }
 function Links({
+  names,
   signal,
   loadedAt,
   colors,
@@ -51,7 +53,7 @@ function Links({
   >
     <article ref=${root} tabindex="-1" class="mx-hub">
       <b>Selected memory</b
-      >${caption(record, colors, backing, signal, loadedAt)}
+      >${caption(record, colors, backing, signal, loadedAt, names)}
     </article>
     ${
       links.length
@@ -66,7 +68,7 @@ function Links({
                     }}
                   >
                     <b>${l.label}</b
-                    >${caption(scope.get(l.id), colors, backing, signal, loadedAt)}
+                    >${caption(scope.get(l.id), colors, backing, signal, loadedAt, names)}
                   </button>
                 </li>`,
             )}
@@ -80,6 +82,7 @@ function Links({
 }
 
 function MemoryMap({
+  names,
   arrivals,
   snapshot,
   drill,
@@ -309,7 +312,7 @@ function MemoryMap({
         options=${options}
       />
     </div>
-    ${flat && html`<div class="mx-flat"><${Links} signal=${signal} loadedAt=${loadedAt} backing=${backing} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
+    ${flat && html`<div class="mx-flat"><${Links} names=${names} signal=${signal} loadedAt=${loadedAt} backing=${backing} colors=${colors} record=${focus} scope=${scope} select=${select} typed=${typed} /></div>`}
     <${MapSummary}
       figures=${figures}
       snapshot=${snapshot}

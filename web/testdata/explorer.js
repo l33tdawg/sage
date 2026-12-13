@@ -1277,8 +1277,11 @@
     )
       throw Error("Wrong link direction");
     path.querySelector("summary").click();
+    await until("local contributor name and recorded ID", () =>
+      path.textContent.includes("Agent ID · Mira") &&
+      find(".mx-thread select")?.textContent.includes("Research reviewer · Mira"));
     const filers = [...path.querySelectorAll(".mx-path-author b")].map(el => el.textContent);
-    if (filers.join(",") !== "Atlas,Mira" || !path.querySelector('[aria-label="Check source for step 1 · Atlas"]'))
+    if (filers.join(",") !== "Atlas,Research reviewer" || !path.querySelector('[aria-label="Check source for step 1 · Atlas"]'))
       throw Error("Missing thread authors or intermediate source review");
     button("Exit thread").click();
     await until("original selection", () =>

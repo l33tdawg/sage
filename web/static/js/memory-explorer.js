@@ -1,7 +1,7 @@
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=8";
-import { linksFrom, ThreadRail, ThreadPath, when } from "./memory-thread.js?v=2";
+import { byline, filingLabel, linksFrom, ThreadRail, ThreadPath, useThreadNames, when } from "./memory-thread.js?v=2";
 import { DomainBrowser, domainIndex } from "./memory-domains.js?v=4";
 import { ExplorerTour } from "./memory-tour.js?v=3";
 import { Evidence } from "./memory-evidence.js?v=1";
@@ -110,7 +110,6 @@ function graphSnapshot(payload, drill) {
     loadedAt: new Date(),
   };
 }
-const byline = (n) => n.agent_label || n.agent || "Unknown author";
 function filtered(entries, domain, query) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   return entries.filter((n) => {
@@ -216,6 +215,7 @@ function Inspector({
   list,
   forget,
   record: n,
+  names,
   utc,
   scope,
   select,
@@ -260,6 +260,7 @@ function Inspector({
     <small>Record excerpt</small>
     <blockquote>${n.content}</blockquote>
     ${start && html`<${ThreadPath}
+      names=${names}
       start=${start}
       record=${n}
       scope=${scope}
@@ -272,7 +273,7 @@ function Inspector({
     />`}
     <dl data-tour="author">
       <dt>Filed by</dt>
-      <dd>${byline(n)}${n.agent_label && html`<small>${n.agent}</small>`}</dd>
+      <dd>${byline(n, names)}${n.agent && byline(n, names) !== n.agent && html`<small>${n.agent}</small>`}</dd>
       <dt>Created</dt>
       <dd>${when(n.time, utc)}</dd>
       <dt>Reported confidence</dt>
@@ -336,7 +337,7 @@ function Inspector({
             (l) =>
               html`<button class="mx-item" onClick=${() => select(l.id)}>
                 <b>${l.label} →</b><span>${scope.get(l.id).content}</span
-                ><small>${byline(scope.get(l.id))}</small>
+                ><small>${filingLabel(scope.get(l.id), names)}</small>
               </button>`,
           )
         : html`<p>No recorded links in this view.</p>`
@@ -452,6 +453,7 @@ function Workspace({
     const ids = linksFrom(anchor.id, new Map(matches.map((n) => [n.id, n])));
     return matches.filter((n) => ids.has(n.id));
   }, [matches, anchor]);
+  const names = useThreadNames(anchor, connectedRecords, sse);
   const thread = useMemo(
     () =>
       hours.size
@@ -730,8 +732,9 @@ function Workspace({
           role="region"
           aria-label="Memory map and timeline"
         >
-          ${anchor && html`<${ThreadRail} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
+          ${anchor && html`<${ThreadRail} names=${names} utc=${utc} records=${records} active=${active} start=${anchor.id} select=${select} exit=${exitThread} />`}
           <${MemoryMap}
+            names=${names}
             arrivals=${nextArrival ? batch : null}
             snapshot=${snapshot}
             drill=${drill}
@@ -838,11 +841,12 @@ function Workspace({
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => selectRow(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${byline(n)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => selectRow(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${filingLabel(n, names)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
         </div>
       </section>
       <${PanelDivider} display=${display} details=${true} />
       <${Inspector}
+        names=${names}
         disputes=${library && (() => openLibrary("challenged"))}
         loadedAt=${loadedAt}
         colors=${display.value.colors}

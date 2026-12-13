@@ -43,6 +43,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	for _, id := range []string{"Aster", "Birch"} {
 		require.NoError(t, db.CreateAgent(taskCtx, &store.AgentEntry{AgentID: id, Name: id, Status: "active"}))
 	}
+	require.NoError(t, db.CreateAgent(taskCtx, &store.AgentEntry{AgentID: "Mira", Name: "Research reviewer", Status: "active"}))
 	// Put older assignments and notices beyond both independent page limits.
 	for i := 0; i < 100; i++ {
 		_, err := db.AssignTaskAndNotify(taskCtx, "handoff", []string{"Aster", "Birch"}[i%2])

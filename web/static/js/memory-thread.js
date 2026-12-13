@@ -1,5 +1,40 @@
+import { recipients } from "./operator-note.js?v=1";
+import { watchEvidence } from "./memory-evidence.js?v=1";
+
 const { useLayoutEffect, useRef, useState, useMemo } = preactHooks;
 const html = window.html;
+
+// Keep current local directory hints out of graph records, identity checks
+// and evidence requests. A search or rewind still uses the recorded IDs.
+export function useThreadNames(anchor, records, sse) {
+  const [directory, setDirectory] = useState(null);
+  const ids = useMemo(() => {
+    if (!anchor) return "";
+    const authors = new Set(records.filter(n => n.agent && !n.agent_label && !n.agent_is_root)
+      .map(n => n.agent));
+    return authors.size ? JSON.stringify([...authors].sort()) : "";
+  }, [anchor, records]);
+  useLayoutEffect(() => {
+    setDirectory(null);
+    if (!ids) return;
+    const authors = new Set(JSON.parse(ids));
+    return watchEvidence(sse, async signal => {
+      const entries = await recipients(signal);
+      return entries.filter(a => authors.has(a.agent_id) && a.name.trim() &&
+        a.name.trim() !== a.agent_id && a.name.trim() !== "CEREBRUM Root")
+        .map(a => [a.agent_id, a.name.trim()]);
+    }, entries => setDirectory({ ids, names: new Map(entries) }), () => setDirectory(null));
+  }, [ids, sse]);
+  return directory?.ids === ids ? directory.names : null;
+}
+
+export const byline = (n, names) =>
+  n.agent_label || (!n.agent_is_root && names?.get(n.agent)) || n.agent || "Unknown author";
+
+export function filingLabel(n, names) {
+  const label = byline(n, names);
+  return names?.has(n.agent) && label !== n.agent ? label + " · " + n.agent : label;
+}
 
 // Breadth-first traversal keeps one shortest path. Never traverse outside the
 // supplied set, including when a time cutoff hides an intermediate record.
@@ -21,7 +56,7 @@ const when = (time, utc = false) =>
     : utc
       ? new Date(time).toLocaleString(undefined, { timeZone: "UTC" }) + " UTC"
       : new Date(time).toLocaleString();
-function ThreadPath({ start, record, scope, select, utc, inspect }) {
+function ThreadPath({ start, record, scope, select, utc, inspect, names }) {
   const reached = useMemo(() => linksFrom(start, scope), [start, scope]);
   if (start === record.id)
     return html`<small class="mx-origin">Thread starting point</small>`;
@@ -37,8 +72,8 @@ function ThreadPath({ start, record, scope, select, utc, inspect }) {
     id = from;
   }
   const attribution = (entry) => html`<div class="mx-path-author">
-    Filed by <b>${name(entry)}</b>
-    ${entry.agent_label && entry.agent && entry.agent_label !== entry.agent && html`<div>Agent ID · ${entry.agent}</div>`}
+    Filed by <b>${byline(entry, names)}</b>
+    ${entry.agent && byline(entry, names) !== entry.agent && html`<div>Agent ID · ${entry.agent}</div>`}
     <div>${when(entry.time, utc)}</div>
   </div>`;
   return html`<details class="mx-path">
@@ -56,7 +91,7 @@ function ThreadPath({ start, record, scope, select, utc, inspect }) {
             <span>${entry.content}</span>
           </button>
           ${inspect && html`<button
-            aria-label=${`Check source for step ${index + 1} · ${name(entry)}`}
+            aria-label=${`Check source for step ${index + 1} · ${byline(entry, names)}`}
             onClick=${(e) => {
               e.currentTarget.focus({ preventScroll: true });
               inspect("sources", entry);
@@ -69,7 +104,6 @@ function ThreadPath({ start, record, scope, select, utc, inspect }) {
     </ol>
   </details>`;
 }
-const name = (n) => n.agent_label || n.agent || "Unknown author";
 const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
   month: "short",
@@ -81,7 +115,7 @@ const utcDate = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
   timeZone: "UTC",
 });
-function ThreadRail({ utc, records, active, start, select, exit }) {
+function ThreadRail({ names, utc, records, active, start, select, exit }) {
   const [author, filter] = useState("");
   const rail = useRef();
   const title = useRef();
@@ -89,11 +123,11 @@ function ThreadRail({ utc, records, active, start, select, exit }) {
     const map = new Map();
     for (const n of records) {
       if (!n.agent) continue;
-      if (!map.has(n.agent)) map.set(n.agent, { name: name(n), entries: [] });
+      if (!map.has(n.agent)) map.set(n.agent, { name: byline(n, names), entries: [] });
       map.get(n.agent).entries.push(n);
     }
     return map;
-  }, [records]);
+  }, [records, names]);
   // Picking a different agent on the map or rewinding the timeline releases
   // the navigator filter. It never removes intermediate nodes from the map.
   const focus = active?.agent === author ? author : "";
@@ -162,6 +196,7 @@ function ThreadRail({ utc, records, active, start, select, exit }) {
       </h3>
       <button onClick=${exit}>Exit thread</button>
     </div>
+    ${[...authors.keys()].some(id => names?.has(id)) && html`<small>Names are from the current local directory. The agent ID shows who filed the record.</small>`}
     <div class="mx-row mx-thread-nav">
       <label
         >Filed by
@@ -212,7 +247,7 @@ function ThreadRail({ utc, records, active, start, select, exit }) {
             <small
               >${n.time == null ? "Undated" : utc ? utcDate.format(n.time) + " UTC" : date.format(n.time)}${n.id === start ? " · Start" : ""}</small
             >
-            <b>${name(n)}</b><span>${n.content}</span>
+            <b>${filingLabel(n, names)}</b><span>${n.content}</span>
           </button>`,
       )}
     </div>
