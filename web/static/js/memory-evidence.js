@@ -542,7 +542,64 @@ async function inspectFiling(target, m, signal) {
   return d.record;
 }
 
-function CitingMemories({ message: m, unavailable }) {
+// A delivery deadline is not a retention deadline. Keep the same evidence
+// on screen only while its read endpoint confirms it. Never change a filing
+// under the reader or use stream payloads as proof of continued access.
+export function watchEvidence(sse, read, show, unavailable) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer, snapshot;
+  function invalidate() {
+    if (signal.aborted) return;
+    stop();
+    unavailable();
+  }
+  function visibility() {
+    if (document.hidden) invalidate();
+  }
+  const off = sse
+    ? [
+        sse.on("connection", ({ connected }) => {
+          if (!connected) invalidate();
+        }),
+        ...["access", "forget", "recovery"].map((name) =>
+          sse.on(name, invalidate),
+        ),
+      ]
+    : [];
+  window.addEventListener("offline", invalidate, { signal });
+  window.addEventListener("pagehide", invalidate, { signal });
+  document.addEventListener("visibilitychange", visibility, { signal });
+  function stop() {
+    clearTimeout(timer);
+    controller.abort();
+    off.splice(0).forEach((cancel) => cancel());
+  }
+  async function check() {
+    if (signal.aborted) return;
+    timer = setTimeout(invalidate, 10000);
+    try {
+      const result = await read(signal);
+      if (signal.aborted) return;
+      const next = JSON.stringify(result);
+      if (snapshot !== undefined && snapshot !== next) return invalidate();
+      if (snapshot === undefined) show(result);
+      snapshot = next;
+      clearTimeout(timer);
+      timer = setTimeout(check, 15000);
+    } catch (err) {
+      if (!signal.aborted) {
+        stop();
+        unavailable(snapshot === undefined ? err : undefined);
+      }
+    }
+  }
+  if (document.hidden) invalidate();
+  else check();
+  return stop;
+}
+
+function CitingMemories({ message: m, unavailable, sse }) {
   const trigger = useRef(),
     panel = useRef(),
     restore = useRef();
@@ -560,27 +617,25 @@ function CitingMemories({ message: m, unavailable }) {
     };
     parent.addEventListener("toggle", collapse);
     panel.current.focus();
-    const controller = new AbortController(),
-      { signal } = controller;
-    const lookup = target.record
-      ? inspectFiling(target, m, signal)
-      : fetchCitingMemories(m.pipe_id, signal).then((d) =>
-          checkCitingList(d, m),
-        );
-    lookup
-      .then((d) => {
-        if (!signal.aborted) setData(d);
-      })
-      .catch((err) => {
-        if (signal.aborted) return;
-        if (err.status === 503 || err.status === 501) setData(false);
+    const stop = watchEvidence(
+      sse,
+      (signal) =>
+        target.record
+          ? inspectFiling(target, m, signal)
+          : fetchCitingMemories(m.pipe_id, signal).then((d) =>
+              checkCitingList(d, m),
+            ),
+      setData,
+      (err) => {
+        if (err?.status === 503 || err?.status === 501) setData(false);
         else unavailable();
-      });
+      },
+    );
     return () => {
-      controller.abort();
+      stop();
       parent.removeEventListener("toggle", collapse);
     };
-  }, [target, m]);
+  }, [target, m, sse]);
   useLayoutEffect(() => {
     if (data && target?.back) restore.current?.focus();
   }, [data, target]);
@@ -643,7 +698,7 @@ function CitingMemories({ message: m, unavailable }) {
     }`;
 }
 
-function Completion({ message: m, unavailable }) {
+function Completion({ message: m, unavailable, sse }) {
   const [open, show] = useState(false);
   const [data, setData] = useState(null);
   const trigger = useRef();
@@ -656,11 +711,10 @@ function Completion({ message: m, unavailable }) {
     };
     parent.addEventListener("toggle", collapse);
     panel.current.focus();
-    const controller = new AbortController();
-    const { signal } = controller;
-    fetchCompletion(m.pipe_id, signal)
-      .then((d) => {
-        if (signal.aborted) return;
+    const stop = watchEvidence(
+      sse,
+      async (signal) => {
+        const d = await fetchCompletion(m.pipe_id, signal);
         const j = d.journal;
         if (
           [
@@ -685,16 +739,16 @@ function Completion({ message: m, unavailable }) {
         ) {
           throw Error("Completion changed");
         }
-        setData(d);
-      })
-      .catch(() => {
-        if (!signal.aborted) unavailable();
-      });
+        return d;
+      },
+      setData,
+      () => unavailable(),
+    );
     return () => {
       parent.removeEventListener("toggle", collapse);
-      controller.abort();
+      stop();
     };
-  }, [open, m]);
+  }, [open, m, sse]);
   return html`<button
       ref=${trigger}
       aria-expanded=${open}
@@ -1003,8 +1057,8 @@ function MessageSearch({
             html`<b>Result</b>
               <p>${m.result}</p>`
           }
-          ${m.from_agent && m.to_agent && m.from_agent !== m.to_agent && !m.source_chain_id && !m.source_pipe_id && !m.destination_chain_id && html`<${CitingMemories} message=${m} unavailable=${unavailable} />`}
-          ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} unavailable=${unavailable} />`}
+          ${m.from_agent && m.to_agent && m.from_agent !== m.to_agent && !m.source_chain_id && !m.source_pipe_id && !m.destination_chain_id && html`<${CitingMemories} message=${m} sse=${sse} unavailable=${unavailable} />`}
+          ${localCompletion(m) && m.completed_at && html`<${Completion} message=${m} sse=${sse} unavailable=${unavailable} />`}
           ${references.map(({ record: n, label }) => (taskScope || sourceScope ? html`<small>${label} · ${n.id}</small>` : html`<button class="mx-item" onClick=${() => go(n.id)}><b>${label} →</b><span>${n.content}</span><small>${n.id}</small></button>`))}
         </details>`,
     )}
@@ -1252,7 +1306,7 @@ function Evidence({ request, records, close, select, sse, trail }) {
 
 // The source may sit outside the map. Keep only the pinned identity between
 // searches and never display a page until the same source is still readable.
-export function TrailMessages({ target, read, focus }) {
+export function TrailMessages({ target, read, focus, sse }) {
   const [query, setQuery] = useState(""),
     [status, setStatus] = useState("");
   const [attempt, retry] = useState({ path: [""] });
@@ -1319,6 +1373,7 @@ export function TrailMessages({ target, read, focus }) {
       ${"Matches use full IDs in the record, message or reply. A mention alone doesn’t prove a citation."}
     </p>
     <${MessageSearch}
+      sse=${sse}
       page=${state.page}
       record=${target}
       sourceScope=${true}

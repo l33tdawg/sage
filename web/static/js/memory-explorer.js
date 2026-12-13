@@ -910,6 +910,7 @@ function Workspace({
                     />`
                   : request.kind === "sources"
                     ? html`<${SourceTrail}
+                        sse=${sse}
                         record=${request.record}
                         close=${() => setRequest(null)}
                       />`

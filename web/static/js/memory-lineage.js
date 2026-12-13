@@ -1,4 +1,8 @@
-import { Evidence, TrailMessages } from "./memory-evidence.js?v=1";
+import {
+  Evidence,
+  TrailMessages,
+  watchEvidence,
+} from "./memory-evidence.js?v=1";
 import { Brain } from "./memory-brain.js?v=1";
 import { fetchLineage } from "./api.js?v=1";
 
@@ -156,17 +160,17 @@ function Connections({
     }
   </section>`;
 }
-function Citation({ data, unavailable }) {
+function Citation({ data, unavailable, sse }) {
   const c = data.message_citation;
   const [open, toggle] = useState(false);
   const [text, show] = useState(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const controller = new AbortController();
-    const { signal } = controller;
     const n = data.record;
-    fetchLineage(n.id, signal, true)
-      .then((body) => {
+    return watchEvidence(
+      sse,
+      async (signal) => {
+        const body = await fetchLineage(n.id, signal, true);
         const fresh = checkTrail(body, {
           id: n.id,
           hash: n.content_hash,
@@ -185,13 +189,12 @@ function Citation({ data, unavailable }) {
           )
         )
           throw Error("Citation changed");
-        if (!signal.aborted) show(link.text);
-      })
-      .catch(() => {
-        if (!signal.aborted) unavailable();
-      });
-    return () => controller.abort();
-  }, [open, data]);
+        return link.text;
+      },
+      show,
+      () => unavailable(),
+    );
+  }, [open, data, sse]);
   const label = c.part === "reply" ? "reply" : "request";
   return html`<section class="mx-citation">
     <h3>Cited ${label}</h3>
@@ -222,6 +225,7 @@ function Citation({ data, unavailable }) {
   </section>`;
 }
 function TrailBody({
+  sse,
   data,
   follow,
   search,
@@ -301,7 +305,7 @@ function TrailBody({
               >
             </section>`)
       }
-      ${data.message_citation && html`<${Citation} data=${data} unavailable=${unavailable} />`}
+      ${data.message_citation && html`<${Citation} sse=${sse} data=${data} unavailable=${unavailable} />`}
       ${localTask(data) && html`<button ref=${taskTrigger} onClick=${() => search("task")}>Task ownership</button>`}
       <button ref=${trigger} onClick=${() => search("messages")}>
         Search messages for this record
@@ -370,7 +374,7 @@ async function readSource(target, signal) {
     throw Error("Task unavailable");
   return data.record;
 }
-function SourceTrail({ record, close }) {
+function SourceTrail({ record, close, sse }) {
   const dialog = useRef(),
     title = useRef();
   const [inspection, search] = useState(null);
@@ -442,6 +446,7 @@ function SourceTrail({ record, close }) {
       onClose=${close}
     >
       <${Evidence}
+        sse=${sse}
         request=${{ kind: "task", record: inspection }}
         trail=${{ dialog, read: readSource, back }}
       />
@@ -475,6 +480,7 @@ function SourceTrail({ record, close }) {
     ${
       messages
         ? html`<${TrailMessages}
+            sse=${sse}
             target=${messages}
             read=${readSource}
             focus=${focus}
@@ -488,10 +494,12 @@ function SourceTrail({ record, close }) {
                 ? html`<p role="status">Checking source records…</p>`
                 : state.error
                   ? html`<p role="alert">
-                      Couldn’t verify this source trail. Check dashboard access
-                      and whether this node supports source records.
+                      Couldn’t verify this source trail. Check the connection
+                      and access, then refresh. Cited messages may no longer be
+                      retained.
                     </p>`
                   : html`<${TrailBody}
+                      sse=${sse}
                       data=${state.data}
                       follow=${follow}
                       search=${inspect}

@@ -391,7 +391,7 @@ function Connections({ sse, records, scope, initial, close, select, verify }) {
     </dialog>`;
   }
   return html`${inspector()}
-  ${valid && (detail.kind === "messages" ? html`<${Evidence} request=${detail} records=${records} close=${() => open(null)} select=${go} />` : html`<${SourceTrail} record=${detail} close=${() => open(null)} />`)}`;
+  ${valid && (detail.kind === "messages" ? html`<${Evidence} sse=${sse} request=${detail} records=${records} close=${() => open(null)} select=${go} />` : html`<${SourceTrail} sse=${sse} record=${detail} close=${() => open(null)} />`)}`;
 }
 
 export { Connections };

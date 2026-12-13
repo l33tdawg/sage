@@ -3645,7 +3645,7 @@ function TasksPage({ sse, focusRecord }) {
     return html`
         <div class="tasks-page">
             ${ownership && html`<div class="memory-explorer mx-board-overlay">
-                <${Evidence} request=${ownership} close=${() => setOwnership(null)} />
+                <${Evidence} sse=${sse} request=${ownership} close=${() => setOwnership(null)} />
             </div>`}
             <div class="settings-tabs tasks-tabs" role="tablist">
                 <button class="settings-tab ${tab === 'board' ? 'active' : ''}" role="tab" aria-selected=${tab === 'board'} onClick=${() => switchTab('board')}>
@@ -3828,7 +3828,7 @@ function Combobox({ value, onInput, onSelect, options, placeholder, onEnter, sty
 
 // Inspect a library record by identity, even when it is outside the map.
 // Keep the dialog inside its result so discarding results also drops evidence.
-function LibraryEvidence({ memory, forget, reload }) {
+function LibraryEvidence({ memory, forget, reload, sse }) {
     const [request, setRequest] = useState(null);
     const record = {
         id: memory.memory_id, domain: memory.domain_tag, agent: memory.submitting_agent,
@@ -3856,8 +3856,8 @@ function LibraryEvidence({ memory, forget, reload }) {
                 : request.kind === 'forget'
                 ? html`<${ForgetReview} record=${request.record} close=${close} send=${forget.send} />`
                 : request.kind === 'sources'
-                ? html`<${SourceTrail} record=${request.record} close=${close} />`
-                : html`<${Evidence} request=${request} records=${[request.record]} close=${close} select=${close} />`}
+                ? html`<${SourceTrail} sse=${sse} record=${request.record} close=${close} />`
+                : html`<${Evidence} sse=${sse} request=${request} records=${[request.record]} close=${close} select=${close} />`}
         </div>`}
     </div>`;
 }
@@ -4480,9 +4480,9 @@ function SearchPage({ initial, back, forget, sse }) {
                                 ${m.status === 'challenged' ? html`
                                     <p>This memory is disputed. Review its sources before relying on it.</p>
                                     <p>Memory ID · <code style="overflow-wrap:anywhere;">${mid}</code></p>
-                                    <${LibraryEvidence} memory=${m} />
+                                    <${LibraryEvidence} sse=${sse} memory=${m} />
                                 ` : html`
-                                ${m.status === 'committed' && html`<${LibraryEvidence} memory=${m} forget=${forget} reload=${reloadLibrary} />`}
+                                ${m.status === 'committed' && html`<${LibraryEvidence} sse=${sse} memory=${m} forget=${forget} reload=${reloadLibrary} />`}
                                 <${MemoryDetail} inline=${true} governed=${!!forget} memory=${{
                                     id: m.memory_id,
                                     content: m.content,

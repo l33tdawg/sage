@@ -2746,6 +2746,47 @@ test("handoff message search separates local participants from task ID reference
   await expect(dialog.locator("details")).toHaveCount(0);
 });
 
+test("paused delivery keeps checking an open completion and clears a changed claim", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page);
+  const m = {
+    pipe_id: pipeId,
+    from_agent: "Atlas",
+    to_agent: "Mira",
+    status: "completed",
+    created_at: "2026-01-01T00:00:00Z",
+    completed_at: "2026-01-01T00:01:00Z",
+    payload: "Inspect handoff",
+  };
+  await page.route("**/dashboard/pipeline?**", (r) =>
+    r.fulfill({ json: { items: [m] } }),
+  );
+  let reads = 0;
+  await page.route("**/dashboard/pipeline/*/completion", (r) =>
+    r.fulfill({
+      json: { ...m, claimed_by: ++reads > 2 ? "Replacement" : "Mira" },
+    }),
+  );
+  await page.getByText("Search messages", { exact: true }).click();
+  const d = page.getByRole("dialog");
+  await d.getByText("Pause updates").click();
+  await d.locator("summary").click();
+  await d.getByText("Inspect completion").press("Enter");
+  await expect(d).toContainText("Claimed by · Mira");
+  await page.clock.fastForward(15500);
+  await expect.poll(() => reads).toBe(2);
+  await expect(
+    d.getByRole("region", { name: "Local completion" }),
+  ).toBeFocused();
+  await page.clock.fastForward(15500);
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Replacement");
+  await expect(d).not.toContainText("Inspect handoff");
+  await page.clock.fastForward(31000);
+  expect(reads).toBe(3);
+});
 test("local completion is checked on each inspection and keeps the search on return", async ({
   page,
 }) => {
@@ -6463,6 +6504,76 @@ test("access withdrawal during an older source message search removes the entire
   await expect(page.locator("body")).not.toContainText("Stale result");
 });
 
+test("revealed citation expires in place, cancels a late read on disconnect and requires a fresh reveal", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  let reads = 0,
+    expired = false,
+    late;
+  await page.route("**/dashboard/memory/*/lineage*", (r) => {
+    const reveal = new URL(r.request().url()).searchParams.has("message");
+    const held = reveal && ++reads === 2;
+    const reply = {
+      json: {
+        chain_id: "local",
+        record: {
+          id: taskId,
+          domain: "Design",
+          author: "Lin",
+          status: "committed",
+          content: "Cited finding",
+          content_hash: "a".repeat(64),
+        },
+        sources: [],
+        derivatives: [],
+        signers: [],
+        ...(!expired && {
+          message_citation: {
+            message_id: pipeId,
+            part: "request",
+            from: "Mira",
+            to: "Lin",
+            sent_at: "2026-11-01T12:00:00Z",
+            ...(reveal && { text: "Evidence under review" }),
+          },
+        }),
+      },
+    };
+    if (held) {
+      late = () => r.fulfill(reply);
+      return;
+    }
+    return r.fulfill(reply);
+  });
+  await page.getByText("View source trail").click();
+  const d = page.locator("dialog.mx-trail");
+  const read = d.getByText("Read cited request");
+  const refresh = d.getByRole("button", { name: "Refresh", exact: true });
+  await read.press("Enter");
+  await expect(d.locator("blockquote")).toHaveText("Evidence under review");
+  await page.clock.fastForward(15500);
+  await expect.poll(() => !!late).toBe(true);
+  await page.evaluate(() => window.feed.onerror());
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Evidence under review");
+  await expect(d).not.toContainText(pipeId);
+  await late();
+  await refresh.press("Enter");
+  await expect(read).toBeVisible();
+  await expect(d.locator("blockquote")).toHaveCount(0);
+  await read.press("Enter");
+  await expect(d.locator("blockquote")).toHaveText("Evidence under review");
+  expired = true;
+  await page.clock.fastForward(15500);
+  await expect(d.getByRole("alert")).toBeVisible();
+  await expect(d).not.toContainText("Evidence under review");
+  await expect(d).not.toContainText(pipeId);
+  await refresh.click();
+  await expect(d).toContainText("Cited finding");
+  await expect(read).toHaveCount(0);
+});
 test("source trail separates a cited reply from mentions and clears it if direction changes", async ({
   page,
 }) => {
@@ -6515,6 +6626,7 @@ test("source trail separates a cited reply from mentions and clears it if direct
 });
 
 for (const outcome of [
+  "offline",
   "withdrawn",
   "changed reply",
   "changed author",
@@ -6592,7 +6704,13 @@ for (const outcome of [
       await d.getByText("Find citing memories").click();
       if (outcome !== "duplicate")
         await d.getByText("Cited the reply · challenged").click();
-      if (outcome === "withdrawn") {
+      if (outcome === "offline") {
+        await expect(d).toContainText("Full cited finding");
+        await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+        await expect(d.getByRole("alert")).toBeVisible();
+        await expect(d).not.toContainText("Full cited finding");
+        await expect(d).not.toContainText("Verified response");
+      } else if (outcome === "withdrawn") {
         await expect(d).toContainText("Full cited finding");
         await d.getByText("Back to citing memories").click();
         await expect(d).toContainText("No visible citations");
