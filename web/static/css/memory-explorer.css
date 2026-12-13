@@ -1404,6 +1404,18 @@
 .mx-path li {
   margin: 8px 0;
 }
+.mx-path-author {
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.mx-path-author b {
+  color: var(--text);
+}
+.mx-path li > small {
+  margin-top: 8px;
+  font-weight: 600;
+}
 .mx-thread + .mx-views .mx-map {
   height: clamp(300px, 36vh, 520px);
 }

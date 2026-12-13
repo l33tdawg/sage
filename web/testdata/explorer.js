@@ -1276,6 +1276,10 @@
       !path.textContent.includes("Original finding")
     )
       throw Error("Wrong link direction");
+    path.querySelector("summary").click();
+    const filers = [...path.querySelectorAll(".mx-path-author b")].map(el => el.textContent);
+    if (filers.join(",") !== "Atlas,Mira" || !path.querySelector('[aria-label="Check source for step 1 · Atlas"]'))
+      throw Error("Missing thread authors or intermediate source review");
     button("Exit thread").click();
     await until("original selection", () =>
       find("aside blockquote")?.textContent.includes("Original finding"),

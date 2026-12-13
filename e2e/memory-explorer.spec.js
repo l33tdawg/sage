@@ -1278,6 +1278,56 @@ test("keyboard follows directed paths and rewinding hides future evidence", asyn
   await expect(page.locator("blockquote")).toContainText("Decision");
   await expect(page.getByText("All creation dates")).toBeVisible();
 });
+test("thread steps check the exact source without leaving the selected memory", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 800 });
+  const snapshot = structuredClone(graph);
+  for (const entry of snapshot.nodes) entry.agent_label = "Reviewer";
+  await open(page, snapshot);
+  let allowed = true;
+  const reads = [];
+  await page.route("**/dashboard/memory/*/lineage", (route) => {
+    reads.push(new URL(route.request().url()).pathname);
+    return allowed ? route.fulfill({ json: {
+      chain_id: "local",
+      record: {
+        id: "1", author: "Mira", domain: "Design", status: "committed",
+        content: "Complete review from Mira", content_hash: "c".repeat(64),
+        created_at: snapshot.nodes[1].created_at,
+      },
+      sources: [], derivatives: [], signers: [],
+    } }) : route.fulfill({ status: 403 });
+  });
+  await page.getByText("Follow thread").click();
+  await page.locator(".mx-strip [aria-pressed=true]").press("Home");
+  const path = page.locator(".mx-path");
+  await path.locator("summary").click();
+  const authors = path.locator(".mx-path-author");
+  await expect(authors).toHaveCount(3);
+  for (const [i, id] of ["Lin", "Mira", "Atlas"].entries()) {
+    await expect(authors.nth(i)).toContainText("Agent ID · " + id);
+    await expect(authors.nth(i)).toContainText("2026");
+  }
+  expect(await path.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const check = path.getByRole("button", { name: "Check source for step 2 · Reviewer" });
+  const dialog = page.getByRole("dialog", { name: "Source trail" });
+  for (const granted of [true, false]) {
+    allowed = granted;
+    await check.press("Enter");
+    if (granted) await expect(dialog).toContainText("Complete review from Mira");
+    else {
+      await expect(dialog.getByRole("alert")).toBeVisible();
+      await expect(dialog).not.toContainText("Complete review from Mira");
+    }
+    await page.keyboard.press("Escape");
+    await expect(check).toBeFocused();
+    await expect(page.locator("aside blockquote")).toHaveText("First observation");
+  }
+  expect(reads).toEqual(Array(2).fill("/v1/dashboard/memory/1/lineage"));
+  await path.getByRole("button", { name: "Independent review" }).press("Enter");
+  await expect(page.locator("aside")).toBeFocused();
+  await expect(page.locator("aside blockquote")).toHaveText("Independent review");
+});
+
 test("contributor navigation keeps identities distinct, retains bridges and restores the entry date", async ({
   page,
 }) => {
@@ -1299,6 +1349,8 @@ test("contributor navigation keeps identities distinct, retains bridges and rest
   await expect(page.locator("blockquote")).toHaveText("Unrelated note");
   await page.getByLabel("Previous thread record").click();
   await expect(page.locator(".mx-path")).toContainText("Independent review");
+  await expect(page.locator(".mx-path")).toContainText("Choose Latest");
+  await expect(page.locator(".mx-path button[aria-label^='Check source']")).toHaveCount(0);
   await expect(page.locator(".mx-strip button")).toHaveCount(2);
   await expect(page.locator(".mx-list button")).toHaveCount(3);
   await expect(page.getByText("Exit thread")).toBeInViewport();

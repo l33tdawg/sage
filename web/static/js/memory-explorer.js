@@ -1,7 +1,7 @@
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=8";
-import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
+import { linksFrom, ThreadRail, ThreadPath, when } from "./memory-thread.js?v=2";
 import { DomainBrowser, domainIndex } from "./memory-domains.js?v=4";
 import { ExplorerTour } from "./memory-tour.js?v=3";
 import { Evidence } from "./memory-evidence.js?v=1";
@@ -111,12 +111,6 @@ function graphSnapshot(payload, drill) {
   };
 }
 const byline = (n) => n.agent_label || n.agent || "Unknown author";
-const when = (time, utc = false) =>
-  time == null
-    ? "Time unavailable"
-    : utc
-      ? new Date(time).toLocaleString(undefined, { timeZone: "UTC" }) + " UTC"
-      : new Date(time).toLocaleString();
 function filtered(entries, domain, query) {
   const terms = query.trim().toLowerCase().split(/\s+/);
   return entries.filter((n) => {
@@ -265,7 +259,17 @@ function Inspector({
     </p>
     <small>Record excerpt</small>
     <blockquote>${n.content}</blockquote>
-    ${start && html`<${ThreadPath} start=${start} record=${n} scope=${scope} select=${select} />`}
+    ${start && html`<${ThreadPath}
+      start=${start}
+      record=${n}
+      scope=${scope}
+      utc=${utc}
+      inspect=${inspect}
+      select=${(id) => {
+        select(id);
+        requestAnimationFrame(() => jump(inspector));
+      }}
+    />`}
     <dl data-tour="author">
       <dt>Filed by</dt>
       <dd>${byline(n)}${n.agent_label && html`<small>${n.agent}</small>`}</dd>

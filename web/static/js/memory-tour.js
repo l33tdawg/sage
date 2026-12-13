@@ -60,7 +60,7 @@ function buildSteps(root, { empty, partial, historical }) {
     add(
       "contributors",
       "Browse contributions",
-      "Choose a submitting agent to step through their records. The map keeps everyone in view. In Memory details, open Path from start to see the links.",
+      "Choose an agent to browse what they filed. The map keeps everyone in view. Open Path from start to see who filed each memory and when. At Latest, Check source opens the evidence without moving your selection.",
     );
     add(
       "thread",

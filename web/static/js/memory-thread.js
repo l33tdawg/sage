@@ -15,7 +15,13 @@ function linksFrom(start, scope) {
   }
   return reached;
 }
-function ThreadPath({ start, record, scope, select }) {
+const when = (time, utc = false) =>
+  time == null
+    ? "Time unavailable"
+    : utc
+      ? new Date(time).toLocaleString(undefined, { timeZone: "UTC" }) + " UTC"
+      : new Date(time).toLocaleString();
+function ThreadPath({ start, record, scope, select, utc, inspect }) {
   const reached = useMemo(() => linksFrom(start, scope), [start, scope]);
   if (start === record.id)
     return html`<small class="mx-origin">Thread starting point</small>`;
@@ -30,22 +36,36 @@ function ThreadPath({ start, record, scope, select }) {
     path.unshift({ from, label });
     id = from;
   }
+  const attribution = (entry) => html`<div class="mx-path-author">
+    Filed by <b>${name(entry)}</b>
+    ${entry.agent_label && entry.agent && entry.agent_label !== entry.agent && html`<div>Agent ID · ${entry.agent}</div>`}
+    <div>${when(entry.time, utc)}</div>
+  </div>`;
   return html`<details class="mx-path">
     <summary>
       Path from start · ${path.length} ${path.length === 1 ? "link" : "links"}
     </summary>
-    <small>One route through recorded links, not proof of a decision.</small>
+    <small>Follow the links from one memory to the next. They can go back in time. A link alone doesn’t explain a decision.</small>
+    ${!inspect && html`<small>Choose Latest to check each source.</small>`}
     <ol>
-      ${path.map(
-        ({ from, label }) =>
-          html`<li key=${from}>
-            <button class="mx-item" onClick=${() => select(from)}>
-              <span>${scope.get(from).content}</span>
-            </button>
-            <small>↓ ${label}</small>
-          </li>`,
-      )}
-      <li><b>Selected memory</b></li>
+      ${path.map(({ from, label }, index) => {
+        const entry = scope.get(from);
+        return html`<li key=${from}>
+          ${attribution(entry)}
+          <button class="mx-item" onClick=${() => select(from)}>
+            <span>${entry.content}</span>
+          </button>
+          ${inspect && html`<button
+            aria-label=${`Check source for step ${index + 1} · ${name(entry)}`}
+            onClick=${(e) => {
+              e.currentTarget.focus({ preventScroll: true });
+              inspect("sources", entry);
+            }}
+          >Check source</button>`}
+          <small>↓ ${label}</small>
+        </li>`;
+      })}
+      <li><b>Selected memory</b>${attribution(record)}</li>
     </ol>
   </details>`;
 }
@@ -199,4 +219,4 @@ function ThreadRail({ utc, records, active, start, select, exit }) {
   </div>`;
 }
 
-export { linksFrom, ThreadRail, ThreadPath };
+export { linksFrom, ThreadRail, ThreadPath, when };
