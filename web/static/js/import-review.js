@@ -1,6 +1,30 @@
 import { watchEvidence } from "./memory-evidence.js?v=1";
 import { checkTrail } from "./memory-lineage.js?v=3";
 import { fetchLineage } from "./api.js?v=1";
+// Guidance before preview, based on names only. Not a content check.
+export function importFileError(files) {
+  const file = files?.length === 1 && files[0];
+  if (
+    file &&
+    /(?:[.](?:key|vault)|^sage-secrets(?: [0-9]+)?[.]zip)$/i.test(file.name)
+  )
+    return "Keep local Secrets and key files out of Import. See Settings → Maintenance for separate backup instructions.";
+  if (
+    file &&
+    /(?:[.](?:tar[.]gz|tgz)(?:[.]manifest[.]json)?|^sage-backup-manifest[.]json)$/i.test(
+      file.name,
+    )
+  )
+    return "This looks like a full backup or its file list. Keep it private. To restore memories here, choose the .jsonl file from Settings → Maintenance.";
+  if (
+    !file ||
+    !/[.](zip|jsonl?|md|txt)$/i.test(file.name) ||
+    !file.size ||
+    file.size >= 100 * 1024 * 1024
+  )
+    return "Choose one nonempty ZIP, JSON, JSONL, Markdown or text file under 100 MB.";
+  return null;
+}
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
@@ -337,20 +361,9 @@ export function ImportReview({ sse, close, legacy }) {
   }
   function select(files) {
     if (request.current && !request.current.signal.aborted) return;
-    const file = files?.[0];
-    if (
-      files?.length !== 1 ||
-      !/[.](zip|jsonl?|md|txt)$/i.test(file.name) ||
-      !file.size ||
-      file.size >= 100 * 1024 * 1024
-    ) {
-      set({
-        ...blank,
-        error:
-          "Choose one nonempty ZIP, JSON, JSONL, Markdown or text file under 100 MB.",
-      });
-      return;
-    }
+    const error = importFileError(files);
+    if (error) return set({ ...blank, error });
+    const file = files[0];
     set({ stage: "selected", file, name: file.name });
   }
   async function preview() {
@@ -477,7 +490,9 @@ export function ImportReview({ sse, close, legacy }) {
             <small>ZIP, JSON, JSONL, Markdown or text · Under 100 MB</small>
           </button>
           <p>
-            Review a conversation export or restore memories from a SAGE backup.
+            Review a conversation export or choose the .jsonl memory backup from
+            Settings → Maintenance. Keep full backups and local Secrets out of
+            Import.
           </p>
           <details>
             <summary>Where to find your export</summary>

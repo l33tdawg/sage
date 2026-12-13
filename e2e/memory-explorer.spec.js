@@ -5635,6 +5635,63 @@ async function importPanel(page) {
   };
   return { panel, trigger, upload, send };
 }
+test("explorer import explains separate backups before upload in both views", async ({
+  page,
+}) => {
+  const { panel } = await importPanel(page);
+  const requests = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/dashboard/import/")) requests.push(req.url());
+  });
+  const sample = (name) => ({
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from("sample"),
+  });
+  const drop = (target, name) =>
+    target.evaluate((el, name) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["sample"], name));
+      el.dispatchEvent(
+        new DragEvent("drop", {
+          dataTransfer,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, name);
+  const input = panel.locator("input");
+  for (const name of [
+    "full.tar.gz",
+    "full.tar.gz.manifest.json",
+    "sage-backup-manifest.json",
+  ]) {
+    await input.setInputFiles(sample(name));
+    await expect(panel.getByRole("alert")).toContainText("choose the .jsonl");
+  }
+  await drop(panel.locator(".mi-pick"), "sage-secrets.zip");
+  await expect(panel.getByRole("alert")).toContainText("Keep local Secrets");
+  await expect(panel.getByText("Preview file")).toHaveCount(0);
+  await panel.getByText("Open classic Import").click();
+  const classic = page.locator(".drop-zone");
+  const scan = page.getByRole("button", { name: "Scan File" });
+  await classic.locator("input").setInputFiles(sample("notes.jsonl"));
+  await expect(scan).toBeEnabled();
+  await drop(classic, "full.TGZ");
+  await expect(scan).toBeDisabled();
+  await expect(page.locator(".import-error")).toContainText(
+    "choose the .jsonl",
+  );
+  await classic.locator("input").setInputFiles(sample("vault.key"));
+  await expect(page.locator(".import-error")).toContainText(
+    "Keep local Secrets",
+  );
+  await expect(scan).toBeDisabled();
+  await classic.locator("input").setInputFiles(sample("notes.jsonl"));
+  await expect(scan).toBeEnabled();
+  await expect(page.locator(".import-error")).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
 test("explorer import correlates live progress and waits for the reviewed receipt", async ({
   page,
 }) => {

@@ -380,6 +380,10 @@ empty backup that looks complete.
 > keep it on an encrypted volume, and never upload it as-is. Size it roughly at
 > your current `~/.sage` footprint.
 
+If you use **local Secrets**, [back up their folder separately](reference/secrets.md#storage-and-recovery).
+Neither a memory download nor a full node archive replaces it. On macOS, see
+**Settings → Maintenance → How do I back up local Secrets on my Mac?**
+
 To restore:
 
 ```bash

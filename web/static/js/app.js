@@ -1,7 +1,7 @@
 import { ReaderLimits } from './federation-readers.js';
 import { AccessGuide, classifications } from "./access-guide.js";
 import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
-import { ImportReview, RestoreSummary, validRestore } from './import-review.js?v=3';
+import { ImportReview, RestoreSummary, validRestore, importFileError } from './import-review.js?v=4';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { RecallSettings } from './recall-settings.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
@@ -7062,7 +7062,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ? 'Your Synaptic Ledger is encrypted on this computer, but the downloaded file will not be encrypted. '
             : '';
         const confirmed = await showConfirmation(
-            `${encryptionNote}The file contains a readable copy of your active memories, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included. Import creates new records for local memories only. Synchronized copies stay in the file with their original network and IDs. Recover those copies by syncing again or restoring the full node. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
+            `${encryptionNote}The file contains a readable copy of your active memories, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included. Import creates new records for local memories only. Synchronized copies stay in the file with their original network and IDs. Recover those copies by syncing again or restoring the full node. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. References to local Secrets are just names, not the saved values. Store the file somewhere private.`,
             { title: 'Download memory backup?', confirmLabel: 'Download unencrypted backup' }
         );
         if (!confirmed) return;
@@ -7457,13 +7457,22 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                             <button class="btn" onClick=${handleMemoryExport}>Download memory backup…</button>
                         </div>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-top:12px;">
-                            To restore memories, open <strong>Import</strong> and choose the <code>.jsonl</code> file. The receipt pairs each submitted task with its new observation ID.
+                            To restore memories, open <strong>Import</strong> and choose the <code>.jsonl</code> file. The receipt pairs each submitted task with its new observation ID. <strong>Local Secrets need a separate backup.</strong>
                         </p>
                         <details class="settings-recovery-guide">
                             <summary>How do I keep task history and messages?</summary>
                             <p>For recovery of this same node, make a full backup while SAGE is stopped. It keeps the original IDs, assignments, acknowledgments, messages and chain history. It also preserves where synchronized copies came from.</p>
                             <p>The memory download above excludes that history, trusted connections, sharing groups, access rules, AI-tool credentials and settings.</p>
                             <p>Ask your administrator to stop SAGE and run <code>sage-gui backup --full</code> on the node. The archive includes private keys and is unencrypted. Keep it on encrypted storage and never upload it to Import.</p>
+                        </details>
+                        <details class="settings-recovery-guide">
+                            <summary>How do I back up local Secrets on my Mac?</summary>
+                            <p>If you use local Secrets, neither backup above includes their saved values. A reference in a memory tells SAGE which Secret to look for. Sharing the reference does not give anyone access.</p>
+                            <ol>
+                                <li>In Finder, choose <strong>Go → Go to Folder…</strong> and paste <code>~/Library/Application Support/sage-secrets</code>.</li>
+                                <li>Copy the entire folder to encrypted storage. It holds the Secrets for every SAGE using your Mac login. Never upload it to Import.</li>
+                                <li>Keep your Secrets passphrase somewhere safe, separate from the copy. You need both the folder and the passphrase. There is no reset.</li>
+                            </ol>
                         </details>
                     </div>
                     <div class="settings-section" style="margin-top:16px">
@@ -7573,27 +7582,22 @@ function ImportPage({ sse }) {
         e.preventDefault();
         e.stopPropagation();
         setDragging(false);
-        const file = e.dataTransfer.files[0];
-        if (file && (file.name.endsWith('.json') || file.name.endsWith('.jsonl') || file.name.endsWith('.zip') || file.name.endsWith('.md') || file.name.endsWith('.txt'))) {
-            setSelectedFile(file);
-            setResult(null);
-            setError(null);
-            setPreview(null);
-            setSuggestion(null);
-        } else {
-            setError('Please drop a .json, .jsonl, .zip, .md, or .txt file.');
-        }
+        selectFiles(e.dataTransfer.files);
     }
 
     function handleFileSelect(e) {
-        const file = e.target.files[0];
-        if (file) {
-            setSelectedFile(file);
-            setResult(null);
-            setError(null);
-            setPreview(null);
-            setSuggestion(null);
-        }
+        if (e.target.files.length) selectFiles(e.target.files);
+        e.target.value = '';
+    }
+
+    function selectFiles(files) {
+        if (importing || previewing || progress) return;
+        const problem = importFileError(files);
+        setSelectedFile(problem ? null : files[0]);
+        setResult(null);
+        setError(problem);
+        setPreview(null);
+        setSuggestion(null);
     }
 
     async function handlePreview() {
@@ -7730,7 +7734,7 @@ function ImportPage({ sse }) {
                         </svg>
                     </div>
                     <h3>SAGE Backup</h3>
-                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Only memories owned by the SAGE that made the backup become new records here. Synchronized copies stay in the file. To receive them again, set up sync with their owner. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored.</p>
+                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Only memories owned by the SAGE that made the backup become new records here. Synchronized copies stay in the file. To receive them again, set up sync with their owner. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored. Keep full backups and local Secrets out of Import.</p>
                     <span class="provider-file-type">.jsonl</span>
                 </div>
             </div>
@@ -7839,7 +7843,7 @@ function ImportPage({ sse }) {
             `}
 
             ${error && html`
-                <div class="import-error">
+                <div class="import-error" role="alert">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
                         <circle cx="12" cy="12" r="10"/>
                         <line x1="15" y1="9" x2="9" y2="15"/>

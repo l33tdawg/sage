@@ -37,17 +37,28 @@ export async function exerciseBackup(a, b, binary, restart) {
     .locator(".settings-tab")
     .filter({ hasText: "Maintenance" })
     .click();
-  const guide = page.locator(".settings-recovery-guide");
+  let requests = 0;
+  page.on("request", (req) => {
+    if (req.url().endsWith("/dashboard/export")) requests++;
+  });
+  const guides = page.locator(".settings-recovery-guide");
+  const guide = guides.filter({ hasText: "How do I keep task history" });
+  const secrets = guides.filter({ hasText: "How do I back up local Secrets" });
+  await secrets.locator("summary").press("Enter");
+  await expect(secrets.locator("code")).toBeVisible();
+  await expect(secrets.locator("code")).toHaveText(
+    "~/Library/Application Support/sage-secrets",
+  );
+  await expect(secrets).toContainText("every SAGE using your Mac login");
+  await expect(secrets).toContainText("both the folder and the passphrase");
+  await secrets.locator("summary").press("Enter");
   await guide.locator("summary").press("Enter");
   await expect(guide.locator("code")).toHaveText("sage-gui backup --full");
   await expect(guide).toContainText("never upload it to Import");
   await guide.locator("summary").press("Enter");
   const backup = page.getByText("Download memory backup…", { exact: true });
-  let requests = 0;
-  page.on("request", (req) => {
-    if (req.url().endsWith("/dashboard/export")) requests++;
-  });
   await backup.click();
+  await expect(page.getByText(/References to local Secrets are/)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(backup).toBeFocused();
   expect(requests).toBe(0);
@@ -139,7 +150,9 @@ export async function exerciseBackup(a, b, binary, restart) {
   await expect(pairs.locator(".mi-observation")).toHaveCount(0);
   await panel.getByRole("button", { name: "Close", exact: true }).click();
   async function verifyBoundary() {
-    await b.page.getByRole("button", { name: "Task board", exact: true }).click();
+    await b.page
+      .getByRole("button", { name: "Task board", exact: true })
+      .click();
     const board = b.page.locator(".mx-task-board");
     await expect(board).toContainText("No tasks on the board yet.");
     await expect(board.locator("article")).toHaveCount(0);

@@ -10,6 +10,8 @@ Choose **Import** in the explorer sidebar, select or drop one export and check t
 
 To recover the same node with its audit history, see **Settings → Maintenance → How do I keep task history and messages?** and the [stopped-node backup procedure](../../docs/UPGRADING.md). The full archive contains private keys. Keep it on encrypted storage and out of Import.
 
+If you use **local Secrets**, open **Settings → Maintenance → How do I back up local Secrets on my Mac?** A memory can contain a reference without the saved value. Keep a [separate copy of the entire folder](../../docs/reference/secrets.md#storage-and-recovery) and store the passphrase separately.
+
 After restoring a task, expand **Restored task IDs**. Choose **Check restored memory** to see the current local status, domain and text. If a vote is still pending, choose **Check again** later without repeating the import. Older receipts without a content hash show IDs only. Copy the file ID and new observation ID before closing the receipt. Use the original node to inspect assignment notices, changes and messages. The file ID is an unverified label; the receipt doesn’t prove a task’s origin or that a vote has passed. Skipped or uncertain submissions have no ID pair.
 
 **Status at submission** distinguishes local saves, pending votes, committed memories and rejected submissions. The snapshot does not track later votes. Repeated content can be rejected after submission. If the outcome is unknown, check **Search library** using **All (active)** and **Deprecated (audit)** before trying again. Stopping the wait cannot undo an earlier submission.
