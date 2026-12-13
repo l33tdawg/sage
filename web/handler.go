@@ -2379,7 +2379,7 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 	// applied on both paths.
 	var records []*memory.MemoryRecord
 	var total int
-	var nextCursor string
+	var nextCursor, searchOrder string
 	continuationRequired := false
 	observedHidden := 0
 	if qStr := strings.TrimSpace(q.Get("q")); qStr != "" {
@@ -2443,6 +2443,7 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 				writeError(w, http.StatusInternalServerError, projectionErr.Error())
 				return
 			}
+			searchOrder = "relevance"
 			records, total = safeFTSRecs, len(safeFTSRecs)
 			if qopts.TextPage != nil && qopts.TextPage.Next > 0 {
 				page.RawOffset = qopts.TextPage.Next
@@ -2453,6 +2454,10 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 			if continuation != "" && !keywordPage {
 				writeError(w, http.StatusServiceUnavailable, "ranked memory search unavailable; restart the search")
 				return
+			}
+			searchOrder = "newest"
+			if opts.Sort == "oldest" || opts.Sort == "confidence" {
+				searchOrder = opts.Sort
 			}
 			var keywordErr error
 			page.Query = appV23DashboardListQueryKey(opts) + "|keyword=" + strings.ToLower(qStr)
@@ -2466,6 +2471,7 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 				return
 			}
 		} else {
+			searchOrder = "newest"
 			pool, _, perr := h.store.ListMemories(r.Context(), cerebrumListOptions(store.ListOptions{
 				DomainTag: opts.DomainTag, Tag: opts.Tag, Provider: opts.Provider,
 				Status: opts.Status, SubmittingAgent: opts.SubmittingAgent,
@@ -2538,6 +2544,9 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 		"total":    total,
 		"limit":    limit,
 		"offset":   offset,
+	}
+	if searchOrder != "" {
+		response["search_order"] = searchOrder
 	}
 	if nextCursor != "" {
 		response["next_cursor"] = nextCursor

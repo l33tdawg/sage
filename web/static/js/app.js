@@ -3921,6 +3921,11 @@ function SearchPage({ initial, back, forget, sse }) {
     const [dateRange, setDateRange] = useState({ from: '', to: '' }); // resolved ISO bounds
     const [sortOrder, setSortOrder] = useState('newest'); // newest | oldest | confidence
     const [partial, setPartial] = useState(false);
+    const [searchOrder, setSearchOrder] = useState('');
+    const orderLabel = searchOrder === 'relevance' ? 'Best matches first' :
+        searchOrder === 'oldest' ? 'Oldest first' :
+        searchOrder === 'confidence' ? 'Highest confidence first' :
+        searchOrder === 'newest' ? 'Newest first' : '';
     const [searchCursor, setSearchCursor] = useState('');
     const [loadingOlderSearch, setLoadingOlderSearch] = useState(false);
     const searchTimer = useRef(null);
@@ -4188,6 +4193,7 @@ function SearchPage({ initial, back, forget, sse }) {
             // Don't steal focus when someone moved on while the page loaded.
             if (cursor && document.activeElement === moreButton.current) focusNext.current = results.length;
             setResults([...merged.values()]);
+            setSearchOrder(text && data.search_order || '');
             setSearchCursor(data.next_cursor || '');
             setPartial(!!(data.projection?.partial || data.continuation_required || data.next_cursor ||
                 data.total > merged.size || (text && !data.projection && data.memories?.length >= 100)));
@@ -4215,6 +4221,7 @@ function SearchPage({ initial, back, forget, sse }) {
         setBulkTag('');
         setTagResult(null);
         setReviewBatch(null);
+        setSearchOrder('');
         setSearchCursor('');
         setResults([]);
         setPartial(false);
@@ -4447,7 +4454,7 @@ function SearchPage({ initial, back, forget, sse }) {
                     <option value="custom">Custom range...</option>
                 </select>`)}
                 ${field('Sort', html`<select key="sort" class="filter-select" aria-label="Sort memories" disabled=${!!query.trim()} value=${query.trim() ? 'search' : sortOrder} onChange=${handleSort} title="Clear the search text to sort memories">
-                    ${query.trim() && html`<option value="search">Search order</option>`}
+                    ${query.trim() && html`<option value="search">${orderLabel || "Search order"}</option>`}
                     <option value="newest">Newest first</option>
                     <option value="oldest">Oldest first</option>
                     <option value="confidence">Highest confidence</option>
@@ -4466,6 +4473,9 @@ function SearchPage({ initial, back, forget, sse }) {
             <div class="library-summary">
                 <span role="status" class="library-count">${loading ? 'Searching…' : error ? 'Search unavailable' :
                     results.length + ' loaded' + (searchCursor ? ' · More to check' : partial ? ' · Partial results' : ' · No more pages')}</span>
+                ${orderLabel ? html`<span key="library-order">${orderLabel} <${HelpTip} label="How are these matches ordered?" text=${searchOrder === 'relevance'
+                    ? 'Memories that match your words more closely appear first. Clear the search text to sort by date or confidence.'
+                    : 'SAGE looks for this text in memories and topic names, including parts of words. Clear the search text to change the order, then search again.'} /></span>` : null}
                 ${(applied.length || query || datePreset) ? html`<button onClick=${() => clearFilter('all')}>Clear all filters</button>` : null}
                 ${agentFilter && agent && statusFilter !== 'challenged' && html`<button class="library-transfer"
                     title="Review whole domains where this agent filed memories" onClick=${() => loadSourceDomains(agentFilter)}>Transfer domain ownership</button>`}

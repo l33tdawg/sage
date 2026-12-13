@@ -702,6 +702,7 @@ func TestLibraryCombinedSearchAndContinuation(t *testing.T) {
 			type page struct {
 				Memories []*memory.MemoryRecord `json:"memories"`
 				Next     string                 `json:"next_cursor"`
+				Order    string                 `json:"search_order"`
 			}
 			read := func(path string) page {
 				resp := requestLocalProjectionRoute(t, f, path)
@@ -716,6 +717,15 @@ func TestLibraryCombinedSearchAndContinuation(t *testing.T) {
 			require.NotEmpty(t, first.Next)
 			cursor := "&cursor=" + url.QueryEscape(first.Next)
 			second := read(query + cursor)
+			require.Equal(t, first.Order, second.Order)
+			if encrypted {
+				require.Equal(t, "newest", first.Order)
+				require.Equal(t, "oldest", read(query+"&sort=oldest").Order)
+				require.Equal(t, "confidence", read(query+"&sort=confidence").Order)
+			} else {
+				require.Equal(t, "relevance", first.Order)
+				require.Equal(t, "relevance", read(query+"&sort=oldest").Order)
+			}
 			require.Len(t, second.Memories, 1)
 			require.ElementsMatch(t, []string{"05-first", "06-second"}, []string{first.Memories[0].MemoryID, second.Memories[0].MemoryID})
 			require.Empty(t, read(query+"&to=2001-01-01T00:00:00Z").Memories)

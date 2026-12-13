@@ -9124,6 +9124,37 @@ test("standalone library rechecks challenged records after an access event", asy
   await expect(page.locator(".memory-card")).toHaveCount(0);
 });
 
+test("library explains keyword order with filters collapsed and clears it on a new query", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 760 });
+  await libraryShell(page);
+  await page.route("**/memory/list?**", (r) => {
+    const q = new URL(r.request().url()).searchParams.get("q");
+    return r.fulfill({
+      json: {
+        memories: [{ ...libraryTask, content: q || "All" }],
+        search_order: q === "part" ? "newest" : undefined,
+      },
+    });
+  });
+  await page.goto("http://explorer.test/ui/#/search");
+  const query = page.getByLabel("Search memory library");
+  await query.fill("part");
+  const summary = page.locator(".library-summary");
+  await expect(summary).toContainText("Newest first");
+  await expect(page.getByLabel("Sort memories")).toBeHidden();
+  await summary
+    .getByRole("button", { name: "How are these matches ordered?" })
+    .focus();
+  await expect(page.getByRole("tooltip")).toContainText("parts of words");
+  await page.keyboard.press("Escape");
+  await query.fill("other");
+  await expect(page.locator(".memory-card")).toContainText("other");
+  await expect(summary).not.toContainText("Newest first");
+  await expect(summary).not.toContainText("Best matches first");
+});
+
 test("library keeps every filter across ranked pages and resets the cursor for a new author", async ({
   page,
 }) => {
@@ -9156,6 +9187,7 @@ test("library keeps every filter across ranked pages and resets the cursor for a
           },
         ],
         next_cursor: more ? "ranked-next" : "",
+        search_order: params.q ? "relevance" : undefined,
       },
     });
   });
@@ -9175,6 +9207,9 @@ test("library keeps every filter across ranked pages and resets the cursor for a
   await expect(sort).toBeDisabled();
   await expect(sort).toHaveValue("search");
   await expect(page.locator(".memory-card")).toContainText("Atlas first");
+  await expect(page.locator(".library-summary")).toContainText(
+    "Best matches first",
+  );
   expect(params).toMatchObject({
     agent: "Atlas",
     q: "blueprint",
@@ -9196,6 +9231,9 @@ test("library keeps every filter across ranked pages and resets the cursor for a
   expect(params).toEqual({ ...first, agent: "Mira" });
   await query.fill("");
   await expect(sort).toBeEnabled();
+  await expect(page.locator(".library-summary")).not.toContainText(
+    "Best matches first",
+  );
   await expect(sort).toHaveValue("oldest");
   expect(errors).toEqual([]);
 });
