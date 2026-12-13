@@ -4266,8 +4266,21 @@ test("board separates ledger state from work status, uses transition time and re
   await expect(rows).toHaveCount(1);
   await expect(rows).not.toContainText("Completed by");
   await board.getByText("Reset filters").click();
-  await expect(rows.last()).toContainText("Ledger: proposed");
+  await expect(rows.last()).toContainText("Memory awaiting approval");
+  await expect(rows.last()).toContainText("Refresh board");
   await expect(rows.last().getByRole("button")).toHaveCount(0);
+  Object.assign(tasks.at(-1), {
+    task_status: "done",
+    task_status_updated_at: new Date().toISOString(),
+  });
+  const refreshBoard = board.getByRole("button", { name: "Refresh board" });
+  await refreshBoard.click();
+  await expect(rows.last()).toContainText("Done describes the work, not the approval");
+  await expect(rows.last().getByRole("button")).toHaveCount(0);
+  tasks.at(-1).memory_status = "committed";
+  await refreshBoard.click();
+  await expect(rows.last().getByRole("button", { name: "View ownership" })).toBeVisible();
+  await expect(rows.last()).not.toContainText("awaiting approval");
   expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );

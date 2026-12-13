@@ -301,7 +301,11 @@ export function TaskBoard({ close, records, select, sse, forget }) {
                       >${"Filed by " + (t.submitting_agent || "Unknown")}${t.provider ? " · " + t.provider : ""}<br />
                       ${responsibility(t)}${" · " + t.memory_id}</small
                     >
-                    ${t.memory_status === "committed" ? html`<button onClick=${() => inspect({ id: t.memory_id, domain: t.domain_tag, agent: t.submitting_agent, content: t.content })}>View ownership</button>` : html`<small>Ledger: ${t.memory_status || "unverified"} · Ownership requires a committed memory.</small>`}
+                    ${t.memory_status === "committed"
+                      ? html`<button onClick=${() => inspect({ id: t.memory_id, domain: t.domain_tag, agent: t.submitting_agent, content: t.content })}>View ownership</button>`
+                      : t.memory_status === "proposed"
+                        ? html`<small>Memory awaiting approval. ${t.task_status === "done" ? "Done describes the work, not the approval. " : ""}Once SAGE accepts this memory, you can view its ownership history. Choose Refresh board to check again.</small>`
+                        : html`<small>Memory status: ${t.memory_status || "unverified"}. Ownership history is only available for accepted memories.</small>`}
                     ${
                       t.memory_status === "committed" &&
                       t.task_status === "planned" &&
