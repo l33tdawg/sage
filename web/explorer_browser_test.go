@@ -266,7 +266,7 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			}
 			_, _ = w.Write(graph)
 		case "/v1/dashboard/federation/connections":
-			_, _ = w.Write([]byte(`{"connections":[{"remote_chain_id":"south","peer_name":"South","status":"active","local_role":"host","expired":false,"sharing_paused":false}],"local_chain_id":"fixture"}`))
+			_, _ = w.Write([]byte(`{"connections":[{"remote_chain_id":"south","peer_name":"South","status":"active","peer_agent_id":"operator","local_role":"host","expired":false,"sharing_paused":false}],"local_chain_id":"fixture"}`))
 		case "/v1/dashboard/federation/shareable-domains":
 			_, _ = w.Write([]byte(`{"domains":[{"domain":"review"}]}`))
 		case "/v1/dashboard/federation/connections/south/sync":
@@ -313,8 +313,8 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 			})
 		case "/v1/dashboard/memory/one/lineage":
 			inspection := inspections.Add(1)
-			// Checking network rules revalidates the record once before reading offers.
-			if inspection > 6 {
+			// Recheck before showing network rules and again after returning from the editor.
+			if inspection > 7 {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
@@ -341,5 +341,5 @@ func runExplorerJourney(t *testing.T, command, script, success string) {
 	t.Log(string(out))
 	require.NoError(t, err)
 	require.Contains(t, string(out), success)
-	require.EqualValues(t, 7, inspections.Load())
+	require.EqualValues(t, 8, inspections.Load())
 }

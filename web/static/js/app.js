@@ -3843,7 +3843,7 @@ function Combobox({ value, onInput, onSelect, options, placeholder, onEnter, sty
 
 // Inspect a library record by identity, even when it is outside the map.
 // Keep the dialog inside its result so discarding results also drops evidence.
-function LibraryEvidence({ memory, forget, reload, sse }) {
+function LibraryEvidence({ memory, forget, reload, sse, review, reviewing }) {
     const [request, setRequest] = useState(null);
     const record = {
         id: memory.memory_id, domain: memory.domain_tag, agent: memory.submitting_agent,
@@ -3871,7 +3871,13 @@ function LibraryEvidence({ memory, forget, reload, sse }) {
                 : request.kind === 'forget'
                 ? html`<${ForgetReview} record=${request.record} close=${close} send=${forget.send} />`
                 : request.kind === 'sources'
-                ? html`<${SourceTrail} sse=${sse} record=${request.record} close=${close} />`
+                ? !reviewing && html`<${SourceTrail} sse=${sse} record=${request.record}
+                    resumePath=${request.resumePath}
+                    review=${(target, resumePath) => {
+                        setRequest({ ...request, resumePath });
+                        review(target);
+                    }}
+                    close=${() => setRequest(current => current === request ? null : current)} />`
                 : html`<${Evidence} readSource=${readSource} sse=${sse} request=${request} records=${[request.record]} close=${close} select=${close} />`}
         </div>`}
     </div>`;
@@ -3898,6 +3904,7 @@ function SearchPage({ initial, back, forget, sse }) {
     const [domXfer, setDomXfer] = useState(null); // { sourceAgentId, sourceName, domains: [], step: 'domains'|'target', selectedDomain }
     const [xferring, setXferring] = useState(false);
     const [expandedId, setExpandedId] = useState(null); // which card is expanded inline
+    const [sharingReview, setSharingReview] = useState(null);
     const [datePreset, setDatePreset] = useState(''); // '' | '24h' | '7d' | '30d' | 'custom'
     const [customFrom, setCustomFrom] = useState(''); // YYYY-MM-DD
     const [customTo, setCustomTo] = useState(''); // YYYY-MM-DD
@@ -4148,7 +4155,10 @@ function SearchPage({ initial, back, forget, sse }) {
             }
             if (cursor) {
                 setSelected(prev => new Set([...prev].filter(id => merged.get(id)?.status !== 'challenged')));
-                if (merged.get(expandedId)?.status !== results.find(m => m.memory_id === expandedId)?.status) setExpandedId(null);
+                if (merged.get(expandedId)?.status !== results.find(m => m.memory_id === expandedId)?.status) {
+                    setSharingReview(null);
+                    setExpandedId(null);
+                }
             }
             // Don't steal focus when someone moved on while the page loaded.
             if (cursor && document.activeElement === moreButton.current) focusNext.current = results.length;
@@ -4170,6 +4180,7 @@ function SearchPage({ initial, back, forget, sse }) {
     }
 
     function resetResults() {
+        setSharingReview(null);
         focusNext.current = null;
         if (listRef.current) listRef.current.scrollTop = 0;
         setDomXfer(null);
@@ -4338,6 +4349,8 @@ function SearchPage({ initial, back, forget, sse }) {
 
     return html`
         <div class="search-page">
+            ${sharingReview && expandedId && html`<${ExplorerFederation}
+                target=${sharingReview} close=${() => setSharingReview(null)} />`}
             <div class="library-heading">
                 <h2>Memory library <${PageHelp} section="search" label="Search & Import guide" /></h2>
                 ${back && html`<button class="btn" onClick=${back}>Back to map</button>`}
@@ -4495,9 +4508,9 @@ function SearchPage({ initial, back, forget, sse }) {
                                 ${m.status === 'challenged' ? html`
                                     <p>This memory is disputed. Review its sources before relying on it.</p>
                                     <p>Memory ID · <code style="overflow-wrap:anywhere;">${mid}</code></p>
-                                    <${LibraryEvidence} sse=${sse} memory=${m} />
+                                    <${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} />
                                 ` : html`
-                                ${m.status === 'committed' && html`<${LibraryEvidence} sse=${sse} memory=${m} forget=${forget} reload=${reloadLibrary} />`}
+                                ${m.status === 'committed' && html`<${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} forget=${forget} reload=${reloadLibrary} />`}
                                 <${MemoryDetail} inline=${true} governed=${!!forget} memory=${{
                                     id: m.memory_id,
                                     content: m.content,

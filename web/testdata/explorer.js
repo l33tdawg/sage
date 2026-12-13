@@ -742,7 +742,7 @@
     await until("source details", () =>
       find(".mx-trail")?.textContent.includes("Fixture reviewer"),
     );
-    const trail = find(".mx-trail");
+    let trail = find(".mx-trail");
     const cited = button("Read cited request");
     cited.focus();
     cited.click();
@@ -775,7 +775,18 @@
       return peer?.textContent.includes("Network ID · south") &&
         peer.textContent.replace(/\s+/g, " ").includes("review · Read only");
     });
-    button("Hide network rules").click();
+    find('.mx-topic-preview [aria-label="Review sharing with South · south"]').click();
+    await until("library topic editor", () =>
+      !trail.isConnected &&
+      find('#fed-connection-south [aria-label="Allow South to read review"]')?.checked &&
+      !find("#fed-connection-south .fed-perm-bulk"),
+    );
+    button("Return to source trail").click();
+    trail = await until("fresh library source after network review", () =>
+      document.activeElement === button("Check network sharing") &&
+      find(".mx-trail")?.textContent.includes("Fixture reviewer") &&
+      find(".mx-trail"),
+    );
     button("Search messages for this record").click();
     const reference = await until("full record message match", () =>
       [...trail.querySelectorAll("details")].find((row) =>

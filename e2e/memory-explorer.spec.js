@@ -9870,29 +9870,7 @@ for (const state of ["collapsed", "hidden again", "reading", "denied"]) {
   );
 }
 
-test("source trail opens the exact network and rechecks the record on return", async ({
-  page,
-}) => {
-  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
-  const root = await mapFiling(page);
-  const filing = {
-    ...root,
-    id: "budget-source",
-    domain: "finance.training",
-    content: "Training budget evidence",
-  };
-  await page.route("**/dashboard/memory/*/lineage*", (r) => {
-    const parent = r.request().url().includes("/" + root.id + "/");
-    return r.fulfill({
-      json: {
-        chain_id: "local",
-        record: parent ? root : filing,
-        sources: parent ? [filing] : [],
-        derivatives: [],
-        signers: [],
-      },
-    });
-  });
+async function trainingNetwork(page) {
   const peer = {
     remote_chain_id: "west",
     peer_agent_id: "operator",
@@ -9933,9 +9911,104 @@ test("source trail opens the exact network and rechecks the record on return", a
       },
     });
   });
+  return { peer, writes };
+}
+
+for (const entry of ["Search", "Search library"]) {
+  test(
+    entry +
+      " returns from network review to the same result and drops it on access change",
+    async ({ page }) => {
+      const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+      const { writes } = await trainingNetwork(page);
+      const memory = { ...libraryTask, domain_tag: "finance.training" };
+      await mapFiling(page, {
+        id: taskId,
+        domain: memory.domain_tag,
+        content: memory.content,
+        agent: "Atlas",
+      });
+      let allowed = true;
+      await page.route("**/memory/list?**", (r) => {
+        const q = new URL(r.request().url()).searchParams.get("q");
+        return r.fulfill({
+          json: { memories: allowed && q === "Archived" ? [memory] : [] },
+        });
+      });
+      if (entry === "Search")
+        await page.goto("http://explorer.test/ui/#/search");
+      else await page.getByRole("button", { name: entry }).click();
+      const query = page.getByLabel("Search memory library");
+      await query.fill("Archived");
+      await page.getByRole("button", { name: "Inspect details" }).click();
+      const source = page.getByRole("button", { name: "View source trail" });
+      await source.click();
+      const check = page.getByRole("button", { name: "Check network sharing" });
+      const editor = page.getByRole("dialog", { name: "Federation" });
+      async function review() {
+        await check.press("Enter");
+        await page
+          .getByRole("button", { name: "Review sharing with Studio · west" })
+          .press("Enter");
+        await expect(
+          editor.getByLabel("Allow Studio to read finance", { exact: true }),
+        ).toBeChecked();
+        await expect(
+          editor.getByLabel("Allow Studio to read finance.payroll"),
+        ).toHaveCount(0);
+      }
+      await review();
+      await editor
+        .getByRole("button", { name: "Return to source trail" })
+        .click();
+      await expect(check).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(source).toBeFocused();
+      await expect(query).toHaveValue("Archived");
+      await source.click();
+      await review();
+      allowed = false;
+      await send("access");
+      await expect(editor).toHaveCount(0);
+      await expect(page.locator(".memory-card")).toHaveCount(0);
+      await expect(page.locator(".mx-trail")).toHaveCount(0);
+      expect(writes).toEqual([]);
+    },
+  );
+}
+
+test("source trail opens the exact network and rechecks the record on return", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  const root = await mapFiling(page);
+  const filing = {
+    ...root,
+    id: "budget-source",
+    domain: "finance.training",
+    content: "Training budget evidence",
+  };
+  await page.route("**/dashboard/memory/*/lineage*", (r) => {
+    const parent = r
+      .request()
+      .url()
+      .includes("/" + root.id + "/");
+    return r.fulfill({
+      json: {
+        chain_id: "local",
+        record: parent ? root : filing,
+        sources: parent ? [filing] : [],
+        derivatives: [],
+        signers: [],
+      },
+    });
+  });
+  const { peer, writes } = await trainingNetwork(page);
   await page.getByText("View source trail").click();
   const trail = page.locator(".mx-trail");
-  const follow = trail.getByRole("button", { name: /Training budget evidence/ });
+  const follow = trail.getByRole("button", {
+    name: /Training budget evidence/,
+  });
   await follow.click();
   const check = page.getByRole("button", { name: "Check network sharing" });
   const review = page.getByRole("button", {
