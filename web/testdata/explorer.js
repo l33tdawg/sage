@@ -449,6 +449,24 @@
         )
       ).click();
     }
+    (await until("sample local reader", () => button("Iris · Review · N14"))).click();
+    await until("profile blocks group write", () =>
+      find(".mx-case-note")?.textContent.includes("read-only profile") &&
+      find(".mx-practice .mx-primary:disabled"),
+    );
+    button("Iris · Notes · N27").click();
+    await until("write without modify", () => {
+      const results = document.querySelectorAll(".mx-practice .mx-topic-actions strong");
+      return results[0]?.textContent === "Allowed" && results[1]?.textContent === "Not allowed";
+    });
+    await advance();
+    await choose("Block Sam · Personal · S12");
+    (await until("save sample reader limit", () => button("Save reader limits"))).click();
+    await until("a reader limit is not a grant", () =>
+      document.activeElement === find(".mx-case-note") &&
+      find(".mx-case-note").textContent.includes("North still needs to share"),
+    );
+    await advance();
     await choose("Read all of Finance");
     await choose("Read training budget");
     await until(

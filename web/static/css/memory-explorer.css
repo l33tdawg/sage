@@ -1145,6 +1145,11 @@
   margin: 8px 0 16px;
   accent-color: #2671cb;
 }
+.mx-sample-reader {
+  border-top: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.mx-sample-reader small { display: block; padding-left: 28px; }
 .mx-sharing-sample label {
   display: flex;
   align-items: center;

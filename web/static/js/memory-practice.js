@@ -1,3 +1,4 @@
+import { TopicChanges } from "./access-guide.js";
 import { Brain } from "./memory-brain.js?v=1";
 
 const { useLayoutEffect, useRef, useState } = preactHooks;
@@ -257,6 +258,7 @@ function PracticeFrame({
   step,
   ok,
   feedback,
+  feedbackRef,
   finish,
   children,
 }) {
@@ -284,7 +286,7 @@ function PracticeFrame({
       <section class="mx-case-example" aria-label="Sample exercise" key=${i}>
         ${children}
       </section>
-      <div role="status" class="mx-case-note">${feedback}</div>
+      <div role="status" class="mx-case-note" ref=${feedbackRef} tabindex="-1">${feedback}</div>
     </div>
     <div class="mx-row mx-case-nav">
       <button disabled=${!i} onClick=${() => step(i - 1)}>Back</button>
@@ -301,8 +303,16 @@ export { Practice };
 
 const sharingSteps = [
   [
+    "Check one agent at a time",
+    "Iris has two agents on North. Find the one that can add a new training budget note without being able to change existing notes.",
+  ],
+  [
+    "Choose who can ask",
+    "Now you manage South. Before North shares the budget, block live budget lookups for Sam’s personal agent. Leave the project agent unblocked. Save the sample limits.",
+  ],
+  [
     "Share one topic",
-    "Let South look up the training budget without sharing payroll or offering copies. These sample networks are already connected. No other sharing rules apply.",
+    "Let South look up the training budget without sharing payroll or offering copies. The networks are connected, but North hasn’t shared anything yet.",
   ],
   [
     "Agree to keep a copy",
@@ -324,6 +334,23 @@ const sharingSteps = [
 
 export function SharingPractice({ finish }) {
   const [i, step] = useState(0);
+  const [writer, setWriter] = useState("");
+  const [limits, saveLimits] = useState({ personal: false, project: false });
+  const [draft, editLimits] = useState(limits);
+  const dirty = draft.personal !== limits.personal || draft.project !== limits.project;
+  const feedbackRef = useRef();
+  const focusResult = useRef(false);
+  function applyLimits(save) {
+    focusResult.current = true;
+    if (save) saveLimits(draft);
+    else editLimits(limits);
+  }
+  useLayoutEffect(() => {
+    // Saving and discarding disable the button. Focus the updated explanation.
+    if (!focusResult.current) return;
+    focusResult.current = false;
+    feedbackRef.current.focus();
+  }, [limits, draft]);
   const [department, setDepartment] = useState(false);
   const [budget, setBudget] = useState(false);
   const [offer, setOffer] = useState(false);
@@ -333,6 +360,8 @@ export function SharingPractice({ finish }) {
   const [stop, setStop] = useState(false);
   const [answer, setAnswer] = useState("");
   const ready = [
+    writer === "notes",
+    !dirty && limits.personal && !limits.project,
     budget && !department,
     offer && accept,
     stop,
@@ -340,10 +369,22 @@ export function SharingPractice({ finish }) {
     answer === "copy",
   ][i];
   const feedback = [
+    writer === "notes"
+      ? "Notes can add a memory. Its group grants Write, but not Modify. Neither agent can share this topic with another network just because it can read it."
+      : writer
+        ? "Review can read the note. Its read-only profile blocks changes, even though the group includes Write. Check Notes next."
+        : "In a real source trail, choose Check local access. Compare each agent’s ID, profile and group permissions.",
+    dirty
+      ? "These changes are a preview. Save reader limits to apply them in this exercise."
+      : limits.project
+        ? "Sam’s project agent is blocked. Clear Project and check Personal, then save."
+        : limits.personal
+          ? "South has blocked Personal. Project can ask, but North still needs to share the budget. This limit does not hide agents or block messages."
+          : "North chooses what to share. South decides which of its own agents to restrict. A limit affects live lookups, not saved copies.",
     department
       ? "Finance includes payroll and future topics. Clear Finance and choose just the training budget."
       : budget
-        ? "South can look up eligible budget records. Its operator decides which agents can ask. Read alone adds nothing to a backup."
+        ? "Sam’s project agent can look up eligible budget records. The personal agent is still blocked. Read alone adds nothing to a backup."
         : "A domain is a group of memories. Choose the smallest group you need.",
     accept
       ? "Continue to save a sample copy on South. North still owns the original. South cannot change it."
@@ -366,11 +407,12 @@ export function SharingPractice({ finish }) {
         ? "Look at what South saved before sharing stopped. North still owns the original."
         : "",
   ][i];
-  const check = (label, checked, change, disabled = false) =>
+  const check = (label, checked, change, disabled = false, description) =>
     html`<label>
       <input
         type="checkbox"
         checked=${checked}
+        aria-describedby=${description}
         disabled=${disabled}
         onChange=${(e) => change(e.target.checked)}
       />
@@ -379,6 +421,7 @@ export function SharingPractice({ finish }) {
   return html`<${PracticeFrame}
     titleText="Sharing"
     steps=${sharingSteps}
+    feedbackRef=${feedbackRef}
     i=${i}
     step=${step}
     ok=${ready}
@@ -386,9 +429,40 @@ export function SharingPractice({ finish }) {
     finish=${finish}
   >
     <div class="mx-sharing-sample">
-      <small>North → South · Sample networks</small>
+      <small>${i === 0 ? "North · Sample agents" : "North → South · Sample networks"}</small>
+      ${i === 0 && html`<h3>Check local access</h3>
+        <p>Training budget · Confidential</p>
+        <p>Both agents are Members with Confidential clearance.
+          Their Finance group allows Read and Write.</p>
+        <div class="mx-case-choices">
+          ${[["review", "Iris · Review · N14"], ["notes", "Iris · Notes · N27"]].map(
+            ([id, name]) => html`<button aria-pressed=${writer === id}
+              onClick=${() => setWriter(id)}>${name}</button>`,
+          )}
+        </div>
+        ${writer && html`<p><strong>Read allowed</strong> · ${writer === "notes" ? "Standard" : "Read-only"} profile</p>
+          <${TopicChanges} access=${{
+            topic: "Training budget",
+            write: writer === "notes" ? "allowed" : "foreign_write_restricted",
+            modify: writer === "notes" ? "missing_write_grant" : "foreign_write_restricted",
+          }} />`}`}
+      ${i === 1 && html`<h3>South · Who can read from North?</h3>
+        <p>Training budget · Live lookups</p>
+        ${[["personal", "Sam · Personal · S12"], ["project", "Sam · Project · S34"]].map(
+          ([id, name]) => html`<div class="mx-sample-reader">
+            ${check("Block " + name, draft[id], (value) => editLimits({ ...draft, [id]: value }), false, "mx-limit-" + id)}
+            <small id=${"mx-limit-" + id}>
+              Saved: ${limits[id] ? "Blocked" : "No local block"}
+              ${limits[id] !== draft[id] && html`<strong> · After saving: ${draft[id] ? "Blocked" : "No local block"}</strong>`}
+            </small>
+          </div>`,
+        )}
+        <div class="mx-case-choices">
+          <button disabled=${!dirty} onClick=${() => applyLimits(true)}>Save reader limits</button>
+          <button disabled=${!dirty} onClick=${() => applyLimits(false)}>Discard edits</button>
+        </div>`}
       ${
-        i === 0 &&
+        i === 2 &&
         html`<h3>North · What I share</h3>
           ${check("Read all of Finance", department, setDepartment)}
           ${check("Read training budget", budget, setBudget)}
@@ -396,10 +470,11 @@ export function SharingPractice({ finish }) {
           <ul>
             <li>Training budget: ${department || budget ? "Read" : "Off"}</li>
             <li>Payroll: ${department ? "Read through Finance" : "Off"}</li>
-          </ul>`
+          </ul>
+          <small>South’s block for Personal covers the training budget. It won’t protect payroll if you share all of Finance.</small>`
       }
       ${
-        i === 1 &&
+        i === 3 &&
         html`<h3>North · What I share</h3>
           <p>Training budget · Read</p>
           ${check("Offer Copy", offer, (value) => {
@@ -410,14 +485,14 @@ export function SharingPractice({ finish }) {
           ${check("Save here", accept, setAccept, !offer)}`
       }
       ${
-        i === 2 &&
+        i === 4 &&
         html`<h3>North · Training budget</h3>
           ${check("Read", !stop, (value) => setStop(!value))}
           <p>Copy offer: ${stop ? "Off" : "On"}</p>
           <p>South can read the budget through ${stop ? "Training desk" : "the topic and Training desk"}.</p>`
       }
       ${
-        i === 3 &&
+        i === 5 &&
         html`<h3>North · Sharing rules</h3>
           ${check("Share both topics through Training desk", ownerRead, setOwnerRead)}
           ${check("Share the course schedule separately", scheduleRead, setScheduleRead)}
@@ -428,7 +503,7 @@ export function SharingPractice({ finish }) {
           </ul>`
       }
       ${
-        i === 4 &&
+        i === 6 &&
         html`<h3>South · After sharing stops</h3>
           <div class="mx-case-choices">
             ${[

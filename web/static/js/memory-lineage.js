@@ -5,7 +5,7 @@ import {
 } from "./memory-evidence.js?v=1";
 import { topicOffers } from "./memory-domains.js?v=4";
 import { Brain } from "./memory-brain.js?v=1";
-import { AccessGuide, classifications } from "./access-guide.js";
+import { AccessGuide, classifications, TopicChanges, validTopicAction } from "./access-guide.js";
 import { PolicyFacts, selectPolicy } from "./agent-access.js?v=5";
 import {
   fetchLineage,
@@ -270,36 +270,6 @@ async function localReaders() {
   );
 }
 
-const topicDenials = new Map([
-  ["missing_write_grant", "No matching permission for this action."],
-  ["foreign_write_restricted", "The agent’s profile limits changes here."],
-  ["shared_write_restricted", "The agent’s profile limits changes in shared topics."],
-  ["domain_claim_restricted", "This topic has no owner and the agent can’t take this action."],
-  ["principal_pending_review", "This agent needs approval."],
-  ["no_owned_home_domain", "The agent needs a valid home topic."],
-  ["manager_scope_denied", "This topic is outside the manager’s approved scope for this action."],
-]);
-
-function TopicChanges({ access, copy }) {
-  if (!access) return html`<small>Write and Modify weren’t checked by this SAGE.</small>`;
-  const { topic, write, modify } = access;
-  const reason = (code) => topicDenials.get(code);
-  return html`<section class="mx-topic-actions" aria-label="Local topic permissions">
-    <h4>On this SAGE · ${topic}</h4>
-    ${[["Write", "Add new memories", write], ["Modify", "Change existing memories", modify]].map(
-      ([verb, meaning, code]) => html`<div>
-        <span>${verb} · ${meaning}</span>
-        <strong>${code === "allowed" ? "Allowed" : reason(code) ? "Not allowed" : "Not verified"}</strong>
-      </div>`,
-    )}
-    ${[...new Set([write, modify])].filter(reason).map((code) =>
-      html`<small>${write === modify ? "Both" : code === write ? "Write" : "Modify"}: ${reason(code)}</small>`,
-    )}
-    <small>These are topic permissions. SAGE checks the individual memory and action before accepting a change.
-      ${copy ? "Local permissions never change the original on the other network." : ""}</small>
-  </section>`;
-}
-
 function ReadDecision({ result, agent, sse, invalidate, copy }) {
   const { allowed, classification, clearance } = result;
   const above = classification > clearance;
@@ -422,9 +392,7 @@ function ReadPreview({ data, sse }) {
         const access = r.topic_access;
         if (access !== undefined && (
           !access || !access.topic || access.topic !== data.record.domain ||
-          ![access.write, access.modify].every((code) =>
-            code === "allowed" || code === "unavailable" || topicDenials.has(code),
-          )
+          ![access.write, access.modify].every(validTopicAction)
         )) throw Error("Invalid topic permissions");
         return { allowed, classification, clearance, access };
       },
