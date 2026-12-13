@@ -19749,10 +19749,13 @@ function FederationPage({ navigation, target } = {}) {
                 return seeded;
             });
             const probes = await Promise.all(active.map(async connection => {
-                try { return [connection.remote_chain_id, await fedPeerStatus(connection.remote_chain_id)]; }
+                try {
+                    const status = await fedPeerStatus(connection.remote_chain_id);
+                    return [connection.remote_chain_id, { ...status, checkedAt: Date.now() }];
+                }
                 catch (e) {
                     return [connection.remote_chain_id, {
-                        reachable: false,
+                        reachable: false, checkedAt: Date.now(),
                         failure_state: classifyFederationFailure(e, 'offline'),
                         error: String(e.message || e),
                     }];

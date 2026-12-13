@@ -380,6 +380,18 @@
       document.activeElement.tagName === "H3" &&
       find("#fed-connection-south .fed-access-overview")?.textContent.includes("review"),
     );
+    const networkBoard = find(".fed-connectome");
+    networkBoard.closest("details").open = true;
+    const tool = name => [...networkBoard.querySelectorAll("button")].find(el => el.textContent.trim() === name);
+    tool("3D").click();
+    const satellite = await until("federation lattice", () => networkBoard.querySelectorAll(".fc-core-hit")[1]);
+    satellite.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await until("focused network and matched operator", () =>
+      networkBoard.querySelector(".fc-frame")?.textContent.includes("FOCUS") &&
+      networkBoard.querySelector(".fc-vitals")?.textContent.includes("operator") &&
+      networkBoard.querySelector(".fc-scope code")?.textContent === "south");
+    tool("Clear selection").click();
+    await until("network overview restored", () => networkBoard.querySelector(".fc-frame")?.textContent.includes("OVERVIEW"));
     button("Return to map").click();
     await until("return to domain controls", () =>
       document.activeElement === button("Browse domains"),

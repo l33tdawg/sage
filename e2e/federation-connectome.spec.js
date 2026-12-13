@@ -5,8 +5,8 @@ const fixture=`<!doctype html><html><head><meta charset="utf-8"><meta name="view
 <script src="/ui/js/vendor/preact.umd.js"></script><script src="/ui/js/vendor/preact.hooks.umd.js"></script><script src="/ui/js/vendor/htm.umd.js"></script>
 <script>window.html=htm.bind(preact.h);window.actions=[];window.streams=[];window.EventSource=class {constructor(){this.listeners={};window.streams.push(this)}addEventListener(k,fn){this.listeners[k]=fn}close(){this.closed=true}};window.emitActivity=items=>window.streams.at(-1).listeners.federation_activity({data:JSON.stringify({items})});</script>
 <script type="module">import {FederationConnectome} from '/ui/js/federation-connectome.js';
-const connections=[{remote_chain_id:'tii',peer_name:'DKAN-TII',status:'active'},{remote_chain_id:'studio',peer_name:'STUDIO-MACMINI',status:'active'}];
-preact.render(window.html\`<\$\{FederationConnectome} connections=\$\{connections} statuses=\$\{{tii:{reachable:true},studio:{reachable:false}}} localChain="home" localName="L33TDAWG-SAGE" enabled=\$\{true} onManage=\$\{c=>actions.push(['manage',c.remote_chain_id])} onPause=\$\{(c,p)=>actions.push(['pause',c.remote_chain_id,p])} onRevoke=\$\{c=>actions.push(['revoke',c.remote_chain_id])} />\`,document.getElementById('fixture'));</script></body></html>`;
+const connections=[{remote_chain_id:'tii',peer_name:'DKAN-TII',status:'active',peer_agent_id:'operator-tii',endpoint:'https://192.0.2.18:7443'},{remote_chain_id:'studio',peer_name:'STUDIO-MACMINI',status:'active'}];
+preact.render(window.html\`<\$\{FederationConnectome} connections=\$\{connections} statuses=\$\{{tii:{reachable:true,checkedAt:Date.now()},studio:{reachable:false}}} localChain="home" localName="L33TDAWG-SAGE" enabled=\$\{true} onManage=\$\{c=>actions.push(['manage',c.remote_chain_id])} onPause=\$\{(c,p)=>actions.push(['pause',c.remote_chain_id,p])} onRevoke=\$\{c=>actions.push(['revoke',c.remote_chain_id])} />\`,document.getElementById('fixture'));</script></body></html>`;
 async function openMap(page, directory) {
  const agent=(id,name)=>({agent_id:id,display_name:name,registered_name:name,provider:'codex',authorization_mode:'node-messaging-v1',available:true,accepting:true,address:id+'@home'});
  const local=Array.from({length:24},(_,i)=>agent('local-'+i,i===0?'codex/sage':'research-agent-'+i));
@@ -178,4 +178,65 @@ test('pointer selection releases motion and keyboard inspection holds targets st
  await expect(map).toHaveClass(/fc-ambient-paused/);
  await page.getByRole('button',{name:'Pause motion',exact:true}).focus();
  await expect(map).toHaveClass(/fc-ambient-running/);
+});
+
+
+test('3D fly-in centers the chosen network, shows real details and clicks away without edits',async({page})=>{
+ await openMap(page);
+ const map=page.locator('.fc-map');
+ const node=map.locator('[data-entity="node"]').nth(1);
+ const camera=map.locator('.fc-camera');
+ const core=node.locator('.fc-core-hit');
+ const scale=()=>camera.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).a);
+ const offset=()=>core.evaluate(el=>{
+   const box=el.getBoundingClientRect(),view=el.ownerSVGElement.getBoundingClientRect();
+   return Math.hypot(box.x+box.width/2-view.x-view.width/2,box.y+box.height/2-view.y-view.height/2);
+ });
+ await expect(page.getByRole('button',{name:'3D',exact:true})).toHaveAttribute('aria-pressed','true');
+ await core.click();
+ await expect.poll(offset).toBeLessThan(1);
+ expect(await scale()).toBeGreaterThan(1.3);
+ const panel=page.locator('.fc-inspector');
+ await expect(panel).toContainText('192.0.2.18:7443');
+ await expect(panel).toContainText('operator-tii');
+ await expect(panel.locator('.fc-roster button')).toHaveCount(8);
+ await page.screenshot({path:test.info().outputPath('focus.png'),fullPage:true});
+ await map.locator('svg').click({position:{x:32,y:90}});
+ await expect.poll(scale).toBe(1);
+ await expect(panel).not.toContainText('operator-tii');
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await map.getByRole('button',{name:'Rotate right'}).click();
+ await node.press('Enter');
+ expect(await camera.evaluate(el=>getComputedStyle(el).transitionDuration)).toBe('0s');
+ await expect.poll(offset).toBeLessThan(1);
+ await page.getByRole('button',{name:'Map',exact:true}).click();
+ await expect(map.locator('.fc-lattice')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.actions)).toEqual([]);
+});
+
+
+test('network-only events animate between networks, never invent agents or replay old events',async({page})=>{
+ await page.setViewportSize({width:1440,height:1100});
+ await page.clock.install();
+ await openMap(page);
+ const metrics=page.locator('.fc-metrics b');
+ const core=page.locator('.fc-map');
+ const history=Array.from({length:68},(_,i)=>({
+   id:'event-'+i, chain_id:'tii', direction:i%3?'outbound':'inbound',kind:i%4?'send':'result',
+   at:new Date(Date.now()-Math.floor(i*i/200)*3600000).toISOString(),
+   state:i%3?'delivered':'received',source:i%3?'local-0':'remote-0',target:i%3?'remote-0':'local-0'
+ }));
+ await page.evaluate(items=>window.emitActivity(items),history);
+ await expect(core.locator('.fc-pulse')).toHaveCount(0);
+ await expect(metrics).toHaveText(['1 / 2','0','23','45']);
+ const update={...history[1],id:'new',target:'outside-page',at:new Date().toISOString()};
+ await page.evaluate(items=>window.emitActivity(items),[update,...history]);
+ await expect(metrics).toHaveText(['1 / 2','0','23','46']);
+ await expect(core.locator('.fc-pulse path')).toHaveAttribute('d',/^M 600 380 Q/);
+ await page.locator('.fed-connectome').screenshot({path:test.info().outputPath('overview.png')});
+ await page.clock.fastForward(41000);
+ await expect(metrics.first()).toHaveText('0 / 2');
+ await expect(core).toContainText('Not verified');
+ await page.evaluate(()=>window.streams.at(-1).onerror());
+ await expect(metrics).toHaveText(['0 / 2','0','—','—']);
 });
