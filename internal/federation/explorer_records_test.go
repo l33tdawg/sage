@@ -20,9 +20,9 @@ import (
 // ExplorerRecords exercises real peer RPCs and the normal scan/drain worker.
 // Only the two local commit projections and the voter decision are simulated.
 type ExplorerRecords struct {
-	host, guest *Manager
-	reader      ed25519.PrivateKey
-	owner       string
+	host, guest     *Manager
+	reader          ed25519.PrivateKey
+	owner, reviewer string
 }
 
 func NewExplorerRecords(t *testing.T, host, guest *Manager) *ExplorerRecords {
@@ -44,6 +44,10 @@ func NewExplorerRecords(t *testing.T, host, guest *Manager) *ExplorerRecords {
 	require.NoError(t, err)
 	owner := hex.EncodeToString(ownerPub)
 	seedPipeContactOrdinaryAgent(t, host, host.syncStore(), host.badger, owner, "Orchid desk", "active", 0, 32)
+	reviewerPub, _, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	reviewer := hex.EncodeToString(reviewerPub)
+	seedPipeContactOrdinaryAgent(t, host, host.syncStore(), host.badger, reviewer, "Maple desk", "active", 0, 35)
 	for _, domain := range []string{"research", "reports"} {
 		require.NoError(t, host.badger.RegisterDomain(domain, owner, "", 34))
 		seedPublishedCommitted(t, host.syncStore(), host.badger, domain+"-first", domain, "Orchid findings for "+domain)
@@ -67,7 +71,7 @@ func NewExplorerRecords(t *testing.T, host, guest *Manager) *ExplorerRecords {
 		}
 		return &tx.CometCommitResult{Height: 42, Hash: "fixture-submit"}, nil
 	}
-	return &ExplorerRecords{host: host, guest: guest, reader: key, owner: owner}
+	return &ExplorerRecords{host: host, guest: guest, reader: key, owner: owner, reviewer: reviewer}
 }
 
 func (f *ExplorerRecords) checkRead(t *testing.T, ctx context.Context, domain string, want bool) {
@@ -98,6 +102,33 @@ func (f *ExplorerRecords) Check(t *testing.T, ctx context.Context, stage string)
 	t.Log("Record checks:", stage)
 	source, dest := f.host.syncStore(), f.guest.syncStore()
 	chain := f.host.localChainID
+	if stage == "visibility-conflict" || stage == "visibility-merged" || stage == "visibility-hidden" {
+		policy, err := f.host.GetFederatedAgentExposure(ctx, f.guest.localChainID)
+		require.NoError(t, err)
+		var expected []string
+		if stage == "visibility-hidden" {
+			require.Equal(t, store.FederatedAgentExposureModeNone, policy.Mode)
+		} else {
+			require.Equal(t, store.FederatedAgentExposureModeSelected, policy.Mode)
+			expected = append(expected, f.reviewer)
+			if stage == "visibility-merged" {
+				expected = append(expected, f.owner)
+			}
+		}
+		require.ElementsMatch(t, expected, policy.AgentIDs)
+		peer, err := f.guest.PeerStatus(ctx, chain)
+		require.NoError(t, err)
+		require.NotNil(t, peer.PipeContacts)
+		require.False(t, peer.PipeContacts.Paused)
+		var seen []string
+		for _, contact := range peer.PipeContacts.Contacts {
+			seen = append(seen, contact.AgentID)
+		}
+		require.ElementsMatch(t, expected, seen)
+		f.checkRead(t, ctx, "research", false)
+		f.checkRead(t, ctx, "reports", false)
+		return
+	}
 	if stage == "owner-shared" || stage == "owner-stopped" {
 		peer := f.guest.localChainID
 		_, err := f.host.ActiveAgreement(peer)

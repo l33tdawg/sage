@@ -115,6 +115,54 @@ async function completePairing(host, guest, exchange = transfer) {
   await expect(toggle).toHaveAttribute("aria-controls", "fed-connection-" + chain);
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
+// Two independent operator views on the host, one live peer. Never substitute
+// an API response for the stale save or for the guest's advertised contacts.
+async function checkVisibility(host, guest) {
+  const second = await open(process.argv[2]);
+  await second.locator(".fed-conn-expand").click();
+  const editor = host.locator(".fed-directory");
+  const other = second.locator(".fed-directory");
+  const orchid = editor.getByRole("switch", { name: /Orchid desk/ });
+  const maple = editor.getByRole("switch", { name: /Maple desk/ });
+  const save = button(editor, "Save visibility");
+  await orchid.check();
+  await other.getByRole("switch", { name: /Maple desk/ }).check();
+  await button(other, "Save visibility").click();
+  await expect(other.getByText("Visibility saved", {exact: true})).toBeVisible();
+  await second.close();
+
+  const conflict = host.waitForResponse(r => r.url().endsWith("/agent-exposure") &&
+    r.request().method() === "PUT");
+  await save.click();
+  expect((await conflict).status()).toBe(409);
+  await expect(orchid).toBeChecked();
+  await button(editor, "Refresh visibility").click();
+  const comparison = editor.getByRole("region", {name: "Visibility comparison"});
+  await expect(comparison.locator("li")).toContainText("Orchid desk");
+  await expect(orchid).not.toBeChecked();
+  await expect(maple).toBeChecked();
+  await expect(save).toBeDisabled();
+  await checkpoint("visibility-conflict");
+
+  await orchid.check();
+  await save.click();
+  await expect(comparison).toHaveCount(0);
+  await checkpoint("visibility-merged");
+  await guest.locator(".fed-conn-expand").click();
+  const directory = guest.locator(".fed-directory");
+  await button(directory, /^Agents on /).click();
+  const visible = directory.locator(".fed-directory-agent");
+  await expect(visible).toHaveCount(2, {timeout: 15000});
+  await expect(directory).toContainText("Orchid desk");
+  await expect(directory).toContainText("Maple desk");
+  await button(editor, "Hide all agents").click();
+  await save.click();
+  await expect(editor.getByText("Visibility saved", {exact: true})).toBeVisible();
+  await checkpoint("visibility-hidden");
+  await expect(visible).toHaveCount(0, {timeout: 15000});
+  await guest.locator(".fed-conn-expand").click();
+}
+
 async function checkBackup(page, synced) {
   const body = await page.evaluate(async () => {
     const response = await fetch("/v1/dashboard/export");
@@ -375,6 +423,7 @@ try {
   await button(guest, /I have a connection code/).click();
   await completePairing(host, guest, scan);
   await checkpoint("paired");
+  await checkVisibility(host, guest);
   await checkSharing(host, guest);
   const revoke = button(host, "Revoke trust…");
   await revoke.click();

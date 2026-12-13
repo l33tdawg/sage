@@ -131,7 +131,7 @@ func TestExplorerPairing(t *testing.T) {
 		}
 	}()
 	lines := bufio.NewScanner(out)
-	for _, stage := range []string{"paired", "read", "owner-shared", "owner-stopped", "owner-shared", "owner-stopped", "reader-blocked", "reader-restored", "paused", "offered", "subscribed", "suspended", "resumed", "withdrawn", "resubscribed", "revoked", "repaired"} {
+	for _, stage := range []string{"paired", "visibility-conflict", "visibility-merged", "visibility-hidden", "read", "owner-shared", "owner-stopped", "owner-shared", "owner-stopped", "reader-blocked", "reader-restored", "paused", "offered", "subscribed", "suspended", "resumed", "withdrawn", "resubscribed", "revoked", "repaired"} {
 		if !lines.Scan() {
 			_ = cmd.Wait()
 			t.Fatalf("Browser stopped before %s: %s", stage, log.String())
