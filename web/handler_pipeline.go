@@ -159,6 +159,9 @@ func (h *DashboardHandler) handlePipelineSend(w http.ResponseWriter, r *http.Req
 		}
 		return
 	}
+	if h.SSE != nil {
+		h.SSE.Broadcast(SSEEvent{Type: EventPipelineSend})
+	}
 	writeJSONResp(w, http.StatusCreated, map[string]any{"pipe_id": msg.PipeID, "to_agent": req.ToAgent, "status": "pending"})
 }
 

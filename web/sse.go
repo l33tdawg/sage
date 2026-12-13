@@ -15,6 +15,7 @@ type EventType string
 const maxClients = 50
 
 const (
+	EventBlock      EventType = "block"
 	EventRemember   EventType = "remember"
 	EventRecall     EventType = "recall"
 	EventForget     EventType = "forget"
@@ -72,6 +73,7 @@ const (
 // operator-only dashboard stream. Route-local protocols (message wake, MCP,
 // and wizard SSE) intentionally have separate registries and are excluded.
 var AllEventTypes = []EventType{
+	EventBlock,
 	EventRemember,
 	EventRecall,
 	EventForget,

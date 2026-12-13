@@ -224,6 +224,7 @@ func (s *Server) handleGovPropose(w http.ResponseWriter, r *http.Request) {
 
 	if s.OnEvent != nil {
 		s.OnEvent("governance", "", "", "Proposal submitted: "+req.Operation+" "+req.TargetID, map[string]any{
+			"action":      "propose",
 			"proposal_id": proposalID,
 			"tx_hash":     txHash,
 			"operation":   req.Operation,
@@ -326,6 +327,7 @@ func (s *Server) handleGovVote(w http.ResponseWriter, r *http.Request) {
 
 	if s.OnEvent != nil {
 		s.OnEvent("governance", "", "", "Vote cast: "+req.Decision+" on "+req.ProposalID, map[string]any{
+			"action":      "vote",
 			"tx_hash":     txHash,
 			"proposal_id": req.ProposalID,
 			"decision":    req.Decision,
@@ -382,6 +384,7 @@ func (s *Server) handleGovCancel(w http.ResponseWriter, r *http.Request) {
 
 	if s.OnEvent != nil {
 		s.OnEvent("governance", "", "", "Proposal cancelled: "+req.ProposalID, map[string]any{
+			"action":      "cancel",
 			"tx_hash":     txHash,
 			"proposal_id": req.ProposalID,
 		})

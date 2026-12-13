@@ -1764,6 +1764,52 @@ async function liveShell(page, read) {
         );
     }, names);
 }
+test("live activity groups real notifications without rendering event content or inventing history", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 740 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  await page.evaluate(() => window.feed.onopen());
+  const feed = page.locator(".mx-live-feed");
+  const log = feed.locator("ol");
+  await feed.locator("summary").press("Enter");
+  await page.evaluate(() => {
+    const emit = (type, data) => window.feed.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+    emit("remember", { memory_id: "private", content: "sensitive body" });
+    emit("remember", { memory_id: "0", data: { full_content: "sensitive body" } });
+    emit("recall", { content: "7 memories" });
+    emit("pipeline_send", { content: "sensitive message" });
+    emit("governance", { data: { action: "propose", target_id: "sensitive name" } });
+    emit("block", { data: { height: "9007199254740993", transactions: 1 } });
+    emit("block", { data: { height: "sensitive name", transactions: 1 } });
+  });
+  await expect(log.locator("li")).toHaveCount(6);
+  await expect(log.locator("li").first()).toContainText("Block minted · #9007199254740993 · 1 transaction");
+  await expect(log).toContainText("Memory committed · Atlas");
+  await expect(log).toContainText("Memory submitted");
+  await expect(log).toContainText("7 results");
+  await expect(log).toContainText("Proposal submitted");
+  await expect(feed).not.toContainText(/sensitive|private/);
+  expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && !el.getAnimations({subtree:true}).length)).toBe(true);
+  await feed.getByLabel("Filter live activity").selectOption("Messages");
+  await expect(log.locator("li")).toHaveCount(1);
+  await feed.getByText("Pause display").click();
+  await send(...Array(105).fill("pipeline_complete"));
+  await expect(feed.getByText("Resume display · 105 new")).toBeVisible();
+  await expect(log).toContainText("Message queued");
+  await feed.getByText("Resume display · 105 new").click();
+  await expect(log.locator("li")).toHaveCount(100);
+  await expect(log).not.toContainText("Message queued");
+  await send("access");
+  await expect(log.locator("li")).toHaveCount(0);
+  await feed.getByLabel("Filter live activity").selectOption("");
+  await expect(log).toContainText("Access updated");
+  await page.evaluate(() => window.feed.onerror());
+  await expect(feed).toContainText("Activity offline");
+  await expect(log.locator("li")).toHaveCount(0);
+  await log.press("Escape");
+  await expect(feed.locator("summary")).toBeFocused();
+});
+
 test("live graph coalesces events, respects rewound threads and catches up after reconnect", async ({
   page,
 }) => {

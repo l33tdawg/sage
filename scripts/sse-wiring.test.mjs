@@ -6,7 +6,7 @@ const expectedDashboardEvents = [
   'remember', 'recall', 'forget', 'vote', 'consensus', 'agent',
   'import', 'update', 'governance', 'task', 'recovery', 'access',
   'connectome', 'reinstate', 'cocommit', 'search', 'hybrid',
-  'pipeline_send', 'pipeline_complete', 'redeploy',
+  'pipeline_send', 'pipeline_complete', 'redeploy', 'block',
 ];
 
 const source = readFileSync(new URL('../web/static/js/sse.js', import.meta.url), 'utf8');
@@ -55,10 +55,10 @@ async function captureSubscriptions(moduleSource) {
   }
 }
 
-test('dashboard SSE client subscribes behaviorally to the exact 20-event registry', async () => {
+test('dashboard SSE client subscribes behaviorally to the exact 21-event registry', async () => {
   const capture = await captureSubscriptions(source);
   assert.deepEqual(capture.names, [...expectedDashboardEvents].sort());
-  assert.equal(new Set(capture.names).size, 20);
+  assert.equal(new Set(capture.names).size, 21);
 
   const delivered = [];
   const any = [];

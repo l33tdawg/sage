@@ -116,6 +116,11 @@ function buildSteps(root, { empty, partial, historical }) {
     );
   }
   add(
+    "activity",
+    "Watch this SAGE",
+    "Open Live activity for messages, lookups, filings, proposals and new blocks. Pause the display to read while updates continue. A submitted memory still needs confirmation. The log follows this node even when the map is rewound.",
+  );
+  add(
     "connect",
     "Connect an agent",
     "Choose where your tool runs or register a separate identity. After setup, check the agent’s ID and activity. Finishing this tour won’t connect anything.",

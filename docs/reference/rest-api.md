@@ -2673,7 +2673,15 @@ following complete named-event vocabulary:
 `remember`, `recall`, `forget`, `vote`, `consensus`, `agent`, `import`,
 `update`, `governance`, `task`, `recovery`, `access`, `connectome`,
 `reinstate`, `cocommit`, `search`, `hybrid`, `pipeline_send`,
-`pipeline_complete`, and `redeploy`.
+`pipeline_complete`, `redeploy`, and `block`.
+
+The GUI node emits `block` after commit with `data.height` (decimal string)
+and `data.transactions` (count), without transaction attributes
+(`cmd/sage-gui/dashboard_blocks.go`). REST governance notifications identify
+proposal actions via `data.action` (`propose`, `vote`, `cancel`;
+`api/rest/governance_handler.go`). A stored local operator note emits
+`pipeline_send`, indicating queueing, not delivery (`web/handler_pipeline.go`).
+Notifications are best effort. Reconnecting does not replay missed events.
 
 These names describe events observable by the operator dashboard transport;
 they do not promise a dedicated high-level visual treatment for every event.

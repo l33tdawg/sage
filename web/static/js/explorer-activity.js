@@ -1,0 +1,148 @@
+import { filingLabel } from "./memory-thread.js?v=2";
+
+const { useLayoutEffect, useRef, useState } = preactHooks;
+const html = window.html;
+const kinds = {
+  remember: ["Memory", "Memory submitted"],
+  recall: ["Retrieval", "Memory recall"],
+  search: ["Retrieval", "Keyword search"],
+  hybrid: ["Retrieval", "Hybrid search"],
+  forget: ["Memory", "Memory review updated"],
+  reinstate: ["Memory", "Reinstatement requested"],
+  cocommit: ["Memory", "Joint memory committed"],
+  consensus: ["Memory", "Memory corroborated"],
+  vote: ["Governance", "Memory vote recorded"],
+  governance: ["Governance", "Governance updated"],
+  block: ["Chain", "Block minted"],
+  pipeline_send: ["Messages", "Message queued"],
+  connectome: ["Messages", "Local message sent"],
+  pipeline_complete: ["Messages", "Message completed"],
+  task: ["Tasks", "Task board updated"],
+  agent: ["System", "Agent directory updated"],
+  import: ["System", "Import activity"],
+  update: ["System", "Update activity"],
+  redeploy: ["System", "Network change"],
+  access: ["System", "Access updated"],
+  recovery: ["System", "Local recovery updated"],
+};
+const groups = [...new Set(Object.values(kinds).map(([group]) => group))];
+const actions = new Map([["propose", "Proposal submitted"], ["vote", "Proposal vote recorded"],
+  ["cancel", "Proposal cancelled"], ["domain_reassign", "Domain reassigned"]]);
+
+// Only keep fixed labels, bounded counters and an optional lookup key.
+// Never render event text, queries, message bodies or transaction attributes.
+function entry(type, event, sequence) {
+  const [group, name] = kinds[type];
+  let label = name;
+  const data = event?.data;
+  if (type === "block") {
+    if (typeof data?.height !== "string" || !/^[1-9]\d{0,18}$/.test(data.height) ||
+        !Number.isSafeInteger(data.transactions) || data.transactions < 0) return null;
+    label += " · #" + data.height + " · " + data.transactions +
+      (data.transactions === 1 ? " transaction" : " transactions");
+  }
+  if (type === "governance") label = actions.get(data?.action) || name;
+  if (group === "Retrieval" && typeof event?.content === "string") {
+    const count = /^(\d{1,9}) memories$/.exec(event.content)?.[1];
+    if (count) label += " · " + count + (count === "1" ? " result" : " results");
+  }
+  const key = type === "remember" && typeof event?.memory_id === "string" &&
+    event.memory_id.length <= 128 ? event.memory_id : null;
+  return { group, label, key, sequence, at: new Date() };
+}
+
+export function ExplorerActivity({ sse, snapshot }) {
+  const [rows, publish] = useState([]);
+  const [held, hold] = useState(null);
+  const [filter, choose] = useState("");
+  const [online, connect] = useState(sse.connected && !document.hidden);
+  const summary = useRef();
+  useLayoutEffect(() => {
+    let sequence = 0, buffer = [], timer, live = sse.connected && !document.hidden;
+    function reset(connected) {
+      clearTimeout(timer);
+      timer = null;
+      buffer = [];
+      live = connected && !document.hidden;
+      connect(live);
+      hold(null);
+      publish([]);
+    }
+    const subscriptions = Object.keys(kinds).map(type => sse.on(type, event => {
+      if (!live) return;
+      if (["access", "forget", "recovery"].includes(type)) reset(true);
+      const item = entry(type, event, sequence + 1);
+      if (!item) return;
+      sequence++;
+      buffer.unshift(item);
+      if (buffer.length > 100) buffer.pop();
+      if (!timer) timer = setTimeout(() => {
+        timer = null;
+        publish(buffer.slice());
+      }, 100);
+    }));
+    subscriptions.push(sse.on("connection", state => reset(state.connected)));
+    const visibility = () => reset(sse.connected);
+    const offline = () => reset(false);
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("offline", offline);
+    window.addEventListener("online", visibility);
+    return () => {
+      clearTimeout(timer);
+      subscriptions.forEach(off => off());
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("offline", offline);
+      window.removeEventListener("online", visibility);
+    };
+  }, [sse]);
+  const events = held || rows;
+  const latest = events[0];
+  const pending = (rows[0]?.sequence || 0) - (latest?.sequence || 0);
+  const shown = events.filter(e => !filter || e.group === filter);
+  const records = new Map(snapshot?.entries?.map(n => [n.id, n]));
+  const describe = e => {
+    const record = records.get(e.key);
+    return record ? "Memory committed · " + filingLabel(record) : e.label;
+  };
+  return html`<details class="mx-live-feed" data-tour="activity"
+    onToggle=${e => { if (!e.currentTarget.open) hold(null); }}
+    onKeyDown=${e => {
+      if (e.key === "Escape" && e.currentTarget.open) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.open = false;
+        summary.current.focus();
+      }
+    }}>
+    <summary ref=${summary} aria-label="Live activity">
+      <span class="mx-live-state" data-online=${online}>
+        <i key=${latest?.sequence} class=${latest && !held ? "mx-live-pulse" : ""}></i>
+        ${!online ? "Activity offline" : held ? "Display paused" : "Live activity"}
+      </span>
+      <span class="mx-live-latest">${latest ? describe(latest) : online ? "Waiting for events" : "Waiting for a connection"}</span>
+      <span class="mx-live-tape" aria-hidden="true">
+        ${events.slice(0, 24).reverse().map(e => html`<i key=${e.sequence} data-kind=${e.group}></i>`)}
+      </span>
+      <span aria-hidden="true" class="mx-live-arrow">⌄</span>
+    </summary>
+    <div class="mx-live-body">
+      <div class="mx-row">
+        <select aria-label="Filter live activity" value=${filter} onChange=${e => choose(e.currentTarget.value)}>
+          <option value="">All activity</option>
+          ${groups.map(group => html`<option value=${group}>${group}</option>`)}
+        </select>
+        <button disabled=${!online} onClick=${() => hold(held ? null : rows)}>
+          ${held ? "Resume display" + (pending ? " · " + pending + " new" : "") : "Pause display"}
+        </button>
+      </div>
+      <small>This SAGE · Latest 100 notifications, newest first. Times show local arrival. Gaps are possible. The log clears when you leave or disconnect.</small>
+      <ol tabindex="0" aria-label="Recent activity">
+        ${shown.map(e => html`<li key=${e.sequence} data-kind=${e.group}>
+          <time datetime=${e.at.toISOString()}>${e.at.toLocaleTimeString()}</time>
+          <b>${e.group}</b><span>${describe(e)}</span>
+        </li>`)}
+      </ol>
+      ${!shown.length && html`<p>${!online ? "No live connection." : "No matching events yet."}</p>`}
+    </div>
+  </details>`;
+}

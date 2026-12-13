@@ -265,7 +265,22 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 			w.(http.Flusher).Flush()
 			select {
 			case <-publish:
-				fmt.Fprint(w, "event: remember\ndata: {}\n\n")
+				fmt.Fprint(w, `event: pipeline_send
+data: {"type":"pipeline_send"}
+
+event: recall
+data: {"type":"recall","content":"2 memories"}
+
+event: governance
+data: {"type":"governance","data":{"action":"propose"}}
+
+event: block
+data: {"type":"block","data":{"height":"42","transactions":2}}
+
+event: remember
+data: {"type":"remember","memory_id":"live","content":"unverified text"}
+
+`)
 				w.(http.Flusher).Flush()
 				<-r.Context().Done()
 			case <-r.Context().Done():

@@ -36,7 +36,7 @@ export class SSEClient {
 			'remember', 'recall', 'forget', 'vote', 'consensus', 'agent',
 			'access', 'update', 'governance', 'import', 'task', 'recovery',
 			'connectome', 'reinstate', 'cocommit', 'search', 'hybrid',
-			'pipeline_send', 'pipeline_complete', 'redeploy',
+			'pipeline_send', 'pipeline_complete', 'redeploy', 'block',
 		];
         for (const type of eventTypes) {
             this.es.addEventListener(type, (e) => {

@@ -1,3 +1,4 @@
+import { ExplorerActivity } from "./explorer-activity.js?v=1";
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=8";
@@ -1172,6 +1173,7 @@ function ExplorerMap({
   }, [forget.refresh, reload]);
   return [
     html`<div class="memory-explorer">
+      ${sse && snapshot !== false && html`<${ExplorerActivity} sse=${sse} snapshot=${snapshot} />`}
       ${notice}
       ${forget.notice((id) => snapshot?.entries?.some((n) => n.id === id))}
       ${
