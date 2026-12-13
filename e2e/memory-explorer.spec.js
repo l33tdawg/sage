@@ -5145,6 +5145,66 @@ for (const mode of [
     }
   });
 }
+test("ownership follows edits beyond the board and rechecks earlier links during message review", async ({ page }) => {
+  await liveShell(page, r => r.fulfill({ json: graph }));
+  const ids = ["original-task-0001", "middle-task-000002", "latest-task-000003"];
+  const links = ids.slice(1).map((id, i) => ({
+    original_id: ids[i], replacement_id: id, sequence: String(i + 1),
+    recorded_at: "2026-01-01T03:00:00Z",
+  }));
+  const cards = ids.map((id, i) => ({
+    ...boardTask, memory_id: id, content: "[TASK] " + ["Sketch", "Prototype", "Review"][i],
+    task_status: i === 2 ? "planned" : "dropped", assignee: ["Birch", "Mira", "Lin"][i],
+    replacements: links.filter(link => [link.original_id, link.replacement_id].includes(id)),
+  }));
+  await page.route("**/dashboard/tasks?all=true&limit=500", r =>
+    r.fulfill({ json: { tasks: [cards[2]], total: 1 } }));
+  await page.route("**/tasks/*/ownership*", r => {
+    const id = new URL(r.request().url()).pathname.split("/").at(-2);
+    return r.fulfill({ json: cards[ids.indexOf(id)] });
+  });
+  await page.route("**/dashboard/pipeline?**", r => r.fulfill({ json: {
+    items: ids.map((id, i) => ({ pipe_id: "message-" + i, from_agent: "Birch",
+      to_agent: "Mira", payload: "Discussion of " + id, status: "pending" })),
+    has_more: false,
+  } }));
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  await board.getByText("View ownership").click();
+  const dialog = board.locator(".mx-evidence");
+  const press = name => dialog.getByRole("button", { name, exact: true }).press("Enter");
+  for (const owner of ["Mira", "Birch"]) {
+    await press("Compare with original");
+    await press("Inspect original ownership");
+    await expect(dialog.locator("dd").nth(1)).toHaveText(owner);
+    await expect(dialog.getByText("Open board card")).toHaveCount(0);
+  }
+  await press("Compare with replacement");
+  await expect(dialog).toContainText("Already in this review");
+  await press("Search task references");
+  await expect(dialog.locator("details")).toHaveCount(1);
+  await expect(dialog.locator("details")).toContainText("Discussion of " + ids[0]);
+  // The edit is withdrawn after the initial path check but before the
+  // response to the message search. Never render the newly arrived text.
+  await page.route("**/dashboard/pipeline?**", r => {
+    cards[2].replacements = [];
+    return r.fallback();
+  }, { times: 1 });
+  await press("Refresh records");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(dialog).not.toContainText("Sketch");
+  await expect(dialog).not.toContainText("Discussion of");
+  await press("Back to ownership");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  cards[2].replacements = [links[1]];
+  await press("Back to previous task");
+  await expect(dialog.getByText("Compare with original")).toBeFocused();
+  await expect(dialog).toContainText("Prototype");
+  await press("Back to previous task");
+  await expect(dialog.getByText("Compare with original")).toBeFocused();
+  await expect(dialog).toContainText("Assigned to");
+});
+
 async function handoffCard(page, respond, preview = { access: "read_write" }) {
   await page.setViewportSize({ width: 390, height: 820 });
   const send = await liveShell(page, (r) => r.fulfill({ json: graph }));

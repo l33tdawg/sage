@@ -24,6 +24,13 @@ const time = (value) =>
 
 // Only the trail can supply a redacted author instead of a literal agent ID.
 const trailRoot = Symbol("trailRoot");
+const editLink = Symbol("editLink");
+const maxEditSteps = 8;
+
+function confirmsEdit(card, link) {
+  return Array.isArray(card.replacements) && card.replacements.some(edge =>
+    edge && sameFields(edge, link, ["original_id", "replacement_id", "sequence", "recorded_at"]));
+}
 
 // Never merge a response with a different graph record. An assignment, an
 // acknowledgment and a pickup are distinct; only an agent status event
@@ -33,6 +40,7 @@ export async function taskSnapshot(record, card = false, signal, page = {}) {
   if (
     t.memory_id !== record.id ||
     t.domain_tag !== record.domain ||
+    (record[editLink] && !confirmsEdit(t, record[editLink])) ||
     (record[trailRoot]
       ? !card || t.agent_is_root !== true
       : t.submitting_agent !== record.agent) ||
@@ -304,16 +312,14 @@ async function readEdit(task, link, signal) {
         typeof card.submitting_agent !== "string" || !card.submitting_agent ||
         typeof card.assignee !== "string" ||
         (card.task_status !== "" && !labels.has(card.task_status)) ||
-        !Array.isArray(card.replacements) ||
-        !card.replacements.some(edge => edge && sameFields(edge, link,
-          ["original_id", "replacement_id", "sequence", "recorded_at"])) ||
+        !confirmsEdit(card, link) ||
         (id === task.memory_id && !sameFields(card, task,
           ["submitting_agent", "task_status", "assignee", "task_picked_up_by", "task_status_updated_at"])))
       throw Error("Task edit changed");
     const { label } = taskParticipants(card, true);
     const closed = closedTask(card);
     return {
-      id, text: card.content.replace(/^\[TASK\] /, ""),
+      id, agent: card.submitting_agent, root: !!card.agent_is_root, text: card.content.replace(/^\[TASK\] /, ""),
       author: card.agent_is_root ? "CEREBRUM Root" : label(card.submitting_agent),
       status: stateName(card.task_status),
       responsibility: closed
@@ -323,7 +329,7 @@ async function readEdit(task, link, signal) {
   }));
 }
 
-function EditComparison({ task, link, sse }) {
+function EditComparison({ task, link, sse, navigation }) {
   const [cards, show] = useState(null);
   useLayoutEffect(() => watchEvidence(sse, signal => readEdit(task, link, signal),
     show, () => show(false)), [task, link, sse]);
@@ -337,12 +343,19 @@ function EditComparison({ task, link, sse }) {
       <small>Filed by ${card.author}</small>
       <small>${card.status} · ${card.responsibility}</small>
       <small>Task ID · ${card.id}</small>
+      ${card.id !== task.memory_id && (navigation.visited.has(card.id)
+        ? html`<small>Already in this review. Use Back to previous task.</small>`
+        : navigation.full
+          ? html`<small>Review up to eight edits at once. Start a new review from this task to continue.</small>`
+          : html`<button onClick=${() => navigation.follow(task, link, card)}>
+              ${i ? "Inspect replacement ownership" : "Inspect original ownership"}
+            </button>`)}
     </div>`)}
     <small>The edit links the two tasks. It doesn’t transfer ownership or prove who completed the work.</small>
   </section>`;
 }
 
-function TaskEdits({ task, sse }) {
+function TaskEdits({ task, sse, navigation }) {
   const [selected, choose] = useState(null);
   return html`<h3>Local task edits</h3>
     ${task.replacements.map(link => {
@@ -351,15 +364,15 @@ function TaskEdits({ task, sse }) {
       return html`<div key=${link.sequence}>
         <p>${next ? "Replaced by " + link.replacement_id : "Replaces " + link.original_id}
           <small>${time(link.recorded_at) + " · Local event " + link.sequence}</small></p>
-        <button aria-expanded=${open} onClick=${() => choose(open ? null : link)}>
+        <button data-event=${"edit-" + link.sequence} aria-expanded=${open} onClick=${() => choose(open ? null : link)}>
           ${open ? "Hide comparison" : next ? "Compare with replacement" : "Compare with original"}
         </button>
-        ${open && html`<${EditComparison} task=${task} link=${link} sse=${sse} />`}
+        ${open && html`<${EditComparison} navigation=${navigation} task=${task} link=${link} sse=${sse} />`}
       </div>`;
     })}`;
 }
 
-function TaskDetails({ task: t, search, history, move, sse }) {
+function TaskDetails({ task: t, search, history, move, sse, navigation }) {
   const { label, names } = taskParticipants(t);
   const terminal = closedTask(t);
   return html`<dl>
@@ -379,7 +392,7 @@ function TaskDetails({ task: t, search, history, move, sse }) {
       <dd>${time(t.task_status_updated_at)}</dd>
     </dl>
     ${terminal && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
-    ${t.replacements?.length > 0 && html`<${TaskEdits} task=${t} sse=${sse} />`}
+    ${t.replacements?.length > 0 && html`<${TaskEdits} navigation=${navigation} task=${t} sse=${sse} />`}
     ${
       names.size > 0 &&
       html`<details class="mx-task-identities">
@@ -1524,6 +1537,28 @@ export function LocalAgentMessages({ agentID, sse, remote, label = "View convers
   </div>`;
 }
 
+// Keep positions and identities only. Recheck the path even when the task
+// has left the board or the user is searching an older handoff.
+async function editedEvidence(path, scope, params, signal, boundaries) {
+  const current = path.at(-1).record;
+  const verifyPath = () => Promise.all(path.map(async ({ from, link }) => {
+    const prior = await taskSnapshot(from, false, signal);
+    if (!confirmsEdit(prior, link)) throw Error("Task edit no longer visible");
+  }));
+  const [card] = await Promise.all([
+    taskSnapshot(current, true, signal, boundaries),
+    verifyPath(),
+  ]);
+  if (current.root !== !!card.agent_is_root) throw Error("Task author changed");
+  const source = { ...current, content: card.content, expectedContent: card.content };
+  const data = scope ? await taskMessages(source, scope, params, signal) : card;
+  // A search can span several message pages. Do not reveal its results
+  // if an earlier edit was withdrawn while those pages were in flight.
+  if (scope) await verifyPath();
+  if (current.root) source.agent = "CEREBRUM Root";
+  return { source, data };
+}
+
 function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const modal = useRef();
   const dialog = trail?.dialog || modal;
@@ -1545,7 +1580,30 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const { kind, record: target, pair, participant } = request;
   const network = participant?.direction === "network";
   const titleID = network ? "mx-network-history-title" : "mx-evidence-title";
-  const record = trail ? state.source : target;
+  const [edits, setEdits] = useState([]);
+  const linked = edits.length > 0;
+  const record = trail || linked ? state.source : target;
+  const navigation = {
+    visited: new Set([target?.id, ...edits.map(step => step.record.id)]),
+    full: edits.length >= maxEditSteps,
+    follow(task, link, other) {
+      if (this.full || this.visited.has(other.id)) return;
+      const from = edits.at(-1)?.record || {
+        id: task.memory_id, domain: task.domain_tag, agent: task.submitting_agent,
+      };
+      const next = { id: other.id, domain: from.domain, agent: other.agent, root: other.root, [editLink]: link };
+      setEdits([...edits, { from, link, history, record: next }]);
+      setHistory({ change: [], notice: [] });
+      load();
+    },
+  };
+  function previousTask() {
+    const prior = edits.at(-1);
+    restore.current = "edit-" + prior.link.sequence;
+    setHistory(prior.history);
+    setEdits(edits.slice(0, -1));
+    load();
+  }
   const pin = useRef(null);
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState(request.messageID || "");
@@ -1580,7 +1638,13 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
     el.showModal();
     return () => el.close();
   }, []);
-  function readPage(params, signal) {
+  async function readPage(params, signal) {
+    if (linked) {
+      if (trail) await trail.read(target, signal);
+      const result = await editedEvidence(edits, scope, params, signal, boundaries);
+      if (trail) await trail.read(target, signal);
+      return result;
+    }
     if (trail)
       return trailEvidence(
         target,
@@ -1614,14 +1678,14 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       !sameCitation(fresh.citation, state.data?.citation)
     )
       throw Error("Citation changed");
-    return trail ? fresh.data : fresh;
+    return trail || linked ? fresh.data : fresh;
   }
   useLayoutEffect(() => {
     if (card) return;
     return readEvidence(
       sse,
       (signal) => readPage(attempt, signal),
-      (data) => setState(trail ? data : { data }),
+      (data) => setState(trail || linked ? data : { data }),
       () =>
         setState({
           failed: true,
@@ -1630,7 +1694,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
         }),
       { repeat: kind === "task" && !scope },
     );
-  }, [attempt, kind, target, pair, participant, card, scope, sse]);
+  }, [attempt, kind, target, pair, participant, card, scope, sse, edits]);
   useLayoutEffect(() => {
     if (state.failed && !composing) dialog.current.querySelector("h2").focus();
     if (restore.current === "period" && !state.loading) {
@@ -1679,9 +1743,11 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       <h2 id=${titleID} tabindex="-1">
         ${participant ? (network ? "Network conversation" : participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
-      ${trail && !scope && html`<button onClick=${trail.back}>Back to source trail</button>`}
+      ${trail && !linked && !scope && html`<button onClick=${trail.back}>Back to source trail</button>`}
       <button onClick=${() => dialog.current.close()}>Close</button>
     </div>
+    ${linked && !scope && html`<button onClick=${previousTask}>Back to previous task</button>
+      ${state.data && html`<small>${edits.length === 1 ? "Following one local edit" : "Following " + edits.length + " local edits"} · Read only</small>`}`}
     ${
       scope &&
       html`<button onClick=${backToHistory}>Back to ownership</button>
@@ -1752,8 +1818,8 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
             >${renderCard(record)}`
         : state.loading
           ? html`<p role="status">Loading…</p>`
-          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
-              ${kind === "task" && !scope && !trail && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
+          : html` ${state.failed ? html`<p role="alert">${state.retryPath ? "This message history changed or could no longer be verified. Check your connection and reload the page of messages." : "The task may have changed, or SAGE couldn’t verify its ownership. Check your connection and access, then choose Try again."}</p>` : kind === "task" && !scope ? html`<${TaskDetails} navigation=${navigation} task=${state.data} sse=${sse} search=${searchTask} history=${history} move=${move} />` : html`<${MessageSearch} compose=${() => compose(true)} reread=${reread} paused=${paused} pause=${pause} sse=${sse} refresh=${refresh} status=${status} setStatus=${setStatus} unavailable=${() => setState({ failed: true, retryPath: state.data.path })} taskScope=${!!scope} page=${state.data} record=${record} go=${go} query=${query} setQuery=${setQuery} only=${only} setOnly=${setOnly} load=${load} />`}
+              ${kind === "task" && !scope && !trail && !linked && renderCard && state.data && html`<button class="mx-primary" onClick=${() => switchView(true)}>Open board card</button>`}
               ${state.failed && (scope || kind !== "task") && html`<${ResetDelivery} status=${status} setStatus=${setStatus} load=${load} />`}
               ${
                 state.failed &&

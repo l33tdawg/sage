@@ -880,7 +880,16 @@
     });
     compare.click();
     await until("close comparison in place", () => !find(".mx-edit-comparison") && document.activeElement === compare);
-    compare.closest("dialog").close();
+    compare.click();
+    (await until("follow stored edit", () => button("Inspect original ownership"))).click();
+    await until("original task status history", () =>
+      find(".mx-changes")?.textContent.includes("Dropped") &&
+      find(".mx-evidence")?.textContent.includes("Memory ID: second-card") &&
+      !button("Open board card"));
+    button("Back to previous task").click();
+    await until("return to replacement edit", () =>
+      button("Compare with original") && document.activeElement === button("Compare with original"));
+    button("Compare with original").closest("dialog").close();
     await until("return to revised task", () => document.activeElement === ownership);
     (
       await until("review active column", () =>
