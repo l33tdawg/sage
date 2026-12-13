@@ -270,7 +270,37 @@ async function localReaders() {
   );
 }
 
-function ReadDecision({ result, agent, sse, invalidate }) {
+const topicDenials = new Map([
+  ["missing_write_grant", "No matching permission for this action."],
+  ["foreign_write_restricted", "The agent’s profile limits changes here."],
+  ["shared_write_restricted", "The agent’s profile limits changes in shared topics."],
+  ["domain_claim_restricted", "This topic has no owner and the agent can’t take this action."],
+  ["principal_pending_review", "This agent needs approval."],
+  ["no_owned_home_domain", "The agent needs a valid home topic."],
+  ["manager_scope_denied", "This topic is outside the manager’s approved scope for this action."],
+]);
+
+function TopicChanges({ access, copy }) {
+  if (!access) return html`<small>Write and Modify weren’t checked by this SAGE.</small>`;
+  const { topic, write, modify } = access;
+  const reason = (code) => topicDenials.get(code);
+  return html`<section class="mx-topic-actions" aria-label="Local topic permissions">
+    <h4>On this SAGE · ${topic}</h4>
+    ${[["Write", "Add new memories", write], ["Modify", "Change existing memories", modify]].map(
+      ([verb, meaning, code]) => html`<div>
+        <span>${verb} · ${meaning}</span>
+        <strong>${code === "allowed" ? "Allowed" : reason(code) ? "Not allowed" : "Not verified"}</strong>
+      </div>`,
+    )}
+    ${[...new Set([write, modify])].filter(reason).map((code) =>
+      html`<small>${write === modify ? "Both" : code === write ? "Write" : "Modify"}: ${reason(code)}</small>`,
+    )}
+    <small>These are topic permissions. SAGE checks the individual memory and action before accepting a change.
+      ${copy ? "Local permissions never change the original on the other network." : ""}</small>
+  </section>`;
+}
+
+function ReadDecision({ result, agent, sse, invalidate, copy }) {
   const { allowed, classification, clearance } = result;
   const above = classification > clearance;
   const [open, expand] = useState(false);
@@ -303,8 +333,9 @@ function ReadDecision({ result, agent, sse, invalidate }) {
             ? "This agent can still read this memory under an earlier access rule. Its current clearance alone would not be enough."
             : "This memory is above the agent’s clearance. A higher clearance alone wouldn’t guarantee access."
           : allowed
-            ? "This agent can read this memory. This check doesn’t cover adding or changing memories."
+            ? "This agent can read this memory."
             : "The agent’s clearance covers this level, but it can’t read this memory. Check its profile, groups and permissions for this topic."}</small>`}
+    <${TopicChanges} access=${result.access} copy=${copy} />
     ${clearance !== undefined && html`<section class="mx-access" aria-label="Selected agent’s local settings">
       <button aria-expanded=${open} onClick=${() => {
         show(null);
@@ -388,7 +419,14 @@ function ReadPreview({ data, sse }) {
           )
         )
           throw Error("Invalid access levels");
-        return { allowed, classification, clearance };
+        const access = r.topic_access;
+        if (access !== undefined && (
+          !access || !access.topic || access.topic !== data.record.domain ||
+          ![access.write, access.modify].every((code) =>
+            code === "allowed" || code === "unavailable" || topicDenials.has(code),
+          )
+        )) throw Error("Invalid topic permissions");
+        return { allowed, classification, clearance, access };
       },
       show,
       invalidate,
@@ -403,14 +441,14 @@ function ReadPreview({ data, sse }) {
         expand(!open);
       }}
     >
-      ${open ? "Hide read access" : "Check read access"}
+      ${open ? "Hide local access" : "Check local access"}
     </button>
     ${
       open &&
       html`<div>
         <small
-          >Check one local agent’s permission to read this memory. This doesn’t
-          grant access or show who has read it.</small
+          >Check who can read this memory and what they can change in its topic.
+          Checking doesn’t grant access or show who has read it.</small
         >
         ${
           agents === null
@@ -445,6 +483,7 @@ function ReadPreview({ data, sse }) {
                               : html`<${ReadDecision}
                                   key=${agent}
                                   result=${result}
+                                  copy=${!!data.copy_origin}
                                   agent=${agent}
                                   sse=${sse}
                                   invalidate=${invalidate}

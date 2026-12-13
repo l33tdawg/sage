@@ -168,6 +168,7 @@ func TestMemoryReadPreview(t *testing.T) {
 	record := insertLineageMemory(t, f.sql, "report", f.ids["manager"], "private report text", "member.home", "")
 	publishAppV23DashboardRecord(t, f.sql, f.badger, record.MemoryID, 1, true)
 	hash := hex.EncodeToString(record.ContentHash)
+	write, modify := "allowed", "allowed"
 	check := func(actor, agent, digest string, status int, allowed bool) {
 		t.Helper()
 		body, err := json.Marshal(map[string]string{"agent_id": f.ids[agent], "chain_id": "fixture", "content_hash": digest})
@@ -179,6 +180,7 @@ func TestMemoryReadPreview(t *testing.T) {
 		require.Equal(t, status, w.Code, w.Body.String())
 		require.NotContains(t, w.Body.String(), record.Content)
 		if status != 200 {
+			require.NotContains(t, w.Body.String(), `"topic_access"`)
 			require.NotContains(t, w.Body.String(), `"allowed"`)
 			require.NotContains(t, w.Body.String(), `"classification"`)
 			require.NotContains(t, w.Body.String(), `"clearance"`)
@@ -188,6 +190,7 @@ func TestMemoryReadPreview(t *testing.T) {
 		var result map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 		require.Equal(t, allowed, result["allowed"])
+		require.Equal(t, map[string]any{"topic": "member.home", "write": write, "modify": modify}, result["topic_access"])
 		require.Equal(t, float64(store.ClearanceInternal), result["classification"])
 		require.Equal(t, float64(store.ClearanceConfidential), result["clearance"])
 		require.Equal(t, f.ids[agent], result["agent_id"])
@@ -198,7 +201,18 @@ func TestMemoryReadPreview(t *testing.T) {
 	check("member", "manager", hash, 403, false)
 	check("current-root", "member", hash, 200, true)
 	// Authorship alone is not a grant.
+	write, modify = "manager_scope_denied", "manager_scope_denied"
 	check("current-root", "manager", hash, 200, false)
+	for level := uint8(1); level <= 3; level++ {
+		require.NoError(t, f.badger.SetAccessGrant("member.home", f.ids["manager"], level, 0, f.ids["member"]))
+		if level == 2 {
+			write = "allowed"
+		}
+		if level == 3 {
+			modify = "allowed"
+		}
+		check("current-root", "manager", hash, 200, true)
+	}
 	check("current-root", "member", strings.Repeat("b", 64), 404, false)
 	for _, agent := range []string{"current-root", "historical-root", "pending", "inactive", "stale-admin"} {
 		check("current-root", agent, hash, 503, false)

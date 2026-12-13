@@ -782,7 +782,7 @@
       !trail.textContent.includes("Fixture sender") &&
       !trail.textContent.includes("fixture-citation"),
     );
-    const accessButton = button("Check read access");
+    const accessButton = button("Check local access");
     accessButton.focus();
     accessButton.click();
     const readers = await until("local readers", () =>
@@ -802,6 +802,11 @@
     if (levels[0]?.textContent !== "Internal · Level 1" ||
         levels[1]?.textContent !== "Confidential · Level 2")
       throw Error("Read decision is missing the checked memory and agent levels");
+    const actions = find(".mx-read-preview .mx-topic-actions");
+    if (!actions?.textContent.includes("On this SAGE · review") ||
+        actions.querySelector("strong")?.textContent !== "Allowed" ||
+        actions.querySelectorAll("strong")[1]?.textContent !== "Not allowed")
+      throw Error("The manager can add to an unowned topic but cannot modify existing records: " + actions?.textContent);
     button("Review profile and groups").click();
     await until("checked manager’s local settings", () => {
       const profile = find(".mx-read-preview .mx-access");
@@ -816,7 +821,7 @@
       find(".mx-read-preview details[open]")?.textContent.includes("What crosses networks?"),
     );
     readGuide.click();
-    button("Hide read access").click();
+    button("Hide local access").click();
     button("Check network sharing").click();
     await until("local topic rule for South", () => {
       const peer = find(".mx-topic-preview .mx-domain-peer");

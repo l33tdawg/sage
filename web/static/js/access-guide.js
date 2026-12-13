@@ -26,7 +26,7 @@ export function AccessGuide() {
     </ol>
     <p>For example, Confidential clearance normally covers levels 0–2
       in permitted domains. It does not open every department’s records.
-      For a specific local decision, use View source trail → Check read access.</p>
+      For a specific local decision, use View source trail → Check local access.</p>
     <h4>What crosses networks?</h4>
     <p>Private means keeping information here. It is not a sixth level.
       Showing an agent enables discovery, not memory access. Share a domain

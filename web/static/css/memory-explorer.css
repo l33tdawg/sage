@@ -900,6 +900,20 @@
   margin: 8px 0 0;
   font-weight: 600;
 }
+.mx-topic-actions {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+  padding-block: 12px;
+  border-block: 1px solid var(--line);
+}
+.mx-topic-actions h4 { margin: 0; }
+.mx-topic-actions > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
 .mx-read-preview .access-guide p {
   white-space: normal;
   margin: 6px 0;

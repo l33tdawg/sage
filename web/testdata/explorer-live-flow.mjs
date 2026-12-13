@@ -737,7 +737,7 @@ export async function exerciseOverlap(a, b, binary) {
       .getByText(record.record.content)
       .click();
     await button(node.page, "View source trail").click();
-    await expect(button(node.page, "Check read access")).toBeVisible();
+    await expect(button(node.page, "Check local access")).toBeVisible();
     return node.page.getByRole("region", { name: "Network sharing rules" });
   }
   const outgoing = await inspect(a, sent);

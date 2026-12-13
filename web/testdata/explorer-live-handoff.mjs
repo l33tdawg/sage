@@ -64,22 +64,23 @@ export async function exerciseHandoff(n, binary, restart, recover) {
     true,
   );
   const button = (name) => n.page.getByRole("button", { name, exact: true });
-  async function checkReader(expected) {
+  async function checkReader(expected, write = "Not allowed") {
     await openMap(n);
     await n.page
       .locator(".mx-list")
       .getByText(/Review the cobalt ledger/)
       .click();
     await button("View source trail").click();
-    await button("Check read access").press("Enter");
+    await button("Check local access").press("Enter");
     const panel = n.page.locator(".mx-read-preview");
     const agents = panel.getByRole("combobox");
     await expect(agents).toBeFocused();
     await agents.selectOption(reviewer);
     await expect(panel.getByRole("status")).toHaveText(expected);
     await expect(panel.locator("code")).toHaveText(reviewer);
+    await expect(panel.locator(".mx-topic-actions strong")).toHaveText([write, "Not allowed"]);
     await button("Close").click();
-    console.log("Reviewer:", expected);
+    console.log("Reviewer:", expected, "· Write:", write, "· Modify: Not allowed");
   }
   await checkReader("Read not allowed");
   async function inspect() {
@@ -159,6 +160,7 @@ export async function exerciseHandoff(n, binary, restart, recover) {
   assert.equal(conflict.status, 409);
   assert.match(conflict.text, /access changed/);
   assert.deepEqual(await ownership(), unchanged);
+  await checkReader("Read allowed", "Allowed");
   await reviewRecipient();
   await expect(dialog).toContainText("has write access");
   await authority("read");

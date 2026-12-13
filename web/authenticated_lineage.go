@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/l33tdawg/sage/internal/abci"
+	"github.com/l33tdawg/sage/internal/authzdenial"
 	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
@@ -295,6 +297,20 @@ func (h *DashboardHandler) lineageMemory(ctx context.Context, id string) (*memor
 	return m, nil
 }
 
+func topicChangePreview(reader *store.BadgerStore, agent, topic string, verb store.AppV23DomainVerb, at time.Time) string {
+	allowed, code, err := abci.PreviewTopicChange(reader, agent, topic, verb, at)
+	if err != nil {
+		return "unavailable"
+	}
+	if allowed {
+		return "allowed"
+	}
+	if _, ok := authzdenial.Definition(code); !ok {
+		return "unavailable"
+	}
+	return string(code)
+}
+
 // Only the operator can ask about another agent. Return no body, directory
 // fields or grants, and never treat an unavailable policy as a denial.
 func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *http.Request) {
@@ -327,6 +343,7 @@ func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *htt
 	// Read both labels inside the decision snapshot, including on denial.
 	// The agent directory and the dashboard record can lag current policy.
 	var classification, clearance uint8
+	var topic, write, modify string
 	_, disposition, allowed, err := h.BadgerStore.ClassifyMemoryProjectionForRead(record, nil,
 		func(reader *store.BadgerStore, canonical *store.MemoryDisclosureState) (bool, error) {
 			if !currentLocalAgent(reader, req.Agent) {
@@ -337,7 +354,17 @@ func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *htt
 				return false, errors.New("access levels unavailable")
 			}
 			classification, clearance = canonical.Classification, enrollment.Clearance
-			return localRecordReadPolicy(reader, canonical, record, req.Agent, at)
+			read, err := localRecordReadPolicy(reader, canonical, record, req.Agent, at)
+			if err != nil {
+				return false, err
+			}
+			topic = record.DomainTag
+			if canonical.DomainRecorded {
+				topic = canonical.Domain
+			}
+			write = topicChangePreview(reader, req.Agent, topic, store.AppV23VerbWrite, at)
+			modify = topicChangePreview(reader, req.Agent, topic, store.AppV23VerbModify, at)
+			return read, nil
 		})
 	if err != nil || disposition != store.MemoryProjectionExact {
 		writeError(w, http.StatusServiceUnavailable, "Read preview unavailable")
@@ -347,5 +374,6 @@ func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *htt
 		"chain_id": req.Chain, "memory_id": id, "content_hash": req.Hash, "agent_id": req.Agent,
 		"allowed": allowed, "checked_at": at,
 		"classification": classification, "clearance": clearance,
+		"topic_access": map[string]string{"topic": topic, "write": write, "modify": modify},
 	})
 }

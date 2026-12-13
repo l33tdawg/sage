@@ -11290,7 +11290,9 @@ test("source trail checks exact local read policy without stale decisions", asyn
     member_authority: "read_write_modify",
   };
   let allowed = true,
-    levels = { classification: 0, clearance: 2 },
+    levels = { classification: 0, clearance: 2, topic_access: {
+      topic: "Design", write: "foreign_write_restricted", modify: "foreign_write_restricted",
+    } },
     wrong = false,
     roster = [
       enrolled,
@@ -11343,7 +11345,7 @@ test("source trail checks exact local read policy without stale decisions", asyn
   await page.getByText("View source trail").click();
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = page.locator(".mx-read-preview");
-  const toggle = panel.getByRole("button", { name: "Check read access" });
+  const toggle = panel.getByRole("button", { name: "Check local access" });
   await toggle.press("Enter");
   const select = panel.getByRole("combobox");
   await expect(select).toBeFocused();
@@ -11354,6 +11356,9 @@ test("source trail checks exact local read policy without stale decisions", asyn
     "Public · Level 0",
     "Confidential · Level 2",
   ]);
+  const actions = panel.getByRole("region", { name: "Local topic permissions" });
+  await expect(actions.locator("strong")).toHaveText(["Not allowed", "Not allowed"]);
+  await expect(actions).toContainText("profile limits changes");
   const guide = panel.getByText("How access works");
   await guide.press("Enter");
   await expect(panel.getByText(/does not publish a memory/)).toBeVisible();
@@ -11382,6 +11387,14 @@ test("source trail checks exact local read policy without stale decisions", asyn
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
     true,
   );
+  // A topic change alone must retire the old answer.
+  levels.topic_access.write = "allowed";
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(actions).toHaveCount(0);
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
+  await select.selectOption("Mira");
+  await expect(actions.locator("strong")).toHaveText(["Allowed", "Not allowed"]);
   // A changed clearance must clear the evidence even if Read stays allowed.
   levels.clearance = 1;
   await page.clock.fastForward(15500);
@@ -11411,6 +11424,17 @@ test("source trail checks exact local read policy without stale decisions", asyn
   await select.selectOption(peer);
   await expect(panel).toContainText("didn’t report the access levels");
   await expect(panel.locator("dd")).toHaveCount(0);
+  await expect(panel).toContainText("Write and Modify weren’t checked");
+  levels = { classification: 0, clearance: 2, topic_access: {
+    topic: "Design", write: "unavailable", modify: "missing_write_grant",
+  } };
+  await select.selectOption("Mira");
+  await expect(actions.locator("strong")).toHaveText(["Not verified", "Not allowed"]);
+  levels.topic_access.topic = "Other";
+  await select.selectOption(peer);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(actions).toHaveCount(0);
+  await panel.getByRole("button", { name: "Check again", exact: true }).click();
   levels = { classification: 2 };
   await select.selectOption("Mira");
   await expect(panel.getByRole("alert")).toBeVisible();
@@ -11441,10 +11465,10 @@ test("source trail checks exact local read policy without stale decisions", asyn
   shared.revision++;
   await page.clock.fastForward(15500);
   await expect(panel.getByRole("alert")).toBeVisible();
-  await expect(panel.getByText("Hide read access")).toBeFocused();
+  await expect(panel.getByText("Hide local access")).toBeFocused();
   await expect(panel).not.toContainText("review.home");
   await expect(panel).not.toContainText("Read allowed");
-  await panel.getByText("Hide read access").click();
+  await panel.getByText("Hide local access").click();
   roster = [];
   await toggle.click();
   await expect(panel).toContainText("No active local agents");
