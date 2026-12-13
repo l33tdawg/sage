@@ -1,5 +1,4 @@
-import { recipients } from "./operator-note.js?v=1";
-import { watchEvidence } from "./memory-evidence.js?v=1";
+import { watchContributorNames } from "./memory-evidence.js?v=1";
 
 const { useLayoutEffect, useRef, useState, useMemo } = preactHooks;
 const html = window.html;
@@ -18,12 +17,47 @@ export function useThreadNames(anchor, records, sse) {
     setDirectory(null);
     if (!ids) return;
     const authors = new Set(JSON.parse(ids));
-    return watchEvidence(sse, async signal => {
-      const entries = await recipients(signal);
-      return entries.filter(a => authors.has(a.agent_id) && a.name.trim() &&
-        a.name.trim() !== a.agent_id && a.name.trim() !== "CEREBRUM Root")
-        .map(a => [a.agent_id, a.name.trim()]);
-    }, entries => setDirectory({ ids, names: new Map(entries) }), () => setDirectory(null));
+    const clear = () => setDirectory(null);
+    const show = entries => setDirectory({ ids, names: new Map(entries) });
+    let stop, timer, disconnected = false;
+    function suspend() {
+      clearTimeout(timer);
+      stop?.();
+      stop = null;
+      clear();
+    }
+    function refresh() {
+      suspend();
+      // A local SAGE can still answer when the Mac has no Internet access.
+      if (!document.hidden && !disconnected)
+        stop = watchContributorNames(sse, authors, show, clear);
+    }
+    function changed() {
+      // Drop the previous label immediately. Coalesce directory notifications
+      // without ever using a name from an event as evidence.
+      suspend();
+      timer = setTimeout(refresh, 200);
+    }
+    const offAgent = sse?.on("agent", changed);
+    const offConnection = sse?.on("connection", ({ connected }) => {
+      disconnected = !connected;
+      refresh();
+    });
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    window.addEventListener("offline", suspend, options);
+    window.addEventListener("pagehide", suspend, options);
+    window.addEventListener("online", refresh, options);
+    window.addEventListener("pageshow", refresh, options);
+    document.addEventListener("visibilitychange", refresh, options);
+    refresh();
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+      offAgent?.();
+      offConnection?.();
+      controller.abort();
+    };
   }, [ids, sse]);
   return directory?.ids === ids ? directory.names : null;
 }

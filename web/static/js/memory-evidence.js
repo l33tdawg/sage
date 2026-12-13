@@ -1,4 +1,4 @@
-import { OperatorNote } from "./operator-note.js?v=1";
+import { OperatorNote, recipients } from "./operator-note.js?v=1";
 import {
   fetchTaskOwnership,
   fetchPipeline,
@@ -722,6 +722,22 @@ export function watchEvidence(sse, read, show, unavailable, initial) {
   return readEvidence(sse, read, show, unavailable, { initial, repeat: true });
 }
 
+// Only current local names may change during inspection. Never apply this
+// refresh policy to recorded evidence or to the IDs selected by the user.
+export function watchContributorNames(sse, authors, show, clear) {
+  async function read(signal) {
+    const names = [];
+    for (const agent of await recipients(signal)) {
+      const id = agent.agent_id;
+      const name = agent.name.trim();
+      if (authors.has(id) && name && name !== id && name !== "CEREBRUM Root")
+        names.push([id, name]);
+    }
+    return names;
+  }
+  return readEvidence(sse, read, show, clear, { repeat: "directory" });
+}
+
 // Cover the initial request and every retry as well as displayed evidence.
 // A late response from before a disconnect must never repopulate the dialog.
 function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
@@ -767,8 +783,10 @@ function readEvidence(sse, read, show, unavailable, { initial, repeat } = {}) {
         return;
       }
       const next = JSON.stringify(result);
-      if (snapshot !== undefined && snapshot !== next) return invalidate();
-      if (snapshot === undefined) show(result);
+      if (snapshot !== next) {
+        if (snapshot !== undefined && repeat !== "directory") return invalidate();
+        show(result);
+      }
       snapshot = next;
       clearTimeout(timer);
       timer = setTimeout(check, 15000);

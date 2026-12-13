@@ -1329,6 +1329,8 @@ test("thread steps check the exact source without leaving the selected memory", 
 });
 
 test("thread names stay tied to filing IDs and disappear on lost directory access", async ({ page }) => {
+  // A Mac without an internet connection can still reach its local SAGE.
+  await page.addInitScript(() => Object.defineProperty(navigator, "onLine", { value: false }));
   await open(page);
   let reads = 0;
   await page.route("**/pipeline/recipients", route => {
@@ -1356,6 +1358,63 @@ test("thread names stay tied to filing IDs and disappear on lost directory acces
   await expect(page.locator(".mx-hub")).toContainText("Mira");
   await expect(page.locator("aside blockquote")).toHaveText("Independent review");
   expect(reads).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+  await expect(picker).toContainText("Review desk · Mira");
+  await expect(picker).toHaveValue("Mira");
+  expect(reads).toBe(2);
+});
+
+test("directory rechecks update a thread name without changing authorship or replacing the selection", async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  let name = "Research reviewer";
+  await page.route("**/pipeline/recipients", route =>
+    route.fulfill({ json: { agents: name ? [{ agent_id: "Mira", name, provider: "local" }] : [] } }),
+  );
+  await page.getByText("Follow thread").click();
+  const picker = page.getByLabel("Browse thread by contributor");
+  await expect(picker).toContainText("Research reviewer · Mira");
+  await picker.selectOption("Mira");
+  const path = page.locator(".mx-path");
+  await path.locator("summary").click();
+  name = "New reviewer";
+  await page.clock.fastForward(15500);
+  await expect(path).toContainText("New reviewer");
+  await expect(path).toContainText("Agent ID · Mira");
+  await expect(page.locator(".memory-explorer")).not.toContainText("Research reviewer");
+  await expect(path.locator("summary")).toBeFocused();
+  name = "";
+  await page.clock.fastForward(15500);
+  await expect(page.locator(".memory-explorer")).not.toContainText("New reviewer");
+  await expect(path).toContainText("Filed by Mira");
+  await expect(picker).toHaveValue("Mira");
+  await expect(page.locator("aside blockquote")).toHaveText("Independent review");
+});
+
+test("a thread discards a pending rename on disconnect and rechecks when connected", async ({ page }) => {
+  const send = await liveShell(page, route => route.fulfill({ json: graph }));
+  await page.evaluate(() => window.feed.onopen());
+  let reads = 0, release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route("**/pipeline/recipients", async route => {
+    const request = ++reads;
+    if (request === 2) await pending;
+    const name = ["Original desk", "Stale desk", "Current desk"][request - 1];
+    await route.fulfill({ json: { agents: [{ agent_id: "Mira", name, provider: "local" }] } });
+  });
+  await page.getByText("Follow thread").click();
+  const picker = page.getByLabel("Browse thread by contributor");
+  await expect(picker).toContainText("Original desk");
+  await picker.selectOption("Mira");
+  await send("agent", "agent", "agent");
+  await expect.poll(() => reads).toBe(2);
+  await expect(picker).not.toContainText("Original desk");
+  await page.evaluate(() => window.feed.onerror());
+  release();
+  await page.evaluate(() => window.feed.onopen());
+  await expect(picker).toContainText("Current desk · Mira");
+  await expect(picker).toHaveValue("Mira");
+  await expect(page.locator(".memory-explorer")).not.toContainText(/Event payload|Stale desk/);
 });
 
 test("contributor navigation keeps identities distinct, retains bridges and restores the entry date", async ({
