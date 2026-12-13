@@ -23,6 +23,7 @@ window.addEventListener("load", async () => {
       "exhausted",
       "failed",
       "incompatible",
+      "version-mismatch",
       "starting",
     ]) {
       if (state !== "locked") location.hash = state;

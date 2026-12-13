@@ -17,9 +17,8 @@
   // WebKit can resolve the initial fragment after deferred scripts run.
   window.addEventListener("load", announceState, { once: true });
 
-  const link = document.getElementById("browser-fallback");
   const raw = new URLSearchParams(window.location.search).get("browser");
-  if (!link || !raw) return;
+  if (!raw) return;
 
   try {
     const url = new URL(raw);
@@ -34,8 +33,10 @@
       url.search === "" &&
       url.hash === "";
     if (!safe) return;
-    link.href = url.href;
-    link.hidden = false;
+    for (const link of document.querySelectorAll("#browser-fallback, #version-browser")) {
+      link.href = url.href;
+      link.hidden = false;
+    }
   } catch (_) {
     // Malformed fallback input stays hidden. Rust performs the authoritative
     // validation; this renderer-side check is defense in depth only.

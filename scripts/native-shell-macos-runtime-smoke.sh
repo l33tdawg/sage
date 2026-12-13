@@ -609,8 +609,45 @@ kill -0 "${STAGED_SHELL_PID}"
 stop_exact_pid "${STAGED_SHELL_PID}" "${STAGED_EXECUTABLE}"
 wait "${STAGED_SHELL_PID}" 2>/dev/null || true
 test "$(query_status | status_generation)" = "${STAGED_GENERATION}"
+# Optional second shell with a different release version. The staged daemon
+# is still running. Do not supply the operator's personal application here.
+if [ -n "${SAGE_CHECK_MISMATCH_APP:-}" ]; then
+  mismatch_executable=$(app_executable "${SAGE_CHECK_MISMATCH_APP}")
+  test -x "${mismatch_executable}"
+  launch_log="${SAGE_SMOKE_HOME}/logs/sage.log"
+  marker='--- SAGE native shell daemon launch ---'
+  launches=$(grep -Fxc -- "${marker}" "${launch_log}")
+  SHELL_LOG="${DIAGNOSTICS}/mismatch.log"
+  launch_shell "${mismatch_executable}"
+  mismatch_pid=${LAUNCHED_PID}
+  SHELL_LOG="${DIAGNOSTICS}/shell.log"
+  deadline=$((SECONDS + 15))
+  until grep -Fq 'SAGE shell: requested version mismatch recovery' "${DIAGNOSTICS}/mismatch.log"; do
+    kill -0 "${mismatch_pid}"
+    if [ "${SECONDS}" -ge "${deadline}" ]; then
+      echo "expected an incompatible shell to request version recovery" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+  mismatch_status=$(query_status)
+  test "$(printf '%s' "${mismatch_status}" | status_generation)" = "${STAGED_GENERATION}"
+  test "$(printf '%s' "${mismatch_status}" | status_daemon_pid)" = "${STAGED_DAEMON_PID}"
+  test "$(grep -Fxc -- "${marker}" "${launch_log}")" = "${launches}"
+fi
 stop_exact_pid "${STAGED_DAEMON_PID}" ""
 require_socket_gone
+if [ -n "${SAGE_CHECK_MISMATCH_APP:-}" ]; then
+  # Allow several control polls after an administrative stop. A second
+  # launch attempt leaves a marker even if the process exits immediately.
+  sleep 2
+  kill -0 "${mismatch_pid}"
+  test ! -S "${SAGE_SMOKE_HOME}/run/shell-control.sock"
+  test "$(grep -Fxc -- "${marker}" "${launch_log}")" = "${launches}"
+  stop_exact_pid "${mismatch_pid}" "${mismatch_executable}"
+  wait "${mismatch_pid}" 2>/dev/null || true
+  echo "PASS: version recovery preserved the running daemon and respected its stop"
+fi
 
 # --- reinstall over preserved state ---
 REINSTALLED_APP=$(install_from_dmg)

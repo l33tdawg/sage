@@ -51,6 +51,7 @@ enum RecoveryView {
     Unavailable,
     Retrying,
     Exhausted,
+    VersionMismatch,
     Incompatible,
 }
 
@@ -66,6 +67,7 @@ impl RecoveryView {
             Self::Unavailable => "unavailable",
             Self::Retrying => "retrying",
             Self::Exhausted => "exhausted",
+            Self::VersionMismatch => "version-mismatch",
             Self::Incompatible => "incompatible",
         }
     }
@@ -343,6 +345,18 @@ fn supervise<R: tauri::Runtime>(
                     } else {
                         None
                     };
+                    let view = if browser_fallback_allowed
+                        && matches!(
+                            error,
+                            control::StatusError::Incompatible {
+                                version_mismatch: true,
+                                ..
+                            }
+                        ) {
+                        RecoveryView::VersionMismatch
+                    } else {
+                        view
+                    };
                     show_recovery_with_browser(&app, &session, view, None, browser_fallback);
                 } else {
                     show_recovery(&app, &session, view, None);
@@ -597,7 +611,10 @@ fn show_recovery_with_browser<R: tauri::Runtime>(
         changed
     };
     if should_navigate {
-        let _ = window.navigate(recovery_url(view, browser_fallback.as_ref()));
+        let result = window.navigate(recovery_url(view, browser_fallback.as_ref()));
+        if view == RecoveryView::VersionMismatch && result.is_ok() {
+            eprintln!("SAGE shell: requested version mismatch recovery");
+        }
     }
 }
 
@@ -1078,11 +1095,13 @@ mod tests {
     fn browser_fallback_keeps_the_spawn_proof_boundary() {
         let matching = control::StatusError::Incompatible {
             message: "version skew".into(),
+            version_mismatch: true,
             browser_origin: Some(Box::new(Url::parse("http://127.0.0.1:8080").unwrap())),
             startup_proof: Some("expected".into()),
         };
         let missing = control::StatusError::Incompatible {
             message: "version skew".into(),
+            version_mismatch: true,
             browser_origin: Some(Box::new(Url::parse("http://127.0.0.1:8080").unwrap())),
             startup_proof: None,
         };

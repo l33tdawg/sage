@@ -46,6 +46,7 @@ pub enum StatusError {
     Unavailable(String),
     Incompatible {
         message: String,
+        version_mismatch: bool,
         browser_origin: Option<Box<url::Url>>,
         startup_proof: Option<String>,
     },
@@ -94,20 +95,28 @@ pub fn status(sage_home: &std::path::Path) -> Result<(Status, Option<u32>), Stat
     let status: Status =
         serde_json::from_slice(&response).map_err(|error| StatusError::Incompatible {
             message: error.to_string(),
+            version_mismatch: false,
             browser_origin: None,
             startup_proof: None,
         })?;
-    if let Err(message) = validate(&status) {
-        let browser_origin = browser_fallback_origin(&status).map(Box::new);
-        let startup_proof =
-            valid_startup_proof(&status.startup_proof).then(|| status.startup_proof.clone());
-        return Err(StatusError::Incompatible {
-            message,
-            browser_origin,
-            startup_proof,
-        });
-    }
+    validate(&status)?;
     Ok((status, peer))
+}
+
+fn validate(status: &Status) -> Result<(), StatusError> {
+    let contract = validate_contract(status);
+    if contract.is_ok() && supported_daemon_version(&status.daemon_version) {
+        return Ok(());
+    }
+    Err(StatusError::Incompatible {
+        version_mismatch: contract.is_ok(),
+        message: contract
+            .err()
+            .unwrap_or_else(|| "unsupported SAGE daemon version".into()),
+        browser_origin: browser_fallback_origin(status).map(Box::new),
+        startup_proof: valid_startup_proof(&status.startup_proof)
+            .then(|| status.startup_proof.clone()),
+    })
 }
 
 fn browser_fallback_origin(status: &Status) -> Option<url::Url> {
@@ -118,14 +127,13 @@ fn browser_fallback_origin(status: &Status) -> Option<url::Url> {
     }
 }
 
-fn validate(status: &Status) -> Result<(), String> {
+fn validate_contract(status: &Status) -> Result<(), String> {
     if status.control_protocol != 1
         || status.api_schema != 1
         || status.min_shell_protocol > 1
         || status.max_shell_protocol < 1
         || status.min_shell_protocol > status.max_shell_protocol
         || !valid_generation(&status.instance_generation)
-        || !supported_daemon_version(&status.daemon_version)
     {
         return Err("incompatible SAGE daemon control response".into());
     }
@@ -731,6 +739,16 @@ mod tests {
             startup_proof: String::new(),
         };
         assert!(validate(&status()).is_ok());
+        assert!(matches!(
+            validate(&Status {
+                daemon_version: "11.27.0".into(),
+                ..status()
+            }),
+            Err(StatusError::Incompatible {
+                version_mismatch: true,
+                ..
+            })
+        ));
         for incompatible in [
             Status {
                 control_protocol: 2,
@@ -751,10 +769,17 @@ mod tests {
             },
             Status {
                 daemon_version: "11.27.0".into(),
+                api_schema: 2,
                 ..status()
             },
         ] {
-            assert!(validate(&incompatible).is_err());
+            assert!(matches!(
+                validate(&incompatible),
+                Err(StatusError::Incompatible {
+                    version_mismatch: false,
+                    ..
+                })
+            ));
         }
     }
 

@@ -223,6 +223,21 @@ metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be
 compatible with the shell.
 
+**Version mismatch recovery (December 13, 2026).** To exercise an unsupported
+pair, set `SAGE_CHECK_MISMATCH_APP` to the absolute path of a separate test
+app built with the new recovery UI and an incompatible version. Give it its
+own identifier and URL scheme. Run `scripts/native-shell-macos-runtime-smoke.sh`
+with the matching bundle root and version as usual. After the staged shell
+closes, the harness starts the incompatible shell against the still-running
+test daemon. It requires the version recovery navigation, unchanged socket
+peer PID and generation, and no additional daemon launch markers, including
+two seconds after the daemon is deliberately stopped.
+
+The arm64 11.26.1 test shell passed against the isolated 12.0.0 daemon above.
+The process check observes navigation being requested, not screen paint.
+The separate 200% Swift WebKit check verified the visible heading, keyboard
+focus and layout. Neither check qualifies spoken VoiceOver output.
+
 **Stopped-profile upgrade and rollback rehearsal (December 13, 2026).**
 The optional third argument runs a locally built 11.26.1 app before the
 candidate and again against the stopped pre-upgrade snapshot afterward:

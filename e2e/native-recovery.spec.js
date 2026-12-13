@@ -33,6 +33,7 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
     ["failed", "SAGE couldn’t finish starting"],
     ["locked", "Your memory vault is locked"],
     ["draining", "SAGE is finishing work"],
+    ["version-mismatch", "This app doesn’t support the running version of SAGE"],
     ["incompatible", "This app can’t open your dashboard"],
   ]) {
     await page.evaluate((value) => {
@@ -43,6 +44,11 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
     await expect(page).toHaveTitle(title + " · SAGE");
     if (state === "slow-start" || state === "unavailable")
       await expect(page.locator("#" + state)).toContainText("Don’t start a second copy.");
+    if (state === "version-mismatch") {
+      await expect(page.locator("#version-mismatch")).toContainText("Don’t start a second copy");
+      await expect(page.locator("#version-mismatch")).toContainText("ask them for the matching app");
+      await expect(page.locator("#support")).toBeHidden();
+    }
     if (state === "unavailable") {
       await expect(page.getByText(/SAGE is running outside this app/)).toBeVisible();
     }
@@ -92,9 +98,14 @@ test("a supplied browser option is visible only on the compatibility page", asyn
   await page.keyboard.press("Tab");
   await expect(link).toBeFocused();
   await expect(link).toHaveAttribute("href", destination);
+  await page.evaluate(() => { location.hash = "version-mismatch"; });
+  await expect(page.locator("#version-mismatch-title")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+  await expect(link).toHaveAttribute("href", destination);
   await page.evaluate(() => {
     location.hash = "locked";
   });
-  await expect(page.getByText("Open CEREBRUM in your browser")).toBeHidden();
+  await expect(link).toHaveCount(0);
   await expect(page.getByText(/On a Mac with SAGE in the Dock/)).toBeVisible();
 });
