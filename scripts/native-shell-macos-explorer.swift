@@ -57,14 +57,52 @@ if args[3] == "focus" {
     }
     guard observe({ focusedWindow() != nil }), let window = focusedWindow() else { fail("No initial focus") }
     func minimized() -> Bool? { attribute(window, kAXMinimizedAttribute) as? Bool }
-    var samples = [Double]()
-    var exits = [Double]()
-    var restores = [Double]()
-    for _ in 0..<20 {
-        guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success,
-              observe({ minimized() == true }) else { fail("Could not minimize original window") }
+    // Keep the foreground app identical across both cases. Never activate a
+    // user's other apps or read their windows.
+    let helper = NSApplication.shared
+    helper.setActivationPolicy(.accessory)
+    helper.finishLaunching()
+    let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 60),
+                         styleMask: [.titled], backing: .buffered, defer: false)
+    panel.title = "SAGE · Measuring window focus"
+    panel.center()
+    struct Batch {
+        var samples = [Double]()
+        var exits = [Double]()
+        var restores = [Double]()
+        var p95: Double { samples.sorted()[18] }
+        var report: [String: Any] {
+            var result: [String: Any] = [
+                "samples_ms": samples, "exit_ms": exits,
+                "p50_ms": samples.sorted()[9], "p95_ms": p95
+            ]
+            if !restores.isEmpty { result["unminimized_ms"] = restores }
+            return result
+        }
+    }
+    var background = Batch()
+    var dock = Batch()
+    func prepare(minimize: Bool) {
+        if minimize {
+            guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success,
+                  observe({ minimized() == true }) else { fail("Could not minimize original window") }
+        }
+        panel.makeKeyAndOrderFront(nil)
+        helper.activate(ignoringOtherApps: true)
+        guard observe({
+            while let event = helper.nextEvent(matching: .any, until: .distantPast,
+                                               inMode: .default, dequeue: true) {
+                helper.sendEvent(event)
+            }
+            return helper.isActive && panel.isKeyWindow
+        }) else { fail("No test window focus: active=\(helper.isActive), key=\(panel.isKeyWindow)") }
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        guard minimized() == true else { fail("Window restored before launch") }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
+              panel.isKeyWindow, !app.isHidden, minimized() == minimize
+        else { fail("Unexpected initial window state") }
+    }
+    func measure(_ batch: inout Batch, minimize: Bool) throws {
+        prepare(minimize: minimize)
         let launch = Process()
         launch.executableURL = expected
         launch.standardOutput = FileHandle.nullDevice
@@ -89,17 +127,35 @@ if args[3] == "focus" {
             if launch.isRunning { launch.terminate() }
             fail("Warm launch failed to exit or restore existing window")
         }
-        exits.append(exitTime)
-        restores.append(restoreTime)
-        samples.append(elapsed)
+        batch.exits.append(exitTime)
+        if minimize { batch.restores.append(restoreTime) }
+        batch.samples.append(elapsed)
     }
-    let sorted = samples.sorted()
+    for i in 0..<20 {
+        if i.isMultiple(of: 2) { try measure(&background, minimize: false) }
+        try measure(&dock, minimize: true)
+        if !i.isMultiple(of: 2) { try measure(&background, minimize: false) }
+    }
+    // Diagnostic only: restoration through AX bypasses the single-instance
+    // launch path. It cannot substitute for a successful app relaunch.
+    var direct = [Double]()
+    for _ in 0..<20 {
+        prepare(minimize: true)
+        let start = now()
+        guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success,
+              observe({ minimized() == false }) else { fail("Direct restoration failed") }
+        direct.append((now() - start) * 1000)
+        _ = app.activate(options: [])
+        guard observe({
+            guard let active = focusedWindow() else { return false }
+            return CFEqual(active, window)
+        }) else { fail("Original window unavailable after direct restore") }
+    }
     let report: [String: Any] = [
-        "samples_ms": samples, "exit_ms": exits, "unminimized_ms": restores,
-        "p50_ms": sorted[9], "p95_ms": sorted[18]
+        "background": background.report, "minimized": dock.report, "direct_restore_ms": direct
     ]
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: report))
-    if sorted[18] > 500 { fail("Warm focus exceeds 500 ms p95") }
+    if max(background.p95, dock.p95) > 500 { fail("Warm focus exceeds 500 ms p95") }
     exit(0)
 }
 

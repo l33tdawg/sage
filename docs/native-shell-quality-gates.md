@@ -339,7 +339,7 @@ from daemon boot, model boot, consensus, and queries.
 |---|---:|---|---|
 | Incremental shell RSS, daemon excluded | <= 200 MiB p95 | **v11.11** | yes — process RSS |
 | Settled shell idle CPU | <= 1% p95 | first distribution (v12) | yes — sampled over the settle window |
-| Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — [minimized window](#warm-window-focus) measured via Accessibility; signed candidate outstanding |
+| Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — [background and minimized windows](#warm-window-focus) measured via Accessibility; signed candidate outstanding |
 | Cold launch to bundled recovery paint | <= 1,000 ms p95 | first distribution (v12) | partly — [staged recovery](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss) checks visible controls across animation callbacks; installed paint outstanding |
 | Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | partly — setup and 250-task relaunch with instrumented UI; embedded release assets outstanding |
 | Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | partly — staged Mac interruption with focused heading, visible help and route restoration; installed timing outstanding |
@@ -364,16 +364,26 @@ a disposable DMG with a unique application identifier and URL scheme:
 SAGE_CHECK_WARM_FOCUS=1 bash scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version"
 ```
 
-The check minimizes the installed window, waits 600 ms and confirms it is
-still minimized. Timing starts immediately before launching the installed
+The helper brings its own test window to the front. In one case the installed
+window stays open behind it; in the other it is minimized. The helper waits
+600 ms and verifies the starting state before each launch. Each pair runs
+both cases, alternating which goes first across 20 pairs.
+
+Timing starts immediately before launching the installed
 executable again. It ends when the original process is frontmost and its
 focused window is the same, no longer minimized, Accessibility element.
-The runner polls at approximately 10 ms intervals. It requires a successful
-second-process exit and repeats 20 times. The diagnostics directory contains
-`warm-focus.json` with elapsed milliseconds for each milestone and nearest-rank
-focus p50/p95. A p95 above 500 ms fails the run before uninstall. This
-measures direct executable relaunch including macOS window restoration,
-not Dock activation, first paint or a user input response.
+The runner requires a successful second-process exit. It waits about 10 ms
+between polls. Accessibility calls can block, so exit times indicate when
+the runner observed exit, not precisely when the process terminated.
+
+After both batches the helper restores the minimized window 20 times
+directly via Accessibility, without launching another process. This control
+times the restore request through the first non-minimized reading. It
+excludes subsequent activation and does not count toward the budget.
+The diagnostics file `warm-focus.json` stores raw observations and nearest-rank
+focus p50/p95 for each relaunch case. Either p95 above 500 ms fails the run
+before uninstall. This measures direct executable relaunch, not Dock clicks,
+first paint or a user input response.
 
 **December 13, 2026 · failed rehearsal.** On the M5 Max running macOS
 27.2.1, the unsigned arm64 12.0.0 rehearsal from `ff4f0e34` restored the
@@ -383,6 +393,21 @@ exit and restoration observations. Exit was 48/62 ms, restoration 580/593 ms
 and focus 581/593 ms. Both batches exceeded the target. Investigate the
 restore interval separately from foregrounding a background window.
 These timings include Accessibility calls and do not isolate the cause.
+
+**Paired follow-up on the same rehearsal.** Both
+[batches](../desktop/cerebrum-v12/mac-focus-paired-ff4f0e34.json) returned
+focus to the original window every time. Values are p50 / p95 in ms.
+
+| Batch | Background | Minimized | Direct restore only |
+| --- | ---: | ---: | ---: |
+| 1 | 48 / 61 | 586 / 618 | not measured |
+| 2 | 48 / 63 | 583 / 597 | 533 / 541 |
+
+Even the fastest direct restore took 526 ms. Optimizing process launch alone
+is unlikely to bring this configuration under budget. The control still
+includes the app's own handling of window events and Accessibility overhead.
+Compare against a plain AppKit window before attributing the delay to the OS.
+The minimized case remains a release failure.
 
 ### Startup and idle measurements
 
