@@ -394,7 +394,7 @@ and focus 581/593 ms. Both batches exceeded the target. Investigate the
 restore interval separately from foregrounding a background window.
 These timings include Accessibility calls and do not isolate the cause.
 
-**Paired follow-up on the same rehearsal.** Both
+**Paired follow-up on the same rehearsal.** All three
 [batches](../desktop/cerebrum-v12/mac-focus-paired-ff4f0e34.json) returned
 focus to the original window every time. Values are p50 / p95 in ms.
 
@@ -402,12 +402,41 @@ focus to the original window every time. Values are p50 / p95 in ms.
 | --- | ---: | ---: | ---: |
 | 1 | 48 / 61 | 586 / 618 | not measured |
 | 2 | 48 / 63 | 583 / 597 | 533 / 541 |
+| 3 (after AppKit comparison) | 45 / 58 | 583 / 606 | 532 / 536 |
 
 Even the fastest direct restore took 526 ms. Optimizing process launch alone
 is unlikely to bring this configuration under budget. The control still
 includes the app's own handling of window events and Accessibility overhead.
-Compare against a plain AppKit window before attributing the delay to the OS.
 The minimized case remains a release failure.
+
+**Plain AppKit control.** On the same unlocked test Mac, run:
+
+```sh
+SAGE_COMPARE_RESTORE=1 bash scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version"
+```
+
+The helper starts a second process with an empty AppKit window and checks
+its frame size against the installed window. It uses the same Accessibility
+calls to minimize and restore each window, alternating the order across 20
+pairs. Each trial starts with the target focused, minimizes it, brings the
+test panel forward and verifies the initial state. Timing covers the restore
+request through the first non-minimized reading. The helper confirms focus
+on the original window again outside the measured interval.
+
+`restore-control.json` records the frame size in points and both timing arrays
+in pair order. This diagnostic does not launch a second shell and cannot
+qualify warm focus. Set `SAGE_CHECK_WARM_FOCUS=1` as well to run the
+release check after the comparison.
+
+On the same M5 Max, the [20 pairs](../desktop/cerebrum-v12/mac-restore-control-ff4f0e34.json)
+at 1180 × 800 points measured 533/537 ms p50/p95 for the unsigned SAGE
+rehearsal and 531/542 ms for AppKit. The median paired difference (SAGE
+minus AppKit) was +0.3 ms. Every direct restoration exceeded 500 ms in
+both apps. This reproduces the delay without WebKit, Tauri or a daemon
+in the control process. Both measurements still include Accessibility
+and system window handling. Before changing the shell, compare the timing
+of native window notifications with the external observations. Do not
+subtract the control from the user-facing budget.
 
 ### Startup and idle measurements
 

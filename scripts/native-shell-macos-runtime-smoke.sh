@@ -573,9 +573,14 @@ if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
 fi
 
 check_explorer install
-if [ "${SAGE_CHECK_WARM_FOCUS:-0}" = 1 ]; then
+if [ "${SAGE_CHECK_WARM_FOCUS:-0}" = 1 ] || [ "${SAGE_COMPARE_RESTORE:-0}" = 1 ]; then
   test -z "${BRIDGE_APP}"
   swiftc "$(dirname "$0")/native-shell-macos-explorer.swift" -o "${SMOKE_ROOT}/warm-focus"
+  if [ "${SAGE_COMPARE_RESTORE:-0}" = 1 ]; then
+    ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" compare ) > "${DIAGNOSTICS}/restore-control.json"
+  fi
+fi
+if [ "${SAGE_CHECK_WARM_FOCUS:-0}" = 1 ]; then
   ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" focus ) \
     > "${DIAGNOSTICS}/warm-focus.json"
 fi

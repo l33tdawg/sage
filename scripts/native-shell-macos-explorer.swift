@@ -9,7 +9,29 @@ func fail(_ message: String) -> Never {
 }
 
 let args = CommandLine.arguments
-guard args.count == 4, ["install", "reinstall", "focus"].contains(args[3]), let pid = pid_t(args[1]), pid > 0,
+// A separate process keeps both targets across the same AX boundary.
+if args.count == 4, args[1] == "plain", let width = Double(args[2]), let height = Double(args[3]) {
+    let parent = getppid()
+    let control = NSApplication.shared
+    control.setActivationPolicy(.regular)
+    let frame = NSRect(x: 0, y: 0, width: width, height: height)
+    let plain = NSWindow(contentRect: frame, styleMask: [.titled, .miniaturizable, .resizable, .closable],
+                         backing: .buffered, defer: false)
+    plain.setFrame(frame, display: false)
+    plain.center()
+    plain.title = "SAGE · Plain AppKit comparison"
+    plain.makeKeyAndOrderFront(nil)
+    control.activate(ignoringOtherApps: true)
+    let deadline = Date().addingTimeInterval(240)
+    Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+        if getppid() != parent || Date() > deadline { exit(1) }
+    }
+    control.run()
+    exit(0)
+}
+
+let comparing = args.last == "compare"
+guard args.count == 4, ["install", "reinstall", "focus", "compare"].contains(args[3]), let pid = pid_t(args[1]), pid > 0,
       args[2].contains("/sage-native-shell-macos-runtime."),
       args[2].hasSuffix(".app/Contents/MacOS/sage-shell")
 else { fail("Expected the temporary installed shell process") }
@@ -26,7 +48,7 @@ _ = app.activate(options: [])
 let root = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(root, 2)
 // Ask only this disposable app to expose its full WebKit accessibility tree.
-if args[3] != "focus" { AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
+if !comparing && args[3] != "focus" { AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue) }
 
 func attribute(_ element: AXUIElement, _ key: String) -> AnyObject? {
     var result: CFTypeRef?
@@ -34,7 +56,7 @@ func attribute(_ element: AXUIElement, _ key: String) -> AnyObject? {
     return result
 }
 
-if args[3] == "focus" {
+if comparing || args[3] == "focus" {
     let rootPath = NSString.path(withComponents: Array(expected.pathComponents.dropLast(5)))
     guard let supplied = ProcessInfo.processInfo.environment["SAGE_HOME"],
           URL(fileURLWithPath: supplied).resolvingSymlinksInPath().path == rootPath + "/home",
@@ -49,14 +71,14 @@ if args[3] == "focus" {
         } while now() < deadline
         return false
     }
-    func focusedWindow() -> AXUIElement? {
+    func focusedWindow(_ pid: pid_t = pid, _ root: AXUIElement = root) -> AXUIElement? {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               let window = attribute(root, kAXFocusedWindowAttribute),
               CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
         return (window as! AXUIElement)
     }
     guard observe({ focusedWindow() != nil }), let window = focusedWindow() else { fail("No initial focus") }
-    func minimized() -> Bool? { attribute(window, kAXMinimizedAttribute) as? Bool }
+    func minimized(_ target: AXUIElement = window) -> Bool? { attribute(target, kAXMinimizedAttribute) as? Bool }
     // Keep the foreground app identical across both cases. Never activate a
     // user's other apps or read their windows.
     let helper = NSApplication.shared
@@ -82,10 +104,10 @@ if args[3] == "focus" {
     }
     var background = Batch()
     var dock = Batch()
-    func prepare(minimize: Bool) {
+    func prepare(minimize: Bool, target: AXUIElement = window, owner: NSRunningApplication = app) {
         if minimize {
-            guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success,
-                  observe({ minimized() == true }) else { fail("Could not minimize original window") }
+            guard AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success,
+                  observe({ minimized(target) == true }) else { fail("Could not minimize original window") }
         }
         panel.makeKeyAndOrderFront(nil)
         helper.activate(ignoringOtherApps: true)
@@ -98,8 +120,57 @@ if args[3] == "focus" {
         }) else { fail("No test window focus: active=\(helper.isActive), key=\(panel.isKeyWindow)") }
         RunLoop.current.run(until: Date().addingTimeInterval(0.6))
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
-              panel.isKeyWindow, !app.isHidden, minimized() == minimize
+              panel.isKeyWindow, !owner.isHidden, minimized(target) == minimize
         else { fail("Unexpected initial window state") }
+    }
+    func restore(_ target: AXUIElement, _ owner: NSRunningApplication, _ ax: AXUIElement) -> Double {
+        func originalFocused() -> Bool {
+            guard let active = focusedWindow(owner.processIdentifier, ax) else { return false }
+            return CFEqual(active, target)
+        }
+        _ = owner.activate(options: [])
+        guard observe(originalFocused) else { fail("No initial restore target") }
+        prepare(minimize: true, target: target, owner: owner)
+        let start = now()
+        guard AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success,
+              observe({ minimized(target) == false }) else { fail("Direct restoration failed") }
+        let elapsed = (now() - start) * 1000
+        _ = owner.activate(options: [])
+        guard observe(originalFocused) else { fail("Original window unavailable after direct restore") }
+        return elapsed
+    }
+    if comparing {
+        func size(_ target: AXUIElement) -> CGSize? {
+            var value = CGSize.zero
+            guard let raw = attribute(target, kAXSizeAttribute), CFGetTypeID(raw) == AXValueGetTypeID(),
+                  AXValueGetValue(raw as! AXValue, .cgSize, &value) else { return nil }
+            return value
+        }
+        guard let frame = size(window) else { fail("No installed window size") }
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: args[0])
+        child.arguments = ["plain", String(Double(frame.width)), String(Double(frame.height))]
+        child.standardOutput = FileHandle.nullDevice
+        try child.run()
+        let id = child.processIdentifier
+        let ax = AXUIElementCreateApplication(id)
+        guard observe({ focusedWindow(id, ax) != nil }), let plain = focusedWindow(id, ax),
+              let owner = NSRunningApplication(processIdentifier: id), size(plain) == frame
+        else { fail("No matching plain AppKit window") }
+        var sage = [Double]()
+        var control = [Double]()
+        for i in 0..<20 {
+            if i.isMultiple(of: 2) { sage.append(restore(window, app, root)) }
+            control.append(restore(plain, owner, ax))
+            if !i.isMultiple(of: 2) { sage.append(restore(window, app, root)) }
+        }
+        child.terminate()
+        guard observe({ !child.isRunning }) else { fail("Control did not exit") }
+        let report: [String: Any] = [
+            "frame_points": [frame.width, frame.height], "sage_ms": sage, "appkit_ms": control
+        ]
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: report))
+        exit(0)
     }
     func measure(_ batch: inout Batch, minimize: Bool) throws {
         prepare(minimize: minimize)
@@ -138,19 +209,7 @@ if args[3] == "focus" {
     }
     // Diagnostic only: restoration through AX bypasses the single-instance
     // launch path. It cannot substitute for a successful app relaunch.
-    var direct = [Double]()
-    for _ in 0..<20 {
-        prepare(minimize: true)
-        let start = now()
-        guard AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success,
-              observe({ minimized() == false }) else { fail("Direct restoration failed") }
-        direct.append((now() - start) * 1000)
-        _ = app.activate(options: [])
-        guard observe({
-            guard let active = focusedWindow() else { return false }
-            return CFEqual(active, window)
-        }) else { fail("Original window unavailable after direct restore") }
-    }
+    let direct = (0..<20).map { _ in restore(window, app, root) }
     let report: [String: Any] = [
         "background": background.report, "minimized": dock.report, "direct_restore_ms": direct
     ]
