@@ -9,13 +9,14 @@ if [ "$(uname -s)" != "Darwin" ]; then
   echo "native-shell installed runtime smoke requires macOS" >&2
   exit 1
 fi
-if [ "$#" -ne 2 ]; then
-  echo "usage: $0 <tauri-bundle-root> <expected-version>" >&2
+if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
+  echo "usage: $0 <tauri-bundle-root> <expected-version> [11.26.1.app]" >&2
   exit 1
 fi
 
 BUNDLE_ROOT=$1
 EXPECTED_VERSION=$2
+BRIDGE_APP=${3:-}
 if [ ! -d "${BUNDLE_ROOT}" ]; then
   echo "native-shell bundle root does not exist: ${BUNDLE_ROOT}" >&2
   exit 1
@@ -178,7 +179,7 @@ EXPECTED_UI_ORIGIN="http://127.0.0.1:${REST_PORT}"
 # macOS analogue of GetNamedPipeServerProcessId. Nothing here matches on a
 # process name.
 query_status() {
-  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${EXPECTED_VERSION}" <<'PY'
+  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${1:-${EXPECTED_VERSION}}" <<'PY'
 import json
 import re
 import socket
@@ -362,6 +363,149 @@ install_from_dmg() {
   printf '}\n'
 } > "${DIAGNOSTICS}/preflight.json"
 
+# Use the dashboard's board API, never a database write. A historical block
+# pins the saved board to the original chain, not just an equivalent new board.
+check_board() {
+  python3 - "$1" "${REST_PORT}" "${RPC_PORT}" "${DIAGNOSTICS}" <<'PY'
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import re
+import sys
+import time
+
+phase, rest, rpc, directory = sys.argv[1:]
+path = Path(directory) / "board.json"
+tasks = "/v1/dashboard/tasks"
+
+
+def request(port, route, method="GET", data=None, status=200):
+    conn = HTTPConnection("127.0.0.1", int(port), timeout=15)
+    try:
+        conn.request(method, route, json.dumps(data) if data else None,
+                     {"Content-Type": "application/json", "Origin": "http://127.0.0.1:" + port})
+        response = conn.getresponse()
+        if response.status != status:
+            raise SystemExit(f"{phase}: {method} {route} returned {response.status}")
+        return json.load(response)
+    finally:
+        conn.close()
+
+
+def board():
+    rows = request(rest, tasks + "?all=true")["tasks"]
+    return sorted(rows, key=lambda row: row["memory_id"])
+
+
+def require_committed(ids):
+    # Done on the board doesn't mean committed. v11 only exposes the
+    # latter on the memory map, so check the same map in every phase.
+    for _ in range(65):
+        graph = request(rest, "/v1/dashboard/memory/graph?status=committed")
+        committed = {r["id"] for r in graph["nodes"] or [] if r["status"] == "committed"}
+        if set(ids) <= committed:
+            return
+        time.sleep(1)
+    raise SystemExit(f"{phase}: tasks missing from committed memory map")
+
+
+def block(route):
+    result = request(rpc, route)["result"]
+    header = result["block"]["header"]
+    return {"height": int(header["height"]), "chain": header["chain_id"],
+            "hash": result["block_id"]["hash"]}
+
+
+for _ in range(100):
+    version = int(request(rpc, "/abci_info")["result"]["response"].get("app_version", 0))
+    if version >= 30:
+        break
+    time.sleep(.2)
+else:
+    raise SystemExit(f"{phase}: app-v30 not active")
+
+if phase == "seed":
+    if board():
+        raise SystemExit("expected a fresh board")
+    expected = {}
+    for state, title in [("done", "Confirm inventory"), ("planned", "Review forecast")]:
+        receipt = request(rest, tasks, "POST", {"content": title, "domain": "general"}, 201)
+        key = receipt["memory_id"]
+        if not re.fullmatch(r"[0-9a-f-]{36}", key) or key in expected:
+            raise SystemExit("invalid task receipt")
+        if state == "done":
+            request(rest, tasks + "/" + key + "/status", "PUT", {"task_status": state})
+        expected[key] = ("[TASK] " + title, state)
+    require_committed(expected)
+    rows = board()
+    if len(rows) != 2 or {r["memory_id"]: (r["content"], r["task_status"]) for r in rows} != expected:
+        raise SystemExit("seeded board does not match receipts")
+    if any(not r["submitting_agent"] or r["domain_tag"] != "general" for r in rows):
+        raise SystemExit("missing author or incorrect topic")
+    anchor = block("/block")
+    if not anchor["hash"] or not anchor["chain"] or anchor["height"] < 1:
+        raise SystemExit("missing committed block")
+    path.write_text(json.dumps({"rows": rows, "anchor": anchor, "version": version}))
+else:
+    original = json.loads(path.read_text())
+    anchor = original["anchor"]
+    if block("/block?height=" + str(anchor["height"])) != anchor:
+        raise SystemExit(f"{phase}: original block changed")
+    expected = original["rows"]
+    if phase == "upgrade":
+        # Distinguish the upgraded profile from the stopped rollback copy.
+        title = "Review upgraded inventory"
+        receipt = request(rest, tasks, "POST", {"content": title, "domain": "general"}, 201)
+        key = receipt["memory_id"]
+        require_committed([key])
+        added, = [r for r in board() if r["memory_id"] == key]
+        if (added.pop("memory_status") != "committed" or added["content"] != "[TASK] " + title
+                or added["task_status"] != "planned" or added["submitting_agent"] != receipt["submitting_agent"]):
+            raise SystemExit("new task did not match upgraded receipt")
+        (path.parent / "added.json").write_text(json.dumps(added))
+    if phase != "rollback":
+        expected.append(json.loads((path.parent / "added.json").read_text()))
+        expected.sort(key=lambda row: row["memory_id"])
+    require_committed([r["memory_id"] for r in expected])
+    rows = board()
+    if phase != "rollback":
+        for row in rows:
+            if row.pop("memory_status") != "committed":
+                raise SystemExit(f"{phase}: task is not committed")
+    if rows != expected:
+        raise SystemExit(f"{phase}: task board changed")
+    if phase == "rollback" and version != original["version"]:
+        raise SystemExit("rollback did not recover the old application version")
+print(f"{phase}: {len(rows)} tasks, app-v{version}, original block {anchor['height']} verified")
+PY
+}
+
+run_bridge() {
+  local phase=$1 app executable status shell_pid daemon_pid
+  app="${INSTALL_ROOT}/$(basename "${STAGED_APP}")"
+  test ! -e "${app}"
+  ditto "${BRIDGE_APP}" "${app}"
+  executable=$(app_executable "${app}")
+  launch_shell "${executable}"
+  shell_pid=${LAUNCHED_PID}
+  status=$(query_status 11.26.1)
+  daemon_pid=$(printf '%s\n' "${status}" | status_daemon_pid)
+  track_pid "${daemon_pid}"
+  test "$(process_path "${daemon_pid}")" = "${app}/Contents/Resources/binaries/sage-gui"
+  check_board "${phase}"
+  kill -0 "${shell_pid}"
+  stop_exact_pid "${shell_pid}" "${executable}"
+  wait "${shell_pid}" 2>/dev/null || true
+  stop_exact_pid "${daemon_pid}" "${app}/Contents/Resources/binaries/sage-gui"
+  require_socket_gone
+}
+
+if [ -n "${BRIDGE_APP}" ]; then
+  test -d "${BRIDGE_APP}/Contents"
+  run_bridge seed
+  ditto "${SAGE_SMOKE_HOME}" "${SMOKE_ROOT}/before-upgrade"
+fi
+
 INSTALLED_APP=$(install_from_dmg)
 INSTALLED_EXECUTABLE=$(app_executable "${INSTALLED_APP}")
 INSTALLED_DAEMON="${INSTALLED_APP}/Contents/Resources/binaries/sage-gui"
@@ -390,6 +534,7 @@ test "$(stat -f '%A' "${SAGE_SMOKE_HOME}/run")" = 700
 test -S "${SAGE_SMOKE_HOME}/run/shell-control.sock"
 test ! -L "${SAGE_SMOKE_HOME}/run/shell-control.sock"
 test "$(stat -f '%A' "${SAGE_SMOKE_HOME}/run/shell-control.sock")" = 600
+if [ -n "${BRIDGE_APP}" ]; then check_board upgrade; fi
 
 launch_shell "${INSTALLED_EXECUTABLE}"
 require_relaunch_exit "${LAUNCHED_PID}"
@@ -422,6 +567,7 @@ track_pid "${STAGED_DAEMON_PID}"
 kill -0 "${STAGED_SHELL_PID}"
 test "${STAGED_GENERATION}" != "${FIRST_GENERATION}"
 test "${STAGED_DAEMON_PID}" != "${FIRST_DAEMON_PID}"
+if [ -n "${BRIDGE_APP}" ]; then check_board staged; fi
 
 launch_shell "${STAGED_EXECUTABLE}"
 require_relaunch_exit "${LAUNCHED_PID}"
@@ -450,6 +596,7 @@ track_pid "${REINSTALLED_DAEMON_PID}"
 kill -0 "${REINSTALLED_SHELL_PID}"
 test "${REINSTALLED_GENERATION}" != "${FIRST_GENERATION}"
 test "${REINSTALLED_GENERATION}" != "${STAGED_GENERATION}"
+if [ -n "${BRIDGE_APP}" ]; then check_board reinstall; fi
 
 stop_exact_pid "${REINSTALLED_SHELL_PID}" "${REINSTALLED_EXECUTABLE}"
 wait "${REINSTALLED_SHELL_PID}" 2>/dev/null || true
@@ -460,6 +607,13 @@ require_socket_gone
 rm -rf "${REINSTALLED_APP}"
 test ! -e "${REINSTALLED_EXECUTABLE}"
 grep -Fxq 'native-shell-uninstall-preservation' "${SAGE_SMOKE_HOME}/preserve.sentinel"
+
+if [ -n "${BRIDGE_APP}" ]; then
+  # Never give an older binary a newer database. Keep both profiles isolated.
+  mv "${SAGE_SMOKE_HOME}" "${SMOKE_ROOT}/after-upgrade"
+  mv "${SMOKE_ROOT}/before-upgrade" "${SAGE_SMOKE_HOME}"
+  run_bridge rollback
+fi
 
 if [ -f "${SHELL_LOG}" ]; then
   tail -n 400 "${SHELL_LOG}" > "${DIAGNOSTICS}/shell-tail.log"

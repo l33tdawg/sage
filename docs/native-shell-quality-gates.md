@@ -204,6 +204,32 @@ staged offline check were loopback.
 This does not qualify a signed install, blocked-network startup, visible
 Explorer paint, real data preservation, upgrade or rollback.
 
+**Stopped-profile upgrade and rollback rehearsal (December 13, 2026).**
+The optional third argument runs a locally built 11.26.1 app before the
+candidate and again against the stopped pre-upgrade snapshot afterward:
+
+```sh
+scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version" "$bridge_app"
+```
+
+Use a dedicated test Mac or private test identifiers and URL schemes for
+both builds. The harness copies the bridge into temporary Applications,
+creates one completed and one planned task through the dashboard and waits
+for both to appear as committed on the map. It stops the bridge before
+copying the profile. After upgrading it adds a third task, then compares
+the complete original board fields (including author, assignment and
+timestamps), committed map membership and a historical block hash across
+launches. It sets aside the upgraded profile before restoring the snapshot.
+The old service never opens the upgraded database.
+
+The arm64 test image above and bridge built from `v11.26.1` (`3994b201`,
+daemon SHA-256 `39d19252a3fad527151ffe6013f7fc4fdd75877b8436d65d9684785a1ac3d61a`)
+passed on macOS 27.2.1. Task counts were 2 → 3 → 3 → 3 → 2 across seed,
+upgrade, staged launch, reinstall and rollback. The chain ID and block 5
+hash matched throughout. Both versions ran app-v30. This verifies selected
+records in a disposable profile, not a schema downgrade, restoration of
+post-upgrade work to v11, the production updater or signed distribution.
+
 ### Offline startup (macOS)
 
 macOS additionally runs an offline startup smoke. It launches the shell with
