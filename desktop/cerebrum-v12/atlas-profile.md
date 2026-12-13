@@ -148,9 +148,9 @@ node web/testdata/recovery-outage.mjs "$shell_dir/target/aarch64-apple-darwin/re
 
 The [observer](../../web/testdata/recovery-profile.mjs) runs in the temporary
 app only. Each [run](../../web/testdata/recovery-outage.mjs) uses a fresh
-home, four loopback ports and the daemon’s embedded dashboard. With Explorer
-open, the runner checks the exact bundled child path, parent and process group,
-then abruptly terminates that child. It times from the signal to receipt of
+home, four loopback ports and the daemon’s embedded dashboard. In crash
+scenarios, the runner checks the exact bundled child path, parent and process
+group before abruptly terminating that child. It times from the signal to receipt of
 a fixed window-title marker. The recovery page must have a focused heading
 and hit-testable help control, still visible on the next animation callback.
 A crash response over 2 seconds fails. The runner checks direct return to
@@ -158,6 +158,39 @@ A crash response over 2 seconds fails. The runner checks direct return to
 
 Run the command above with each scenario after the app path. Each checks
 the number of launches in the fresh shell log, including short-lived attempts.
+
+**Sharing a service with the Mac Dock app.** Append `dock-first` or
+`shell-first` to the runner command. Swift compiles the current Dock
+delegate with a [test entry point](../../web/testdata/recovery-dock.swift)
+that selects AppKit menu items, points service checks at the isolated port
+and uses the same staged daemon as the window. It skips the normal launch
+callback, browser opening and background watchdogs. Check both launch logs:
+
+- `dock-first`: open the window only after SAGE is ready. The starting
+  screen can be skipped. Choose Stop SAGE, require focused offline help within
+  two seconds and wait three seconds with no replacement. Choose Start SAGE.
+  Require a new service session and visible Explorer. Expect two Dock
+  launches and zero launches by the window.
+- `shell-first`: attach the Dock app to the window’s service. Verify the
+  external status and absence of Stop and Restart. Choose Quit Dock App Only.
+  After three seconds require the same child and session with Explorer still
+  the last observed page. Expect one window launch and zero Dock launches.
+
+Neither scenario exercises the installed Dock icon or VoiceOver.
+
+On December 13, 2026, the arm64 preview built from `eff8767b` passed three
+alternating pairs with the standard observer. Dock-first Stop to focused help
+took 316 / 316 / 239 ms, and Start to Explorer took 533 / 531 / 563 ms.
+All three window-first runs kept the same process and session after Quit.
+Both launch counts matched in all six runs. The same build returned to Explorer
+2,650 ms after a forced crash and showed help 289 ms after deliberate shutdown.
+
+An earlier Dock-first trial timed out after reporting the unavailable screen
+despite the second service reaching ready in its log. Four diagnostic runs
+and the three standard repeats did not reproduce it. The cause remains open;
+repeat with the installed pair before relying on this handoff.
+
+**Shell crash and shutdown samples**
 
 | Scenario | Expected behavior | Mac observation, December 13, 2026 |
 | --- | --- | --- |

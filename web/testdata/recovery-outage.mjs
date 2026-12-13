@@ -1,7 +1,7 @@
 // Only run against the instrumented, disposable macOS build.
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,7 +9,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { observeReady } from "./atlas-startup.mjs";
 
 const scenario = process.argv[3] || "automatic";
+const dockFirst = scenario === "dock-first";
+const shellFirst = scenario === "shell-first";
 if (
+  !dockFirst &&
+  !shellFirst &&
   !["automatic", "stop", "exhaust", "handoff", "coordinated"].includes(scenario)
 )
   throw Error("Unknown recovery scenario");
@@ -32,17 +36,19 @@ const stopped = Promise.withResolvers();
 const cancel = () => stopped.reject(Error("Interrupted"));
 let last = "launch",
   timer;
-function launch(path, args, env) {
+const quitting = new Set();
+function launch(path, args, env, stdin = "ignore") {
   const child = spawn(path, args, {
     env,
     detached: true,
-    stdio: ["ignore", "pipe", "ignore"],
+    stdio: [stdin, "pipe", "ignore"],
   });
   groups.push(child);
   child.once("error", stopped.reject);
-  child.once("exit", () =>
-    stopped.reject(Error("Unexpected exit after " + last)),
-  );
+  child.once("exit", (code) => {
+    if (!quitting.has(child) || code !== 0)
+      stopped.reject(Error("Unexpected exit after " + last));
+  });
   return child;
 }
 async function stop(child) {
@@ -80,6 +86,38 @@ try {
     SAGE_CMT_P2P_ADDR: "tcp://" + p2p,
   };
   sockets.forEach((s) => s.close());
+  const ready = (since) =>
+    observeReady(home, "http://" + rest, since, controller.signal);
+  const dockPath = home + "/profile-dock";
+  if (dockFirst || shellFirst) {
+    const [tray, driver] = await Promise.all([
+      readFile(new URL("../../cmd/sage-tray/main.swift", import.meta.url), "utf8"),
+      readFile(new URL("./recovery-dock.swift", import.meta.url), "utf8"),
+    ]);
+    const parts = tray.split("let app = NSApplication.shared");
+    if (parts.length !== 2 || !parts[0].includes("127.0.0.1:8080/health"))
+      throw Error("Unexpected Dock entry point");
+    await writeFile(
+      home + "/main.swift",
+      parts[0].replaceAll("127.0.0.1:8080", rest) + driver,
+    );
+    execFileSync("swiftc", [
+      "-framework", "Cocoa", home + "/main.swift", "-o", dockPath,
+    ]);
+  }
+  let dock, menuLines;
+  const select = async (action, expected) => {
+    const result = once(menuLines, "line");
+    dock.stdin.write(action + "\n");
+    const [line] = await Promise.race([result, stopped.promise]);
+    if (line !== "MENU:" + expected) throw Error("Unexpected Dock response");
+  };
+  const openDock = async () => {
+    dock = launch(dockPath, [daemon, scenario], env, "pipe");
+    dock.stdin.on("error", stopped.reject);
+    menuLines = createInterface({ input: dock.stdout });
+    await select("Start SAGE", dockFirst ? "Stop SAGE" : "Quit Dock App Only");
+  };
   const measurements = {};
   const signals = new Map(
     [
@@ -97,12 +135,17 @@ try {
     () => stopped.reject(Error("Timed out after " + last)),
     50000,
   );
+  if (dockFirst) {
+    await openDock();
+    await Promise.race([ready(performance.now()), stopped.promise]);
+  }
   const start = performance.now();
   const shell = launch(contents + "/MacOS/sage-shell", [], env);
   createInterface({ input: shell.stdout }).on("line", (line) => {
     if (!line.startsWith("PROFILE:")) return;
     last = line.slice(8);
-    if (scenario === "coordinated") console.error("Window:", last);
+    if (scenario === "coordinated" || dockFirst || shellFirst)
+      console.error("Window:", last);
     if (last.startsWith("failed ")) stopped.reject(Error(last));
     const time = performance.now();
     if (
@@ -115,8 +158,6 @@ try {
   });
   const wait = (name) =>
     Promise.race([signals.get(name).promise, stopped.promise]);
-  const ready = (since) =>
-    observeReady(home, "http://" + rest, since, controller.signal);
   const initial = await Promise.race([ready(start), stopped.promise]);
   measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
   // Only interrupt the exact bundled child of this run's detached shell.
@@ -159,7 +200,60 @@ try {
     console.error("Verified in-place restart");
   }
   measurements.interruptions = [];
-  const count = scenario === "exhaust" ? 4 : 1;
+  if (dockFirst) {
+    if (children().length) throw Error("Shell launched against a ready Dock service");
+    for (const key of ["unavailable", "restored"])
+      signals.set(key, Promise.withResolvers());
+    const lost = performance.now();
+    await select("Stop SAGE", "Start SAGE");
+    console.error("Dock stopped");
+    const shown = await wait("unavailable");
+    await stoppedCheck(3000);
+    const restart = performance.now();
+    await select("Start SAGE", "Stop SAGE");
+    const current = await Promise.race([ready(restart), stopped.promise]);
+    console.error("Dock ready again");
+    const restored = await wait("restored");
+    if (
+      !initial.generation ||
+      !current.generation ||
+      current.generation === initial.generation ||
+      restored < restart ||
+      children().length
+    )
+      throw Error("Expected a fresh Dock service and direct Explorer return");
+    measurements.interruptions.push({
+      state: "unavailable",
+      lossToHelpMs: Math.ceil(shown - lost),
+      startToExplorerMs: Math.ceil(restored - restart),
+    });
+  }
+  if (shellFirst) {
+    const pid = onlyChild();
+    await openDock();
+    quitting.add(dock);
+    const exit = once(dock, "exit");
+    dock.stdin.write("Quit Dock App Only\n");
+    await Promise.race([exit, stopped.promise]);
+    await Promise.race([delay(3000), stopped.promise]);
+    const current = await Promise.race([ready(start), stopped.promise]);
+    if (
+      onlyChild() !== pid ||
+      !initial.generation ||
+      initial.generation !== current.generation ||
+      last !== "explorer"
+    )
+      throw Error("Quitting Dock interrupted the shell service");
+  }
+  if (dockFirst || shellFirst) {
+    // Catch a short-lived competing launch even if lock arbitration hid it.
+    const trayLog = await readFile(home + "/sage.log", "utf8");
+    measurements.dockLaunches =
+      trayLog.split("[sage-tray] starting daemon ").length - 1;
+    if (measurements.dockLaunches !== (dockFirst ? 2 : 0))
+      throw Error("Unexpected Dock launch count");
+  }
+  const count = dockFirst || shellFirst ? 0 : scenario === "exhaust" ? 4 : 1;
   for (let i = 0; i < count; i++) {
     const pid = onlyChild();
     for (const key of ["retrying", "unavailable", "restored", "exhausted"])
@@ -186,11 +280,16 @@ try {
     } else if (onlyChild() === pid || restored - lost < 2000 * 2 ** i)
       throw Error("Expected replacement after backoff");
   }
-  const log = await readFile(home + "/logs/sage.log", "utf8");
+  const log = await readFile(home + "/logs/sage.log", "utf8").catch((error) => {
+    if (dockFirst && error.code === "ENOENT") return "";
+    throw error;
+  });
   measurements.launches =
     log.split("--- SAGE native shell daemon launch ---").length - 1;
   console.log(JSON.stringify(measurements));
   const expectedLaunches = {
+    "dock-first": 0,
+    "shell-first": 1,
     automatic: 2,
     coordinated: 2,
     handoff: 1,
@@ -199,7 +298,7 @@ try {
   };
   if (measurements.launches !== expectedLaunches[scenario])
     throw Error("Unexpected shell launch count");
-  if (measurements.startingMs === undefined)
+  if (!dockFirst && measurements.startingMs === undefined)
     throw Error("Missing initial recovery observation");
   if (
     scenario !== "stop" &&
