@@ -7,7 +7,7 @@ const fixture=`<!doctype html><html><head><meta charset="utf-8"><meta name="view
 <script type="module">import {FederationConnectome} from '/ui/js/federation-connectome.js';
 const connections=[{remote_chain_id:'tii',peer_name:'DKAN-TII',status:'active'},{remote_chain_id:'studio',peer_name:'STUDIO-MACMINI',status:'active'}];
 preact.render(window.html\`<\$\{FederationConnectome} connections=\$\{connections} statuses=\$\{{tii:{reachable:true},studio:{reachable:false}}} localChain="home" localName="L33TDAWG-SAGE" enabled=\$\{true} onManage=\$\{c=>actions.push(['manage',c.remote_chain_id])} onPause=\$\{(c,p)=>actions.push(['pause',c.remote_chain_id,p])} onRevoke=\$\{c=>actions.push(['revoke',c.remote_chain_id])} />\`,document.getElementById('fixture'));</script></body></html>`;
-async function openMap(page) {
+async function openMap(page, directory) {
  const agent=(id,name)=>({agent_id:id,display_name:name,registered_name:name,provider:'codex',authorization_mode:'node-messaging-v1',available:true,accepting:true,address:id+'@home'});
  const local=Array.from({length:24},(_,i)=>agent('local-'+i,i===0?'codex/sage':'research-agent-'+i));
  await page.route('http://federation-map.test/**',async route=>{
@@ -15,18 +15,22 @@ async function openMap(page) {
   if(u.pathname==='/')return route.fulfill({contentType:'text/html',body:fixture});
   if(u.pathname.includes('/pipe-contacts')) {
    const tii=u.pathname.includes('/tii/');const next=u.searchParams.get('remote_cursor');
-   return route.fulfill({json:{local_node_contacts:{contacts:local},remote_known:tii,remote_contacts:tii?{contacts:next?[agent('next','next-page-agent')]:Array.from({length:8},(_,i)=>({...agent('remote-'+i,i===0?'codex/tii-sage':'laptop-agent-'+i),address:'remote-'+i+'@tii'})),next_cursor:next?'':'opaque-page'}:null}});
+   if (directory) return route.fulfill({ json: directory(tii, agent, local) });
+   return route.fulfill({json:{remote_chain_id:tii?'tii':'studio',local_node_contacts:{contacts:local},remote_known:tii,remote_contacts:tii?{contacts:next?[agent('next','next-page-agent')]:Array.from({length:8},(_,i)=>({...agent('remote-'+i,i===0?'codex/tii-sage':'laptop-agent-'+i),address:'remote-'+i+'@tii'})),next_cursor:next?'':'opaque-page'}:null}});
   }
   const relative=u.pathname.replace(/^\/ui\//,'');
   if(!/^(js\/(vendor\/(preact\.umd|preact\.hooks\.umd|htm\.umd)|federation-connectome|federation-directory|api)\.js|css\/sage\.css)$/.test(relative))return route.abort();
   return route.fulfill({contentType:relative.endsWith('.css')?'text/css':'application/javascript',body:await readFile(path.resolve('web/static',relative))});
  });
  await page.goto('http://federation-map.test/');
- await expect(page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Messaging allowed',exact:true})).toBeVisible();
+ if (page.viewportSize().width <= 720) {
+   await expect(page.getByRole('button',{name:'List',exact:true})).toHaveAttribute('aria-pressed','true');
+   await expect(page.locator('.fc-list-agent').filter({hasText:'codex/tii-sage'})).toBeVisible();
+ } else await expect(page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Accepts messages',exact:true})).toBeVisible();
 }
 test('map selection, search, paging and accessible list use exact node identities',async({page})=>{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));await openMap(page);
- await page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Messaging allowed',exact:true}).click();
+ await page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Accepts messages',exact:true}).click();
  await expect(page.getByLabel('Exact message address')).toHaveValue('remote-0@tii');
  await page.getByRole('button',{name:'Manage memory sharing',exact:true}).click();
  expect(await page.evaluate(()=>window.actions)).toEqual([['manage','tii']]);
@@ -40,6 +44,72 @@ test('map selection, search, paging and accessible list use exact node identitie
  await expect(page.locator('.fc-list-agent').filter({hasText:'next-page-agent'})).toHaveCount(1);
  expect(errors).toEqual([]);
 });
+test('network directory controls only the view; contacts and activity use exact sides', async ({page}) => {
+ await page.setViewportSize({width:390,height:844});
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await openMap(page, (tii, agent, local) => ({
+   remote_chain_id:tii?'tii':'studio',
+   local_node_contacts:{contacts:tii?[...local,agent('extra','Beyond map'),{...agent('off','Unavailable'),accepting:false}]:[agent('studio-only','Studio assistant')]},
+   remote_known:true,
+   remote_contacts:{contacts:tii?[{...agent('local-0','codex/tii-sage'),address:'local-0@tii'}]:[agent('other','Studio contact')]},
+ }));
+ const inspector=page.locator('.fc-inspector');
+ const chooser=page.getByLabel('Show my agents listed for');
+ await page.getByRole('button',{name:'List',exact:true}).click();
+ await page.getByRole('searchbox').fill('tii-sage');
+ await page.locator('.fc-list-agent').press('Enter');
+ await expect(inspector.getByRole('heading',{name:'codex/tii-sage'})).toBeFocused();
+ await inspector.locator('summary').press('Enter');
+ await expect(inspector.locator('.fc-contacts li')).toHaveCount(25);
+ await expect(inspector.locator('.fc-contacts')).toContainText('Beyond map');
+ await expect(inspector.locator('.fc-contacts')).not.toContainText(/Unavailable|Studio assistant/);
+ await expect(inspector).toContainText('whole connection with DKAN-TII');
+ await page.evaluate(() => {
+   const base={chain_id:'tii',direction:'outbound',kind:'send',at:new Date().toISOString()};
+   window.emitActivity([
+     {...base,id:'a',source:'local-0',target:'different',state:'failed'},
+     {...base,id:'b',source:'local-1',target:'local-0',state:'delivered'},
+     {...base,id:'c',direction:'inbound',source:'local-0',target:'local-1',state:'received'},
+   ]);
+ });
+ await expect(inspector.locator('.fc-activity-row strong')).toHaveText(['Delivered','Received here']);
+ await page.getByRole('searchbox').fill('');
+ await page.locator('.fc-list-agent').filter({hasText:'codex/sage'}).press('Enter');
+ await expect(inspector.locator('.fc-activity-row strong')).toHaveText(['Delivery failed']);
+ await inspector.locator('summary').press('Enter');
+ await expect(inspector.locator('.fc-contacts')).toContainText('Agent not listed on this page');
+ await inspector.getByText('Clear selection').press('Enter');
+ await expect(page.locator('.fc-list-agent').filter({hasText:'codex/sage'})).toBeFocused();
+ await chooser.selectOption('studio');
+ await expect(page.locator('.fc-list-agent').filter({hasText:'Studio assistant'})).toBeVisible();
+ await expect(page.locator('.fc-list-agent').filter({hasText:'codex/sage'})).toHaveCount(0);
+ await expect(inspector.locator('.fc-contacts')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.actions)).toEqual([]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('a mismatched directory retires the selected agent without opening network controls', async ({page}) => {
+ await page.clock.install();
+ await page.emulateMedia({reducedMotion:'reduce'});
+ let mismatch=false;
+ await openMap(page,(tii,agent,local)=>({
+   remote_chain_id:tii&&!mismatch?'tii':'studio',
+   local_node_contacts:{contacts:local},
+   remote_known:true,
+   remote_contacts:{contacts:[agent('same',tii&&!mismatch?'codex/tii-sage':'Different network')]},
+ }));
+ await page.getByRole('button',{name:'codex/tii-sage on DKAN-TII. Accepts messages'}).press('Enter');
+ const inspector=page.locator('.fc-inspector');
+ await inspector.locator('summary').press('Enter');
+ await expect(inspector.locator('.fc-contacts li')).toHaveCount(24);
+ mismatch=true;
+ await page.clock.fastForward(10500);
+ await expect(inspector.getByRole('status')).toContainText('no longer listed');
+ await expect(inspector.locator('.fc-contacts, input')).toHaveCount(0);
+ await expect(inspector).not.toContainText(/codex\/tii-sage|Different network|Manage memory sharing|Pause connection/);
+ expect(await page.evaluate(()=>window.actions)).toEqual([]);
+});
+
 test('real activity changes pulse; history and reconnect do not; mobile fits',async({page})=>{
  await openMap(page);
  const item={id:'test',chain_id:'tii',source:'local-0',target:'remote-0',direction:'outbound',kind:'send',state:'pending',at:new Date().toISOString()};

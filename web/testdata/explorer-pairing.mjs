@@ -100,7 +100,20 @@ async function completePairing(host, guest, exchange = transfer) {
     await button(page, "Explore federation").click();
     await expect(page.locator(".fed-conn-expand")).toHaveCount(1);
   }
-  await host.locator(".fed-conn-expand").click();
+  const explore = host.locator("summary").filter({ hasText: "Explore agents" });
+  await explore.press("Enter");
+  const map = host.locator(".fed-connectome");
+  await map.getByRole("button", { name: "List", exact: true }).click();
+  const peer = map.getByLabel("Show my agents listed for");
+  const chain = await peer.inputValue();
+  expect(chain).toBeTruthy();
+  await map.locator(".fc-list-node").nth(1).press("Enter");
+  await expect(map.locator(".fc-scope code")).toHaveText(chain);
+  await button(map, "Manage memory sharing").press("Enter");
+  const toggle = host.locator(".fed-conn-expand");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-controls", "fed-connection-" + chain);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 async function checkBackup(page, synced) {
   const body = await page.evaluate(async () => {

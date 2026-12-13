@@ -8000,6 +8000,10 @@ input[type="range"]::-moz-range-thumb {
 .fc-toolbar label { display:grid; gap:5px; font-size:11px; }
 .fc-toolbar input { width:250px; max-width:100%; border:1px solid var(--border); border-radius:8px; padding:9px 12px; background:var(--bg-primary); color:var(--text-primary); }
 .fc-toolbar > .muted { margin-left:auto; font-size:11px; }
+.fc-directory-scope { display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px; padding:14px clamp(14px,3vw,28px); border-bottom:1px solid var(--border); font-size:12px; }
+.fc-directory-scope label { display:grid; gap:5px; min-width:0; }
+.fc-directory-scope select { min-width:0; width:100%; max-width:25rem; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--bg-primary); color:var(--text-primary); }
+.fc-directory-scope p { flex:1 1 230px; color:var(--text-secondary); line-height:1.5; margin:0; }
 .fc-view-switch { display:flex; gap:3px; }
 .fc-view-switch [aria-pressed=true] { background:color-mix(in srgb,var(--accent) 15%,transparent); color:var(--accent); border-color:var(--accent); }
 .fc-workspace { display:grid; grid-template-columns:minmax(0,1fr) 285px; }
@@ -8056,6 +8060,13 @@ input[type="range"]::-moz-range-thumb {
 .fc-inspector label { display:grid; font-size:11px; gap:6px; }
 .fc-inspector input { width:100%; min-width:0; background:var(--bg-primary); border:1px solid var(--border); border-radius:6px; padding:8px; color:var(--text-secondary); font-family:monospace; font-size:10px; }
 .fc-inspector .fc-footnote { padding:0; }
+.fc-inspector-selection { overflow-wrap:anywhere; }
+.fc-inspector-selection code { display:block; white-space:normal; font-size:11px; margin:4px 0; color:var(--text-secondary); }
+.fc-contacts, .fc-scope { padding:12px 0; border-top:1px solid var(--border); margin-top:12px; font-size:13px; }
+.fc-contacts summary { cursor:pointer; font-weight:600; }
+.fc-contacts section { margin-top:12px; }
+.fc-contacts ul { padding:0 6px; max-height:14rem; overflow:auto; list-style:none; }
+.fc-contacts li { margin:8px 0; }
 .fc-activity { margin-top:28px; border-top:1px solid var(--border); padding-top:15px; }
 .fc-activity h3 { font-size:13px; display:flex; justify-content:space-between; gap:8px; }
 .fc-activity h3 small { color:var(--accent); font-weight:400; }

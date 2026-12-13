@@ -20003,12 +20003,22 @@ function FederationPage({ navigation, target } = {}) {
 
             ${liveConns.length > 0 && html`<details class="fed-collapsible">
                 <summary>
-                    <span><strong>Explore agents</strong><small class="muted">Every agent across this federation, who they belong to, and what they can reach.</small></span>
+                    <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
                 </summary>
                 <${FederationConnectome}
                     connections=${liveConns} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
                     enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
-                    onManage=${conn => { setOpenChain(conn.remote_chain_id); setTimeout(() => document.getElementById(`fed-connection-${conn.remote_chain_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100); }} />
+                    onManage=${conn => {
+                        const chain = conn.remote_chain_id;
+                        setOpenChain(chain);
+                        requestAnimationFrame(() => {
+                            const panel = document.getElementById(`fed-connection-${chain}`);
+                            const toggle = panel?.closest('.fed-conn-wrap')?.querySelector('.fed-conn-expand');
+                            if (toggle?.getAttribute('aria-controls') !== panel?.id || !toggle) return;
+                            toggle.focus({ preventScroll: true });
+                            toggle.scrollIntoView({ block: 'start' });
+                        });
+                    }} />
             </details>`}
 
             ${fedOn && html`<details class="fed-collapsible">
