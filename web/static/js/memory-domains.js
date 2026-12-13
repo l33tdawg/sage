@@ -87,6 +87,65 @@ function outgoingOffer(peer, policy) {
   };
 }
 
+// Source trail checks local settings only. A filter match in Browse domains
+// is not enough here: the rule must cover this exact topic.
+export async function topicOffers(chain, topic, signal) {
+  const options = { signal, cache: "no-store" };
+  const result = await fedConnections(options);
+  if (result?.local_chain_id !== chain || !Array.isArray(result.connections))
+    throw Error("Connections unavailable");
+  const seen = new Set();
+  const peers = result.connections.filter((peer) => {
+    const id = peer?.remote_chain_id;
+    if (
+      typeof id !== "string" ||
+      !id.trim() ||
+      id === chain ||
+      seen.has(id) ||
+      typeof peer.status !== "string" ||
+      !peer.status ||
+      typeof peer.expired !== "boolean" ||
+      typeof peer.sharing_paused !== "boolean" ||
+      (peer.peer_name != null && typeof peer.peer_name !== "string")
+    )
+      throw Error("Invalid connection");
+    seen.add(id);
+    return peer.status === "active" && !peer.expired;
+  });
+  const reports = [];
+  // Bound concurrent local reads on nodes with many connections.
+  for (let i = 0; i < peers.length; i += 4) {
+    signal.throwIfAborted();
+    const batch = await Promise.all(
+      peers.slice(i, i + 4).map(async (peer) => {
+        const policy = await fedPermissionsGet(
+          peer.remote_chain_id,
+          false,
+          options,
+        );
+        const report = outgoingOffer(peer, policy);
+        if (!report.grants || typeof policy.local_legacy !== "boolean")
+          throw Error("Rules unavailable");
+        return {
+          ...report,
+          operator: peer.peer_agent_id,
+          legacy: policy.local_legacy,
+          grants: report.grants.filter(
+            ({ domain }) =>
+              domain === "*" ||
+              domain === topic ||
+              topic.startsWith(domain + "."),
+          ),
+        };
+      }),
+    );
+    reports.push(...batch);
+  }
+  return reports.sort(
+    (a, b) => b.grants.length - a.grants.length || a.id.localeCompare(b.id),
+  );
+}
+
 // Search is case-insensitive; only the exact spelling proves inheritance.
 function matchesRule(domain, needle) {
   const name = domain.toLowerCase();

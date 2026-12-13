@@ -769,6 +769,13 @@
       find(".mx-read-preview")?.textContent.includes("Read not allowed"),
     );
     button("Hide read access").click();
+    button("Check network sharing").click();
+    await until("local topic rule for South", () => {
+      const peer = find(".mx-topic-preview .mx-domain-peer");
+      return peer?.textContent.includes("Network ID · south") &&
+        peer.textContent.replace(/\s+/g, " ").includes("review · Read only");
+    });
+    button("Hide network rules").click();
     button("Search messages for this record").click();
     const reference = await until("full record message match", () =>
       [...trail.querySelectorAll("details")].find((row) =>

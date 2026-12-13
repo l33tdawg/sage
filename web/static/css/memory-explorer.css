@@ -874,11 +874,13 @@
   font-size: 17px;
   line-height: 1.55;
 }
-.mx-read-preview {
+.mx-read-preview,
+.mx-topic-preview {
   margin-block: 12px;
   overflow-wrap: anywhere;
 }
-.mx-read-preview > div {
+.mx-read-preview > div,
+.mx-topic-preview > div {
   padding: 12px;
   margin-top: 8px;
   border: 1px solid var(--line);
@@ -891,6 +893,8 @@
   margin-top: 6px;
   font: inherit;
 }
+.mx-topic-preview { font-size: 14px; line-height: 1.5; }
+.mx-topic-preview p { margin: 8px 0; white-space: normal; }
 .mx-read-preview p {
   white-space: normal;
   margin: 8px 0 0;

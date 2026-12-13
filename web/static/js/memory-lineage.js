@@ -3,6 +3,7 @@ import {
   TrailMessages,
   watchEvidence,
 } from "./memory-evidence.js?v=1";
+import { topicOffers } from "./memory-domains.js?v=4";
 import { Brain } from "./memory-brain.js?v=1";
 import {
   fetchLineage,
@@ -392,6 +393,96 @@ function ReadPreview({ data, sse }) {
   </section>`;
 }
 
+function TopicPreview({ data, sse }) {
+  const [open, expand] = useState(false);
+  const [offers, show] = useState(null);
+  const [revision, retry] = useState(0);
+  const trigger = useRef();
+  const { id, domain, content_hash } = data.record;
+  useLayoutEffect(() => {
+    if (!open) return;
+    show(null);
+    return watchEvidence(
+      sse,
+      async (signal) => {
+        const fresh = checkTrail(await fetchLineage(id, signal), {
+          id,
+          chain: data.chain_id,
+          hash: content_hash,
+        });
+        if (
+          fresh.copy_origin ||
+          fresh.record.status !== "committed" ||
+          fresh.record.domain !== domain
+        )
+          throw Error("Record changed");
+        return topicOffers(data.chain_id, domain, signal);
+      },
+      show,
+      () => show(false),
+    );
+  }, [open, data, sse, revision]);
+  return html`<section
+    class="mx-topic-preview"
+    aria-label="Network sharing rules"
+  >
+    <button ref=${trigger} aria-expanded=${open} onClick=${() => expand(!open)}>
+      ${open ? "Hide network rules" : "Check network sharing"}
+    </button>
+    ${
+      open &&
+      html`<div>
+        <strong>Saved rules for ${domain}</strong>
+        <p>
+          These rules cover the topic. They don’t prove another network can read
+          this memory or has a copy. Check shared agents and groups separately.
+        </p>
+        ${
+          offers === null
+            ? html`<p role="status">Checking local settings…</p>`
+            : offers === false
+              ? html`<p role="alert">
+                    The record or network rules changed or couldn’t be verified.
+                  </p>
+                  <button
+                    onClick=${() => {
+                      trigger.current.focus();
+                      retry(revision + 1);
+                    }}
+                  >
+                    Check again
+                  </button>`
+              : html`<p role="status">
+                    ${offers.length ? "Active connections checked: " + offers.length : "No active connections."}
+                  </p>
+                  ${offers.map(
+                    (n) =>
+                      html`<div class="mx-domain-peer" key=${n.id}>
+                        <strong>${n.name}</strong>
+                        ${n.name !== n.id && html`<div>Network ID · ${n.id}</div>`}
+                        ${n.paused && html`<p>Sharing paused · Rules saved</p>`}
+                        ${n.legacy && html`<div>Older connection rules</div>`}
+                        ${n.pending && html`<div>Copy settings are still being applied.</div>`}
+                        ${
+                          !n.grants.length
+                            ? html`<div>No matching domain rule.</div>`
+                            : n.grants.map(
+                                (r) =>
+                                  html`<div>
+                                    ${r.domain === "*" ? "All topics" : r.domain === domain ? domain : "Through " + r.domain}
+                                    ${r.copy ? " · Read and copy offered" : " · Read only"}
+                                  </div>`,
+                              )
+                        }
+                      </div>`,
+                  )}
+                  ${offers.length > 0 && html`<p>To change a rule, open Federated networks, choose the network by ID and select Manage sharing. Stopping sharing won’t erase earlier copies.</p>`}`
+        }
+      </div>`
+    }
+  </section>`;
+}
+
 function TrailBody({
   sse,
   data,
@@ -496,6 +587,7 @@ function TrailBody({
             </p>`
       }
       ${n.status === "committed" && html`<${ReadPreview} key=${data.record.id} data=${data} sse=${sse} />`}
+      ${n.status === "committed" && n.domain && !data.copy_origin && html`<${TopicPreview} key=${n.id} data=${data} sse=${sse} />`}
       ${localTask(data) && html`<button ref=${taskTrigger} onClick=${() => search("task")}>Task ownership</button>`}
       <button ref=${trigger} onClick=${() => search("messages")}>
         ${data.copy_origin?.task_copy ? "Search local messages for this copy" : "Search messages for this record"}

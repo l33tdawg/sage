@@ -514,5 +514,25 @@ export async function exerciseOverlap(a, b, binary) {
   );
   await Promise.all([verifyCopy(b, sent), checkAbsent(b, held)]);
   await verifyCopy(b, seed);
-  console.log("PASS: overlapping offers and retained copies");
+  async function inspect(node, record) {
+    await openMap(node);
+    await node.page.locator(".mx-list").getByText(record.record.content).click();
+    await button(node.page, "View source trail").click();
+    await expect(button(node.page, "Check read access")).toBeVisible();
+    return node.page.getByRole("region", { name: "Network sharing rules" });
+  }
+  const outgoing = await inspect(a, sent);
+  await button(outgoing, "Check network sharing").click();
+  await expect(outgoing).toContainText(child + " · Read and copy offered");
+  await expect(outgoing).toContainText(a.peer);
+  const excluded = await inspect(a, held);
+  await button(excluded, "Check network sharing").click();
+  await expect(excluded).toContainText("No matching domain rule.");
+  await expect(excluded).not.toContainText(child);
+  const received = await inspect(b, sent);
+  await expect(received).toHaveCount(0);
+  await expect(b.page.getByRole("region", { name: "Copy origin" })).toContainText(
+    sent.record.id,
+  );
+  console.log("PASS: overlapping offers, source trail rules and retained copies");
 }

@@ -9870,6 +9870,114 @@ for (const state of ["collapsed", "hidden again", "reading", "denied"]) {
   );
 }
 
+test("source trail checks saved network rules locally and retires stale offers", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(page, evidenceGraph);
+  const record = {
+    id: taskId,
+    domain: "Design.payroll",
+    author: "Lin",
+    status: "committed",
+    content: "Report",
+    content_hash: "b".repeat(64),
+  };
+  await page.route("**/dashboard/memory/*/lineage", (r) =>
+    r.fulfill({
+      json: {
+        chain_id: "local",
+        record,
+        signers: [],
+        sources: [],
+        derivatives: [],
+      },
+    }),
+  );
+  const requests = [];
+  let changed = false;
+  await page.route("**/dashboard/federation/**", (r) => {
+    const url = new URL(r.request().url());
+    requests.push(
+      r.request().method() +
+        " " +
+        url.pathname.split("/federation/")[1] +
+        url.search,
+    );
+    if (url.pathname.endsWith("/connections"))
+      return r.fulfill({
+        json: {
+          local_chain_id: "local",
+          connections: [
+            {
+              remote_chain_id: "south",
+              peer_name: "Studio",
+              status: "active",
+              expired: false,
+              sharing_paused: true,
+            },
+            {
+              remote_chain_id: "west",
+              peer_name: "Studio",
+              status: "active",
+              expired: true,
+              sharing_paused: false,
+            },
+          ],
+        },
+      });
+    return r.fulfill({
+      json: {
+        remote_chain_id: changed ? "west" : "south",
+        local_legacy: false,
+        local_paused: true,
+        copy_alignment_pending: true,
+        local_permissions: [
+          "Design",
+          "Design.payroll",
+          "Design.payroll.sub",
+          "Designer",
+          "design",
+          "*",
+        ].map((domain) => ({
+          domain,
+          read: true,
+          write: false,
+          copy: domain === "Design",
+        })),
+      },
+    });
+  });
+  await page.getByText("View source trail").click();
+  const panel = page.getByRole("region", { name: "Network sharing rules" });
+  await expect(panel).toBeVisible();
+  expect(requests).toEqual([]);
+  await panel.getByRole("button").press("Enter");
+  await expect(panel).toContainText("Through Design · Read and copy offered");
+  await expect(panel).toContainText("Design.payroll · Read only");
+  await expect(panel).toContainText("All topics · Read only");
+  await expect(panel).toContainText("Network ID · south");
+  await expect(panel).toContainText("Sharing paused");
+  await expect(panel).toContainText("still being applied");
+  await expect(panel).not.toContainText(/Designer|design|payroll.sub/);
+  expect(requests).toEqual([
+    "GET connections",
+    "GET connections/south/permissions?live=0",
+  ]);
+  changed = true;
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Studio");
+  changed = false;
+  await panel.getByText("Check again").click();
+  await expect(panel).toContainText("Studio");
+  record.domain = "Unrelated";
+  await page.clock.fastForward(15500);
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel).not.toContainText("Studio");
+  expect(requests).toHaveLength(6);
+});
+
 test("source trail checks exact local read policy without stale decisions", async ({
   page,
 }) => {
