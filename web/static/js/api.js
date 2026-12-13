@@ -814,7 +814,7 @@ export async function fetchTasks(params = {}) {
     if (params.domain) q.set('domain', params.domain);
     if (params.limit) q.set('limit', params.limit);
     const res = await fetch(`${API_BASE}/v1/dashboard/tasks?${q}`, {cache: 'no-store', signal: params.signal});
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    if (!res.ok) throw Object.assign(new Error('Task board unavailable'), {status: res.status});
     return res.json();
 }
 

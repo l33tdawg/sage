@@ -4376,6 +4376,45 @@ test("classifying an older task verifies the status and reloads the board", asyn
     { task_status: "planned", status_review: "a".repeat(64) },
   ]);
 });
+test("board clears a pending read on disconnect and rechecks access before showing tasks", async ({ page }) => {
+  const send = await liveShell(page, (r) => r.fulfill({ json: graph }));
+  await page.evaluate(() => window.feed.onopen());
+  let late, reads = 0;
+  const reply = (route, task) => route.fulfill({ json: { tasks: [task], total: 1 } });
+  await page.route("**/dashboard/tasks?all=true&limit=500", (route) => {
+    switch (++reads) {
+      case 1: return reply(route, boardTask);
+      case 2: late = route; return;
+      case 3: return route.fulfill({ status: 401 });
+      case 4: return route.fulfill({ status: 503 });
+      default: return reply(route, { ...boardTask, content: "[TASK] New scope" });
+    }
+  });
+  await page.route("**/tasks/*/ownership*", (r) => r.fulfill({ json: boardTask }));
+  await page.getByRole("button", { name: "Task board", exact: true }).press("Enter");
+  const board = page.locator(".mx-task-board");
+  const refresh = board.getByRole("button", { name: "Refresh board" });
+  await board.getByRole("searchbox").fill("Atlas");
+  await board.getByText("View ownership").press("Enter");
+  await expect(board.getByText("Open board card")).toBeVisible();
+  await send("task");
+  await expect.poll(() => !!late).toBe(true);
+  await page.evaluate(() => window.feed.onerror());
+  await expect(board.getByRole("alert")).toContainText("Live updates stopped");
+  await expect(refresh).toBeFocused();
+  await expect(board.locator("dialog,article,input")).toHaveCount(0);
+  await late.fulfill({ json: { tasks: [boardTask], total: 1 } });
+  await send("task");
+  await page.evaluate(() => window.feed.onopen());
+  await expect(board.getByRole("alert")).toContainText("Sign in");
+  await refresh.press("Enter");
+  await expect(board.getByRole("alert")).toContainText("Check your connection");
+  await refresh.press("Enter");
+  await expect(board.locator("article")).toContainText("New scope");
+  await expect(board.getByRole("searchbox")).toHaveValue("");
+  await expect(board).not.toContainText("Review Atlas");
+});
+
 test("board refresh drops denied rows, closes evidence and ignores a late feed after access changes", async ({
   page,
 }) => {
@@ -4399,7 +4438,7 @@ test("board refresh drops denied rows, closes evidence and ignores a late feed a
   await expect(board.getByText("Open board card")).toBeVisible();
   mode = "denied";
   await send("task");
-  await expect(board.getByRole("alert")).toBeVisible();
+  await expect(board.getByRole("alert")).toContainText("don’t have access");
   await expect(board).not.toContainText("Review Atlas");
   mode = "ready";
   await board.getByText("Refresh board").click();

@@ -722,6 +722,13 @@
         !find(".mx-task-board dialog") &&
         document.activeElement === item.querySelector("button"),
     );
+    window.dispatchEvent(new Event("offline"));
+    await until("offline board hides tasks and offers keyboard recovery", () =>
+      find(".mx-task-board [role=alert]")?.textContent.includes("Live updates stopped") &&
+      !find(".mx-task-board article") &&
+      document.activeElement === button("Refresh board"),
+    );
+    window.dispatchEvent(new Event("online"));
     (await until("planned tasks", () => button("Planned · 2"))).click();
     (
       await until("arrange tasks", () => button("Arrange 2 visible tasks"))

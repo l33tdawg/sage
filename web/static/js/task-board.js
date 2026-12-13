@@ -27,6 +27,12 @@ const fields = [
   ...facets.map(([key]) => key),
 ];
 const limit = 500;
+const boardErrors = {
+  disconnected: "Live updates stopped. Tasks are hidden until SAGE checks your access again. Choose Refresh board to check now. If you just submitted a change, check its result before trying again.",
+  401: "Sign in to SAGE again to see your tasks.",
+  403: "You don’t have access to this board. Ask your administrator to check your permissions.",
+  unavailable: "SAGE couldn’t load the board. Check your connection and choose Refresh board.",
+};
 
 function boardValue(task, field) {
   if (field === "assignee" && ["done", "dropped"].includes(task.task_status))
@@ -70,6 +76,7 @@ function checked(data) {
 
 export function TaskBoard({ close, records, select, sse, forget }) {
   const dialog = useRef(),
+    refresh = useRef(),
     reload = useRef();
   const [state, set] = useState({});
   const [filters, filter] = useState({});
@@ -79,8 +86,29 @@ export function TaskBoard({ close, records, select, sse, forget }) {
   useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
-    let current, delay;
+    let current, delay, disconnected = false;
+    function clearBoard(reason) {
+      clearTimeout(delay);
+      delay = null;
+      current?.abort();
+      current = null;
+      inspect(null);
+      review(null);
+      filter({});
+      report("");
+      set({ failed: reason });
+    }
+    function disconnect() {
+      disconnected = true;
+      clearBoard("disconnected");
+    }
+    function reconnect() {
+      disconnected = false;
+      schedule();
+    }
     async function read() {
+      clearTimeout(delay);
+      delay = null;
       current?.abort();
       const c = (current = new AbortController());
       const timeout = setTimeout(() => c.abort(), 15000);
@@ -105,34 +133,28 @@ export function TaskBoard({ close, records, select, sse, forget }) {
             ? prev
             : null,
         );
-      } catch {
+      } catch (error) {
         if (current !== c) return;
-        inspect(null);
-        review(null);
-        filter({});
-        set({ failed: true });
+        clearBoard([401, 403].includes(error.status) ? error.status : "unavailable");
       } finally {
         clearTimeout(timeout);
       }
     }
     reload.current = read;
     function schedule() {
-      if (!delay)
-        delay = setTimeout(() => {
-          delay = null;
-          read();
-        }, 300);
+      if (!disconnected && !delay) delay = setTimeout(read, 300);
     }
     const off = sse
-      ? [
-          "task",
-          "remember",
-          "update",
-          "consensus",
-          "reinstate",
-          "connection",
-        ].map((name) => sse.on(name, schedule))
+      ? ["task", "remember", "update", "consensus", "reinstate"].map(
+          (name) => sse.on(name, schedule),
+        )
       : [];
+    if (sse) off.push(sse.on("connection", ({ connected }) => {
+      if (connected) reconnect();
+      else disconnect();
+    }));
+    window.addEventListener("offline", disconnect);
+    window.addEventListener("online", reconnect);
     const visible = () => {
       if (!document.hidden) schedule();
     };
@@ -142,11 +164,16 @@ export function TaskBoard({ close, records, select, sse, forget }) {
       current?.abort();
       current = null;
       clearTimeout(delay);
+      window.removeEventListener("offline", disconnect);
+      window.removeEventListener("online", reconnect);
       off.forEach((fn) => fn());
       document.removeEventListener("visibilitychange", visible);
       el.close();
     };
   }, []);
+  useLayoutEffect(() => {
+    if (state.failed && dialog.current.open) refresh.current.focus();
+  }, [state.failed]);
   const rows = state.rows || [];
   const change = (k, v) => filter({ ...filters, [k]: v });
   const query = (filters.q || "").trim().toLowerCase();
@@ -197,7 +224,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
   >
     <div class="mx-row">
       <h2 id="mx-board-title">Task board</h2>
-      <button disabled=${state.loading} onClick=${() => reload.current()}>
+      <button ref=${refresh} aria-disabled=${!!state.loading} onClick=${() => !state.loading && reload.current()}>
         Refresh board
       </button>
       <button onClick=${() => dialog.current.close()}>Close</button>
@@ -205,7 +232,7 @@ export function TaskBoard({ close, records, select, sse, forget }) {
     ${
       state.failed
         ? html`<p role="alert">
-            Board unavailable. Check your access and refresh the board.
+            ${boardErrors[state.failed]}
           </p>`
         : !state.rows
           ? html`<p role="status">Loading tasks…</p>`
