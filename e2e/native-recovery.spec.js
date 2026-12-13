@@ -1,0 +1,73 @@
+import { test, expect } from "@playwright/test";
+import { pathToFileURL } from "node:url";
+
+const pageURL = pathToFileURL("desktop/sage-shell/ui/index.html");
+
+test("offline recovery follows state changes and keeps help keyboard accessible", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+  const requests = [];
+  page.on("request", (r) => {
+    if (!r.url().startsWith("file:")) requests.push(r.url());
+  });
+  await context.setOffline(true);
+  await page.goto(pageURL.href);
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText("Connecting to SAGE");
+  for (const [state, title] of [
+    ["unavailable", "Waiting for SAGE to reconnect"],
+    ["failed", "SAGE couldn’t finish starting"],
+    ["locked", "Your memory vault is locked"],
+    ["draining", "SAGE is finishing work"],
+    ["incompatible", "This app can’t open your dashboard"],
+  ]) {
+    await page.evaluate((value) => {
+      location.hash = value;
+    }, state);
+    await expect(heading).toHaveText(title);
+    await expect(heading).toBeFocused();
+    await expect(page).toHaveTitle(title + " · SAGE");
+    await expect(page.locator("details[open], input, a:visible")).toHaveCount(
+      0,
+    );
+    if (["unavailable", "failed", "locked"].includes(state)) {
+      await page.keyboard.press("Tab");
+      await expect(page.locator("summary:visible")).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("details[open]")).toContainText(
+        state === "locked" ? "Use recovery key" : "Go to Folder",
+      );
+    }
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
+  expect(requests).toEqual([]);
+});
+
+test("a supplied browser option is visible only on the compatibility page", async ({
+  page,
+}) => {
+  const url = new URL(pageURL);
+  const destination = "http://127.0.0.1:41234/ui/";
+  url.searchParams.set("browser", destination);
+  url.hash = "incompatible";
+  await page.goto(url.href);
+  const link = page.getByRole("link", {
+    name: "Open CEREBRUM in your browser",
+  });
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(link).toBeFocused();
+  await expect(link).toHaveAttribute("href", destination);
+  await page.evaluate(() => {
+    location.hash = "locked";
+  });
+  await expect(page.getByText("Open CEREBRUM in your browser")).toBeHidden();
+  await expect(page.getByText(/On a Mac with SAGE in the Dock/)).toBeVisible();
+});

@@ -104,6 +104,10 @@ jobs:
       - name: Check CEREBRUM Explorer in macOS WebKit at 200% zoom
         if: runner.os == 'macOS'
         run: go test ./web -tags=webkit -run '^TestExplorerMacWebKit$' -count=1 -v
+      - name: Check offline recovery in macOS WebKit at 200% zoom
+        if: runner.os == 'macOS'
+        working-directory: web
+        run: swift testdata/explorer.swift --recovery
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-19
         with:
           targets: ${{ matrix.rust-target }}

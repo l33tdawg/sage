@@ -8,43 +8,62 @@
     <script src="recovery.js" defer></script>
   </head>
   <body>
-    <main aria-labelledby="shell-title">
-      <div class="mark" aria-hidden="true">S</div>
-      <p class="eyebrow">SAGE Native Preview</p>
-      <h1 id="shell-title">Your memory node stays in control</h1>
+    <main aria-label="SAGE recovery">
+      <header><div class="mark" aria-hidden="true">S</div>SAGE Native Preview</header>
 
-      <section class="state" id="starting" role="status" aria-live="polite" aria-labelledby="starting-title">
-        <h2 id="starting-title">Connecting to your SAGE</h2>
-        <p>Verifying the per-user daemon before CEREBRUM is allowed to load.</p>
-      </section>
-      <section class="state" id="unavailable" role="alert" aria-labelledby="unavailable-title">
-        <h2 id="unavailable-title">The SAGE daemon is unavailable</h2>
-        <p>SAGE could not start or attach to your node. This window keeps checking but will not launch a second daemon.</p>
-        <p>Bundled-daemon output is preserved in <code>$SAGE_HOME/logs/sage.log</code> (normally <code>~/.sage/logs/sage.log</code>).</p>
-      </section>
-      <section class="state" id="locked" role="status" aria-live="polite" aria-labelledby="locked-title">
-        <h2 id="locked-title">Your vault is locked</h2>
-        <p>Unlock through the existing SAGE recovery flow. The native shell never receives or forwards your vault passphrase.</p>
-      </section>
-      <section class="state" id="draining" role="status" aria-live="polite" aria-labelledby="draining-title">
-        <h2 id="draining-title">SAGE is restarting safely</h2>
-        <p>The daemon is draining active work. This window will verify the new process generation and restore your last route.</p>
-      </section>
-      <section class="state" id="failed" role="alert" aria-labelledby="failed-title">
-        <h2 id="failed-title">SAGE could not finish starting</h2>
-        <p>Your data directory is left in place. Inspect <code>$SAGE_HOME/logs/sage.log</code> (normally <code>~/.sage/logs/sage.log</code>); this window will keep checking for a recovered node.</p>
-      </section>
-      <section class="state" id="incompatible" role="alert" aria-labelledby="incompatible-title">
-        <h2 id="incompatible-title">This shell and daemon are incompatible</h2>
-        <p>No unverified page was loaded. Install a matching SAGE release, or continue in your browser when the authenticated daemon supplied a safe CEREBRUM address.</p>
-        <p><a id="browser-fallback" hidden target="_blank" rel="noopener noreferrer">Open CEREBRUM in your browser</a></p>
+      <section class="state" id="starting" aria-labelledby="starting-title">
+        <h1 id="starting-title" tabindex="-1">Connecting to SAGE</h1>
+        <p>We’re checking that this is your SAGE before opening your memories. The dashboard will open automatically.</p>
       </section>
 
-      <div class="pulse" aria-hidden="true"></div>
+      <section class="state" id="unavailable" aria-labelledby="unavailable-title">
+        <h1 id="unavailable-title" tabindex="-1">Waiting for SAGE to reconnect</h1>
+        <p>This window can’t reach your SAGE. Leave it open to reconnect automatically.</p>
+        <p>On a Mac, if you normally use SAGE in the Dock, right-click its icon. If <strong>Start SAGE</strong> is available, choose it once. If you see <strong>Stop SAGE</strong>, leave it running.</p>
+      </section>
+
+      <section class="state" id="locked" aria-labelledby="locked-title">
+        <h1 id="locked-title" tabindex="-1">Your memory vault is locked</h1>
+        <p>Your memories stay encrypted. Unlock them in your usual CEREBRUM dashboard. This recovery window never asks for a passphrase.</p>
+        <ol>
+          <li>On a Mac with SAGE in the Dock, right-click the SAGE icon and choose <strong>Open CEREBRUM</strong>. Otherwise, use your usual dashboard bookmark.</li>
+          <li>On the <strong>SAGE is Encrypted</strong> screen, enter your vault passphrase and choose <strong>Unlock</strong>.</li>
+        </ol>
+        <details>
+          <summary>What if I forgot my passphrase?</summary>
+          <p>If you have your recovery key, choose <strong>Lost your passphrase? Use recovery key</strong> on that same screen. Keep the key private.</p>
+        </details>
+      </section>
+
+      <section class="state" id="draining" aria-labelledby="draining-title">
+        <h1 id="draining-title" tabindex="-1">SAGE is finishing work</h1>
+        <p>If you requested a restart, leave this window open. We’ll try to reopen your last page when SAGE returns. You may need to unlock your vault again.</p>
+        <p>If you chose to stop SAGE, you can close this window.</p>
+      </section>
+
+      <section class="state" id="failed" aria-labelledby="failed-title">
+        <h1 id="failed-title" tabindex="-1">SAGE couldn’t finish starting</h1>
+        <p>Your data folder is still in place. This window will reconnect when SAGE is ready.</p>
+        <p>If you opened this preview to start SAGE, close and reopen it once to try again. If someone manages SAGE for you, ask them to check the service.</p>
+      </section>
+
+      <section class="state" id="incompatible" aria-labelledby="incompatible-title">
+        <h1 id="incompatible-title" tabindex="-1">This app can’t open your dashboard</h1>
+        <p>We couldn’t confirm that this preview can work with your SAGE. Your memories haven’t been loaded here.</p>
+        <a id="browser-fallback" hidden target="_blank" rel="noopener noreferrer">Open CEREBRUM in your browser</a>
+        <p>Check that you have matching versions of SAGE and the preview, or ask your administrator to check for you.</p>
+      </section>
+
       <aside aria-labelledby="safe-title">
-        <h2 id="safe-title">What remains safe</h2>
-        <p>Browser CEREBRUM, CLI, REST, and MCP remain independent. Closing this preview does not stop the memory node.</p>
-        <p><a href="https://github.com/l33tdawg/sage#readme" target="_blank" rel="noopener noreferrer">Open SAGE recovery documentation in your browser</a></p>
+        <h2 id="safe-title">What happens to my work?</h2>
+        <p>Closing this preview doesn’t stop SAGE or erase saved memories. Unsaved edits may be lost. After reconnecting, check your latest changes before submitting them again.</p>
+        <details id="support">
+          <summary>Still waiting? Find help on this computer</summary>
+          <p>If the preview normally starts SAGE, close and reopen the preview once. If you use a managed SAGE, contact your administrator instead.</p>
+          <p>Tell support which heading you see above and when it appeared. Don’t send passwords, recovery keys or unedited logs.</p>
+          <p>On a Mac, choose <strong>Go → Go to Folder…</strong> in Finder and enter <code>~/.sage/logs</code>. Open <code>sage.log</code> to review recent startup messages.</p>
+          <p>For a custom data folder, the preview’s log is at <code>$SAGE_HOME/logs/sage.log</code>. If the Dock app starts SAGE, use its <strong>Show Log</strong> menu instead.</p>
+        </details>
       </aside>
     </main>
   </body>
