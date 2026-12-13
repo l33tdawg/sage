@@ -84,34 +84,6 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 			snapshot.Replacements = append(snapshot.Replacements, link)
 		}
 	}
-	// The exact card can be older than the bounded board. ReadTaskOwnership
-	// ties its mutable workflow fields to this verified record's identity.
-	if r.URL.Query().Get("card") == "true" {
-		rootAuthor := false
-		if h.appV23IsActive() && h.BadgerStore != nil {
-			root, rootErr := h.BadgerStore.GetAppV23Root()
-			wasRoot, markerErr := h.BadgerStore.IsAppV23RootCredential(task.SubmittingAgent)
-			rootAuthor = rootErr == nil && root != nil && markerErr == nil &&
-				(wasRoot || task.SubmittingAgent == root.CredentialID || task.SubmittingAgent == root.PrincipalID)
-		}
-		// Historical pages support evidence searches, never mutation reviews.
-		var review, statusReview string
-		if page == (store.TaskHistoryPage{}) {
-			review = snapshot.OpenTaskReview(task)
-			statusReview = snapshot.StatusReview(task)
-		}
-		writeJSONResp(w, http.StatusOK, struct {
-			*store.TaskOwnership
-			Content          string    `json:"content"`
-			Provider         string    `json:"provider"`
-			CreatedAt        time.Time `json:"created_at"`
-			AgentIsRoot      bool      `json:"agent_is_root,omitempty"`
-			AssignmentReview string    `json:"assignment_review,omitempty"`
-			StatusReview     string    `json:"status_review,omitempty"`
-			DropReview       string    `json:"drop_review,omitempty"`
-		}{snapshot, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, statusReview, review})
-		return
-	}
 	// Names are current directory hints, never part of a change or its
 	// review token. Only include active local participants in this snapshot.
 	names := map[string]string{}
@@ -144,6 +116,35 @@ func (h *DashboardHandler) handleTaskOwnership(w http.ResponseWriter, r *http.Re
 				names[a.ID] = name
 			}
 		}
+	}
+	// The exact card can be older than the bounded board. ReadTaskOwnership
+	// ties its mutable workflow fields to this verified record's identity.
+	if r.URL.Query().Get("card") == "true" {
+		rootAuthor := false
+		if h.appV23IsActive() && h.BadgerStore != nil {
+			root, rootErr := h.BadgerStore.GetAppV23Root()
+			wasRoot, markerErr := h.BadgerStore.IsAppV23RootCredential(task.SubmittingAgent)
+			rootAuthor = rootErr == nil && root != nil && markerErr == nil &&
+				(wasRoot || task.SubmittingAgent == root.CredentialID || task.SubmittingAgent == root.PrincipalID)
+		}
+		// Historical pages support evidence searches, never mutation reviews.
+		var review, statusReview string
+		if page == (store.TaskHistoryPage{}) {
+			review = snapshot.OpenTaskReview(task)
+			statusReview = snapshot.StatusReview(task)
+		}
+		writeJSONResp(w, http.StatusOK, struct {
+			*store.TaskOwnership
+			Names            map[string]string `json:"participant_names,omitempty"`
+			Content          string            `json:"content"`
+			Provider         string            `json:"provider"`
+			CreatedAt        time.Time         `json:"created_at"`
+			AgentIsRoot      bool              `json:"agent_is_root,omitempty"`
+			AssignmentReview string            `json:"assignment_review,omitempty"`
+			StatusReview     string            `json:"status_review,omitempty"`
+			DropReview       string            `json:"drop_review,omitempty"`
+		}{snapshot, names, task.Content, task.Provider, task.CreatedAt, rootAuthor, review, statusReview, review})
+		return
 	}
 	writeJSONResp(w, http.StatusOK, struct {
 		*store.TaskOwnership

@@ -1,5 +1,9 @@
 import { recipients } from "./operator-note.js?v=1";
-import { taskSnapshot } from "./memory-evidence.js?v=1";
+import {
+  TaskConflict,
+  taskParticipants,
+  taskSnapshot,
+} from "./memory-evidence.js?v=1";
 
 const { useLayoutEffect, useState, useRef } = preactHooks;
 const html = window.html;
@@ -73,10 +77,11 @@ export function TaskHandoff({ task, record, refresh, disabled }) {
     refresh();
   }
   return html` ${(available || before) && html`<button ref=${trigger} disabled=${disabled} onClick=${() => open(task)}>${task.assignee ? "Change assignment" : "Assign task"}</button>`}
-  ${before && html`<${Review} before=${before} live=${task} record=${record} close=${close} />`}`;
+  ${before && html`<${Review} before=${before} live=${task} refresh=${refresh} record=${record} close=${close} />`}`;
 }
 
-function Review({ before, live, record, close }) {
+function Review({ before, live, record, close, refresh }) {
+  const { label } = taskParticipants(before);
   const dialog = useRef(),
     request = useRef();
   const [agents, list] = useState([]);
@@ -209,7 +214,7 @@ function Review({ before, live, record, close }) {
           <strong
             >${current ? describe(current) : before.assignee || "Nobody"}</strong
           ><br />
-          ${before.task_picked_up_by ? (before.assignee ? "Picked up by " : "Previous pickup: ") + before.task_picked_up_by : "No pickup recorded"}
+          ${before.task_picked_up_by ? (before.assignee ? "Picked up by " : "Previous pickup: ") + label(before.task_picked_up_by) : "No pickup recorded"}
         </p>`
     }
     ${
@@ -275,7 +280,8 @@ function Review({ before, live, record, close }) {
     }
     ${saving && html`<p role="status">Checking the assignment record…</p>`}
     ${state === "verified" && html`<p role="status">${release ? "Unassigned. No notice created." : "Assigned to " + describe(selected) + ". Inbox notice verified."}</p>`}
-    ${["unknown", "changed", "denied", "unavailable"].includes(state) && html`<p role="alert">${{ unknown: "Assignment unconfirmed. Check ownership before trying again.", changed: "The task, recipient or access changed. Review the current card.", denied: "Assignment declined. Check task and agent access.", unavailable: "Couldn’t load local agents." }[state]}</p>`}
+    ${state === "changed" && html`<${TaskConflict} assignment=${true} before=${before} live=${live} refresh=${refresh} />`}
+    ${["unknown", "denied", "unavailable"].includes(state) && html`<p role="alert">${{ unknown: "Assignment unconfirmed. Check ownership before trying again.", denied: "Assignment declined. Check task and agent access.", unavailable: "Couldn’t load local agents." }[state]}</p>`}
     <div class="mx-delivery">
       ${!saving && html`<button onClick=${close}>${["choose", "checking", "review", "loading"].includes(state) ? "Cancel" : "Back to card"}</button>`}
       ${

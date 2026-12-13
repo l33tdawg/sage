@@ -160,18 +160,20 @@ func TestTaskOwnershipNamesOnlyCurrentParticipants(t *testing.T) {
 		_, err := s.AssignTaskAndNotify(ctx, "named", id)
 		require.NoError(t, err)
 	}
-	w := httptest.NewRecorder()
-	testRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/dashboard/tasks/named/ownership", nil))
-	require.Equal(t, 200, w.Code)
-	var result struct {
-		*store.TaskOwnership
-		Names map[string]string `json:"participant_names"`
+	for _, query := range []string{"", "?card=true"} {
+		w := httptest.NewRecorder()
+		testRouter(h).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/dashboard/tasks/named/ownership"+query, nil))
+		require.Equal(t, 200, w.Code)
+		var result struct {
+			*store.TaskOwnership
+			Names map[string]string `json:"participant_names"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Equal(t, map[string]string{"first": "Display first", "second": "Display second"}, result.Names)
+		require.Equal(t, "first", result.Changes[0].PriorAssignee)
+		require.Equal(t, "second", result.Changes[0].NextAssignee)
+		require.Empty(t, result.Changes[0].Actor)
 	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-	require.Equal(t, map[string]string{"first": "Display first", "second": "Display second"}, result.Names)
-	require.Equal(t, "first", result.Changes[0].PriorAssignee)
-	require.Equal(t, "second", result.Changes[0].NextAssignee)
-	require.Empty(t, result.Changes[0].Actor)
 }
 
 func TestTaskOwnershipNoticeHistory(t *testing.T) {

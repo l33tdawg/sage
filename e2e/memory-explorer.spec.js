@@ -4846,6 +4846,35 @@ test("reviewed handoff distinguishes duplicate names, restores focus and handles
     { assignee: "", assignment_review: row.assignment_review },
   ]);
 });
+test("reviewed handoff compares the refreshed card after a conflict without repeating the write", async ({
+  page,
+}) => {
+  let writes = 0;
+  const { review, agents, row, send } = await handoffCard(page, (r) => {
+    writes++;
+    row.assignee = agents[1].agent_id;
+    row.task_picked_up_by = "";
+    row.participant_names = { [row.assignee]: "Reviewer" };
+    row.assignment_review = "b".repeat(64);
+    return r.fulfill({ status: 409 });
+  });
+  await review.getByText("Hand off task").click();
+  const diff = review.getByRole("region", { name: "What changed" });
+  await expect(diff).toContainText("Before: Assigned to Birch");
+  await expect(diff).toContainText(
+    "Now: Assigned to Reviewer · " + agents[1].agent_id,
+  );
+  await expect(diff).not.toContainText(agents[2].agent_id);
+  await expect(diff).toContainText("Now: None recorded");
+  await expect(review.getByText("Hand off task")).toHaveCount(0);
+  expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await send("access");
+  await expect(review).toHaveCount(0);
+  expect(writes).toBe(1);
+});
+
 test("reviewed handoff never retries a lost receipt and removes evidence on withdrawal", async ({
   page,
 }) => {
@@ -4971,12 +5000,19 @@ for (const mode of ["stale", "conflict", "wrong receipt", "lost", "access"]) {
     }
     if (mode === "stale") {
       row.status_review = "c".repeat(64);
+      row.task_status = "dropped";
       await send("task");
     } else await review.getByText("Mark as Done").click();
     await expect(review.getByRole("alert")).toContainText(
       ["stale", "conflict"].includes(mode) ? "changed" : "unconfirmed",
     );
     await expect(review.getByText("Mark as Done")).toHaveCount(0);
+    if (mode === "stale") {
+      const diff = review.getByRole("region", { name: "What changed" });
+      await expect(diff).toContainText("Before: In progress");
+      await expect(diff).toContainText("Now: Dropped");
+      await expect(diff).toContainText("Attribution alone");
+    }
     expect(writes).toBe(mode === "stale" ? 0 : 1);
   });
 }

@@ -167,9 +167,31 @@ export async function exerciseHandoff(n, binary, restart, recover) {
   await expect(n.page.locator(".mx-handoff")).toContainText(
     "Assignment does not grant access",
   );
+  // Leave a different operator reviewing status as the first hands off.
+  const other = await n.page.context().browser().newPage();
+  await other.goto(n.origin + "/ui/#/explore");
+  await openMap({ ...n, page: other });
+  const action = (name) => other.getByRole("button", { name, exact: true });
+  await action("Task board").click();
+  await action("View ownership").click();
+  await action("Open board card").click();
+  await action("Change status").click();
+  const review = other.locator(".mx-transition");
+  await review.getByLabel("New status").selectOption("done");
+  await expect(action("Mark as Done")).toBeEnabled();
   await button("Hand off task").click();
   await expect(n.page.locator(".mx-handoff")).toContainText(
     "Inbox notice verified",
+  );
+  const diff = review.getByRole("region", { name: "What changed" });
+  await expect(diff).toContainText(task.assignee, { timeout: 15000 });
+  await expect(diff).toContainText(reviewer);
+  await expect(action("Mark as Done")).toHaveCount(0);
+  await action("Back to card").press("Enter");
+  await expect(action("Change status")).toBeFocused();
+  await other.close();
+  console.log(
+    "Concurrent board review showed the handoff and stopped stale completion",
   );
   const before = await ownership();
   assert.equal(before.assignee, reviewer);

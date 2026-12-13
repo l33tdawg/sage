@@ -1,4 +1,8 @@
-import { taskSnapshot } from "./memory-evidence.js?v=1";
+import {
+  TaskConflict,
+  taskParticipants,
+  taskSnapshot,
+} from "./memory-evidence.js?v=1";
 
 const { useState, useRef, useLayoutEffect } = preactHooks;
 const html = window.html;
@@ -63,6 +67,7 @@ export function TaskStatus({ record, task, refresh }) {
         record=${record}
         before=${before}
         live=${task}
+        refresh=${refresh}
         close=${() => {
           open(null);
           refresh();
@@ -71,7 +76,8 @@ export function TaskStatus({ record, task, refresh }) {
     }`;
 }
 
-function Review({ record, before, live, close }) {
+function Review({ record, before, live, close, refresh }) {
+  const { label } = taskParticipants(before);
   const dialog = useRef(),
     request = useRef();
   const [target, choose] = useState("");
@@ -137,8 +143,8 @@ function Review({ record, before, live, close }) {
         <small>${before.domain_tag} · ${before.memory_id}</small>
         <p>
           ${"Current status: " + (labels[before.task_status] || "Needs status")}<br />
-          ${terminal ? "Attributed to: " + (before.assignee || before.task_picked_up_by || "Nobody") : "Assigned to: " + (before.assignee || "Nobody")}<br />
-          ${before.task_picked_up_by ? "Last pickup: " + before.task_picked_up_by : "No pickup recorded"}
+          ${terminal ? "Attributed to: " + (label(before.assignee || before.task_picked_up_by) || "Nobody") : "Assigned to: " + (label(before.assignee) || "Nobody")}<br />
+          ${before.task_picked_up_by ? "Last pickup: " + label(before.task_picked_up_by) : "No pickup recorded"}
         </p>
         <label
           >New status<select
@@ -182,7 +188,8 @@ function Review({ record, before, live, close }) {
     }
     ${saving && html`<p role="status">Checking the local history…</p>`}
     ${state === "verified" && html`<p role="status">${"Board updated. " + labels[target] + (reopen ? " · Unassigned. Assign an agent to start work." : ".")}</p>`}
-    ${["changed", "denied", "unknown"].includes(state) && html`<p role="alert">${{ changed: "Task changed. Review the current card.", denied: "Status change declined. Check task access.", unknown: "Status unconfirmed. Check ownership before trying again." }[state]}</p>`}
+    ${state === "changed" && html`<${TaskConflict} before=${before} live=${live} refresh=${refresh} />`}
+    ${["denied", "unknown"].includes(state) && html`<p role="alert">${{ denied: "Status change declined. Check task access.", unknown: "Status unconfirmed. Check ownership before trying again." }[state]}</p>`}
     <div class="mx-delivery">
       ${!saving && html`<button onClick=${close}>${state === "review" ? "Cancel" : "Back to card"}</button>`}
       ${state === "review" && html`<button disabled=${!target} class="mx-primary" onClick=${save}>${action}</button>`}

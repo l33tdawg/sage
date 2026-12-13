@@ -211,7 +211,7 @@ function ChangeHistory({
           `
     } `;
 }
-function TaskDetails({ task: t, search, history, move }) {
+export function taskParticipants(t, exact = false) {
   const names = new Map(
     Object.entries(t.participant_names || {}).filter(
       ([id, name]) => id && typeof name === "string" && name.trim(),
@@ -228,11 +228,74 @@ function TaskDetails({ task: t, search, history, move }) {
     return (
       names.get(id) +
       " · " +
-      (id.length > 16 && prefixes.get(prefix) === 1 ? prefix + "…" : id)
+      (!exact && id.length > 16 && prefixes.get(prefix) === 1
+        ? prefix + "…"
+        : id)
     );
   };
 
-  const terminal = ["done", "dropped"].includes(t.task_status);
+  return { label, names };
+}
+
+export function TaskConflict({ before, live, refresh, assignment = false }) {
+  // A server conflict can arrive before the task event, or concern the
+  // recipient alone. Never describe an unchanged snapshot as a newer card.
+  const field = assignment ? "assignment_review" : "status_review";
+  const updated = live[field] !== before[field];
+  useLayoutEffect(() => {
+    if (!updated) refresh();
+  }, []);
+  const previous = taskParticipants(before, true).label;
+  const current = taskParticipants(live, true).label;
+  const status = (t) => labels.get(t.task_status) || "Needs status";
+  const owner = (t, label) =>
+    closedTask(t)
+      ? "Attributed to " +
+        (label(t.assignee || t.task_picked_up_by) || "nobody")
+      : t.assignee
+        ? "Assigned to " + label(t.assignee)
+        : "Unassigned";
+  const differences = [
+    before.task_status !== live.task_status && [
+      "Status",
+      status(before),
+      status(live),
+    ],
+    (before.assignee !== live.assignee ||
+      closedTask(before) !== closedTask(live)) && [
+      "Responsibility",
+      owner(before, previous),
+      owner(live, current),
+    ],
+    before.task_picked_up_by !== live.task_picked_up_by && [
+      "Last pickup",
+      previous(before.task_picked_up_by) || "None recorded",
+      current(live.task_picked_up_by) || "None recorded",
+    ],
+  ].filter(Boolean);
+  return html`<p role="alert">
+      ${assignment ? "The task, recipient or access changed." : "Task changed."}
+      Your change was not saved.
+    </p>
+    <div aria-live="polite">
+      ${
+        updated &&
+        differences.length > 0 &&
+        html`<section aria-label="What changed" class="mx-note-body">
+          ${differences.map(([title, from, to]) => html`<div key=${title}><strong>${title}</strong><br />Before: ${from}<br />Now: ${to}</div>`)}
+          ${closedTask(live) && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
+        </section>`
+      }
+      <p>Return to the card and review it before making another change.</p>
+    </div>`;
+}
+function closedTask(t) {
+  return ["done", "dropped"].includes(t.task_status);
+}
+
+function TaskDetails({ task: t, search, history, move }) {
+  const { label, names } = taskParticipants(t);
+  const terminal = closedTask(t);
   return html`<dl>
       <dt>Current status</dt>
       <dd>${labels.get(t.task_status) || "Unclassified"}</dd>
