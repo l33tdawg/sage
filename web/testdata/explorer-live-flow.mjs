@@ -419,6 +419,100 @@ export async function exercise(a, b, binary, signal, restart) {
   console.log("PASS: native Explorer delivery and fresh consent");
 }
 
+export async function exerciseMixed(a, b, binary, restart) {
+  await pair(a, b);
+  const record = await file(binary, a, "Mixed release lunar calendar");
+  await api(
+    a,
+    "fedPermissionsSet",
+    a.peer,
+    [{ domain: a.domain, read: true, copy: true }],
+    (await api(a, "fedPermissionsGet", a.peer, false)).sharing_version,
+  );
+  assert.equal(
+    (await api(b, "fedSyncGet", b.peer)).subscription_version,
+    undefined,
+  );
+  await api(b, "fedSyncSet", b.peer, [a.domain]);
+  await expect
+    .poll(
+      async () => {
+        const { memories } = await api(b, "fetchMemories", {
+          domain: a.domain,
+          status: "active",
+        });
+        return memories?.some((row) => row.memory_id === localID(record));
+      },
+      { timeout: 65000 },
+    )
+    .toBe(true);
+  console.log("Older SAGE received the agreed copy");
+
+  // Load only the new dashboard assets; all data still comes from the old daemon.
+  const preview = await b.page.context().browser().newPage();
+  await preview.route(b.origin + "/ui/**", async (route) => {
+    const url = new URL(route.request().url());
+    await route.fulfill({
+      response: await preview.request.get(a.origin + url.pathname + url.search),
+    });
+  });
+  await preview.goto(b.origin + "/ui/#/explore");
+  const openIncoming = async (node) => {
+    await openMap(node);
+    const page = node.page;
+    await button(page, "Connect agent").click({ timeout: 10000 });
+    await button(page, /Pair independent SAGE networks/).click();
+    await page.locator(".fed-conn-expand").click();
+    await page.locator(".fed-memory-settings > summary").click();
+    await page.getByRole("tab", { name: /What I receive/ }).click();
+    const choice = page.getByLabel(
+      "Save synchronized copies of " + a.domain + " on this computer",
+    );
+    await expect(choice).toBeChecked();
+    return choice;
+  };
+  await expect(await openIncoming({ ...b, page: preview })).toBeDisabled();
+  await expect(
+    preview.getByText(/Topics marked Save here can still receive copies/),
+  ).toBeVisible();
+  await preview.close();
+  console.log(
+    "Current dashboard confirmed the older saved choice as view only",
+  );
+
+  // Keep the loaded v11 API module across an in-place upgrade.
+  await restart(b, null, { keepPage: true });
+  for (const action of ["fedSyncSet", "fedPermissionsSet"]) {
+    const status = await b.page.evaluate(
+      async ({ action, peer }) => {
+        const client = await import("/ui/js/api.js");
+        return client[action](peer, []).then(
+          () => 200,
+          (error) => error.status,
+        );
+      },
+      { action, peer: b.peer },
+    );
+    assert.equal(status, 428, action);
+  }
+  assert.deepEqual((await api(b, "fedSyncGet", b.peer)).subscribe_domains, [
+    a.domain,
+  ]);
+  console.log("Upgraded SAGE rejected unreviewed edits from the old dashboard");
+  await b.page.reload({ waitUntil: "domcontentloaded" });
+  const choice = await openIncoming(b);
+  await choice.uncheck();
+  await button(b.page, "Save copy choices").first().click();
+  await expect(
+    b.page.getByRole("region", { name: "Unsaved changes" }),
+  ).toHaveCount(0);
+  assert.deepEqual((await api(b, "fedSyncGet", b.peer)).subscribe_domains, []);
+  await verifyCopy(b, record);
+  console.log(
+    "PASS: mixed versions, upgrade, stopping copies and retained ownership",
+  );
+}
+
 export async function exerciseOverlap(a, b, binary) {
   await pair(a, b);
   const parent = a.domain;

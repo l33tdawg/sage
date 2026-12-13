@@ -18,6 +18,7 @@ import { execFile, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
 import { chromium } from "@playwright/test";
+const mixed = process.argv[3] === "--mixed";
 const overlap = process.argv[3] === "--overlap";
 const locking = process.argv[3] === "--lock";
 const encrypted = process.argv[3] === "--encrypted-search";
@@ -29,20 +30,22 @@ const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
 if (
   process.argv.length !==
-  (locking ||
-  encrypted ||
-  ranked ||
-  overlap ||
-  messages ||
-  handoff ||
-  health ||
-  cleanup ||
-  backup
-    ? 4
-    : 3)
+  (mixed
+    ? 5
+    : locking ||
+        encrypted ||
+        ranked ||
+        overlap ||
+        messages ||
+        handoff ||
+        health ||
+        cleanup ||
+        backup
+      ? 4
+      : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --lock, --search, --encrypted-search, --overlap, --messages, --handoff, --cleanup, --backup or --health",
+    "Pass a built sage-gui path and optional --mixed <older-binary>, --lock, --search, --encrypted-search, --overlap, --messages, --handoff, --cleanup, --backup or --health",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -53,9 +56,9 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => shutdown.abort(new Error(signal)));
 }
 
-async function launch(home, env) {
+async function launch(home, env, executable = binary) {
   const log = openSync(join(home, "node.log"), "a", 0o600);
-  const child = spawn(binary, ["serve"], {
+  const child = spawn(executable, ["serve"], {
     cwd: home,
     env,
     stdio: ["ignore", log, log],
@@ -190,7 +193,11 @@ network_name: explorer-${name}
 `,
     );
     for (const s of sockets.splice(0)) s.close();
-    const child = await launch(home, env);
+    const child = await launch(
+      home,
+      env,
+      mixed && name === "b" ? resolve(process.argv[4]) : binary,
+    );
     const node = {
       name,
       domain,
@@ -269,7 +276,10 @@ try {
     const b = await start("b");
     await warm(b);
     await openPage(b);
-    if (overlap) {
+    if (mixed) {
+      const { exerciseMixed } = await import("./explorer-live-flow.mjs");
+      await exerciseMixed(a, b, binary, restart);
+    } else if (overlap) {
       const { exerciseOverlap } = await import("./explorer-live-flow.mjs");
       await exerciseOverlap(a, b, binary);
     } else {
