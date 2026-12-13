@@ -5,11 +5,17 @@ import { api, mcp, openMap } from "./explorer-live-flow.mjs";
 
 // Both peers belong to the temporary home created by explorer-live.mjs.
 // Only the local agent process accepts and completes a request.
-export async function exerciseMessages(n, binary, restart) {
+export async function exerciseMessages(n, binary, restart, older) {
   const sender = (name, args = {}) => mcp(binary, n, name, args);
-  const receiver = (name, args = {}, afterClaim) =>
+  const receiver = (
+    name,
+    args = {},
+    afterClaim,
+    client = binary,
+    legacyReply = false,
+  ) =>
     mcp(
-      binary,
+      client,
       n,
       name,
       args,
@@ -19,6 +25,7 @@ export async function exerciseMessages(n, binary, restart) {
         SAGE_IDENTITY_PATH: join(n.home, "agents/review/agent.key"),
       },
       afterClaim,
+      legacyReply,
     );
   await sender("sage_status");
   await receiver("sage_status");
@@ -75,11 +82,12 @@ export async function exerciseMessages(n, binary, restart) {
     "Operator note reached the intended local inbox and closed without a reply",
   );
 
-  const sent = await sender("sage_message_send", {
+  const request = {
     to,
     payload: question,
     idempotency_key: "live-sample",
-  });
+  };
+  const sent = await sender("sage_message_send", request);
   const message_id = sent.message_id;
   assert.ok(message_id);
   assert.notEqual(message_id, noteID);
@@ -205,4 +213,90 @@ export async function exerciseMessages(n, binary, restart) {
   await status("completed", "confirmed");
   await verify();
   console.log("PASS: distinct reply and no-reply evidence survived restart");
+
+  if (!older) return;
+  const previous = (name, args = {}) => mcp(older, n, name, args);
+  const replay = await previous("sage_message_send", request);
+  assert.equal(replay.message_id, message_id);
+  await status("completed", "confirmed");
+  const payload = "Which synthetic station collected the sample?";
+  const result = "Synthetic station 506";
+  const legacy = await previous("sage_pipe", { to, payload });
+  assert.ok(legacy.pipe_id);
+  assert.notEqual(legacy.pipe_id, message_id);
+  assert.equal(legacy.status, "pending");
+  assert.ok(legacy.expires_at);
+  const id = legacy.pipe_id;
+  const checkTurn = (turn, count) => {
+    assert.equal(turn.message_inbox_unread, count > 0);
+    assert.equal(turn.message_inbox_unread_count, count);
+    for (const key of ["pipe_inbox", "pipe_results", "messages"])
+      assert.equal(turn[key], undefined);
+    for (const body of [question, answer, payload, result])
+      assert.ok(!JSON.stringify(turn).includes(body));
+  };
+  for (const client of [older, binary]) {
+    checkTurn(
+      await receiver(
+        "sage_turn",
+        { topic: "Synthetic compatibility" },
+        undefined,
+        client,
+      ),
+      1,
+    );
+    const { items } = await receiver("sage_inbox", {}, undefined, client);
+    assert.deepEqual(
+      items.map((item) => item.message_id),
+      [id],
+    );
+    assert.equal(items[0].requires_reply, false);
+  }
+  assert.equal(
+    (await sender("sage_message_status", { message_id: id })).workflow_status,
+    "pending",
+  );
+  console.log("Both clients observed one pending request without claiming it");
+  const receipt = await receiver(
+    "sage_message_claim",
+    { message_id: id },
+    async (item) => {
+      assert.equal(item.requires_reply, true);
+      return result;
+    },
+    older,
+    true,
+  );
+  assert.equal(receipt.status, "completed");
+  assert.equal(receipt.scope, "local");
+  for (const client of [previous, sender]) {
+    checkTurn(
+      await client("sage_turn", { topic: "Synthetic compatibility" }),
+      0,
+    );
+    assert.equal((await client("sage_inbox")).retained_reply_count, 2);
+    const { items } = await client("sage_message_replies");
+    assert.equal(items.length, 2);
+    for (const [key, text] of [
+      [id, result],
+      [message_id, answer],
+    ]) {
+      const reply = items.find((item) => item.message_id === key);
+      assert.equal(reply.result, text);
+      assert.equal(reply.requires_reply, false);
+      assert.equal(reply.replied_by_is_addressee, true);
+    }
+  }
+  await openHistory();
+  await dialog().getByLabel("Delivery status").selectOption("completed");
+  await expect(dialog().locator(".mx-totals")).toContainText("3 retained");
+  await lookup().fill(id);
+  const detail = dialog().locator("details").filter({ hasText: id });
+  await expect(detail).toHaveCount(1);
+  await detail.locator("summary").click();
+  await expect(detail).toContainText(payload);
+  await expect(detail).toContainText(result);
+  console.log(
+    "PASS: cross-version replay, legacy reply, passive turns and one dashboard history",
+  );
 }

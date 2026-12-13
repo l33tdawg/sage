@@ -71,7 +71,15 @@ async function waitForRecord(n, id) {
   }
   throw Error("No visible committed record on " + n.name);
 }
-async function mcp(binary, n, name, args, identity = {}, afterClaim) {
+async function mcp(
+  binary,
+  n,
+  name,
+  args,
+  identity = {},
+  afterClaim,
+  legacyReply = false,
+) {
   return runStdio(
     binary,
     n.home,
@@ -87,6 +95,7 @@ async function mcp(binary, n, name, args, identity = {}, afterClaim) {
     undefined,
     undefined,
     afterClaim,
+    legacyReply,
   );
 }
 
@@ -99,6 +108,7 @@ export async function runStdio(
   signal,
   verifyBoot,
   afterClaim,
+  legacyReply = false,
 ) {
   const cp = spawn(binary, ["mcp"], {
     cwd,
@@ -156,8 +166,10 @@ export async function runStdio(
         requests.push([
           "tools/call",
           {
-            name: "sage_message_reply",
-            arguments: { message_id: args.message_id, result },
+            name: legacyReply ? "sage_pipe_result" : "sage_message_reply",
+            arguments: legacyReply
+              ? { pipe_id: args.message_id, result }
+              : { message_id: args.message_id, result },
           },
         ]);
       }

@@ -2943,7 +2943,12 @@ used as proof that every counted claim is reachable within its newest 100 rows.
 
 A fresh canonical local pending insertion also advances that exact recipient's
 durable monotonic wake sequence in the **same SQLite transaction** as the inbox
-row and idempotency binding. Exact send replay advances nothing. The signed
+row and idempotency binding. Exact send replay advances nothing. For the same local
+sender, exact recipient, request and idempotency key, retrying across
+`POST /v1/messages` and `POST /v1/pipe/send` returns the original ID under
+the route’s `message_id` or `pipe_id` field. It does not generate a second
+dashboard activity event (see `TestMessageRetryAcrossRoutesKeepsOneActivity`
+in `api/rest/pipe_send_wake_test.go`). The signed
 `GET /v1/messages/wake` route first catches up from that durable state, then
 uses a bounded process-local broker for new sequences. A crash between commit
 and broker publication therefore loses no wake: reconnect with `after_seq` or

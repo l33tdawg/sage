@@ -110,6 +110,42 @@ func TestPipeSendKeyedExactLocalPublishesExactlyOnceAcrossReplay(t *testing.T) {
 	assert.False(t, second, "a replay must NOT publish a second wake")
 }
 
+func TestMessageRetryAcrossRoutesKeepsOneActivity(t *testing.T) {
+	for _, first := range []string{"messages", "pipe"} {
+		t.Run(first, func(t *testing.T) {
+			s, st := newPipeServer(t)
+			addMessageAgent(t, st, "alice")
+			addMessageAgent(t, st, "bob")
+			var events []string
+			s.OnEvent = func(kind, _, _, _ string, _ any) { events = append(events, kind) }
+			body := map[string]any{"to_agent": "bob", "payload": "sample", "idempotency_key": "one-request"}
+			send := func(route string, want int) string {
+				t.Helper()
+				var rr *httptest.ResponseRecorder
+				field := "message_id"
+				if route == "pipe" {
+					rr = sendPipe(t, s, "alice", body)
+					field = "pipe_id"
+				} else {
+					rr = callMessageJSON(t, messageRouterAs(s, "alice", true), http.MethodPost, "/v1/messages", body)
+				}
+				require.Equal(t, want, rr.Code, rr.Body.String())
+				var data map[string]any
+				require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &data))
+				require.NotEmpty(t, data[field])
+				return data[field].(string)
+			}
+			id := send(first, http.StatusCreated)
+			require.Len(t, events, 1)
+			for _, route := range []string{"messages", "pipe"} {
+				require.Equal(t, id, send(route, http.StatusOK))
+				require.Equal(t, uint64(1), wakeSeqOf(t, st, "bob"))
+				require.Len(t, events, 1, "retry via %s must not look like new activity", route)
+			}
+		})
+	}
+}
+
 // Provider-addressed work has no exact local recipient to allocate for. The
 // earlier version of this test sent to an unknown provider, which validation
 // rejected before admission — so it proved nothing about the insertion branch.
