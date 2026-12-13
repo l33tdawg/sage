@@ -215,7 +215,7 @@ function networkSteps(root) {
   add(".fc-scope", "Check the network before changing access",
     "Even when you select one agent, the controls below apply to the whole connection. Use Manage memory sharing to narrow a topic. Pause stops sharing and work requests for everyone on this link. Removing trust means pairing again.");
   add(".fc-activity h3", "Read recent activity",
-    "The list follows your selection. It shows up to eight recent events from the latest 100 in 24 hours. An empty list doesn’t mean there’s no older history.");
+    "The list follows your selection. Choose Show all for more of the latest 100 records from the past day. Inspect opens the remote agent or, if the agent isn’t listed, the network. Check the network ID when names look alike.");
   return steps;
 }
 

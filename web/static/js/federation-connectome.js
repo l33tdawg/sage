@@ -66,11 +66,12 @@ export function activityLabel(item) {
     if (item.state === 'delivered') return item.kind === 'result' ? 'Reply delivered' : 'Delivered';
     return item.kind === 'result' ? 'Reply queued' : 'Queued';
 }
+const activityKey = item => JSON.stringify([item.chain_id, item.direction, item.kind, item.id, item.source, item.target]);
 export function reconcileActivity(previous, items) {
-    const next = new Map(items.map(item => [item.id, `${item.state}:${item.at}`]));
+    const next = new Map(items.map(item => [activityKey(item), `${item.state}:${item.at}`]));
     // The first/reconnected snapshot is historical context, never a burst of
     // pretend live traffic. Retain only this bounded window for deduplication.
-    const changed = previous ? items.filter(item => previous.get(item.id) !== next.get(item.id)) : [];
+    const changed = previous ? items.filter(item => previous.get(activityKey(item)) !== next.get(activityKey(item))) : [];
     return { next, changed };
 }
 export function constellationLayout(nodes) {
@@ -323,6 +324,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
     const svgRef = useRef(null);
     const drag = useRef(null);
     const activitySeen = useRef(null);
+    const inspectTraffic = useRef(false);
+    const [expandedLog, expandLog] = useState(false);
     const pageSize = 6;
     const lastPage = Math.max(0, Math.ceil(connections.length / pageSize) - 1);
     const activePage = Math.min(page, lastPage);
@@ -372,34 +375,39 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
             for (const controller of pending) controller.abort();
         };
     }, [chainsKey, cursorKey, enabled]);
-    useEffect(() => {
-        if (!enabled) { setStreamState('Paused'); setActivity([]); setPulses([]); activitySeen.current = null; return; }
+    const streamScope = JSON.stringify(connections.map(c => connectionKey(localChain, c)));
+    preactHooks.useLayoutEffect(() => {
+        const clearActivity = () => { activitySeen.current = null; setPulses([]); setActivity([]); };
+        clearActivity();
+        if (!enabled) { setStreamState('Paused'); return; }
         let es, timer, live = true;
         const connect = () => {
             if (!live || document.hidden) return;
-            es = new EventSource('/v1/dashboard/federation/activity');
-            es.addEventListener('federation_activity', event => {
+            const source = es = new EventSource('/v1/dashboard/federation/activity');
+            source.addEventListener('federation_activity', event => {
+                if (!live || source !== es || document.hidden) return;
                 try {
                     const data = JSON.parse(event.data);
-                    if (!Array.isArray(data.items)) return;
+                    if (!Array.isArray(data.items)) throw Error('Invalid activity');
                     const items = data.items.slice(0, 100).filter(item => item && typeof item.id === 'string' && typeof item.chain_id === 'string' && ['inbound','outbound'].includes(item.direction) && ['send','result'].includes(item.kind) && ['pending','received','delivered','failed'].includes(item.state) && Number.isFinite(Date.parse(item.at)));
                     const delta = reconcileActivity(activitySeen.current, items);
                     activitySeen.current = delta.next;
                     setActivity(items); setStreamState('Live');
-                    if (delta.changed.length) setPulses(delta.changed.slice(0, 12).map(item => ({ ...item, key: `${item.id}:${item.state}:${Date.now()}` })));
-                } catch { setStreamState('Unavailable'); }
+                    if (delta.changed.length) setPulses(delta.changed.slice(0, 12).map(item => ({ ...item, key: `${activityKey(item)}:${item.state}:${Date.now()}` })));
+                } catch { clearActivity(); setStreamState('Unavailable'); }
             });
-            es.onerror = () => {
-                es.close(); setStreamState('Reconnecting');
+            source.onerror = () => {
+                if (!live || source !== es) return;
+                source.close(); es = null; setStreamState('Reconnecting');
                 // Catch-up after a gap is a snapshot, not proof of live traffic.
-                activitySeen.current = null; setPulses([]);
+                clearActivity();
                 timer = setTimeout(connect, 1500);
             };
         };
-        const visibility = () => { clearTimeout(timer); if (es) es.close(); activitySeen.current = null; setPulses([]); setStreamState(document.hidden ? 'Paused' : 'Connecting'); if (!document.hidden) connect(); };
-        connect(); document.addEventListener('visibilitychange', visibility);
+        const visibility = () => { clearTimeout(timer); if (es) es.close(); es = null; clearActivity(); setStreamState(document.hidden ? 'Paused' : 'Connecting'); if (!document.hidden) connect(); };
+        visibility(); document.addEventListener('visibilitychange', visibility);
         return () => { live = false; clearTimeout(timer); if (es) es.close(); document.removeEventListener('visibilitychange', visibility); activitySeen.current = null; };
-    }, [enabled]);
+    }, [enabled, streamScope]);
     useEffect(() => { if (!pulses.length) return; const timer = setTimeout(() => setPulses([]), 2500); return () => clearTimeout(timer); }, [pulses]);
     const remoteNodes = visibleConnections.map(conn => {
         const entry = directories[conn.remote_chain_id];
@@ -474,7 +482,8 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
         const panel = inspectorTitle.current?.closest('.fc-inspector-selection');
         if (!selection || retired || !panel) return;
         panel.scrollTop = 0;
-        if (view === 'list') {
+        if (view === 'list' || inspectTraffic.current) {
+            inspectTraffic.current = false;
             inspectorTitle.current.focus({ preventScroll: true });
             inspectorTitle.current.scrollIntoView({ block: 'nearest' });
         }
@@ -498,7 +507,7 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
         return new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     };
     const activityNodes = item => {
-        const remote = nodes.find(n => n.id === item.chain_id);
+        const remote = nodes.slice(1).find(n => n.id === item.chain_id);
         if (!remote) return null;
         const sourceNode = item.direction === 'inbound' ? remote : nodes[0];
         const targetNode = item.direction === 'inbound' ? nodes[0] : remote;
@@ -689,7 +698,28 @@ export function FederationConnectome({ Tour, LocalMessages, sse, connections, st
                 <button class="btn btn-sm" onClick=${() => { setView('graph'); focus(selectedNode, selectedAgent); }}>Focus on map</button><button class="btn btn-sm" onClick=${clearSelection}>Clear selection</button></div>` : html`<div class="fc-inspector-empty"><span class="fc-eyebrow">EXPLORE THE NETWORK</span><h3>Choose a network or agent</h3><p>Each dot is an agent. Select one to see its network and messaging contacts.</p><p>Solid lines show trusted connections. A connection alone does not share memories.</p></div>`}
             <div class="fc-activity"><h3>Message activity <small>${streamState}</small></h3><p class="fc-footnote">Recent message and reply delivery on this SAGE. Up to 100 records from the last 24 hours.</p>
             ${chart && html`<div class="fc-chart">${chart}<small>↑ Incoming · ↓ Outgoing · Latest at right</small></div>`}
-            ${shownActivity.slice(0,8).map(item => { const e = activityNodes(item); return html`<div class="fc-activity-row" key=${item.id}><strong>${activityLabel(item)}</strong><small>${e ? `${agentLabel(e.source)} → ${agentLabel(e.target)}` : `${item.direction === 'inbound' ? 'From' : 'To'} ${connections.find(c => c.remote_chain_id === item.chain_id)?.peer_name || 'connected node'}`}</small><time>${new Date(item.at).toLocaleTimeString()}</time></div>`; })}
+            ${shownActivity.length > 8 && html`<button class="btn btn-sm" aria-expanded=${expandedLog}
+                onClick=${() => expandLog(!expandedLog)}>${expandedLog ? 'Show latest 8' : 'Show all ' + shownActivity.length}</button>`}
+            ${shownActivity.slice(0, expandedLog ? 100 : 8).map(item => {
+                const inbound = item.direction === 'inbound';
+                const peer = nodes.slice(1).find(n => n.id === item.chain_id);
+                const remoteID = inbound ? item.source : item.target;
+                const agent = peer?.loadedAgents.find(a => remoteID && a.agent_id === remoteID);
+                const network = connections.find(c => c.remote_chain_id === item.chain_id);
+                const pair = activityNodes(item);
+                return html`<div class="fc-activity-row" key=${activityKey(item)}>
+                    <strong>${activityLabel(item)}</strong>
+                    <small>${inbound ? 'From' : 'To'} ${network.peer_name || 'connected node'} · Network ID · ${item.chain_id}</small>
+                    ${pair && html`<small>${agentLabel(pair.source)} → ${agentLabel(pair.target)}</small>`}
+                    <time datetime=${item.at}>${new Date(item.at).toLocaleTimeString()}</time>
+                    ${peer ? html`<button class="fc-inspect-traffic" onClick=${() => {
+                        inspectTraffic.current = true;
+                        setQuery('');
+                        select(peer, agent);
+                    }}>${agent ? 'Inspect ' + agentLabel(agent) : 'Inspect network'}</button>`
+                        : html`<small>Network on another page</small>`}
+                </div>`;
+            })}
             ${!shownActivity.length && html`<p class="muted">${streamState === 'Live' ? 'No recent activity in this view.' : 'Waiting for activity status…'}</p>`}</div>
         </aside></div>
         ${tour && Tour && html`<div class="memory-explorer mx-board-overlay">

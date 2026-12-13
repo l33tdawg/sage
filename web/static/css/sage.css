@@ -8146,6 +8146,8 @@ input[type="range"]::-moz-range-thumb {
 .fc-activity h3 small { color:var(--accent); font-weight:400; }
 .fc-activity-row { position:relative; display:grid; gap:5px; border-left:2px solid var(--accent); padding:3px 10px; margin:15px 0; font-size:12px; }
 .fc-activity-row small { overflow-wrap:anywhere; color:var(--text-secondary); font-size:10px; }
+.fc-inspect-traffic { justify-self:start; max-width:100%; overflow-wrap:anywhere; text-align:left; font:inherit; color:var(--accent); background:none; border:0; cursor:pointer; padding:6px 0; }
+.fc-inspect-traffic:hover, .fc-inspect-traffic:focus-visible { text-decoration:underline; }
 .fc-activity-row time { font-size:9px; color:var(--text-secondary); }
 .fc-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:18px; padding:22px; max-height:650px; overflow:auto; }
 .fc-list section { min-width:0; }

@@ -180,7 +180,10 @@ test('real activity changes pulse; history and reconnect do not; mobile fits',as
  await expect(page.locator('.fc-pulse')).toHaveCount(1);await expect(page.locator('.fc-activity-row')).toContainText('Delivered');
  await page.screenshot({path:test.info().outputPath('connectome-desktop.png'),fullPage:true});
  await page.evaluate(()=>window.streams.at(-1).onerror());
+ await expect(page.locator('.fc-activity-row')).toHaveCount(0);
  await expect.poll(()=>page.evaluate(()=>window.streams.length)).toBe(2);
+ await page.evaluate(item=>window.streams[0].listeners.federation_activity({data:JSON.stringify({items:[item]})}),item);
+ await expect(page.locator('.fc-activity-row')).toHaveCount(0);
  await page.evaluate(item=>window.emitActivity([{...item,state:'delivered'}]),item);
  await expect(page.locator('.fc-pulse')).toHaveCount(0);
  await page.setViewportSize({width:390,height:844});
@@ -300,4 +303,29 @@ test('network-only events animate between networks, never invent agents or repla
  await expect(core).toContainText('Not verified');
  await page.evaluate(()=>window.streams.at(-1).onerror());
  await expect(metrics).toHaveText(['0 / 2','0','—','—']);
+});
+
+test('inspect traffic by exact remote endpoint and fall back to the network without a directory', async ({page})=>{
+ await openMap(page);
+ await expect(page.locator('[data-entity="agent"]').first()).toBeVisible();
+ const item={id:'shared',chain_id:'tii',source:'remote-0',target:'local-0',direction:'inbound',kind:'send',state:'received',at:new Date().toISOString()};
+ const rows=page.locator('.fc-activity-row');
+ await page.evaluate(item=>window.emitActivity([...Array.from({length:8},(_,i)=>({...item,id:String(i)})),item,{...item,chain_id:'studio'}]),item);
+ await expect(rows).toHaveCount(8);
+ await page.getByRole('button',{name:'Show all 10'}).click();
+ await expect(rows).toHaveCount(10);
+ await expect(rows.last()).toContainText('Network ID · studio');
+ await rows.last().getByRole('button',{name:'Inspect network'}).click();
+ const title=page.locator('.fc-inspector-selection h3').first();
+ await expect(title).toHaveText('STUDIO-MACMINI');
+ await expect(title).toBeFocused();
+ await expect(rows).toHaveCount(1);
+ await page.getByRole('button',{name:'Clear selection'}).click();
+ await rows.first().getByRole('button',{name:'Inspect codex/tii-sage'}).press('Enter');
+ await expect(title).toBeFocused();
+ await expect(page.getByLabel('Exact message address')).toHaveValue('remote-0@tii');
+ await page.evaluate(item=>window.emitActivity([{...item,direction:'outbound',source:'local-0',target:'remote-0',state:'delivered'}]),item);
+ await expect(rows).toHaveCount(1);
+ await expect(rows.getByRole('button')).toHaveText('Inspect codex/tii-sage');
+ expect(await page.evaluate(()=>window.actions)).toEqual([]);
 });
