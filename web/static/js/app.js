@@ -14580,7 +14580,7 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
 }
 
 // Keep filters, camera and selection mounted beneath the existing setup dialogs.
-function ExplorerPage({ sse, panelOpen }) {
+function ExplorerPage({ sse, panelOpen, checkRoster }) {
     const [setup, setSetup] = useState(null);
     const [library, setLibrary] = useState(false);
     const [initial, setInitial] = useState(null);
@@ -14591,7 +14591,7 @@ function ExplorerPage({ sse, panelOpen }) {
     }, [sse]);
     return html`
         <${TaskCardContext.Provider} value=${record => html`<${TaskCardReview} sse=${sse}><${TasksPage} sse=${sse} focusRecord=${record} /></${TaskCardReview}>`}>
-        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${(check, view = 'choose', target) => setSetup({ view, check, target })} initial=${initial}
+        <${MemoryExplorer} checkRoster=${checkRoster} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${(check, view = 'choose', target) => setSetup({ view, check, target })} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>
@@ -16569,10 +16569,10 @@ function App() {
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
             ${page === 'explore' && html`
                 <${ExplorerLockContext.Provider} value=${isEncrypted ? requestLock : null}>
-                    <${ExplorerPage} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
+                    <${ExplorerPage} checkRoster=${height => showPanel({ rosterHeight: height })} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
                 </${ExplorerLockContext.Provider}>
                 ${explorerPanel === 'import' && html`<${ImportReview} sse=${sseRef.current} close=${()=>showPanel(null)} legacy=${()=>navigate('import')} />`}
-                ${explorerPanel === 'readings' && html`<${NodeHealth} sse=${sseRef.current} close=${()=>showPanel(null)}
+                ${(explorerPanel === 'readings' || explorerPanel?.rosterHeight) && html`<${NodeHealth} targetHeight=${explorerPanel.rosterHeight} sse=${sseRef.current} close=${()=>showPanel(null)}
                     cleanup=${CleanupSettings} maintenance=${()=>{ showPanel(null); setSettingsTabRequest(prev=>({tab:'maintenance', nonce:prev.nonce+1})); navigate('settings'); }}
                     overview=${()=>{ showPanel(null); navigate('overview'); }} setup=${showPanel} />`}
                 ${explorerPanel === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showPanel('readings')} />`}

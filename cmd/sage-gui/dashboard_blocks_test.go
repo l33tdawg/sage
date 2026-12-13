@@ -39,11 +39,11 @@ func TestDashboardBlocks(t *testing.T) {
 				LastBlockID: cmttypes.BlockID{Hash: bytes.Repeat([]byte{0xcd}, 32)}},
 			Data: cmttypes.Data{Txs: cmttypes.Txs{[]byte("private-body")}},
 		},
-		ResultFinalizeBlock: abci.ResponseFinalizeBlock{Events: []abci.Event{{Type: "private-attribute", Attributes: []abci.EventAttribute{{Key: "content", Value: "private-body"}}}}},
+		ResultFinalizeBlock: abci.ResponseFinalizeBlock{ValidatorUpdates: []abci.ValidatorUpdate{{Power: 12345}}, Events: []abci.Event{{Type: "private-attribute", Attributes: []abci.EventAttribute{{Key: "content", Value: "private-body"}}}}},
 	}))
 	select {
 	case event := <-client:
-		require.JSONEq(t, fmt.Sprintf(`{"type":"block","memory_id":"","data":{"height":"9007199254740993","transactions":1,"block_hash":"%s","previous_hash":"%s","block_time":"2025-01-01T00:00:00.000000123Z"}}`, strings.Repeat("AB", 32), strings.Repeat("CD", 32)), strings.TrimPrefix(string(event), "event: block\ndata: "))
+		require.JSONEq(t, fmt.Sprintf(`{"type":"block","memory_id":"","data":{"height":"9007199254740993","transactions":1,"validator_update":true,"block_hash":"%s","previous_hash":"%s","block_time":"2025-01-01T00:00:00.000000123Z"}}`, strings.Repeat("AB", 32), strings.Repeat("CD", 32)), strings.TrimPrefix(string(event), "event: block\ndata: "))
 	case <-time.After(2 * time.Second):
 		t.Fatal("no block notification")
 	}

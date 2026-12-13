@@ -131,12 +131,14 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 			case event := <-client:
 				var frame struct {
 					Data struct {
-						Height       string `json:"height"`
-						Hash         string `json:"block_hash"`
-						Transactions int    `json:"transactions"`
+						Height          string `json:"height"`
+						Hash            string `json:"block_hash"`
+						Transactions    int    `json:"transactions"`
+						ValidatorUpdate bool   `json:"validator_update"`
 					} `json:"data"`
 				}
 				require.NoError(t, json.Unmarshal(bytes.TrimPrefix(event, []byte("event: block\ndata: ")), &frame))
+				require.Equal(t, effective > 0 && frame.Data.Height == fmt.Sprint(effective-2), frame.Data.ValidatorUpdate, "validator update at block %s", frame.Data.Height)
 				if frame.Data.Height != fmt.Sprint(commit.Height) {
 					continue
 				}

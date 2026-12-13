@@ -81,13 +81,15 @@ func streamDashboardBlocks(ctx context.Context, bus *cmttypes.EventBus, events *
 				continue
 			}
 			block := event.Block
-			// Allowlist only the committed header identifiers and count. Do not
-			// serialize transactions, validator details or execution results.
+			// Expose a change flag, never the validator keys, powers or raw results.
 			data := map[string]any{
 				"height":       strconv.FormatInt(block.Height, 10),
 				"transactions": len(block.Txs),
 			}
 			if len(event.BlockID.Hash) == 32 && !block.Time.IsZero() {
+				if len(event.ResultFinalizeBlock.ValidatorUpdates) > 0 {
+					data["validator_update"] = true
+				}
 				data["block_hash"] = event.BlockID.Hash.String()
 				data["block_time"] = block.Time.UTC().Format(time.RFC3339Nano)
 				if len(block.LastBlockID.Hash) == 32 {

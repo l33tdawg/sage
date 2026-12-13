@@ -29,6 +29,14 @@ function rosterTiming(height, committed) {
   return "The block and validator readings are out of step. Choose Refresh now to compare them.";
 }
 
+function compareRoster(target, height) {
+  if (!height) return "No validator list height is available to compare.";
+  if (height === target) return "This list covers the scheduled block.";
+  return BigInt(height) < BigInt(target)
+    ? "The list for #" + height + " is from before the scheduled change."
+    : "The list for #" + height + " is later. Voting power may have changed again.";
+}
+
 function age(ms) {
   if (!Number.isFinite(ms) || ms < 0) return "—";
   const n = Math.floor(ms / 1000);
@@ -284,6 +292,7 @@ function ValidatorList({ rows }) {
 }
 
 export function NodeHealth({
+  targetHeight,
   sse,
   close,
   overview,
@@ -367,6 +376,11 @@ export function NodeHealth({
       <button onClick=${reload}>Refresh now</button>
       <button onClick=${close}>Close</button>
     </header>
+    ${targetHeight && html`<p role="status">
+      Validator change scheduled for #${targetHeight}.
+      ${v ? compareRoster(targetHeight, v.height) : missing(validators)}
+      ${v && "See Quorum and nodes below for voting power."}
+    </p>`}
     <div class="nh-summary">
       <div>
         <strong role="status">${status}</strong>

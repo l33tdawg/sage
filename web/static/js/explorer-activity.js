@@ -39,13 +39,17 @@ function blockHeader(data) {
       !Number.isFinite(Date.parse(stamp)) ||
       new Date(stamp).toISOString().slice(0, 19) !== stamp.slice(0, 19)) return null;
   return { hash: data.block_hash, previous: hash(data.previous_hash) ? data.previous_hash : null,
-    height: data.height, stamp };
+    height: data.height, stamp,
+    // CometBFT applies validator updates two blocks after execution.
+    effective: data.validator_update === true && BigInt(data.height) <= 9223372036854775805n
+      ? String(BigInt(data.height) + 2n) : null };
 }
 
 function blockDetails(block) {
   return html`<details class="mx-live-block">
     <summary>Block details · #${block.height}</summary>
     <dl>
+      ${block.effective && html`<dt>Validator change</dt><dd>Voting power changes at block #${block.effective}.</dd>`}
       <dt>Block time (UTC)</dt><dd><code>${block.stamp}</code></dd>
       <dt>Block hash</dt><dd><code>${block.hash}</code></dd>
       ${block.previous && html`<dt>Previous block hash</dt><dd><code>${block.previous}</code></dd>`}
@@ -60,9 +64,12 @@ function entry(type, event, sequence) {
   const [group, name] = kinds[type];
   let label = name;
   const data = event?.data;
+  let block = null;
   if (type === "block") {
     if (typeof data?.height !== "string" || !/^[1-9]\d{0,18}$/.test(data.height) ||
         !Number.isSafeInteger(data.transactions) || data.transactions < 0) return null;
+    block = blockHeader(data);
+    if (block?.effective) label = "Validator change scheduled for #" + block.effective + " · Block minted";
     label += " · #" + data.height + " · " + data.transactions +
       (data.transactions === 1 ? " transaction" : " transactions");
   }
@@ -73,10 +80,10 @@ function entry(type, event, sequence) {
   }
   const key = type === "remember" && typeof event?.memory_id === "string" &&
     event.memory_id.length <= 128 ? event.memory_id : null;
-  return { group, label, key, sequence, at: new Date(), block: type === "block" ? blockHeader(data) : null, completion: type === "pipeline_complete" };
+  return { group, label, key, sequence, at: new Date(), block, completion: type === "pipeline_complete" };
 }
 
-export function ExplorerActivity({ sse, snapshot, inspect }) {
+export function ExplorerActivity({ sse, snapshot, inspect, checkRoster }) {
   const [rows, publish] = useState([]);
   const [held, hold] = useState(null);
   const [filter, choose] = useState("");
@@ -125,13 +132,20 @@ export function ExplorerActivity({ sse, snapshot, inspect }) {
   const events = held || rows;
   const latest = events[0];
   const pending = (rows[0]?.sequence || 0) - (latest?.sequence || 0);
-  const shown = events.filter(e => !filter || e.group === filter);
+  const shown = events.filter(e => !filter || e.group === filter ||
+    (filter === "Governance" && e.block?.effective));
   const records = new Map(snapshot?.entries?.map(n => [n.id, n]));
   const describe = e => {
     const record = records.get(e.key);
     return record ? "Memory committed · " + filingLabel(record) : e.label;
   };
   function action(e) {
+    if (expanded && e.block?.effective && checkRoster)
+      return html`<button type="button" aria-label=${"Check voting power · #" + e.block.effective}
+        onClick=${event => {
+          event.currentTarget.focus({ preventScroll: true });
+          checkRoster(e.block.effective);
+        }}>Check voting power</button>`;
     const messages = e.group === "Messages";
     if (!expanded || !snapshot || (!messages && !records.has(e.key))) return null;
     const label = messages ? "Search near this time" : "View source trail";

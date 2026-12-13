@@ -1165,6 +1165,7 @@ function ExplorerMap({
   display,
   setupOpen,
   repair,
+  checkRoster,
   paused,
   connect,
   library,
@@ -1200,7 +1201,7 @@ function ExplorerMap({
   }, [forget.refresh, reload]);
   return [
     html`<div class="memory-explorer">
-      ${sse && snapshot !== false && html`<${ExplorerActivity} sse=${sse} snapshot=${snapshot} inspect=${activityInspect} />`}
+      ${sse && snapshot !== false && html`<${ExplorerActivity} checkRoster=${checkRoster} sse=${sse} snapshot=${snapshot} inspect=${activityInspect} />`}
       ${notice}
       ${forget.notice((id) => snapshot?.entries?.some((n) => n.id === id))}
       ${

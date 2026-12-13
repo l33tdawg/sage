@@ -1842,13 +1842,18 @@ test("live block details keep exact ledger time and hashes without inferring mis
     const emit = data => window.feed.dispatchEvent(new MessageEvent("block", {
       data: JSON.stringify({ data: { transactions: 1, ...data } }),
     }));
-    emit({ height: "1" });
+    emit({ height: "1", validator_update: true });
     emit({ height: "2", block_hash: "private-body", block_time: "2026-01-01T00:00:00Z" });
     emit({ height: "3", block_hash: "F".repeat(64), block_time: "2026-02-30T00:00:00Z" });
-    emit({ height: "9007199254740993", block_hash: "AB".repeat(32), previous_hash: "CD".repeat(32),
+    emit({ height: "4", validator_update: "true", block_hash: "AC".repeat(32), block_time: "2026-01-01T00:00:00Z" });
+    emit({ height: "9007199254740993", validator_update: true, block_hash: "AB".repeat(32), previous_hash: "CD".repeat(32),
       block_time: "2026-01-01T00:00:00.123456789Z", txs: ["private-body"] });
   });
-  await expect(feed.locator("li")).toHaveCount(4);
+  await expect(feed.locator("li")).toHaveCount(5);
+  const filter = feed.getByRole("combobox");
+  await filter.selectOption("Governance");
+  await expect(feed.locator("li")).toHaveCount(1);
+  await expect(feed.locator("li")).toContainText("Validator change scheduled for #9007199254740995");
   await expect(feed.locator("details")).toHaveCount(1);
   await expect(feed).not.toContainText(/private-body|FFFF/);
   const summary = feed.locator("summary");
@@ -1856,6 +1861,10 @@ test("live block details keep exact ledger time and hashes without inferring mis
   await summary.press("Enter");
   await expect(feed.locator("code")).toHaveText(["2026-01-01T00:00:00.123456789Z", "AB".repeat(32), "CD".repeat(32)]);
   expect(await feed.locator("ol").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await expect(feed.locator("dd").first()).toContainText("Voting power changes at block #9007199254740995");
+  await filter.selectOption("Chain");
+  await expect(feed.locator("li")).toHaveCount(5);
+  await expect(feed.locator("details[open]")).toHaveCount(1);
   await send("access");
   await expect(feed.locator("details")).toHaveCount(0);
   await expect(feed).not.toContainText("AB".repeat(32));
@@ -5979,6 +5988,35 @@ async function healthPanel(page) {
   const refresh = () => panel.getByRole("button", { name: "Refresh now" }).click();
   return { trigger, panel, data, refresh, send };
 }
+
+test("live validator change compares the scheduled height with fresh voting power", async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 780 });
+  const { panel, data, refresh } = await healthPanel(page);
+  await page.evaluate(() => {
+    window.feed.onopen();
+    window.feed.dispatchEvent(new MessageEvent("block", {
+      data: JSON.stringify({ data: { height: "543", transactions: 0, validator_update: true,
+        block_hash: "AB".repeat(32), block_time: "2026-01-01T00:00:00Z" } }),
+    }));
+  });
+  await page.locator(".mx-live-toggle").press("Enter");
+  const check = page.getByRole("button", { name: "Check voting power · #545" });
+  await check.press("Enter");
+  await expect(panel).toContainText("Validator change scheduled for #545");
+  await expect(panel).toContainText("before the scheduled change");
+  data["chain/validators"].block_height = "545";
+  await refresh();
+  await expect(panel).toContainText("This list covers the scheduled block");
+  data["chain/validators"].block_height = "546";
+  await refresh();
+  await expect(panel).toContainText("Voting power may have changed again");
+  data["chain/validators"] = 403;
+  await refresh();
+  await expect(panel.locator("p[role=status]").first()).not.toContainText("Voting power may have changed again");
+  await expect(panel).not.toContainText("9007199254740997");
+  await page.keyboard.press("Escape");
+  await expect(check).toBeFocused();
+});
 
 test("node health keeps the map date, distinguishes idle from pending and handles disabled federation", async ({
   page,
