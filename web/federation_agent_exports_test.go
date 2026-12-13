@@ -208,8 +208,8 @@ func TestFederatedAgentExportDashboardLifecycleCASAndPolicyFields(t *testing.T) 
 		`"domain_exclusions":[],"expected_revision":2}`
 	rr = agentExportDashboardRequest(t, fixture.h, http.MethodPut, resume, true)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Equal(t, uint8(store.ClearanceTopSecret), fixture.driver.lastMax,
-		"omitting the ceiling must use the documented top-secret default")
+	require.Equal(t, uint8(store.ClearancePublic), fixture.driver.lastMax,
+		"omitting the ceiling must limit the export to public records")
 	require.Equal(t, int64(3), fixture.driver.exports[fixture.ownerID].Revision)
 
 	stale := `{"agent_id":"` + fixture.ownerID + `","state":"paused","expected_revision":1}`

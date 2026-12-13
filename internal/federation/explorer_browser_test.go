@@ -107,7 +107,7 @@ func TestExplorerPairing(t *testing.T) {
 				_, _ = w.Write([]byte(`{"ready":true}`))
 			case p == "/v1/dashboard/federation/join/routes":
 				_, _ = w.Write([]byte(`{"state":"ready","candidates":[{"kind":"direct","ready":true}]}`))
-			case strings.HasPrefix(p, "/v1/dashboard/federation/") || strings.HasPrefix(p, "/ui/") || p == "/v1/dashboard/settings/federation" || p == "/v1/dashboard/auth/check" || p == "/v1/dashboard/memory/graph" || strings.HasSuffix(p, "/lineage"):
+			case strings.HasPrefix(p, "/v1/dashboard/federation/") || strings.HasPrefix(p, "/ui/") || p == "/v1/dashboard/settings/federation" || p == "/v1/dashboard/auth/check" || p == "/v1/dashboard/export" || p == "/v1/dashboard/memory/graph" || strings.HasSuffix(p, "/lineage"):
 				r.ServeHTTP(w, req)
 			default:
 				_, _ = w.Write([]byte(`{}`))

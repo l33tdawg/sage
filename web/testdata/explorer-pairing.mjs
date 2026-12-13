@@ -102,12 +102,26 @@ async function completePairing(host, guest, exchange = transfer) {
   }
   await host.locator(".fed-conn-expand").click();
 }
+async function checkBackup(page, synced) {
+  const body = await page.evaluate(async () => {
+    const response = await fetch("/v1/dashboard/export");
+    if (!response.ok) throw Error("Backup unavailable: " + response.status);
+    return response.text();
+  });
+  const records = body.trim().split("\n").map(line => JSON.parse(line));
+  const contents = records.map(row => row.content);
+  expect(contents).not.toContain("Orchid findings for research");
+  expect(contents.includes("Orchid findings for reports")).toBe(synced);
+}
+
 async function checkSharing(host, guest) {
   const settings = (page) => page.locator(".fed-memory-settings");
   const save = button(host, "Save what I share").first();
   const read = host.getByRole("checkbox", { name: /to read research$/ });
   const copy = host.getByRole("checkbox", { name: /to copy reports$/ });
-  await settings(host).locator("summary").first().click();
+  const overview = host.getByRole("region", { name: "Saved network access" });
+  await expect(overview).toContainText("No direct domain grants");
+  await button(overview, "Manage sharing").click();
   const preview = host.getByRole("region", { name: "Unsaved changes" });
   const filter = host.getByLabel("Filter existing domains");
   await copy.check();
@@ -122,6 +136,7 @@ async function checkSharing(host, guest) {
   await expect(copy).not.toBeChecked();
   await read.check();
   await save.click();
+  await button(host.getByRole("alertdialog"), "Grant access").click();
   await expect(save).toBeDisabled();
   await guest.locator(".fed-conn-expand").click();
   await settings(guest).locator("summary").first().click();
@@ -147,6 +162,7 @@ async function checkSharing(host, guest) {
     host.getByRole("checkbox", { name: /to read reports$/ }),
   ).toBeChecked();
   await save.click();
+  await button(host.getByRole("alertdialog"), "Grant access").click();
   await expect(save).toBeDisabled();
   await expect(settings(host)).toContainText("Saved · sharing paused");
   await refresh();
@@ -164,15 +180,18 @@ async function checkSharing(host, guest) {
   await expect(keep).toBeEnabled();
   await expect(keep).not.toBeChecked();
   await checkpoint("offered");
+  await checkBackup(guest, false);
   await keep.check();
   const subscribe = button(incoming, "Save copy choices").first();
   await subscribe.click();
+  await button(guest.getByRole("alertdialog"), "Start sync").click();
   await expect(subscribe).toBeDisabled();
   await refresh();
   await expect(keep).toBeChecked();
   await expect(read).toBeChecked();
   await expect(copy).toBeChecked();
   await checkpoint("subscribed");
+  await checkBackup(guest, true);
   await button(host, /Pause sharing with/).click();
   await button(host.getByRole("alertdialog"), "Pause sharing").click();
   await expect(button(host, /Resume sharing with/)).toBeVisible();
@@ -217,10 +236,12 @@ async function checkSharing(host, guest) {
   // Revoke with an active subscription, before the next sync tick.
   await copy.check();
   await save.click();
+  await button(host.getByRole("alertdialog"), "Grant access").click();
   await expect(preview).toHaveCount(0);
   await refresh();
   await keep.check();
   await subscribe.click();
+  await button(guest.getByRole("alertdialog"), "Start sync").click();
   await expect(
     incoming.getByRole("region", { name: "Unsaved changes" }),
   ).toHaveCount(0);
@@ -262,6 +283,7 @@ try {
     await expect(button(page, "Connect agent")).toBeFocused();
   }
   await checkpoint("revoked");
+  await checkBackup(guest, true);
   await guest.reload({ waitUntil: "domcontentloaded" });
   await guest
     .locator(".mx-list")
@@ -274,8 +296,7 @@ try {
   await expect(guest.locator(".mx-trail")).toContainText("Filed locally by");
   for (const page of [host, guest]) {
     await page.reload({ waitUntil: "domcontentloaded" });
-    await button(page, "Connect agent").click();
-    await button(page, /Pair independent SAGE networks/).click();
+    await button(page, "Federated networks").click();
   }
   await button(host, /Create a connection code/).click();
   await button(guest, "Pair again…").click();

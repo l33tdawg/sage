@@ -121,6 +121,12 @@ function buildSteps(root, { empty, partial, historical }) {
     "Choose where your tool runs or register a separate identity. After setup, check the agent’s ID and activity. Finishing this tour won’t connect anything.",
     "Open setup",
   );
+  add(
+    "networks",
+    "Share with another network",
+    "Open a connection to see agents on each side. Showing an agent does not share memories. Read lets the other network look things up. Copy lets it keep backups if it agrees to sync.",
+    "Open networks",
+  );
   return steps;
 }
 

@@ -12,8 +12,8 @@ import (
 
 const (
 	// FederatedAgentExposureModeAll advertises every eligible ordinary local
-	// agent to this connection. It is the documented default for a connection
-	// that has never been configured.
+	// agent to this connection. Only legacy connections may rely on this
+	// implicit default. New pairings install an explicit private policy.
 	FederatedAgentExposureModeAll = "all"
 	// FederatedAgentExposureModeSelected advertises exactly the listed agents.
 	FederatedAgentExposureModeSelected = "selected"
@@ -48,7 +48,7 @@ type FederatedAgentExposureBinding = FederatedReaderBinding
 // and it never authorizes delivery (that is the per-agent acceptance switch
 // plus the agent's own deny_federated_pipe capability).
 //
-// An absent row is the documented default: mode=all with Configured=false.
+// An absent row is the legacy default: mode=all with Configured=false.
 type FederatedAgentExposure struct {
 	RemoteChainID string   `json:"remote_chain_id"`
 	PeerAgentID   string   `json:"peer_agent_id"`
@@ -181,7 +181,7 @@ func (s *SQLiteStore) requireFederatedAgentExposureSyncControl(
 	}
 }
 
-// GetFederatedAgentExposure returns the configured policy, or the documented
+// GetFederatedAgentExposure returns the configured policy, or the legacy
 // default (mode=all, Configured=false) when this connection has never been
 // configured. A stored row whose frozen generation no longer matches the live
 // agreement fails closed rather than silently re-applying an operator's old

@@ -89,6 +89,13 @@ func (f *ExplorerRecords) Check(t *testing.T, ctx context.Context, stage string)
 	t.Log("Record checks:", stage)
 	source, dest := f.host.syncStore(), f.guest.syncStore()
 	chain := f.host.localChainID
+	if stage == "paired" || stage == "repaired" {
+		for _, pair := range [][2]*Manager{{f.host, f.guest}, {f.guest, f.host}} {
+			policy, err := pair[0].GetFederatedAgentExposure(ctx, pair[1].localChainID)
+			require.NoError(t, err)
+			require.Equal(t, store.FederatedAgentExposureModeNone, policy.Mode)
+		}
+	}
 	if stage == "resubscribed" || stage == "repaired" {
 		published, err := source.GetDirectionalSyncDomains(ctx, f.guest.localChainID, store.SyncDirectionLocalPublish)
 		require.NoError(t, err)

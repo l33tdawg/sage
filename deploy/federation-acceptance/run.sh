@@ -175,6 +175,16 @@ if [ "$MODE" = full ]; then
   agent_b=$(jfield "$status_b" agent_id)
 
   phase "explicitly add reciprocal Mynah agents to this federation"
+  # Memory export is not directory visibility. Expose only the two test
+  # companions for the friendly-name messaging journey, never future agents.
+  select_companion() {
+    endpoint="/v1/dashboard/federation/connections/$2/agent-exposure"
+    current=$(api "$1" GET "$endpoint")
+    selection=$(node -e 'process.stdout.write(JSON.stringify({mode:"selected",agent_ids:[process.argv[1]],expected_revision:Number(process.argv[2])}))' "$3" "$(jfield "$current" exposure.revision)")
+    api "$1" PUT "$endpoint" "$selection" >/dev/null
+  }
+  select_companion node-a "$chain_a" "$agent_a"
+  select_companion node-b "$chain_b" "$agent_b"
   exports_a=$(api node-a GET "/v1/dashboard/federation/connections/$chain_a/agent-exports")
   exports_b=$(api node-b GET "/v1/dashboard/federation/connections/$chain_b/agent-exports")
   rev_a=$(node -e 'const x=JSON.parse(process.argv[1]); const a=(x.exports||[]).find(v=>v.local_agent_id===process.argv[2]); process.stdout.write(String(a?a.revision:0))' "$exports_a" "$agent_a")

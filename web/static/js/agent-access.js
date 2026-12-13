@@ -1,3 +1,4 @@
+import { AccessGuide, classifications } from "./access-guide.js";
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { reviewLink } from "./pending-agents.js";
 import { fetchAppV23Access } from "./api.js";
@@ -192,7 +193,7 @@ function Policy({ id }) {
                     <dt>Profile</dt>
                     <dd>${policy.profile}</dd>
                     <dt>Clearance</dt>
-                    <dd>Level ${policy.clearance}</dd>
+                    <dd>Level ${policy.clearance} · ${classifications[policy.clearance]}</dd>
                     <dt>Home domain</dt>
                     <dd>${policy.home}</dd>
                   </dl>
@@ -203,7 +204,8 @@ function Policy({ id }) {
                   <${LocalGroups}
                     groups=${policy.groups}
                     profile=${policy.profileKey}
-                  />`
+                  />
+                  <${AccessGuide} />`
               }
               <a
                 href=${policy.pending ? reviewLink(id) : "#" + accessControlHash({ item: id })}

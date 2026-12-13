@@ -510,6 +510,7 @@ test("task tour stays local, restores focus and opens ownership only on request"
     "Find the conversation",
     "Plan a task",
     "Connect an agent",
+    "Share with another network",
   ]) {
     await expect(dialog.getByRole("heading")).toHaveText(title);
     const card = await dialog.locator(".mx-coach").boundingBox();
@@ -546,7 +547,7 @@ test("tour respects a filtered historical selection", async ({ page }) => {
   await dialog.getByText("Next").click();
   await expect(dialog).toContainText("Return to the present");
   await dialog.getByText("Next").click();
-  await expect(dialog).toContainText("4 of 5");
+  await expect(dialog).toContainText("4 of 6");
   await dialog.getByText("Focus search").click();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("Atlas");
@@ -5506,6 +5507,13 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   await page.locator(".fed-memory-settings > summary").click();
   await page.getByLabel("Allow South to read review").check();
   await button("Save what I share").click();
+  const grantReview = page.getByRole("alertdialog");
+  await expect(grantReview).toContainText("South (south)");
+  await expect(grantReview).toContainText("review · Read");
+  await grantReview.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByLabel("Allow South to read review")).toBeChecked();
+  await button("Save what I share").click();
+  await button("Grant access").click();
   await expect(
     page.getByText(/Could not confirm the saved permissions/),
   ).toBeVisible();
@@ -5514,6 +5522,7 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   await page.getByRole("tab", { name: /What I receive/ }).click();
   await page.getByLabel(/Save synchronized copies of shared/).check();
   await button("Save copy choices").click();
+  await button("Start sync").click();
   await expect(
     page.getByText(/Could not confirm the saved copy choices/),
   ).toBeVisible();

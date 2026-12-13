@@ -634,7 +634,7 @@ func (m *Manager) hostConfirm(sessionID string, certSPKI, guestSig, guestAckSig 
 		return m.undoPartialHostConfirmLocked(sessionID, ctx, "host seed commit failed", sErr)
 	}
 	if ss := m.syncStore(); ss != nil {
-		if aErr := ss.ActivateSyncControl(context.Background(), ctx.GuestChain, epoch); aErr != nil {
+		if aErr := ss.ActivatePrivateSyncControl(context.Background(), ctx.GuestChain, epoch); aErr != nil {
 			return m.undoPartialHostConfirmLocked(sessionID, ctx, "sync control activation failed", aErr)
 		}
 	}
@@ -1613,7 +1613,7 @@ func (m *Manager) GuestConfirmAs(
 				return "", fmt.Errorf("federation seed persistence failed; agreement rolled back: %w", sErr)
 			}
 			if ss := m.syncStore(); ss != nil {
-				if activateErr := ss.ActivateSyncControl(context.Background(), d.hostChain, epoch); activateErr != nil {
+				if activateErr := ss.ActivatePrivateSyncControl(context.Background(), d.hostChain, epoch); activateErr != nil {
 					_, _ = m.revokeAgreementLockedAs(controlActorID, d.hostChain)
 					return "", fmt.Errorf("sync controller activation failed; agreement rolled back: %w", activateErr)
 				}

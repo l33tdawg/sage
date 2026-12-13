@@ -9,14 +9,17 @@ export async function visibilityFixtureModule() {
     const start = app.indexOf('function fedCatalogMap(');
     const end = app.indexOf('\nfunction FederationWarmup(', start);
     return `
+import { AccessGuide, classifications } from '/ui/js/access-guide.js';
 import * as directory from '/ui/js/federation-directory.js';
 import { federationPeerAgentCompatibility } from '/ui/js/federation-peer-capabilities.js';
 const { FederationDirectory, stageFederationDomains } = directory;
 const html = window.html = htm.bind(preact.h);
 const { useState, useEffect, useRef } = preactHooks;
 const icons = {};
+const HelpTip = () => null;
 const showToast = () => {};
-const showConfirmation = async () => true;
+window.reviews = [];
+const showConfirmation = async message => { window.reviews.push(message); return !window.cancelReview; };
 const id = letter => letter.repeat(64);
 const agent = (letter, name, provider = 'codex') => ({ agent_id: id(letter), name, registered_name: provider + '/' + name.toLowerCase(), provider, status: 'active' });
 const agents = [agent('a', 'Sage'), agent('b', 'Research'), agent('c', 'Quiettype', 'claude-code')];
@@ -31,7 +34,7 @@ let exposure = { mode: initialMode, agent_ids: initialMode === 'selected' ? [id(
 window.exposureRequests = [];
 window.rejectSave = false;
 window.visibilityRefreshes = 0;
-const fedAgentExposureGet = async () => { window.visibilityRefreshes++; return { exposure, agents }; };
+const fedAgentExposureGet = async () => { window.visibilityRefreshes++; return { remote_chain_id: 'amy-chain', exposure, agents }; };
 const fedAgentExposureSet = async (chain, body) => {
     window.exposureRequests.push({ chain, ...body });
     if (window.rejectSave || body.agent_ids.includes(stale.agent_id)) {
@@ -41,7 +44,7 @@ const fedAgentExposureSet = async (chain, body) => {
     }
     if (body.expected_revision !== exposure.revision) throw new Error('Stale revision');
     exposure = { ...body, revision: exposure.revision + 1, configured: true };
-    return { exposure };
+    return { remote_chain_id: chain, exposure };
 };
 const fetchAgents = async () => ({ agents: [...agents, stale] });
 const fedShareableDomains = async () => ({ domains: [{ domain: 'research', can_share: true }] });
@@ -51,7 +54,12 @@ const fedSyncStatus = async () => ({});
 const fedAgentExportsGet = async () => ({ exports: [] });
 const fedReaderRestrictionsGet = async () => ({ restrictions: [] });
 const contacts = agents.map(item => ({ ...item, display_name: item.name, available: true, accepting: true, address: item.agent_id + '@home' }));
-const fedPipeContactsGet = async () => ({ local_node_contacts: { contacts: exposure.mode === 'none' ? [] : contacts.filter(item => exposure.mode === 'all' || exposure.agent_ids.includes(item.agent_id)).slice(0, 20) }, local_contacts: { contacts: [] }, remote_known: true, remote_contacts: { contacts: [{ ...contacts[0], display_name: 'Amy helper', address: id('d') + '@amy' }] } });
+window.exportsSent = [];
+const fedAgentExportSet = async (chain, body) => {
+    window.exportsSent.push({ chain, ...body });
+    return { export: { local_agent_id: body.agent_id, ...body } };
+};
+const fedPipeContactsGet = async () => ({ agent_owned_shareable_domains: ['design.mobile'], local_node_contacts: { contacts: exposure.mode === 'none' ? [] : contacts.filter(item => exposure.mode === 'all' || exposure.agent_ids.includes(item.agent_id)).slice(0, 20) }, local_contacts: { contacts: contacts.filter(a => window.exportsSent.some(x => x.agent_id === a.agent_id)) }, remote_known: true, remote_contacts: { contacts: [{ ...contacts[0], display_name: 'Amy helper', address: id('d') + '@amy' }] } });
 ${app.slice(start, end)}
 preact.render(html\`<\${FedPermissionsPanel}
     conn=\${{ remote_chain_id: 'amy-chain', peer_name: 'Aimee MAir', local_role: new URLSearchParams(location.search).get('role') || 'host' }}
@@ -67,7 +75,7 @@ async function openVisibility(page, mode = 'none', extraQuery = '') {
         if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/ui/css/sage.css"></head><body><main class="fed-page" style="max-width:1100px;margin:24px auto;padding:16px" id="fixture"></main><script src="/ui/js/vendor/preact.umd.js"></script><script src="/ui/js/vendor/preact.hooks.umd.js"></script><script src="/ui/js/vendor/htm.umd.js"></script><script type="module" src="/fixture.js"></script></body></html>` });
         if (pathname === '/fixture.js') return route.fulfill({ contentType: 'application/javascript', body: module });
         const relative = pathname.replace(/^\/ui\//, '');
-        if (!/^(js\/vendor\/(preact\.umd|preact\.hooks\.umd|htm\.umd)\.js|js\/federation-(directory|peer-capabilities)\.js|css\/sage\.css)$/.test(relative)) return route.abort();
+        if (!/^(js\/vendor\/(preact\.umd|preact\.hooks\.umd|htm\.umd)\.js|js\/(access-guide|federation-directory|federation-peer-capabilities)\.js|css\/sage\.css)$/.test(relative)) return route.abort();
         return route.fulfill({ contentType: relative.endsWith('.css') ? 'text/css' : 'application/javascript', body: await readFile(path.resolve('web/static', relative)) });
     });
     await page.goto('http://federation-visibility.test/?mode=' + mode + extraQuery);
@@ -168,4 +176,33 @@ test('searching the full roster preserves agents beyond the bounded contact page
     const expected = await page.evaluate(() => window.fixtureRoster.filter(agent => agent.name !== 'Helper 72').map(agent => agent.agent_id).sort());
     expect(await page.evaluate(() => window.exposureRequests[0].agent_ids)).toEqual(expected);
     await expect(page.getByRole('switch')).not.toBeChecked();
+});
+
+test('visibility for future agents requires review and cancellation changes nothing', async ({ page }) => {
+    await openVisibility(page, 'none');
+    await page.evaluate(() => { window.cancelReview = true; });
+    await page.getByRole('button', { name: 'Show all agents' }).click();
+    const save = page.getByRole('button', { name: 'Save visibility' });
+    await save.click();
+    await expect.poll(() => page.evaluate(() => window.reviews[0])).toContain('including agents added later');
+    expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(save).toBeDisabled();
+    await expect(page.locator('.fed-directory')).toContainText('All agents hidden');
+});
+
+test('visibility and domain drafts stay separate from an agent export with a public default', async ({ page }) => {
+    await openVisibility(page, 'none');
+    await page.getByRole('button', { name: 'Manage sharing' }).click();
+    await page.getByLabel('Allow Aimee MAir to read research').check();
+    const level = page.getByLabel('Highest classification for this export');
+    await expect(level).toHaveValue('0');
+    await level.selectOption('2');
+    await page.getByLabel('Share an agent’s owned memory').selectOption('a'.repeat(64));
+    await expect.poll(() => page.evaluate(() => window.exportsSent)).toHaveLength(1);
+    expect(await page.evaluate(() => window.exportsSent[0])).toMatchObject({ chain: 'amy-chain', agent_id: 'a'.repeat(64), max_classification: 2 });
+    expect(await page.evaluate(() => window.reviews[0])).toContain('Confidential');
+    await expect(level).toHaveValue('0');
+    await expect(page.getByRole('region', { name: 'Unsaved changes' })).toContainText('research');
+    expect(await page.evaluate(() => window.exposureRequests)).toEqual([]);
 });

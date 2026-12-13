@@ -468,14 +468,16 @@ function TrailBody({
               </h3>
               ${data.copy_origin.task_copy && html`<p>This copy can’t be claimed here. Use the original memory ID on the source network to check assignments, handoffs and messages.</p>`}
               <dl>
-                <dt>Source chain</dt>
+                <dt>Original on their network</dt>
                 <dd>${data.copy_origin.chain_id}</dd>
                 <dt>Original memory ID</dt>
                 <dd>${data.copy_origin.memory_id}</dd>
+                <dt>Copy on this network</dt>
+                <dd>${n.id}</dd>
               </dl>
               <small
-                >This node retained a copy. Its status and signing identities
-                are local. The source may have changed or disconnected.</small
+                >The original belongs to the other network. Changes here do not
+                edit it. This copy can remain in local backups after sync stops.</small
               >
             </section>`)
       }

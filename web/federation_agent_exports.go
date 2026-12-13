@@ -89,7 +89,7 @@ func (h *DashboardHandler) handleFedAgentExportsPut(w http.ResponseWriter, r *ht
 			return
 		}
 	}
-	maxClassification := uint8(store.ClearanceTopSecret)
+	maxClassification := uint8(store.ClearancePublic)
 	if req.MaxClassification != nil {
 		maxClassification = *req.MaxClassification
 	}

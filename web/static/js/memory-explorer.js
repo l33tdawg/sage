@@ -1,13 +1,13 @@
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
-import { Connections } from "./memory-connections.js?v=7";
+import { Connections } from "./memory-connections.js?v=8";
 import { linksFrom, ThreadRail, ThreadPath } from "./memory-thread.js?v=1";
 import { DomainBrowser, domainIndex } from "./memory-domains.js?v=2";
-import { ExplorerTour } from "./memory-tour.js?v=2";
+import { ExplorerTour } from "./memory-tour.js?v=3";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
 import { TaskBoard } from "./task-board.js?v=1";
-import { SourceTrail } from "./memory-lineage.js?v=2";
+import { SourceTrail } from "./memory-lineage.js?v=3";
 import { MemoryTags } from "./memory-tags.js?v=1";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
@@ -159,6 +159,7 @@ const symbols = {
   messages: "M5 4h14q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 2-2z M8 9h8 M8 13h5",
   tasks: "M4 4h16v16H4z M8 12l3 3 5-6",
   add: "M5 12h14M12 5v14",
+  networks: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M2 12h20 M12 2q-9 10 0 20 M12 2q9 10 0 20",
   agents:
     "M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20v-1a7 5 0 0 1 14 0v1 M17 5q6 3 0 6 M18 14q4 1 4 6",
   sources: "M4 3h12l4 4v14H4z M14 3v6h6 M8 12h8 M8 16h6",
@@ -629,11 +630,23 @@ function Workspace({
             ${icon("agents")}Agent connections
           </button>
           <button
-            ref=${setupButton}
+            data-tour="networks"
+            data-tooltip="Connect an independent network, choose which agents it can find and review memory sharing in both directions."
+            onClick=${(event) => {
+              setPlay(false);
+              event.currentTarget.focus({ preventScroll: true });
+              setupButton.current = "networks";
+              connect(null, "federation");
+            }}
+          >
+            ${icon("networks")}Federated networks
+          </button>
+          <button
             data-tour="connect"
             onClick=${(event) => {
               setPlay(false);
               event.currentTarget.focus({ preventScroll: true });
+              setupButton.current = "connect";
               connect(cut === null ? () => inspect("verify") : null);
             }}
           >
@@ -1087,7 +1100,7 @@ function ExplorerMap({
     if (!returnToSetup.current || snapshot === null) return;
     returnToSetup.current = false;
     if (document.activeElement === document.body)
-      setupButton.current?.focus({ preventScroll: true });
+      document.querySelector(`.memory-explorer [data-tour="${setupButton.current}"]`)?.focus({ preventScroll: true });
   }, [setupOpen, snapshot]);
   const { notice, modal } = useHistoricalRepair(sse, repair, reload);
   useLayoutEffect(() => {

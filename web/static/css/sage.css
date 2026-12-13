@@ -4153,6 +4153,8 @@ input[type="range"]::-moz-range-thumb {
     animation: fade-in 0.15s ease-out;
 }
 .cerebrum-confirm-dialog {
+    max-height: 90vh;
+    overflow: auto;
     width: min(100%, 460px);
     padding: 28px;
     border: 1px solid var(--border);
@@ -5374,6 +5376,20 @@ input[type="range"]::-moz-range-thumb {
 .fed-conn-chev { color: var(--text-muted); font-size: 11px; margin-left: 6px; }
 .fed-conns-explain { font-size: 12.5px; line-height: 1.5; margin-bottom: 12px; }
 .fed-permissions-panel { padding: 14px; background: var(--surface-inset, rgba(127,127,127,0.05)); border-radius: var(--radius); margin: 4px 0 14px; }
+.fed-access-overview, .access-guide {
+    border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    margin: 12px 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.access-guide summary { cursor: pointer; font-weight: 600; }
+.access-guide h4 { margin: 14px 0 4px; }
+.access-guide ol { padding-left: 24px; }
+.fed-access-overview > h4 { margin: 0; }
+.fed-access-overview > code { font-size: 12px; color: var(--text-muted); }
+.fed-access-lanes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.fed-access-lanes > div { display: flex; flex-direction: column; align-items: start; min-width: 0; gap: 8px; }
+.fed-access-list { width: 100%; max-height: 12rem; overflow: auto; margin-bottom: auto; }
+.fed-access-list > div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--border); padding: 5px 0; }
+.fed-access-list span { text-align: right; }
 .fed-permissions-intro { font-size: 12.5px; line-height: 1.55; padding: 10px 12px; margin-bottom: 12px; color: var(--text-muted); background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.28); border-radius: var(--radius); }
 .fed-permissions-intro strong { color: var(--text); }
 .fed-perm-pause-note {

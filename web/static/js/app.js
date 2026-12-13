@@ -1,3 +1,4 @@
+import { AccessGuide, classifications } from "./access-guide.js";
 import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
 import { ImportReview, RestoreSummary, validRestore } from './import-review.js?v=3';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
@@ -8,7 +9,7 @@ import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
-import { MemoryExplorer } from './memory-explorer.js?v=9';
+import { MemoryExplorer } from './memory-explorer.js?v=10';
 import { Evidence, TaskCardContext, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
@@ -6985,7 +6986,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ? 'Your Synaptic Ledger is encrypted on this computer, but the downloaded file will not be encrypted. '
             : '';
         const confirmed = await showConfirmation(
-            `${encryptionNote}The file contains a readable copy of your active memories. Memories you chose to forget are not included. Restoring creates new submissions under the importing account. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
+            `${encryptionNote}The file contains a readable copy of your active memories, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included. Restoring creates new submissions under the importing account. It does not restore the link to the original network. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
             { title: 'Download memory backup?', confirmLabel: 'Download unencrypted backup' }
         );
         if (!confirmed) return;
@@ -7384,7 +7385,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         </p>
                         <details class="settings-recovery-guide">
                             <summary>How do I keep task history and messages?</summary>
-                            <p>For recovery of this same node, make a full backup while SAGE is stopped. It keeps the original IDs, assignments, acknowledgments, messages and chain history.</p>
+                            <p>For recovery of this same node, make a full backup while SAGE is stopped. It keeps the original IDs, assignments, acknowledgments, messages and chain history. It also preserves where synchronized copies came from.</p>
                             <p>The memory download above excludes that history, trusted connections, sharing groups, access rules, AI-tool credentials and settings.</p>
                             <p>Ask your administrator to stop SAGE and run <code>sage-gui backup --full</code> on the node. The archive includes private keys and is unencrypted. Keep it on encrypted storage and never upload it to Import.</p>
                         </details>
@@ -14478,7 +14479,7 @@ function ExplorerPage({ sse, panelOpen }) {
     }, [sse]);
     return html`
         <${TaskCardContext.Provider} value=${record => html`<${TasksPage} sse=${sse} focusRecord=${record} />`}>
-        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${check => setSetup({ view: 'choose', check })} initial=${initial}
+        <${MemoryExplorer} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${(check, view = 'choose') => setSetup({ view, check })} initial=${initial}
             renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
             library=${filters => { setInitial(filters); setLibrary(true); }} />
         </${TaskCardContext.Provider}>
@@ -14611,7 +14612,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
         ['flow2', 'Tool on another computer', 'Connect a remote app to this SAGE node over your network or HTTPS.', icons.federation],
         ...(onEnroll ? [['enroll', 'Register a named agent', 'Create a separate identity, then review its registration in Agents.', icons.tasks]] : []),
         ...(onCheck ? [['pending', 'Review pending registrations', 'Check the exact identity of an agent waiting for approval.', icons.access]] : []),
-        ...(onFederate ? [['federation', 'Pair independent SAGE networks', 'Review trusted connections or compare codes with another operator. Agents can message each other. Memory sharing is separate.', icons.federation]] : []),
+        ...(onFederate ? [['federation', 'Pair independent SAGE networks', 'Review trusted connections or compare codes with another operator. Choose visible agents and memory access separately.', icons.federation]] : []),
         ['flow3', 'Add a SAGE node', 'Join another computer running SAGE to this network.', icons.network],
     ];
     function choose(key) {
@@ -16733,7 +16734,7 @@ function FedCodeCompare({ title, instruction, expectedCode, confirmLabel, onConf
             <strong>${peerName}</strong>
             ${peerID && html`<span class="muted">Network id: <code>${peerID}</code></span>`}
         </div>`}
-        ${trustOnly && html`<p class="fed-compare-trust">This establishes trust only; no domains are shared yet. You choose access after connecting.</p>`}
+        ${trustOnly && html`<p class="fed-compare-trust">This establishes trust only; no domains are shared yet. Your agents start hidden. You choose access after connecting.</p>`}
         <p class="fed-compare-instr">${instruction}</p>
         ${tier4 && html`<div class="fed-tier4-note">No camera or shared screen? This spoken-code compare is your ONLY safety check - say it out loud on a call you placed to someone you trust, and only continue if it matches exactly.</div>`}
         <details class="fed-why-code">
@@ -17092,7 +17093,7 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
         ${step === 'done' && html`<div class="fed-step fed-done">
             <div class="fed-done-check">✓</div>
             <h2>You're connected to ${(scan && scan.host_name) || 'the other SAGE'}</h2>
-            <p class="muted">Your agents can discover and message each other automatically when both SAGEs support automatic node messaging. No memory domains are shared by connecting. Open the agent directory to check both sides, then optionally configure Read or Copy.</p>
+            <p class="muted">Your agents start hidden. Choose which agents to show in Your agents, then save visibility. Each side chooses independently. No memory domains are shared by connecting.</p>
             <button class="btn btn-primary" onClick=${onExit}>Explore federation</button>
         </div>`}
 
@@ -17377,7 +17378,7 @@ function HostJoinWizard({ onExit }) {
             <div class="fed-done-check">✓</div>
             <h2>Connected to ${(view && view.guest_name) || 'the other SAGE'}</h2>
             <h3>Trust is established</h3>
-            <p class="muted">Your agents can discover and message each other automatically when both SAGEs support automatic node messaging. No memory domains are shared by connecting. Open the agent directory to check both sides, then optionally configure Read or Copy.</p>
+            <p class="muted">Your agents start hidden. Choose which agents to show in Your agents, then save visibility. Each side chooses independently. No memory domains are shared by connecting.</p>
             <button class="btn btn-primary" onClick=${onExit}>Explore federation</button>
         </div>`}
 
@@ -17492,21 +17493,17 @@ function normalizeFedPipeContactGrant(value) {
     };
 }
 
-// Agent discovery (messaging) exposure for one connection. An unconfigured
-// connection reports mode "all", which is the shipped default, so the UI can
-// render the true posture instead of assuming the operator narrowed it.
-function normalizeFedAgentExposure(value) {
-    const exposure = value && typeof value === 'object' ? value : {};
-    const mode = ['all', 'selected', 'none'].includes(exposure.mode) ? exposure.mode : 'all';
-    const agentIDs = Array.isArray(exposure.agent_ids)
-        ? exposure.agent_ids.map(id => String(id || '').trim().toLowerCase()).filter(Boolean)
-        : [];
-    return {
-        mode,
-        agent_ids: agentIDs,
-        revision: Number(exposure.revision || 0),
-        configured: exposure.configured === true,
-    };
+// A legacy peer may explicitly report "all". Missing or malformed policy
+// is never evidence that the operator chose to show every agent.
+function normalizeFedAgentExposure(response, chain) {
+    const exposure = response?.exposure;
+    if (response?.remote_chain_id !== chain || !exposure ||
+        !['all', 'selected', 'none'].includes(exposure.mode) ||
+        !Number.isSafeInteger(exposure.revision) || exposure.revision < 0) return null;
+    const ids = exposure.agent_ids ?? [];
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) ||
+        new Set(ids).size !== ids.length || (ids.length > 0) !== (exposure.mode === 'selected')) return null;
+    return { mode: exposure.mode, agent_ids: [...ids].sort(), revision: exposure.revision, configured: exposure.configured === true };
 }
 
 // The ordinary endpoint is an authoritative but bounded sample. Exact agent
@@ -17580,7 +17577,7 @@ function SharingChanges({ before, after, copies = false, discard, busy }) {
 
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
-function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, localName }) {
+function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
     const chain = conn.remote_chain_id;
     const peerName = conn.peer_name || 'Other SAGE';
     const automaticNodeMessaging = connectionStatus ? (connectionStatus.capabilities || []).includes('federated-node-messaging-v1') : null;
@@ -17604,7 +17601,9 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 	const [pipeContactPolicyBlock, setPipeContactPolicyBlock] = useState(null);
 	const [localAgentDirectory, setLocalAgentDirectory] = useState(null);
 	const [localAgentDirectoryErr, setLocalAgentDirectoryErr] = useState('');
-	const [selectedLocalAgentID, setSelectedLocalAgentID] = useState('');
+	const [exportLevel, setExportLevel] = useState(0);
+    const settingsRef = useRef(null);
+    const [selectedLocalAgentID, setSelectedLocalAgentID] = useState('');
 	const [agentExports, setAgentExports] = useState({});
 	const [agentExposure, setAgentExposure] = useState(null);
 	const [exposureAgents, setExposureAgents] = useState(null);
@@ -17727,10 +17726,10 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			} else errors.push('reader restrictions: unavailable');
 			if (exposureResult.status === 'fulfilled') {
 				const result = exposureResult.value || {};
-				const next = normalizeFedAgentExposure(result.exposure);
+				const next = normalizeFedAgentExposure(result, chain);
 				setAgentExposure(next);
 				setExposureAgents(Array.isArray(result.agents) ? result.agents : null);
-				setExposureErr(Array.isArray(result.agents) ? '' : 'Update this SAGE to load eligible agents for visibility controls.');
+				setExposureErr(next && Array.isArray(result.agents) ? '' : 'Could not verify agent visibility. Refresh this connection.');
 			} else {
 				setAgentExposure(null); setExposureAgents(null);
 				setExposureErr('Agent visibility could not be loaded. Refresh this connection and try again.');
@@ -17934,6 +17933,12 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 
     const save = async () => {
         if (pipeContactMutationRef.current || pipeContactLookupBusy) return;
+        const expanded = fedPermissionSnapshot(draft).filter(p =>
+            !saved[p.domain]?.read || (p.copy && !saved[p.domain]?.copy));
+        if (expanded.length && !await showConfirmation(
+            `${peerName} (${chain}) can grant its agents access to these domains and their current and future subdomains:\n\n${expanded.map(p => p.domain + (p.copy ? ' · Read + Copy' : ' · Read')).join('\n')}\n\nThis is network access, not a grant to one person. Domain grants are independent of agent export limits. ${expanded.some(p => p.copy) ? 'If they accept Copy, they can keep and back up synced records even after revocation.' : 'Read allows live lookup only.'}`,
+            { title: 'Extend network access?', confirmLabel: 'Grant access' }
+        )) return;
         const enabledWorkRequests = localPipeContacts && Array.isArray(localPipeContacts.contacts)
             ? localPipeContacts.contacts.filter(contact => contact && contact.accepting === true).length
             : 0;
@@ -18008,6 +18013,11 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     };
 
     const saveSubscriptions = async () => {
+        const additions = subscribeDraft.filter(d => !retained.has(d));
+        if (additions.length && !await showConfirmation(
+            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}\n\nThis SAGE will store synchronized copies and can include them in backups. The source owns the originals. Stopping sync will not erase existing copies or backups.`,
+            { title: 'Keep copies on this SAGE?', confirmLabel: 'Start sync' }
+        )) return;
         setSyncBusy(true); setSyncSaveErr('');
         try {
             const response = await fedSyncSet(chain, subscribeDraft);
@@ -18063,9 +18073,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		}
 	};
 
-	// Agent discovery is a live switch, not a draft: every change commits
-	// under the revision-bound connection policy the moment it is made, so
-	// there is no Save button to hunt for and no "Saved" state to decode.
 	// The complete roster comes from the exposure endpoint's consensus eligibility
 	// checks. General registry rows and exposure-filtered pages are not sufficient.
 	const applyAgentExposure = async (mode, agentIDs) => {
@@ -18075,13 +18082,22 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		const ids = canonicalMode === 'selected' ? Array.from(new Set(agentIDs)).slice().sort() : [];
 		setExposureBusy(true); setExposureErr('');
 		try {
-			const response = await fedAgentExposureSet(chain, {
+			if (canonicalMode === 'all' && !await showConfirmation(
+                `${peerName} (${chain}) will be able to find every eligible agent, including agents added later. For a fixed list, cancel and select individual agents instead. This does not grant memory access.`,
+                { title: 'Include future agents?', confirmLabel: 'Show current and future agents' }
+            )) return;
+            const response = await fedAgentExposureSet(chain, {
 				mode: canonicalMode,
 				agent_ids: ids,
 				expected_revision: Number(agentExposure.revision || 0),
 			});
-			const next = normalizeFedAgentExposure(response && response.exposure);
+			const next = normalizeFedAgentExposure(response, chain);
+            if (!next || next.mode !== canonicalMode || next.revision <= agentExposure.revision ||
+                JSON.stringify(next.agent_ids) !== JSON.stringify(ids)) {
+                throw new Error('Could not verify saved visibility. Refresh this connection.');
+            }
 			setAgentExposure(next);
+            onVisibility?.(next);
 			showToast(`Agent visibility saved for ${peerName}`, 'success');
 			return true;
 		} catch (e) {
@@ -18099,7 +18115,9 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		try {
 			const response = await fedAgentExposureGet(chain);
 			if (!Array.isArray(response.agents)) throw new Error('Update this SAGE to load eligible agents for visibility controls.');
-			setAgentExposure(normalizeFedAgentExposure(response.exposure));
+			const next = normalizeFedAgentExposure(response, chain);
+            if (!next) throw new Error('Could not verify agent visibility.');
+            setAgentExposure(next);
 			setExposureAgents(response.agents);
 			setExposureErr('');
 		} catch (e) { setExposureErr(String(e.message || e)); }
@@ -18111,7 +18129,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		if (!currentExport || currentExport.state !== 'active' || busy || pipeContactMutationRef.current) return;
 		const label = contact.display_name || contact.handle || 'this agent';
 		if (!await showConfirmation(
-			`Stop sharing ${label}’s owned memory with ${peerName}? This removes the Read access granted by this export.${automaticNodeMessaging ? ' Automatic discovery and messaging remain available.' : ' This older peer also relies on the export for this agent’s messaging route.'} Other explicit domain grants still apply.`,
+			`Stop sharing ${label}’s owned memory with ${peerName}? This removes the Read access granted by this export.${automaticNodeMessaging ? ' Your separate agent visibility settings still apply.' : ' This older peer also relies on the export for this agent’s messaging route.'} Other explicit domain grants still apply.`,
 			{ title: 'Stop sharing owned memory?', confirmLabel: 'Stop sharing', tone: 'danger' }
 		)) return;
 		pipeContactMutationRef.current = true;
@@ -18215,22 +18233,14 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 					return;
 				}
 				if (!await showConfirmation(
-					`Sharing ${selectedName} will add ${ownedDomains.length} owned ${ownedDomains.length === 1 ? 'domain' : 'domains'} to this connection.${dirty ? ' Your pending domain changes will be saved too.' : ''}`,
-					{ title: 'Share owned memory?', confirmLabel: 'Share memory', tone: 'primary' }
+					`${peerName} (${chain}) can read eligible memories owned by ${selectedName} (${agentID}) through ${classifications[exportLevel]}. This covers its owned domains and future children, subject to existing exclusions. It also exposes the agent’s messaging identity.\n\n${ownedDomains.join('\n')}\n\nSeparate domain grants may allow more access. No other drafts will be saved.`,
+					{ title: 'Share owned memory?', confirmLabel: 'Share memory' }
 				)) return;
-				setPipeContactLookupStatus(`Exporting ${selectedName}'s ${ownedDomains.length} owned ${ownedDomains.length === 1 ? 'domain' : 'domains'}…`);
-				if (dirty) {
-					const response = await fedPermissionsSet(chain, fedPermissionSnapshot(draft));
-					const updatedPermissions = confirmedSharing(response, chain, draft);
-					setSaved(updatedPermissions); setDraft(updatedPermissions);
-					setAlignmentPending(false);
-					if (Array.isArray(response && response.remote_permissions)) setRemote(normalizeFedPermissionList(response.remote_permissions));
-				}
 				const currentExport = agentExports[agentID];
 				const exportResponse = await fedAgentExportSet(chain, {
 					agent_id: agentID,
 					state: 'active',
-					max_classification: 4,
+					max_classification: exportLevel,
 					domain_exclusions: currentExport && Array.isArray(currentExport.domain_exclusions) ? currentExport.domain_exclusions : [],
 					expected_revision: Number(currentExport && currentExport.revision || 0),
 				});
@@ -18266,6 +18276,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			setPipeContactErr(String(e.message || e));
 		} finally {
 			setSelectedLocalAgentID('');
+			setExportLevel(0);
 			setPipeContactLookupBusy(false);
 		}
 	};
@@ -18409,7 +18420,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     aria-label="Allow ${peerName} to ${field} ${row.domain}"
                     checked=${!!permission[field]}
                     disabled=${field === 'write' || busy || (!row.canShare && !permission[field])}
-                    title=${field === 'write' ? 'Write requires a consensus-bound federation ingress capability' : ''}
+                    title=${field === 'write' ? 'A peer cannot add or modify your originals' : ''}
                     onChange=${() => togglePermission(row, field)} />
             </label>`)}
         </div>`;
@@ -18417,12 +18428,37 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 
     return html`<div class="fed-permissions-panel">
         <div class="fed-permissions-intro">
-			${roleKnown ? html`<strong>Connected to ${peerName}.</strong> Choose agent visibility here, then open memory settings when you want to share more.` : 'Pair this connection again to restore its role and enable sharing controls.'}
+			${roleKnown ? html`<strong>Connected to ${peerName}.</strong> Choose which agents they can find under Your agents. Use Manage sharing to change what they can read.` : 'Pair this connection again to restore its role and enable sharing controls.'}
         </div>
         ${conn.sharing_paused && html`<div class="fed-perm-pause-note">
             <strong>Sharing is paused on this SAGE.</strong> Live Read, Copy and agent work requests are stopped. Review and save changes before resuming. Eligible memories filed during the pause may be copied when sharing resumes.
         </div>`}
 
+        ${roleKnown && html`<section class="fed-access-overview" aria-label="Saved network access">
+            <h4>Saved domain grants · ${peerName} <${HelpTip} text="A domain is a group of memories. Sharing a parent includes all the topics below it, including future ones. Choose the smallest topic that fits." /></h4>
+            <code>${chain}</code>
+            <p>Read allows live lookup. Copy allows sync and backups if accepted. Neither allows writing or modifying the source.</p>
+            <div class="fed-access-lanes">
+                ${['outgoing', 'incoming'].map(side => {
+                    const out = side === 'outgoing';
+                    const rows = fedPermissionSnapshot(out ? saved : remote);
+                    const known = out || remoteKnown;
+                    return html`<div key=${side}>
+                        <strong>${out ? 'This SAGE → ' + peerName : peerName + ' → this SAGE'}</strong>
+                        ${(conn.sharing_paused || (!out && remotePaused)) && html`<small>Sharing paused</small>`}
+                        <div class="fed-access-list">${!known ? 'Offers unverified' : !rows.length ? 'No direct domain grants' :
+                            rows.map(r => html`<div key=${r.domain}><code>${r.domain}</code><span>${r.copy ? 'Read + Copy offered' : 'Read'}${!out && r.copy && syncKnown && retained.has(r.domain) ? ' · Save here selected' : ''}</span></div>`)}</div>
+                        <button class="btn" onClick=${() => {
+                            settingsRef.current.open = true;
+                            setDirectionView(side);
+                            settingsRef.current.querySelectorAll('[role="tab"]')[out ? 0 : 1].focus();
+                        }}>${out ? 'Manage sharing' : 'Review incoming access'}</button>
+                    </div>`;
+                })}
+            </div>
+            <p>Last reported settings. Agent exports can grant additional Read access. To stop a direct grant, clear Read and save. The networks stay paired.</p>
+            <${AccessGuide} />
+        </section>`}
 		${roleKnown && html`<${FederationDirectory} key=${chain}
             peerName=${peerName} localName=${localName} local=${localNodeContacts} remote=${remotePipeContacts}
             automatic=${automaticNodeMessaging}
@@ -18436,7 +18472,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 return normalizeFedPipeContactGrant(side === 'local' ? page.local_node_contacts : page.remote_contacts);
             }} />`}
 
-		<details class="fed-memory-settings">
+		<details ref=${settingsRef} class="fed-memory-settings">
 			<summary><span>Memory sharing and access<small>Read permissions, agent exports, and copies</small></span><span class="fed-memory-optional">Optional${dirty || subscribeDirty ? ' · unsaved changes' : ''}</span></summary>
 			<p class="fed-memory-intro">${relationshipRole}. This trusted connection is its own federation group; neither side creates a matching local group. Each SAGE independently chooses which memory domains it shares and which copies it keeps.</p>
 		<div class="fed-direction-tabs" role="tablist" aria-label=${`Domain sharing direction for ${peerName}`}>
@@ -18459,7 +18495,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             <div class="fed-perm-section-head">
                 <div>
                     <h4>This SAGE → ${peerName}</h4>
-                    <p>Read lets ${peerName} look up memories live. Copy includes Read and offers a local copy if they opt in. Clearing Read also clears Copy. These choices cover subdomains. Agent exports can grant Read separately.</p>
+                    <p>Read lets ${peerName} look up memories live. Copy includes Read and lets them keep and back up synchronized copies if they opt in. Clearing Read also clears Copy. These choices cover subdomains. Agent exports can grant Read separately.</p>
                 </div>
             </div>
             <div class="fed-perm-actions fed-perm-actions-top">
@@ -18474,7 +18510,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     onInput=${e => { setLocalRowLimit(fedPermissionRenderBatch); setFilter(e.target.value); }} />
                 <div class="fed-perm-bulk" aria-label="Apply permission to visible domains">
                     <button class="btn" disabled=${busy || visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('read')}>Allow read</button>
-                    <button class="btn" disabled title="Requires a consensus-bound federation ingress capability">Write unavailable</button>
+                    <button class="btn" disabled title="A peer cannot add or modify your originals">Write unavailable</button>
                     <button class="btn" disabled=${busy || visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('copy')}>Allow copy</button>
                     <button class="btn" disabled=${busy || visibleRows.length === 0} onClick=${clearVisible}>Clear visible</button>
                 </div>
@@ -18516,7 +18552,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             <div class="fed-perm-section-head">
                 <div>
                     <h4>${peerName} → this SAGE</h4>
-                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here and save your copy choices to keep synchronized copies on this SAGE.</p>
+                    <p>${peerName} chooses what to offer. Read allows live lookup. Choose Save here to sync a local copy that can be backed up. The original stays on their network.</p>
                 </div>
                 <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
             </div>
@@ -18580,7 +18616,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		${roleKnown && html`<section class="fed-perm-section">
 			<div class="fed-perm-section-head">
 				<div>
-					<h4>Who can read from ${peerName}</h4>
+					<h4>Who can read from ${peerName} <${HelpTip} text="These limits apply to your agents reading from the other network. They cannot give an agent access the other network did not offer." /></h4>
 					<p>Active agents on this SAGE can read the domains ${peerName} shares. Choose an agent below to restrict its access.</p>
 				</div>
 			</div>
@@ -18617,7 +18653,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		${roleKnown && html`<section class="fed-perm-section fed-agent-section">
 			<div class="fed-perm-section-head">
 				<div>
-					<h4>Share an agent’s memory</h4>
+					<h4>Share an agent’s memory <${HelpTip} text="This shares memories in domains the agent owns, not just memories it wrote. The highest classification affects only this export." /></h4>
 					<p>Export an agent to let ${peerName} read its owned domains, including future child domains.</p>
 				</div>
 			</div>
@@ -18631,9 +18667,14 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			<div class="fed-agent-columns">
 				<div class="fed-agent-column">
 					<h5>Agents on this SAGE</h5>
-					<p class="muted">These are explicit memory exports. Removing an export stops its Read grant; automatic agent discovery and messaging remain available on upgraded nodes.</p>
+					<p class="muted">These are explicit memory exports. Removing an export stops its Read grant; check Your agents separately to change visibility.</p>
 					<div class="fed-agent-picker">
-						<label for=${`fed-agent-picker-${chain}`}>Share an agent’s owned memory</label>
+						<label for=${`fed-export-level-${chain}`}>Highest classification for this export</label>
+                        <select id=${`fed-export-level-${chain}`} disabled=${pipeContactLookupBusy} value=${exportLevel}
+                            onChange=${e => setExportLevel(Number(e.target.value))}>
+                            ${classifications.map((name, level) => html`<option value=${level}>${level} · ${name}</option>`)}
+                        </select>
+                        <label for=${`fed-agent-picker-${chain}`}>Share an agent’s owned memory</label>
 						<select id=${`fed-agent-picker-${chain}`} value=${selectedLocalAgentID}
 							disabled=${busy || !!pipeContactBusy || pipeContactLookupBusy || localAgentDirectory === null || localAgentOptions.length === 0}
 							aria-busy=${pipeContactLookupBusy}
@@ -18642,7 +18683,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 							<option value="">${pipeContactLookupBusy ? 'Checking agent access…' : (localAgentDirectory === null ? 'Loading agents…' : (localAgentOptions.length ? 'Choose an agent by name…' : 'All available agents are shown'))}</option>
 							${localAgentOptions.map(agent => html`<option value=${agent.agent_id} key=${agent.agent_id}>${fedFriendlyLocalAgentLabel(agent)} · check access</option>`)}
 						</select>
-						<span id=${`fed-agent-picker-help-${chain}`} class="muted">Choose an active local agent that owns at least one shareable domain. Its current owned-domain tree is readable across this connection until you remove it or add an explicit restriction.</span>
+						<span id=${`fed-agent-picker-help-${chain}`} class="muted">Choose a ceiling first, then an agent to review its domains. Separate domain grants can allow broader access.</span>
 						${pipeContactLookupStatus && html`<span class="fed-agent-lookup-status" role="status" aria-live="polite">${pipeContactLookupStatus}</span>`}
 					</div>
 					${localAgentDirectoryErr && html`<div class="fed-agent-directory-error muted" role="status">${localAgentDirectoryErr}</div>`}
@@ -18654,7 +18695,8 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 							<div class="fed-agent-identity">
 								<strong>${contact.display_name || contact.handle || 'Local agent'}</strong>
 								${contact.handle && html`<code>${contact.handle}</code>`}
-								<span class="muted">${domains.length ? domains.slice(0, 3).join(', ') + (domains.length > 3 ? ` +${domains.length - 3}` : '') : 'No memory access implied'}</span>
+								<span class="muted">${domains.length ? domains.join(', ') : 'No memory access implied'}</span>
+                                ${agentExports[contact.agent_id]?.state === 'active' && html`<small>Read through ${classifications[agentExports[contact.agent_id].max_classification] || 'unverified level'}</small>`}
 							</div>
 							<div class="fed-agent-remote-actions">
 								<span class=${contact.accepting ? 'on' : ''}>${contact.accepting ? 'Federated · messages on' : 'Federated · messages blocked by Agent RBAC'}</span>
@@ -18704,7 +18746,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         <section class="fed-perm-danger">
             <div>
                 <strong>Revoke trust permanently</strong>
-                <p>This ends the trusted pairing, notifies the peer when reachable, and requires the JOIN ceremony again if you reconnect. It stops future Read and Copy traffic, but memories already copied onto either SAGE survive until their local owner explicitly deletes them. Use Pause sharing on the connection row for a temporary stop.</p>
+                <p>This ends the trusted pairing, notifies the peer when reachable, and requires pairing again if you reconnect. It stops future Read and Copy traffic, but memories already copied onto either SAGE survive until their local owner explicitly deletes them. Use Pause sharing on the connection row for a temporary stop.</p>
             </div>
             <button class="btn btn-danger" disabled=${revokeBusy} onClick=${onRevoke}>${revokeBusy ? 'Revoking…' : 'Revoke trust…'}</button>
         </section>
@@ -19349,7 +19391,7 @@ function FederationPage({ navigation } = {}) {
         const chain = conn.remote_chain_id;
         const peerName = conn.peer_name || 'Other SAGE';
         if (!await showConfirmation(
-            `Permanently revoke trust with ${peerName}? This stops future Read, Copy synchronization, and agent work requests, notifies the peer when reachable, and requires the JOIN ceremony again if you reconnect. Memories already copied onto either SAGE remain there until that SAGE's owner explicitly deletes them. Use Pause sharing instead for a temporary stop.`,
+            `Permanently revoke trust with ${peerName}? This stops future Read, Copy synchronization, and agent work requests, notifies the peer when reachable, and requires pairing again if you reconnect. Memories already copied onto either SAGE remain there until that SAGE's owner explicitly deletes them. Use Pause sharing instead for a temporary stop.`,
             { title: 'Revoke trust permanently?', confirmLabel: 'Revoke trust', tone: 'danger' }
         )) return;
         setBusyChain(chain);
@@ -19430,7 +19472,7 @@ function FederationPage({ navigation } = {}) {
         let live = true;
         Promise.allSettled(liveConns.map(async conn => {
             const result = await fedAgentExposureGet(conn.remote_chain_id);
-            return [conn.remote_chain_id, result && result.exposure ? result.exposure : null];
+            return [conn.remote_chain_id, normalizeFedAgentExposure(result, conn.remote_chain_id)];
         })).then(results => {
             if (!live) return;
             const next = {};
@@ -19460,7 +19502,7 @@ function FederationPage({ navigation } = {}) {
             <header class="fed-page-head">
                 <div class="fed-page-title">
                     <h1 ref=${landing} tabIndex="-1">Federation</h1>
-                    <p class="fed-landing-sub muted">Connect independent SAGE nodes so their agents can find and message each other. Memory sharing stays optional and explicitly configured.</p>
+                    <p class="fed-landing-sub muted">Connect a separate network to choose visible agents and share memories. To add a computer to this network instead, use Connect agent → Add a SAGE node.</p>
                     <${FedGreenRail} />
                 </div>
                 <div class="fed-page-actions">
@@ -19509,7 +19551,7 @@ function FederationPage({ navigation } = {}) {
                         ? `Last check: ${routeView.label} · checking again in the background`
                         : `${routeView.label} · ${routeView.detail}`;
                     const role = c.local_role === 'host' ? 'connection code created here' : (c.local_role === 'guest' ? 'connection code scanned here' : 'older direct relationship');
-                    const summary = fedSummaries[c.remote_chain_id];
+                    const summary = openChain === c.remote_chain_id ? null : fedSummaries[c.remote_chain_id];
                     const summaryCount = summary && Array.isArray(summary.agent_ids) ? summary.agent_ids.length : 0;
                     const discoveryLabel = !summary
                         ? ''
@@ -19540,7 +19582,8 @@ function FederationPage({ navigation } = {}) {
                                     : pause(c, !c.sharing_paused)}>${busyChain === c.remote_chain_id ? 'Working…' : actionLabel}</button>
                     </div>
                     ${openChain === c.remote_chain_id && html`<div id=${`fed-connection-${c.remote_chain_id}`}>
-                        <${FedPermissionsPanel} conn=${c} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)} />
+                        <${FedPermissionsPanel} conn=${c} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
+                            onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
                     </div>`}
                 </div>`; })}
                 ${pastConns.length > 0 && html`<div class="fed-past">
