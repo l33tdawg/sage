@@ -9907,6 +9907,35 @@ test("recall defaults require valid reads and never replay uncertain writes", as
   expect(writes).toBe(3);
 });
 
+test("memory backup explains shared copies before download and supports keyboard cancellation", async ({ page }) => {
+  const { panel } = await cleanupPanel(page);
+  let exports = 0;
+  await page.route("**/v1/dashboard/export", route => {
+    exports++;
+    return route.abort();
+  });
+  await panel.getByText("Open Maintenance").click();
+  const tip = page.getByRole("button", { name: "Can I back up memories from another network?" });
+  await tip.focus();
+  await expect(page.getByRole("tooltip")).toContainText("still owns the original");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await page.getByText("What happens to shared memories?").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/Once saved, it can stay/)).toBeVisible();
+  await expect(page.getByText(/Import leaves the copy/)).toBeVisible();
+  const download = page.getByRole("button", { name: "Download memory backup…" });
+  await download.focus();
+  await page.keyboard.press("Enter");
+  const review = page.getByRole("alertdialog");
+  await expect(review).toContainText("copies saved through sync");
+  await expect(review).toContainText("does not add it to this backup");
+  await page.keyboard.press("Escape");
+  await expect(review).toBeHidden();
+  await expect(download).toBeFocused();
+  expect(exports).toBe(0);
+});
+
 async function cleanupPanel(page) {
   const { trigger, panel } = await healthPanel(page);
   const config = {

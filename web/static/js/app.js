@@ -7062,7 +7062,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ? 'Your Synaptic Ledger is encrypted on this computer, but the downloaded file will not be encrypted. '
             : '';
         const confirmed = await showConfirmation(
-            `${encryptionNote}The file contains a readable copy of your active memories, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included. Import creates new records for local memories only. Synchronized copies stay in the file with their original network and IDs. Recover those copies by syncing again or restoring the full node. Tasks become observations. Assignment notices, handoffs and message history stay on this node. The file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. References to local Secrets are just names, not the saved values. Store the file somewhere private.`,
+            `${encryptionNote}Anyone with this file can read it. Store it somewhere private.\n\nIncluded: active memories on this SAGE, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included.\n\nOn restore: Import creates new records for local memories only. Saved copies stay in the file with their original network and IDs. Tasks become observations without assignments, handoffs or messages.\n\nThe file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. References to local Secrets contain names only.`,
             { title: 'Download memory backup?', confirmLabel: 'Download unencrypted backup' }
         );
         if (!confirmed) return;
@@ -7448,16 +7448,22 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         ${html`<${CleanupSettings} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Memory backup</h3>
+                        <h3>Memory backup <${HelpTip} label="Can I back up memories from another network?" text="Read lets you look up a memory without saving it. If the other network offers Copy and you choose Save here, your backup can include the saved copy. The other network still owns the original." /></h3>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">
-                            Download an unencrypted JSONL copy of your active memories. Synchronized copies are archived separately and will not be imported as your own. Memories you chose to forget are not included. On restore, tasks become observations. Assignments, handoffs and original authorship don’t transfer.
+                            This file includes active memories on this SAGE and copies saved through sync. It leaves out memories you only looked up on another network and memories you chose to forget. <strong>Anyone with the file can read it.</strong>
                         </p>
+                        <details class="settings-recovery-guide">
+                            <summary>What happens to shared memories?</summary>
+                            <p><strong>1. Read.</strong> If a colleague lets you look up a training budget, the original stays on their network. Your backup won’t include it.</p>
+                            <p><strong>2. Save a copy.</strong> If they offer Copy and you choose Save here, SAGE can save a copy for your network. Once saved, it can stay in your backup even after sharing stops.</p>
+                            <p><strong>3. Restore.</strong> Import leaves the copy in the file with its original network and memory ID. It never becomes your original. To get the copy back, sync again if sharing is still allowed, or restore a full backup of this SAGE.</p>
+                        </details>
                         <div class="settings-row">
-                            <span class="label">Memory content and memory metadata (JSONL)</span>
+                            <span class="label">Memories and their details (.jsonl)</span>
                             <button class="btn" onClick=${handleMemoryExport}>Download memory backup…</button>
                         </div>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-top:12px;">
-                            To restore memories, open <strong>Import</strong> and choose the <code>.jsonl</code> file. The receipt pairs each submitted task with its new observation ID. <strong>Local Secrets need a separate backup.</strong>
+                            To restore memories, open <strong>Import</strong> and choose the <code>.jsonl</code> file. Tasks become observations. Assignments, handoffs and original authorship don’t transfer. The receipt pairs each submitted task with its new observation ID. <strong>Local Secrets need a separate backup.</strong>
                         </p>
                         <details class="settings-recovery-guide">
                             <summary>How do I keep task history and messages?</summary>
