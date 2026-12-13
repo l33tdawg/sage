@@ -56,12 +56,12 @@ const steps = [
   ],
   ["Trace the handoff", "Rivet started the research. Who completed T41?"],
   [
-    "Rewind the work",
-    "Move the date to Dec 12 to see who took the follow-up task.",
+    "Follow the work forward",
+    "Move the date from Dec 3 to Dec 12. Look for T42, the follow-up task, and see who completed it.",
   ],
   [
     "Find the recommendation",
-    "Search the sample messages for “both trials” and select Mira’s recommendation to Rivet.",
+    "Search the sample messages and select Mira’s recommendation to Rivet. Try “both trials” or a name.",
   ],
   [
     "Check the citation",
@@ -96,12 +96,10 @@ function Practice({ finish, setup }) {
     answers.tool,
   ][i];
   const day = answers.day ?? 3;
-  const matches = messages.filter((row) =>
-    row
-      .join(" ")
-      .toLowerCase()
-      .includes((answers.search || "").trim().toLowerCase()),
-  );
+  const query = (answers.search || "").trim().toLowerCase();
+  const matches = query
+    ? messages.filter((row) => row.join(" ").toLowerCase().includes(query))
+    : [];
   function timeline(date) {
     return html`<ol class="mx-case-history">
       ${events.filter(([d]) => d <= date).map(([d, time, what, why]) => html`<li><small>Dec ${d} · ${time} UTC</small><strong>${what}</strong>${why}</li>`)}
@@ -173,10 +171,12 @@ function Practice({ finish, setup }) {
               placeholder="both trials"
               onInput=${(e) => set({ ...answers, search: e.target.value, message: null })}
           /></label>
+          <p role="status">${!query ? "Enter a name or phrase to search the sample."
+            : !matches.length ? "No matches. Try “both trials”."
+            : matches.length === 1 ? "1 sample message" : matches.length + " sample messages"}</p>
           <div class="mx-case-choices">
             ${matches.map(([id, route, text]) => choice("message", id, html`<b>${id} · ${route}</b><br />${text}`))}
-          </div>
-          ${!matches.length && html`<p role="status">No matches. Try “both trials”.</p>`}`;
+          </div>`;
       case 6:
         return html`<small>M24 · Dec 12, 09:20 UTC</small>
           <h3>${messages[0][1]}</h3>

@@ -538,7 +538,53 @@
     await until("inspect sample status", () =>
       find(".mx-practice")?.textContent.includes("Rivet filed"),
     );
-    find(".mx-practice .mx-case-top button").click();
+    async function sampleChoice(label) {
+      (await until(label, () => [...document.querySelectorAll(".mx-practice button")]
+        .find(el => !el.disabled && el.textContent.trim() === label))).click();
+    }
+    const sampleText = () => find(".mx-practice")?.textContent || "";
+    const blocked = () => find(".mx-practice .mx-primary:disabled");
+    await sampleChoice("The decision is correct");
+    await until("acceptance is not truth", () => blocked() && sampleText().includes("can’t establish"));
+    await sampleChoice("The ledger accepted the record");
+    await sampleChoice("Continue");
+    await sampleChoice("View source trail");
+    await until("both sources", () => sampleText().includes("S1 · First trial") && sampleText().includes("S2 · Retest"));
+    await sampleChoice("Continue");
+    await sampleChoice("Rivet");
+    await until("starter did not finish", () => blocked() && sampleText().includes("completion event"));
+    await sampleChoice("Iris");
+    await sampleChoice("Continue");
+    const cutoff = await until("sample date", () => find('.mx-practice input[type="range"]'));
+    function enterSample(field, value) {
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    enterSample(cutoff, "6");
+    await until("T42 assigned before completion", () => blocked() &&
+      sampleText().includes("Iris assigns T42 to Mira") && !sampleText().includes("Mira completes T42"));
+    enterSample(cutoff, "12");
+    await until("separate follow-up", () => sampleText().includes("Mira completes T42"));
+    await sampleChoice("Continue");
+    const sampleSearch = await until("sample search", () => find('.mx-practice input[type="search"]'));
+    const sampleRows = () => document.querySelectorAll(".mx-practice .mx-case-choices button");
+    if (sampleRows().length || !blocked()) throw Error("Sample answer exposed before search");
+    enterSample(sampleSearch, "Mira");
+    await until("two sample messages", () => sampleRows().length === 2);
+    sampleRows()[0].click();
+    await until("sample selection", () => !blocked());
+    enterSample(sampleSearch, "no such trial");
+    await until("discard stale sample selection", () => blocked() && sampleText().includes("No matches"));
+    enterSample(sampleSearch, " Both Trials ");
+    await until("Mira recommendation", () => sampleRows().length === 1 && sampleRows()[0].textContent.includes("M24"));
+    sampleRows()[0].click();
+    await sampleChoice("Continue");
+    await sampleChoice("Find citing memories");
+    await until("explicit citation", () => sampleText().includes("D04 · Cited the request"));
+    await sampleChoice("Continue");
+    await sampleChoice("Register a named agent");
+    await until("practice setup boundary", () => sampleText().includes("Opening live setup ends practice"));
+    await sampleChoice("Finish practice");
     await until(
       "leave practice",
       () =>

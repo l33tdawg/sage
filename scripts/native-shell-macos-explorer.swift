@@ -251,11 +251,11 @@ func find(_ names: [String], includeDisabled: Bool = false) -> (String, AXUIElem
         let role = attribute(item, kAXRoleAttribute) as? String ?? "unknown"
         roles.insert(role)
         if role == kAXMenuBarRole { return }
-        if [kAXButtonRole, "AXToggle", kAXCheckBoxRole, kAXDisclosureTriangleRole,
+        if [kAXButtonRole, kAXSliderRole, kAXTextFieldRole, "AXToggle", kAXCheckBoxRole, kAXDisclosureTriangleRole,
             "AXSummary", kAXPopUpButtonRole, kAXMenuItemRole].contains(role) {
             for key in [kAXTitleAttribute, kAXDescriptionAttribute] {
                 guard let text = attribute(item, key) as? String else { continue }
-                let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let name = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
                 if ["Unlock", "Live activity", "Activity offline", "Pause display", "Resume display"].contains(name) {
                     let expanded = attribute(item, kAXExpandedAttribute) as? Bool
                     let enabled = attribute(item, kAXEnabledAttribute) as? Bool
@@ -367,6 +367,40 @@ func press(_ name: String, dismissWelcome: Bool = false) {
     fail("Could not operate installed app control: " + name)
 }
 
+func practiceSearch() {
+    checkEnabled("Sample cutoff")
+    guard let (_, slider) = find(["Sample cutoff"]),
+          attribute(slider, kAXRoleAttribute) as? String == kAXSliderRole
+    else { fail("Missing sample date slider") }
+    for _ in 3..<12 {
+        guard AXUIElementPerformAction(slider, kAXIncrementAction as CFString) == .success
+        else { fail("Cannot advance sample date") }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.06))
+    }
+    press("Continue")
+    checkEnabled("Search sample messages")
+    checkDisabled("Continue")
+    guard let (_, field) = find(["Search sample messages"]),
+          attribute(field, kAXRoleAttribute) as? String == kAXTextFieldRole,
+          AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+    else { fail("Cannot focus sample message search") }
+    checkEnabled("Search sample messages", focused: true)
+    for (unit, key) in zip("both trials".utf16, [CGKeyCode](arrayLiteral: 11,31,17,4,49,17,15,34,0,37,1)) {
+        guard !app.isTerminated, app.isActive,
+              let current = attribute(root, kAXFocusedUIElementAttribute), CFEqual(field, current),
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
+        else { fail("Lost sample search field") }
+        var character = unit
+        down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &character)
+        down.postToPid(pid)
+        up.postToPid(pid)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.04))
+    }
+    guard attribute(field, kAXValueAttribute) as? String == "both trials" else { fail("Sample query not entered") }
+    press("M24 · Mira → Rivet Both trials are attached. Recommend a separate inbox, keeping links back to Tasks.")
+}
+
 func unlockFixture(_ value: String) {
     let deadline = Date().addingTimeInterval(15)
     while !app.isTerminated && Date() < deadline {
@@ -453,6 +487,29 @@ press("Next")
 // Back is disabled on the first step.
 checkEnabled("Back")
 press("End tour")
+press("Quick tour")
+press("Practice with sample data →")
+press("D04 · Inbox decision")
+press("Continue")
+press("The decision is correct")
+checkEnabled("The decision is correct", pressed: true)
+checkDisabled("Continue")
+press("The ledger accepted the record")
+press("Continue")
+press("View source trail")
+press("Continue")
+press("Rivet")
+checkEnabled("Rivet", pressed: true)
+checkDisabled("Continue")
+press("Iris")
+press("Continue")
+practiceSearch()
+press("Continue")
+press("Find citing memories")
+press("Continue")
+press("Register a named agent")
+press("Finish practice")
+checkEnabled("Quick tour", focused: true)
 press("Quick tour")
 press("Practice sharing safely →")
 press("Iris · Review · N14")
