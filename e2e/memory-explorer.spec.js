@@ -6425,9 +6425,10 @@ async function openSharingEditor(
 test("federation board sends reviewed operator notes only to the selected local ID", async ({ page }) => {
   const { writes } = await openSharingEditor(page, []);
   const agent = { agent_id: "birch", name: "Birch", provider: "codex" };
-  const contact = { ...agent, display_name: agent.name, available: true, accepting: true };
+  const contact = { ...agent, display_name: agent.name, available: true, accepting: true, authorization_mode: "node-messaging-v1" };
   const messages = [];
   let active = false;
+  let origin = "south";
   await page.route("**/south/pipe-contacts*", r => r.fulfill({ json: {
     remote_chain_id: "south", remote_known: true,
     local_node_contacts: { contacts: [contact] },
@@ -6442,6 +6443,14 @@ test("federation board sends reviewed operator notes only to the selected local 
   });
   await page.route("**/dashboard/pipeline?**", r => {
     const q = new URL(r.request().url()).searchParams;
+    if (q.get("direction") === "network") {
+      return r.fulfill({ json: {
+        participant: Object.fromEntries(["agent_id", "direction", "peer_id", "remote_chain_id"].map(k => [k, q.get(k)])),
+        items: [{ pipe_id: "remote", from_agent: "birch", to_agent: "birch", source_chain_id: origin,
+          source_pipe_id: "original", payload: "Incoming report", status: "pending", created_at: "2026-01-01T00:00:00Z" }],
+        has_more: false,
+      } });
+    }
     return r.fulfill({ json: {
       participant: { agent_id: q.get("agent_id"), direction: q.get("direction") },
       items: [{ pipe_id: "msg-board", from_agent: "operator", to_agent: "birch",
@@ -6462,6 +6471,20 @@ test("federation board sends reviewed operator notes only to the selected local 
   await entries.last().press("Enter");
   await expect(start).toHaveCount(0);
   await expect(board.locator(".fc-inspector")).toContainText("Operator notes stay on this SAGE");
+  await board.locator(".fc-contacts > summary").click();
+  const conversation = board.getByRole("button", { name: "View conversation" });
+  await conversation.press("Enter");
+  const remote = board.locator(".mx-evidence");
+  await expect(remote).toContainText("Network · south");
+  await expect(remote).toContainText("Remote agent · birch");
+  await remote.locator("summary").click();
+  await expect(remote).toContainText("Incoming report");
+  origin = "other";
+  await remote.getByText("Refresh records").click();
+  await expect(remote.getByRole("alert")).toContainText("could no longer be verified");
+  await expect(remote).not.toContainText("Incoming report");
+  await page.keyboard.press("Escape");
+  await expect(conversation).toBeFocused();
   await entries.first().press("Enter");
   await start.press("Enter");
   const note = board.locator(".mx-note");

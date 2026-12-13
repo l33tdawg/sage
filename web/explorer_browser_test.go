@@ -86,6 +86,11 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 			Payload: "Unrelated project", Status: "pending", CreatedAt: stamp, ExpiresAt: stamp.Add(time.Hour),
 		}))
 	}
+	require.NoError(t, db.InsertPipeline(taskCtx, &store.PipelineMessage{
+		PipeID: "board-inbound", FromAgent: "Birch", ToAgent: "Birch",
+		SourceChainID: "south", SourcePipeID: "original",
+		Payload: "Southern report", Status: "pending", CreatedAt: stamp, ExpiresAt: stamp.Add(time.Hour),
+	}))
 	graph, err := h.computeGraphJSON(context.Background(), "committed", "", 250, true, nil)
 	require.NoError(t, err)
 	insertLineageMemory(t, db, "live", "Cedar", "Live review arrived", "review", "")
@@ -312,7 +317,7 @@ func runExplorerCommand(t *testing.T, success, command string, args ...string) {
 		case "/v1/dashboard/federation/connections/south/sync":
 			_, _ = w.Write([]byte(`{"remote_chain_id":"south","subscription_version":"initial","remote_publish_domains":[],"subscribe_domains":[]}`))
 		case "/v1/dashboard/federation/connections/south/pipe-contacts":
-			_, _ = w.Write([]byte(`{"remote_chain_id":"south","remote_known":true,"local_node_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch"}]},"remote_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch"}]}}`))
+			_, _ = w.Write([]byte(`{"remote_chain_id":"south","remote_known":true,"local_node_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch","available":true,"accepting":true,"authorization_mode":"node-messaging-v1"}]},"remote_contacts":{"contacts":[{"agent_id":"Birch","display_name":"Birch","available":true,"accepting":true,"authorization_mode":"node-messaging-v1"}]}}`))
 		case "/v1/dashboard/federation/connections/south/status":
 			_, _ = w.Write([]byte(`{"reachable":true,"capabilities":["federated-node-messaging-v1"]}`))
 		case "/v1/dashboard/federation/connections/south/permissions":

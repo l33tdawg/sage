@@ -89,7 +89,7 @@ Open **Federated networks → Explore agents → 3D**. Each cluster is a SAGE ne
 
 Select an agent on **this SAGE** and choose **Message local agent**. Check the name and full ID, write a note, then choose **Review note**. Only **Send note** queues it. You send as the operator. **Find in history** opens that agent’s received messages with the message ID filled in. Pending means queued, not read. **Sent messages** and **Received messages** search the selected local agent’s retained history without claiming or marking anything read. If the recipient changes, reopen the agent to review it again.
 
-For an agent on **another SAGE**, the board shows its messaging address and eligible contacts. A local operator note cannot be sent across the connection, even if the remote agent has the same name and ID as a local one.
+For an agent on **another SAGE**, expand **Who can exchange messages?** and choose **View conversation** under a local contact. Search messages kept on this SAGE between those two agents on that connection. Check the network ID when names look alike. Opening the conversation does not contact the other network or change access. A local operator note cannot be sent across the connection, even if the remote agent has the same name and ID as a local one.
 
 **Incoming** and **Outgoing** count recent message and reply records, not bytes or successful deliveries. They follow the selection and use up to 100 records from the last 24 hours. A moving trail marks a new status update. If an endpoint isn’t on the loaded page, the trail connects the networks. The first snapshot after a reconnect doesn't replay history. Dashes mean the feed is not live. The network shape and gentle movement do not represent traffic, storage size or access.
 

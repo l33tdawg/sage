@@ -243,6 +243,7 @@ func TestPipelineParticipantHistory(t *testing.T) {
 		require.Equal(t, agent, body.Participant.AgentID)
 		require.Equal(t, req.URL.Query().Get("direction"), body.Participant.Direction)
 		require.Equal(t, req.URL.Query().Get("peer_id"), body.Participant.PeerID)
+		require.Equal(t, req.URL.Query().Get("remote_chain_id"), body.Participant.RemoteChainID)
 		require.Equal(t, req.URL.Query().Get("sent_from"), body.Participant.SentFrom)
 		require.Equal(t, req.URL.Query().Get("sent_before"), body.Participant.SentBefore)
 		require.Len(t, body.Items, 1)
@@ -272,6 +273,18 @@ func TestPipelineParticipantHistory(t *testing.T) {
 		PipeID: "0", FromAgent: peer, ToAgent: agent, Status: "pending", Payload: "retained reply", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}))
 	base := "agent_id=" + agent
+	network := base + "&direction=network&peer_id=" + peer
+	scoped := network + "&remote_chain_id=foreign"
+	outbound, cursor := read("current-root", scoped, 200)
+	require.Equal(t, "d", outbound.PipeID)
+	require.NotEmpty(t, cursor)
+	read("member", scoped+"&cursor="+cursor, 403)
+	inbound, done := read("current-root", scoped+"&cursor="+cursor, 200)
+	require.Equal(t, "c", inbound.PipeID)
+	require.Empty(t, done)
+	for _, bad := range []string{network, network + "&remote_chain_id=", scoped + "&remote_chain_id=other", base + "&direction=network&remote_chain_id=foreign", base + "&direction=sent&remote_chain_id=foreign", "remote_chain_id=foreign"} {
+		read("current-root", bad, 400)
+	}
 	pair := base + "&direction=conversation&peer_id=" + peer
 	first, next := read("current-root", pair, 200)
 	require.Equal(t, "b", first.PipeID)

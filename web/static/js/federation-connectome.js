@@ -187,7 +187,7 @@ function messagingGroups(enabled, remotes, selection, here) {
     });
 }
 
-function MessagingReview({ groups }) {
+function MessagingReview({ groups, LocalMessages, remote, sse }) {
     const html = window.html;
     return html`<details class="fc-contacts">
         <summary>Who can exchange messages? · ${groups.reduce((count, g) => count + g.contacts.length, 0)}</summary>
@@ -196,6 +196,7 @@ function MessagingReview({ groups }) {
             <strong>${group.name}</strong>
             ${group.contacts.length ? html`<ul>${group.contacts.map(agent => html`<li key=${agent.agent_id}>
                 ${agentLabel(agent)}<code>${agent.address || agent.agent_id}</code>
+                ${remote && LocalMessages && html`<${LocalMessages} agentID=${agent.agent_id} remote=${remote} sse=${sse} />`}
             </li>`)}</ul>` : html`<p>${group.reason || 'No confirmed contacts on this page'}</p>`}
         </section>`)}
     </details>`;
@@ -627,7 +628,8 @@ export function FederationConnectome({ LocalMessages, sse, connections, statuses
                         key=${JSON.stringify([selectedNode.id, selectedAgent.agent_id])}
                         agentID=${selectedAgent.agent_id} sse=${sse} />`}
                     ${!selectedNode.local && html`<p class="fc-footnote">To message this agent, use its address from an authorized local agent. Operator notes stay on this SAGE.</p>`}
-                    <${MessagingReview} key=${JSON.stringify(selection)} groups=${groups} />`}
+                    <${MessagingReview} key=${JSON.stringify(selection)} groups=${groups} LocalMessages=${LocalMessages} sse=${sse}
+                        remote=${!selectedNode.local && { peer_id: selectedAgent.agent_id, remote_chain_id: selectedNode.id }} />`}
                 ${selectedConn && !selectedAgent && html`<${NetworkVitals} connection=${selectedConn} status=${health(selectedNode.id)}
                     agents=${selectedNode.loadedAgents} inspect=${agent => select(selectedNode, agent)} />
                     ${selectedNode.loadedAgents.length > 0 && html`<details class="fc-people">

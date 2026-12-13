@@ -226,7 +226,7 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "no-store")
 	q := r.URL.Query()
 	timed := q.Has("sent_from") || q.Has("sent_before")
-	scoped := timed || q.Has("agent_id") || q.Has("direction") || q.Has("peer_id")
+	scoped := timed || q.Has("agent_id") || q.Has("direction") || q.Has("peer_id") || q.Has("remote_chain_id")
 	if q.Has("history") || q.Has("cursor") || scoped {
 		status := q.Get("status")
 		if q.Get("history") != "1" || (q.Has("status") && (len(q["status"]) != 1 ||
@@ -252,7 +252,7 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 			response["status"] = status
 		}
 		if scoped {
-			p := store.PipelineParticipant{AgentID: q.Get("agent_id"), Direction: q.Get("direction"), PeerID: q.Get("peer_id")}
+			p := store.PipelineParticipant{AgentID: q.Get("agent_id"), Direction: q.Get("direction"), PeerID: q.Get("peer_id"), RemoteChainID: q.Get("remote_chain_id")}
 			if timed {
 				p.SentFrom, p.SentBefore = q.Get("sent_from"), q.Get("sent_before")
 				if len(q["sent_from"]) != 1 || len(q["sent_before"]) != 1 || p.SentFrom == "" || p.SentBefore == "" {
@@ -261,7 +261,8 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 				}
 			}
 			if len(q["agent_id"]) != 1 || len(q["direction"]) != 1 || !p.Valid() ||
-				(q.Has("peer_id") && (len(q["peer_id"]) != 1 || p.Direction != "conversation")) {
+				(q.Has("peer_id") && (len(q["peer_id"]) != 1 || (p.Direction != "conversation" && p.Direction != "network"))) ||
+				(q.Has("remote_chain_id") && (len(q["remote_chain_id"]) != 1 || p.Direction != "network")) {
 				writeError(w, http.StatusBadRequest, "Invalid agent history request")
 				return
 			}
@@ -279,7 +280,7 @@ func (h *DashboardHandler) handlePipelineList(w http.ResponseWriter, r *http.Req
 				return (all || slices.Contains(allowed, id)) &&
 					slices.ContainsFunc(agents, func(a store.OnChainAgent) bool { return a.AgentID == id })
 			}
-			if !available(p.AgentID) || (p.PeerID != "" && !available(p.PeerID)) {
+			if !available(p.AgentID) || (p.Direction == "conversation" && !available(p.PeerID)) {
 				writeError(w, http.StatusNotFound, "Agent unavailable")
 				return
 			}

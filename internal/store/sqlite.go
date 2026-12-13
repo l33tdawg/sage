@@ -7322,11 +7322,12 @@ func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor
 }
 
 type PipelineParticipant struct {
-	AgentID    string `json:"agent_id"`
-	Direction  string `json:"direction"`
-	PeerID     string `json:"peer_id,omitempty"`
-	SentFrom   string `json:"sent_from,omitempty"`
-	SentBefore string `json:"sent_before,omitempty"`
+	RemoteChainID string `json:"remote_chain_id,omitempty"`
+	AgentID       string `json:"agent_id"`
+	Direction     string `json:"direction"`
+	PeerID        string `json:"peer_id,omitempty"`
+	SentFrom      string `json:"sent_from,omitempty"`
+	SentBefore    string `json:"sent_before,omitempty"`
 }
 
 // Both ends are required. A missing or inverted bound must not widen a
@@ -7345,6 +7346,12 @@ func (p PipelineParticipant) Valid() bool {
 		}
 	}
 	if strings.TrimSpace(p.AgentID) == "" {
+		return false
+	}
+	if p.Direction == "network" {
+		return strings.TrimSpace(p.RemoteChainID) != "" && strings.TrimSpace(p.PeerID) != ""
+	}
+	if p.RemoteChainID != "" {
 		return false
 	}
 	switch p.Direction {
@@ -7394,6 +7401,10 @@ func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int
 		}
 		id, peer := participant.AgentID, participant.PeerID
 		switch participant.Direction {
+		case "network":
+			query += ` AND ((from_agent = ? AND to_agent = ? AND destination_chain_id = ? AND source_chain_id = '' AND source_pipe_id = '')
+                        OR (to_agent = ? AND from_agent = ? AND source_chain_id = ? AND destination_chain_id = ''))`
+			args = append(args, id, peer, participant.RemoteChainID, id, peer, participant.RemoteChainID)
 		case "sent":
 			query += ` AND from_agent = ? AND source_chain_id = '' AND source_pipe_id = ''`
 			args = append(args, id)

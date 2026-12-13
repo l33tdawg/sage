@@ -16,6 +16,14 @@
       if (value) return value;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    const evidence = find(".mx-evidence[open]");
+    report("Visibility: " + document.visibilityState + "; evidence: " +
+      (evidence ? JSON.stringify({
+        alert: !!evidence.querySelector('[role="alert"]'),
+        rows: evidence.querySelectorAll("details").length,
+        older: evidence.textContent.includes("Older messages"),
+        empty: evidence.textContent.includes("No matching messages"),
+      }) : "closed"));
     throw Error("Timed out: " + label + " at " + location.hash);
   }
   try {
@@ -401,6 +409,17 @@
     await until("remote address only", () =>
       networkBoard.querySelector(".fc-inspector").textContent.includes("Operator notes stay") &&
       !tool("Message local agent"));
+    networkBoard.querySelector(".fc-contacts").open = true;
+    const viewConversation = await until("eligible local contact", () => tool("View conversation"));
+    viewConversation.focus();
+    viewConversation.click();
+    await until("same-ID exchange on south only", () => {
+      const dialog = networkBoard.querySelector(".mx-evidence");
+      return dialog?.textContent.includes("Network · south") &&
+        dialog.querySelectorAll("details").length === 1 && dialog.textContent.includes("Southern report");
+    });
+    networkBoard.querySelector(".mx-evidence").close();
+    await until("return to conversation action", () => document.activeElement === viewConversation);
     contacts[0].click();
     const composeLocal = await until("local note action", () => tool("Message local agent"));
     composeLocal.focus();
@@ -1253,7 +1272,7 @@
       find('.mx-evidence input[type="search"]'),
     );
     await until("visible totals beyond the first page", () =>
-      find(".mx-totals")?.textContent.includes("202 retained"),
+      find(".mx-totals")?.textContent.includes("203 retained"),
     );
     lookup.value = "Original evaluation";
     lookup.dispatchEvent(new Event("input", { bubbles: true }));

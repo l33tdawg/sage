@@ -406,7 +406,16 @@ function matchesParticipant(m, participant) {
     if (sent < participant.sent_from || sent >= participant.sent_before)
       return false;
   }
-  const { agent_id, direction, peer_id } = participant;
+  const { agent_id, direction, peer_id, remote_chain_id } = participant;
+  if (direction === "network") {
+    if (!remote_chain_id || !peer_id) return false;
+    return (
+      (!m.source_chain_id && !m.source_pipe_id && m.destination_chain_id === remote_chain_id &&
+        m.from_agent === agent_id && m.to_agent === peer_id) ||
+      (!m.destination_chain_id && m.source_chain_id === remote_chain_id &&
+        m.to_agent === agent_id && m.from_agent === peer_id)
+    );
+  }
   if (direction === "local" || direction === "conversation") {
     if (m.source_chain_id || m.source_pipe_id || m.destination_chain_id)
       return false;
@@ -580,6 +589,7 @@ async function messagePage(
         (returned?.agent_id !== scope.agent_id ||
           returned?.direction !== scope.direction ||
           returned?.peer_id !== scope.peer_id ||
+          returned?.remote_chain_id !== scope.remote_chain_id ||
           returned?.sent_from !== scope.sent_from ||
           returned?.sent_before !== scope.sent_before ||
           typeof more !== "boolean" ||
@@ -1399,34 +1409,38 @@ async function trailEvidence(target, read, scope, attempt, signal, boundaries) {
   return { data, source: record };
 }
 
-// This entry point never accepts a remote address or chooses a local sender
-// on someone's behalf. The note endpoint checks the local recipient again.
-export function LocalAgentMessages({ agentID, sse }) {
+// Network conversations read local history only. Only a local selection can compose a note.
+export function LocalAgentMessages({ agentID, sse, remote }) {
   const [mode, open] = useState(null);
   const opener = useRef();
   function begin(event, direction) {
     opener.current = event.currentTarget;
-    open({ direction });
+    show(direction);
+  }
+  function show(direction, messageID) {
+    open({ direction, messageID, participant: { agent_id: agentID, direction, ...remote } });
   }
   function close() {
     open(null);
     requestAnimationFrame(() => opener.current?.focus());
   }
   useLayoutEffect(() => {
+    if (!mode) return;
     const off = ["access", "recovery"].map(name => sse?.on(name, close));
     return () => off.forEach(stop => stop?.());
-  }, [sse]);
+  }, [sse, mode]);
   return html`<div class="fc-local-messages">
+    ${remote ? html`<button class="btn" onClick=${e => begin(e, "network")}>View conversation</button>` : html`
     <button class="btn btn-primary" onClick=${e => begin(e, "note")}>Message local agent</button>
     <button class="btn" onClick=${e => begin(e, "received")}>Received messages</button>
-    <button class="btn" onClick=${e => begin(e, "sent")}>Sent messages</button>
+    <button class="btn" onClick=${e => begin(e, "sent")}>Sent messages</button>`}
     ${mode && html`<div class="memory-explorer mx-board-overlay">
       ${mode.direction === "note"
         ? html`<${OperatorNote} localAgentID=${agentID} close=${close}
-            find=${messageID => open({ direction: "received", messageID })} />`
+            find=${messageID => show("received", messageID)} />`
         : html`<${Evidence} request=${{
             kind: "messages", messageID: mode.messageID,
-            participant: { agent_id: agentID, direction: mode.direction },
+            participant: mode.participant,
           }} records=${[]} sse=${sse} close=${close} />`}
     </div>`}
   </div>`;
@@ -1583,7 +1597,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
   const body = html`
     <div class="mx-row">
       <h2 id="mx-evidence-title" tabindex="-1">
-        ${participant ? (participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
+        ${participant ? (participant.direction === "network" ? "Network conversation" : participant.direction === "sent" ? "Sent messages" : "Received messages") : scope ? "Task messages" : card ? "Task board card" : kind === "task" ? "Task ownership" : "Agent messages"}
       </h2>
       ${trail && !scope && html`<button onClick=${trail.back}>Back to source trail</button>`}
       <button onClick=${() => dialog.current.close()}>Close</button>
@@ -1627,6 +1641,7 @@ function Evidence({ request, records, close, select, sse, trail, readSource }) {
       participant &&
       !state.failed &&
       html`<p>Local agent · ${participant.agent_id}</p>
+        ${participant.direction === "network" && html`<p>Remote agent · ${participant.peer_id}<br/>Network · ${participant.remote_chain_id}</p>`}
         <small
           >Retained history only. Opening a message doesn’t claim it or mark it
           read.</small
