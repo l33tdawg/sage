@@ -1,0 +1,282 @@
+// Inspect only the disposable shell process supplied by the macOS LaunchServices
+// harness. This program never searches for or controls the operator's SAGE app.
+import AppKit
+import ApplicationServices
+import Foundation
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+func attribute(_ element: AXUIElement, _ key: String) -> AnyObject? {
+    var result: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success else {
+        return nil
+    }
+    return result
+}
+
+func writeJSON(_ object: [String: Any]) {
+    do {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        FileHandle.standardOutput.write(data)
+        FileHandle.standardOutput.write(Data([0x0a]))
+    } catch {
+        fail("Could not encode result JSON: \(error)")
+    }
+}
+
+func waitUntil(_ deadline: Date, _ condition: () -> Bool) -> Bool {
+    repeat {
+        if condition() { return true }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    } while Date() < deadline
+    return condition()
+}
+
+let args = CommandLine.arguments
+guard args.count >= 4, ["route", "warm"].contains(args[1]), let pid = pid_t(args[2]), pid > 0 else {
+    fail("usage: launchservices-ax route|warm <pid> <executable> ...")
+}
+let executable = URL(fileURLWithPath: args[3]).resolvingSymlinksInPath()
+guard executable.path.contains("/sage-native-shell-macos-runtime."),
+      executable.path.hasSuffix(".app/Contents/MacOS/sage-shell") else {
+    fail("Expected a disposable runtime shell executable")
+}
+let registration = Date().addingTimeInterval(5)
+while NSRunningApplication(processIdentifier: pid)?.executableURL == nil, Date() < registration {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+}
+guard let app = NSRunningApplication(processIdentifier: pid),
+      app.executableURL?.resolvingSymlinksInPath().path == executable.path else {
+    fail("Could not confirm the disposable shell process")
+}
+guard AXIsProcessTrusted() else {
+    fail("Accessibility inspection unavailable")
+}
+
+let root = AXUIElementCreateApplication(pid)
+AXUIElementSetMessagingTimeout(root, 2)
+AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+
+func visibleWindow() -> AXUIElement? {
+    if let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement],
+       let window = windows.first {
+        return window
+    }
+    if let raw = attribute(root, kAXFocusedWindowAttribute),
+       CFGetTypeID(raw) == AXUIElementGetTypeID() {
+        return (raw as! AXUIElement)
+    }
+    return nil
+}
+
+func searchWindow(_ visitor: (AXUIElement, String) -> Bool) -> Bool {
+    guard let window = visibleWindow() else { return false }
+    var seen = 0
+    var found = false
+    func walk(_ element: AXUIElement, _ depth: Int) {
+        guard !found, depth < 45, seen < 3_000 else { return }
+        seen += 1
+        let role = attribute(element, kAXRoleAttribute) as? String ?? ""
+        if !visitor(element, role) {
+            found = true
+            return
+        }
+        if role == kAXMenuBarRole { return }
+        if let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] {
+            for child in children {
+                walk(child, depth + 1)
+            }
+        }
+    }
+    walk(window, 0)
+    return found
+}
+
+func pageHeading() -> String? {
+    var heading: String?
+    _ = searchWindow { element, role in
+        guard role == kAXHeadingRole else { return true }
+        let title = attribute(element, kAXTitleAttribute) as? String ?? ""
+        let value = attribute(element, kAXValueAttribute) as? String ?? ""
+        for candidate in [title, value] where candidate.hasPrefix("CEREBRUM - ") {
+            heading = candidate
+            return false
+        }
+        return true
+    }
+    return heading
+}
+
+func agentFilter() -> String? {
+    var value: String?
+    _ = searchWindow { element, role in
+        guard role == kAXPopUpButtonRole,
+              attribute(element, kAXTitleAttribute) as? String == "Filter memories by agent" else {
+            return true
+        }
+        value = attribute(element, kAXValueAttribute) as? String ?? ""
+        return false
+    }
+    return value
+}
+
+func pressCloseSetup() -> Bool {
+    var pressed = false
+    _ = searchWindow { element, role in
+        guard role == kAXButtonRole,
+              attribute(element, kAXTitleAttribute) as? String == "Close setup" else {
+            return true
+        }
+        pressed = AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+        return !pressed
+    }
+    return pressed
+}
+
+func expectedAgent(_ raw: String?) -> String? {
+    guard let raw, !raw.isEmpty, raw != "-" else { return nil }
+    return raw
+}
+
+if args[1] == "route" {
+    guard args.count == 7, let requireFocus = Bool(args[6]) else {
+        fail("usage: launchservices-ax route <pid> <executable> <heading> <agent|-> <focus:true|false>")
+    }
+    let heading = args[4]
+    let filter = expectedAgent(args[5])
+    let deadline = Date().addingTimeInterval(15)
+    var dismissedSetup = false
+    var matched = false
+    var lastHeading = ""
+    var lastFilter = ""
+    var lastFrontmost: pid_t = 0
+    repeat {
+        if !dismissedSetup, pressCloseSetup() {
+            dismissedSetup = true
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        lastHeading = pageHeading() ?? ""
+        lastFilter = agentFilter() ?? ""
+        lastFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        let focusOK = !requireFocus || lastFrontmost == pid
+        let filterOK = filter == nil || lastFilter == filter
+        if lastHeading == heading, focusOK, filterOK {
+            matched = true
+            break
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    } while Date() < deadline
+    guard matched else {
+        fail(
+            "Expected route \(heading) filter=\(filter ?? "-") focus=\(requireFocus); "
+                + "observed heading=\(lastHeading) filter=\(lastFilter) frontmost_pid=\(lastFrontmost)"
+        )
+    }
+    writeJSON([
+        "mode": "route",
+        "pid": pid,
+        "heading": heading,
+        "agent_filter": filter ?? "",
+        "frontmost": lastFrontmost == pid,
+        "frontmost_pid": lastFrontmost,
+    ])
+    exit(0)
+}
+
+guard args.count == 8 else {
+    fail("usage: launchservices-ax warm <pid> <executable> <bundle> <url> <heading> <agent|->")
+}
+let bundle = URL(fileURLWithPath: args[4])
+let url = args[5]
+let heading = args[6]
+let filter = expectedAgent(args[7])
+
+let helper = NSApplication.shared
+helper.setActivationPolicy(.accessory)
+helper.finishLaunching()
+let panel = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 320, height: 60),
+    styleMask: [.titled],
+    backing: .buffered,
+    defer: false
+)
+panel.title = "SAGE · LaunchServices focus probe"
+panel.center()
+panel.makeKeyAndOrderFront(nil)
+helper.activate(ignoringOtherApps: true)
+let focusDeadline = Date().addingTimeInterval(5)
+guard waitUntil(focusDeadline, {
+    while let event = helper.nextEvent(
+        matching: .any,
+        until: .distantPast,
+        inMode: .default,
+        dequeue: true
+    ) {
+        helper.sendEvent(event)
+    }
+    return helper.isActive
+        && panel.isKeyWindow
+        && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid()
+}) else {
+    fail("Could not establish a neutral focus owner before LaunchServices handoff")
+}
+guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid else {
+    fail("Disposable shell was already frontmost before the warm launch")
+}
+
+let open = Process()
+open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+open.arguments = ["-a", bundle.path, "-u", url]
+let start = ProcessInfo.processInfo.systemUptime
+do {
+    try open.run()
+} catch {
+    fail("Could not invoke LaunchServices open: \(error)")
+}
+open.waitUntilExit()
+guard open.terminationStatus == 0 else {
+    fail("LaunchServices open exited with status \(open.terminationStatus)")
+}
+
+var focusedAt: Double?
+var matchedAt: Double?
+var lastHeading = ""
+var lastFilter = ""
+let deadline = Date().addingTimeInterval(15)
+repeat {
+    let now = ProcessInfo.processInfo.systemUptime
+    let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    if active, focusedAt == nil {
+        focusedAt = (now - start) * 1_000
+    }
+    lastHeading = pageHeading() ?? ""
+    lastFilter = agentFilter() ?? ""
+    let filterOK = filter == nil || lastFilter == filter
+    if active, lastHeading == heading, filterOK {
+        matchedAt = (now - start) * 1_000
+        break
+    }
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+} while Date() < deadline
+
+guard let focusedAt, let matchedAt else {
+    fail(
+        "Warm LaunchServices link \(url) did not reach \(heading) filter=\(filter ?? "-"); "
+            + "observed heading=\(lastHeading) filter=\(lastFilter)"
+    )
+}
+writeJSON([
+    "mode": "warm",
+    "pid": pid,
+    "url": url,
+    "heading": heading,
+    "agent_filter": filter ?? "",
+    "frontmost": true,
+    "focused_ms": focusedAt,
+    "matched_ms": matchedAt,
+])
+panel.close()
+exit(0)

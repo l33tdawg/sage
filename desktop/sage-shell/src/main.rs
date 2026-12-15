@@ -207,12 +207,11 @@ fn main() {
 
                 let deep_session = Arc::clone(&session);
                 let deep_handle = app.handle().clone();
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    enqueue_open_urls(&deep_session, urls);
+                }
                 app.deep_link().on_open_url(move |event| {
-                    for url in event.urls() {
-                        if let Some(route) = parse_deep_link(url.as_str()) {
-                            enqueue_route(&deep_session, route);
-                        }
-                    }
+                    enqueue_open_urls(&deep_session, event.urls());
                     focus_main_window(&deep_handle);
                 });
 
@@ -652,6 +651,17 @@ fn enqueue_route(session: &SharedSession, route: String) {
     state.pending_routes.push_back(route);
 }
 
+fn enqueue_open_urls<I>(session: &SharedSession, urls: I)
+where
+    I: IntoIterator<Item = Url>,
+{
+    for url in urls {
+        if let Some(route) = parse_deep_link(url.as_str()) {
+            enqueue_route(session, route);
+        }
+    }
+}
+
 fn focus_main_window<R: tauri::Runtime, M: Manager<R>>(manager: &M) {
     if let Some(window) = manager.get_webview_window("main") {
         let _ = window.show();
@@ -806,6 +816,7 @@ fn parse_deep_link(raw: &str) -> Option<String> {
         || url.query().is_some()
         || url.fragment().is_some()
         || !url.username().is_empty()
+        || url.password().is_some()
     {
         return None;
     }
@@ -817,10 +828,13 @@ fn parse_deep_link(raw: &str) -> Option<String> {
         return None;
     }
     let path = url.path().trim_matches('/');
-    let route = if path.is_empty() {
-        format!("/{host}")
-    } else {
-        format!("/{host}/{path}")
+    let route = match (host, path) {
+        // The dashboard routes a single-agent search through the query string,
+        // while the native URL keeps a bounded path segment for readability.
+        ("search", "") => "/search".to_owned(),
+        ("search", agent) => format!("/search?agent={agent}"),
+        (_, "") => format!("/{host}"),
+        _ => return None,
     };
     valid_route(&route).then_some(route)
 }
@@ -828,9 +842,35 @@ fn parse_deep_link(raw: &str) -> Option<String> {
 fn valid_route(route: &str) -> bool {
     !route.is_empty()
         && route.len() <= MAX_ROUTE_BYTES
-        && route
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "-_/".contains(character))
+        && match route.strip_prefix("/search?agent=") {
+            Some(agent) => valid_search_agent(agent),
+            None => route
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || "-_/".contains(character)),
+        }
+}
+
+fn valid_search_agent(agent: &str) -> bool {
+    if agent.is_empty() {
+        return false;
+    }
+    let bytes = agent.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                index += 1;
+            }
+            b'%' if index + 2 < bytes.len()
+                && bytes[index + 1].is_ascii_hexdigit()
+                && bytes[index + 2].is_ascii_hexdigit() =>
+            {
+                index += 3;
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -916,8 +956,17 @@ mod tests {
     fn deep_links_are_bounded_routes() {
         assert_eq!(
             parse_deep_link("sage://search/agent-123"),
-            Some("/search/agent-123".into())
+            Some("/search?agent=agent-123".into())
         );
+        assert_eq!(
+            parse_deep_link("sage://search/codex/sage"),
+            Some("/search?agent=codex/sage".into())
+        );
+        assert_eq!(
+            parse_deep_link("sage://search/agent%2F123"),
+            Some("/search?agent=agent%2F123".into())
+        );
+        assert_eq!(parse_deep_link("sage://search"), Some("/search".into()));
         assert_eq!(parse_deep_link("sage://tasks"), Some("/tasks".into()));
         assert_eq!(parse_deep_link("sage://explore"), Some("/explore".into()));
         let pin = OriginPin {
@@ -929,12 +978,42 @@ mod tests {
             pinned_ui_url(&pin, parse_deep_link("sage://explore").as_deref()).as_str(),
             "http://127.0.0.1:8080/ui/#/explore"
         );
+        assert_eq!(
+            pinned_ui_url(&pin, parse_deep_link("sage://search/agent-123").as_deref()).as_str(),
+            "http://127.0.0.1:8080/ui/#/search?agent=agent-123"
+        );
         assert_eq!(parse_deep_link("sage://admin/root"), None);
         assert_eq!(parse_deep_link("sage://search/a?token=secret"), None);
+        assert_eq!(parse_deep_link("sage://tasks/extra"), None);
+        assert_eq!(parse_deep_link("sage://search/a&b"), None);
+        assert_eq!(parse_deep_link("sage://search/a%2"), None);
+        assert_eq!(parse_deep_link("sage://search/a%GG"), None);
         assert_eq!(parse_deep_link("javascript:alert(1)"), None);
         assert_eq!(
             parse_deep_link(&format!("sage://search/{}", "a".repeat(MAX_ROUTE_BYTES))),
             None
+        );
+    }
+
+    #[test]
+    fn initial_launch_urls_are_consumed_before_the_live_listener() {
+        let session = Arc::new(Mutex::new(ShellSession::default()));
+        enqueue_open_urls(
+            &session,
+            [
+                Url::parse("sage://tasks").unwrap(),
+                Url::parse("sage://admin/root").unwrap(),
+                Url::parse("sage://search/agent-123").unwrap(),
+            ],
+        );
+        let state = session.lock().unwrap();
+        assert_eq!(
+            state
+                .pending_routes
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["/tasks", "/search?agent=agent-123"]
         );
     }
 
@@ -979,6 +1058,14 @@ mod tests {
         assert_eq!(
             session.lock().unwrap().last_route.as_deref(),
             Some("/brain")
+        );
+        navigation_allowed(
+            &Url::parse("http://127.0.0.1:8080/ui/#/search?agent=agent-123").unwrap(),
+            &session,
+        );
+        assert_eq!(
+            session.lock().unwrap().last_route.as_deref(),
+            Some("/search?agent=agent-123")
         );
     }
 
@@ -1126,7 +1213,10 @@ mod tests {
         }
         let state = session.lock().unwrap();
         assert_eq!(state.pending_routes.len(), 1);
-        assert_eq!(state.pending_routes.front().unwrap(), "/search/agent-123");
+        assert_eq!(
+            state.pending_routes.front().unwrap(),
+            "/search?agent=agent-123"
+        );
     }
 
     #[test]
