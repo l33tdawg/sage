@@ -1,0 +1,48 @@
+{
+  "schema": "dev.sage.native-shell.macos-full-backup/v1",
+  "recorded_on": "2026-12-16",
+  "base_commit": "6187395db7e34a304621e1b4ea8eb20f2bce68ee",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "implementation": {
+    "menu_item": "SAGE -> Save Full Backup...",
+    "picker": "NSSavePanel new archive destination",
+    "backup_command": "bundled sage-gui backup --full --out <selected path>",
+    "daemon_ownership": "only a daemon launched or adopted by the native shell is signaled",
+    "external_service": "refused without signaling",
+    "restart": "bundled daemon relaunched after backup attempt",
+    "alerts": [
+      "full backup saved",
+      "backup failed and node restarted",
+      "backup saved but node restart failed"
+    ]
+  },
+  "unit_tests": {
+    "command": "cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml",
+    "result": "passed",
+    "count": 39,
+    "fmt_check": "passed",
+    "clippy_deny_warnings": "passed",
+    "verified": [
+      "externally owned daemon is refused without backup or relaunch callbacks",
+      "owned daemon child receives termination and is waited to exit",
+      "full backup coordination orders stop, backup and relaunch",
+      "existing backup destination is rejected before any mutation"
+    ]
+  },
+  "limits": {
+    "installed_signed_menu_click": false,
+    "real_full_archive_written_via_menu": false,
+    "notarized_gatekeeper_installed_app": false,
+    "native_intel_hardware": false,
+    "spoken_voiceover_acceptance": false,
+    "force_kill_after_timeout_live_exercised": false,
+    "remaining_gate": "Exercise the macOS menu, save panel, stopped-node backup, alert and relaunch flow on the signed installed candidate on arm64 and native Intel; retain human keyboard/VoiceOver acceptance for v12/06 and v12/08."
+  }
+}

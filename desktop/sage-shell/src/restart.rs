@@ -79,6 +79,71 @@ impl Supervisor {
         });
     }
 
+    // Stop only a daemon this shell launched (or adopted from its own previous
+    // generation). Returns true for a clean stop and false if a forced kill was
+    // required. An externally owned node is never signaled.
+    #[cfg(target_os = "macos")]
+    pub fn stop_owned_for_backup(&mut self, timeout: Duration) -> Result<bool, String> {
+        let Some(pid) = self.owner.as_ref().map(|owner| owner.pid as i32) else {
+            return Err(
+                "SAGE is not running as a child of this app; a full backup cannot stop it safely"
+                    .into(),
+            );
+        };
+        let signal = unsafe { libc::kill(pid, libc::SIGTERM) };
+        if signal != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                return Err(format!("stop SAGE before full backup: {error}"));
+            }
+        }
+        let owner = self.owner.take().expect("owner was checked above");
+        let deadline = Instant::now() + timeout;
+        loop {
+            match owner.exit.try_recv() {
+                Ok(_) => {
+                    self.ready_since = None;
+                    self.retry_at = None;
+                    self.retries = 0;
+                    return Ok(true);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.ready_since = None;
+                    self.retry_at = None;
+                    self.retries = 0;
+                    return Ok(false);
+                }
+                Err(mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
+        let kill_deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < kill_deadline {
+            match owner.exit.try_recv() {
+                Ok(_) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.ready_since = None;
+                    self.retry_at = None;
+                    self.retries = 0;
+                    return Ok(false);
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        }
+        self.owner = Some(owner);
+        Err("SAGE could not be stopped for a full backup".into())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn stop_owned_for_backup(&mut self, _timeout: Duration) -> Result<bool, String> {
+        let _ = self;
+        Err("native full backup coordination is only available on macOS".into())
+    }
+
     // A live endpoint always cancels a queued launch. Never take over a
     // previously observed external service just because it goes quiet.
     pub fn contact(
@@ -268,5 +333,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn full_backup_stop_refuses_an_externally_owned_daemon() {
+        let mut supervisor = Supervisor::default();
+        let error = supervisor
+            .stop_owned_for_backup(Duration::from_secs(1))
+            .expect_err("external service must not be stopped");
+        assert!(error.contains("not running as a child"));
+    }
+
+    #[test]
+    fn full_backup_stop_terminates_an_owned_daemon_and_waits() {
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep fixture");
+        let mut supervisor = Supervisor::default();
+        supervisor.track("fixture".into(), child);
+        assert!(
+            supervisor
+                .stop_owned_for_backup(Duration::from_secs(5))
+                .expect("stop owned daemon")
+        );
+        assert!(supervisor.owner.is_none());
     }
 }

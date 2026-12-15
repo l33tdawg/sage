@@ -34,7 +34,7 @@ In Node health, choose **Compare voting power** to check the validator lists for
 
 Choose **Import** in the explorer sidebar, select or drop one export and check the filename. **Preview file** sends it to your node for a ten-minute review. The sample shows up to ten records. For a SAGE backup the type counts cover the entire restore, including tasks that will become observations. The importing account submits new records in the original domains. Restoring doesn’t recreate board ownership or handoffs. Repeats are counted across the whole parsed file, including identical content in different domains. The preview does not search existing memories. Confirm only after checking the sample and notes.
 
-To recover the same node with its audit history, see **Settings → Maintenance → How do I keep task history and messages?** and the [stopped-node backup procedure](../../docs/UPGRADING.md). The full archive contains private keys. Keep it on encrypted storage and out of Import.
+To recover the same node with its audit history, on macOS choose **SAGE → Save Full Backup…**. SAGE asks for a new archive path, stops the node it manages, runs the complete backup while stopped, and restarts the node. For a headless or externally managed node, see **Settings → Maintenance → How do I keep task history and messages?** and the [stopped-node backup procedure](../../docs/UPGRADING.md). The full archive contains private keys. Keep it on encrypted storage and out of Import.
 
 If you use **local Secrets**, open **Settings → Maintenance → How do I back up local Secrets on my Mac?** A memory can contain a reference without the saved value. Keep a [separate copy of the entire folder](../../docs/reference/secrets.md#storage-and-recovery) and store the passphrase separately.
 

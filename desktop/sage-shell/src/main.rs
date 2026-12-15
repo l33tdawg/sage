@@ -24,6 +24,16 @@ const SHELL_STARTUP_CHALLENGE_ENV: &str = "SAGE_SHELL_STARTUP_CHALLENGE";
 const DAEMON_ALREADY_RUNNING_EXIT_CODE: i32 = 73;
 #[cfg(target_os = "macos")]
 const INSTALL_OFFLINE_PACK_MENU_ID: &str = "install-offline-model-pack";
+#[cfg(target_os = "macos")]
+const SAVE_FULL_BACKUP_MENU_ID: &str = "save-full-backup";
+
+enum ShellMenuRequest {
+    SaveFullBackup(PathBuf),
+}
+
+struct ShellMenuState {
+    sender: Mutex<mpsc::Sender<ShellMenuRequest>>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OriginPin {
@@ -135,7 +145,11 @@ fn main() {
     }
 
     let single_session = Arc::clone(&session);
+    let (menu_tx, menu_rx) = mpsc::channel();
     let builder = tauri::Builder::default()
+        .manage(ShellMenuState {
+            sender: Mutex::new(menu_tx),
+        })
         .plugin(tauri_plugin_single_instance::init(
             move |app, args, _cwd| {
                 if let Some(route) = route_from_args(args) {
@@ -167,6 +181,7 @@ fn main() {
                         sage_home(&app_handle),
                         supervisor_session,
                         Some(supervisor_started),
+                        menu_rx,
                     )
                 });
                 supervisor_ready
@@ -251,6 +266,15 @@ fn build_app_menu<R: tauri::Runtime>(
         )?;
         app_menu.insert(&install, 2)?;
         app_menu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+        let backup = MenuItem::with_id(
+            app,
+            SAVE_FULL_BACKUP_MENU_ID,
+            "Save Full Backup…",
+            true,
+            None::<&str>,
+        )?;
+        app_menu.insert(&backup, 4)?;
+        app_menu.insert(&PredefinedMenuItem::separator(app)?, 5)?;
     }
     Ok(menu)
 }
@@ -259,6 +283,8 @@ fn build_app_menu<R: tauri::Runtime>(
 fn handle_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::menu::MenuEvent) {
     if event.id().0.as_str() == INSTALL_OFFLINE_PACK_MENU_ID {
         handle_install_offline_pack_menu(app);
+    } else if event.id().0.as_str() == SAVE_FULL_BACKUP_MENU_ID {
+        handle_save_full_backup_menu(app);
     }
 }
 
@@ -307,6 +333,66 @@ fn handle_install_offline_pack_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>
     });
 }
 
+#[cfg(target_os = "macos")]
+fn handle_save_full_backup_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let app_for_menu = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        use objc2_app_kit::{NSAlert, NSModalResponseOK, NSSavePanel};
+        use objc2_foundation::{MainThreadMarker, NSString};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let panel = NSSavePanel::savePanel(mtm);
+        panel.setNameFieldStringValue(&NSString::from_str("SAGE-full-backup.tar.gz"));
+        panel.setMessage(Some(&NSString::from_str(
+            "Choose a private location for this unencrypted full backup. It contains private keys and vault material.",
+        )));
+        let destination = loop {
+            if panel.runModal() != NSModalResponseOK {
+                return;
+            }
+            let Some(path) = panel.URL().and_then(|url| url.to_file_path()) else {
+                return;
+            };
+            if new_full_backup_destination(&path) {
+                break path;
+            }
+            panel.setMessage(Some(&NSString::from_str(
+                "Choose a new backup file. Existing files won’t be replaced.",
+            )));
+        };
+        let sender = match app_for_menu.state::<ShellMenuState>().sender.lock() {
+            Ok(sender) => sender.clone(),
+            Err(_) => {
+                let alert = NSAlert::new(mtm);
+                alert.setMessageText(&NSString::from_str("Full backup wasn’t started"));
+                alert.setInformativeText(&NSString::from_str(
+                    "The native shell did not accept the backup request.",
+                ));
+                alert.runModal();
+                return;
+            }
+        };
+        if sender.send(ShellMenuRequest::SaveFullBackup(destination)).is_err() {
+            let alert = NSAlert::new(mtm);
+            alert.setMessageText(&NSString::from_str("Full backup wasn’t started"));
+            alert.setInformativeText(&NSString::from_str(
+                "The native shell is no longer supervising the node.",
+            ));
+            alert.runModal();
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn new_full_backup_destination(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 // Presentation only. A missing status during launch is not a disconnect.
 // Keep the supervisor's launch and retry decisions independent of this timer.
 #[derive(Default)]
@@ -344,12 +430,27 @@ fn supervise<R: tauri::Runtime>(
     sage_home: PathBuf,
     session: SharedSession,
     mut initialized: Option<mpsc::SyncSender<()>>,
+    menu_requests: mpsc::Receiver<ShellMenuRequest>,
 ) {
     let mut launch_attempt = None;
     let mut startup = StartupDisplay::Idle;
     let mut supervisor = restart::Supervisor::default();
     let mut offline_pack_checked = false;
     loop {
+        while let Ok(request) = menu_requests.try_recv() {
+            match request {
+                ShellMenuRequest::SaveFullBackup(destination) => {
+                    handle_full_backup_request(
+                        &app,
+                        &sage_home,
+                        &destination,
+                        &mut supervisor,
+                        &mut launch_attempt,
+                        &mut startup,
+                    );
+                }
+            }
+        }
         let response = control::status(&sage_home);
         let now = Instant::now();
         match &response {
@@ -536,6 +637,173 @@ fn launch_bundled_daemon<R: tauri::Runtime>(
     })
 }
 
+fn handle_full_backup_request<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sage_home: &Path,
+    destination: &Path,
+    supervisor: &mut restart::Supervisor,
+    launch_attempt: &mut Option<LaunchAttempt>,
+    startup: &mut StartupDisplay,
+) {
+    let (backup_result, relaunch_result) = match coordinate_full_backup(
+        supervisor,
+        destination,
+        Duration::from_secs(30),
+        |path| run_full_backup_command(app, sage_home, path),
+        || launch_bundled_daemon(app, sage_home),
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            show_backup_alert(app, sage_home, "Full backup wasn’t started", &error);
+            return;
+        }
+    };
+    *launch_attempt = None;
+    match (backup_result, relaunch_result) {
+        (Ok(()), Ok(attempt)) => {
+            *startup = StartupDisplay::Pending(Instant::now());
+            *launch_attempt = Some(attempt);
+            show_backup_alert(
+                app,
+                sage_home,
+                "Full backup saved",
+                &format!(
+                    "Saved to {}.\n\nSAGE is restarting. This archive is unencrypted and contains private keys; keep it on encrypted storage.",
+                    destination.display()
+                ),
+            );
+        }
+        (Err(backup_error), Ok(attempt)) => {
+            *startup = StartupDisplay::Pending(Instant::now());
+            *launch_attempt = Some(attempt);
+            show_backup_alert(
+                app,
+                sage_home,
+                "Full backup didn’t finish",
+                &format!("{backup_error}\n\nSAGE was restarted. No partial backup was kept."),
+            );
+        }
+        (Ok(()), Err(relaunch_error)) => {
+            *startup = StartupDisplay::Failed;
+            show_backup_alert(
+                app,
+                sage_home,
+                "Backup saved, but SAGE didn’t restart",
+                &format!(
+                    "Saved to {}.\n\nRestart error: {relaunch_error}",
+                    destination.display()
+                ),
+            );
+        }
+        (Err(backup_error), Err(relaunch_error)) => {
+            *startup = StartupDisplay::Failed;
+            show_backup_alert(
+                app,
+                sage_home,
+                "Full backup didn’t finish",
+                &format!("{backup_error}\n\nSAGE also didn’t restart: {relaunch_error}"),
+            );
+        }
+    }
+}
+
+type FullBackupCoordinated<T> = (Result<(), String>, Result<T, String>);
+
+fn coordinate_full_backup<T>(
+    supervisor: &mut restart::Supervisor,
+    destination: &Path,
+    timeout: Duration,
+    run_backup: impl FnOnce(&Path) -> Result<(), String>,
+    relaunch: impl FnOnce() -> Result<T, String>,
+) -> Result<FullBackupCoordinated<T>, String> {
+    let clean_stop = supervisor.stop_owned_for_backup(timeout)?;
+    let backup = if clean_stop {
+        run_backup(destination)
+    } else {
+        Err("SAGE did not stop cleanly within 30 seconds, so no backup was taken.".to_owned())
+    };
+    let relaunch_result = relaunch();
+    Ok((backup, relaunch_result))
+}
+
+fn run_full_backup_command<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sage_home: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    let daemon = bundled_daemon_path(app)?;
+    let output = Command::new(&daemon)
+        .args(["backup", "--full", "--out"])
+        .arg(destination)
+        .env_remove("SAGE_PASSPHRASE")
+        .env_remove("SAGE_EMBEDDING_API_KEY")
+        .env("SAGE_HOME", sage_home)
+        .output()
+        .map_err(|error| format!("run full backup command: {error}"))?;
+    let detail = command_output_detail(&output);
+    append_launch_log(
+        sage_home,
+        &format!("full backup command status {}: {detail}", output.status),
+    );
+    if !output.status.success() {
+        return Err(format!(
+            "backup command failed ({}): {detail}",
+            output.status
+        ));
+    }
+    if !destination.is_file() {
+        return Err("backup command finished without writing the archive".into());
+    }
+    Ok(())
+}
+
+fn command_output_detail(output: &std::process::Output) -> String {
+    let mut detail = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !stderr.is_empty() {
+        if !detail.is_empty() {
+            detail.push('\n');
+        }
+        detail.push_str(&stderr);
+    }
+    if detail.len() > 16_384 {
+        let mut start = detail.len() - 16_384;
+        while !detail.is_char_boundary(start) {
+            start += 1;
+        }
+        detail = detail[start..].to_owned();
+    }
+    detail
+}
+
+fn show_backup_alert<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sage_home: &Path,
+    title: &str,
+    message: &str,
+) {
+    append_launch_log(sage_home, &format!("{title}: {message}"));
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::NSAlert;
+        use objc2_foundation::{MainThreadMarker, NSString};
+        let title = title.to_owned();
+        let message = message.to_owned();
+        let app = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let alert = NSAlert::new(mtm);
+            alert.setMessageText(&NSString::from_str(&title));
+            alert.setInformativeText(&NSString::from_str(&message));
+            alert.runModal();
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 fn provision_offline_pack_if_present<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     sage_home: &Path,
@@ -591,21 +859,7 @@ fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result
         .env("SAGE_HOME", sage_home)
         .output()
         .map_err(|error| format!("run bundled offline model pack command: {error}"))?;
-    let mut detail = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    if !stderr.is_empty() {
-        if !detail.is_empty() {
-            detail.push('\n');
-        }
-        detail.push_str(&stderr);
-    }
-    if detail.len() > 16_384 {
-        let mut start = detail.len() - 16_384;
-        while !detail.is_char_boundary(start) {
-            start += 1;
-        }
-        detail = detail[start..].to_owned();
-    }
+    let detail = command_output_detail(&output);
     if !output.status.success() {
         return Err(format!(
             "offline model pack command failed ({}): {detail}",
@@ -1534,6 +1788,72 @@ mod tests {
             expected
         );
         std::fs::remove_dir_all(root).expect("remove format fixture");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_backup_coordination_stops_backs_up_then_relaunches() {
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn daemon fixture");
+        let mut supervisor = restart::Supervisor::default();
+        supervisor.track("fixture".into(), child);
+        let destination = std::env::temp_dir().join("sage-shell-full-backup-test.tar.gz");
+        let mut backup_called = false;
+        let mut relaunch_called = false;
+        let (backup, relaunch) = coordinate_full_backup(
+            &mut supervisor,
+            &destination,
+            Duration::from_secs(5),
+            |path| {
+                backup_called = true;
+                assert_eq!(path, destination);
+                Ok(())
+            },
+            || {
+                relaunch_called = true;
+                Ok("restarted")
+            },
+        )
+        .expect("coordinate full backup");
+        assert!(backup.is_ok());
+        assert_eq!(relaunch.expect("relaunch"), "restarted");
+        assert!(backup_called);
+        assert!(relaunch_called);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_backup_coordination_refuses_external_service_without_callbacks() {
+        let mut supervisor = restart::Supervisor::default();
+        let destination = std::env::temp_dir().join("sage-shell-full-backup-external.tar.gz");
+        let error = coordinate_full_backup(
+            &mut supervisor,
+            &destination,
+            Duration::from_secs(1),
+            |_| panic!("backup must not run for external service"),
+            || -> Result<(), String> { panic!("relaunch must not run for external service") },
+        )
+        .expect_err("external service refusal");
+        assert!(error.contains("not running as a child"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_backup_destination_must_be_new_and_absolute() {
+        let root = std::env::temp_dir().join(format!(
+            "sage-shell-full-backup-destination-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("create backup destination fixture");
+        let destination = root.join("backup.tar.gz");
+        assert!(new_full_backup_destination(&destination));
+        std::fs::write(&destination, b"existing").expect("write existing backup");
+        assert!(!new_full_backup_destination(&destination));
+        assert!(!new_full_backup_destination(Path::new("relative.tar.gz")));
+        std::fs::remove_dir_all(root).expect("remove backup destination fixture");
     }
 
     #[test]

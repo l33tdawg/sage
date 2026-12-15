@@ -7503,7 +7503,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                             <summary>How do I keep task history and messages?</summary>
                             <p>For recovery of this same node, make a full backup while SAGE is stopped. It keeps the original IDs, assignments, acknowledgments, messages and chain history. It also preserves where synchronized copies came from.</p>
                             <p>The memory download above excludes that history, trusted connections, sharing groups, access rules, AI-tool credentials and settings.</p>
-                            <p>Ask your administrator to stop SAGE and run <code>sage-gui backup --full</code> on the node. The archive includes private keys and is unencrypted. Keep it on encrypted storage and never upload it to Import.</p>
+                            <p>On macOS, choose <strong>SAGE → Save Full Backup…</strong> from the app menu. SAGE stops the node it manages, writes the archive while the node is stopped, and restarts it. For a headless or externally managed node, ask your administrator to stop SAGE and run <code>sage-gui backup --full</code> on that node. The archive includes private keys and is unencrypted. Keep it on encrypted storage and never upload it to Import.</p>
                         </details>
                         <details class="settings-recovery-guide">
                             <summary>How do I back up local Secrets on my Mac?</summary>

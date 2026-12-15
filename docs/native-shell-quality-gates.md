@@ -848,7 +848,7 @@ launch: it runs the bundled daemon's provisioning command, logs output, and writ
 Unchanged packs are skipped; changed packs retry; failures leave the marker absent
 and still allow normal launch. Rust tests cover fingerprint changes, one-time
 idempotency, changed-pack retry, and failed-pack safety; shell formatting,
-Clippy with warnings denied, and 34 unit tests pass. This remains a rehearsal
+Clippy with warnings denied, and 39 unit tests pass. This remains a rehearsal
 mechanism rather than installed-app sign-off because a complete pinned pack was
 not present locally and the signed installed candidate was not exercised.
 
@@ -885,6 +885,20 @@ receipt and absence of terminal instructions; the seven related registration
 fixtures and all 476 JavaScript/static tests pass. This closes the legacy wizard's
 terminal-only path in the browser and embedded UI; the native installed candidate
 and spoken VoiceOver/keyboard acceptance remain required for v12/08 sign-off.
+
+**Native full backup from the macOS menu (December 16, 2026).** The SAGE app menu
+now offers **Save Full Backup…**. `NSSavePanel` chooses a new archive destination,
+and the shell refuses to replace an existing file. The supervisor sends SIGTERM
+only to a daemon it launched or adopted, waits for that owned child to exit, runs
+the bundled daemon's `backup --full --out <path>` command while the instance lock
+is free, then relaunches the daemon and reports success or failure in a native
+alert. An externally owned node is never signaled; the menu refuses with an
+explanation. The Settings maintenance copy now directs managed macOS users to the
+menu and keeps the CLI procedure only for headless or externally managed nodes.
+Rust tests cover external-service refusal, owned-child stop and wait, and
+stop→backup→relaunch ordering. The installed signed-app menu interaction and human
+keyboard/VoiceOver acceptance remain part of v12/06 and v12/08. Raw details:
+[`mac-native-full-backup-6187395d.json`](../desktop/cerebrum-v12/mac-native-full-backup-6187395d.json).
 
 ## Supported matrix
 
