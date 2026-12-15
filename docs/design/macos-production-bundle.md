@@ -145,7 +145,11 @@ for both supported architectures:
 - one daemon only, with the exact daemon and helper signatures recorded;
 - native Intel execution, not Rosetta-translated rehearsal.
 
-Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals and a
-production-layout `x86_64` rehearsal under Rosetta. The signed candidate,
-current-updater acceptance on both CPUs, native Intel hardware, and
-tray-to-shell migration remain open.
+Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals, a
+production-layout `x86_64` rehearsal under Rosetta, and one Developer
+ID-signed-only arm64 `12.0.0-rc.1` layout/helper/lifecycle rehearsal. The
+signed-only rehearsal is not notarized or stapled and is rejected by
+Gatekeeper as `Unnotarized Developer ID`, so it does not satisfy installed
+Gatekeeper acceptance. The fully signed and notarized per-architecture
+candidate, current-updater acceptance on both CPUs, native Intel hardware,
+and tray-to-shell migration remain open.

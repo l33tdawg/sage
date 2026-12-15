@@ -34,7 +34,11 @@ for required in \
   'STAGED_GENERATION' \
   'REINSTALLED_GENERATION' \
   'BRIDGE_VERSION=$(plutil -extract CFBundleShortVersionString raw' \
-  'query_status "${BRIDGE_VERSION}"'; do
+  'query_status "${BRIDGE_VERSION}"' \
+  'bridge_launch_paths' \
+  'Contents/MacOS/sage-tray' \
+  'Contents/MacOS/sage-gui' \
+  'neither a v12 native-shell layout nor the v11 tray/daemon layout'; do
   grep -Fq "${required}" "${HARNESS}"
 done
 
@@ -82,7 +86,15 @@ printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-shell"
 printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-update-helper"
 chmod +x "${fixture}/SAGE.app/Contents/MacOS/sage-shell" "${fixture}/SAGE.app/Contents/MacOS/sage-update-helper"
 eval "$(sed -n '/^app_executable() {/,/^}/p' "${HARNESS}")"
+eval "$(sed -n '/^bridge_launch_paths() {/,/^}/p' "${HARNESS}")"
 test "$(app_executable "${fixture}/SAGE.app")" = "${fixture}/SAGE.app/Contents/MacOS/sage-shell"
+mkdir -p "${fixture}/Legacy.app/Contents/MacOS"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/Legacy.app/Contents/MacOS/sage-tray"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/Legacy.app/Contents/MacOS/sage-gui"
+chmod +x "${fixture}/Legacy.app/Contents/MacOS/sage-tray" "${fixture}/Legacy.app/Contents/MacOS/sage-gui"
+test "$(bridge_launch_paths "${fixture}/Legacy.app")" = "$(printf '%s\n%s' \
+  "${fixture}/Legacy.app/Contents/MacOS/sage-gui" \
+  "${fixture}/Legacy.app/Contents/MacOS/sage-gui")"
 
 if "${HARNESS}" "${fixture}" 11.11.0-contract >"${fixture}/stdout" 2>"${fixture}/stderr"; then
   echo "runtime harness unexpectedly accepted an empty bundle" >&2

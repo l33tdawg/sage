@@ -377,6 +377,29 @@ app_executable() {
   printf '%s\n' "${executable}"
 }
 
+bridge_launch_paths() {
+  local app=$1
+  local shell="${app}/Contents/MacOS/sage-shell"
+  local bundled_daemon="${app}/Contents/Resources/binaries/sage-gui"
+  local legacy_tray="${app}/Contents/MacOS/sage-tray"
+  local legacy_daemon="${app}/Contents/MacOS/sage-gui"
+  if [ -f "${shell}" ] && [ ! -L "${shell}" ] && [ -x "${shell}" ] &&
+    [ -f "${bundled_daemon}" ] && [ ! -L "${bundled_daemon}" ] && [ -x "${bundled_daemon}" ]; then
+    printf '%s\n%s\n' "${shell}" "${bundled_daemon}"
+    return 0
+  fi
+  if [ -f "${legacy_tray}" ] && [ ! -L "${legacy_tray}" ] && [ -x "${legacy_tray}" ] &&
+    [ -f "${legacy_daemon}" ] && [ ! -L "${legacy_daemon}" ] && [ -x "${legacy_daemon}" ]; then
+    # The published v11 Swift tray opens a browser after startup. Drive its
+    # bundled daemon directly for stopped-profile compatibility so the test
+    # never steals focus or opens a browser tab; this does not qualify tray UI.
+    printf '%s\n%s\n' "${legacy_daemon}" "${legacy_daemon}"
+    return 0
+  fi
+  echo "bridge app has neither a v12 native-shell layout nor the v11 tray/daemon layout: ${app}" >&2
+  return 1
+}
+
 install_from_dmg() {
   local mounted_app
   detach_dmg
@@ -522,22 +545,44 @@ PY
 }
 
 run_bridge() {
-  local phase=$1 app executable status shell_pid daemon_pid
+  local phase=$1 app bridge_paths executable daemon_path status shell_pid daemon_pid
+  local bridge_challenge=
   app="${INSTALL_ROOT}/$(basename "${STAGED_APP}")"
   test ! -e "${app}"
   ditto "${BRIDGE_APP}" "${app}"
-  executable=$(app_executable "${app}")
-  launch_shell "${executable}"
+  bridge_paths=$(bridge_launch_paths "${app}")
+  executable=$(printf '%s\n' "${bridge_paths}" | sed -n '1p')
+  daemon_path=$(printf '%s\n' "${bridge_paths}" | sed -n '2p')
+  test -x "${executable}"
+  test -x "${daemon_path}"
+  if [ "${executable}" = "${daemon_path}" ]; then
+    # Supply the daemon's inherited one-shot startup challenge so the same
+    # strict SSCP proof schema is checked without involving the Swift tray.
+    bridge_challenge="${SMOKE_ROOT}/bridge-startup-challenge"
+    head -c 32 /dev/urandom > "${bridge_challenge}"
+    chmod 600 "${bridge_challenge}"
+    (
+      export SAGE_SHELL_STARTUP_CHALLENGE=1
+      with_shell_env "${executable}" serve < "${bridge_challenge}"
+    ) >> "${SHELL_LOG}" 2>&1 &
+    LAUNCHED_PID=$!
+    track_pid "${LAUNCHED_PID}"
+  else
+    launch_shell "${executable}"
+  fi
   shell_pid=${LAUNCHED_PID}
   status=$(query_status "${BRIDGE_VERSION}")
+  if [ -n "${bridge_challenge}" ]; then rm -f "${bridge_challenge}"; fi
   daemon_pid=$(printf '%s\n' "${status}" | status_daemon_pid)
   track_pid "${daemon_pid}"
-  test "$(process_path "${daemon_pid}")" = "${app}/Contents/Resources/binaries/sage-gui"
+  test "$(process_path "${daemon_pid}")" = "${daemon_path}"
   check_board "${phase}"
   kill -0 "${shell_pid}"
   stop_exact_pid "${shell_pid}" "${executable}"
   wait "${shell_pid}" 2>/dev/null || true
-  stop_exact_pid "${daemon_pid}" "${app}/Contents/Resources/binaries/sage-gui"
+  if [ "${daemon_pid}" != "${shell_pid}" ]; then
+    stop_exact_pid "${daemon_pid}" "${daemon_path}"
+  fi
   require_socket_gone
 }
 

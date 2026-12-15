@@ -378,7 +378,12 @@ focus and layout. Neither check qualifies spoken VoiceOver output.
 **Stopped-profile upgrade and rollback rehearsal (December 13, 2026).**
 The optional third argument runs a supplied v11 bridge app before the
 candidate and again against the stopped pre-upgrade snapshot afterward. The
-harness reads the bridge version from its `Info.plist`:
+harness reads the bridge version from its `Info.plist` and accepts either
+the v12 native-shell layout or the published v11
+`Contents/MacOS/sage-tray` + `Contents/MacOS/sage-gui` layout. For a legacy
+bridge it launches the bundled daemon directly with an inherited one-shot
+startup challenge so the Swift tray does not auto-open a browser; that path
+does not qualify the tray UI:
 
 ```sh
 scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version" "$bridge_app"
@@ -420,6 +425,32 @@ and block 3 ID. [Raw x86_64 evidence](../desktop/cerebrum-v12/mac-runtime-x86_64
 records the exact binaries and generations. These are unsigned disposable
 arm64/Rosetta rehearsals, not signed distribution, LaunchServices, native
 Intel, in-app v11-to-v12 update, VoiceOver or installed user acceptance.
+
+**Signed-only v11.26.2-to-v12 candidate rehearsal (December 16, 2026).** A
+disposable `12.0.0-rc.1` production-layout arm64 candidate from `37617f2c`
+was signed with `Developer ID Application: Dhillon Kannabhiran
+(2N7GKZ8D8Z)`, hardened runtime, secure timestamps, and the camera
+entitlement. The outer app, `sage-shell`, `sage-update-helper`, and bundled
+`sage-gui` all carry the committed authority chain, and
+`codesign --verify --deep --strict` passed on the app mounted read-only from
+the signed DMG. The DMG itself also passed `codesign --verify --strict`.
+Exact sizes and hashes are recorded in
+[raw evidence](../desktop/cerebrum-v12/mac-signed-only-v11.26.2-to-12.0.0-rc.1-37617f2c.json).
+
+The published `v11.26.2` bridge (`1891fb81`) ran through its bundled legacy
+daemon and then handed the isolated profile to the signed v12 candidate. The
+harness passed seed, upgrade, staged launch, reinstall, and stopped-copy
+rollback: task counts were 2 → 3 → 3 → 3 → 2, both sides stayed on app-v30,
+and the chain ID, original task rows, and block 5 ID matched throughout.
+Install, staged, and reinstall produced three distinct instance generations.
+
+This is signed package-staging and signed-only lifecycle evidence, not
+notarization or promotion evidence. Local notary credentials were
+unavailable, so no ticket was stapled. `spctl` rejects both the app and DMG
+as `Unnotarized Developer ID`, and `stapler` finds no ticket. The Swift v11
+tray UI, Gatekeeper-launched installation, LaunchServices and deep links,
+native Intel hardware, the installed updater, VoiceOver, and human
+acceptance remain open.
 
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
