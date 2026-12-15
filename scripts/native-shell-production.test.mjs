@@ -9,6 +9,7 @@ const production = JSON.parse(read('desktop/sage-shell/tauri.production.conf.jso
 const contract = read('docs/design/macos-production-bundle.md');
 const packager = read('scripts/package-native-shell-macos-production.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
+const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
 
 test('preview identity stays isolated from the production macOS overlay', () => {
@@ -23,6 +24,8 @@ test('preview identity stays isolated from the production macOS overlay', () => 
   assert.equal('version' in production, false,
     'release version remains owned by the checked-in base Tauri config');
   assert.doesNotMatch(JSON.stringify(production), /native-preview|Native Preview/);
+  assert.match(recoveryHtml, /<header>.*<\/div>SAGE<\/header>/);
+  assert.doesNotMatch(recoveryHtml, /SAGE Native Preview|this preview|the preview’s/);
 });
 
 test('production overlay matches the frozen macOS bundle contract', () => {

@@ -64,7 +64,7 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
       await expect(page.locator("summary:visible")).toBeFocused();
       await page.keyboard.press("Enter");
       if (state === "slow-start") {
-        await expect(page.getByText(/close and reopen the preview once/)).toBeHidden();
+        await expect(page.locator("#support p").first()).toBeHidden();
       }
       await expect(page.locator("details[open]")).toContainText(
         state === "locked"
