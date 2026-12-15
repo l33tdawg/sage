@@ -66,10 +66,12 @@ fn main() {
             // owns this NSWindow for the duration of these calls.
             unsafe {
                 let native = &*view.ns_window()?.cast::<NSWindow>();
+                native.setHidesOnDeactivate(false);
                 native.setIgnoresMouseEvents(true);
                 native.setAlphaValue(0.02);
                 native.setLevel(objc2_app_kit::NSFloatingWindowLevel);
-                native.orderFront(None);
+                native.center();
+                native.orderFrontRegardless();
             }
             let handle = app.handle().clone();
             thread::spawn(move || {

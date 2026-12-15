@@ -750,10 +750,17 @@ and the full `TestExplorerMacWebKit` run passed in 45.79 seconds, including
 the previously intermittent `same sent cursor after retention` path with a
 visible document and the recorded check/retry diagnostics. The private Tauri
 Explorer (`TestExplorerMacTauri`) also passed standalone in 53.78 seconds
-through the same retention path; the earlier concurrent-run timeout remains
-unexplained and is not cleared by a standalone pass. These are
-temporary WebKit and Chromium surfaces, not the installed signed app or
-spoken VoiceOver.
+through the same retention path. A later Tauri run timed out with
+`Visibility: hidden` because the unfocused accessory test window used plain
+`orderFront`; the example now disables hiding on deactivation and uses
+`orderFrontRegardless` without taking focus. With that change, 11 completed
+journeys passed at 46.70–47.33 seconds and each recorded the two
+`status=200 rows=0` retention requests. One separate run timed out at
+`review exact network` while still visible, before the additional focus and
+permissions-panel diagnostics were added; it did not recur in the following
+ten runs. The earlier concurrent-run timeout remains unexplained and is not
+cleared by a standalone pass. These are temporary WebKit and Chromium
+surfaces, not the installed signed app or spoken VoiceOver.
 
 With Playwright Chromium installed, run the same fixture journey headlessly with
 `go test ./web -tags=explorerchromium -run '^TestExplorerChromium$' -count=1 -v`.

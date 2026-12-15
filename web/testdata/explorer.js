@@ -8,6 +8,17 @@
     [...document.querySelectorAll("button")].find(
       (el) => el.textContent.trim() === label && !el.disabled,
     );
+  const visibility = {
+    state: document.visibilityState,
+    changes: [],
+  };
+  document.addEventListener("visibilitychange", () => {
+    visibility.state = document.visibilityState;
+    visibility.changes.push({
+      state: visibility.state,
+      atMs: Math.round(performance.now()),
+    });
+  });
   // Diagnostics are limited to the retention step. Resource timing is
   // optional in WebKit; never report a request URL, cursor or message text.
   let retention;
@@ -44,7 +55,23 @@
     // WebKit can coalesce consecutive title changes. Send one failure
     // containing only control state, never evidence text or cursor values.
     const evidence = find(".mx-evidence[open]:not(.mx-channels)") || find(".mx-evidence[open]");
-    const context = "Visibility: " + document.visibilityState + "; evidence: " +
+    const active = document.activeElement;
+    const permissions = find(".fed-permissions-panel");
+    const overview = permissions?.querySelector(".fed-access-overview");
+    const focusState = active ? {
+      tag: active.tagName,
+      inDialog: !!active.closest('[role="dialog"]'),
+      reviewHeading: active.tagName === "H3" &&
+        active.textContent.includes("Review sharing"),
+    } : null;
+    const permissionsState = permissions ? {
+      loading: permissions.textContent.includes("Loading domain permissions"),
+      alert: !!permissions.querySelector('[role="alert"]'),
+      overview: !!overview,
+      review: !!overview?.textContent.includes("review"),
+    } : null;
+    const context = "Visibility: " + document.visibilityState +
+      "; visibility changes: " + JSON.stringify(visibility.changes) + "; evidence: " +
       (evidence ? JSON.stringify({
         alert: !!evidence.querySelector('[role="alert"]'),
         rows: evidence.querySelectorAll("details").length,
@@ -52,7 +79,9 @@
         empty: /No matching messages|No messages remain/.test(evidence.textContent),
         loading: evidence.querySelector('[role="status"]')?.textContent.trim() === "Loading…",
         retry: !![...evidence.querySelectorAll("button")].find(b => b.textContent.trim() === "Try again"),
-      }) : "closed");
+      }) : "closed") +
+      "; focus: " + JSON.stringify(focusState) +
+      "; permissions: " + JSON.stringify(permissionsState);
     throw Error("Timed out: " + label + " at " + location.hash + "; " + context + "; " + retentionTrace());
   }
   try {
