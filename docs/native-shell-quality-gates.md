@@ -355,6 +355,30 @@ client evidence; it still does not qualify the installed signed app or
 mixed-network federation. Raw details:
 [`mac-messaging-v11.26.2-to-12.0.0-rc.1-3727f364.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.2-to-12.0.0-rc.1-3727f364.json).
 
+**Published v11.26.3 client matrix (December 16, 2026).** The exact published
+`v11.26.3` arm64 daemon was extracted read-only from the notarized release DMG
+(daemon SHA-256 `97c6f672…`) and tested against a disposable `12.0.0-rc.1`
+daemon built from the current v12 head `c2b97be3` (which includes `v11.26.3`
+merged at `6ec8dd3e`). The v12-to-v12 canonical messaging journey passed,
+including passive inbox inspection, exact claim/read confirmation, attributed
+reply, restart, reconnect and fresh Explorer readback. With the exact released
+`v11.26.3` MCP client, the two clients shared one queue: same-key replay kept
+the original ID, the v11.26.3 `sage_pipe` request was completed through
+`sage_pipe_result`, bounded `sage_turn` stayed payload-free, and
+`sage_message_replies` plus one dashboard history showed both attributed
+replies.
+
+With the exact published `sage-agent-sdk 11.26.3` sdist, the released Python
+parser still rejected the durable-send receipt that omits `expires_at`; the
+current v12 SDK recovered the original ID with the same request, replied after
+restart, verified attribution, and kept timed and durable sends as separate
+entries. Raw details:
+[`mac-messaging-v11.26.3-to-12.0.0-rc.1-c2b97be3.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.3-to-12.0.0-rc.1-c2b97be3.json).
+This adds exact released-v11.26.3 local client/daemon evidence; it does not
+qualify the installed signed app or mixed-network federation. The v12 SDK
+parser fix still needs a downstream SDK package release for the v12/12
+follow-up.
+
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be
