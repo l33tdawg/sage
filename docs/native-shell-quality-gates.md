@@ -547,6 +547,38 @@ processes remain outside the sandbox and sampler, the x86 run is translated
 rather than native Intel hardware, and the signed installed candidate remains
 required for v12/09 sign-off.
 
+**Real local-model embedding, reranking and recall (December 16, 2026).**
+The offline harness now has an opt-in local-model mode that starts disposable
+loopback `llama-server` processes under the same Seatbelt policy and checks
+the real weights, without downloading or bundling them. On the M5 Max /
+macOS 27.2.1 arm64 host, commit `e83691c7` ran an isolated unsigned
+production-layout app with the existing 11.26.1 bridge shell and a bundled
+daemon rebuilt as `11.26.2`. The negative control again returned `EPERM` for
+external TCP and the DNS resolver socket.
+
+Five committed records were embedded in the real
+`openai-compatible:nomic-embed-text:768` vector space (35 embedding model log
+entries, zero unreadable or errored records). The signed MCP `sage_recall`
+path reported `recall_mode: "hybrid"` with `semantic_degraded: false` and
+returned the expected top fact. Hot-disabling the real
+`bge-reranker-v2-m3-Q8_0` cross-encoder preserved the candidate set but
+changed its order; re-enabling restored the original order. After killing the
+verified bundled daemon, the supervisor produced a new PID and generation in
+`ready` state, and onboarding, the task, vector space, reranker preference and
+the same hybrid order all survived. Continuous sampling observed 759 sockets
+across the shell, daemon and both model processes, all loopback, with no
+external endpoint.
+
+The run pinned the weight hashes `970aa74c…` (embedding) and `a43c7c9b…`
+(reranker) and runtime hash `1579d213…` in
+[`mac-offline-models-e83691c7.json`](../desktop/cerebrum-v12/mac-offline-models-e83691c7.json).
+This proves local model-backed embedding, hybrid recall, reranker invocation
+and persistence with the runtime and weights supplied from local storage. It
+does **not** close v12/09: the model files and `llama-server` are not bundled
+in `SAGE.app`, the run did not render the native UI, WKWebView XPC processes
+remain outside the sandbox and sampler, no retrieval-quality improvement is
+claimed, and the signed installed candidate on both CPUs remains required.
+
 ## Supported matrix
 
 | Platform | Build/install floor | Required package evidence |
