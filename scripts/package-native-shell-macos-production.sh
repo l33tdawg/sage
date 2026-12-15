@@ -141,6 +141,12 @@ mkdir -p "${WORK_ROOT}/bin"
     ./cmd/sage-update-helper
 )
 
+BUNDLE_ROOT="${REPO_ROOT}/desktop/sage-shell/target/${TARGET_TRIPLE}/release/bundle"
+if [ -L "${BUNDLE_ROOT}/macos" ] || { [ -e "${BUNDLE_ROOT}/macos" ] && [ ! -d "${BUNDLE_ROOT}/macos" ]; }; then
+  die "generated macOS bundle path is not a real directory: ${BUNDLE_ROOT}/macos"
+fi
+rm -rf -- "${BUNDLE_ROOT}/macos"
+
 (
   cd "${REPO_ROOT}/desktop/sage-shell"
   env -u APPLE_SIGNING_IDENTITY -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
@@ -150,7 +156,6 @@ mkdir -p "${WORK_ROOT}/bin"
       --config "${OVERLAY}"
 )
 
-BUNDLE_ROOT="${REPO_ROOT}/desktop/sage-shell/target/${TARGET_TRIPLE}/release/bundle"
 APP_PATH="${BUNDLE_ROOT}/macos/${EXPECTED_PRODUCT_NAME}.app"
 DAEMON_PATH="${APP_PATH}/Contents/Resources/binaries/sage-gui"
 HELPER_PATH="${APP_PATH}/Contents/MacOS/sage-update-helper"
