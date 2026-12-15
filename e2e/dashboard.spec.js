@@ -130,7 +130,7 @@ test.describe('Settings Page', () => {
         await page.goto(`${BASE}/ui/#/settings`);
         await page.waitForSelector('.settings-page');
 
-        await expect(page.locator('h3').filter({ hasText: 'Chain Health' })).toBeVisible();
+        await expect(page.locator('h2').filter({ hasText: 'Chain Health' })).toBeVisible();
     });
 
     test('shows contextual tooltips toggle on Configuration tab', async ({ page }) => {

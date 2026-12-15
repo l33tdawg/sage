@@ -240,7 +240,7 @@ test('the System Status panel renders the hold and its rows', () => {
     assert.match(appSource, /const fenceStatus = describeSignerFences\(health\);/);
     assert.match(appSource, /const lastFenceResolution = describeLastFenceResolution\(health\);/);
 
-    const start = appSource.indexOf('<h3>System Status</h3>');
+    const start = appSource.indexOf('<h2>System Status</h2>');
     assert.notEqual(start, -1, 'the System Status section must exist');
     const end = appSource.indexOf('<!-- Memory Statistics -->', start);
     assert.notEqual(end, -1, 'the System Status section must be bounded');

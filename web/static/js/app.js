@@ -1109,7 +1109,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             <section aria-labelledby="brain-local-domains">
                 <div class="brain-domain-section-head">
                     <div>
-                        <h3 id="brain-local-domains">Local domains</h3>
+                        <h2 id="brain-local-domains">Local domains</h2>
                         <p>Stored on this SAGE, including copies retained here.</p>
                     </div>
                     <span>${inventory.localDomains.length}</span>
@@ -1152,7 +1152,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             <section aria-labelledby="brain-shared-domains">
                 <div class="brain-domain-section-head">
                     <div>
-                        <h3 id="brain-shared-domains">Shared domains</h3>
+                        <h2 id="brain-shared-domains">Shared domains</h2>
                         <p>Available from other SAGE nodes.</p>
                     </div>
                     <span>${inventory.sharedDomains.length}</span>
@@ -4889,12 +4889,12 @@ function SynapticLedger() {
     if (recoveryKey) {
         return html`
             <div>
-                <h3 ref=${recoveryHeadingRef} tabIndex="-1" style="color:var(--accent);margin-bottom:12px;">
+                <h2 ref=${recoveryHeadingRef} tabIndex="-1" style="color:var(--accent);margin-bottom:12px;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     ${keyIsBackup ? 'Your Recovery Key' : 'Recovery Key Generated'}
-                </h3>
+                </h2>
                 <div class="warning-banner" role="alert" style="margin-bottom:16px;">
                     ${keyIsBackup
                         ? '⚠ Store this somewhere safe and offline (a password manager is ideal). Anyone with this key can decrypt your memories. If you lose your passphrase AND this key, your encrypted memories are unrecoverable.'
@@ -4926,12 +4926,12 @@ function SynapticLedger() {
     if (view === 'enable') {
         return html`
             <div>
-                <h3>
+                <h2>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Turn on memory protection
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     SAGE will protect new memories stored on this computer. You'll use this passphrase to unlock them after SAGE starts. SAGE will also create a recovery key — save it somewhere safe.
                 </p>
@@ -4961,12 +4961,12 @@ function SynapticLedger() {
     if (view === 'change') {
         return html`
             <div>
-                <h3>
+                <h2>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Change Passphrase
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     Your existing memories stay readable — the underlying encryption key doesn't change, only the passphrase that protects it. SAGE will show the same recovery key again so you can save another copy.
                 </p>
@@ -4996,12 +4996,12 @@ function SynapticLedger() {
     if (view === 'backup') {
         return html`
             <div>
-                <h3>
+                <h2>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Back up recovery key
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     Your recovery key is only shown once when encryption is first enabled. Re-enter your passphrase to view it again and save a backup. This doesn't change anything — same key, same passphrase.
                 </p>
@@ -5026,12 +5026,12 @@ function SynapticLedger() {
     if (view === 'disable') {
         return html`
             <div>
-                <h3 style="color:var(--danger);">
+                <h2 style="color:var(--danger);">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Disable Synaptic Ledger
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     New memories will no longer be encrypted. Existing encrypted memories remain protected and readable. Enter your passphrase to confirm.
                 </p>
@@ -5055,12 +5055,12 @@ function SynapticLedger() {
     // Status view (default)
     return html`
         <div>
-            <h3>
+            <h2>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                     <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                 </svg>
                 Memory protection <${HelpTip} text="Protects memories stored on this computer. You'll need to enter your passphrase after SAGE starts. If you lose it, use your recovery key to reset it." />
-            </h3>
+            </h2>
             ${enabled ? html`
                 <div style="margin:12px 0;">
                     <div class="settings-row">
@@ -5391,13 +5391,13 @@ function SoftwareUpdate() {
 
     return html`
         <div class="settings-section update-section">
-            <h3>
+            <h2>
                 <svg width="16" height="16" viewBox="0 0 16 16" style="vertical-align:-2px;margin-right:6px">
                     <path d="M8 2v8M5 7l3 3 3-3" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/>
                     <path d="M3 12h10" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/>
                 </svg>
                 Software Update
-            </h3>
+            </h2>
 
             <div class="update-status">
                 <div class="update-version-row">
@@ -5556,13 +5556,13 @@ function BootInstructions() {
 
     return html`
         <div class="settings-section full-width boot-instructions-section">
-            <h3>
+            <h2>
                 <svg width="16" height="16" viewBox="0 0 16 16" style="vertical-align:-2px;margin-right:6px">
                     <path d="M8 1L2 4v4c0 3.5 2.6 6.8 6 7.9 3.4-1.1 6-4.4 6-7.9V4L8 1z" stroke="currentColor" fill="none" stroke-width="1.5"/>
                     <path d="M6 8l2 2 3-4" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
                 Boot Instructions <${HelpTip} text="Custom instructions injected into every MCP inception. Use this to configure agent behavior on startup — like pulling reflections, checking tasks, or setting personality." />
-            </h3>
+            </h2>
             <p style="font-size:12px;color:var(--text-dim);margin-bottom:12px;">
                 These instructions are appended to every <code style="background:var(--bg-elevated);padding:1px 4px;border-radius:3px;">sage_inception</code> response.
                 Connected AI agents will follow them at the start of each session.
@@ -5964,7 +5964,7 @@ function MemoryGatePanel() {
     const decided = Object.keys(done).length;
     return html`
         <div class="settings-section memory-gate-panel">
-            <h3 style="margin:0 0 6px;">${gate.headline}</h3>
+            <h2 style="margin:0 0 6px;">${gate.headline}</h2>
             <div style="font-size:12px;color:var(--text-dim);margin-bottom:6px;">${gate.detail}</div>
             ${gate.enabled && html`<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">${gate.scope}</div>`}
             ${loading && html`<div class="empty-state">Loading…</div>`}
@@ -7239,9 +7239,9 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                 <div class="settings-tab-content">
                     <!-- Chain Health -->
                     <div class="settings-section chain-health-section">
-                        <h3>
+                        <h2>
                             Chain Health <${HelpTip} text="Your BFT consensus chain status. Blocks are produced every ~5 seconds while there is activity; since v10.5.0 an idle chain stops minting empty blocks. All validators must agree on memory operations." />
-                        </h3>
+                        </h2>
                         ${chain ? html`
                             <div class="chain-stats-grid">
                                 <div class="chain-stat-card" title="Total number of blocks committed to the chain.">
@@ -7270,7 +7270,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                     <div class="settings-grid">
                         <!-- System Status -->
                         <div class="settings-section">
-                            <h3>System Status</h3>
+                            <h2>System Status</h2>
                             <div class="settings-row"><span class="label">${statusDot(true)} SAGE</span><span class="value" style="color:var(--accent)">Running</span></div>
                             ${fenceStatus.active > 0 && html`
                                 <div class="settings-row" style="align-items:flex-start;">
@@ -7332,7 +7332,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         <!-- Memory Statistics -->
                         ${stats ? html`
                             <div class="settings-section">
-                                <h3>Memory Statistics</h3>
+                                <h2>Memory Statistics</h2>
                                 <div class="settings-row"><span class="label">Total Memories</span><span class="value">${stats.total_memories || 0}</span></div>
                                 ${stats.by_status && Object.entries(stats.by_status).map(([s, c]) => html`
                                     <div class="settings-row"><span class="label">${s}</span><span class="value">${c}</span></div>
@@ -7349,13 +7349,13 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                          agents are the local identities using this node. Peers are
                          usually empty on a single machine, so we show both here. -->
                     <div class="settings-section">
-                        <h3>
+                        <h2>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                                 <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
                                 <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
                             </svg>
                             Peers & agents <${HelpTip} text="Everything connected to this node: peer SAGE nodes (other machines in quorum) and the local agents that read and write memory here. A single-machine node has no peers - that is normal." />
-                        </h3>
+                        </h2>
                         <div style="display:flex;gap:6px;margin-bottom:14px;">
                             ${[['all', 'All'], ['peers', 'Peers'], ['agents', 'Agents']].map(([f, lbl]) => html`
                                 <button class="btn" style="padding:4px 12px;font-size:12px;${peerAgentFilter === f ? 'border-color:var(--accent);color:var(--accent);' : ''}" onClick=${() => setPeerAgentFilter(f)}>${lbl}${f === 'peers' ? ` (${peers.length})` : (f === 'agents' ? ` (${agents.length})` : '')}</button>
@@ -7408,7 +7408,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${settingsTab === 'connection' && html`
                 <div class="settings-tab-content">
                     <div class="settings-section">
-                        <h3>Connection <${HelpTip} text="How this node is reached. REST is the HTTP API your dashboard and tools use; MCP is the local command your AI client runs to plug in. Share these when connecting an Agent or another client." /></h3>
+                        <h2>Connection <${HelpTip} text="How this node is reached. REST is the HTTP API your dashboard and tools use; MCP is the local command your AI client runs to plug in. Share these when connecting an Agent or another client." /></h2>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">Endpoints other tools and Agents use to reach this node.</p>
                         ${html`<${ChatGPTCopyField} label="REST API address" value=${window.location.origin} />`}
                         ${restAddr ? html`<${ChatGPTCopyField} label="REST listen address" value=${restAddr} />` : ''}
@@ -7428,7 +7428,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${settingsTab === 'recall' && html`
                 <div class="settings-tab-content">
                     <div class="settings-section">
-                        <h3>Memory engine <${HelpTip} text="The embedding model turns memories into vectors for semantic search. The optional reranker uses a second model to re-score recall results; compare relevance and latency before enabling it. SAGE can manage both models locally." /></h3>
+                        <h2>Memory engine <${HelpTip} text="The embedding model turns memories into vectors for semantic search. The optional reranker uses a second model to re-score recall results; compare relevance and latency before enabling it. SAGE can manage both models locally." /></h2>
                         <div class="settings-row" style="align-items:center;">
                             <span class="label">${statusDot(embedderStatus.online)} Smart memory embeddings</span>
                             <span class="value" role="group" aria-label="Embedding provider" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -7455,7 +7455,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         ${html`<${RerankerControl} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Recall & embeddings <${HelpTip} text="How this node finds and returns memories. Controls how much context your Agent pulls each turn, and the status of the models that power semantic search." /></h3>
+                        <h2>Recall & embeddings <${HelpTip} text="How this node finds and returns memories. Controls how much context your Agent pulls each turn, and the status of the models that power semantic search." /></h2>
                         ${html`<${MemoryMode} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
@@ -7478,11 +7478,11 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${settingsTab === 'maintenance' && html`
                 <div class="settings-tab-content">
                     <div class="settings-section">
-                        <h3>Memory cleanup <${HelpTip} text="Prune stale, low-confidence memories so recall stays sharp. Always Preview before you Clean - Clean is destructive." /></h3>
+                        <h2>Memory cleanup <${HelpTip} text="Prune stale, low-confidence memories so recall stays sharp. Always Preview before you Clean - Clean is destructive." /></h2>
                         ${html`<${CleanupSettings} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Memory backup <${HelpTip} label="Can I back up memories from another network?" text="Read lets you look up a memory without saving it. If the other network offers Copy and you choose Save here, your backup can include the saved copy. The other network still owns the original." /></h3>
+                        <h2>Memory backup <${HelpTip} label="Can I back up memories from another network?" text="Read lets you look up a memory without saving it. If the other network offers Copy and you choose Save here, your backup can include the saved copy. The other network still owns the original." /></h2>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">
                             This file includes active memories on this SAGE and copies saved through sync. It leaves out memories you only looked up on another network and memories you chose to forget. <strong>Anyone with the file can read it.</strong>
                         </p>
@@ -7516,18 +7516,18 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         </details>
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Node <${HelpTip} text="Restart this SAGE node. Restarting re-locks the vault (you will need to unlock again) and briefly takes the node offline." /></h3>
+                        <h2>Node <${HelpTip} text="Restart this SAGE node. Restarting re-locks the vault (you will need to unlock again) and briefly takes the node offline." /></h2>
                         ${html`<${RestartNodeButton} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Setup <${HelpTip} text="Re-run the first-run setup: semantic memory + connect an AI tool. Safe to run any time - nothing changes until you click through it." /></h3>
+                        <h2>Setup <${HelpTip} text="Re-run the first-run setup: semantic memory + connect an AI tool. Safe to run any time - nothing changes until you click through it." /></h2>
                         <div class="settings-row">
                             <span class="label">Run the setup wizard again</span>
                             <button class="btn" onClick=${() => onRunSetup && onRunSetup()}>Run setup</button>
                         </div>
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Preferences</h3>
+                        <h2>Preferences</h2>
                         <div class="settings-row">
                             <span class="label">Contextual Tooltips</span>
                             <span class="value" style="display:flex;align-items:center;gap:8px;">
@@ -7556,7 +7556,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         ${html`<${SoftwareUpdate} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>About</h3>
+                        <h2>About</h2>
                         <div class="settings-row"><span class="label">Full Name</span><span class="value">(Sovereign) Agent Governed Experience</span></div>
                         <div class="settings-row"><span class="label">Author</span><span class="value">Dhillon Andrew Kannabhiran</span></div>
                         <div class="settings-row"><span class="label">License</span><span class="value">Apache 2.0</span></div>
@@ -15747,7 +15747,7 @@ function OverviewPage({ sse }) {
     </div>`;
     const sectionCard = (title, help, pillNode, stale, body) => html`<div class="settings-section">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-            <h3 style="font-size:14px;font-weight:600;margin:0;color:var(--text);">${title}</h3>
+            <h2 style="font-size:14px;font-weight:600;margin:0;color:var(--text);">${title}</h2>
             <${HelpTip} text=${help} />
             <div style="flex:1"></div>
             ${stale ? html`<span style="font-size:10px;color:var(--text-muted);font-style:italic;margin-right:4px;">stale</span>` : ''}
@@ -20009,7 +20009,7 @@ function FederationPage({ navigation, target, sse } = {}) {
             ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so joining or hosting a connection is unavailable. Turn it on above to connect.</div>`}
             ${html`<${FederationWarmup} onState=${(ready) => setWarming(!ready)} />`}
             ${(fedOn || (conns && conns.length > 0)) && html`<div class="fed-conns">
-                <h3>Your trusted SAGEs <${HelpTip} text="A trusted SAGE is a live, approved link to another SAGE. Its sharing and sync controls only work while this link is active." /></h3>
+                <h2>Your trusted SAGEs <${HelpTip} text="A trusted SAGE is a live, approved link to another SAGE. Its sharing and sync controls only work while this link is active." /></h2>
                 ${liveConns.length > 0 && html`<div class="fed-conns-explain muted">The scan and spoken code establish <strong>trust</strong>. Open a connection to manage domain permissions. <strong>Pause</strong> temporarily stops sharing and work requests without losing the pairing; permanent revocation lives inside the connection details.</div>`}
                 ${conns === null && html`<div class="muted">Loading…</div>`}
                 ${conns && liveConns.length === 0 && html`

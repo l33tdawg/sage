@@ -111,7 +111,7 @@ export function RecallSettings() {
     /></label>`;
   }
   return html`<div class="recall-editor">
-    <h3>Memory Recall</h3>
+    <h2>Memory Recall</h2>
     <p>
       Defaults for agents using sage_recall and sage_turn on this node. Existing
       sessions may take a minute to pick up changes.

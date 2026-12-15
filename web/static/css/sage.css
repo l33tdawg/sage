@@ -1583,7 +1583,7 @@ body {
 .settings-recovery-guide p { margin: 10px 0 0; color: var(--text-dim); }
 .settings-recovery-guide code { color: var(--text); user-select: all; }
 
-.settings-section h3 {
+.settings-section h2, .settings-section h3 {
     font-size: 14px;
     font-weight: 600;
     margin-bottom: 14px;
@@ -2900,7 +2900,7 @@ body {
     border-color: rgba(139, 92, 246, 0.25);
     background: linear-gradient(135deg, rgba(139, 92, 246, 0.04), var(--bg-surface));
 }
-.ledger-section h3 { color: #a78bfa; }
+.ledger-section h2, .ledger-section h3 { color: #a78bfa; }
 .ledger-status-badge {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 600;
@@ -5223,7 +5223,7 @@ input[type="range"]::-moz-range-thumb {
 .fed-role-desc { color: var(--text-muted); font-size: 12px; }
 
 .fed-conns { margin-top: 24px; }
-.fed-conns h3 { font-size: 14px; margin: 0 0 10px; color: var(--text-dim); }
+.fed-conns h2, .fed-conns h3 { font-size: 14px; margin: 0 0 10px; color: var(--text-dim); }
 .fed-conn-row {
     display: flex; align-items: center; justify-content: space-between;
     background: var(--bg-surface); border: 1px solid var(--border);
@@ -6321,7 +6321,7 @@ input[type="range"]::-moz-range-thumb {
     gap: 12px;
     margin-bottom: 8px;
 }
-.brain-domain-section-head h3 {
+.brain-domain-section-head h2, .brain-domain-section-head h3 {
     margin: 0;
     color: #9fc8ff;
     font-size: 11px;

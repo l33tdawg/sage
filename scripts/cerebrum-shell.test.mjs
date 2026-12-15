@@ -787,7 +787,7 @@ test('recovery-key transition restores keyboard and screen-reader context', () =
     assert.match(ledger, /const recoveryHeadingRef = useRef\(null\)/);
     assert.match(ledger, /requestAnimationFrame\(\(\) => recoveryHeadingRef\.current\?\.focus\(\)\)/,
         'focus must move when the focused enable/change button is replaced by the recovery screen');
-    assert.match(ledger, /<h3 ref=\$\{recoveryHeadingRef\} tabIndex="-1"/);
+    assert.match(ledger, /<h2 ref=\$\{recoveryHeadingRef\} tabIndex="-1"/);
     assert.match(ledger, /<div class="warning-banner" role="alert"/,
         'the one-time recovery warning must be announced when it appears');
 });
