@@ -11395,6 +11395,28 @@ test("standalone library rechecks challenged records after an access event", asy
   await expect(page.locator(".memory-card")).toHaveCount(0);
 });
 
+test("agent-scoped search deep links replace the filter while Search is already open", async ({
+  page,
+}) => {
+  await libraryShell(page);
+  const requestedAgents = [];
+  await page.route("**/memory/list?**", (route) => {
+    const agent =
+      new URL(route.request().url()).searchParams.get("agent") || "";
+    requestedAgents.push(agent);
+    return route.fulfill({ json: { memories: [] } });
+  });
+  await page.goto("http://explorer.test/ui/#/search?agent=agent-one");
+  const filter = page.getByLabel("Filter memories by agent");
+  await expect(filter).toHaveValue("agent-one");
+  await expect.poll(() => requestedAgents.at(-1)).toBe("agent-one");
+  await page.evaluate(() => {
+    location.hash = "#/search?agent=agent-two";
+  });
+  await expect(filter).toHaveValue("agent-two");
+  await expect.poll(() => requestedAgents.at(-1)).toBe("agent-two");
+});
+
 test("library explains keyword order with filters collapsed and clears it on a new query", async ({
   page,
 }) => {

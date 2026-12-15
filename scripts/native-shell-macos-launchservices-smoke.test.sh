@@ -26,6 +26,8 @@ for required in \
   'CEREBRUM - Memory explorer' \
   'sage://admin/root' \
   'sage://explore' \
+  'agent-warm-2' \
+  'warm-search-replace.json' \
   'route-restart.json' \
   'daemon restart did not produce a new process generation' \
   'dev.sage.native-shell.macos-launchservices-result/v1' \

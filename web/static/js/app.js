@@ -16397,7 +16397,7 @@ function App() {
             const hash = (requestedHash.slice(1) || '/').split('?')[0]; // strip ?query (e.g. /search?agent=…) for page matching
             if (hash === '/overview') setPage('overview');
             else if (hash === '/explore') setPage('explore');
-            else if (hash === '/search') setPage('search');
+            else if (hash === '/search') { setPage('search'); setHashRouteRevision(current => current + 1); }
             else if (hash === '/tasks') setPage('tasks');
             else if (hash === '/settings') setPage('settings');
             else if (hash === '/import') setPage('import');
@@ -16612,7 +16612,7 @@ function App() {
                 ${explorerPanel === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showPanel('readings')} />`}
             `}
             ${page === 'brain' && showOnboarding === false && html`<${MriView} sse=${sseRef.current} />`}
-            ${page === 'search' && html`<${SearchPage} sse=${sseRef.current} />`}
+            ${page === 'search' && html`<${SearchPage} key=${`search-route-${hashRouteRevision}`} sse=${sseRef.current} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
             ${page === 'import' && html`<${ImportPage} sse=${sseRef.current} />`}
             ${page === 'network' && html`<${NetworkPage} key=${`network-route-${hashRouteRevision}`} navigateReview=${hash => hashNavigatorRef.current.navigate(hash)} sse=${sseRef.current} />`}
