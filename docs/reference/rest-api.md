@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.2. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.3. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -2483,7 +2483,7 @@ vault-backed. A foreign request or result is never automatically journaled,
 embedded, indexed as memory, written to Badger/AppHash, or treated as trusted
 instructions (`internal/store/sqlite.go:4772-4845`,
 `internal/store/pipeline_transport.go:92-176`,
-	`shouldAutoJournalPipeline`, `api/rest/pipe_handler.go:2170-2179`).
+	`shouldAutoJournalPipeline`, `api/rest/pipe_handler.go:2171-2173`).
 
 ### `POST /v1/pipe/resolve`
 
@@ -3203,7 +3203,7 @@ outlive that window (`api/rest/pipe_handler.go`; `internal/store/sqlite.go`).
 
 `GET /v1/dashboard/tasks?all=true&limit=N` is the local-human CEREBRUM Kanban feed. Ordinary signed Member/Manager agents receive `403` and use the scoped backlog instead; a current Root or eligible current Admin signature may use the CEREBRUM board only through localhost. A current local Admin that is also the exact assignee may separately use the ordinary task feed/status route, while Root never may. The board returns explicit `memory_type=task` records across `planned`, `in_progress`, `done`, and `dropped` on both SQLite and PostgreSQL; ordinary agent conversations/observations are not inferred as tasks. Historical task rows whose older writer did not persist `task_status` are returned with an empty status so CEREBRUM can ask the operator to classify each one—SAGE does not guess that unknown work is Planned or Done. New PostgreSQL inserts persist `TaskStatus`, matching SQLite. Each task also returns `task_status_updated_at`; CEREBRUM uses that lifecycle timestamp—not the task's original `created_at`—to keep Done/Dropped cards visible for seven days after their terminal transition. Manual Clear remains available before that window expires, while older cards can still be revealed with Show all (`web/handler.go:4097`, `web/static/js/app.js:3521`).
 
-The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:5989`; `GetAllTasks`, `internal/store/postgres.go:3002`; `web/static/js/task-board.js`).
+The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:5989`; `GetAllTasks`, `internal/store/postgres.go:3049`; `web/static/js/task-board.js`).
 
 **Dashboard operator authority and localhost boundary (v11.15.0+):** CEREBRUM
 is a same-machine human control plane, not a network administration service.

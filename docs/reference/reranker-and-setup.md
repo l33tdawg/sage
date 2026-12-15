@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.2. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.3. Cite file:line when behavior is non-obvious. -->
 
 # SAGE Local Engines and First-Run Setup Reference (v11)
 
@@ -725,6 +725,14 @@ and off-consensus. A lifecycle-owned provider watchdog retries it after late sta
 or transient outages; for the on-chain lifecycle a record
 moves through (submit -> proposed -> committed / deprecated) see
 [`concepts/memory-lifecycle.md`](concepts/memory-lifecycle.md).
+
+Semantic embedding input is bounded to the first 1,024 Unicode code points
+(`internal/embedding/input.go`) for submit, co-commit, direct embed, import and
+repair; the stored content remains complete. The `amid` repair loop processes
+bounded batches, uses a PostgreSQL advisory lock so one replica repairs at a
+time, and retries rows tagged `'error'` at most once every five minutes
+(`api/rest/embedding_repair.go`). Operators can pause repair without editing
+the database by setting `SAGE_EMBEDDING_REPAIR_ENABLED=0` on every replica.
 
 ---
 

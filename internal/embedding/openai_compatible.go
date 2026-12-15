@@ -81,7 +81,7 @@ type openAIEmbedResponse struct {
 // Embed generates an embedding vector for the given text via the configured
 // OpenAI-compatible endpoint and validates the response dimension.
 func (c *OpenAICompatibleClient) Embed(ctx context.Context, text string) ([]float32, error) {
-	results, err := c.embed(ctx, text, 1)
+	results, err := c.embed(ctx, BoundInput(text), 1)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (c *OpenAICompatibleClient) EmbedBatch(ctx context.Context, texts []string)
 	if len(texts) == 0 {
 		return [][]float32{}, nil
 	}
-	return c.embed(ctx, texts, len(texts))
+	return c.embed(ctx, BoundInputs(texts), len(texts))
 }
 
 func (c *OpenAICompatibleClient) embed(ctx context.Context, input any, count int) (results [][]float32, err error) {

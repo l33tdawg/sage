@@ -168,6 +168,7 @@ func (p *CachedProvider) Embed(ctx context.Context, text string) ([]float32, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	text = BoundInput(text)
 	key := sha256.Sum256([]byte(text))
 	flight, leader, vector, cached := p.acquireFlight(key)
 	if cached {
@@ -205,6 +206,7 @@ func (p *CachedProvider) EmbedBatch(ctx context.Context, texts []string) ([][]fl
 	leaders := make([]batchLeader, 0, len(texts))
 	flights := make([]*embedFlight, len(texts))
 	for i, input := range texts {
+		input = BoundInput(input)
 		key := sha256.Sum256([]byte(input))
 		flight, leader, vector, cached := p.acquireFlight(key)
 		if cached {

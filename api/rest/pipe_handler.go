@@ -16,6 +16,7 @@ import (
 
 	"github.com/l33tdawg/sage/api/rest/middleware"
 	"github.com/l33tdawg/sage/internal/auth"
+	"github.com/l33tdawg/sage/internal/embedding"
 	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
@@ -2219,7 +2220,7 @@ func (s *Server) prepareAutoJournalPipeline(ctx context.Context, summary string)
 	// than through handleSubmitMemory. Generate and stamp their vector here so
 	// semantic nodes do not accumulate false "needs fixing" counts over time.
 	if s.embedder != nil {
-		if emb, err := s.embedder.Embed(ctx, summary); err == nil {
+		if emb, err := s.embedder.Embed(ctx, embedding.BoundInput(summary)); err == nil {
 			record.Embedding = emb
 			record.EmbeddingProvider = s.embedderStampFor(emb)
 		}

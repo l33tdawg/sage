@@ -34,7 +34,7 @@ Agents frequently get this wrong. There are **two distinct paths** that determin
 
 ### Path A: REST submit
 
-`POST /v1/memory/submit` → `handleSubmitMemory` (`api/rest/memory_handler.go:1296`, classification read at `:1232`):
+`POST /v1/memory/submit` → `handleSubmitMemory` (`api/rest/memory_handler.go:1298`, classification read at `:1554`):
 
 ```go
 // REST passes the caller's classification through verbatim.
