@@ -775,6 +775,51 @@ Automated semantic checks supplement, never replace, the OS smoke matrix:
 - no severity-critical axe violations and no unresolved serious violation in
   the native and browser surfaces.
 
+**Automated axe audit (December 15, 2026).** With `axe-core 4.14.1`, run:
+
+```sh
+SAGE_A11Y_REPORT=/private/tmp/axe.json \
+  node web/testdata/explorer-live.mjs /path/to/built/sage-gui --a11y
+```
+
+The runner resets onboarding on that disposable profile, scans the first-run
+wizard in dark and light, opens and checks all ten CEREBRUM guide topics,
+scans all eleven served pages in dark, Overview/Home/Explorer/Tasks/Settings
+in light, Explorer at 720 × 450 light, and 17 shell recovery views including
+expanded help and narrow dark states. It fails on a critical or serious
+violation and on any serious `incomplete` result that does not belong to a
+reviewed CSS surface.
+
+The [raw report](../desktop/cerebrum-v12/mac-axe-d6714161.json) from
+`d6714161` covers **46 surfaces** with **0 critical, 0 serious and 0
+unresolved serious incomplete** results. Axe could not determine the
+background for 378 serious `color-contrast` checks because a dialog overlay,
+gradient, canvas or image was involved. All 378 matched one of the reviewed
+CSS surfaces (guide modal, chain health, MRI canvas/panels, domain inventory
+badges/buttons, sidebar gradient, empty-state overlay, map hint, status glyphs)
+and were calculated against both themes, gradient stops and pressed states.
+The lowest reviewed text ratio is 4.56:1 and the lowest status-glyph ratio is
+4.6:1. The audit records 235 moderate findings that are outside the
+critical/serious gate: 213 region, 15 one-main-landmark and 7 heading-order
+items.
+
+The fixes from this audit are part of `d6714161`: theme-aware primary, accent,
+warning and danger-text tokens; accessible status pills; dark-theme muted text
+and MRI labels; correct foregrounds on filled controls; SVG/CSS icon glyphs
+with explicit names for close, help, refresh, zoom and arrow buttons; 24 px
+help targets; a status description separated from the Live activity button;
+an accessible typed-links state; a focusable Import scroll region; valid
+`group` roles; and removal of the nested help button inside an agent row.
+Targeted Playwright runs passed for startup/guide/help (14/14), Live activity
+and typed brain controls (2/2), and offline recovery (2/2). `scripts/cerebrum-shell.test.mjs`
+has two unrelated pre-existing assertion drifts (agent-activation copy and
+optional-chaining `triggerRef` focus); all 116 other assertions in the
+connectome and CEREBRUM shell files pass.
+
+This is automated Chromium and shell-HTML coverage. It does not replace
+WebKit/Tauri, spoken VoiceOver, system high contrast, OS Reduce Motion,
+camera denial or the signed installed candidate, so v12/11 remains open.
+
 ## Recovery sign-off
 
 Release sign-off records clean install, existing-data upgrade, interrupted
