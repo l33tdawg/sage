@@ -46,6 +46,7 @@
     assert(window.framesDrawn === n, label + " still drawing");
   }
   async function run() {
+    if (window.atlasGate) await window.atlasGate;
     window.atlasPhase?.("load");
     const size =
       window.atlasSize ??
@@ -79,8 +80,10 @@
     async function sample(name, action) {
       window.atlasPhase?.(name);
       samples = [];
+      const beganWall = Date.now();
       const began = performance.now();
       await action();
+      const endedWall = Date.now();
       const rows = samples;
       assert(rows.length > 3, "No sustained drawing for " + name);
       const p95 = (a) =>
@@ -88,6 +91,7 @@
       const gaps = rows.slice(1).map((row, i) => row[0] - rows[i][0]);
       results[name] = {
         frames: rows.length,
+        window: [beganWall, endedWall],
         first: +(rows[0][2] - began).toFixed(2),
         medianGap: +gaps
           .toSorted((x, y) => x - y)

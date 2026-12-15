@@ -5,11 +5,14 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { denseScene, fixture } from "./explorer-scene.mjs";
 import { observeReady, probe } from "./atlas-startup.mjs";
 
 const [, , bundle, count, option, output] = process.argv;
-const trace = option === "--frames" && !!output;
+const frameTrace = option === "--frames" && !!output;
+const presented = option === "--presented" && !!output;
+const trace = frameTrace || presented;
 const activity = ["activity", "browser-activity"].includes(count);
 const headless = ["browser-contact", "browser-activity"].includes(count);
 const cycles = ["navigation", "browser-navigation"].includes(count) ? 25 : 0;
@@ -21,6 +24,7 @@ const populated = count === "populated";
 const returning = count === "returning" || populated;
 const startup = count === "startup" || returning || guide || !!cycles;
 const size = Number(count);
+const dense = !startup && [250, 500].includes(size);
 const controller = new AbortController();
 const stages = cycles
   ? ["setup", "explorer", ...Array(cycles).fill(["domains", "return"]).flat()]
@@ -38,7 +42,7 @@ if (
   (!startup && ![250, 500].includes(size))
 )
   throw Error(
-    "Expected profiling .app path and startup, navigation, browser-navigation, guide, contact, browser-contact, activity, browser-activity, returning, populated, 250 or 500 on macOS",
+    "Expected profiling .app path and startup, navigation, browser-navigation, guide, contact, browser-contact, activity, browser-activity, returning, populated, 250 or 500 on macOS; --frames or --presented also require an output path",
   );
 const contents = resolve(bundle, "Contents");
 const field = (key) =>
@@ -55,6 +59,12 @@ if (
 const root = await mkdtemp("/private/tmp/sage-atlas-");
 const ui = root + "/ui";
 const servers = [];
+const visibilityReady = dense ? Promise.withResolvers() : null;
+if (visibilityReady) visibilityReady.promise.catch(() => {});
+const captureReady = presented ? Promise.withResolvers() : null;
+if (captureReady) captureReady.promise.catch(() => {});
+let visibilityHelper, visibilityProcess;
+let captureProcess, captureFile, captureHelper, captureStopping = false;
 async function reserve(handler) {
   const s = createServer(handler);
   servers.push(s);
@@ -62,10 +72,137 @@ async function reserve(handler) {
   await once(s, "listening");
   return "127.0.0.1:" + s.address().port;
 }
+const round = (value, places = 2) => +value.toFixed(places);
+const median = (values) => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+function summarizePresented(metrics, text) {
+  const records = text
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const header = records.find((row) => row.event === "header");
+  const captureSummary = records.find((row) => row.event === "summary");
+  if (!header || !captureSummary)
+    throw Error("Incomplete presented-frame capture");
+  const frames = records.filter((row) => row.event === "frame");
+  const phases = ["flow", "focus", "spin", "drag", "zoom", "playback"];
+  const allGaps = [];
+  const allFps = [];
+  let capturedFrames = 0;
+  const interactions = {};
+  for (const name of phases) {
+    const phase = metrics[name];
+    if (!phase?.window) throw Error("Missing interaction window: " + name);
+    const [start, end] = phase.window;
+    const rows = frames
+      .filter((row) => row.wall_ms >= start && row.wall_ms < end)
+      .toSorted((a, b) => a.wall_ms - b.wall_ms);
+    const gaps = rows.slice(1).map((row, i) => row.wall_ms - rows[i].wall_ms);
+    const sorted = gaps.toSorted((a, b) => a - b);
+    const span = rows.length > 1 ? rows.at(-1).wall_ms - rows[0].wall_ms : 0;
+    const fps = span > 0 ? ((rows.length - 1) * 1000) / span : 0;
+    capturedFrames += rows.length;
+    allGaps.push(...gaps);
+    allFps.push(fps);
+    interactions[name] = {
+      rafFrames: phase.frames,
+      frames: rows.length,
+      fps: round(fps),
+      firstDelayMs: rows.length ? round(rows[0].wall_ms - start) : null,
+      medianGapMs: sorted.length ? round(median(sorted)) : null,
+      p95GapMs: sorted.length
+        ? round(
+            sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))],
+          )
+        : null,
+      maxGapMs: sorted.length ? round(sorted.at(-1)) : null,
+      over100: gaps.filter((gap) => gap > 100).length,
+      tailMs: rows.length ? round(end - rows.at(-1).wall_ms) : null,
+      windowMs: round(end - start),
+    };
+  }
+  const sortedGaps = allGaps.toSorted((a, b) => a - b);
+  const medianFps = round(median(allFps));
+  const gapsOver100 = allGaps.filter((gap) => gap > 100).length;
+  const aggregate = {
+    windows: phases.length,
+    capturedFrames,
+    medianFps,
+    minFps: round(Math.min(...allFps)),
+    p95GapMs: round(
+      sortedGaps[
+        Math.min(sortedGaps.length - 1, Math.floor(sortedGaps.length * 0.95))
+      ],
+    ),
+    maxGapMs: round(sortedGaps.at(-1)),
+    gapsOver100,
+    pass: medianFps >= 55 && gapsOver100 === 0,
+  };
+  return {
+    schema: "dev.sage.native-shell.presented-frames/v1",
+    host: { arch: execFileSync("uname", ["-m"], { encoding: "utf8" }).trim() },
+    capture: { header, summary: captureSummary },
+    aggregate,
+    interactions,
+    draws: metrics,
+  };
+}
+async function stopCapture() {
+  if (!captureProcess) return;
+  captureStopping = true;
+  const helper = captureProcess;
+  captureProcess = null;
+  const exited =
+    helper.exitCode === null ? once(helper, "exit") : Promise.resolve();
+  helper.kill("SIGTERM");
+  await Promise.race([exited, delay(5000)]);
+  if (helper.exitCode === null) {
+    helper.kill("SIGKILL");
+    await once(helper, "exit");
+  }
+}
 let child, timer;
 const done = Promise.withResolvers();
 const cancel = () => done.reject(Error("Interrupted"));
 try {
+  if (dense) {
+    visibilityHelper = root + "/raise-window";
+    execFileSync("swiftc", [
+      "-O",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "ApplicationServices",
+      "-framework",
+      "CoreGraphics",
+      fileURLToPath(new URL("./raise-window.swift", import.meta.url)),
+      "-o",
+      visibilityHelper,
+    ]);
+  }
+  if (presented) {
+    captureFile = root + "/window-frames.jsonl";
+    captureHelper = root + "/window-frames";
+    execFileSync("swiftc", [
+      "-O",
+      "-framework",
+      "AppKit",
+      "-framework",
+      "CoreMedia",
+      "-framework",
+      "CoreVideo",
+      "-framework",
+      "ScreenCaptureKit",
+      fileURLToPath(new URL("./window-frames.swift", import.meta.url)),
+      "-o",
+      captureHelper,
+    ]);
+  }
   // Hold all four listeners until launch, including MCP TLS (normally 8443).
   const rest = await reserve(),
     rpc = await reserve(),
@@ -98,6 +235,21 @@ try {
   let expectedCall = "first",
     registeredID;
   const report = await reserve(async (req, res) => {
+    if (req.method === "GET" && req.url === "/ready" && dense) {
+      if (req.headers.origin !== "http://" + rest)
+        return res.writeHead(403).end();
+      try {
+        await visibilityReady.promise;
+        if (presented) await captureReady.promise;
+        return res
+          .writeHead(200, { "Access-Control-Allow-Origin": "http://" + rest })
+          .end("ready");
+      } catch (error) {
+        return res
+          .writeHead(503, { "Access-Control-Allow-Origin": "http://" + rest })
+          .end(error.message);
+      }
+    }
     if (
       req.method !== "POST" ||
       req.url !== "/result" ||
@@ -258,6 +410,7 @@ try {
  const originalFetch=window.fetch.bind(window);
  window.fetch=(url,opts)=>new URL(url,location.href).pathname==="/v1/dashboard/memory/graph"
  ? originalFetch("/ui/graph.json"):originalFetch(url,opts);
+ window.atlasGate=${dense ? `fetch("http://${report}/ready").then(async r=>{if(!r.ok)throw Error("Visible profiling window unavailable: "+await r.text());return true;})` : "null"};
  window.atlasReport=text=>{
  if(text.startsWith("PASS"))return;
  originalFetch("http://${report}/result",{method:"POST",mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",body:text});
@@ -270,6 +423,66 @@ try {
     );
   }
   servers.slice(0, 4).forEach((s) => s.close());
+  function startVisibility(pid) {
+    visibilityProcess = spawn(visibilityHelper, [String(pid)], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    visibilityProcess.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    visibilityProcess.once("error", (error) => {
+      visibilityReady.reject(error);
+      done.reject(error);
+    });
+    visibilityProcess.once("exit", (code, signal) => {
+      if (code === 0) return visibilityReady.resolve();
+      const error = Error(
+        `Could not raise profiling window (${code ?? signal}): ${stderr.trim()}`,
+      );
+      visibilityReady.reject(error);
+      done.reject(error);
+    });
+  }
+  function startCapture(pid) {
+    captureProcess = spawn(captureHelper, [String(pid), captureFile], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "",
+      stderr = "";
+    captureProcess.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+      for (;;) {
+        const index = stdout.indexOf("\n");
+        if (index < 0) break;
+        const line = stdout.slice(0, index).trim();
+        stdout = stdout.slice(index + 1);
+        if (!line) continue;
+        try {
+          const event = JSON.parse(line);
+          if (event.event === "ready") captureReady.resolve(event);
+        } catch (error) {
+          captureReady.reject(error);
+          done.reject(error);
+        }
+      }
+    });
+    captureProcess.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    captureProcess.once("error", (error) => {
+      captureReady.reject(error);
+      done.reject(error);
+    });
+    captureProcess.once("exit", (code, signal) => {
+      if (captureStopping) return;
+      const error = Error(
+        `Presented-frame capture exited (${code ?? signal}): ${stderr.trim()}`,
+      );
+      captureReady.reject(error);
+      done.reject(error);
+    });
+  }
   function openShell() {
     child = spawn(
       browserMode
@@ -292,6 +505,8 @@ try {
     );
     child.on("error", done.reject);
     child.once("exit", unexpectedExit);
+    if (dense) startVisibility(child.pid);
+    if (presented) startCapture(child.pid);
     (cycles ? console.error : console.log)("Profiling process PID", child.pid);
   }
   function unexpectedExit(code) {
@@ -396,17 +611,33 @@ try {
       );
   } else {
     const metrics = await done.promise;
-    if (trace) {
+    if (presented) {
+      await stopCapture();
+      const report = summarizePresented(
+        metrics,
+        await readFile(captureFile, "utf8"),
+      );
+      await writeFile(output, JSON.stringify(report) + "\n", { flag: "wx" });
+      console.log(JSON.stringify({ mode: "presented", ...report.aggregate }));
+      if (!report.aggregate.pass)
+        throw Error(
+          `Presented frame pacing failed: median ${report.aggregate.medianFps} FPS, ${report.aggregate.gapsOver100} gaps over 100 ms`,
+        );
+    } else if (frameTrace) {
       await writeFile(output, JSON.stringify(metrics) + "\n", { flag: "wx" });
       for (const phase of Object.values(metrics))
         if (phase?.draws) delete phase.draws;
+      console.log(metrics);
+    } else {
+      console.log(metrics);
     }
-    console.log(metrics);
   }
 } finally {
   controller.abort();
   await browser?.close();
   clearTimeout(timer);
+  if (visibilityProcess?.exitCode === null) visibilityProcess.kill("SIGKILL");
+  await stopCapture().catch(() => {});
   await stopShell();
   for (const server of servers) {
     server.close();
