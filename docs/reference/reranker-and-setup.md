@@ -593,6 +593,11 @@ its generated files live (`handleChatGPTTunnelStatus`,
 }
 ```
 
+The example above shows the v11 bundle path. The v12 production bundle keeps the
+same MCP command shape but moves the daemon leaf to
+`/Applications/SAGE.app/Contents/Resources/binaries/sage-gui`; SAGE derives the
+command from the running executable rather than hardcoding either layout.
+
 `running` is a live health probe, not a pid-only check. `ui_url` deliberately uses
 `127.0.0.1:8081`, so it does not collide with SAGE's dashboard on port 8080.
 

@@ -344,7 +344,9 @@ notes:
   macOS; the node keeps running. The backup and preflight commands refuse while
   the node holds its instance lock, which is the check working correctly.
 - **The macOS CLI is inside the bundle**, not on your `PATH`:
-  `/Applications/SAGE.app/Contents/MacOS/sage-gui`. Use that full path for every
+  `/Applications/SAGE.app/Contents/MacOS/sage-gui` in v11 and
+  `/Applications/SAGE.app/Contents/Resources/binaries/sage-gui` in the v12
+  production bundle. Use the full path matching the installed version for every
   `sage-gui` command in this guide, or add it to your `PATH`. The DMG is a
   drag-to-replace install, not a binary swap. On Windows the installer puts
   `sage-gui.exe` on the `PATH`.
