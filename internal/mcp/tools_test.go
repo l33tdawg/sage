@@ -5539,6 +5539,174 @@ func TestSageRecall_HybridPathPreferredWhenAvailable(t *testing.T) {
 	assert.Equal(t, "mem-hybrid-ok", memories[0]["memory_id"])
 }
 
+func TestSageRecall_SemanticNodeUsesHybridByDefault(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/embed/info", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"semantic": true, "provider": "openai-compatible", "dimension": 768, "ready": true,
+		})
+	})
+	embedHits, hybridHits, queryHits := 0, 0, 0
+	mux.HandleFunc("/v1/embed", func(w http.ResponseWriter, r *http.Request) {
+		embedHits++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"embedding":          []float32{0.1, 0.2, 0.3},
+			"embedding_provider": "openai-compatible:nomic-embed-text:768",
+		})
+	})
+	mux.HandleFunc("/v1/memory/hybrid", func(w http.ResponseWriter, r *http.Request) {
+		hybridHits++
+		var body map[string]any
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.Equal(t, "clean the observatory mirror", body["query"])
+		assert.Equal(t, "openai-compatible:nomic-embed-text:768", body["embedding_provider"])
+		assert.Len(t, body["embedding"], 3)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{
+				"memory_id":        "mem-reranked",
+				"content":          "Use isopropyl alcohol before observation.",
+				"domain_tag":       "offline-home",
+				"confidence_score": 0.96,
+				"memory_type":      "fact",
+				"status":           "committed",
+				"created_at":       "2026-12-16T00:00:00Z",
+			}},
+			"total_count": 1,
+		})
+	})
+	mux.HandleFunc("/v1/memory/query", func(w http.ResponseWriter, r *http.Request) {
+		queryHits++
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	_, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	result, err := NewServer(ts.URL, privateKey).toolRecall(context.Background(), map[string]any{
+		"query":  "clean the observatory mirror",
+		"domain": "offline-home",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, embedHits)
+	assert.Equal(t, 1, hybridHits, "semantic nodes must use the hybrid recall path")
+	assert.Zero(t, queryHits, "hybrid success must not also run the vector-only path")
+
+	got := result.(map[string]any)
+	assert.Equal(t, "hybrid", got["recall_mode"])
+	assert.Equal(t, false, got["semantic_degraded"])
+	assert.NotContains(t, got, "degraded_reason")
+	memories := got["memories"].([]map[string]any)
+	require.Len(t, memories, 1)
+	assert.Equal(t, "mem-reranked", memories[0]["memory_id"])
+}
+
+func TestSageRecall_SemanticNodeFallsBackToVectorWhenHybridUnavailable(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/embed/info", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"semantic": true, "provider": "vault-encrypted", "dimension": 768, "ready": true,
+		})
+	})
+	mux.HandleFunc("/v1/embed", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"embedding": []float32{0.1, 0.2, 0.3},
+		})
+	})
+	hybridHits, queryHits, searchHits := 0, 0, 0
+	mux.HandleFunc("/v1/memory/hybrid", func(w http.ResponseWriter, r *http.Request) {
+		hybridHits++
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"title": "Not Found", "detail": "/v1/memory/hybrid not registered on this node",
+		})
+	})
+	mux.HandleFunc("/v1/memory/query", func(w http.ResponseWriter, r *http.Request) {
+		queryHits++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"results": []map[string]any{{
+				"memory_id":        "mem-vector-fallback",
+				"content":          "Vault-safe vector recall",
+				"domain_tag":       "offline-home",
+				"confidence_score": 0.91,
+				"memory_type":      "fact",
+				"status":           "committed",
+				"created_at":       "2026-12-16T00:00:00Z",
+			}},
+			"total_count": 1,
+		})
+	})
+	mux.HandleFunc("/v1/memory/search", func(w http.ResponseWriter, r *http.Request) {
+		searchHits++
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	_, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	result, err := NewServer(ts.URL, privateKey).toolRecall(context.Background(), map[string]any{
+		"query":  "mirror cleaning",
+		"domain": "offline-home",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, hybridHits)
+	assert.Equal(t, 1, queryHits, "missing hybrid endpoint must fall back to semantic recall")
+	assert.Zero(t, searchHits, "semantic nodes must not fall back to FTS5 on hybrid absence")
+
+	got := result.(map[string]any)
+	assert.Equal(t, "semantic_only", got["recall_mode"])
+	assert.Equal(t, false, got["semantic_degraded"])
+	assert.NotContains(t, got, "degraded_reason")
+	memories := got["memories"].([]map[string]any)
+	require.Len(t, memories, 1)
+	assert.Equal(t, "mem-vector-fallback", memories[0]["memory_id"])
+}
+
+func TestSageRecall_SemanticNodeDoesNotHideHybridFailure(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/embed/info", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"semantic": true, "provider": "openai-compatible", "dimension": 768, "ready": true,
+		})
+	})
+	mux.HandleFunc("/v1/embed", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": []float32{0.1, 0.2, 0.3}})
+	})
+	queryHits := 0
+	mux.HandleFunc("/v1/memory/hybrid", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":   "https://sage.dev/errors/hybrid-query-too-broad",
+			"title":  "Hybrid query too broad",
+			"status": http.StatusUnprocessableEntity,
+			"detail": "choose a narrower domain",
+		})
+	})
+	mux.HandleFunc("/v1/memory/query", func(w http.ResponseWriter, r *http.Request) {
+		queryHits++
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+
+	_, privateKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	_, err = NewServer(ts.URL, privateKey).toolRecall(context.Background(), map[string]any{
+		"query":  "mirror cleaning",
+		"domain": "offline-home",
+	})
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "hybrid recall")
+	assert.Zero(t, queryHits, "a real hybrid failure must not be masked by vector-only recall")
+}
+
 // TestSageRecall_HybridFallsBackToFTS verifies graceful degradation when an
 // older node doesn't expose /v1/memory/hybrid — recall must still succeed by
 // falling back to the FTS5 path automatically.
@@ -6008,7 +6176,7 @@ func TestSageRecall_Signal_SemanticNotDegraded(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": []float32{0.1, 0.2, 0.3}})
 	})
-	mux.HandleFunc("/v1/memory/query", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1/memory/hybrid", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"results":     []map[string]any{{"memory_id": "m-sem", "content": "c", "status": "committed"}},
@@ -6024,7 +6192,7 @@ func TestSageRecall_Signal_SemanticNotDegraded(t *testing.T) {
 	result, err := s.toolRecall(context.Background(), map[string]any{"query": "x"})
 	require.NoError(t, err)
 	m := result.(map[string]any)
-	assert.Equal(t, "semantic_only", m["recall_mode"])
+	assert.Equal(t, "hybrid", m["recall_mode"])
 	assert.Equal(t, false, m["semantic_degraded"])
 }
 

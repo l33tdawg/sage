@@ -248,10 +248,12 @@ management is intended, Root/Admin placement in an Access Group whose explicit
 tier is Read + write or Read + write + modify. Clients must surface the exact typed remedy and must not
 replace it with the obsolete blanket advice to “grant level 2.”
 
-**Recall path:** Uses hybrid BM25+vector (RRF) by default; falls back to FTS5
-full-text search if `/v1/memory/hybrid` is unavailable; falls back to semantic
-vector search if the vault-encrypted marker is detected. Controlled by
-`SAGE_RECALL_HYBRID` env var (`internal/mcp/tools.go`,
+**Recall path:** Tries hybrid BM25+vector (RRF, including any configured
+cross-encoder reranker) by default. If `/v1/memory/hybrid` is unavailable on a
+node with a semantic embedder, falls back to vector-only `semantic_only`
+recall. On a non-semantic hash node, falls back to FTS5 (`keyword_only`,
+`semantic_degraded: true`); a vault-encrypted marker still retries the semantic
+path. Controlled by the `SAGE_RECALL_HYBRID` env var (`internal/mcp/tools.go`,
 `hybridRecallEnabled`).
 
 The MCP tools do not expose the REST `expansions` array. For any direct hybrid

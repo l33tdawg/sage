@@ -1304,23 +1304,35 @@ func (s *Server) toolRecall(ctx context.Context, params map[string]any) (any, er
 		degraded = false
 		degradedReason = ""
 
-		if s.isSemanticMode(ctx) {
-			recallMode = "semantic_only"
-			return s.recallSemantic(ctx, query, recallDomain, topK, minConf, federationOptions, &queryResp)
-		}
-
+		semantic := s.isSemanticMode(ctx)
 		if hybridRecallEnabled() {
-			// Hybrid path: BM25 ⊕ vector cosine fused via Reciprocal Rank Fusion.
-			// This branch only runs when isSemanticMode() is false — the node has NO
-			// usable semantic embedder (non-semantic hash provider, or /v1/embed/info
-			// unreachable), so the hybrid vector arm is hash noise and recall is
-			// keyword-quality. Flag it degraded even on the happy hybrid path; the
-			// caller sees recall_mode="hybrid" but semantic_degraded=true.
+			// Hybrid path: BM25 ⊕ vector cosine fused via Reciprocal Rank Fusion,
+			// then an optional cross-encoder reranker when configured. On a
+			// non-semantic hash node the vector arm is hash noise, so even a
+			// successful hybrid response is semantically degraded.
 			recallMode = "hybrid"
-			degraded = true
-			degradedReason = nonSemanticRecallReason
+			if !semantic {
+				degraded = true
+				degradedReason = nonSemanticRecallReason
+			}
 			if hybridErr := s.recallHybrid(ctx, query, recallDomain, topK, minConf, federationOptions, &queryResp); hybridErr != nil {
+				// Older semantic nodes may predate /v1/memory/hybrid. Preserve
+				// vector recall there instead of forcing FTS5, which cannot read
+				// vault-encrypted rows. Any other hybrid failure stays visible.
+				if semantic {
+					if !isAPIStatus(hybridErr, http.StatusNotFound) &&
+						!isAPIStatus(hybridErr, http.StatusMethodNotAllowed) {
+						return fmt.Errorf("hybrid recall: %w", hybridErr)
+					}
+					fmt.Fprintf(os.Stderr, "SAGE MCP: hybrid endpoint unavailable (%v); falling back to semantic recall\n", hybridErr)
+					queryResp = recallResp{}
+					recallMode = "semantic_only"
+					degraded = false
+					degradedReason = ""
+					return s.recallSemantic(ctx, query, recallDomain, topK, minConf, federationOptions, &queryResp)
+				}
 				fmt.Fprintf(os.Stderr, "SAGE MCP: hybrid recall failed (%v); falling back to FTS5 path\n", hybridErr)
+				queryResp = recallResp{}
 				fallbackMode, legacyErr := s.recallFTSWithFallback(ctx, query, recallDomain, topK, minConf, federationOptions, &queryResp)
 				if legacyErr != nil {
 					return legacyErr
@@ -1337,8 +1349,13 @@ func (s *Server) toolRecall(ctx context.Context, params map[string]any) (any, er
 			return nil
 		}
 
-		// FTS5 path: full-text search when embeddings aren't semantic. By
-		// definition this is keyword-only — the node has no semantic embedder.
+		if semantic {
+			recallMode = "semantic_only"
+			return s.recallSemantic(ctx, query, recallDomain, topK, minConf, federationOptions, &queryResp)
+		}
+
+		// FTS5 path: full-text search when embeddings aren't semantic and hybrid
+		// recall is disabled. By definition this is keyword-only.
 		recallMode = "keyword_only"
 		degraded = true
 		degradedReason = nonSemanticRecallReason
