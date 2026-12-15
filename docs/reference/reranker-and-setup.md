@@ -347,7 +347,10 @@ output is `SAGE-Offline-Model-Pack-v<version>-macOS-<arch>.tar.gz` plus an outer
 `MANIFEST.json`, and inner `SHA256SUMS`; extracting that folder and selecting it
 from **Install Offline Model Pack…** uses the same normal provisioning path.
 Packaging never downloads artifacts and currently verifies/package only the host
-architecture.
+architecture. On Apple Silicon, a translated x86_64 app intentionally runs the
+native arm64 `llama-server`, so the arm64 archive is also the sidecar payload
+for Rosetta. Native Intel Macs require a separate x86_64 pack built with
+`llama-b9870-bin-macos-x64.tar.gz`.
 
 After provisioning, Smart memory and Reranker setup in the app see the installed
 engine and model, start the managed loopback runtimes, and skip both downloads.

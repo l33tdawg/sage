@@ -980,6 +980,23 @@ yet bundled or published with the signed notarized app, the x86_64/native Intel
 pack was not built here, and human menu-picker plus WKWebView XPC containment
 gates remain open for v12/09.
 
+**Translated x86_64 offline-pack rehearsal (December 16, 2026).** A current
+x86_64 shell, update helper and daemon cross-built from `382e7fb2` (expected
+version `11.26.3`) ran the complete offline-pack smoke under Rosetta on the
+M5 Max / macOS 27.2.1 arm64 host. Translated x86_64 SAGE deliberately launches
+the native arm64 `llama-server` sidecar and Ollama's macOS runtime is universal,
+so the rehearsal used the extracted `12.0.0-rc.1` arm64 pack archive. The
+unsigned production-layout pair auto-provisioned all four artifacts, migrated
+the existing task to Ollama embeddings, passed hybrid recall and reranker
+ablation, repaired missing/truncated runtimes and weights, and recovered after a
+forced daemon kill with the same five embedded memories and recall order.
+Continuous sampling observed 1,370 sockets across the x86_64 daemon and native
+managed sidecars, all loopback and none on default `11434`/`8082`. Raw details:
+[`mac-offline-pack-rosetta-x86_64-382e7fb2.json`](../desktop/cerebrum-v12/mac-offline-pack-rosetta-x86_64-382e7fb2.json).
+This extends offline compatibility under Rosetta; it does not build the native
+Intel `llama-b9870-bin-macos-x64.tar.gz` pack, qualify native Intel hardware,
+or replace the signed installed and human gates.
+
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code
 project folder and calls the same-origin `/v1/dashboard/connect/claude-code` writer
