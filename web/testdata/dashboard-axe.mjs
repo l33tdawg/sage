@@ -1,6 +1,7 @@
 // Automated WCAG/axe checks against a disposable daemon and the shell recovery
 // page. Run through explorer-live.mjs --a11y; never against a live node.
-import { writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -312,7 +313,7 @@ async function scanShellRecovery(browser, surfaces) {
   await page.close();
 }
 
-export async function exerciseA11y(node, browser) {
+export async function exerciseA11y(node, browser, metadata = {}) {
   const surfaces = [];
   await scanShellRecovery(browser, surfaces);
 
@@ -534,10 +535,21 @@ export async function exerciseA11y(node, browser) {
       { nodes: incompleteByGroup[group] || 0, method },
     ]),
   );
+  const shellUiSha256 = {};
+  const shellUiRoot = new URL("../../desktop/sage-shell/ui/", import.meta.url);
+  for (const name of ["index.html", "recovery.css", "recovery.js"])
+    shellUiSha256[name] = createHash("sha256")
+      .update(await readFile(new URL(name, shellUiRoot)))
+      .digest("hex");
   const report = {
     schema: "dev.sage.cerebrum.axe/v1",
     recordedAt: new Date().toISOString(),
     axe: surfaces[0]?.axe || "",
+    candidate: {
+      version: String(metadata.version || ""),
+      daemon_sha256: String(metadata.daemon_sha256 || ""),
+      shell_ui_sha256: shellUiSha256,
+    },
     tags: axeTags,
     surfaces,
     totals,

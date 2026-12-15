@@ -154,26 +154,30 @@ native host architecture, and requires each architecture's CycloneDX SBOM to
 identify `sage-shell` at the same version. A missing receipt or SBOM,
 Rosetta-translated runtime, mismatched hash/version, wrong team, incomplete
 verification, failed nine-budget performance qualification, or failed offline
-pack qualification fails closed.
+pack or accessibility qualification fails closed.
 
 [`.github/workflows/native-shell-promotion.yml`](../../.github/workflows/native-shell-promotion.yml)
 is the manual, protected-environment verification gate. It downloads the two
 private signed candidates from the candidate run and the installed-runtime
 evidence artifacts for arm64 and x86_64 from the qualification run, plus the
 nine-budget performance qualification artifact from the named real-GPU Mac and
-the offline qualification artifact from the isolated clean-profile run, then calls
+the offline qualification artifact from the isolated clean-profile run, plus
+the accessibility qualification artifact, then calls
 [`scripts/record-native-shell-macos-promotion.py`](../../scripts/record-native-shell-macos-promotion.py).
 That recorder rejects missing, duplicate, or symlinked evidence, assembles the
-exact verifier layout, invokes the verifier, performance evaluator and offline
-verifier with the requested release version, and writes deterministic
-verification receipts only after all checks pass. Performance and offline
-evidence must bind their tested native architecture, shell, daemon and release
-version to the exact signed candidate; offline evidence must also pass the
-kernel egress negative control, pinned-pack byte check, loopback socket review,
-WebKit XPC attribution, supervised restart and artifact-loss repair.
+exact verifier layout, invokes the verifier, performance evaluator, offline
+verifier and accessibility verifier with the requested release version, and
+writes deterministic verification receipts only after all checks pass.
+Performance, offline and accessibility evidence must bind their tested native
+architecture, shell, daemon and release version to the exact signed candidate.
+Offline evidence must also pass the kernel egress negative control, pinned-pack
+byte check, loopback socket review, WebKit XPC attribution, supervised restart
+and artifact-loss repair. Accessibility evidence must carry zero axe
+critical/serious/moderate/minor/unresolved findings, the native AX transcripts
+and the named human VoiceOver/keyboard attestation.
 The workflow has read-only permissions, never publishes or promotes, and
-rejects any candidate, runtime, performance or offline evidence that disagrees
-with the requested tag.
+rejects any candidate, runtime, performance, offline or accessibility evidence
+that disagrees with the requested tag.
 
 ## Required acceptance
 
@@ -181,7 +185,8 @@ The contract is qualified only when the exact signed candidates have evidence
 for both supported architectures, the nine-budget performance qualification
 passes against one declared native architecture's exact candidate, and the
 offline-pack qualification passes against one declared native architecture's
-exact candidate:
+exact candidate, and the accessibility qualification passes against one
+declared native architecture's exact candidate:
 
 - fresh install, Gatekeeper launch, and first-run data creation;
 - existing v11 data opened by v12 with the same chain, agents, tasks, memories,
@@ -198,6 +203,10 @@ exact candidate:
   reranking, recall, supervised restart and artifact-loss repair with kernel
   egress denial, zero external/default-port sockets, attributed WebKit XPC
   observation and exact pinned pack artifacts.
+- zero critical/serious/unresolved automated axe findings across standard and
+  high-contrast shell/browser surfaces, native AX install and reinstall
+  transcripts, and a named human VoiceOver/keyboard attestation covering all
+  required surfaces, checks and retests.
 
 Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals, a
 production-layout `x86_64` rehearsal under Rosetta, and one Developer

@@ -18,6 +18,13 @@ SPEC = importlib.util.spec_from_file_location("macos_promotion", SCRIPT)
 MODULE = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(MODULE)
+A11Y_TEST_PATH = pathlib.Path(__file__).with_name(
+    "verify-native-shell-macos-accessibility.test.py"
+)
+A11Y_SPEC = importlib.util.spec_from_file_location("macos_accessibility_test", A11Y_TEST_PATH)
+A11Y_TEST = importlib.util.module_from_spec(A11Y_SPEC)
+assert A11Y_SPEC is not None and A11Y_SPEC.loader is not None
+A11Y_SPEC.loader.exec_module(A11Y_TEST)
 
 VERSION = "12.0.0-rc.1"
 ARCHES = {
@@ -389,6 +396,118 @@ def write_offline_fixture(
     )
 
 
+def write_accessibility_fixture(
+    root: pathlib.Path, version: str, dmg_sha: str, shell_sha: str, daemon_sha: str
+) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    write(
+        root / "runtime-result.json",
+        {
+            "schema": "dev.sage.native-shell.macos-runtime-result/v1",
+            "status": "passed",
+            "version": version,
+            "host_arch": "arm64",
+            "pair_arch": "arm64",
+            "dmg_sha256": dmg_sha,
+            "shell_sha256": shell_sha,
+            "daemon_sha256": daemon_sha,
+        },
+    )
+    write(
+        root / "runtime-pair.json",
+        {
+            "host_arch": "arm64",
+            "pair_arch": "arm64",
+            "dmg_sha256": dmg_sha,
+            "shell_sha256": shell_sha,
+            "daemon_sha256": daemon_sha,
+        },
+    )
+    (root / "explorer-ax-install.log").write_text(
+        "\n".join(A11Y_TEST.INSTALL_MARKERS) + "\n"
+    )
+    (root / "explorer-ax-reinstall.log").write_text(
+        "\n".join(A11Y_TEST.REINSTALL_MARKERS) + "\n"
+    )
+    write(
+        root / "axe-standard.json",
+        A11Y_TEST.axe_report(version=version, daemon_sha=daemon_sha),
+    )
+    write(
+        root / "axe-high-contrast.json",
+        A11Y_TEST.axe_report(
+            version=version,
+            daemon_sha=daemon_sha,
+            surface_count=84,
+            more_count=38,
+        ),
+    )
+    write(
+        root / "human-voiceover.json",
+        {
+            "schema": "dev.sage.native-shell.macos-accessibility-human-attestation/v1",
+            "version": version,
+            "arch": "arm64",
+            "dmg_sha256": dmg_sha,
+            "shell_sha256": shell_sha,
+            "daemon_sha256": daemon_sha,
+            "tester": "Named Accessibility Tester",
+            "tested_on": "2026-12-16",
+            "hardware": "M5 Max qualification Mac",
+            "os_version": "27.2.1",
+            "voiceover_passed": True,
+            "keyboard_passed": True,
+            "surfaces": {
+                "launch": True,
+                "daemon_state": True,
+                "browser_fallback": True,
+                "primary_navigation": True,
+                "recovery": True,
+                "camera_permission_denial": True,
+            },
+            "checks": {
+                "focus": True,
+                "live_status": True,
+                "contrast": True,
+                "zoom_200": True,
+                "light_theme": True,
+                "dark_theme": True,
+                "reduced_motion": True,
+            },
+            "results": "All required spoken VoiceOver and keyboard paths passed.",
+            "retests": [],
+        },
+    )
+    write(
+        root / "qualification.json",
+        {
+            "schema": "dev.sage.native-shell.macos-accessibility-qualification/v1",
+            "version": version,
+            "arch": "arm64",
+            "host": {
+                "name": "qualification-mac",
+                "arch": "arm64",
+                "os_version": "27.2.1",
+                "os_build": "26B131",
+            },
+            "candidate": {
+                "dmg_sha256": dmg_sha,
+                "shell_sha256": shell_sha,
+                "daemon_sha256": daemon_sha,
+            },
+            "evidence": {
+                "runtime_result": "runtime-result.json",
+                "runtime_pair": "runtime-pair.json",
+                "ax_install": "explorer-ax-install.log",
+                "ax_reinstall": "explorer-ax-reinstall.log",
+                "axe_standard": "axe-standard.json",
+                "axe_high_contrast": "axe-high-contrast.json",
+                "human_voiceover": "human-voiceover.json",
+            },
+        },
+    )
+
+
 class PromotionEvidenceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="sage-promotion-test.")
@@ -397,6 +516,7 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.runtime = self.root / "runtime"
         self.performance = self.root / "performance"
         self.offline = self.root / "offline"
+        self.accessibility = self.root / "accessibility"
         self.evidence = {}
         self.runtime_pair = {}
         self.runtime_result = {}
@@ -529,6 +649,13 @@ class PromotionEvidenceTest(unittest.TestCase):
             self.evidence["arm64"]["shell_executable"]["sha256"],
             self.evidence["arm64"]["bundled_daemon"]["sha256"],
         )
+        write_accessibility_fixture(
+            self.accessibility,
+            VERSION,
+            self.evidence["arm64"]["shell_artifact"]["sha256"],
+            self.evidence["arm64"]["shell_executable"]["sha256"],
+            self.evidence["arm64"]["bundled_daemon"]["sha256"],
+        )
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -544,6 +671,7 @@ class PromotionEvidenceTest(unittest.TestCase):
                 str(self.runtime),
                 str(self.performance),
                 str(self.offline),
+                str(self.accessibility),
             ]
             if expected_version is not None:
                 sys.argv.append(expected_version)
@@ -657,6 +785,44 @@ class PromotionEvidenceTest(unittest.TestCase):
         write(preflight_path, preflight)
         self.reject("offline daemon hash does not match the signed candidate")
 
+    def test_missing_or_failing_accessibility_evidence_is_rejected(self) -> None:
+        (self.accessibility / "qualification.json").unlink()
+        self.reject("accessibility evidence rejected")
+
+        self.tearDown()
+        self.setUp()
+        path = self.accessibility / "human-voiceover.json"
+        document = read_json(path)
+        document["voiceover_passed"] = False
+        write(path, document)
+        self.reject("voiceover_passed must be true")
+
+    def test_accessibility_evidence_must_bind_exact_candidate_hashes(self) -> None:
+        for key, label in (
+            ("dmg_sha256", "DMG"),
+            ("shell_sha256", "shell"),
+            ("daemon_sha256", "daemon"),
+        ):
+            self.tearDown()
+            self.setUp()
+            changed = "0" * 64
+            qualification_path = self.accessibility / "qualification.json"
+            qualification = read_json(qualification_path)
+            qualification["candidate"][key] = changed
+            write(qualification_path, qualification)
+            for name in ("runtime-result.json", "runtime-pair.json", "human-voiceover.json"):
+                target = self.accessibility / name
+                record = read_json(target)
+                record[key] = changed
+                write(target, record)
+            if key == "daemon_sha256":
+                for name in ("axe-standard.json", "axe-high-contrast.json"):
+                    target = self.accessibility / name
+                    record = read_json(target)
+                    record["candidate"]["daemon_sha256"] = changed
+                    write(target, record)
+            self.reject(f"accessibility {label} hash does not match the signed candidate")
+
     def test_wrong_team_and_incomplete_verification_are_rejected(self) -> None:
         self.evidence["arm64"]["team_id"] = "WRONG"
         write(self.candidate / "arm64" / "production-evidence.json", self.evidence["arm64"])
@@ -709,6 +875,10 @@ class PromotionEvidenceTest(unittest.TestCase):
             self.offline,
             incoming / "offline" / "native-shell-offline-v12",
         )
+        shutil.copytree(
+            self.accessibility,
+            incoming / "accessibility" / "native-shell-accessibility-v12",
+        )
         return incoming
 
     def test_recorder_assembles_exact_evidence_and_writes_receipt(self) -> None:
@@ -729,6 +899,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "native-shell-performance-v12",
                 "54321",
                 "native-shell-offline-v12",
+                "65432",
+                "native-shell-accessibility-v12",
             ],
             capture_output=True,
             text=True,
@@ -745,6 +917,7 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.assertEqual(receipt["runtime_run_id"], 67890)
         self.assertEqual(receipt["performance_run_id"], 98765)
         self.assertEqual(receipt["offline_run_id"], 54321)
+        self.assertEqual(receipt["accessibility_run_id"], 65432)
         self.assertEqual(
             receipt["runtime_artifacts"],
             {
@@ -754,6 +927,10 @@ class PromotionEvidenceTest(unittest.TestCase):
         )
         self.assertEqual(receipt["performance_artifact"], "native-shell-performance-v12")
         self.assertEqual(receipt["offline_artifact"], "native-shell-offline-v12")
+        self.assertEqual(
+            receipt["accessibility_artifact"],
+            "native-shell-accessibility-v12",
+        )
         self.assertEqual(receipt["performance"]["arch"], "arm64")
         self.assertEqual(receipt["performance"]["runs"], 3)
         self.assertEqual(
@@ -775,6 +952,20 @@ class PromotionEvidenceTest(unittest.TestCase):
             receipt["offline"]["daemon_sha256"],
             self.evidence["arm64"]["bundled_daemon"]["sha256"],
         )
+        self.assertEqual(receipt["accessibility"]["arch"], "arm64")
+        self.assertEqual(
+            receipt["accessibility"]["shell_sha256"],
+            self.evidence["arm64"]["shell_executable"]["sha256"],
+        )
+        self.assertEqual(
+            receipt["accessibility"]["daemon_sha256"],
+            self.evidence["arm64"]["bundled_daemon"]["sha256"],
+        )
+        self.assertEqual(receipt["accessibility"]["axe_standard_surfaces"], 46)
+        self.assertEqual(
+            receipt["accessibility"]["axe_high_contrast_surfaces"],
+            84,
+        )
         for arch in ARCHES:
             self.assertEqual(
                 receipt["architectures"][arch]["dmg_sha256"],
@@ -793,8 +984,10 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.assertFalse(receipt["verification"]["publishes_release"])
         self.assertTrue(receipt["verification"]["performance_qualified"])
         self.assertTrue(receipt["verification"]["offline_qualified"])
+        self.assertTrue(receipt["verification"]["accessibility_qualified"])
         self.assertTrue((output / "performance-verification.json").is_file())
         self.assertTrue((output / "offline-verification.json").is_file())
+        self.assertTrue((output / "accessibility-verification.json").is_file())
 
     def test_recorder_rejects_requested_release_mismatch(self) -> None:
         incoming = self.materialize_incoming()
@@ -814,6 +1007,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "native-shell-performance-v12",
                 "54321",
                 "native-shell-offline-v12",
+                "65432",
+                "native-shell-accessibility-v12",
             ],
             capture_output=True,
             text=True,
@@ -844,6 +1039,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "native-shell-performance-v12",
                 "54321",
                 "native-shell-offline-v12",
+                "65432",
+                "native-shell-accessibility-v12",
             ],
             capture_output=True,
             text=True,
@@ -873,6 +1070,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "native-shell-performance-v12",
                 "54321",
                 "native-shell-offline-v12",
+                "65432",
+                "native-shell-accessibility-v12",
             ],
             capture_output=True,
             text=True,
@@ -881,6 +1080,36 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.assertIn("offline: downloaded artifact directory is missing", result.stdout + result.stderr)
         self.assertFalse((output / "promotion-verification.json").exists())
         self.assertFalse((output / "offline-verification.json").exists())
+
+    def test_recorder_rejects_missing_accessibility_artifact(self) -> None:
+        incoming = self.materialize_incoming()
+        shutil.rmtree(incoming / "accessibility")
+        output = self.root / "accessibility-missing-output"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(RECORDER),
+                str(incoming),
+                str(output),
+                "v" + VERSION,
+                "12345",
+                "67890",
+                "native-shell-runtime-arm64-v12",
+                "native-shell-runtime-x86_64-v12",
+                "98765",
+                "native-shell-performance-v12",
+                "54321",
+                "native-shell-offline-v12",
+                "65432",
+                "native-shell-accessibility-v12",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("accessibility: downloaded artifact directory is missing", result.stdout + result.stderr)
+        self.assertFalse((output / "promotion-verification.json").exists())
+        self.assertFalse((output / "accessibility-verification.json").exists())
 
 
 if __name__ == "__main__":

@@ -26,6 +26,8 @@ on:
       - "scripts/evaluate-native-shell-macos-performance.test.py"
       - "scripts/verify-native-shell-macos-offline.py"
       - "scripts/verify-native-shell-macos-offline.test.py"
+      - "scripts/verify-native-shell-macos-accessibility.py"
+      - "scripts/verify-native-shell-macos-accessibility.test.py"
       - "scripts/verify-macos-offline-pack.sh"
       - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
@@ -85,6 +87,8 @@ on:
       - "scripts/evaluate-native-shell-macos-performance.test.py"
       - "scripts/verify-native-shell-macos-offline.py"
       - "scripts/verify-native-shell-macos-offline.test.py"
+      - "scripts/verify-native-shell-macos-accessibility.py"
+      - "scripts/verify-native-shell-macos-accessibility.test.py"
       - "scripts/verify-macos-offline-pack.sh"
       - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
@@ -389,6 +393,7 @@ jobs:
           python3 scripts/verify-native-shell-macos-promotion.test.py
           python3 scripts/evaluate-native-shell-macos-performance.test.py
           python3 scripts/verify-native-shell-macos-offline.test.py
+          python3 scripts/verify-native-shell-macos-accessibility.test.py
           scripts/verify-native-shell-bundle.test.sh
           scripts/verify-macos-offline-pack.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh

@@ -25,6 +25,7 @@ node --test scripts/native-shell-production.test.mjs
 python3 scripts/verify-native-shell-macos-promotion.test.py
 python3 scripts/evaluate-native-shell-macos-performance.test.py
 python3 scripts/verify-native-shell-macos-offline.test.py
+python3 scripts/verify-native-shell-macos-accessibility.test.py
 env GOCACHE="${SHELL_GOCACHE}" go test ./internal/shellcontrol -count=1
 env GOCACHE="${SHELL_GOCACHE}" go test ./cmd/sage-gui \
   -run 'Test(LocalAgentKeyResolver|ShellStartupProof)' -count=1

@@ -10,6 +10,7 @@ import {
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { readFile, rename } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -299,8 +300,22 @@ try {
     const { exerciseHealth } = await import("./explorer-live-health.mjs");
     await exerciseHealth(a, restart);
   } else if (a11y) {
+    const health = await fetch(a.origin + "/v1/dashboard/health", {
+      signal: AbortSignal.timeout(5000),
+    }).then((response) => {
+      if (!response.ok) throw Error("Accessibility daemon health request failed");
+      return response.json();
+    });
+    if (typeof health.version !== "string" || !health.version)
+      throw Error("Accessibility daemon health did not report a build version");
+    const daemonSha256 = createHash("sha256")
+      .update(await readFile(binary))
+      .digest("hex");
     const { exerciseA11y } = await import("./dashboard-axe.mjs");
-    await exerciseA11y(a, browser);
+    await exerciseA11y(a, browser, {
+      version: health.version,
+      daemon_sha256: daemonSha256,
+    });
   } else if (messages || sdk) {
     const { exerciseMessages } = await import("./explorer-live-messages.mjs");
     await exerciseMessages(

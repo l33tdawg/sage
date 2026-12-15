@@ -39,6 +39,14 @@ on:
         description: Artifact name containing offline qualification.json and raw smoke diagnostics
         required: true
         type: string
+      accessibility_run_id:
+        description: Run ID that produced the macOS accessibility qualification artifact
+        required: true
+        type: string
+      accessibility_artifact:
+        description: Artifact name containing axe reports, native AX transcripts, and human attestation
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -72,6 +80,8 @@ jobs:
           PERFORMANCE_ARTIFACT: ${{ inputs.performance_artifact }}
           OFFLINE_RUN_ID: ${{ inputs.offline_run_id }}
           OFFLINE_ARTIFACT: ${{ inputs.offline_artifact }}
+          ACCESSIBILITY_RUN_ID: ${{ inputs.accessibility_run_id }}
+          ACCESSIBILITY_ARTIFACT: ${{ inputs.accessibility_artifact }}
         run: |
           set -euo pipefail
           [[ "${RELEASE_TAG}" =~ ^v12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
@@ -79,7 +89,8 @@ jobs:
           [[ "${RUNTIME_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
           [[ "${PERFORMANCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
           [[ "${OFFLINE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
-          for artifact in "${RUNTIME_ARM64_ARTIFACT}" "${RUNTIME_X86_64_ARTIFACT}" "${PERFORMANCE_ARTIFACT}" "${OFFLINE_ARTIFACT}"; do
+          [[ "${ACCESSIBILITY_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
+          for artifact in "${RUNTIME_ARM64_ARTIFACT}" "${RUNTIME_X86_64_ARTIFACT}" "${PERFORMANCE_ARTIFACT}" "${OFFLINE_ARTIFACT}" "${ACCESSIBILITY_ARTIFACT}"; do
             [[ "${artifact}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]
           done
 
@@ -137,6 +148,15 @@ jobs:
           run-id: ${{ inputs.offline_run_id }}
           github-token: ${{ github.token }}
 
+      - name: Download macOS accessibility qualification evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.accessibility_artifact }}
+          path: incoming/accessibility
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.accessibility_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Assemble evidence, verify exact release binding, and record receipt
         shell: bash
         env:
@@ -149,6 +169,8 @@ jobs:
           PERFORMANCE_ARTIFACT: ${{ inputs.performance_artifact }}
           OFFLINE_RUN_ID: ${{ inputs.offline_run_id }}
           OFFLINE_ARTIFACT: ${{ inputs.offline_artifact }}
+          ACCESSIBILITY_RUN_ID: ${{ inputs.accessibility_run_id }}
+          ACCESSIBILITY_ARTIFACT: ${{ inputs.accessibility_artifact }}
         run: |
           set -euo pipefail
           python3 scripts/record-native-shell-macos-promotion.py \
@@ -162,7 +184,9 @@ jobs:
             "${PERFORMANCE_RUN_ID}" \
             "${PERFORMANCE_ARTIFACT}" \
             "${OFFLINE_RUN_ID}" \
-            "${OFFLINE_ARTIFACT}"
+            "${OFFLINE_ARTIFACT}" \
+            "${ACCESSIBILITY_RUN_ID}" \
+            "${ACCESSIBILITY_ARTIFACT}"
 
       - name: Upload promotion verification receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -172,5 +196,6 @@ jobs:
             promotion-output/promotion-verification.json
             promotion-output/performance-verification.json
             promotion-output/offline-verification.json
+            promotion-output/accessibility-verification.json
           if-no-files-found: error
           retention-days: 30

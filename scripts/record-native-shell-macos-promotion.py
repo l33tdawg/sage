@@ -5,20 +5,22 @@ usage:
   record-native-shell-macos-promotion.py \
     <incoming-dir> <output-dir> <release-tag> <candidate-run-id> <runtime-run-id> \
     <runtime-arm64-artifact> <runtime-x86_64-artifact> <performance-run-id> \
-    <performance-artifact> <offline-run-id> <offline-artifact>
+    <performance-artifact> <offline-run-id> <offline-artifact> \
+    <accessibility-run-id> <accessibility-artifact>
 
 The incoming directory has the layout written by the manual promotion workflow:
   incoming/candidate/<arch>/**/production-evidence.json
   incoming/runtime/<arch>/**/runtime-result.json
   incoming/performance/**/qualification.json
   incoming/offline/**/qualification.json
+  incoming/accessibility/**/qualification.json
 
 The script rejects missing, duplicate, or symlinked evidence, copies each exact
 evidence directory into the layout required by
 verify-native-shell-macos-promotion.py, runs the nine-budget performance
-evaluator and offline qualifier with the requested release version, and writes deterministic
-verification receipts only after every gate succeeds. It never publishes or
-promotes a release.
+evaluator, offline qualifier and accessibility verifier with the requested
+release version, and writes deterministic verification receipts only after
+every gate succeeds. It never publishes or promotes a release.
 """
 
 from __future__ import annotations
@@ -53,11 +55,12 @@ def sha256(path: pathlib.Path) -> str:
 
 def assemble(
     incoming: pathlib.Path, output: pathlib.Path
-) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path]:
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path]:
     candidate_root = output / "signed-candidate"
     runtime_root = output / "runtime-evidence"
     performance_root = output / "performance-evidence"
     offline_root = output / "offline-evidence"
+    accessibility_root = output / "accessibility-evidence"
     for arch in ARCHES:
         for kind, filename, destination_root in (
             ("candidate", "production-evidence.json", candidate_root),
@@ -100,7 +103,14 @@ def assemble(
 
     assemble_manifest("performance", performance_root)
     assemble_manifest("offline", offline_root)
-    return candidate_root, runtime_root, performance_root, offline_root
+    assemble_manifest("accessibility", accessibility_root)
+    return (
+        candidate_root,
+        runtime_root,
+        performance_root,
+        offline_root,
+        accessibility_root,
+    )
 
 
 def write_receipt(
@@ -116,6 +126,9 @@ def write_receipt(
     offline_run_id: int,
     offline_artifact: str,
     offline: dict,
+    accessibility_run_id: int,
+    accessibility_artifact: str,
+    accessibility: dict,
 ) -> pathlib.Path:
     architectures = {}
     for arch in ARCHES:
@@ -172,6 +185,23 @@ def write_receipt(
             ),
             "verification_sha256": sha256(output / "offline-verification.json"),
         },
+        "accessibility_run_id": accessibility_run_id,
+        "accessibility_artifact": accessibility_artifact,
+        "accessibility": {
+            "arch": accessibility["arch"],
+            "dmg_sha256": accessibility["candidate"]["dmg_sha256"],
+            "shell_sha256": accessibility["candidate"]["shell_sha256"],
+            "daemon_sha256": accessibility["candidate"]["daemon_sha256"],
+            "axe_standard_surfaces": accessibility["checks"]["axe_standard"]["surfaces"],
+            "axe_high_contrast_surfaces": accessibility["checks"]["axe_high_contrast"]["surfaces"],
+            "tester": accessibility["checks"]["human_attestation"]["tester"],
+            "qualification_sha256": sha256(
+                output / "accessibility-evidence" / "qualification.json"
+            ),
+            "verification_sha256": sha256(
+                output / "accessibility-verification.json"
+            ),
+        },
         "architectures": architectures,
         "verification": {
             "exact_release_match": True,
@@ -181,6 +211,7 @@ def write_receipt(
             "sbom_match": True,
             "performance_qualified": True,
             "offline_qualified": True,
+            "accessibility_qualified": True,
             "publishes_release": False,
         },
     }
@@ -192,13 +223,14 @@ def write_receipt(
 
 
 def main() -> int:
-    if len(sys.argv) != 12:
+    if len(sys.argv) != 14:
         raise SystemExit(
             "usage: record-native-shell-macos-promotion.py "
             "<incoming-dir> <output-dir> <release-tag> <candidate-run-id> "
             "<runtime-run-id> <runtime-arm64-artifact> <runtime-x86_64-artifact> "
             "<performance-run-id> <performance-artifact> "
-            "<offline-run-id> <offline-artifact>"
+            "<offline-run-id> <offline-artifact> "
+            "<accessibility-run-id> <accessibility-artifact>"
         )
     incoming = pathlib.Path(sys.argv[1])
     output = pathlib.Path(sys.argv[2])
@@ -211,6 +243,8 @@ def main() -> int:
     performance_artifact = sys.argv[9]
     offline_run_id_text = sys.argv[10]
     offline_artifact = sys.argv[11]
+    accessibility_run_id_text = sys.argv[12]
+    accessibility_artifact = sys.argv[13]
 
     if not release_tag.startswith("v") or VERSION_RE.fullmatch(release_tag[1:]) is None:
         fail(f"release tag is not an exact v12.0.x tag: {release_tag}")
@@ -219,6 +253,7 @@ def main() -> int:
         ("runtime run id", runtime_run_id_text),
         ("performance run id", performance_run_id_text),
         ("offline run id", offline_run_id_text),
+        ("accessibility run id", accessibility_run_id_text),
     ):
         if re.fullmatch(r"[1-9][0-9]*", value) is None:
             fail(f"{label} is not a positive integer: {value}")
@@ -227,6 +262,7 @@ def main() -> int:
         ("runtime x86_64 artifact", runtime_x86_64_artifact),
         ("performance artifact", performance_artifact),
         ("offline artifact", offline_artifact),
+        ("accessibility artifact", accessibility_artifact),
     ):
         if ARTIFACT_RE.fullmatch(value) is None:
             fail(f"{label} name is invalid: {value}")
@@ -236,7 +272,13 @@ def main() -> int:
         fail(f"output directory must be fresh: {output}")
     output.mkdir(parents=True)
 
-    candidate_root, runtime_root, performance_root, offline_root = assemble(incoming, output)
+    (
+        candidate_root,
+        runtime_root,
+        performance_root,
+        offline_root,
+        accessibility_root,
+    ) = assemble(incoming, output)
     version = release_tag[1:]
     verifier = pathlib.Path(__file__).with_name("verify-native-shell-macos-promotion.py")
     subprocess.run(
@@ -247,6 +289,7 @@ def main() -> int:
             str(runtime_root),
             str(performance_root),
             str(offline_root),
+            str(accessibility_root),
             version,
         ],
         check=True,
@@ -279,6 +322,21 @@ def main() -> int:
         check=True,
     )
     offline = json.loads(offline_receipt.read_text())
+    accessibility_verifier = pathlib.Path(__file__).with_name(
+        "verify-native-shell-macos-accessibility.py"
+    )
+    accessibility_receipt = output / "accessibility-verification.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(accessibility_verifier),
+            str(accessibility_root),
+            str(accessibility_receipt),
+            version,
+        ],
+        check=True,
+    )
+    accessibility = json.loads(accessibility_receipt.read_text())
     receipt = write_receipt(
         output,
         release_tag,
@@ -292,6 +350,9 @@ def main() -> int:
         int(offline_run_id_text),
         offline_artifact,
         offline,
+        int(accessibility_run_id_text),
+        accessibility_artifact,
+        accessibility,
     )
     print(f"macOS promotion evidence verified and recorded: {receipt}")
     return 0
