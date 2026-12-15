@@ -358,8 +358,9 @@ The separate 200% Swift WebKit check verified the visible heading, keyboard
 focus and layout. Neither check qualifies spoken VoiceOver output.
 
 **Stopped-profile upgrade and rollback rehearsal (December 13, 2026).**
-The optional third argument runs a locally built 11.26.1 app before the
-candidate and again against the stopped pre-upgrade snapshot afterward:
+The optional third argument runs a supplied v11 bridge app before the
+candidate and again against the stopped pre-upgrade snapshot afterward. The
+harness reads the bridge version from its `Info.plist`:
 
 ```sh
 scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version" "$bridge_app"
@@ -382,6 +383,19 @@ upgrade, staged launch, reinstall and rollback. The chain ID and block 5
 hash matched throughout. Both versions ran app-v30. This verifies selected
 records in a disposable profile, not a schema downgrade, restoration of
 post-upgrade work to v11, the production updater or signed distribution.
+
+**v11.26.2-to-v12 cross-version runtime rehearsal (December 15, 2026).** The
+dynamic bridge-version path was exercised end to end with an exact
+`v11.26.2` bridge (`1891fb81`) and an unsigned disposable `12.0.0-rc.1`
+production-overlay candidate built from `9fa739ab`. On the M5 Max / macOS
+27.2.1 arm64 host, the harness passed seed, upgrade, staged launch, reinstall
+and stopped-copy rollback. Task counts were 2 → 3 → 3 → 3 → 2, both versions
+ran app-v30, and the original chain ID, block 5 ID and original task rows
+matched throughout. Install, staged and reinstall produced three distinct
+instance generations. [Raw evidence](../desktop/cerebrum-v12/mac-runtime-v11.26.2-to-12.0.0-rc.1-9fa739ab.json)
+records the bridge/candidate hashes and exact results. This is unsigned
+disposable arm64 evidence, not signed distribution, LaunchServices, native
+Intel, in-app v11-to-v12 update, VoiceOver or installed user acceptance.
 
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
