@@ -379,6 +379,24 @@ qualify the installed signed app or mixed-network federation. The v12 SDK
 parser fix still needs a downstream SDK package release for the v12/12
 follow-up.
 
+**Signed bundled-daemon v11.26.3 compatibility matrix (December 16, 2026).**
+The same three messaging runs were repeated against the Developer ID-signed-only
+arm64 `12.0.0-rc.1` production-layout app from `96a79e6d`, using its bundled
+`SAGE.app/Contents/Resources/binaries/sage-gui` daemon leaf directly in isolated
+temporary homes. The signed leaf reports `sage-gui 12.0.0-rc.1 (commit 96a79e6d)`,
+has SHA-256
+`5ff31c174f0fac4dfcabd536d21c3a3aa509e3db2376ea225e3522426fb52976`,
+identifier `sage-gui`, Team ID `2N7GKZ8D8Z`, and CDHash
+`35a319d099070f9f070a3136127f8818c36adad5`. Canonical v12 messaging,
+exact published v11.26.3 MCP cross-version replay/passive turns/reply attribution,
+and exact published `sage-agent-sdk 11.26.3` retry recovery all passed, including
+restart and one dashboard history. Raw details:
+[`mac-messaging-v11.26.3-to-signed-12.0.0-rc.1-96a79e6d.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.3-to-signed-12.0.0-rc.1-96a79e6d.json).
+This ties compatibility to a real signed daemon leaf, but the rc.1 app is
+signed-only, not notarized or Gatekeeper-installed, and the test did not exercise
+mixed-network federation or the installed app. The released v11.26.3 Python
+parser limitation and pending downstream SDK distribution remain unchanged.
+
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be
