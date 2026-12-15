@@ -389,36 +389,48 @@ new, but OS caches are not cleared. Neither measurement identifies the
 compositor’s first presented frame. An installed candidate, real input,
 and VoiceOver still need separate verification.
 
-**Current-checkout ten-scenario recovery recheck (December 15, 2026).** A
-disposable unsigned `com.sage.recovery.profile` build from `6c076516` on the
-same M5 Max, 128 GiB, macOS 27.2.1 (26B131) reran all ten
+**Current-checkout fourteen-scenario recovery recheck (December 15, 2026).**
+A disposable unsigned `com.sage.recovery.profile` build from `2848269b` on the
+same M5 Max, 128 GiB, macOS 27.2.1 (26B131) reran all fourteen
 [`recovery-outage.mjs`](../../web/testdata/recovery-outage.mjs) scenarios.
 The instrumented shell SHA-256 was
-`4b88e52e24b13787669501f466147604b12de16f09b7a454b1640bf726ffed7e`
+`d83ee07942583afa686cf9475486f546ad7cbff8fd3e01324e5f61fe6d887769`
 and the bundled daemon was
 `9471c2eed682f1b283c7c9f5680495a3ab2a708db2efae7506a5ffcbe369a8b2`.
-[Raw results](mac-recovery-6c076516.json) record the exact observer output:
+[Raw results](mac-recovery-2848269b.json) record the exact observer output:
 
 | Scenario | Starting screen | Initial Explorer | Recovery observations | Shell launches |
 | --- | ---: | ---: | --- | ---: |
-| `automatic` | 330 ms | 555 ms | Help 329 ms after crash; Explorer 2,664 ms after crash | 2 |
-| `stop` | 323 ms | 804 ms | Unavailable help 324 ms after SIGTERM; no restart for 3 s | 1 |
-| `exhaust` | 327 ms | 808 ms | Help 336 / 129 / 141 ms; Explorer 2,653 / 4,529 / 8,697 ms across three retries; `exhausted` help 96 ms and no fifth launch for 9 s | 4 |
-| `handoff` | 344 ms | 813 ms | Help 329 ms after crash; external replacement reached Explorer 614 ms after crash without a shell launch | 1 |
-| `coordinated` | 337 ms | 814 ms | Settings returned 644 ms after Explorer; restart kept the same child with a new session generation; later crash help 106 ms and Explorer 2,491 ms | 2 |
-| `dock-first` | 335 ms | 554 ms | Dock Stop showed unavailable help in 321 ms; Dock Start reached Explorer in 343 ms; 2 Dock launches | 0 |
-| `shell-first` | 340 ms | 558 ms | Quit Dock App Only left the same child, session and Explorer view intact; 1 window launch, 0 Dock launches | 1 |
-| `stale-control` | 336 ms | 814 ms | A stale user-owned control socket was replaced; one bundled daemon launched and Explorer opened | 1 |
-| `interrupted-startup` | 322 ms | — | The exact child was held before readiness and killed; focused `failed` help appeared 49 ms later, no replacement launched for 3.5 s, and the data sentinel survived | 1 |
-| `version-skew` | 325 ms | — | An incompatible service made the shell show focused `version-mismatch` help 373 ms after launch, with the validated `/ui/` browser fallback visible and no daemon launch for 3 s | 0 |
+| `automatic` | 732 ms | 1,232 ms | Help 321 ms after crash; Explorer 2,623 ms after crash | 2 |
+| `stop` | 317 ms | 551 ms | Unavailable help 321 ms after SIGTERM; no restart for 3 s | 1 |
+| `exhaust` | 304 ms | 556 ms | Help 340 / 96 / 121 ms; Explorer 2,657 / 4,464 / 8,523 ms across three retries; `exhausted` help 116 ms and no fifth launch for 9 s | 4 |
+| `handoff` | 316 ms | 558 ms | Help 324 ms after crash; external replacement reached Explorer 609 ms after crash without a shell launch | 1 |
+| `coordinated` | 369 ms | 804 ms | Settings returned 651 ms after Explorer; restart kept the same child with a new session generation; later crash help 97 ms and Explorer 2,432 ms | 2 |
+| `dock-first` | 304 ms | 550 ms | Dock Stop showed unavailable help in 327 ms; Dock Start reached Explorer in 528 ms; 2 Dock launches | 0 |
+| `shell-first` | 322 ms | 814 ms | Quit Dock App Only left the same child, session and Explorer view intact; 1 window launch, 0 Dock launches | 1 |
+| `stale-control` | 439 ms | 832 ms | A stale user-owned control socket was replaced; one bundled daemon launched and Explorer opened | 1 |
+| `interrupted-startup` | 321 ms | — | The exact child was held before readiness and killed; focused `failed` help appeared 67 ms later, no replacement launched for 3.5 s, and the data sentinel survived | 1 |
+| `version-skew` | 300 ms | — | An incompatible service made the shell show focused `version-mismatch` help 366 ms after launch, with the validated `/ui/` browser fallback visible and no daemon launch for 3 s | 0 |
+| `incompatible` | 300 ms | — | An incompatible control protocol showed focused `incompatible` help 367 ms after launch, with the validated `/ui/` browser fallback visible and no daemon launch | 0 |
+| `locked` | 297 ms | — | The shell showed focused vault-locked instructions 379 ms after launch without starting a daemon | 0 |
+| `draining` | 341 ms | — | The shell showed focused draining guidance 392 ms after launch without starting a daemon | 0 |
+| `dashboard-delayed` | 309 ms | — | A ready service with an unresponsive HTTP UI showed focused delayed-dashboard help 10,525 ms after launch, with a visible retry link and no daemon launch | 0 |
 
-All ten runs passed the runner's marker, route, process-ownership, launch-count
-and bounded-retry assertions. The observer now reports every recovery view,
-including `locked`, `draining`, `slow-start`, `incompatible` and
-`version-mismatch`, and requires the browser fallback link to be visible and
-safe. This is a current-checkout rehearsal with unsigned disposable
-instrumentation, not evidence for the signed installed candidate, the
-installed Dock icon, real input or VoiceOver.
+All fourteen runs passed the runner's marker, route, process-ownership,
+launch-count and bounded-retry assertions. The `dashboard-delayed` run also
+reproduced a real shell bug: WebKit reports the requested target URL before a
+slow navigation commits, so the earlier local-document check suppressed help
+forever. `2848269b` removes that dependency; the shell now shows the focused
+10-second recovery action without starting another daemon.
+
+This is a current-checkout rehearsal with unsigned disposable instrumentation,
+not evidence for the signed installed candidate, the installed Dock icon, real
+input or VoiceOver.
+
+**Earlier ten-scenario recovery recheck (December 15, 2026).** The disposable
+`6c076516` build recorded in
+[raw results](mac-recovery-6c076516.json) added `stale-control`,
+`interrupted-startup` and `version-skew` to the original seven scenarios.
 
 **Earlier seven-scenario recovery recheck (December 15, 2026).** A disposable
 unsigned `com.sage.recovery.profile` build from `4f55b708` on the same M5 Max,
