@@ -25,16 +25,48 @@ function observe() {
     async function check() {
       const state = document.querySelector(".state:target")?.id || "starting";
       const heading = "#" + state + "-title";
+      const fallback =
+        state === "version-mismatch"
+          ? "#version-browser"
+          : state === "incompatible"
+            ? "#browser-fallback"
+            : null;
       const help =
-        state === "retrying" ? "#retrying summary" : "#support summary";
+        state === "retrying"
+          ? "#retrying summary"
+          : state === "locked"
+            ? "#locked summary"
+            : state === "draining"
+              ? "#draining p:last-of-type"
+              : fallback || "#support summary";
+      let fallbackReady = true;
+      if (fallback) {
+        const link = document.querySelector(fallback);
+        fallbackReady = false;
+        if (link && !link.hidden && link.href) {
+          try {
+            const url = new URL(link.href);
+            fallbackReady =
+              ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+              url.protocol === "http:" &&
+              url.pathname === "/ui/" &&
+              url.search === "" &&
+              url.hash === "" &&
+              visible(fallback);
+          } catch (_) {
+            fallbackReady = false;
+          }
+        }
+      }
       if (
         reported !== state &&
         visible(heading) &&
         document.activeElement === document.querySelector(heading) &&
-        visible(help)
+        visible(help) &&
+        fallbackReady
       ) {
         await frame();
-        if (visible(heading) && visible(help)) {
+        if (visible(heading) && visible(help) && fallbackReady) {
           reported = state;
           report(state);
         }
@@ -132,10 +164,11 @@ await writeFile(
       if title.starts_with("PROFILE:failed ") { println!("{}", title); }
       match title.as_str() {
           "PROFILE:settings" |
-          "PROFILE:retrying" | "PROFILE:exhausted" |
-          "PROFILE:starting" | "PROFILE:slow-start" | "PROFILE:failed" |
-          "PROFILE:unavailable" | "PROFILE:explorer" |
-          "PROFILE:restored" => println!("{}", title),
+          "PROFILE:starting" | "PROFILE:slow-start" | "PROFILE:dashboard-delayed" |
+          "PROFILE:locked" | "PROFILE:draining" | "PROFILE:failed" |
+          "PROFILE:unavailable" | "PROFILE:retrying" | "PROFILE:exhausted" |
+          "PROFILE:version-mismatch" | "PROFILE:incompatible" |
+          "PROFILE:explorer" | "PROFILE:restored" => println!("{}", title),
           _ => (),
       }
   })`,

@@ -1,7 +1,15 @@
 // Only run against the instrumented, disposable macOS build.
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -11,10 +19,18 @@ import { observeReady } from "./atlas-startup.mjs";
 const scenario = process.argv[3] || "automatic";
 const dockFirst = scenario === "dock-first";
 const shellFirst = scenario === "shell-first";
+const staleControl = scenario === "stale-control";
+const interruptedStartup = scenario === "interrupted-startup";
+const versionSkew = scenario === "version-skew";
 if (
   !dockFirst &&
   !shellFirst &&
-  !["automatic", "stop", "exhaust", "handoff", "coordinated"].includes(scenario)
+  !staleControl &&
+  !interruptedStartup &&
+  !versionSkew &&
+  !["automatic", "stop", "exhaust", "handoff", "coordinated"].includes(
+    scenario,
+  )
 )
   throw Error("Unknown recovery scenario");
 const contents = resolve(process.argv[2] || "", "Contents");
@@ -31,6 +47,8 @@ if (
 const home = await mkdtemp("/private/tmp/sage-loss-");
 const sockets = [],
   groups = [];
+let fakeControl;
+let fakeControlRequests = 0;
 const controller = new AbortController();
 const stopped = Promise.withResolvers();
 const cancel = () => stopped.reject(Error("Interrupted"));
@@ -86,6 +104,83 @@ try {
     SAGE_CMT_P2P_ADDR: "tcp://" + p2p,
   };
   sockets.forEach((s) => s.close());
+  if (staleControl) {
+    // Python leaves the bound path behind after close, unlike a normal Unix
+    // listener. This is the exact stale-endpoint shape the shell must recover.
+    execFileSync("python3", [
+      "-c",
+      `import os, socket, sys
+run = os.path.join(sys.argv[1], "run")
+os.makedirs(run, mode=0o700, exist_ok=True)
+os.chmod(run, 0o700)
+endpoint = os.path.join(run, "shell-control.sock")
+sock = socket.socket(socket.AF_UNIX)
+sock.bind(endpoint)
+os.chmod(endpoint, 0o600)
+sock.close()`,
+      home,
+    ]);
+    if (!(await stat(home + "/run/shell-control.sock")).isSocket())
+      throw Error("Expected a stale control socket fixture");
+  }
+  if (versionSkew) {
+    await mkdir(home + "/run", { recursive: true, mode: 0o700 });
+    await chmod(home + "/run", 0o700);
+    const response = Buffer.from(
+      JSON.stringify({
+        control_protocol: 1,
+        daemon_version: "99.0.0",
+        api_schema: 1,
+        min_shell_protocol: 1,
+        max_shell_protocol: 1,
+        instance_generation: "A".repeat(43),
+        state: "ready",
+        ui_origin: "http://" + rest,
+      }),
+    );
+    fakeControl = createServer((socket) => {
+      let request = Buffer.alloc(0);
+      let replied = false;
+      socket.on("error", () => {});
+      socket.on("data", (chunk) => {
+        if (replied) return;
+        request = Buffer.concat([request, chunk]);
+        if (request.length < 4) return;
+        const size = request.readUInt32BE(0);
+        if (!size || size > 16384 || request.length < size + 4) return;
+        let payload;
+        try {
+          payload = JSON.parse(
+            request.subarray(4, size + 4).toString("utf8"),
+          );
+        } catch {
+          socket.destroy();
+          return;
+        }
+        if (
+          payload.control_protocol !== 1 ||
+          payload.shell_protocol !== 1 ||
+          payload.operation !== "status"
+        ) {
+          socket.destroy();
+          return;
+        }
+        replied = true;
+        fakeControlRequests += 1;
+        const header = Buffer.alloc(4);
+        header.writeUInt32BE(response.length);
+        socket.end(Buffer.concat([header, response]));
+      });
+    });
+    await new Promise((resolve, reject) => {
+      fakeControl.once("error", reject);
+      fakeControl.listen(home + "/run/shell-control.sock", resolve);
+    });
+    await chmod(home + "/run/shell-control.sock", 0o600);
+  }
+  if (interruptedStartup) {
+    await writeFile(home + "/preserve.sentinel", "interrupted-startup\n");
+  }
   const ready = (since) =>
     observeReady(home, "http://" + rest, since, controller.signal);
   const dockPath = home + "/profile-dock";
@@ -121,12 +216,19 @@ try {
   const measurements = {};
   const signals = new Map(
     [
+      "starting",
       "explorer",
       "unavailable",
       "restored",
       "retrying",
       "exhausted",
       "settings",
+      "failed",
+      "version-mismatch",
+      "incompatible",
+      "locked",
+      "slow-start",
+      "draining",
     ].map((name) => [name, Promise.withResolvers()]),
   );
   process.once("SIGINT", cancel);
@@ -158,8 +260,6 @@ try {
   });
   const wait = (name) =>
     Promise.race([signals.get(name).promise, stopped.promise]);
-  const initial = await Promise.race([ready(start), stopped.promise]);
-  measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
   // Only interrupt the exact bundled child of this run's detached shell.
   const children = () =>
     execFileSync("ps", ["-axo", "pid=,ppid=,pgid=,comm="], {
@@ -176,112 +276,164 @@ try {
     if (matches.length !== 1) throw Error("Expected exactly one test daemon");
     return Number(matches[0][1]);
   };
+  const waitForChild = async () => {
+    for (let i = 0; i < 100; i++) {
+      const matches = children();
+      if (matches.length > 1)
+        throw Error("Expected at most one test daemon");
+      if (matches.length === 1) return Number(matches[0][1]);
+      await Promise.race([delay(10), stopped.promise]);
+    }
+    throw Error("Expected exactly one test daemon");
+  };
   const stoppedCheck = async (ms) => {
     await Promise.race([delay(ms), stopped.promise]);
     if (children().length || last === "restored" || last === "starting")
       throw Error("Unexpected relaunch");
   };
   measurements.scenario = scenario;
-  if (scenario === "coordinated") {
-    const before = onlyChild();
-    const settings = await wait("settings");
-    const after = await wait("restored");
-    const current = await Promise.race([ready(settings), stopped.promise]);
-    if (
-      !initial.generation ||
-      !current.generation ||
-      initial.generation === current.generation ||
-      before !== onlyChild() ||
-      after < settings
-    )
-      throw Error("Expected a new session in the same process");
-    measurements.settingsReturnedMs =
-      Math.ceil(settings - start) - measurements.explorerMs;
-    console.error("Verified in-place restart");
-  }
-  measurements.interruptions = [];
-  if (dockFirst) {
-    if (children().length) throw Error("Shell launched against a ready Dock service");
-    for (const key of ["unavailable", "restored"])
-      signals.set(key, Promise.withResolvers());
-    const lost = performance.now();
-    await select("Stop SAGE", "Start SAGE");
-    console.error("Dock stopped");
-    const shown = await wait("unavailable");
+  if (versionSkew) {
+    const shown = await wait("version-mismatch");
+    if (children().length)
+      throw Error("Shell launched a daemon against an incompatible service");
+    if (!fakeControlRequests)
+      throw Error("Shell did not query the incompatible control endpoint");
     await stoppedCheck(3000);
-    const restart = performance.now();
-    await select("Start SAGE", "Stop SAGE");
-    const current = await Promise.race([ready(restart), stopped.promise]);
-    console.error("Dock ready again");
-    const restored = await wait("restored");
-    if (
-      !initial.generation ||
-      !current.generation ||
-      current.generation === initial.generation ||
-      restored < restart ||
-      children().length
-    )
-      throw Error("Expected a fresh Dock service and direct Explorer return");
-    measurements.interruptions.push({
-      state: "unavailable",
-      lossToHelpMs: Math.ceil(shown - lost),
-      startToExplorerMs: Math.ceil(restored - restart),
-    });
-  }
-  if (shellFirst) {
-    const pid = onlyChild();
-    await openDock();
-    quitting.add(dock);
-    const exit = once(dock, "exit");
-    dock.stdin.write("Quit Dock App Only\n");
-    await Promise.race([exit, stopped.promise]);
-    await Promise.race([delay(3000), stopped.promise]);
-    const current = await Promise.race([ready(start), stopped.promise]);
-    if (
-      onlyChild() !== pid ||
-      !initial.generation ||
-      initial.generation !== current.generation ||
-      last !== "explorer"
-    )
-      throw Error("Quitting Dock interrupted the shell service");
-  }
-  if (dockFirst || shellFirst) {
-    // Catch a short-lived competing launch even if lock arbitration hid it.
-    const trayLog = await readFile(home + "/sage.log", "utf8");
-    measurements.dockLaunches =
-      trayLog.split("[sage-tray] starting daemon ").length - 1;
-    if (measurements.dockLaunches !== (dockFirst ? 2 : 0))
-      throw Error("Unexpected Dock launch count");
-  }
-  const count = dockFirst || shellFirst ? 0 : scenario === "exhaust" ? 4 : 1;
-  for (let i = 0; i < count; i++) {
-    const pid = onlyChild();
-    for (const key of ["retrying", "unavailable", "restored", "exhausted"])
-      signals.set(key, Promise.withResolvers());
+    measurements.interruptions = [
+      {
+        state: "version-mismatch",
+        startToMismatchMs: Math.ceil(shown - start),
+      },
+    ];
+  } else if (interruptedStartup) {
+    const pid = await waitForChild();
+    // Hold the exact bundled child before it can become renderable, then kill
+    // it. The shell must explain the failed startup without starting another
+    // daemon.
+    process.kill(pid, "SIGSTOP");
+    await wait("starting");
     const lost = performance.now();
-    process.kill(pid, scenario === "stop" ? "SIGTERM" : "SIGKILL");
-    const state =
-      scenario === "stop" ? "unavailable" : i === 3 ? "exhausted" : "retrying";
-    const shown = await wait(state);
-    const row = { state, lossToHelpMs: Math.ceil(shown - lost) };
-    measurements.interruptions.push(row);
-    if (state !== "retrying") {
-      await stoppedCheck(state === "exhausted" ? 9000 : 3000);
-      break;
+    process.kill(pid, "SIGKILL");
+    const shown = await wait("failed");
+    measurements.interruptions = [
+      { state: "failed", lossToHelpMs: Math.ceil(shown - lost) },
+    ];
+    await stoppedCheck(3500);
+    if (
+      (await readFile(home + "/preserve.sentinel", "utf8")) !==
+      "interrupted-startup\n"
+    )
+      throw Error("Interrupted startup changed the data directory");
+  } else {
+    const initial = await Promise.race([ready(start), stopped.promise]);
+    measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
+    if (scenario === "coordinated") {
+      const before = onlyChild();
+      const settings = await wait("settings");
+      const after = await wait("restored");
+      const current = await Promise.race([ready(settings), stopped.promise]);
+      if (
+        !initial.generation ||
+        !current.generation ||
+        initial.generation === current.generation ||
+        before !== onlyChild() ||
+        after < settings
+      )
+        throw Error("Expected a new session in the same process");
+      measurements.settingsReturnedMs =
+        Math.ceil(settings - start) - measurements.explorerMs;
+      console.error("Verified in-place restart");
     }
-    if (scenario === "handoff") launch(daemon, ["serve"], env).stdout.resume();
-    await Promise.race([ready(shown), stopped.promise]);
-    const restored = await wait("restored");
-    row.lossToExplorerMs = Math.ceil(restored - lost);
-    if (scenario === "handoff") {
-      await delay(3000);
+    measurements.interruptions = [];
+    if (dockFirst) {
       if (children().length)
-        throw Error("Competed with an external replacement");
-    } else if (onlyChild() === pid || restored - lost < 2000 * 2 ** i)
-      throw Error("Expected replacement after backoff");
+        throw Error("Shell launched against a ready Dock service");
+      for (const key of ["unavailable", "restored"])
+        signals.set(key, Promise.withResolvers());
+      const lost = performance.now();
+      await select("Stop SAGE", "Start SAGE");
+      console.error("Dock stopped");
+      const shown = await wait("unavailable");
+      await stoppedCheck(3000);
+      const restart = performance.now();
+      await select("Start SAGE", "Stop SAGE");
+      const current = await Promise.race([ready(restart), stopped.promise]);
+      console.error("Dock ready again");
+      const restored = await wait("restored");
+      if (
+        !initial.generation ||
+        !current.generation ||
+        current.generation === initial.generation ||
+        restored < restart ||
+        children().length
+      )
+        throw Error("Expected a fresh Dock service and direct Explorer return");
+      measurements.interruptions.push({
+        state: "unavailable",
+        lossToHelpMs: Math.ceil(shown - lost),
+        startToExplorerMs: Math.ceil(restored - restart),
+      });
+    }
+    if (shellFirst) {
+      const pid = onlyChild();
+      await openDock();
+      quitting.add(dock);
+      const exit = once(dock, "exit");
+      dock.stdin.write("Quit Dock App Only\n");
+      await Promise.race([exit, stopped.promise]);
+      await Promise.race([delay(3000), stopped.promise]);
+      const current = await Promise.race([ready(start), stopped.promise]);
+      if (
+        onlyChild() !== pid ||
+        !initial.generation ||
+        initial.generation !== current.generation ||
+        last !== "explorer"
+      )
+        throw Error("Quitting Dock interrupted the shell service");
+    }
+    if (dockFirst || shellFirst) {
+      // Catch a short-lived competing launch even if lock arbitration hid it.
+      const trayLog = await readFile(home + "/sage.log", "utf8");
+      measurements.dockLaunches =
+        trayLog.split("[sage-tray] starting daemon ").length - 1;
+      if (measurements.dockLaunches !== (dockFirst ? 2 : 0))
+        throw Error("Unexpected Dock launch count");
+    }
+    const count =
+      dockFirst || shellFirst || staleControl
+        ? 0
+        : scenario === "exhaust"
+          ? 4
+          : 1;
+    for (let i = 0; i < count; i++) {
+      const pid = onlyChild();
+      for (const key of ["retrying", "unavailable", "restored", "exhausted"])
+        signals.set(key, Promise.withResolvers());
+      const lost = performance.now();
+      process.kill(pid, scenario === "stop" ? "SIGTERM" : "SIGKILL");
+      const state =
+        scenario === "stop" ? "unavailable" : i === 3 ? "exhausted" : "retrying";
+      const shown = await wait(state);
+      const row = { state, lossToHelpMs: Math.ceil(shown - lost) };
+      measurements.interruptions.push(row);
+      if (state !== "retrying") {
+        await stoppedCheck(state === "exhausted" ? 9000 : 3000);
+        break;
+      }
+      if (scenario === "handoff") launch(daemon, ["serve"], env).stdout.resume();
+      await Promise.race([ready(shown), stopped.promise]);
+      const restored = await wait("restored");
+      row.lossToExplorerMs = Math.ceil(restored - lost);
+      if (scenario === "handoff") {
+        await delay(3000);
+        if (children().length)
+          throw Error("Competed with an external replacement");
+      } else if (onlyChild() === pid || restored - lost < 2000 * 2 ** i)
+        throw Error("Expected replacement after backoff");
+    }
   }
   const log = await readFile(home + "/logs/sage.log", "utf8").catch((error) => {
-    if (dockFirst && error.code === "ENOENT") return "";
+    if ((dockFirst || versionSkew) && error.code === "ENOENT") return "";
     throw error;
   });
   measurements.launches =
@@ -295,10 +447,13 @@ try {
     handoff: 1,
     stop: 1,
     exhaust: 4,
+    "stale-control": 1,
+    "interrupted-startup": 1,
+    "version-skew": 0,
   };
   if (measurements.launches !== expectedLaunches[scenario])
     throw Error("Unexpected shell launch count");
-  if (!dockFirst && measurements.startingMs === undefined)
+  if (!dockFirst && !versionSkew && measurements.startingMs === undefined)
     throw Error("Missing initial recovery observation");
   if (
     scenario !== "stop" &&
@@ -310,5 +465,7 @@ try {
   clearTimeout(timer);
   for (const s of sockets) if (s.listening) s.close();
   for (const child of groups) if (child.pid) await stop(child);
+  if (fakeControl?.listening)
+    await new Promise((resolve) => fakeControl.close(resolve));
   await rm(home, { recursive: true, force: true });
 }
