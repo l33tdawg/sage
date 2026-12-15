@@ -16555,7 +16555,7 @@ function App() {
                 ${navigation}
             </dialog>
         ` : navigation}
-        <div class="main-content zoom-${textSize}">
+        <main class="main-content zoom-${textSize}">
             <div class="top-bar">
                 ${compactMenu && html`<button class="mx-menu" aria-haspopup="dialog" onClick=${event => {
                     event.currentTarget.focus({preventScroll:true});
@@ -16619,7 +16619,7 @@ function App() {
             ${page === 'access' && html`<${NetworkPage} key=${`access-route-${hashRouteRevision}`} sse=${sseRef.current} accessMode=${true} />`}
             ${page === 'federation' && html`<${FederationPage} sse=${sseRef.current} />`}
             ${page === 'settings' && html`<${SettingsPage} onRunSetup=${() => setShowOnboarding(true)} requestedTab=${settingsTabRequest} />`}
-        </div>
+        </main>
         ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
     </${TooltipsContext.Provider}>`;
 }
