@@ -337,6 +337,24 @@ request, completed it after restart, and kept the timed and durable sends as
 separate entries. This covers local MCP/SDK clients, not installed signed-app
 or mixed-network federation.
 
+**Released v11.26.2 client matrix (December 16, 2026).** The exact published
+`v11.26.2` arm64 daemon was extracted read-only from the signed release DMG
+(daemon SHA-256 `7d995bf6…`) and tested against a disposable `12.0.0-rc.1`
+daemon built from `3727f364`. The v12-to-v12 canonical messages journey passed
+with passive inbox, exact claim/read confirmation, attributed reply, restart
+and reconnect. Against the v12 daemon, the published v11.26.2 MCP client and
+the v12 client shared one queue: same-key replay kept the original ID, the
+v11.26.2 `sage_pipe` request was claimed and completed through
+`sage_pipe_result`, `sage_turn` stayed payload-free, and
+`sage_message_replies` plus one dashboard history showed both attributed
+replies. With the published `sage-agent-sdk 11.26.2` sdist, the older parser
+again rejected the durable-send receipt; the current v12 SDK recovered the
+original ID with the same request, replied after restart, and kept timed and
+durable sends distinct. This adds v12-to-v12 and exact released-v11.26.2
+client evidence; it still does not qualify the installed signed app or
+mixed-network federation. Raw details:
+[`mac-messaging-v11.26.2-to-12.0.0-rc.1-3727f364.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.2-to-12.0.0-rc.1-3727f364.json).
+
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be
