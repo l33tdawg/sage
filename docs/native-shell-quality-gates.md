@@ -53,7 +53,10 @@ The stager and verifier accept `aarch64-apple-darwin` and
 `x86_64-apple-darwin` for separate builds. Use separate checkouts: staging
 replaces the shared binaries directory. CI and distribution targets have
 not expanded. Matching a preview configuration does not approve an upgrade
-identity, signing team, minimum OS or production URL handler.
+identity, signing team, minimum OS or production URL handler. The frozen
+production identity, per-architecture bundle layout, and v11-to-v12 migration
+path are recorded in
+[`design/macos-production-bundle.md`](design/macos-production-bundle.md).
 
 ## The native shell is alpha and does not gate releases
 
@@ -252,6 +255,18 @@ the resolved control socket path must fit in 103 bytes before the terminator.
 
 - Intel test DMG: `076e1b1d5f8ceb43f75769951fcc1faca26f9139cf0334ad298aa9e45433bb04`
 - Intel shell: `5ea83d50a9a6f2f3eea60d554e3bf9d257c4e3757c119818c2ef5e194ac2896f`
+
+**Production bundle contract (December 15, 2026).** The production identity,
+minimum OS, architecture split, and signed-DMG migration path are frozen in
+[`design/macos-production-bundle.md`](design/macos-production-bundle.md). The
+macOS updater and external recovery helper now recognize both the legacy
+`Contents/MacOS/sage-gui` layout and the v12
+`Contents/Resources/binaries/sage-gui` layout, select layout-specific signed
+leaves, and refuse mixed or cross-layout in-app swaps before mutation. Focused
+updater tests pass as arm64 and as an `x86_64` test binary under Rosetta. This
+is updater-logic evidence only: the signed candidate, real current-updater
+acceptance on both CPUs, tray retirement, and native Intel hardware remain
+open.
 
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require

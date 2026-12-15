@@ -10,17 +10,23 @@ import (
 )
 
 func TestBundleForExecutableRequiresExactSAGEAppLayout(t *testing.T) {
-	valid := filepath.Join("/Applications", "SAGE.app", "Contents", "MacOS", "sage-gui")
-	bundle, ok := bundleForExecutable(valid)
-	require.True(t, ok)
-	require.Equal(t, filepath.Join("/Applications", "SAGE.app"), bundle)
+	for _, valid := range []string{
+		filepath.Join("/Applications", "SAGE.app", "Contents", "MacOS", "sage-gui"),
+		filepath.Join("/Applications", "SAGE.app", "Contents", "Resources", "binaries", "sage-gui"),
+	} {
+		bundle, ok := bundleForExecutable(valid)
+		require.True(t, ok, valid)
+		require.Equal(t, filepath.Join("/Applications", "SAGE.app"), bundle)
+	}
 
 	for _, invalid := range []string{
 		filepath.Join("/Applications", "SAGE", "Contents", "MacOS", "sage-gui"),
 		filepath.Join("/Applications", "SAGE.app", "Contents", "MacOS", "other"),
+		filepath.Join("/Applications", "SAGE.app", "Contents", "Resources", "binaries", "other"),
+		filepath.Join("/Applications", "SAGE.app", "Contents", "MacOS", "sage-shell"),
 		filepath.Join("/tmp", "sage-gui"),
 	} {
-		_, ok = bundleForExecutable(invalid)
+		_, ok := bundleForExecutable(invalid)
 		require.False(t, ok, invalid)
 	}
 }

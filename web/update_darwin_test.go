@@ -28,6 +28,28 @@ func writeFakeAppBundle(t *testing.T, path, version string) string {
 	return execPath
 }
 
+func writeFakeNativeShellAppBundle(t *testing.T, path, version string) string {
+	t.Helper()
+	macOSDir := filepath.Join(path, "Contents", "MacOS")
+	daemonDir := filepath.Join(path, "Contents", "Resources", "binaries")
+	require.NoError(t, os.MkdirAll(macOSDir, 0755))
+	require.NoError(t, os.MkdirAll(daemonDir, 0755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(macOSDir, "sage-shell"),
+		[]byte("#!/bin/sh\nexit 0\n"),
+		0755,
+	))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(macOSDir, "sage-update-helper"),
+		[]byte("#!/bin/sh\nexit 0\n"),
+		0755,
+	))
+	execPath := filepath.Join(daemonDir, "sage-gui")
+	contents := "#!/bin/sh\nprintf 'sage-gui %s\\n' '" + version + "'\n"
+	require.NoError(t, os.WriteFile(execPath, []byte(contents), 0755))
+	return execPath
+}
+
 func fakeAppBundleFingerprint(t *testing.T, path string) string {
 	t.Helper()
 	var entries []string
@@ -63,8 +85,68 @@ func fakeAppBundleFingerprint(t *testing.T, path string) string {
 func TestMacOSAppBundleForExecutable(t *testing.T) {
 	assertPath := "/Applications/SAGE.app/Contents/MacOS/sage-gui"
 	require.Equal(t, "/Applications/SAGE.app", macOSAppBundleForExecutable(assertPath))
+	nativePath := "/Applications/SAGE.app/Contents/Resources/binaries/sage-gui"
+	require.Equal(t, "/Applications/SAGE.app", macOSAppBundleForExecutable(nativePath))
 	require.Empty(t, macOSAppBundleForExecutable("/usr/local/bin/sage-gui"))
 	require.Empty(t, macOSAppBundleForExecutable("/Applications/SAGE.app/Contents/MacOS/other"))
+	require.Empty(t, macOSAppBundleForExecutable("/Applications/SAGE.app/Contents/MacOS/sage-shell"))
+	require.Empty(t, macOSAppBundleForExecutable("/Applications/SAGE.app/Contents/Resources/binaries/other"))
+}
+
+func TestMacOSBundleAtRecognizesLayoutsAndRejectsMixedBundles(t *testing.T) {
+	root := t.TempDir()
+	legacyRoot := filepath.Join(root, "Legacy.app")
+	legacyExec := writeFakeAppBundle(t, legacyRoot, "11.26.1")
+	legacy, err := macOSBundleAt(legacyRoot)
+	require.NoError(t, err)
+	require.Equal(t, macOSBundleLayoutLegacy, legacy.Layout)
+	require.Equal(t, legacyExec, legacy.Daemon)
+	require.Equal(t, filepath.Join(legacyRoot, "Contents", "MacOS", "sage-tray"), legacy.Launcher)
+
+	nativeRoot := filepath.Join(root, "Native.app")
+	nativeExec := writeFakeNativeShellAppBundle(t, nativeRoot, "12.0.0")
+	native, err := macOSBundleAt(nativeRoot)
+	require.NoError(t, err)
+	require.Equal(t, macOSBundleLayoutNativeShell, native.Layout)
+	require.Equal(t, nativeExec, native.Daemon)
+	require.Equal(t, filepath.Join(nativeRoot, "Contents", "MacOS", "sage-shell"), native.Launcher)
+
+	mixedRoot := filepath.Join(root, "Mixed.app")
+	writeFakeNativeShellAppBundle(t, mixedRoot, "12.0.0")
+	require.NoError(t, os.WriteFile(
+		filepath.Join(mixedRoot, "Contents", "MacOS", "sage-gui"),
+		[]byte("#!/bin/sh\nexit 0\n"),
+		0755,
+	))
+	_, err = macOSBundleAt(mixedRoot)
+	require.ErrorContains(t, err, "mixes legacy v11 and v12 native-shell layouts")
+
+	emptyRoot := filepath.Join(root, "Empty.app")
+	require.NoError(t, os.MkdirAll(filepath.Join(emptyRoot, "Contents", "MacOS"), 0755))
+	_, err = macOSBundleAt(emptyRoot)
+	require.ErrorContains(t, err, "no recognized legacy v11 or v12 native-shell layout")
+}
+
+func TestMacOSBundleUpdateLayoutRequiresQualifiedMigration(t *testing.T) {
+	require.NoError(t, validateMacOSBundleUpdateLayout(macOSBundleLayoutLegacy, macOSBundleLayoutLegacy))
+	require.NoError(t, validateMacOSBundleUpdateLayout(macOSBundleLayoutNativeShell, macOSBundleLayoutNativeShell))
+	for _, pair := range [][2]macOSBundleLayout{
+		{macOSBundleLayoutLegacy, macOSBundleLayoutNativeShell},
+		{macOSBundleLayoutNativeShell, macOSBundleLayoutLegacy},
+	} {
+		err := validateMacOSBundleUpdateLayout(pair[0], pair[1])
+		require.ErrorContains(t, err, "in-app update from")
+		require.ErrorContains(t, err, "fully quit SAGE and install the signed v12 DMG")
+	}
+}
+
+func TestNativeShellBundleSiblingMarkers(t *testing.T) {
+	root := t.TempDir()
+	bundle := filepath.Join(root, "SAGE.app")
+	execPath := writeFakeNativeShellAppBundle(t, bundle, "12.0.0")
+	require.Equal(t, bundle+pendingUpdateSuffix, platformPendingUpdateMarker(execPath))
+	require.Equal(t, bundle+".update-started", pendingAppStartupMarker(execPath))
+	require.Equal(t, bundle+".update-helper", pendingAppExternalHelper(execPath))
 }
 
 func TestRequireRealDirectoryRejectsBundleSymlink(t *testing.T) {
@@ -138,6 +220,51 @@ func TestPendingAppBundleInstallAndRollback(t *testing.T) {
 	require.False(t, os.SameFile(backupInfo, restoredInfo),
 		"rollback must copy to a fresh final-path inode instead of moving a previously inspected vnode")
 	require.Empty(t, PendingUpdateVersion(execPath))
+}
+
+func TestNativeShellPendingAppBundleInstallAndRollback(t *testing.T) {
+	root := t.TempDir()
+	destination := filepath.Join(root, "SAGE.app")
+	execPath := writeFakeNativeShellAppBundle(t, destination, "12.0.0")
+	stagedBundle := filepath.Join(root, "stage", "SAGE.app")
+	writeFakeNativeShellAppBundle(t, stagedBundle, "12.0.1")
+	verifyVersion := func(appPath, expectedVersion string) error {
+		paths, err := macOSBundleAt(appPath)
+		if err != nil {
+			return err
+		}
+		got := diskBinaryVersion(context.Background(), paths.Daemon)
+		if got != expectedVersion {
+			return fmt.Errorf("bundle reports %s, expected %s", got, expectedVersion)
+		}
+		return nil
+	}
+
+	require.NoError(t, installPendingAppBundleWithVerifier(
+		execPath,
+		stagedBundle,
+		"12.0.1",
+		"12.0.0",
+		func(appPath string) error { return verifyVersion(appPath, "12.0.1") },
+		func(appPath string) error { return verifyVersion(appPath, "12.0.0") },
+	))
+	require.Equal(t, "12.0.1", PendingUpdateVersion(execPath))
+	require.FileExists(t, destination+".update-pending")
+	require.FileExists(t, destination+".update-old/Contents/Resources/binaries/sage-gui")
+	backupInfo, err := os.Stat(destination + ".update-old/Contents/Resources/binaries/sage-gui")
+	require.NoError(t, err)
+
+	handled, rolledBack, err := rollbackPendingAppBundleWithVerifier(execPath, nil)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.True(t, rolledBack)
+	require.Equal(t, "12.0.0", diskBinaryVersion(context.Background(), execPath))
+	restoredInfo, err := os.Stat(execPath)
+	require.NoError(t, err)
+	require.False(t, os.SameFile(backupInfo, restoredInfo),
+		"rollback must create a fresh inode at the final launch path")
+	require.Empty(t, PendingUpdateVersion(execPath))
+	require.NoDirExists(t, destination+".update-old")
 }
 
 func TestPendingAppInstallRejectsExistingLinkedMarkerBeforeMutation(t *testing.T) {

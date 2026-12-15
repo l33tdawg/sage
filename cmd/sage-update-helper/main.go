@@ -76,10 +76,20 @@ func main() {
 
 func bundleForExecutable(execPath string) (string, bool) {
 	clean := filepath.Clean(execPath)
-	bundle := filepath.Dir(filepath.Dir(filepath.Dir(clean)))
-	if !strings.HasSuffix(strings.ToLower(filepath.Base(bundle)), ".app") ||
-		filepath.Join(bundle, "Contents", "MacOS", "sage-gui") != clean {
-		return "", false
+	for bundle := filepath.Dir(clean); bundle != filepath.Dir(bundle); bundle = filepath.Dir(bundle) {
+		if !strings.HasSuffix(strings.ToLower(filepath.Base(bundle)), ".app") {
+			continue
+		}
+		rel, err := filepath.Rel(bundle, clean)
+		if err != nil {
+			return "", false
+		}
+		switch filepath.ToSlash(rel) {
+		case "Contents/MacOS/sage-gui", "Contents/Resources/binaries/sage-gui":
+			return bundle, true
+		default:
+			return "", false
+		}
 	}
-	return bundle, true
+	return "", false
 }

@@ -1,0 +1,125 @@
+# ADR: macOS production bundle and migration contract
+
+**Status:** Frozen for v12 qualification; distribution remains gated by the
+evidence in [`native-shell-quality-gates.md`](../native-shell-quality-gates.md)
+**Date:** 2026-12-15
+**Scope:** the first distributed macOS native shell and its update path
+
+## Decision
+
+The v12 production application keeps the installed identity and data contract
+users already have:
+
+| Property | v12 production value |
+|---|---|
+| Mounted application | `SAGE.app` |
+| Bundle identifier | `com.sage.brain` |
+| Display name | `SAGE` |
+| Main executable | `Contents/MacOS/sage-shell` |
+| Deep-link scheme | `sage` |
+| Minimum macOS | `12.0` |
+| Architectures | separate thin `arm64` and `x86_64` DMGs |
+| DMG names | `SAGE-v<version>-macOS-arm64.dmg`, `SAGE-v<version>-macOS-x86_64.dmg` |
+| User data | `${SAGE_HOME}`, normally `~/.sage`; unchanged |
+
+Keeping `SAGE.app` and `com.sage.brain` preserves the installed path,
+LaunchServices identity, login-item target, and user data location. The Tauri
+shell replaces the Swift tray as the application executable; it does not run
+alongside it.
+
+macOS 12.0 is the supported floor. It matches the existing macOS installer's
+Swift deployment target and the WebKit behavior the shell relies on. Intel
+remains a supported v12 architecture because existing Intel users must not be
+stranded by the transition. Native Intel hardware qualification is still
+required: an `x86_64` build executed under Rosetta is rehearsal evidence, not a
+native Intel pass.
+
+The preview build retains `SAGE Native Preview` and
+`com.sage.native-preview` until the signed-candidate promotion is approved.
+The production values above are applied only to that promoted build.
+
+## Bundle layout
+
+The updater recognizes exactly two signed layouts and rejects a bundle that
+mixes them:
+
+| Bundle path | Legacy v11 | v12 production |
+|---|---:|---:|
+| `Contents/Info.plist` | yes | yes |
+| `Contents/MacOS/sage-shell` | no | yes |
+| `Contents/MacOS/sage-tray` | yes | no |
+| `Contents/MacOS/sage-gui` | yes | no |
+| `Contents/MacOS/sage-update-helper` | yes | yes |
+| `Contents/Resources/binaries/sage-gui` | no | yes |
+
+In the v12 bundle:
+
+- `sage-shell` is the only main executable and has code-signing identifier
+  `com.sage.brain`.
+- `Resources/binaries/sage-gui` is the only bundled daemon and has
+  code-signing identifier `sage-gui`.
+- `MacOS/sage-update-helper` is the separately signed outside-the-bundle
+  recovery owner and has code-signing identifier `sage-update-helper`.
+- The outer app, all three executables, and their nested code are signed by
+  Team ID `2N7GKZ8D8Z`. They ship inside the notarized, stapled DMG, and the
+  release verifies the exact signatures and Gatekeeper acceptance.
+- The shell, daemon, and helper are real regular executable files. The app does
+  not carry a second daemon, a legacy tray, or a `MacOS/sage-gui` alias.
+
+Update state remains outside the signed bundle, beside `SAGE.app`:
+`.update-pending`, `.update-old`, `.update-started`, and `.update-helper`.
+Nothing inside the signed bundle is edited in place.
+
+## Update and migration contract
+
+The updater in [`web/update_darwin.go`](../../web/update_darwin.go) selects the
+daemon path from the recognized layout. A v12 update therefore verifies and
+executes `Contents/Resources/binaries/sage-gui`, stages a whole signed bundle,
+verifies the new layout after activation, and restores the previous layout on
+failure. The external helper accepts both daemon locations and continues to
+watch the bundle-sibling startup marker.
+
+An in-app layout change is refused before any app mutation. In particular,
+neither a v11 installer nor the v12 updater may swap a v11 bundle for a v12
+bundle while the legacy tray is still running. That combination would leave
+the old tray supervising a removed executable path and could prevent
+LaunchServices from opening the new application.
+
+The supported entry path for existing v11 users, on both Apple Silicon and
+Intel, is:
+
+1. Fully quit the running v11 SAGE app so both its tray and owned daemon exit.
+2. Download the signed, notarized v12 DMG for the Mac's CPU architecture.
+3. Verify its signature and notarization ticket, then drag `SAGE.app` to
+   Applications and replace the v11 copy.
+4. Open `SAGE.app`; it launches the bundled v12 daemon against the unchanged
+   `${SAGE_HOME}`.
+
+No database migration, re-enrollment, new bundle identifier, or data copy is
+part of the app transition. If a v11 client offers v12 through its older
+in-app updater, bundle verification fails closed because the v11 layout is
+absent; the operator uses the signed-DMG path above.
+
+An automatic v11-to-v12 in-app bridge is a separate release deliverable. It
+must carry the layout-aware updater, a handoff that retires the legacy tray,
+failure/rollback tests, and a signed qualification on both architectures. This
+contract does not treat a bridge as delivered.
+
+## Required acceptance
+
+The contract is qualified only when the exact signed candidate has evidence
+for both supported architectures:
+
+- fresh install, Gatekeeper launch, and first-run data creation;
+- existing v11 data opened by v12 with the same chain, agents, tasks, memories,
+  and preferences, followed by a safe read-only copy of the pre-upgrade state;
+- v12-to-v12 in-app update, interrupted activation, rollback, and restart;
+- refusal before mutation for mixed layouts and for an unbridged
+  v11-to-v12 in-app swap;
+- one daemon only, with the exact daemon and helper signatures recorded;
+- native Intel execution, not Rosetta-translated rehearsal.
+
+Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals and an
+`x86_64` rehearsal under Rosetta. The signed candidate, current-updater
+acceptance on both CPUs, native Intel hardware, and tray-to-shell migration
+remain open.

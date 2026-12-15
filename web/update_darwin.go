@@ -23,18 +23,154 @@ const (
 	sageHelperIdentifier = "sage-update-helper"
 )
 
-func macOSAppBundleForExecutable(execPath string) string {
+type macOSBundleLayout uint8
+
+const (
+	macOSBundleLayoutUnknown macOSBundleLayout = iota
+	macOSBundleLayoutLegacy
+	macOSBundleLayoutNativeShell
+)
+
+func (layout macOSBundleLayout) String() string {
+	switch layout {
+	case macOSBundleLayoutLegacy:
+		return "legacy v11"
+	case macOSBundleLayoutNativeShell:
+		return "v12 native-shell"
+	default:
+		return "unknown"
+	}
+}
+
+type macOSBundlePaths struct {
+	Root               string
+	Layout             macOSBundleLayout
+	Daemon             string
+	Launcher           string
+	LauncherIdentifier string
+}
+
+func macOSBundlePathsForLayout(root string, layout macOSBundleLayout) (macOSBundlePaths, error) {
+	root = filepath.Clean(root)
+	switch layout {
+	case macOSBundleLayoutLegacy:
+		return macOSBundlePaths{
+			Root:               root,
+			Layout:             layout,
+			Daemon:             filepath.Join(root, "Contents", "MacOS", "sage-gui"),
+			Launcher:           filepath.Join(root, "Contents", "MacOS", "sage-tray"),
+			LauncherIdentifier: sageBundleIdentifier,
+		}, nil
+	case macOSBundleLayoutNativeShell:
+		return macOSBundlePaths{
+			Root:               root,
+			Layout:             layout,
+			Daemon:             filepath.Join(root, "Contents", "Resources", "binaries", "sage-gui"),
+			Launcher:           filepath.Join(root, "Contents", "MacOS", "sage-shell"),
+			LauncherIdentifier: sageBundleIdentifier,
+		}, nil
+	default:
+		return macOSBundlePaths{}, fmt.Errorf("unsupported macOS bundle layout")
+	}
+}
+
+func macOSBundleForExecutable(execPath string) (macOSBundlePaths, bool) {
 	clean := filepath.Clean(execPath)
 	for dir := filepath.Dir(clean); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
-		if strings.HasSuffix(strings.ToLower(filepath.Base(dir)), ".app") {
-			rel, err := filepath.Rel(dir, clean)
-			if err == nil && filepath.ToSlash(rel) == "Contents/MacOS/sage-gui" {
-				return dir
-			}
-			return ""
+		if !strings.HasSuffix(strings.ToLower(filepath.Base(dir)), ".app") {
+			continue
 		}
+		rel, err := filepath.Rel(dir, clean)
+		if err != nil {
+			return macOSBundlePaths{}, false
+		}
+		var layout macOSBundleLayout
+		switch filepath.ToSlash(rel) {
+		case "Contents/MacOS/sage-gui":
+			layout = macOSBundleLayoutLegacy
+		case "Contents/Resources/binaries/sage-gui":
+			layout = macOSBundleLayoutNativeShell
+		default:
+			return macOSBundlePaths{}, false
+		}
+		paths, _ := macOSBundlePathsForLayout(dir, layout)
+		return paths, true
 	}
-	return ""
+	return macOSBundlePaths{}, false
+}
+
+func macOSAppBundleForExecutable(execPath string) string {
+	paths, ok := macOSBundleForExecutable(execPath)
+	if !ok {
+		return ""
+	}
+	return paths.Root
+}
+
+func macOSBundleAt(root string) (macOSBundlePaths, error) {
+	root = filepath.Clean(root)
+	hasEntry := func(paths ...string) (bool, error) {
+		for _, path := range paths {
+			_, err := os.Lstat(path)
+			if err == nil {
+				return true, nil
+			}
+			if !os.IsNotExist(err) {
+				return false, err
+			}
+		}
+		return false, nil
+	}
+	legacy, err := hasEntry(
+		filepath.Join(root, "Contents", "MacOS", "sage-gui"),
+		filepath.Join(root, "Contents", "MacOS", "sage-tray"),
+	)
+	if err != nil {
+		return macOSBundlePaths{}, fmt.Errorf("inspect legacy SAGE.app layout: %w", err)
+	}
+	nativeShell, err := hasEntry(
+		filepath.Join(root, "Contents", "Resources", "binaries", "sage-gui"),
+		filepath.Join(root, "Contents", "MacOS", "sage-shell"),
+	)
+	if err != nil {
+		return macOSBundlePaths{}, fmt.Errorf("inspect native-shell SAGE.app layout: %w", err)
+	}
+	switch {
+	case legacy && nativeShell:
+		return macOSBundlePaths{}, fmt.Errorf("SAGE.app mixes legacy v11 and v12 native-shell layouts")
+	case legacy:
+		return macOSBundlePathsForLayout(root, macOSBundleLayoutLegacy)
+	case nativeShell:
+		return macOSBundlePathsForLayout(root, macOSBundleLayoutNativeShell)
+	default:
+		return macOSBundlePaths{}, fmt.Errorf("SAGE.app has no recognized legacy v11 or v12 native-shell layout")
+	}
+}
+
+func macOSBundleAtForLayout(root string, expected macOSBundleLayout) (macOSBundlePaths, error) {
+	paths, err := macOSBundleAt(root)
+	if err != nil {
+		return macOSBundlePaths{}, err
+	}
+	if paths.Layout != expected {
+		return macOSBundlePaths{}, fmt.Errorf(
+			"SAGE.app layout changed from %s to %s",
+			expected,
+			paths.Layout,
+		)
+	}
+	return paths, nil
+}
+
+func validateMacOSBundleUpdateLayout(current, candidate macOSBundleLayout) error {
+	if current == candidate {
+		return nil
+	}
+	return fmt.Errorf(
+		"in-app update from %s to %s bundle layout is disabled; fully quit SAGE and install the signed v12 DMG",
+		current,
+		candidate,
+	)
 }
 
 func platformPendingUpdateMarker(execPath string) string {
@@ -45,10 +181,11 @@ func platformPendingUpdateMarker(execPath string) string {
 }
 
 func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVersion string, prepareCandidate func(string) (func(), error)) (string, error) {
-	destination := macOSAppBundleForExecutable(execPath)
-	if destination == "" {
+	currentPaths, currentBundleOK := macOSBundleForExecutable(execPath)
+	if !currentBundleOK {
 		return "", fmt.Errorf("SAGE is not running from a macOS .app bundle")
 	}
+	destination := currentPaths.Root
 	mountDir, err := os.MkdirTemp("", "sage-update-dmg-*")
 	if err != nil {
 		return "", fmt.Errorf("create DMG mount point: %w", err)
@@ -72,10 +209,17 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	if err = verifySignedSAGEApp(ctx, sourceBundle); err != nil {
 		return "", err
 	}
+	sourcePaths, err := macOSBundleAt(sourceBundle)
+	if err != nil {
+		return "", err
+	}
+	if err = validateMacOSBundleUpdateLayout(currentPaths.Layout, sourcePaths.Layout); err != nil {
+		return "", err
+	}
 	if err = verifySignedSAGELeaf(ctx, filepath.Join(sourceBundle, "Contents", "MacOS", sageUpdateHelperName), sageHelperIdentifier); err != nil {
 		return "", fmt.Errorf("signed app recovery helper: %w", err)
 	}
-	stagedVersion := diskBinaryVersion(ctx, filepath.Join(sourceBundle, "Contents", "MacOS", "sage-gui"))
+	stagedVersion := diskBinaryVersion(ctx, sourcePaths.Daemon)
 	if stagedVersion == "" || stagedVersion == "dev" {
 		return "", fmt.Errorf("signed app does not contain a runnable release binary")
 	}
@@ -85,7 +229,7 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	if prepareCandidate == nil {
 		return "", errors.New("replacement compatibility preparation is unavailable")
 	}
-	release, prepareErr := prepareCandidate(filepath.Join(sourceBundle, "Contents", "MacOS", "sage-gui"))
+	release, prepareErr := prepareCandidate(sourcePaths.Daemon)
 	if prepareErr != nil {
 		return "", prepareErr
 	}
@@ -102,7 +246,11 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	if err = verifySignedSAGEApp(ctx, destination); err != nil {
 		return "", fmt.Errorf("verify current app before preserving rollback: %w", err)
 	}
-	currentVersion := diskBinaryVersion(ctx, execPath)
+	installedPaths, err := macOSBundleAtForLayout(destination, currentPaths.Layout)
+	if err != nil {
+		return "", fmt.Errorf("verify current app layout before preserving rollback: %w", err)
+	}
+	currentVersion := diskBinaryVersion(ctx, installedPaths.Daemon)
 	if currentVersion == "" || currentVersion == "dev" {
 		return "", fmt.Errorf("installed signed app does not contain a runnable release binary")
 	}
@@ -120,10 +268,14 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	if err = verifySignedSAGEApp(ctx, stagedBundle); err != nil {
 		return "", fmt.Errorf("verify staged app: %w", err)
 	}
+	stagedPaths, err := macOSBundleAtForLayout(stagedBundle, sourcePaths.Layout)
+	if err != nil {
+		return "", fmt.Errorf("verify staged app layout: %w", err)
+	}
 	if err = verifySignedSAGELeaf(ctx, filepath.Join(stagedBundle, "Contents", "MacOS", sageUpdateHelperName), sageHelperIdentifier); err != nil {
 		return "", fmt.Errorf("verify staged app recovery helper: %w", err)
 	}
-	if copiedVersion := diskBinaryVersion(ctx, filepath.Join(stagedBundle, "Contents", "MacOS", "sage-gui")); !sameReleaseVersion(copiedVersion, expectedVersion) {
+	if copiedVersion := diskBinaryVersion(ctx, stagedPaths.Daemon); !sameReleaseVersion(copiedVersion, expectedVersion) {
 		return "", fmt.Errorf("staged app reports %s but selected release is %s", copiedVersion, expectedVersion)
 	}
 	if err = installPendingAppBundle(ctx, execPath, stagedBundle, stagedVersion, currentVersion); err != nil {
@@ -173,14 +325,28 @@ func verifySignedSAGEAppCryptographic(ctx context.Context, appPath string) error
 		!strings.Contains(identity, "TeamIdentifier="+sageSigningTeamID+"\n") {
 		return fmt.Errorf("SAGE.app is not signed by the expected SAGE developer identity")
 	}
-	// --deep proves that sealed nested code is internally consistent, but it
-	// does not constrain each nested signature to our Developer ID. Verify the
-	// two launchable leaves explicitly so a valid outer bundle cannot smuggle a
-	// foreign or ad-hoc executable under the expected application identity.
-	if err := verifySignedSAGELeaf(ctx, filepath.Join(appPath, "Contents", "MacOS", "sage-gui"), sageGUIIdentifier); err != nil {
+	bundlePaths, err := macOSBundleAt(appPath)
+	if err != nil {
 		return err
 	}
-	if err := verifySignedSAGELeaf(ctx, filepath.Join(appPath, "Contents", "MacOS", "sage-tray"), sageBundleIdentifier); err != nil {
+	if bundlePaths.Layout == macOSBundleLayoutNativeShell {
+		for _, directory := range []string{
+			filepath.Join(appPath, "Contents", "Resources"),
+			filepath.Join(appPath, "Contents", "Resources", "binaries"),
+		} {
+			if err := requireRealDirectory(directory, "SAGE bundled daemon directory"); err != nil {
+				return err
+			}
+		}
+	}
+	// --deep proves that sealed nested code is internally consistent, but it
+	// does not constrain each nested signature to our Developer ID. Verify the
+	// launchable leaves explicitly so a valid outer bundle cannot smuggle a
+	// foreign or ad-hoc executable under the expected application identity.
+	if err := verifySignedSAGELeaf(ctx, bundlePaths.Daemon, sageGUIIdentifier); err != nil {
+		return err
+	}
+	if err := verifySignedSAGELeaf(ctx, bundlePaths.Launcher, bundlePaths.LauncherIdentifier); err != nil {
 		return err
 	}
 	helperPath := filepath.Join(appPath, "Contents", "MacOS", sageUpdateHelperName)
@@ -190,6 +356,8 @@ func verifySignedSAGEAppCryptographic(ctx context.Context, appPath string) error
 		}
 	} else if !os.IsNotExist(statErr) {
 		return fmt.Errorf("inspect SAGE update recovery helper: %w", statErr)
+	} else if bundlePaths.Layout == macOSBundleLayoutNativeShell {
+		return fmt.Errorf("v12 native-shell SAGE.app is missing its signed update recovery helper")
 	}
 	return nil
 }
@@ -257,7 +425,11 @@ func installPendingAppBundle(ctx context.Context, execPath, stagedBundle, versio
 		if err := verifySignature(verifyCtx, appPath); err != nil {
 			return err
 		}
-		installedVersion := diskBinaryVersion(verifyCtx, filepath.Join(appPath, "Contents", "MacOS", "sage-gui"))
+		bundlePaths, layoutErr := macOSBundleAt(appPath)
+		if layoutErr != nil {
+			return layoutErr
+		}
+		installedVersion := diskBinaryVersion(verifyCtx, bundlePaths.Daemon)
 		if !sameReleaseVersion(installedVersion, expectedVersion) {
 			return fmt.Errorf("activated app reports %s, expected %s", installedVersion, expectedVersion)
 		}
@@ -479,7 +651,11 @@ func restoreFreshAppBundle(destination, backupPath, expectedVersion string, veri
 		}
 	}
 	if expectedVersion != "" {
-		if got := diskBinaryVersion(context.Background(), filepath.Join(backupPath, "Contents", "MacOS", "sage-gui")); !sameReleaseVersion(got, expectedVersion) {
+		bundlePaths, layoutErr := macOSBundleAt(backupPath)
+		if layoutErr != nil {
+			return fmt.Errorf("inspect app rollback bundle layout: %w", layoutErr)
+		}
+		if got := diskBinaryVersion(context.Background(), bundlePaths.Daemon); !sameReleaseVersion(got, expectedVersion) {
 			return fmt.Errorf("app rollback bundle reports %s, expected %s", got, expectedVersion)
 		}
 	}
@@ -501,7 +677,11 @@ func restoreFreshAppBundle(destination, backupPath, expectedVersion string, veri
 		}
 	}
 	if expectedVersion != "" {
-		if got := diskBinaryVersion(context.Background(), filepath.Join(destination, "Contents", "MacOS", "sage-gui")); !sameReleaseVersion(got, expectedVersion) {
+		bundlePaths, layoutErr := macOSBundleAt(destination)
+		if layoutErr != nil {
+			return fmt.Errorf("inspect restored app layout: %w", layoutErr)
+		}
+		if got := diskBinaryVersion(context.Background(), bundlePaths.Daemon); !sameReleaseVersion(got, expectedVersion) {
 			return fmt.Errorf("restored app reports %s, expected %s", got, expectedVersion)
 		}
 	}
@@ -519,7 +699,11 @@ func rollbackPendingAppBundle(execPath string) (bool, bool, error) {
 		if err := verifySignature(ctx, appPath); err != nil {
 			return err
 		}
-		version := diskBinaryVersion(ctx, filepath.Join(appPath, "Contents", "MacOS", "sage-gui"))
+		bundlePaths, layoutErr := macOSBundleAt(appPath)
+		if layoutErr != nil {
+			return layoutErr
+		}
+		version := diskBinaryVersion(ctx, bundlePaths.Daemon)
 		if version == "" || version == "dev" {
 			return fmt.Errorf("restored app does not contain a runnable release binary")
 		}
