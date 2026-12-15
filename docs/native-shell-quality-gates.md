@@ -393,8 +393,14 @@ and stopped-copy rollback. Task counts were 2 → 3 → 3 → 3 → 2, both vers
 ran app-v30, and the original chain ID, block 5 ID and original task rows
 matched throughout. Install, staged and reinstall produced three distinct
 instance generations. [Raw evidence](../desktop/cerebrum-v12/mac-runtime-v11.26.2-to-12.0.0-rc.1-9fa739ab.json)
-records the bridge/candidate hashes and exact results. This is unsigned
-disposable arm64 evidence, not signed distribution, LaunchServices, native
+records the bridge/candidate hashes and exact results.
+
+The same transition passed for the x86_64 pair under Rosetta on that arm64
+host: seed, upgrade, staged launch, reinstall and rollback again produced
+2 → 3 → 3 → 3 → 2 tasks, app-v30 on both sides, and the same original chain
+and block 3 ID. [Raw x86_64 evidence](../desktop/cerebrum-v12/mac-runtime-x86_64-v11.26.2-to-12.0.0-rc.1-5cd8915e.json)
+records the exact binaries and generations. These are unsigned disposable
+arm64/Rosetta rehearsals, not signed distribution, LaunchServices, native
 Intel, in-app v11-to-v12 update, VoiceOver or installed user acceptance.
 
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
