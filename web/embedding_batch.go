@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/l33tdawg/sage/internal/embedding"
@@ -43,6 +44,22 @@ func embedImportRecordBatch(
 	return window
 }
 
+func abortEmbeddingFallback(ctx context.Context, err error) bool {
+	return ctx.Err() != nil ||
+		embedding.IsProviderUnavailable(err) ||
+		errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded)
+}
+
+func fillEmbeddingErrors(errs []error, from int, err error) {
+	if err == nil {
+		return
+	}
+	for i := max(0, from); i < len(errs); i++ {
+		errs[i] = err
+	}
+}
+
 // embedBestEffort batches providers that support it and preserves an error for
 // every failed item so background jobs can continue deterministically.
 func embedBestEffort(ctx context.Context, provider Embedder, texts []string) ([][]float32, []error) {
@@ -56,13 +73,28 @@ func embedBestEffort(ctx context.Context, provider Embedder, texts []string) ([]
 				err = fmt.Errorf("embed batch returned %d vectors for %d inputs", len(chunk), end-start)
 			}
 			if err != nil {
+				// A provider-wide outage has already exhausted the client's retry
+				// budget. Falling back to scalar calls would multiply timeouts by the
+				// batch size across every repair worker and replica.
+				if abortEmbeddingFallback(ctx, err) {
+					fillEmbeddingErrors(errs, start, err)
+					return vectors, errs
+				}
 				// One poisoned input or malformed third-party batch response must not
 				// discard every otherwise-embeddable memory in the chunk. Retry each
 				// item through the scalar contract and retain only its own failure.
 				for i := start; i < end; i++ {
+					if ctx.Err() != nil {
+						fillEmbeddingErrors(errs, i, ctx.Err())
+						return vectors, errs
+					}
 					vectors[i], errs[i] = provider.Embed(ctx, texts[i])
 					if errs[i] != nil {
 						errs[i] = fmt.Errorf("embed batch fallback item %d: %w", i, errs[i])
+						if abortEmbeddingFallback(ctx, errs[i]) {
+							fillEmbeddingErrors(errs, i+1, errs[i])
+							return vectors, errs
+						}
 					}
 				}
 				continue
@@ -72,7 +104,15 @@ func embedBestEffort(ctx context.Context, provider Embedder, texts []string) ([]
 		return vectors, errs
 	}
 	for i, text := range texts {
+		if ctx.Err() != nil {
+			fillEmbeddingErrors(errs, i, ctx.Err())
+			return vectors, errs
+		}
 		vectors[i], errs[i] = provider.Embed(ctx, text)
+		if errs[i] != nil && abortEmbeddingFallback(ctx, errs[i]) {
+			fillEmbeddingErrors(errs, i+1, errs[i])
+			return vectors, errs
+		}
 	}
 	return vectors, errs
 }

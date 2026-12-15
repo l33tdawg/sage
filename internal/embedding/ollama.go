@@ -40,6 +40,7 @@ type Client struct {
 	httpClient *http.Client
 	mu         sync.RWMutex
 	ready      bool
+	circuit    *providerCircuit
 }
 
 // NewClient creates an Ollama embedding client.
@@ -73,6 +74,7 @@ func NewClientWithDimension(baseURL, model string, dimension int) *Client {
 		httpClient: &http.Client{
 			Timeout: resolveHTTPTimeout(),
 		},
+		circuit: newProviderCircuit(),
 	}
 }
 
@@ -141,20 +143,27 @@ func (c *Client) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 	return c.embedTexts(ctx, texts)
 }
 
-func (c *Client) embedTexts(ctx context.Context, texts []string) ([][]float32, error) {
+func (c *Client) embedTexts(ctx context.Context, texts []string) (result [][]float32, err error) {
+	if err := c.circuit.before(); err != nil {
+		return nil, err
+	}
+	defer func() { c.circuit.settle(err) }()
 	var lastErr error
 	for attempt := 0; ; attempt++ {
-		result, retryable, err := c.embedOnce(ctx, texts)
-		if err == nil {
-			return result, nil
+		vectors, retryable, embedErr := c.embedOnce(ctx, texts)
+		if embedErr == nil {
+			return vectors, nil
 		}
-		lastErr = err
+		if ctx.Err() != nil {
+			return nil, providerContextError(ctx.Err())
+		}
+		lastErr = embedErr
 		if !retryable || attempt >= len(embedRetryBackoffs) {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, providerContextError(ctx.Err())
 		case <-time.After(embedRetryBackoffs[attempt]):
 		}
 	}
@@ -188,10 +197,13 @@ func (c *Client) embedOnce(ctx context.Context, texts []string) (result [][]floa
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, false, providerContextError(ctx.Err())
+		}
 		// Connection refused/reset/EOF means Ollama restarted or briefly went away —
 		// transient, worth a quick retry. A TIMEOUT means it's hung/overloaded, so
 		// retrying just multiplies the wait: fail in one attempt like before.
-		return nil, !isTimeout(err), fmt.Errorf("ollama embed request: %w", err)
+		return nil, !isTimeout(err), fmt.Errorf("%w: ollama embed request: %w", ErrProviderUnavailable, err)
 	}
 	defer resp.Body.Close()
 
@@ -200,14 +212,24 @@ func (c *Client) embedOnce(ctx context.Context, texts []string) (result [][]floa
 		// 5xx / 429 are transient (model loading, overloaded); 4xx is a real client
 		// error (bad model/request) that a retry won't fix.
 		retry := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		if retry {
+			return nil, true, fmt.Errorf("%w: ollama embed error (status %d): %s",
+				ErrProviderUnavailable, resp.StatusCode, string(respBody))
+		}
 		return nil, retry, fmt.Errorf("ollama embed error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var embedResp embedResponse
 	if err := json.NewDecoder(resp.Body).Decode(&embedResp); err != nil {
+		if ctx.Err() != nil {
+			return nil, false, providerContextError(ctx.Err())
+		}
 		// A body-read timeout surfaces here; don't retry it (same reasoning as the
 		// request timeout above). A genuine parse error of a complete body is transient.
-		return nil, !isTimeout(err), fmt.Errorf("decode embed response: %w", err)
+		if isTimeout(err) {
+			return nil, false, fmt.Errorf("%w: decode embed response: %w", ErrProviderUnavailable, err)
+		}
+		return nil, true, fmt.Errorf("decode embed response: %w", err)
 	}
 
 	if len(embedResp.Embeddings) == 0 {
@@ -267,6 +289,9 @@ func (c *Client) Model() string {
 
 // Ping checks if Ollama is reachable.
 func (c *Client) Ping(ctx context.Context) error {
+	if err := c.circuit.blocked(); err != nil {
+		return err
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+"/api/tags", nil)
 	if err != nil {
 		return err

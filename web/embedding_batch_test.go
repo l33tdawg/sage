@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/l33tdawg/sage/internal/embedding"
 	"github.com/l33tdawg/sage/internal/memory"
 )
 
@@ -52,6 +53,47 @@ func TestEmbedBestEffortFallsBackAfterMalformedBatchCardinality(t *testing.T) {
 			require.NoError(t, errs[1])
 			require.Equal(t, []string{"one", "two"}, provider.scalarCalls)
 		})
+	}
+}
+
+type outageBatchEmbedder struct {
+	batchCalls  int
+	scalarCalls int
+}
+
+func (e *outageBatchEmbedder) Embed(context.Context, string) ([]float32, error) {
+	e.scalarCalls++
+	return nil, fmt.Errorf("%w: ollama runner stopped", embedding.ErrProviderUnavailable)
+}
+
+func (e *outageBatchEmbedder) EmbedBatch(context.Context, []string) ([][]float32, error) {
+	e.batchCalls++
+	return nil, fmt.Errorf("%w: ollama runner stopped", embedding.ErrProviderUnavailable)
+}
+
+func (e *outageBatchEmbedder) Dimension() int             { return 3 }
+func (e *outageBatchEmbedder) Ready() bool                { return true }
+func (e *outageBatchEmbedder) Semantic() bool             { return true }
+func (e *outageBatchEmbedder) Name() string               { return "ollama" }
+func (e *outageBatchEmbedder) Model() string              { return "nomic-embed-text" }
+func (e *outageBatchEmbedder) Ping(context.Context) error { return nil }
+
+func TestEmbedBestEffortStopsOnProviderOutage(t *testing.T) {
+	provider := &outageBatchEmbedder{}
+	texts := make([]string, embeddingBatchSize+4)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("memory-%d", i)
+	}
+
+	vectors, errs := embedBestEffort(context.Background(), provider, texts)
+
+	require.Len(t, vectors, len(texts))
+	require.Len(t, errs, len(texts))
+	require.Equal(t, 1, provider.batchCalls,
+		"provider outage must not fan out into another batch or scalar retries")
+	require.Zero(t, provider.scalarCalls)
+	for _, err := range errs {
+		require.ErrorIs(t, err, embedding.ErrProviderUnavailable)
 	}
 }
 
