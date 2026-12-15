@@ -790,18 +790,18 @@ expanded help and narrow dark states. It fails on a critical or serious
 violation and on any serious `incomplete` result that does not belong to a
 reviewed CSS surface.
 
-The [raw report](../desktop/cerebrum-v12/mac-axe-d6714161.json) from
-`d6714161` covers **46 surfaces** with **0 critical, 0 serious and 0
-unresolved serious incomplete** results. Axe could not determine the
+The [raw report](../desktop/cerebrum-v12/mac-axe-483cd727.json) from
+`483cd727` (the main-landmark follow-up to `d6714161`) covers **46 surfaces**
+with **0 critical, 0 serious and 0 unresolved serious incomplete** results. Axe could not determine the
 background for 378 serious `color-contrast` checks because a dialog overlay,
 gradient, canvas or image was involved. All 378 matched one of the reviewed
 CSS surfaces (guide modal, chain health, MRI canvas/panels, domain inventory
 badges/buttons, sidebar gradient, empty-state overlay, map hint, status glyphs)
 and were calculated against both themes, gradient stops and pressed states.
 The lowest reviewed text ratio is 4.56:1 and the lowest status-glyph ratio is
-4.6:1. The audit records 235 moderate findings that are outside the
-critical/serious gate: 213 region, 15 one-main-landmark and 7 heading-order
-items.
+4.6:1. Adding a single `<main>` landmark to the CEREBRUM workspace reduced
+moderate findings from 235 to 7; the seven remaining are heading-order items
+outside the critical/serious gate.
 
 The fixes from this audit are part of `d6714161`: theme-aware primary, accent,
 warning and danger-text tokens; accessible status pills; dark-theme muted text
@@ -809,7 +809,8 @@ and MRI labels; correct foregrounds on filled controls; SVG/CSS icon glyphs
 with explicit names for close, help, refresh, zoom and arrow buttons; 24 px
 help targets; a status description separated from the Live activity button;
 an accessible typed-links state; a focusable Import scroll region; valid
-`group` roles; and removal of the nested help button inside an agent row.
+`group` roles; removal of the nested help button inside an agent row; and the
+single `<main>` workspace landmark in `483cd727`.
 Targeted Playwright runs passed for startup/guide/help (14/14), Live activity
 and typed brain controls (2/2), and offline recovery (2/2). `scripts/cerebrum-shell.test.mjs`
 has two unrelated pre-existing assertion drifts (agent-activation copy and
