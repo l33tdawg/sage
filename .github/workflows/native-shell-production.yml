@@ -1,0 +1,148 @@
+name: Native shell production candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Exact v12.0.x release tag to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-shell-production-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  signed-macos-candidate:
+    name: Signed macOS candidate (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    environment: native-shell-production
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            host-arch: arm64
+            rust-target: aarch64-apple-darwin
+            label: arm64
+          - os: macos-15-intel
+            host-arch: x86_64
+            rust-target: x86_64-apple-darwin
+            label: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_tag }}
+          fetch-depth: 0
+      - name: Validate the production candidate tag and host architecture
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          HOST_ARCH: ${{ matrix.host-arch }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Production candidate must be an exact v12.0.x SemVer tag"
+            exit 1
+          fi
+          test "$(git describe --exact-match --tags HEAD)" = "${RELEASE_TAG}"
+          test "$(uname -m)" = "${HOST_ARCH}"
+          node --test scripts/version-alignment.test.mjs
+          node --test scripts/native-shell-production.test.mjs
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-19
+        with:
+          targets: ${{ matrix.rust-target }}
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 2026-07-19
+        with:
+          workspaces: desktop/sage-shell
+      - name: Install pinned Tauri packager
+        shell: bash
+        run: cargo install tauri-cli --version 2.11.4 --locked
+      - name: Import the Developer ID certificate into an ephemeral keychain
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          for required in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_SIGN_IDENTITY; do
+            if [ -z "${!required:-}" ]; then
+              echo "::error::Required production signing secret is missing: ${required}"
+              exit 1
+            fi
+          done
+          keychain="${RUNNER_TEMP}/sage-native-production.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          echo "${APPLE_CERTIFICATE_BASE64}" | base64 --decode > "${RUNNER_TEMP}/sage-native-production.p12"
+          chmod 600 "${RUNNER_TEMP}/sage-native-production.p12"
+          security create-keychain -p "${keychain_password}" "${keychain}"
+          security set-keychain-settings -lut 21600 "${keychain}"
+          security unlock-keychain -p "${keychain_password}" "${keychain}"
+          security import "${RUNNER_TEMP}/sage-native-production.p12" \
+            -k "${keychain}" \
+            -P "${APPLE_CERTIFICATE_PASSWORD}" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s -k "${keychain_password}" \
+            "${keychain}" >/dev/null
+          security list-keychains -d user -s "${keychain}"
+          security default-keychain -d user -s "${keychain}"
+          security find-identity -v -p codesigning "${keychain}" |
+            grep -F "${APPLE_SIGN_IDENTITY}" >/dev/null
+          rm -f "${RUNNER_TEMP}/sage-native-production.p12"
+          echo "SAGE_PRODUCTION_KEYCHAIN=${keychain}" >> "${GITHUB_ENV}"
+      - name: Build, sign, notarize, staple, and verify the production candidate
+        shell: bash
+        env:
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          SAGE_OUTPUT_ROOT: ${{ runner.temp }}/native-shell-production
+        run: scripts/package-native-shell-macos-production.sh ${{ matrix.rust-target }}
+      - name: Generate and verify the production dependency SBOM
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          set -euo pipefail
+          cargo install cargo-cyclonedx --version 0.5.9 --locked
+          cargo cyclonedx --manifest-path desktop/sage-shell/Cargo.toml \
+            --format json --target all --license-strict \
+            --override-filename "native-shell-production-${LABEL}.cdx"
+          sbom="desktop/sage-shell/native-shell-production-${LABEL}.cdx.json"
+          version="${RELEASE_TAG#v}"
+          jq -e --arg version "${version}" '
+            .bomFormat == "CycloneDX" and
+            .metadata.component.name == "sage-shell" and
+            .metadata.component.version == $version
+          ' "${sbom}" >/dev/null
+          cp "${sbom}" "${RUNNER_TEMP}/native-shell-production/v${version}/${LABEL}/"
+      - name: Remove the ephemeral signing keychain
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${SAGE_PRODUCTION_KEYCHAIN:-}" ] && [ -f "${SAGE_PRODUCTION_KEYCHAIN}" ]; then
+            security delete-keychain "${SAGE_PRODUCTION_KEYCHAIN}" || true
+          fi
+          rm -f "${RUNNER_TEMP}/sage-native-production.p12"
+      - name: Upload private signed production candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-shell-production-${{ matrix.label }}-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/native-shell-production/**
+          if-no-files-found: error
+          retention-days: 30

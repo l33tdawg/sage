@@ -8,6 +8,7 @@ const base = JSON.parse(read('desktop/sage-shell/tauri.conf.json'));
 const production = JSON.parse(read('desktop/sage-shell/tauri.production.conf.json'));
 const contract = read('docs/design/macos-production-bundle.md');
 const packager = read('scripts/package-native-shell-macos-production.sh');
+const productionWorkflow = read('.github/workflows/native-shell-production.yml');
 const server = JSON.parse(read('server.json'));
 
 test('preview identity stays isolated from the production macOS overlay', () => {
@@ -49,4 +50,26 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /spctl --assess --type execute/);
   assert.match(packager, /SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1/);
   assert.match(packager, /dev\.sage\.native-shell\.macos-production\/v1/);
+});
+
+test('signed production workflow is manual, private, per-CPU, and publish-free', () => {
+  assert.match(productionWorkflow, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(productionWorkflow, /^  (push|pull_request):/m);
+  assert.match(productionWorkflow, /environment: native-shell-production/);
+  assert.match(productionWorkflow, /os: macos-15\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/);
+  assert.match(productionWorkflow, /os: macos-15-intel\n\s+host-arch: x86_64\n\s+rust-target: x86_64-apple-darwin/);
+  assert.match(productionWorkflow, /uname -m.*HOST_ARCH/);
+  assert.match(productionWorkflow, /scripts\/package-native-shell-macos-production\.sh \$\{\{ matrix\.rust-target \}\}/);
+  assert.match(productionWorkflow, /scripts\/version-alignment\.test\.mjs/);
+  assert.match(productionWorkflow, /secrets\.APPLE_CERTIFICATE_BASE64/);
+  assert.match(productionWorkflow, /secrets\.APPLE_SIGN_IDENTITY/);
+  assert.match(productionWorkflow, /secrets\.APPLE_TEAM_ID/);
+  assert.match(productionWorkflow, /security find-identity -v -p codesigning/);
+  assert.match(productionWorkflow, /security delete-keychain/);
+  assert.match(productionWorkflow, /cargo cyclonedx/);
+  assert.match(productionWorkflow, /name: native-shell-production-\$\{\{ matrix\.label \}\}-\$\{\{ inputs\.release_tag \}\}/);
+  assert.doesNotMatch(productionWorkflow, /gh release|action-gh-release|twine upload|docker push/);
+  for (const match of productionWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
+    assert.match(match[2], /^[0-9a-f]{40}$/, `${match[1]} must be pinned to an immutable commit`);
+  }
 });

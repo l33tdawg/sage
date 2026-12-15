@@ -114,6 +114,13 @@ with Gatekeeper, and writes per-architecture evidence and checksums. Its mock
 contract test exercises both `arm64` and `x86_64` packaging paths without
 claiming real signing or notarization evidence.
 
+[`.github/workflows/native-shell-production.yml`](../../.github/workflows/native-shell-production.yml)
+is the manual, protected-environment workflow that runs that packager on
+native Apple Silicon and Intel GitHub runners. It validates an exact v12.0.x
+tag, imports the Developer ID certificate into an ephemeral keychain, builds
+and verifies both signed DMGs, generates an SBOM, uploads private qualification
+artifacts, and never publishes or promotes a release.
+
 ## Required acceptance
 
 The contract is qualified only when the exact signed candidate has evidence
