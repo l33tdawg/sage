@@ -109,3 +109,45 @@ test("a supplied browser option is visible only on the compatibility page", asyn
   await expect(link).toHaveCount(0);
   await expect(page.getByText(/On a Mac with SAGE in the Dock/)).toBeVisible();
 });
+
+test("increased contrast uses explicit light and dark recovery palettes", async ({
+  page,
+}) => {
+  await page.emulateMedia({
+    colorScheme: "light",
+    contrast: "more",
+    reducedMotion: "reduce",
+  });
+  await page.goto(pageURL.href);
+  const readPalette = () =>
+    page.evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      const panel = getComputedStyle(document.querySelector(".state"));
+      return {
+        background: root.backgroundColor,
+        color: root.color,
+        border: root.getPropertyValue("--border").trim(),
+        accent: root.getPropertyValue("--accent").trim(),
+        panel: panel.backgroundColor,
+      };
+    });
+  await expect.poll(readPalette).toEqual({
+    background: "rgb(255, 255, 255)",
+    color: "rgb(0, 0, 0)",
+    border: "#475569",
+    accent: "#004c66",
+    panel: "rgb(255, 255, 255)",
+  });
+  await page.emulateMedia({
+    colorScheme: "dark",
+    contrast: "more",
+    reducedMotion: "reduce",
+  });
+  await expect.poll(readPalette).toEqual({
+    background: "rgb(0, 0, 0)",
+    color: "rgb(255, 255, 255)",
+    border: "#cbd5e1",
+    accent: "#67e8f9",
+    panel: "rgb(0, 0, 0)",
+  });
+});

@@ -24,6 +24,32 @@
   }
 }
 
+@media (prefers-contrast: more) {
+  :root {
+    background: #ffffff;
+    color: #000000;
+    --background: #ffffff;
+    --foreground: #000000;
+    --muted: #1f2937;
+    --accent: #004c66;
+    --border: #475569;
+    --panel: #ffffff;
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    background: #000000;
+    color: #ffffff;
+    --background: #000000;
+    --foreground: #ffffff;
+    --muted: #e2e8f0;
+    --accent: #67e8f9;
+    --border: #cbd5e1;
+    --panel: #000000;
+  }
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 

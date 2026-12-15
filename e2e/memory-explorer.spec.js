@@ -107,6 +107,50 @@ test("keyboard camera settles, reduced motion responds without inertia, and tour
   await page.waitForFunction(() => window.setupRequested);
 });
 
+test("increased contrast raises dashboard and Explorer token separation in both themes", async ({
+  page,
+}) => {
+  await page.emulateMedia({ contrast: "more", reducedMotion: "reduce" });
+  await open(page);
+  await page.evaluate(() =>
+    document.documentElement.removeAttribute("data-theme"),
+  );
+  const tokens = () =>
+    page.evaluate(() => {
+      const root = getComputedStyle(document.documentElement);
+      const body = getComputedStyle(document.body);
+      return {
+        background: body.backgroundColor,
+        color: body.color,
+        border: root.getPropertyValue("--border").trim(),
+        primary: root.getPropertyValue("--primary").trim(),
+        accent: root.getPropertyValue("--accent").trim(),
+      };
+    });
+  await expect.poll(tokens).toEqual({
+    background: "rgb(0, 0, 0)",
+    color: "rgb(255, 255, 255)",
+    border: "#94a3b8",
+    primary: "#67e8f9",
+    accent: "#6ee7b7",
+  });
+  await page.evaluate(() =>
+    document.documentElement.setAttribute("data-theme", "light"),
+  );
+  await expect.poll(tokens).toEqual({
+    background: "rgb(255, 255, 255)",
+    color: "rgb(0, 0, 0)",
+    border: "#475569",
+    primary: "#004c66",
+    accent: "#065f46",
+  });
+  expect(
+    await page
+      .locator(".memory-explorer")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+  ).toBe(true);
+});
+
 const taskId = "a27fda6a-b651-4d68-9f0a-c989179aa41d";
 const pipeId = "pipe-2168de01-c597-402b-8fec-b40f56f22d99";
 const evidenceGraph = {

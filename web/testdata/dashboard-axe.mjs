@@ -37,6 +37,19 @@ const manualReview = {
   "input-placeholder-token-surface":
     "Input placeholder colors on elevated fields; minimum 5.2:1",
 };
+const shellStates = [
+  "starting",
+  "slow-start",
+  "dashboard-delayed",
+  "unavailable",
+  "retrying",
+  "exhausted",
+  "locked",
+  "draining",
+  "failed",
+  "version-mismatch",
+  "incompatible",
+];
 
 async function injectAxe(page) {
   if (!(await page.evaluate(() => typeof window.axe !== "undefined")))
@@ -203,19 +216,7 @@ async function scanShellRecovery(browser, surfaces) {
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
   await page.goto(shellURL, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("h1");
-  for (const state of [
-    "starting",
-    "slow-start",
-    "dashboard-delayed",
-    "unavailable",
-    "retrying",
-    "exhausted",
-    "locked",
-    "draining",
-    "failed",
-    "version-mismatch",
-    "incompatible",
-  ]) {
+  for (const state of shellStates) {
     await page.evaluate((target) => {
       window.location.hash = target;
     }, state);
@@ -261,6 +262,51 @@ async function scanShellRecovery(browser, surfaces) {
       detailsOpen: (await details.count()) > 0,
       theme: "dark",
       viewport: "390x844",
+    });
+  }
+
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await page.emulateMedia({
+    colorScheme: "light",
+    contrast: "more",
+    reducedMotion: "reduce",
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.evaluate(() => {
+    window.location.hash = "starting";
+  });
+  await page.waitForSelector("#starting-title");
+  for (const state of shellStates) {
+    await page.evaluate((target) => {
+      window.location.hash = target;
+    }, state);
+    await page.waitForTimeout(100);
+    await scan(page, surfaces, `shell-${state}-high-contrast-light`, {
+      kind: "shell",
+      state,
+      theme: "light",
+      contrast: "more",
+      reducedMotion: "reduce",
+      viewport: "1180x800",
+    });
+  }
+  await page.emulateMedia({
+    colorScheme: "dark",
+    contrast: "more",
+    reducedMotion: "reduce",
+  });
+  for (const state of shellStates) {
+    await page.evaluate((target) => {
+      window.location.hash = target;
+    }, state);
+    await page.waitForTimeout(100);
+    await scan(page, surfaces, `shell-${state}-high-contrast-dark`, {
+      kind: "shell",
+      state,
+      theme: "dark",
+      contrast: "more",
+      reducedMotion: "reduce",
+      viewport: "1180x800",
     });
   }
   await page.close();
@@ -384,6 +430,59 @@ export async function exerciseA11y(node, browser) {
     viewport: "720x450",
     horizontalOverflow: overflow,
   });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => localStorage.setItem("sage-theme", "dark"));
+  await page.emulateMedia({
+    colorScheme: "dark",
+    contrast: "more",
+    reducedMotion: "reduce",
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await waitForShellReady(page);
+  if (await page.locator("dialog.help-overlay[open]").count()) {
+    await page.getByRole("button", { name: "Close guide" }).click();
+    await page.waitForTimeout(300);
+  }
+  for (const [name, hash] of routes) {
+    const heading = await visit(page, hash);
+    await scan(page, surfaces, `dashboard-${name}-high-contrast-dark`, {
+      kind: "browser",
+      route: hash,
+      heading,
+      theme: "dark",
+      contrast: "more",
+      reducedMotion: "reduce",
+      viewport: "1440x900",
+    });
+  }
+  await page.evaluate(() => {
+    localStorage.setItem("sage-theme", "light");
+    document.documentElement.setAttribute("data-theme", "light");
+  });
+  await page.emulateMedia({
+    colorScheme: "light",
+    contrast: "more",
+    reducedMotion: "reduce",
+  });
+  for (const [name, hash] of [
+    ["overview", "#/overview"],
+    ["brain", "#/brain"],
+    ["explore", "#/explore"],
+    ["tasks", "#/tasks"],
+    ["settings", "#/settings"],
+  ]) {
+    const heading = await visit(page, hash);
+    await scan(page, surfaces, `dashboard-${name}-high-contrast-light`, {
+      kind: "browser",
+      route: hash,
+      heading,
+      theme: "light",
+      contrast: "more",
+      reducedMotion: "reduce",
+      viewport: "1440x900",
+    });
+  }
 
   const totals = surfaces.reduce(
     (sum, surface) => {

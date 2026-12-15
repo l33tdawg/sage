@@ -94,6 +94,78 @@
     --success-tint: rgba(4, 120, 87, 0.10);
 }
 
+/* System Increase Contrast. Keep the same surfaces and states, but raise text,
+   border and status separation with a higher-contrast palette in both themes. */
+@media (prefers-contrast: more) {
+    :root {
+        --bg-deep: #000000;
+        --bg-surface: #000000;
+        --bg-elevated: #0b111a;
+        --bg-hover: #172334;
+        --primary: #67e8f9;
+        --primary-dim: rgba(103, 232, 249, 0.22);
+        --secondary: #c4b5fd;
+        --secondary-dim: rgba(196, 181, 253, 0.22);
+        --accent: #6ee7b7;
+        --accent-hover: #a7f3d0;
+        --accent-dim: rgba(110, 231, 183, 0.22);
+        --warning: #fcd34d;
+        --danger: #fca5a5;
+        --danger-text: #fecaca;
+        --text: #ffffff;
+        --text-dim: #f1f5f9;
+        --text-muted: #e2e8f0;
+        --border: #94a3b8;
+        --border-light: #cbd5e1;
+        --success: #6ee7b7;
+        --primary-bright: #a5f3fc;
+        --on-accent: #000000;
+        --overlay-weak: rgba(255, 255, 255, 0.10);
+        --overlay-strong: rgba(255, 255, 255, 0.18);
+        --scrim: rgba(0, 0, 0, 0.85);
+        --accent-rgb: 110, 231, 183;
+        --accent-bg: rgba(110, 231, 183, 0.20);
+        --primary-tint: rgba(103, 232, 249, 0.18);
+        --warning-tint: rgba(252, 211, 77, 0.20);
+        --danger-tint: rgba(252, 165, 165, 0.20);
+        --success-tint: rgba(110, 231, 183, 0.20);
+    }
+
+    :root[data-theme="light"] {
+        --bg-deep: #ffffff;
+        --bg-surface: #ffffff;
+        --bg-elevated: #ffffff;
+        --bg-hover: #dbe3ea;
+        --primary: #004c66;
+        --primary-dim: rgba(0, 76, 102, 0.16);
+        --secondary: #5b21b6;
+        --secondary-dim: rgba(91, 33, 182, 0.16);
+        --accent: #065f46;
+        --accent-hover: #043f2f;
+        --accent-dim: rgba(6, 95, 70, 0.16);
+        --warning: #7c2d12;
+        --danger: #991b1b;
+        --danger-text: #7f1d1d;
+        --text: #000000;
+        --text-dim: #1f2937;
+        --text-muted: #334155;
+        --border: #475569;
+        --border-light: #1f2937;
+        --success: #065f46;
+        --primary-bright: #003e56;
+        --on-accent: #ffffff;
+        --overlay-weak: rgba(0, 0, 0, 0.08);
+        --overlay-strong: rgba(0, 0, 0, 0.14);
+        --scrim: rgba(0, 0, 0, 0.72);
+        --accent-rgb: 6, 95, 70;
+        --accent-bg: rgba(6, 95, 70, 0.14);
+        --primary-tint: rgba(0, 76, 102, 0.14);
+        --warning-tint: rgba(124, 45, 18, 0.14);
+        --danger-tint: rgba(153, 27, 27, 0.14);
+        --success-tint: rgba(6, 95, 70, 0.14);
+    }
+}
+
 .theme-toggle {
     display: inline-flex; align-items: center; justify-content: center;
     width: 32px; height: 28px; border-radius: 6px;

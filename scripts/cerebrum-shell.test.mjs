@@ -89,6 +89,19 @@ test('inline script inspection follows case-insensitive HTML end-tag parsing', (
     );
 });
 
+test('increased contrast keeps explicit theme tokens in dashboard and native recovery', async () => {
+    const recoveryCss = await readFile(new URL('../desktop/sage-shell/ui/recovery.css', import.meta.url), 'utf8');
+    const prototypeCss = await readFile(new URL('../desktop/cerebrum-v12/style.css', import.meta.url), 'utf8');
+    const contrastStart = cssSource.indexOf('@media (prefers-contrast: more)');
+    assert.ok(contrastStart >= 0, 'CEREBRUM CSS must handle prefers-contrast: more');
+    const contrastCss = cssSource.slice(contrastStart);
+    assert.match(contrastCss, /:root\s*\{[\s\S]*?--bg-deep: #000000;[\s\S]*?--text: #ffffff;/);
+    assert.match(contrastCss, /:root\[data-theme="light"\]\s*\{[\s\S]*?--bg-deep: #ffffff;[\s\S]*?--text: #000000;/);
+    assert.match(recoveryCss, /@media \(prefers-contrast: more\)\s*\{[\s\S]*?--accent: #004c66;[\s\S]*?--border: #475569;/);
+    assert.match(recoveryCss, /@media \(prefers-contrast: more\) and \(prefers-color-scheme: dark\)\s*\{[\s\S]*?--accent: #67e8f9;[\s\S]*?--border: #cbd5e1;/);
+    assert.match(prototypeCss, /@media \(prefers-contrast: more\)\s*\{[\s\S]*?--line: #475569;[\s\S]*?--line: #cbd5e1;/);
+});
+
 test('federated-agent compatibility warning is live, informational, and capability-derived', () => {
     assert.match(appSource, /federationPeerAgentCompatibility\(connectionStatus\)/);
     assert.match(appSource, /Some federated-agent capabilities are not ready/);
