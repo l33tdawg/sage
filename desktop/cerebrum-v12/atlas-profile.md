@@ -129,6 +129,48 @@ startup evidence, not a pass for the 1% gate or a populated workspace.
 The [Chromium checks](../../e2e/dashboard-startup.spec.js) cover opening
 Home after setup, direct Explorer navigation, and a late setup response.
 
+### Steady-state URL polling removed
+
+**December 15, 2026 · arm64 production-overlay rehearsal from `09ce7062`** ·
+Apple M5 Max, macOS 27.2.1 (26B131), unsigned 11.26.1 app with the production
+`SAGE.app` identity, minimum macOS 12.0 and bundled daemon layout. A pre-fix
+run of the same isolated performance smoke failed the 30-second sustained
+gate at **1.10% CPU p95**.
+
+The supervisor called `window.url()` on every 250 ms control poll after
+attachment, even when the daemon generation, pinned origin and route were
+unchanged. `09ce7062` now reads the WebView URL only on initial or generation
+changes, dashboard retry, or the 10-second delayed-page check. Control-socket
+polling and daemon-loss detection remain at 250 ms.
+
+Three consecutive fresh-home runs used the same staged app and baseline
+label. [Raw shell samples](mac-idle-09ce7062.csv) cover all six windows.
+
+| Run | Window | Samples | CPU % p50 / p95 | RSS KiB p50 / p95 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | after_ready | 38 | 0.0 / 5.7 | 106,224 / 106,480 |
+| 1 | sustained | 96 | 0.0 / 0.1 | 99,552 / 99,600 |
+| 2 | after_ready | 39 | 0.0 / 2.1 | 105,840 / 106,048 |
+| 2 | sustained | 97 | 0.0 / 0.0 | 105,792 / 105,840 |
+| 3 | after_ready | 39 | 0.0 / 4.2 | 105,776 / 106,096 |
+| 3 | sustained | 96 | 0.0 / 0.0 | 105,712 / 105,776 |
+
+All three sustained runs pass the 1% CPU and 200 MiB RSS gates. The
+`after_ready` window still contains the WebKit startup burst; it is not
+claimed as settled idle, and a blank-shell and interactive Explorer
+comparison remain required. These figures still exclude the daemon and
+separate WebKit XPC processes.
+
+SHA-256: shell `c89409b434cf639d0b0efcbf3df2844e19a5822c527519602e3f051fa04f9d5d`;
+daemon `174079fa66e0d4416e0f115ec1d630e6674f7ae9700e942d7d45b357e11b8fa1`.
+
+The same unsigned app with `sage-update-helper` installed in
+`Contents/MacOS` also passed the isolated DMG lifecycle smoke: install,
+relaunch handoff, daemon survival, uninstall preservation, reinstall and
+fresh generations. Its `runtime-result.json` recorded DMG SHA-256
+`74341a3a30092bc12519f10380d4a840e4bf5ac04d354428dcaf815093c126ab` and
+the exact shell and daemon hashes above.
+
 ### Recovery after a daemon loss
 
 Use a **disposable** export of the checkout under

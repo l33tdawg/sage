@@ -275,6 +275,17 @@ bundled `Resources/binaries/sage-gui` daemon. The bundle verifier accepted the
 clean app copy. This was an overlay/layout check against the 11.26.1 base
 version, not a v12 signed candidate or a qualifying install.
 
+An isolated unsigned 11.26.1 production-layout app with the separately
+installed `sage-update-helper` also passed the DMG install, relaunch,
+uninstall-preservation, reinstall and generation checks, writing the new
+`runtime-result.json` receipt. On the same M5 Max baseline, removing the
+supervisor's steady-state WebView URL poll (`09ce7062`) brought three
+consecutive 30-second sustained shell CPU p95 results to **0.10%, 0.00% and
+0.00%** with RSS p95 **99,600–105,840 KiB**. The separate 12-second
+`after_ready` window still records a 2.1–5.7% startup burst, so this is a
+sustained-idle pass, not a blank-shell/Explorer equivalence claim. See
+[`desktop/cerebrum-v12/atlas-profile.md`](../desktop/cerebrum-v12/atlas-profile.md#steady-state-url-polling-removed).
+
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be
