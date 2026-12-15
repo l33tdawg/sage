@@ -332,6 +332,23 @@ server against the managed model directory, runs local `ollama create`, verifies
 copied to an adjacent temporary file and atomically renamed only after full
 verification. No download path is invoked.
 
+To turn the four exact files for the host architecture into a transferable pack,
+run:
+
+```sh
+scripts/package-macos-offline-pack.sh v12.0.0-rc.1 /path/to/four-artifacts /path/to/output
+```
+
+The builder rejects missing or extra source files, builds `sage-gui` from the
+current checkout unless `SAGE_GUI_BIN` is supplied, and runs the production
+offline provisioning path with network sinkholes before writing anything. The
+output is `SAGE-Offline-Model-Pack-v<version>-macOS-<arch>.tar.gz` plus an outer
+`.sha256`. The archive contains one top-level folder with the four pinned files,
+`MANIFEST.json`, and inner `SHA256SUMS`; extracting that folder and selecting it
+from **Install Offline Model Pack…** uses the same normal provisioning path.
+Packaging never downloads artifacts and currently verifies/package only the host
+architecture.
+
 After provisioning, Smart memory and Reranker setup in the app see the installed
 engine and model, start the managed loopback runtimes, and skip both downloads.
 When an explicit plain-HTTP loopback URL is configured for Ollama embeddings or

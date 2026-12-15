@@ -1,0 +1,134 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-distribution/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "709652934c3a9b48987772135f0a2d1cd6a871ea",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "packaging": {
+    "script": "scripts/package-macos-offline-pack.sh",
+    "command": "scripts/package-macos-offline-pack.sh v12.0.0-rc.1 /private/tmp/sage-v12-offline-pack-verify /private/tmp/sage-offline-pack-distribution",
+    "pre_package_verification": "built sage-gui from 70965293 and ran the production models provision-offline path with network sinkholes against the source pack",
+    "archive": {
+      "name": "SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz",
+      "size_bytes": 991537481,
+      "sha256": "0d218bd10de39f5ffd0786c50a83333a8a494eeafa39e2e2e0a630679cdadf36"
+    },
+    "outer_checksum": "0d218bd10de39f5ffd0786c50a83333a8a494eeafa39e2e2e0a630679cdadf36  SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz",
+    "archive_listing_clean": true,
+    "extracted_inner_checksums_verified": true,
+    "manifest": {
+      "schema": "dev.sage.native-shell.macos-offline-pack/v1",
+      "version": "12.0.0-rc.1",
+      "arch": "arm64",
+      "sha256": "6a6fad97982806104e3d07dcc5462ec858dba281ceed4f0c6d8ac8df47ecc545"
+    },
+    "sha256sums_file_sha256": "91567b9e2ec2c60d9ff1d011bee1556fee27bed52412d3a3081272f33eae649a",
+    "artifacts": [
+      {
+        "name": "ollama-darwin.tgz",
+        "size_bytes": 129037451,
+        "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"
+      },
+      {
+        "name": "llama-b9870-bin-macos-arm64.tar.gz",
+        "size_bytes": 11138009,
+        "sha256": "9384fc29bfad58a665a617f3c5e490d5ab9f1f5506383b011d912f1bcc92804a"
+      },
+      {
+        "name": "nomic-embed-text.gguf",
+        "size_bytes": 274290656,
+        "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+      },
+      {
+        "name": "bge-reranker-v2-m3-Q8_0.gguf",
+        "size_bytes": 635676416,
+        "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+      }
+    ]
+  },
+  "extracted_pack_smoke": {
+    "artifact": {
+      "kind": "disposable unsigned production-layout SAGE.app with the 11.26.3 bridge shell and daemon rebuilt from 70965293",
+      "shell_sha256": "cb812f7c109ecd03a4a0a637ec8b6ea44e3dbefee64e87aecb4ccdc340f780c9",
+      "daemon_sha256": "832dfd2c8f7e25e0d0bd663ab91ac75c9626fa770ca0bd81b9fea54c6fcee0c8",
+      "signed": false
+    },
+    "settle_seconds": 5,
+    "managed_ports": {
+      "embedding": 64464,
+      "reranker": 64465
+    },
+    "socket_observations": 1049,
+    "non_loopback_observations": 0,
+    "default_port_observations": 0,
+    "kernel_egress_block": true,
+    "negative_control": "external TCP 192.0.2.1:9 and /private/var/run/mDNSResponder denied with EPERM",
+    "artifact_loss_repair": {
+      "ollama_runtime_removed_and_restored": true,
+      "embedding_blob_removed_and_restored": true,
+      "reranker_runtime_truncated_to_one_byte_and_restored": true,
+      "reranker_model_truncated_to_one_byte_and_restored": true
+    },
+    "supervised_restart": {
+      "shell_pid": 22490,
+      "before_pid": 22567,
+      "after_pid": 23070,
+      "before_generation": "MbQqEkg2y2nTZSKf842MK-6d7Z4AMYXs7MIYDgEWxtQ",
+      "after_generation": "rRBx-K-WqIZQazzvFGdqAI2JDZHUAwK9kGgitCcqxXQ",
+      "after_state": "ready"
+    },
+    "workflow": {
+      "task_memory_id": "0cfa9ca3-8abd-40d4-a2e7-4f85576ee279",
+      "agent_id": "cbc1e526a77faebb7159a472d4681536b2141f6de6aec2d334e621e3829f963b",
+      "seeded_memory_ids": [
+        "6c11705e-4034-44bc-8d66-a6291efcb03a",
+        "b359732e-0ec1-476e-a749-c80fb5bfae78",
+        "1613de50-7699-4766-92f1-75bce7e1f60f",
+        "be6e5411-f6e3-43cf-aa54-8ff98c13fe6b"
+      ],
+      "embedded_memories": 5,
+      "embedding_provider": "ollama",
+      "vector_space": "ollama",
+      "recall_mode": "hybrid",
+      "semantic_degraded": false,
+      "with_reranker_order": [
+        "6c11705e-4034-44bc-8d66-a6291efcb03a",
+        "b359732e-0ec1-476e-a749-c80fb5bfae78",
+        "1613de50-7699-4766-92f1-75bce7e1f60f",
+        "be6e5411-f6e3-43cf-aa54-8ff98c13fe6b"
+      ],
+      "without_reranker_order": [
+        "6c11705e-4034-44bc-8d66-a6291efcb03a",
+        "b359732e-0ec1-476e-a749-c80fb5bfae78",
+        "be6e5411-f6e3-43cf-aa54-8ff98c13fe6b",
+        "1613de50-7699-4766-92f1-75bce7e1f60f"
+      ],
+      "passed": true
+    }
+  },
+  "diagnostic_sha256": {
+    "preflight.json": "50639d182daea78231838bf65d623470a333e3d98e3d8536a104f881ac743ce4",
+    "offline-workflow.json": "4608d426862d47f1134f0b2ea549fb4992a0a78e5945f8d0dc5d1235f96e5ef6",
+    "offline-pack-repair.json": "e8a9a2cc5c33f487d4c0e27a1fcd8f8f762e3ceee3c5a3014bd46d09e8e93e61",
+    "offline-pack-runtime.json": "a7b42b70afada6d4409ad5be2c341583f3850cc4f1ea4fbcdec92c9e4ed8c1c4",
+    "offline-restart.json": "f16672337dbcf3d74b308500a3e4b7fb1fd0bb78e82e37128bb2a98cae36b003",
+    "socket-samples.txt": "52907c6c8b9408a2a35672b1331732250b08d0a2a89d65905188a425d22d9fe1",
+    "sandbox-negative-control.txt": "94827678304ee96f2804f3c1806b5b0819d5a99012b4e90c2b54c6985349c04e"
+  },
+  "limits": {
+    "pack_bundled_in_signed_app": false,
+    "signed_installed_candidate": false,
+    "native_intel_pack_built": false,
+    "human_menu_picker_and_onboarding": false,
+    "rendered_native_ui_exercised": false,
+    "webkit_xpc_outside_sandbox": true,
+    "retrieval_quality_claim": false,
+    "remaining_gate": "Publish/offer this verified archive alongside the signed installed app, qualify x86_64 and native Intel, and complete human menu/setup and WKWebView containment before v12/09 sign-off."
+  }
+}

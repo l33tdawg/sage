@@ -953,6 +953,33 @@ This remains unsigned preview-shell recovery evidence and does not replace the
 signed installed candidate, native Intel, rendered UI, or human acceptance
 gates.
 
+**Distributable offline model pack (December 16, 2026).**
+`scripts/package-macos-offline-pack.sh` turns the four pinned host files into a
+transferable archive without downloading model artifacts. It rejects missing or
+extra source files, verifies them by running the built daemon's production
+`models provision-offline` path with network sinkholes, and writes one
+versioned top-level folder containing the four files, `MANIFEST.json`, and
+inner `SHA256SUMS`. The builder emits a `.tar.gz` plus an outer `.sha256`, avoids
+AppleDouble metadata, and is covered by positive and negative contract tests in
+the native-shell quality gate and macOS CI.
+
+On the M5 Max / macOS 27.2.1 arm64 host, the real pinned inputs produced
+`SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz` (991,537,481 bytes,
+SHA-256 `0d218bd1…`). Extracting it and checking `SHA256SUMS` verified every
+contained file. A current-commit `70965293` production-layout shell then
+completed the full offline smoke from that extracted archive: all four
+artifacts auto-provisioned, semantic embedding and reranker ablation passed,
+the four-output artifact-loss repair restored exact hashes, and supervised
+recovery preserved five embedded memories and the same hybrid order. Continuous
+sampling recorded 1,049 sockets, all loopback and none on the host's default
+`11434`/`8082` ports; external TCP and DNS resolver sockets remained kernel-denied
+with `EPERM`. Raw details:
+[`mac-offline-pack-distribution-70965293.json`](../desktop/cerebrum-v12/mac-offline-pack-distribution-70965293.json).
+This makes the complete pack a verified distributable artifact, but it is not
+yet bundled or published with the signed notarized app, the x86_64/native Intel
+pack was not built here, and human menu-picker plus WKWebView XPC containment
+gates remain open for v12/09.
+
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code
 project folder and calls the same-origin `/v1/dashboard/connect/claude-code` writer

@@ -43,6 +43,7 @@ scripts/native-shell-macos-blank-idle.test.sh
 scripts/native-shell-macos-launchservices-smoke.test.sh
 if [ "$(uname -s)" = "Darwin" ]; then
   scripts/package-native-shell-macos-production.test.sh
+  scripts/package-macos-offline-pack.test.sh
 fi
 scripts/prepare-tauri-appimage-tools.test.sh
 

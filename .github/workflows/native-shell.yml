@@ -18,6 +18,8 @@ on:
       - "scripts/native-shell-production.test.mjs"
       - "scripts/package-native-shell-macos-production.sh"
       - "scripts/package-native-shell-macos-production.test.sh"
+      - "scripts/package-macos-offline-pack.sh"
+      - "scripts/package-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -64,6 +66,8 @@ on:
       - "scripts/native-shell-production.test.mjs"
       - "scripts/package-native-shell-macos-production.sh"
       - "scripts/package-native-shell-macos-production.test.sh"
+      - "scripts/package-macos-offline-pack.sh"
+      - "scripts/package-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -226,6 +230,10 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: scripts/package-native-shell-macos-production.test.sh
+      - name: Exercise macOS offline model pack packaging contract
+        if: runner.os == 'macOS'
+        shell: bash
+        run: scripts/package-macos-offline-pack.test.sh
       - name: Verify Linux package release pairs
         if: runner.os == 'Linux'
         shell: bash
