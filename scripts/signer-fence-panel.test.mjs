@@ -3,13 +3,18 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+    buildSignerFenceAbandonRequest,
     describeLastFenceResolution,
     describeSignerFences,
     fenceSummary,
     formatFenceAge,
+    signerFenceActions,
+    SIGNER_FENCE_REASON_LIMIT,
 } from '../web/static/js/signer-fences.js';
+import { abandonSignerFence, liftSignerFence } from '../web/static/js/api.js';
 
 const appSource = readFileSync(new URL('../web/static/js/app.js', import.meta.url), 'utf8');
+const fenceSource = readFileSync(new URL('../web/static/js/signer-fences.js', import.meta.url), 'utf8');
 
 // The operator payload web/rbac_signing.go's signerFenceHealth builds: shared
 // fields always, per-fence rows only for an operator session.
@@ -84,6 +89,9 @@ test('operator rows carry the facts the panel renders', () => {
     assert.equal(restored.resolution, 'proof_or_operator');
     assert.equal(restored.resolutionLabel, 'Waiting on proof');
     assert.match(restored.detail, /not in a committed block/);
+    assert.match(restored.resolutionHint, /proof read from the chain/i);
+    assert.match(restored.resolutionHint, /operator decision/i);
+    assert.doesNotMatch(restored.resolutionHint, /sage-gui|terminal/i);
 
     assert.equal(live.signerShort, '916058bf…');
     assert.equal(live.nonceText, '');
@@ -94,6 +102,116 @@ test('operator rows carry the facts the panel renders', () => {
 
     // The full key rides along for a request, the short form is display only.
     assert.equal(restored.signerFull, operatorPayload.signer_fences.signers[0].signer_public_key);
+});
+
+test('recovery actions follow the resolution class and require the full key', () => {
+    const [restored, live] = describeSignerFences(operatorPayload).rows;
+    assert.deepEqual(signerFenceActions(restored), { canLift: true, canAbandon: true });
+    assert.deepEqual(signerFenceActions(live), { canLift: true, canAbandon: false });
+    assert.deepEqual(
+        signerFenceActions({ ...restored, signerFull: '' }),
+        { canLift: false, canAbandon: false },
+    );
+    assert.deepEqual(
+        signerFenceActions({ ...live, resolution: 'unknown' }),
+        { canLift: true, canAbandon: false },
+    );
+});
+
+test('abandon requests require the reason and every applicable acknowledgement', () => {
+    const [restored, live] = describeSignerFences(operatorPayload).rows;
+    const base = {
+        reason: '  interrupted write was a duplicate  ',
+        acknowledgePayloadLoss: true,
+        peerRedeliveryAcknowledged: false,
+        peersConnected: false,
+    };
+    assert.deepEqual(buildSignerFenceAbandonRequest(restored, base), {
+        signer: restored.signerFull,
+        reason: 'interrupted write was a duplicate',
+        acknowledgePayloadLoss: true,
+        peerRedeliveryAcknowledged: false,
+    });
+    assert.equal(buildSignerFenceAbandonRequest(restored, { ...base, reason: '   ' }), null);
+    assert.equal(
+        buildSignerFenceAbandonRequest(restored, {
+            ...base,
+            reason: 'x'.repeat(SIGNER_FENCE_REASON_LIMIT + 1),
+        }),
+        null,
+    );
+    assert.equal(
+        buildSignerFenceAbandonRequest(restored, { ...base, acknowledgePayloadLoss: false }),
+        null,
+    );
+    assert.equal(
+        buildSignerFenceAbandonRequest(restored, { ...base, peersConnected: true }),
+        null,
+    );
+    assert.deepEqual(
+        buildSignerFenceAbandonRequest(restored, {
+            ...base,
+            peersConnected: true,
+            peerRedeliveryAcknowledged: true,
+        }),
+        {
+            signer: restored.signerFull,
+            reason: 'interrupted write was a duplicate',
+            acknowledgePayloadLoss: true,
+            peerRedeliveryAcknowledged: true,
+        },
+    );
+    assert.equal(buildSignerFenceAbandonRequest(live, base), null);
+});
+
+test('signer recovery API wrappers send the exact operator requests', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    const calls = [];
+    globalThis.fetch = async (url, options) => {
+        calls.push([url, options]);
+        return new Response(JSON.stringify({ lifted: true }), { status: 200 });
+    };
+
+    await liftSignerFence({ signer: 'ab'.repeat(32), reason: 'chain proof' });
+    await abandonSignerFence({
+        signer: 'ab'.repeat(32),
+        reason: 'operator confirmed duplicate',
+        acknowledgePayloadLoss: true,
+        peerRedeliveryAcknowledged: true,
+    });
+
+    assert.equal(calls[0][0], '/v1/dashboard/signer-fence/lift');
+    assert.equal(calls[0][1].method, 'POST');
+    assert.equal(calls[0][1].cache, 'no-store');
+    assert.deepEqual(JSON.parse(calls[0][1].body), {
+        signer: 'ab'.repeat(32),
+        reason: 'chain proof',
+    });
+    assert.equal(calls[1][0], '/v1/dashboard/signer-fence/abandon');
+    assert.deepEqual(JSON.parse(calls[1][1].body), {
+        signer: 'ab'.repeat(32),
+        reason: 'operator confirmed duplicate',
+        acknowledge_payload_loss: true,
+        peer_redelivery_acknowledged: true,
+    });
+});
+
+test('signer recovery conflicts keep the server detail and status', async (t) => {
+    const originalFetch = globalThis.fetch;
+    t.after(() => { globalThis.fetch = originalFetch; });
+    globalThis.fetch = async () => new Response(JSON.stringify({
+        error: 'no proof of this transaction\'s fate yet',
+        detail: 'neither proof holds yet',
+    }), { status: 409 });
+
+    await assert.rejects(liftSignerFence({ signer: 'ab'.repeat(32) }), (error) => {
+        assert.equal(error.status, 409);
+        assert.equal(error.message, 'no proof of this transaction\'s fate yet');
+        assert.equal(error.detail, 'neither proof holds yet');
+        assert.equal(error.payload.detail, 'neither proof holds yet');
+        return true;
+    });
 });
 
 // The node sends the nonce as a string because it exceeds Number.MAX_SAFE_INTEGER
@@ -233,10 +351,10 @@ test('an unrecognised fate admits it instead of guessing', () => {
 });
 
 test('the System Status panel renders the hold and its rows', () => {
-    assert.match(
-        appSource,
-        /import \{ describeSignerFences, describeLastFenceResolution, fenceSummary \} from '\.\/signer-fences\.js';/,
-    );
+    assert.match(appSource, /buildSignerFenceAbandonRequest/);
+    assert.match(appSource, /from '\.\/signer-fences\.js';/);
+    assert.match(appSource, /liftSignerFence/);
+    assert.match(appSource, /abandonSignerFence/);
     assert.match(appSource, /const fenceStatus = describeSignerFences\(health\);/);
     assert.match(appSource, /const lastFenceResolution = describeLastFenceResolution\(health\);/);
 
@@ -253,6 +371,26 @@ test('the System Status panel renders the hold and its rows', () => {
     assert.match(section, /fenceStatus\.rows\.map/, 'operator rows render individually');
     assert.match(section, /row\.resolutionHint/);
     assert.match(section, /row\.detail/, 'the recorded last_detail reaches the panel');
+    assert.match(section, /SignerFenceResolutionControls/, 'each fence row can start recovery');
     assert.match(section, /lastFenceResolution && html`/, 'a resolved fence renders after the hold is gone');
     assert.match(section, /lastFenceResolution\.hint/);
+});
+
+test('the fence panel offers in-app recovery without a terminal instruction', () => {
+    assert.doesNotMatch(fenceSource, /sage-gui|terminal/i);
+    const controlsStart = appSource.indexOf('function SignerFenceAbandonDialog(');
+    const controlsEnd = appSource.indexOf('function SettingsPage(', controlsStart);
+    assert.ok(controlsStart > 0 && controlsEnd > controlsStart);
+    const controls = appSource.slice(controlsStart, controlsEnd);
+
+    assert.match(controls, /Check chain & lift/);
+    assert.match(controls, /Resolve without proof/);
+    assert.match(controls, /buildSignerFenceAbandonRequest/);
+    assert.match(controls, /<textarea[^>]*required/);
+    assert.match(controls, /acknowledgePayloadLoss/);
+    assert.match(controls, /peerRedeliveryAcknowledged/);
+    assert.match(controls, /role="dialog" aria-modal="true"/);
+    assert.match(controls, /SAGE will re-check the chain, mempool, and peer state first/);
+    assert.match(controls, /A peer could still deliver the original transaction later/);
+    assert.doesNotMatch(controls, /sage-gui fence list/);
 });

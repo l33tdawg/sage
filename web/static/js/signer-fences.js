@@ -38,8 +38,8 @@ const RESOLUTION_COPY = {
     proof_or_operator: {
         label: 'Waiting on proof',
         hint: 'The signed bytes did not survive the process that sent them, so re-submission cannot settle ' +
-            'this one: it lifts on a proof read from the chain, or on an operator decision. SAGE settles the ' +
-            'shapes it can prove by itself; `sage-gui fence list` shows what is left.',
+            'this one. It lifts on a proof read from the chain, or—if SAGE confirms no proof exists—on an ' +
+            'explicit operator decision accepting that the original action may be lost.',
     },
     unknown: {
         label: 'Held',
@@ -48,6 +48,49 @@ const RESOLUTION_COPY = {
             'fence rather than settle it.',
     },
 };
+
+export const SIGNER_FENCE_REASON_LIMIT = 500;
+
+// Which recovery actions may be offered for one operator-visible fence row.
+// Both requests need the full public key, not the truncated display prefix.
+// Abandon is offered only for a restored proof-or-operator fence; a live
+// reconciling fence still has its exact signed bytes in hand and the node
+// refuses to abandon it.
+export function signerFenceActions(row) {
+    const signerFull = typeof row?.signerFull === 'string' ? row.signerFull.trim() : '';
+    return {
+        canLift: Boolean(signerFull),
+        canAbandon: Boolean(signerFull) && row?.resolution === 'proof_or_operator',
+    };
+}
+
+// Build the exact abandon request only after every user-facing acknowledgement
+// is satisfied. The node rechecks all evidence; returning null here keeps an
+// incomplete form from looking like an operator decision.
+export function buildSignerFenceAbandonRequest(row, {
+    reason = '',
+    acknowledgePayloadLoss = false,
+    peerRedeliveryAcknowledged = false,
+    peersConnected = false,
+} = {}) {
+    const actions = signerFenceActions(row);
+    const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+    if (
+        !actions.canAbandon
+        || !trimmedReason
+        || trimmedReason.length > SIGNER_FENCE_REASON_LIMIT
+        || acknowledgePayloadLoss !== true
+        || (peersConnected && peerRedeliveryAcknowledged !== true)
+    ) {
+        return null;
+    }
+    return {
+        signer: row.signerFull.trim(),
+        reason: trimmedReason,
+        acknowledgePayloadLoss: true,
+        peerRedeliveryAcknowledged: peerRedeliveryAcknowledged === true,
+    };
+}
 
 function finiteNumber(value, fallback = 0) {
     const n = typeof value === 'number' ? value : Number(value);

@@ -1053,6 +1053,36 @@ not a real two-computer LAN join or installed signed-app keyboard/VoiceOver
 acceptance, so v12/08 sign-off remains open. The user guide now describes the
 in-app host/join path and headless full-token CLI separately.
 
+**Signer-fence recovery without a terminal (December 16, 2026).** CEREBRUM's
+System Status no longer leaves a held signing key to `sage-gui fence list`.
+Every operator-visible fence row now has **Check chain & lift**, which calls the
+proof-read `/v1/dashboard/signer-fence/lift` route and reports an unproven
+`409` without dismissing the row. Waiting-on-proof rows also have **Resolve
+without proof…**, which opens an accessible dialog showing the exact signer
+public key, transaction and nonce, requires a recorded reason and an explicit
+payload-loss acknowledgement, and requires the separate peer-redelivery
+acknowledgement when peers are connected. If the node reports peers in a `409`
+evidence response after the dialog opened, the dialog adds that second
+acknowledgement before the request can be retried. Reconciling rows keep only
+the safe proof check; the node still rechecks every chain, mempool, nonce and
+peer precondition before changing the fence.
+
+The recovery work also moved `useModalDialog` to `useLayoutEffect` so its
+opener and focus trap are captured synchronously rather than deferred after a
+fast keyboard or scripted input; Escape now returns focus to the invoking
+control. Wizard overlays now honor `prefers-reduced-motion`.
+
+`npm test` passes 482/482 JavaScript/static checks. The new Playwright fixture
+`e2e/signer-fence-recovery.spec.js` passes 6/6: held-row actions, `409` proof
+reporting, required acknowledgements, Escape focus return, successful
+resolution refresh, server-observed peer acknowledgement, and dark/light axe
+scans with zero critical or serious violations. The existing 14-test
+`e2e/dashboard-startup.spec.js` keyboard/focus suite also passes. The existing
+`go test ./web -run SignerFence` and `go test ./api/rest -run SignerFence`
+handler suites also pass. These are Chromium fixtures and isolated node-side
+handler tests, not a real fenced node in the signed installed app, spoken
+VoiceOver, or user acceptance; v12/08 and v12/11 remain open.
+
 **Native full backup from the macOS menu (December 16, 2026).** The SAGE app menu
 now offers **Save Full Backup…**. `NSSavePanel` chooses a new archive destination,
 and the shell refuses to replace an existing file. The supervisor sends SIGTERM

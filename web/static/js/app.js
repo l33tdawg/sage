@@ -22,7 +22,7 @@ import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
 import { FederationDirectory, stageFederationDomains, normalizeFedAgentExposure } from './federation-directory.js';
-import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
+import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, liftSignerFence, abandonSignerFence, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
 rerankerSetupStatus, rerankerSetupDownload, rerankerSetupStart, rerankerSetupStop, rerankerSetupInstallEngine, fetchTasks, updateTaskStatus, reorderTasks, createTask, assignTask, fetchUnregisteredAgents, mergeAgent, fetchAgentDomains, reassignDomainOwnership, bulkUpdateMemories, fetchMemoryMode, saveMemoryMode, fetchPipeline, fetchPipelineStats, sendPipelineNote, fetchGovProposals, fetchGovProposalDetail, submitGovProposal, submitGovVote, fetchMemoryReanchorPlan, wizardCheckCloudflared, wizardInstallCloudflared, wizardStartLogin, wizardLoginStatus, wizardCreateTunnel, wizardMintToken, connectProvider, connectRemoteUrl, fetchUpdateStatus, selectEmbeddingProvider,
 embeddingsStatus, checkOllamaEmbed, installOllamaRuntime, startOllamaRuntime, pullEmbedModel, reembedMemories, reembedProgress, enableSemanticEmbeddings,
 deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPreview, recoverOrphans,
@@ -40,7 +40,14 @@ import {
     requestedRestartIsReady,
 } from './restart-proof.js';
 import { buildUpdateBanner } from './update-banner.js';
-import { describeSignerFences, describeLastFenceResolution, fenceSummary } from './signer-fences.js';
+import {
+    buildSignerFenceAbandonRequest,
+    describeLastFenceResolution,
+    describeSignerFences,
+    fenceSummary,
+    signerFenceActions,
+    SIGNER_FENCE_REASON_LIMIT,
+} from './signer-fences.js';
 import { describeMemoryGate, reviewItemState } from './memory-gate.js';
 import { fetchMemoryGateReviewQueue, decideMemoryGateReview } from './api.js';
 import { computeReorderedColumn, applyColumnOrder } from './task-reorder.js';
@@ -272,7 +279,7 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
     const closeRef = useRef(onRequestClose);
     closeRef.current = onRequestClose;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const dialog = dialogRef.current;
         if (!active || !dialog) return undefined;
 
@@ -7013,6 +7020,176 @@ function ChainCountdown({ blockTime }) {
     `;
 }
 
+function SignerFenceAbandonDialog({ row, peerCount, onClose, onAbandoned }) {
+    const [reason, setReason] = useState('');
+    const [acknowledgePayloadLoss, setAcknowledgePayloadLoss] = useState(false);
+    const [peerRedeliveryAcknowledged, setPeerRedeliveryAcknowledged] = useState(false);
+    const [serverPeerCount, setServerPeerCount] = useState(0);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const dialogRef = useModalDialog(() => { if (!busy) onClose(); });
+    const observedPeerCount = Math.max(Number(peerCount) || 0, serverPeerCount);
+    const peersConnected = observedPeerCount > 0;
+    const request = buildSignerFenceAbandonRequest(row, {
+        reason,
+        acknowledgePayloadLoss,
+        peerRedeliveryAcknowledged,
+        peersConnected,
+    });
+
+    const submit = async (event) => {
+        event.preventDefault();
+        if (!request || busy) return;
+        setBusy(true);
+        setError('');
+        try {
+            const result = await abandonSignerFence(request);
+            setBusy(false);
+            onAbandoned(result);
+        } catch (failure) {
+            const detail = failure?.detail
+                ? `${failure.message || 'The fence was not abandoned'}: ${failure.detail}`
+                : (failure?.message || 'The fence was not abandoned.');
+            const evidencePeers = Number(failure?.payload?.evidence?.peers);
+            if (Number.isFinite(evidencePeers) && evidencePeers > 0) {
+                setServerPeerCount(evidencePeers);
+            }
+            setError(detail);
+            setBusy(false);
+        }
+    };
+
+    return html`
+        <div class="wizard-overlay" onClick=${event => {
+            if (event.target === event.currentTarget && !busy) onClose();
+        }}>
+            <form class="wizard-modal signer-fence-abandon" ref=${dialogRef} tabIndex="-1"
+                role="dialog" aria-modal="true" aria-labelledby="signer-fence-abandon-title"
+                aria-describedby="signer-fence-abandon-summary signer-fence-abandon-warning"
+                onSubmit=${submit} style="max-width:620px;">
+                <div class="wizard-header">
+                    <h2 id="signer-fence-abandon-title">Release signing key without a proof?</h2>
+                    <${CloseButton} className="wizard-close" label="Close signing key recovery"
+                        disabled=${busy} onClick=${() => { if (!busy) onClose(); }} />
+                </div>
+                <div class="wizard-body">
+                    <div id="signer-fence-abandon-summary" class="signer-fence-abandon-copy">
+                        <p>
+                            This asks SAGE to release the held signing key even though it cannot prove whether
+                            the earlier action reached the chain.
+                        </p>
+                        <p class="signer-fence-abandon-facts">
+                            <span><strong>Signer key</strong> <code>${row.signerFull}</code></span>
+                            ${row.txHashShort && html`<span><strong>Transaction</strong> <code>${row.txHashShort}</code></span>`}
+                            ${row.nonceText && html`<span><strong>Nonce</strong> <code>${row.nonceText}</code></span>`}
+                        </p>
+                    </div>
+                    <div id="signer-fence-abandon-warning" class="warning-banner" style="margin-top:14px;">
+                        SAGE will re-check the chain, mempool, and peer state first. If it can prove the transaction
+                        committed or can never commit, it refuses this action and tells you to use the proof check
+                        instead. Otherwise, releasing the key accepts that the original action may not have happened
+                        and may never take effect. Other stored memories are not deleted.
+                    </div>
+                    <label class="signer-fence-reason">
+                        <span>Why are you making this decision?</span>
+                        <textarea class="wizard-textarea" value=${reason}
+                            maxLength=${SIGNER_FENCE_REASON_LIMIT} required disabled=${busy}
+                            aria-describedby="signer-fence-reason-help"
+                            placeholder="For example: the interrupted action was a duplicate and can be retried after recovery."
+                            onInput=${event => setReason(event.currentTarget.value)}></textarea>
+                        <small id="signer-fence-reason-help">SAGE records this reason with the recovery decision.</small>
+                    </label>
+                    <label class="confirm-scope">
+                        <input type="checkbox" checked=${acknowledgePayloadLoss} disabled=${busy}
+                            onChange=${event => setAcknowledgePayloadLoss(event.currentTarget.checked)} />
+                        <span>I understand the original action may be lost. Releasing the key does not prove it happened.</span>
+                    </label>
+                    ${peersConnected && html`
+                        <label class="confirm-scope">
+                            <input type="checkbox" checked=${peerRedeliveryAcknowledged} disabled=${busy}
+                                onChange=${event => setPeerRedeliveryAcknowledged(event.currentTarget.checked)} />
+                            <span>
+                                SAGE sees ${observedPeerCount} connected peer${observedPeerCount === 1 ? '' : 's'}.
+                                A peer could still deliver the original transaction later, and I accept that risk.
+                            </span>
+                        </label>
+                    `}
+                    ${error && html`<div class="import-error" role="alert" style="margin-top:12px;">${error}</div>`}
+                </div>
+                <div class="wizard-footer">
+                    <button type="button" class="btn" disabled=${busy} onClick=${onClose}>Cancel</button>
+                    <button type="submit" class="btn btn-danger" disabled=${busy || !request}>
+                        ${busy ? 'Recording decision…' : 'Release signing key'}
+                    </button>
+                </div>
+            </form>
+        </div>
+    `;
+}
+
+function SignerFenceResolutionControls({ row, peerCount, onResolved }) {
+    const actions = signerFenceActions(row);
+    const [liftBusy, setLiftBusy] = useState(false);
+    const [abandonOpen, setAbandonOpen] = useState(false);
+    const [notice, setNotice] = useState(null);
+    if (!actions.canLift) return null;
+
+    const checkProof = async () => {
+        if (liftBusy) return;
+        setLiftBusy(true);
+        setNotice(null);
+        try {
+            const result = await liftSignerFence({ signer: row.signerFull });
+            showToast(result.note || 'The signing key was released using proof from the chain.', 'success');
+            onResolved?.();
+        } catch (failure) {
+            const detail = failure?.detail
+                ? `${failure.message || 'Could not check for proof'}: ${failure.detail}`
+                : (failure?.message || 'Could not check for proof.');
+            if (failure?.status === 409) {
+                setNotice({ tone: 'info', text: `No proof is available yet. ${detail}` });
+                onResolved?.();
+            } else {
+                setNotice({ tone: 'error', text: detail });
+                if (failure?.status === 404) onResolved?.();
+            }
+        } finally {
+            setLiftBusy(false);
+        }
+    };
+
+    return html`
+        <div class="signer-fence-actions">
+            <button type="button" class="btn" disabled=${liftBusy} onClick=${checkProof}>
+                ${liftBusy ? 'Checking proof…' : 'Check chain & lift'}
+            </button>
+            ${actions.canAbandon && html`
+                <button type="button" class="btn btn-danger" disabled=${liftBusy}
+                    onClick=${() => { setNotice(null); setAbandonOpen(true); }}>
+                    Resolve without proof…
+                </button>
+            `}
+            ${notice && html`
+                <p class="signer-fence-action-note" role=${notice.tone === 'error' ? 'alert' : 'status'}>
+                    ${notice.text}
+                </p>
+            `}
+            ${abandonOpen && html`
+                <${SignerFenceAbandonDialog}
+                    row=${row}
+                    peerCount=${peerCount}
+                    onClose=${() => setAbandonOpen(false)}
+                    onAbandoned=${() => {
+                        setAbandonOpen(false);
+                        showToast('Signing key released without a proof. SAGE recorded the decision.', 'success');
+                        onResolved?.();
+                    }}
+                />
+            `}
+        </div>
+    `;
+}
+
 function SettingsPage({ onRunSetup, requestedTab }) {
     const [settingsTab, setSettingsTab] = useState('overview');
     const [stats, setStats] = useState(null);
@@ -7200,6 +7377,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
     };
 
     const peers = chain?.peer_list || [];
+    const connectedPeerCount = Math.max(Number(chain?.peers) || 0, peers.length);
 
     // Connection-exposure derived state for the System > Connection section.
     // (The reranker control is self-contained in <RerankerControl/>.)
@@ -7282,15 +7460,22 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                                     <span class="value"></span>
                                 </div>
                                 ${fenceStatus.rows.map(row => html`
-                                    <div class="settings-row" style="align-items:flex-start;" key=${'fence-' + (row.signerFull || row.signer)}>
-                                        <span class="label" style="font-size:12px;">
+                                    <div class="settings-row signer-fence-row" key=${'fence-' + (row.signerFull || row.signer)}>
+                                        <span class="label signer-fence-row-label">
                                             ${row.resolutionLabel}${row.signerShort ? ` · ${row.signerShort}` : ''}
                                         </span>
-                                        <span class="value" style="font-size:12px;font-weight:400;color:var(--text-muted);max-width:60%;text-align:right;">
+                                        <div class="value signer-fence-row-copy">
                                             ${row.nonceText ? `nonce ${row.nonceText} · ` : ''}held ${row.heldLabel} · ${row.attemptsLabel}
                                             <br/>${row.resolutionHint}
                                             ${row.detail ? html`<br/><span style="color:var(--text-dim);">${row.detail}</span>` : ''}
-                                        </span>
+                                        </div>
+                                        <div class="signer-fence-controls-row">
+                                            <${SignerFenceResolutionControls}
+                                                row=${row}
+                                                peerCount=${connectedPeerCount}
+                                                onResolved=${() => fetchHealth().then(setHealth).catch(() => {})}
+                                            />
+                                        </div>
                                     </div>
                                 `)}
                             `}

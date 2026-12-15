@@ -571,6 +571,15 @@ which is how the reported incident read from the outside as "reads are fine,
 writes time out, no error". The `nonce` crosses the wire as a decimal **string**
 because a nanosecond allocation exceeds JavaScript's safe integer range, and a
 rounded nonce is a wrong answer where the operator compares it against the chain.
+Each operator-visible row now also carries **Check chain & lift**, which calls
+the proof-read route and reports an unproven `409` without closing the row, and
+waiting-on-proof rows carry **Resolve without proof…** for the explicit
+abandonment route. The dialog shows the exact signer key, nonce and transaction,
+requires a recorded reason and an acknowledgement that the original action may
+be lost, and adds the separate peer-redelivery acknowledgement whenever SAGE
+reports connected peers (including a peer count learned from a `409` evidence
+response). The node still rechecks every precondition; hiding the terminal
+instruction changes where the operator acts, not what the fence accepts.
 The panel also keeps the **last resolution** visible after a hold has ended
 (`signer_fences.last_resolution`, operator-only like the per-fence rows): a fence
 that lifted leaves no held-fence row behind, and "it resolved itself" is the

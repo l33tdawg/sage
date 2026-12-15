@@ -161,6 +161,45 @@ export async function fetchHealth() {
     return res.json();
 }
 
+async function postSignerFenceRecovery(path, body) {
+    const res = await fetch(`${API_BASE}${path}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const error = new Error(payload.error || `Signer recovery request failed (${res.status})`);
+        error.status = res.status;
+        error.detail = typeof payload.detail === 'string' ? payload.detail : '';
+        error.payload = payload;
+        throw error;
+    }
+    return payload;
+}
+
+// Operator recovery for a held signer fence. The node reads the proof or the
+// abandon preconditions itself; this client can only name the signer and the
+// operator's recorded reason.
+export async function liftSignerFence({ signer, reason = '' }) {
+    return postSignerFenceRecovery('/v1/dashboard/signer-fence/lift', { signer, reason });
+}
+
+export async function abandonSignerFence({
+    signer,
+    reason,
+    acknowledgePayloadLoss,
+    peerRedeliveryAcknowledged,
+}) {
+    return postSignerFenceRecovery('/v1/dashboard/signer-fence/abandon', {
+        signer,
+        reason,
+        acknowledge_payload_loss: acknowledgePayloadLoss === true,
+        peer_redelivery_acknowledged: peerRedeliveryAcknowledged === true,
+    });
+}
+
 export async function fetchValidators() {
     const res = await fetch(`${API_BASE}/v1/dashboard/chain/validators`);
     if (!res.ok) throw new Error('validators fetch failed');

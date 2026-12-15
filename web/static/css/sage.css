@@ -1672,6 +1672,84 @@ body {
 .settings-row .label { color: var(--text-dim); }
 .settings-row .value { color: var(--text); font-weight: 500; }
 
+.signer-fence-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+}
+.signer-fence-row-label { font-size: 12px; }
+.settings-row .signer-fence-row-copy {
+    max-width: 60%;
+    text-align: right;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-muted);
+}
+.signer-fence-controls-row {
+    display: flex;
+    justify-content: flex-end;
+    width: 100%;
+    padding-top: 2px;
+}
+.signer-fence-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.signer-fence-actions .btn {
+    padding: 5px 12px;
+    font-size: 12px;
+}
+.signer-fence-action-note {
+    flex-basis: 100%;
+    margin: 2px 0 0;
+    color: var(--text-dim);
+    font-size: 12px;
+    line-height: 1.5;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+.signer-fence-abandon-copy p {
+    margin: 0 0 10px;
+    color: var(--text-dim);
+    font-size: 13px;
+    line-height: 1.6;
+}
+.signer-fence-abandon-facts {
+    display: grid;
+    gap: 6px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-elev);
+}
+.signer-fence-abandon-facts span {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.signer-fence-abandon-facts strong { color: var(--text-dim); }
+.signer-fence-abandon-facts code {
+    color: var(--text);
+    overflow-wrap: anywhere;
+}
+.signer-fence-reason {
+    display: grid;
+    gap: 7px;
+    margin-top: 16px;
+    color: var(--text-dim);
+    font-size: 12px;
+}
+.signer-fence-reason > span {
+    color: var(--text);
+    font-weight: 600;
+}
+.signer-fence-reason small {
+    color: var(--text-dim);
+    line-height: 1.45;
+}
+
 /* Chain Health Section */
 .chain-health-section {
     border-color: rgba(6, 182, 212, 0.3);
@@ -4350,9 +4428,26 @@ input[type="range"]::-moz-range-thumb {
     .cerebrum-confirm-dialog { padding: 22px; }
     .cerebrum-confirm-actions { flex-direction: column-reverse; }
     .cerebrum-confirm-actions .btn { width: 100%; }
+    .signer-fence-row-label,
+    .settings-row .signer-fence-row-copy {
+        max-width: 100%;
+        text-align: left;
+    }
+    .signer-fence-controls-row,
+    .signer-fence-actions {
+        justify-content: flex-start;
+    }
+    .signer-fence-action-note { text-align: left; }
+    .signer-fence-abandon .wizard-footer {
+        flex-direction: column-reverse;
+        align-items: stretch;
+        gap: 8px;
+    }
+    .signer-fence-abandon .wizard-footer .btn { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .cerebrum-confirm-overlay { animation: none; }
+    .cerebrum-confirm-overlay,
+    .wizard-overlay { animation: none; }
 }
 
 /* ─── Kanban / Tasks Page ─── */
