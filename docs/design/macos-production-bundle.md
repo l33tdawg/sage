@@ -126,8 +126,10 @@ relaunch, uninstall, reinstall, and rollback sequence passes.
 [`scripts/verify-native-shell-macos-promotion.py`](../../scripts/verify-native-shell-macos-promotion.py)
 cross-checks both architectures' signed candidate evidence against those
 runtime receipts, including exact DMG, shell, and daemon SHA-256 values and
-native host architecture. A missing receipt, Rosetta-translated runtime,
-mismatched hash/version, wrong team, or incomplete verification fails closed.
+native host architecture, and requires each architecture's CycloneDX SBOM to
+identify `sage-shell` at the same version. A missing receipt or SBOM,
+Rosetta-translated runtime, mismatched hash/version, wrong team, or incomplete
+verification fails closed.
 
 ## Required acceptance
 

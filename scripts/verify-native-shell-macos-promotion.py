@@ -132,6 +132,16 @@ def validate_candidate(root: pathlib.Path, arch: str, target: str) -> tuple[str,
                 f"{arch}: release-pair-{kind} helper hash mismatch")
         require(pair.get("shell_artifact", {}).get("sha256") == expected_sha,
                 f"{arch}: release-pair-{kind} shell artifact hash mismatch")
+
+    sbom = read_json(directory / f"native-shell-production-{arch}.cdx.json")
+    require(sbom.get("bomFormat") == "CycloneDX",
+            f"{arch}: production SBOM is not CycloneDX")
+    component = sbom.get("metadata", {}).get("component")
+    require(isinstance(component, dict), f"{arch}: production SBOM component is missing")
+    require(component.get("name") == "sage-shell",
+            f"{arch}: production SBOM component name mismatch")
+    require(component.get("version") == version,
+            f"{arch}: production SBOM version mismatch")
     return version, evidence
 
 

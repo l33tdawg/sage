@@ -88,6 +88,19 @@ class PromotionEvidenceTest(unittest.TestCase):
             }
             self.evidence[arch] = evidence
             write(self.candidate / arch / "production-evidence.json", evidence)
+            write(
+                self.candidate / arch / f"native-shell-production-{arch}.cdx.json",
+                {
+                    "bomFormat": "CycloneDX",
+                    "specVersion": "1.6",
+                    "metadata": {
+                        "component": {
+                            "name": "sage-shell",
+                            "version": VERSION,
+                        },
+                    },
+                },
+            )
             for kind, artifact_sha, artifact_path in (
                 ("app", shell_sha, f"macos/SAGE.app/Contents/MacOS/sage-shell"),
                 ("dmg", dmg_sha, f"dmg/{dmg.name}"),
@@ -203,6 +216,20 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.evidence["arm64"]["verified"]["gatekeeper"] = False
         write(self.candidate / "arm64" / "production-evidence.json", self.evidence["arm64"])
         self.reject("production verification receipt is incomplete")
+
+    def test_missing_or_mismatched_sbom_is_rejected(self) -> None:
+        sbom = self.candidate / "arm64" / "native-shell-production-arm64.cdx.json"
+        sbom.unlink()
+        self.reject("missing required evidence")
+
+        write(
+            sbom,
+            {
+                "bomFormat": "CycloneDX",
+                "metadata": {"component": {"name": "sage-shell", "version": "11.26.1"}},
+            },
+        )
+        self.reject("production SBOM version mismatch")
 
 
 if __name__ == "__main__":
