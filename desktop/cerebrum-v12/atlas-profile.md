@@ -320,6 +320,31 @@ new, but OS caches are not cleared. Neither measurement identifies the
 compositor’s first presented frame. An installed candidate, real input,
 and VoiceOver still need separate verification.
 
+**Current-checkout recovery recheck (December 15, 2026).** A disposable
+unsigned `com.sage.recovery.profile` build from `4f55b708` on the same M5 Max,
+128 GiB, macOS 27.2.1 (26B131) reran all seven
+[`recovery-outage.mjs`](../../web/testdata/recovery-outage.mjs) scenarios.
+The instrumented shell SHA-256 was
+`932692f90b84de8ac62aa37600b731276c1109351378dad243dfb7eaff8fdc71`
+and the bundled daemon was
+`b58ddadd4a30af42e2490e91436befcb6cd150b5ca7b26e5700da423008ec7b0`.
+[Raw results](mac-recovery-4f55b708.json) record the exact observer output:
+
+| Scenario | Starting screen | Initial Explorer | Recovery observations | Shell launches |
+| --- | ---: | ---: | --- | ---: |
+| `automatic` | 422 ms | 624 ms | Help 110 ms after crash; Explorer 2,427 ms after crash | 2 |
+| `stop` | 431 ms | 667 ms | Unavailable help 329 ms after SIGTERM; no restart for 3 s | 1 |
+| `handoff` | 412 ms | 615 ms | Help 107 ms after crash; external replacement reached Explorer 393 ms after crash without a shell launch | 1 |
+| `exhaust` | 423 ms | 614 ms | Help 121 / 137 / 128 ms; Explorer 2,422 / 4,489 / 8,546 ms across three retries; `exhausted` help 127 ms and no fifth launch for 9 s | 4 |
+| `coordinated` | 430 ms | 625 ms | Settings returned 674 ms after Explorer; restart kept the same child with a new session generation; later crash help 128 ms and Explorer 2,447 ms | 2 |
+| `dock-first` | 428 ms | 629 ms | Dock Stop showed unavailable help in 325 ms; Dock Start reached Explorer in 330 ms; 2 Dock launches | 0 |
+| `shell-first` | 424 ms | 616 ms | Quit Dock App Only left the same child, session and Explorer view intact; 1 window launch, 0 Dock launches | 1 |
+
+All seven runs passed the runner's marker, route, process-ownership, launch-count
+and bounded-retry assertions. This is a current-checkout rehearsal with
+unsigned disposable instrumentation, not evidence for the signed installed
+candidate, the installed Dock icon, real input or VoiceOver.
+
 **Earlier manual replacement baseline**: the following samples predate
 automatic restart. The runner itself started the replacement in every case.
 
