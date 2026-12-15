@@ -28,6 +28,7 @@ const (
 var (
 	offlineModelWantSize = DefaultModelGGUFSizeBytes
 	offlineModelWantSHA  = DefaultModelGGUFSHA256
+	pidLooksLikeOllama   = pidIsOllama
 )
 
 // ModelFilename returns the canonical local file name for the pinned GGUF.
@@ -43,6 +44,18 @@ func (m *Manager) envForPort(port int) []string {
 		env = append(env, entry)
 	}
 	return append(env, "OLLAMA_HOST=127.0.0.1:"+strconv.Itoa(port))
+}
+
+func (m *Manager) managedRuntimeRunning() bool {
+	raw, err := os.ReadFile(m.pidFilePath())
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 1 {
+		return false
+	}
+	return pidLooksLikeOllama(pid)
 }
 
 func reserveLoopbackPort() (int, error) {
@@ -160,8 +173,9 @@ func (m *Manager) copyPinnedGGUF(ctx context.Context, sourcePath string, progres
 // ImportModelFromGGUF imports the pinned embedding GGUF into the managed
 // Ollama model store without using the network. It starts a private loopback
 // Ollama server on an isolated port, registers the model, verifies its
-// embedding dimension, and stops that server again. A running default-port
-// Ollama runtime is refused so provisioning cannot race a live node.
+// embedding dimension, and stops that server again. A live managed Ollama
+// recorded by this SAGE home is refused so provisioning cannot race a node;
+// an unrelated listener on the default port does not block the private import.
 func (m *Manager) ImportModelFromGGUF(ctx context.Context, ggufPath string, status func(string), progress func(done, total int64)) error {
 	if status == nil {
 		status = func(string) {}
@@ -169,8 +183,8 @@ func (m *Manager) ImportModelFromGGUF(ctx context.Context, ggufPath string, stat
 	if m.model != ModelName || m.dim != ModelDimension {
 		return fmt.Errorf("offline pack currently provisions only %s (%d dimensions); configured model is %s (%d)", ModelName, ModelDimension, m.model, m.dim)
 	}
-	if m.Probe(ctx) {
-		return fmt.Errorf("stop the running Ollama runtime before provisioning an offline embedding model")
+	if m.managedRuntimeRunning() {
+		return fmt.Errorf("stop the managed Ollama runtime before provisioning an offline embedding model")
 	}
 	bin, ok := m.BinaryPath()
 	if !ok {

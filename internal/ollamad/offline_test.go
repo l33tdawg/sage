@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -117,9 +119,15 @@ func TestImportModelFromGGUFVerifiesAndRegisters(t *testing.T) {
 	payload := []byte("local embedding gguf bytes")
 	withFakeOfflineModel(t, payload)
 	m := New(t.TempDir())
-	port, err := reserveLoopbackPort()
-	require.NoError(t, err)
-	m.port = port
+	unrelated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tags" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer unrelated.Close()
+	m.port = testServerPort(t, unrelated)
 	installFakeOllama(t, m)
 	marker := filepath.Join(t.TempDir(), "create.json")
 	t.Setenv("GO_WANT_OLLAMA_HELPER", "1")
@@ -155,7 +163,7 @@ func TestImportModelFromGGUFVerifiesAndRegisters(t *testing.T) {
 	assert.Equal(t, "FROM "+ModelFilename()+"\n", call.Modelfile)
 	assert.Equal(t, m.modelDir(), call.Models)
 	assert.True(t, strings.HasPrefix(call.Host, "127.0.0.1:"))
-	assert.NotEqual(t, fmt.Sprintf("127.0.0.1:%d", port), call.Host)
+	assert.NotEqual(t, fmt.Sprintf("127.0.0.1:%d", m.port), call.Host)
 	assert.False(t, call.HasSageEnv, "the provisioning process must not inherit SAGE secrets")
 
 	entries, err := os.ReadDir(m.modelDir())
@@ -163,6 +171,18 @@ func TestImportModelFromGGUFVerifiesAndRegisters(t *testing.T) {
 	for _, entry := range entries {
 		assert.False(t, strings.HasPrefix(entry.Name(), ".offline-model-"), "staging directory must be removed")
 	}
+}
+
+func TestManagedRuntimeRunningRequiresLiveManagedPID(t *testing.T) {
+	m := New(t.TempDir())
+	assert.False(t, m.managedRuntimeRunning())
+	require.NoError(t, os.WriteFile(m.pidFilePath(), []byte(strconv.Itoa(os.Getpid())), 0o600))
+	previous := pidLooksLikeOllama
+	t.Cleanup(func() { pidLooksLikeOllama = previous })
+	pidLooksLikeOllama = func(int) bool { return false }
+	assert.False(t, m.managedRuntimeRunning())
+	pidLooksLikeOllama = func(int) bool { return true }
+	assert.True(t, m.managedRuntimeRunning())
 }
 
 func TestImportModelFromGGUFRejectsWrongModelOrBadSource(t *testing.T) {

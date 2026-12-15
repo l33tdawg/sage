@@ -850,7 +850,8 @@ and still allow normal launch. Rust tests cover fingerprint changes, one-time
 idempotency, changed-pack retry, and failed-pack safety; shell formatting,
 Clippy with warnings denied, and 39 unit tests pass. This remains a rehearsal
 mechanism rather than installed-app sign-off because a complete pinned pack was
-not present locally and the signed installed candidate was not exercised.
+not present locally at the time of that run; the complete pinned pack and signed
+installed candidate gates are tracked separately below.
 
 On macOS, the native app menu now includes **Install Offline Model Pack…**, backed
 by `NSOpenPanel`. It stores the canonical selected folder in
@@ -873,6 +874,31 @@ This is managed-provisioning evidence, not v12/09 sign-off: the pack is not yet
 bundled, the signed installed candidate and native Intel path remain required,
 installed menu-picker acceptance is outstanding, and WKWebView XPC traffic remains
 outside the Seatbelt profile and socket sampler.
+
+**Complete real offline pack and native auto-provisioning (December 16, 2026).**
+The exact pinned `ollama-darwin.tgz` (129,037,451 bytes, SHA-256 `0c4f9238…`),
+`llama-b9870-bin-macos-arm64.tar.gz` (11,138,009 bytes, SHA-256 `9384fc29…`),
+`nomic-embed-text.gguf` (274,290,656 bytes, SHA-256 `970aa74c…`) and
+`bge-reranker-v2-m3-Q8_0.gguf` (635,676,416 bytes, SHA-256 `a43c7c9b…`) were
+verified in `/private/tmp` and passed the production
+`sage-gui models provision-offline --dir` path in an isolated SAGE home. Installed
+Ollama reported `0.31.1`; installed llama.cpp reported version `9870
+(2d973636e)` for Darwin arm64. The managed Ollama runtime returned a 768-dimensional
+embedding, and the managed reranker ranked the expected document first on a
+loopback `/v1/rerank` probe.
+
+A disposable unsigned native shell from the current worktree then launched with
+`<SAGE_HOME>/offline-pack` pointing at that real pack. It auto-provisioned all four
+artifacts and launched a healthy daemon in both a direct run and a run under the
+kernel `network-outbound` deny profile. That rehearsal also fixed a real isolation
+bug: an unrelated listener on the default Ollama port no longer blocks the private
+ephemeral import; only a live managed Ollama recorded by the SAGE home is refused.
+Raw details:
+[`mac-offline-pack-full-555591a4.json`](../desktop/cerebrum-v12/mac-offline-pack-full-555591a4.json).
+This remains unsigned preview-shell evidence: the complete pack is still not
+bundled in the notarized installed app, WKWebView XPC traffic remains outside the
+profile/sampler, and signed-installed, native Intel and human setup acceptance
+remain required for v12/09.
 
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code

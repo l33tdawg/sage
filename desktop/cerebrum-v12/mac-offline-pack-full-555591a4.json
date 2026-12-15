@@ -1,0 +1,112 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-real/v1",
+  "recorded_on": "2026-12-16",
+  "base_commit": "555591a4c369ee83543f2b6a9b9513f83201b735",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "artifacts": [
+    {
+      "name": "ollama-darwin.tgz",
+      "size_bytes": 129037451,
+      "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9",
+      "source": "https://github.com/ollama/ollama/releases/download/v0.31.1/ollama-darwin.tgz"
+    },
+    {
+      "name": "llama-b9870-bin-macos-arm64.tar.gz",
+      "size_bytes": 11138009,
+      "sha256": "9384fc29bfad58a665a617f3c5e490d5ab9f1f5506383b011d912f1bcc92804a",
+      "source": "https://github.com/ggml-org/llama.cpp/releases/download/b9870/llama-b9870-bin-macos-arm64.tar.gz"
+    },
+    {
+      "name": "nomic-embed-text.gguf",
+      "size_bytes": 274290656,
+      "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
+      "source": "local Ollama blob copied into the disposable pack"
+    },
+    {
+      "name": "bge-reranker-v2-m3-Q8_0.gguf",
+      "size_bytes": 635676416,
+      "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
+      "source": "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q8_0.gguf"
+    }
+  ],
+  "provisioning": {
+    "command": "SAGE_HOME=<isolated home> sage-gui models provision-offline --dir <real pack>",
+    "result": "passed",
+    "stages": [
+      "ollama-runtime: complete",
+      "embedding-model: complete",
+      "reranker-runtime: complete",
+      "reranker-model: complete"
+    ],
+    "installed": {
+      "ollama_binary": "ollama/ollama",
+      "ollama_version": "0.31.1",
+      "llama_server_binary": "llama.cpp/llama-server",
+      "llama_server_version": "9870 (2d973636e), built with AppleClang 21 for Darwin arm64",
+      "embedding_blob": "ollama-models/blobs/sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
+      "reranker_model_sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+    }
+  },
+  "runtime_checks": {
+    "ollama_embedding": {
+      "server": "managed Ollama from pinned 0.31.1 archive",
+      "endpoint": "POST /api/embed on isolated loopback port",
+      "model": "nomic-embed-text",
+      "dimensions": 768,
+      "passed": true
+    },
+    "llama_reranker": {
+      "server": "managed llama-server from pinned b9870 archive",
+      "endpoint": "POST /v1/rerank on isolated loopback port",
+      "model_sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
+      "results": [
+        {"index": 0, "relevance_score": 2.885460376739502},
+        {"index": 1, "relevance_score": -11.02253246307373}
+      ],
+      "expected_document_ranked_first": true,
+      "passed": true
+    }
+  },
+  "native_shell_auto_provision": {
+    "bundle": "disposable unsigned SAGE.app from current worktree shell and daemon",
+    "shell_sha256": "3cfcbd7769d29b90574551ab4ceca2a0b633e988b685be2dd7f6ee849e9f1e25",
+    "daemon_sha256": "01884c14973d7ebaab7e88a7dcd78f70c9e88d830979252e72eba9ee22ec3644",
+    "runs": [
+      {
+        "name": "direct native shell launch",
+        "pack_source": "<SAGE_HOME>/offline-pack symlink to real pack",
+        "result": "healthy daemon; full pack installed and marker written",
+        "passed": true
+      },
+      {
+        "name": "sandbox-exec kernel network-outbound deny",
+        "pack_source": "<SAGE_HOME>/offline-pack symlink to real pack",
+        "loopback_only_profile": true,
+        "result": "healthy daemon; full pack installed and marker written",
+        "passed": true
+      }
+    ],
+    "processes_cleaned": true
+  },
+  "bug_fixed": {
+    "finding": "Provisioning initially refused because an unrelated listener occupied the default Ollama port.",
+    "fix": "ImportModelFromGGUF now blocks only a live managed Ollama recorded by this SAGE home; its private ephemeral server remains isolated and can proceed when the default port belongs to something else.",
+    "tests": "Ollama manager tests pass, including unrelated-listener and managed-PID cases."
+  },
+  "limits": {
+    "signed_installed_candidate": false,
+    "native_intel_hardware": false,
+    "webkit_xpc_outside_sandbox": true,
+    "semantic_ui_onboarding_on_signed_app": false,
+    "model_weights_bundled_in_app": false,
+    "retrieval_quality_claim": false,
+    "remaining_gate": "Package/offer the complete pack through the signed notarized installed app, qualify native Intel and WKWebView XPC containment, and run human/menu/setup acceptance before v12/09 sign-off."
+  }
+}
