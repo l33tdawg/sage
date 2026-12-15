@@ -16,7 +16,16 @@ for required in \
   'Contents/MacOS/sage-shell' \
   'stop_exact_pid' \
   'discover_daemon_pid' \
-  'socket-samples.txt'; do
+  'socket-samples.txt' \
+  'sandbox-exec' \
+  'kernel_egress_block' \
+  'shell-control.sock' \
+  'deny network-outbound' \
+  'sandbox-negative-control.txt' \
+  'EPERM' \
+  'flush=True' \
+  'pair_arch' \
+  'shell_sha256'; do
   grep -Fq "${required}" "${HARNESS}"
 done
 
@@ -27,7 +36,7 @@ fi
 
 # The sampler must run continuously, not once: a single end-state check cannot
 # see a transient boot-time request.
-if ! grep -q 'while :; do' "${HARNESS}"; then
+if ! grep -q 'while True:' "${HARNESS}"; then
   echo 'offline harness does not sample sockets continuously' >&2
   exit 1
 fi

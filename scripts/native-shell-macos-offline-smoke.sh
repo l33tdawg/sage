@@ -2,12 +2,15 @@
 # Prove the native shell boots and reaches a renderable state with no external
 # network, and makes zero external requests while doing it.
 #
-# Enforcement note: macOS has no unprivileged per-process network namespace, so
-# this harness does not kernel-block egress. Instead it (a) points every proxy
-# variable at a dead loopback port so any proxy-respecting client fails fast,
-# and (b) continuously samples the shell's and daemon's own internet sockets
-# from launch through settle, failing on any non-loopback endpoint. Sampling can
-# still miss requests that finish between observations.
+# Enforcement note: macOS has no unprivileged per-process network namespace,
+# but it provides Seatbelt through sandbox-exec. When available, this harness
+# wraps the shell and its daemon in a profile that denies network-outbound
+# except loopback and the exact shell-control Unix socket, which blocks DNS
+# and external TCP/UDP at the kernel. It also points every proxy variable at a
+# dead loopback port and continuously samples the shell's and daemon's own
+# internet sockets from launch through settle. WebKit XPC processes do not
+# inherit the shell profile and are outside the socket sampler; if
+# sandbox-exec is unavailable, the run records that it used sampling only.
 # Written for bash 3.2 so it runs against the system bash on an Apple runner.
 set -euo pipefail
 
@@ -53,6 +56,19 @@ SHELL_EXECUTABLE="${STAGED_APP}/Contents/MacOS/sage-shell"
 test -f "${SHELL_EXECUTABLE}" && test ! -L "${SHELL_EXECUTABLE}" && test -x "${SHELL_EXECUTABLE}"
 BUNDLED_DAEMON="${STAGED_APP}/Contents/Resources/binaries/sage-gui"
 test -x "${BUNDLED_DAEMON}"
+SHELL_ARCH=$(lipo -archs "${SHELL_EXECUTABLE}")
+DAEMON_ARCH=$(lipo -archs "${BUNDLED_DAEMON}")
+case "${SHELL_ARCH}:${DAEMON_ARCH}" in
+  arm64:arm64|x86_64:x86_64)
+    PAIR_ARCH=${SHELL_ARCH}
+    ;;
+  *)
+    echo "expected a single matching macOS pair, got ${SHELL_ARCH}:${DAEMON_ARCH}" >&2
+    exit 1
+    ;;
+esac
+SHELL_SHA256=$(shasum -a 256 "${SHELL_EXECUTABLE}" | cut -d ' ' -f1)
+DAEMON_SHA256=$(shasum -a 256 "${BUNDLED_DAEMON}" | cut -d ' ' -f1)
 
 # Canonicalize: mktemp returns /var/... while the kernel reports exec'd binaries
 # under /private/var, and socket ownership is matched on exact executable path.
@@ -61,6 +77,11 @@ SAGE_SMOKE_HOME="${SMOKE_ROOT}/home"
 DIAGNOSTICS="${SMOKE_ROOT}/diagnostics"
 SHELL_LOG="${DIAGNOSTICS}/shell.log"
 SAMPLES="${DIAGNOSTICS}/socket-samples.txt"
+SANDBOX_PROFILE="${DIAGNOSTICS}/offline.sb"
+SANDBOX_EXEC=""
+if command -v sandbox-exec >/dev/null 2>&1; then
+  SANDBOX_EXEC=$(command -v sandbox-exec)
+fi
 mkdir -p "${SAGE_SMOKE_HOME}" "${DIAGNOSTICS}"
 : > "${SAMPLES}"
 
@@ -267,36 +288,45 @@ PY
 # executable or the exact bundled daemon. Matching is on absolute executable
 # path, never on a process name.
 sample_sockets() {
-  while :; do
-    python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${SAMPLES}" 2>/dev/null <<'PY' || true
+  exec python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" <<'PY'
+import signal
 import subprocess
 import sys
+import time
+
+
+def stop(*_args):
+    raise SystemExit(0)
+
+
+signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGINT, stop)
 
 wanted = {sys.argv[1], sys.argv[2]}
-try:
-    listing = subprocess.run(["ps", "-Ao", "pid=,comm="], capture_output=True, text=True, timeout=5).stdout
-except Exception:
-    raise SystemExit(0)
-pids = []
-for line in listing.splitlines():
-    line = line.strip()
-    if not line:
-        continue
-    pid, _, path = line.partition(" ")
-    if path.strip() in wanted and pid.isdigit():
-        pids.append(pid)
-if not pids:
-    raise SystemExit(0)
-try:
-    out = subprocess.run(["lsof", "-nP", "-a", "-i", "-p", ",".join(pids)],
-                         capture_output=True, text=True, timeout=10).stdout
-except Exception:
-    raise SystemExit(0)
-for line in out.splitlines()[1:]:
-    print(line)
+while True:
+    pids = []
+    try:
+        listing = subprocess.run(
+            ["ps", "-Ao", "pid=,comm="], capture_output=True, text=True, timeout=5
+        ).stdout
+        for line in listing.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            pid, _, path = line.partition(" ")
+            if path.strip() in wanted and pid.isdigit():
+                pids.append(pid)
+        if pids:
+            out = subprocess.run(
+                ["lsof", "-nP", "-a", "-i", "-p", ",".join(pids)],
+                capture_output=True, text=True, timeout=10
+            ).stdout
+            for line in out.splitlines()[1:]:
+                print(line, flush=True)
+    except Exception:
+        pass
+    time.sleep(0.2)
 PY
-    sleep 0.2
-  done
 }
 
 launch_shell() {
@@ -316,20 +346,76 @@ launch_shell() {
 }
 
 {
+  if [ -n "${SANDBOX_EXEC}" ]; then
+    KERNEL_EGRESS_BLOCK=true
+    NEGATIVE_CONTROL="external TCP + DNS resolver socket denied (EPERM)"
+    ENFORCEMENT="sandbox-exec kernel network-outbound block (loopback + exact shell-control socket allowed) + proxy sinkhole + continuous socket sampling"
+    {
+      printf '(version 1)\n'
+      printf '(allow default)\n'
+      printf '(deny network-outbound)\n'
+      printf '(allow network-outbound\n'
+      printf '  (remote ip "localhost:*")\n'
+      printf '  (literal "%s/run/shell-control.sock"))\n' "${SAGE_SMOKE_HOME}"
+    } > "${SANDBOX_PROFILE}"
+  else
+    KERNEL_EGRESS_BLOCK=false
+    NEGATIVE_CONTROL="not run (sandbox-exec unavailable)"
+    ENFORCEMENT="proxy-sinkhole + continuous non-loopback socket sampling (sandbox-exec unavailable; no kernel egress block)"
+  fi
   printf '{\n'
   printf '  "schema": "dev.sage.native-shell.macos-offline/v1",\n'
   printf '  "os_version": "%s",\n' "$(sw_vers -productVersion)"
   printf '  "os_build": "%s",\n' "$(sw_vers -buildVersion)"
   printf '  "arch": "%s",\n' "$(uname -m)"
-  printf '  "enforcement": "proxy-sinkhole + continuous non-loopback socket sampling (no kernel egress block on macOS)",\n'
+  printf '  "pair_arch": "%s",\n' "${PAIR_ARCH}"
+  printf '  "shell_sha256": "%s",\n' "${SHELL_SHA256}"
+  printf '  "daemon_sha256": "%s",\n' "${DAEMON_SHA256}"
+  printf '  "kernel_egress_block": %s,\n' "${KERNEL_EGRESS_BLOCK}"
+  printf '  "sandbox_negative_control": "%s",\n' "${NEGATIVE_CONTROL}"
+  printf '  "enforcement": "%s",\n' "${ENFORCEMENT}"
   printf '  "expected_version": "%s"\n' "${EXPECTED_VERSION}"
   printf '}\n'
 } > "${DIAGNOSTICS}/preflight.json"
 
-sample_sockets &
+if [ -n "${SANDBOX_EXEC}" ]; then
+  if ! "${SANDBOX_EXEC}" -f "${SANDBOX_PROFILE}" python3 - <<'PY' >"${DIAGNOSTICS}/sandbox-negative-control.txt" 2>&1
+import errno
+import socket
+
+
+def denied(label, family, target):
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.settimeout(0.5)
+    try:
+        sock.connect(target)
+    except OSError as error:
+        if error.errno == errno.EPERM:
+            print(f"{label}: EPERM")
+            return
+        raise SystemExit(f"{label}: expected EPERM, got {error!r}")
+    finally:
+        sock.close()
+    raise SystemExit(f"{label}: sandbox unexpectedly allowed connection")
+
+
+denied("external TCP", socket.AF_INET, ("192.0.2.1", 9))
+denied("DNS resolver socket", socket.AF_UNIX, "/private/var/run/mDNSResponder")
+PY
+  then
+    echo "offline sandbox negative control failed" >&2
+    exit 1
+  fi
+fi
+
+sample_sockets >> "${SAMPLES}" 2>/dev/null &
 SAMPLER_PID=$!
 
-launch_shell "${SHELL_EXECUTABLE}"
+if [ -n "${SANDBOX_EXEC}" ]; then
+  launch_shell "${SANDBOX_EXEC}" -f "${SANDBOX_PROFILE}" "${SHELL_EXECUTABLE}"
+else
+  launch_shell "${SHELL_EXECUTABLE}"
+fi
 SHELL_PID=${LAUNCHED_PID}
 
 STATUS=$(query_status)
