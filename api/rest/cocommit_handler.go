@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/l33tdawg/sage/internal/embedding"
 	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/tx"
@@ -217,7 +218,7 @@ func (s *Server) handleCoCommitSubmit(w http.ResponseWriter, r *http.Request) {
 	// regenerate from raw content with the node's active provider. Hash-only
 	// envelopes cannot be embedded locally and remain queued for content repair.
 	if req.Content != "" && s.embedder != nil {
-		if emb, embedErr := s.embedder.Embed(r.Context(), req.Content); embedErr != nil {
+		if emb, embedErr := s.embedder.Embed(r.Context(), embedding.BoundInput(req.Content)); embedErr != nil {
 			s.logger.Warn().Err(embedErr).Msg("active embedding provider unavailable for co-commit; queued for repair")
 			req.Embedding = nil
 		} else {

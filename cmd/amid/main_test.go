@@ -114,6 +114,25 @@ func TestAMIDEmbeddingProviderRejectsSilentFallbacks(t *testing.T) {
 	}
 }
 
+func TestAMIDEmbeddingRepairSwitch(t *testing.T) {
+	t.Run("enabled by default", func(t *testing.T) {
+		t.Setenv("SAGE_EMBEDDING_REPAIR_ENABLED", "")
+		require.True(t, embeddingRepairEnabledFromEnv())
+	})
+	for _, raw := range []string{"1", "true", "yes", "on"} {
+		t.Run("enabled_"+raw, func(t *testing.T) {
+			t.Setenv("SAGE_EMBEDDING_REPAIR_ENABLED", raw)
+			require.True(t, embeddingRepairEnabledFromEnv())
+		})
+	}
+	for _, raw := range []string{"0", "false", "no", "off"} {
+		t.Run("disabled_"+raw, func(t *testing.T) {
+			t.Setenv("SAGE_EMBEDDING_REPAIR_ENABLED", raw)
+			require.False(t, embeddingRepairEnabledFromEnv())
+		})
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {

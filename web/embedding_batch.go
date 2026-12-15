@@ -63,6 +63,7 @@ func fillEmbeddingErrors(errs []error, from int, err error) {
 // embedBestEffort batches providers that support it and preserves an error for
 // every failed item so background jobs can continue deterministically.
 func embedBestEffort(ctx context.Context, provider Embedder, texts []string) ([][]float32, []error) {
+	texts = embedding.BoundInputs(texts)
 	vectors := make([][]float32, len(texts))
 	errs := make([]error, len(texts))
 	if batch, ok := provider.(embedding.BatchProvider); ok {

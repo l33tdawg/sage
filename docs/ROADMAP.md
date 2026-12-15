@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.2 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.3 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,16 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.3 release
+
+- Bound semantic embedding input to 1,024 Unicode code points for submit,
+  co-commit, direct embed, import and repair while preserving full stored
+  content.
+- Batch `amid` embedding repair, throttle retries of errored rows, coordinate
+  replicas with a PostgreSQL advisory lock, and add
+  `SAGE_EMBEDDING_REPAIR_ENABLED` as an explicit kill switch.
+- Keep app-v30 active; no consensus, chain-reset or data-migration change.
 
 ## v11.26.2 release
 

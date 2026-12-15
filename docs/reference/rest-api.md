@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.2. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.3. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -2454,7 +2454,7 @@ vault-backed. A foreign request or result is never automatically journaled,
 embedded, indexed as memory, written to Badger/AppHash, or treated as trusted
 instructions (`internal/store/sqlite.go:4772-4845`,
 `internal/store/pipeline_transport.go:92-176`,
-	`shouldAutoJournalPipeline`, `api/rest/pipe_handler.go:2168-2177`).
+	`shouldAutoJournalPipeline`, `api/rest/pipe_handler.go:2169-2178`).
 
 ### `POST /v1/pipe/resolve`
 

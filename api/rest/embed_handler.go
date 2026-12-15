@@ -98,7 +98,7 @@ func (s *Server) handleEmbed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	emb, err := s.embedder.Embed(r.Context(), req.Text)
+	emb, err := s.embedder.Embed(r.Context(), embedding.BoundInput(req.Text))
 	if err != nil {
 		s.logger.Error().Err(err).Msg("failed to generate embedding")
 		writeProblem(w, http.StatusServiceUnavailable, "Embedding unavailable",

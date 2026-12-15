@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.2`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.3`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,19 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.2 and earlier)</summary>
+<summary>Recent release notes (v11.26.3 and earlier)</summary>
+
+## What's New in v11.26.3
+
+Embedding repair is bounded across multi-replica deployments. Semantic
+embedding input is capped to the first 1,024 Unicode code points at submit,
+co-commit, direct embed, import and repair boundaries while stored content
+remains intact, preventing large audit or transcript records from occupying a
+CPU model for tens of seconds. `amid` batches repair calls, throttles retries of
+errored rows, coordinates with a PostgreSQL advisory lock so only one replica
+repairs at a time, and exposes `SAGE_EMBEDDING_REPAIR_ENABLED` as a kill switch
+(enabled by default; set `0` to pause). App-v30 and the consensus state machine
+are unchanged. Container: `ghcr.io/l33tdawg/sage:11.26.3`. SDK 11.26.3.
 
 ## What's New in v11.26.2
 
