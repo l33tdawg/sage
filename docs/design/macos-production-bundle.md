@@ -78,6 +78,12 @@ cannot masquerade as a still-running updater and strand rollback. Invocations
 from an older updater without `--pid-start` remain accepted and begin
 identity checking from the helper's first observation.
 
+`desktop/sage-shell/Cargo.toml` keeps the final release shell stripped while
+setting `[profile.release.build-override] strip = false`. This leaves host
+proc-macro dylibs intact for clean Rust 1.97.1/macOS 27 builds; stripping them
+can produce a malformed `LINKEDIT` string pool and fail the build before the
+shell exists.
+
 ## Update and migration contract
 
 The updater in [`web/update_darwin.go`](../../web/update_darwin.go) selects the
@@ -156,11 +162,9 @@ for both supported architectures:
 Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals, a
 production-layout `x86_64` rehearsal under Rosetta, and one Developer
 ID-signed-only arm64 `12.0.0-rc.1` layout/helper/lifecycle rehearsal plus a
-signed-only `x86_64` rehearsal under Rosetta. The x86_64 rehearsal is
-unstripped because of a local Rust 1.97.1/macOS 27.2.1 proc-macro dylib
-issue and is not production-packager or CI output. Neither signed-only
-rehearsal is notarized or stapled; both are rejected by Gatekeeper as
-`Unnotarized Developer ID`, so they do not satisfy installed Gatekeeper
-acceptance. The fully signed and notarized per-architecture candidate,
-current-updater acceptance on both CPUs, native Intel hardware, and
-tray-to-shell migration remain open.
+clean production-profile signed-only `x86_64` rehearsal under Rosetta from
+`789bec4d`. Neither signed-only rehearsal is notarized or stapled; both are
+rejected by Gatekeeper as `Unnotarized Developer ID`, so they do not satisfy
+installed Gatekeeper acceptance. The fully signed and notarized
+per-architecture candidate, current-updater acceptance on both CPUs, native
+Intel hardware, and tray-to-shell migration remain open.

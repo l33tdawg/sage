@@ -473,6 +473,20 @@ stapled ticket. This does not qualify native Intel hardware, Gatekeeper-launched
 installation, LaunchServices or deep links, the Swift v11 tray UI, the
 installed updater, VoiceOver, or human acceptance.
 
+**Clean production-profile x86_64 follow-up (December 16, 2026).** Commit
+`789bec4d` adds `[profile.release.build-override] strip = false`, keeping host
+proc-macro dylibs loadable while the final shell remains stripped. A fresh
+target built from `789bec4d` completed the x86_64 Tauri production-overlay
+build with the checked-in `strip = true` release profile, produced a
+3,482,560-byte signed shell, passed strict `codesign` on the app, DMG, and all
+three leaves, and again passed the published-v11.26.2-to-v12 runtime rehearsal
+under Rosetta: 2 → 3 → 3 → 3 → 2 tasks, app-v30, matching chain ID, task rows,
+and block 5 hash, with three distinct generations. Raw signed evidence:
+[`mac-signed-only-x86_64-v11.26.2-to-12.0.0-rc.1-789bec4d.json`](../desktop/cerebrum-v12/mac-signed-only-x86_64-v11.26.2-to-12.0.0-rc.1-789bec4d.json).
+Gatekeeper still rejects the app and DMG as `Unnotarized Developer ID`; native
+Intel hardware, Gatekeeper installation, LaunchServices, the installed
+updater, VoiceOver, and human acceptance remain open.
+
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
 `693c49eb157f7ef809bdb9af764918448ee7f7163df62e0df6508687bab020d0`)
