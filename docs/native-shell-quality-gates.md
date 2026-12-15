@@ -697,20 +697,28 @@ separate loopback ports for REST, HTTPS, RPC and P2P so a running personal
 node can keep its ports.
 
 Throughout, it **continuously samples** the internet sockets of every process
-running the exact staged shell executable or the exact bundled daemon path, and
-fails on any non-loopback endpoint. Sampling is continuous rather than a single
-end-state check because a one-shot check cannot see a transient boot-time
-request. Wildcard binds are reported as well as outbound connections. As
-everywhere else, processes are matched on absolute executable path, never name.
+running the exact staged shell executable or the exact bundled daemon path,
+the managed local model processes when enabled, and the WebKit XPC services
+that LaunchServices attributes to the application's exact display name. It
+fails on any non-loopback endpoint and requires at least one attributed
+`com.apple.WebKit.Networking` process to be observed. Sampling is continuous
+rather than a single end-state check because a one-shot check cannot see a
+transient boot-time request. Wildcard binds are reported as well as outbound
+connections. Shell, daemon and model processes are matched on absolute
+executable path; WebKit services require an exact LaunchServices owner-name
+match, never the generic `com.apple.WebKit` process name alone.
 
 Enforcement limit, stated plainly: when `sandbox-exec` is available, the
 harness wraps the shell and its daemon in a Seatbelt profile that denies
 `network-outbound` except loopback and the exact `run/shell-control.sock` Unix
 socket. It records a negative control showing external TCP and the
 `/private/var/run/mDNSResponder` socket both return `EPERM`, so outbound DNS and
-external connections are kernel-blocked for that process tree. WKWebView's
-network XPC processes do not inherit the shell profile, and the continuous
-socket sampler covers only the shell and daemon executable paths. If
+external connections are kernel-blocked for the shell, daemon and model
+processes. WKWebView's network XPC processes do not inherit the shell profile;
+they are attributed through LaunchServices and included in the 200 ms `lsof`
+socket sampler, which makes their traffic observable but not kernel-blocked.
+Because sampling is periodic rather than a syscall trace, a connection opened
+and closed entirely between samples can still escape the observer. If
 `sandbox-exec` is unavailable, the preflight records
 `kernel_egress_block: false` and falls back to the proxy sinkhole and sampling.
 
@@ -872,8 +880,9 @@ human/keyboard acceptance.
 
 This is managed-provisioning evidence, not v12/09 sign-off: the pack is not yet
 bundled, the signed installed candidate and native Intel path remain required,
-installed menu-picker acceptance is outstanding, and WKWebView XPC traffic remains
-outside the Seatbelt profile and socket sampler.
+installed menu-picker acceptance is outstanding, and that rehearsal did not
+sample WKWebView XPC traffic; the later December 16 sampler adds periodic
+observation, while kernel confinement remains open.
 
 **Complete real offline pack and native auto-provisioning (December 16, 2026).**
 The exact pinned `ollama-darwin.tgz` (129,037,451 bytes, SHA-256 `0c4f9238…`),
@@ -896,9 +905,9 @@ ephemeral import; only a live managed Ollama recorded by the SAGE home is refuse
 Raw details:
 [`mac-offline-pack-full-555591a4.json`](../desktop/cerebrum-v12/mac-offline-pack-full-555591a4.json).
 This remains unsigned preview-shell evidence: the complete pack is still not
-bundled in the notarized installed app, WKWebView XPC traffic remains outside the
-profile/sampler, and signed-installed, native Intel and human setup acceptance
-remain required for v12/09.
+bundled in the notarized installed app, that run predates LaunchServices-attributed
+WebKit XPC sampling, and signed-installed, native Intel and human setup acceptance
+remain required for v12/09 with WebKit kernel confinement still open.
 
 **Complete offline-pack managed-runtime rehearsal (December 16, 2026).** The
 macOS offline harness now accepts `SAGE_OFFLINE_PACK_DIR` and exercises the real
@@ -927,8 +936,9 @@ This closes the previously missing automatic pack-to-semantic-runtime rehearsal,
 but it is still unsigned preview-shell evidence: neither runtime nor the real
 pack is bundled in a signed installed app, the rendered WebKit surface and
 human keyboard/VoiceOver setup were not exercised, native Intel hardware remains
-unqualified, and WKWebView XPC traffic stays outside the Seatbelt profile and
-socket sampler. Those gates still block v12/09 sign-off.
+unqualified, and that run predates LaunchServices-attributed WebKit XPC
+sampling. Those gates, including WebKit kernel confinement, still block v12/09
+sign-off.
 
 **Offline-pack installed-artifact recovery (December 16, 2026).** A second
 isolated rehearsal closed an offline-recovery defect: the source-only install
@@ -1013,6 +1023,41 @@ and exact four-artifact listing all verified. Its extracted x86_64
 This supplies the native-Intel pack artifact, but native x86_64 SAGE
 provisioning/semantic recall on Intel hardware, the signed installed app,
 human picker/VoiceOver, and WKWebView containment remain open for v12/09.
+
+**LaunchServices-attributed WebKit XPC socket sampling (December 16, 2026).**
+The offline harness previously excluded WKWebView's out-of-process networking
+from its socket observer. It now maps the staged app's `CFBundleName` to the
+exact LaunchServices entries `<name> Networking`, `<name> Graphics and Media`,
+and `<name> Web Content`, excludes any same-name WebKit processes that existed
+before launch, records the attributed PIDs in `webkit-processes.txt`, and
+includes them in the same continuous 200 ms `lsof` sampling loop as the shell,
+daemon and managed models. A run fails if no attributed
+`com.apple.WebKit.Networking` process is observed.
+
+All three isolated unsigned 11.26.3 smoke runs passed with the kernel egress
+block active and all observed sockets loopback:
+
+- arm64 app from daemon commit `a953b89e`: 166 socket observations and three
+  attributed WebKit XPC processes; zero disallowed sockets.
+- x86_64 app under Rosetta from daemon commit `382e7fb2`: 177 socket
+  observations and three attributed WebKit XPC processes; zero disallowed
+  sockets.
+- arm64 app from daemon commit `70965293` with the complete extracted offline
+  pack: 977 socket observations across the shell, daemon, managed Ollama and
+  `llama-server`, plus three attributed WebKit XPC processes; zero disallowed
+  sockets and no use of the host's default `11434`/`8082` ports.
+
+No WebKit socket was open at a 200 ms sample instant in those idle-after-start
+runs. A simultaneous read-only probe during the existing passing
+`TestExplorerMacWebKit` regression confirmed that `lsof` sees WebKit
+Networking's live loopback TCP connections (`127.0.0.1:<ephemeral> ->
+127.0.0.1:54945`), so the sampler is not blind to that process class. Raw
+details:
+[`mac-offline-webkit-sampling-630aff24.json`](../desktop/cerebrum-v12/mac-offline-webkit-sampling-630aff24.json).
+This closes the harness visibility gap, not the full v12/09 gate: WebKit XPC
+traffic is observed periodically rather than kernel-confined, the exact signed
+installed candidate and native Intel hardware still require a pass, and the
+human menu-picker/VoiceOver checks remain open.
 
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code

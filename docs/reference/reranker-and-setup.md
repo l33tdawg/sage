@@ -366,8 +366,10 @@ services. `scripts/native-shell-macos-offline-smoke.sh` accepts
 offline profile.
 The offline pack is not embedded in the DMG yet, and the menu picker has not
 been qualified on an installed signed app, so v12/09 still requires packaging
-and installed UI acceptance, WKWebView egress containment, and signed installed
-acceptance.
+and installed UI acceptance, native Intel, signed installed acceptance, and
+kernel-level WebKit egress containment. The harness attributes WebKit XPC
+services through LaunchServices and periodically samples their internet
+sockets alongside the shell, daemon and managed models.
 
 ### Streaming protocol
 

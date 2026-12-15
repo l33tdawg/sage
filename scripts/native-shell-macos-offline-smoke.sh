@@ -9,8 +9,11 @@
 # and external TCP/UDP at the kernel. It also points every proxy variable at a
 # dead loopback port and continuously samples the shell's and daemon's own
 # internet sockets from launch through settle. WebKit XPC processes do not
-# inherit the shell profile and are outside the socket sampler; if
-# sandbox-exec is unavailable, the run records that it used sampling only.
+# inherit the shell profile; the harness attributes them to the exact app
+# display name reported by LaunchServices and continuously samples their
+# internet sockets as well. Sampling is periodic, not a syscall trace, so
+# sub-interval WebKit connections remain a stated limit. If sandbox-exec is
+# unavailable, the run records that it used sampling only.
 #
 # Optional real model-backed verification (both paths required together):
 #   SAGE_OFFLINE_EMBED_GGUF=/path/nomic-embed-text.gguf
@@ -159,6 +162,7 @@ SAGE_SMOKE_HOME="${SMOKE_ROOT}/home"
 DIAGNOSTICS="${SMOKE_ROOT}/diagnostics"
 SHELL_LOG="${DIAGNOSTICS}/shell.log"
 SAMPLES="${DIAGNOSTICS}/socket-samples.txt"
+WEBKIT_PROCESSES="${DIAGNOSTICS}/webkit-processes.txt"
 SANDBOX_PROFILE="${DIAGNOSTICS}/offline.sb"
 SANDBOX_EXEC=""
 if command -v sandbox-exec >/dev/null 2>&1; then
@@ -169,6 +173,7 @@ if [ "${OFFLINE_PACK_MODE:-false}" = true ]; then
   ln -s "${OFFLINE_PACK_DIR}" "${SAGE_SMOKE_HOME}/offline-pack"
 fi
 : > "${SAMPLES}"
+: > "${WEBKIT_PROCESSES}"
 
 TRACKED_PIDS=""
 SAMPLER_PID=""
@@ -1119,12 +1124,16 @@ PY
 }
 
 # Sample the internet sockets of every process running the exact staged shell
-# executable or the exact bundled daemon. Matching is on absolute executable
-# path, never on a process name.
+# executable or the exact bundled daemon, plus the WebKit XPC services that
+# LaunchServices attributes to this exact application display name. Process
+# matching never relies on the generic WebKit service name alone.
 sample_sockets() {
   exec python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" "${SAGE_SMOKE_HOME}" \
-    "${EMBED_SERVER_PID}" "${RERANK_SERVER_PID}" <<'PY'
+    "${EMBED_SERVER_PID}" "${RERANK_SERVER_PID}" "${WEBKIT_PROCESSES}" <<'PY'
 import os
+import pathlib
+import plistlib
+import re
 import signal
 import subprocess
 import sys
@@ -1141,34 +1150,115 @@ signal.signal(signal.SIGINT, stop)
 wanted = {sys.argv[1], sys.argv[2]}
 home_prefix = os.path.realpath(sys.argv[3]) + os.sep
 model_pids = {pid for pid in sys.argv[4:6] if pid}
-while True:
-    pids = []
-    try:
-        listing = subprocess.run(
-            ["ps", "-Ao", "pid=,comm="], capture_output=True, text=True, timeout=5
-        ).stdout
-        for line in listing.splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            pid, _, path = line.partition(" ")
-            executable = path.strip()
-            if pid.isdigit() and (
-                executable in wanted
-                or executable.startswith(home_prefix)
-                or pid in model_pids
-            ):
-                pids.append(pid)
-        if pids:
-            out = subprocess.run(
-                ["lsof", "-nP", "-a", "-i", "-p", ",".join(pids)],
-                capture_output=True, text=True, timeout=10
+webkit_log = sys.argv[6]
+
+
+def application_name():
+    executable = pathlib.Path(sys.argv[1]).resolve()
+    for parent in executable.parents:
+        if parent.suffix != ".app":
+            continue
+        plist_path = parent / "Contents" / "Info.plist"
+        try:
+            with plist_path.open("rb") as handle:
+                plist = plistlib.load(handle)
+            for key in ("CFBundleName", "CFBundleDisplayName"):
+                value = plist.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        except Exception:
+            pass
+        return parent.stem
+    return ""
+
+
+owner = application_name()
+WEBKIT_ROLE_NAMES = {
+    "com.apple.WebKit.Networking": "Networking",
+    "com.apple.WebKit.GPU": "Graphics and Media",
+    "com.apple.WebKit.WebContent": "Web Content",
+}
+entry_pattern = re.compile(r'^\d+\) "(.*?)" ASN:')
+bundle_pattern = re.compile(
+    r'^\s+bundleID="(com\.apple\.WebKit\.(?:Networking|GPU|WebContent))"'
+)
+pid_pattern = re.compile(r"^\s+pid = (\d+)")
+
+
+def discover_attributed_webkit():
+    found = {}
+    if not owner:
+        return found
+    listing = subprocess.run(
+        ["lsappinfo", "list"], capture_output=True, text=True, timeout=10
+    ).stdout
+    entry_name = None
+    bundle_id = None
+    for line in listing.splitlines():
+        entry = entry_pattern.match(line)
+        if entry:
+            entry_name = entry.group(1)
+            bundle_id = None
+            continue
+        bundle = bundle_pattern.match(line)
+        if bundle:
+            bundle_id = bundle.group(1)
+            continue
+        pid = pid_pattern.match(line)
+        if pid and entry_name and bundle_id:
+            role = WEBKIT_ROLE_NAMES.get(bundle_id)
+            if role and entry_name == f"{owner} {role}":
+                found[pid.group(1)] = (entry_name, bundle_id)
+    return found
+
+
+try:
+    baseline_webkit = set(discover_attributed_webkit())
+except Exception:
+    baseline_webkit = set()
+attributed_webkit = {}
+logged_webkit = set()
+with open(webkit_log, "w") as webkit_handle:
+    webkit_handle.flush()
+    while True:
+        pids = []
+        try:
+            for pid, (name, bundle_id) in discover_attributed_webkit().items():
+                if pid in baseline_webkit:
+                    continue
+                attributed_webkit[pid] = (name, bundle_id)
+                if pid not in logged_webkit:
+                    webkit_handle.write(f"{pid}\t{bundle_id}\t{name}\n")
+                    webkit_handle.flush()
+                    logged_webkit.add(pid)
+            listing = subprocess.run(
+                ["ps", "-Ao", "pid=,comm="], capture_output=True, text=True, timeout=5
             ).stdout
-            for line in out.splitlines()[1:]:
-                print(line, flush=True)
-    except Exception:
-        pass
-    time.sleep(0.2)
+            for line in listing.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                pid, _, path = line.partition(" ")
+                executable = path.strip()
+                if pid.isdigit() and (
+                    executable in wanted
+                    or executable.startswith(home_prefix)
+                    or pid in model_pids
+                ):
+                    pids.append(pid)
+            for pid in attributed_webkit:
+                if pid not in pids:
+                    pids.append(pid)
+            if pids:
+                out = subprocess.run(
+                    ["lsof", "-nP", "-a", "-i", "-p", ",".join(pids)],
+                    capture_output=True, text=True, timeout=10
+                ).stdout
+                for line in out.splitlines()[1:]:
+                    print(line, flush=True)
+        except Exception:
+            pass
+        time.sleep(0.2)
 PY
 }
 
@@ -1192,7 +1282,7 @@ launch_shell() {
   if [ -n "${SANDBOX_EXEC}" ]; then
     KERNEL_EGRESS_BLOCK=true
     NEGATIVE_CONTROL="external TCP + DNS resolver socket denied (EPERM)"
-    ENFORCEMENT="sandbox-exec kernel network-outbound block (loopback + exact shell-control socket allowed) + proxy sinkhole + continuous socket sampling"
+    ENFORCEMENT="sandbox-exec kernel network-outbound block for shell/daemon/models (loopback + exact shell-control socket allowed) + proxy sinkhole + continuous socket sampling of shell, daemon, models and LaunchServices-attributed WebKit XPC processes"
     {
       printf '(version 1)\n'
       printf '(allow default)\n'
@@ -1204,7 +1294,7 @@ launch_shell() {
   else
     KERNEL_EGRESS_BLOCK=false
     NEGATIVE_CONTROL="not run (sandbox-exec unavailable)"
-    ENFORCEMENT="proxy-sinkhole + continuous non-loopback socket sampling (sandbox-exec unavailable; no kernel egress block)"
+    ENFORCEMENT="proxy-sinkhole + continuous non-loopback socket sampling of shell, daemon, models and LaunchServices-attributed WebKit XPC processes (sandbox-exec unavailable; no kernel egress block)"
   fi
   printf '{\n'
   printf '  "schema": "dev.sage.native-shell.macos-offline/v1",\n'
@@ -1646,14 +1736,26 @@ kill -TERM "${SAMPLER_PID}" 2>/dev/null || true
 wait "${SAMPLER_PID}" 2>/dev/null || true
 SAMPLER_PID=""
 
-python3 - "${SAMPLES}" "${OFFLINE_PACK_MODE:-false}" <<'PY'
+python3 - "${SAMPLES}" "${OFFLINE_PACK_MODE:-false}" "${WEBKIT_PROCESSES}" <<'PY'
 import re
 import sys
 
 loopback = re.compile(r"^(?:127\.\d+\.\d+\.\d+|\[?::1\]?|localhost)$")
 offline_pack = sys.argv[2] == "true"
+webkit_pids = set()
+webkit_bundles = set()
+try:
+    with open(sys.argv[3]) as handle:
+        for line in handle:
+            fields = line.rstrip("\n").split("\t")
+            if len(fields) >= 2 and fields[0].isdigit():
+                webkit_pids.add(fields[0])
+                webkit_bundles.add(fields[1])
+except FileNotFoundError:
+    pass
 offenders = []
 seen = 0
+webkit_seen = 0
 with open(sys.argv[1]) as handle:
     for line in handle:
         line = line.rstrip("\n")
@@ -1668,6 +1770,9 @@ with open(sys.argv[1]) as handle:
         if not name:
             continue
         seen += 1
+        fields = line.split()
+        if len(fields) > 1 and fields[1] in webkit_pids:
+            webkit_seen += 1
         for endpoint in name.split("->"):
             endpoint = endpoint.strip()
             if not endpoint or endpoint == "*:*":
@@ -1691,6 +1796,11 @@ with open(sys.argv[1]) as handle:
 
 if not seen:
     raise SystemExit("offline sampler observed no sockets; cannot verify loopback startup")
+if "com.apple.WebKit.Networking" not in webkit_bundles:
+    raise SystemExit(
+        "offline sampler attributed no WebKit Networking XPC process; "
+        "cannot verify loopback confinement of the shell's browser networking"
+    )
 if offenders:
     print(f"native-shell made or exposed {len(offenders)} disallowed socket(s) while offline:", file=sys.stderr)
     for entry in sorted(set(offenders))[:20]:
@@ -1698,10 +1808,14 @@ if offenders:
     raise SystemExit(1)
 if offline_pack:
     print(
-        f"offline socket sampling clean: {seen} socket observations, all loopback on isolated managed ports"
+        f"offline socket sampling clean: {seen} socket observations, all loopback on isolated managed ports; "
+        f"{len(webkit_pids)} attributed WebKit XPC process(es), {webkit_seen} socket observation(s)"
     )
 else:
-    print(f"offline socket sampling clean: {seen} socket observations, all loopback")
+    print(
+        f"offline socket sampling clean: {seen} socket observations, all loopback; "
+        f"{len(webkit_pids)} attributed WebKit XPC process(es), {webkit_seen} socket observation(s)"
+    )
 PY
 
 stop_shell "${SHELL_PID}" "${SHELL_EXECUTABLE}"

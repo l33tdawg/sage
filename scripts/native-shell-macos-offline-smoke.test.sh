@@ -17,6 +17,13 @@ for required in \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'socket-samples.txt' \
+  'webkit-processes.txt' \
+  'lsappinfo' \
+  'discover_attributed_webkit' \
+  'baseline_webkit' \
+  'entry_name == f"{owner} {role}"' \
+  'com.apple.WebKit.Networking' \
+  'offline sampler attributed no WebKit Networking XPC process' \
   'sandbox-exec' \
   'kernel_egress_block' \
   'shell-control.sock' \
@@ -111,14 +118,20 @@ scenario=$1
 SAGE_SMOKE_HOME=$2
 SHELL_LOG=${SAGE_SMOKE_HOME}/shell.log
 SAMPLES=${SAGE_SMOKE_HOME}/socket-samples.txt
+WEBKIT_PROCESSES=${SAGE_SMOKE_HOME}/webkit-processes.txt
 EXIT_MARKER=${SAGE_SMOKE_HOME}/exit
 REST_PORT=0 RPC_PORT=0 P2P_PORT=0 TLS_PORT=0
 TRACKED_PIDS=""
 mkdir -p "${SAGE_SMOKE_HOME}"
 if [ "${scenario}" = unsampled ]; then
   : > "${SAMPLES}"
+  : > "${WEBKIT_PROCESSES}"
+elif [ "${scenario}" = no-webkit ]; then
+  echo "fixture TCP 127.0.0.1:5000 (LISTEN)" > "${SAMPLES}"
+  : > "${WEBKIT_PROCESSES}"
 else
   echo "fixture TCP 127.0.0.1:5000 (LISTEN)" > "${SAMPLES}"
+  printf '4242\tcom.apple.WebKit.Networking\tSAGE Networking\n' > "${WEBKIT_PROCESSES}"
 fi
 cleanup_children() {
   local pid
@@ -128,7 +141,7 @@ cleanup_children() {
   done
 }
 trap cleanup_children EXIT
-if [ "${scenario}" = alive ] || [ "${scenario}" = unsampled ]; then
+if [ "${scenario}" = alive ] || [ "${scenario}" = unsampled ] || [ "${scenario}" = no-webkit ]; then
   STUB_EXECUTABLE=/bin/sleep
   launch_shell /bin/sleep 30
 else
@@ -189,6 +202,15 @@ if bash "${fixture}/liveness.sh" unsampled "${fixture}/unsampled" >"${fixture}/e
 fi
 if ! grep -Fq 'observed no sockets' "${fixture}/empty.out"; then
   cat "${fixture}/empty.out" >&2
+  exit 1
+fi
+
+if bash "${fixture}/liveness.sh" no-webkit "${fixture}/no-webkit" >"${fixture}/no-webkit.out" 2>&1; then
+  echo "offline harness accepted a run without WebKit XPC attribution" >&2
+  exit 1
+fi
+if ! grep -Fq 'attributed no WebKit Networking XPC process' "${fixture}/no-webkit.out"; then
+  cat "${fixture}/no-webkit.out" >&2
   exit 1
 fi
 
