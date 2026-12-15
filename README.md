@@ -329,7 +329,12 @@ CPU model for tens of seconds. `amid` batches repair calls, throttles retries of
 errored rows, coordinates with a PostgreSQL advisory lock so only one replica
 repairs at a time, and exposes `SAGE_EMBEDDING_REPAIR_ENABLED` as a kill switch
 (enabled by default; set `0` to pause). App-v30 and the consensus state machine
-are unchanged. Container: `ghcr.io/l33tdawg/sage:11.26.3`. SDK 11.26.3.
+are unchanged. The Python SDK now accepts durable `MessageSendResponse`
+receipts (`retention=durable_until_handled`, `expires_at=None`). If the
+v11.26.1 SDK raised a missing-`expires_at` validation error, the durable send
+may already have succeeded: upgrade and retry the identical request under the
+same sender identity and the same idempotency key. Container:
+`ghcr.io/l33tdawg/sage:11.26.3`. SDK 11.26.3.
 
 ## What's New in v11.26.2
 

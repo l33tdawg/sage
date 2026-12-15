@@ -1059,8 +1059,8 @@ jobs:
           test "$(find dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
           python -m venv "${RUNNER_TEMP}/sage-wheel-smoke"
           "${RUNNER_TEMP}/sage-wheel-smoke/bin/pip" install dist/*.whl
-          "${RUNNER_TEMP}/sage-wheel-smoke/bin/python" -c \
-            "import sage_sdk; assert sage_sdk.__version__ == '${RELEASE_VERSION}'"
+          "${RUNNER_TEMP}/sage-wheel-smoke/bin/python" \
+            "${GITHUB_WORKSPACE}/scripts/verify-python-sdk-wheel.py" "${RELEASE_VERSION}"
 
       - name: Upload private Python package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

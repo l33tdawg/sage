@@ -511,11 +511,42 @@ test('manual release recovery checks out the immutable tag in every source job',
   );
 });
 
-test('wheel smoke installs declared runtime dependencies before importing the SDK', () => {
+test('wheel smoke installs declared runtime dependencies and verifies durable message receipts', () => {
   const pythonPackage = job('python-package');
   assert.doesNotMatch(pythonPackage, /--no-deps/);
   assert.match(pythonPackage, /sage-wheel-smoke\/bin\/pip" install dist\/\*\.whl/);
-  assert.match(pythonPackage, /import sage_sdk/);
+  assert.match(
+    pythonPackage,
+    /sage-wheel-smoke\/bin\/python" \\\n\s+"\$\{GITHUB_WORKSPACE\}\/scripts\/verify-python-sdk-wheel\.py" "\$\{RELEASE_VERSION\}"/,
+  );
+
+  const verifier = readFileSync(
+    new URL('../scripts/verify-python-sdk-wheel.py', import.meta.url),
+    'utf8',
+  );
+  const sdkReadme = readFileSync(new URL('../sdk/python/README.md', import.meta.url), 'utf8');
+  const upgrading = readFileSync(new URL('../docs/UPGRADING.md', import.meta.url), 'utf8');
+  const rootReadme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  for (const marker of [
+    'metadata.version(PACKAGE_NAME)',
+    'durable_until_handled',
+    'idempotent_replay',
+    'ValidationError',
+    'ambiguous lifetime accepted',
+  ]) {
+    assert.ok(verifier.includes(marker), `wheel verifier is missing marker: ${marker}`);
+  }
+  assert.match(sdkReadme, /retention="durable_until_handled"/);
+  assert.match(sdkReadme, /v11\.26\.1 SDK/);
+  assert.match(sdkReadme, /same\s+sender identity and the same idempotency key/);
+  assert.match(
+    upgrading,
+    /\| v11\.26\.3 \|[^\n]*`MessageSendResponse`[^\n]*same sender identity and the same idempotency key/,
+  );
+  assert.match(
+    rootReadme,
+    /## What's New in v11\.26\.3[\s\S]*`MessageSendResponse`[\s\S]*same sender identity and the same idempotency key/,
+  );
 });
 
 test('PR and main CI require the same v11.9 composite proofs as release', () => {

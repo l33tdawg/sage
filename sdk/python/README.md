@@ -465,6 +465,14 @@ for reply in client.pipe_results(limit=5).items:
     print(reply.pipe_id, reply.replied_by, reply.result)
 ```
 
+A durable send returns `retention="durable_until_handled"` with
+`expires_at=None`; a timed send returns an `expires_at` timestamp with
+`retention=None`. The v11.26.1 SDK required a timestamp even on a durable
+response, so its missing-`expires_at` validation error did not prove the send
+failed. Upgrade to this SDK and retry the identical request under the same
+sender identity and the same idempotency key. Compare `message_id` and
+`idempotent_replay`; creating a new key can enqueue a second copy.
+
 **Reading replies (v11.18.2).** `pipe_results()` is currently the only client
 method that returns a reply body, and it is scoped to the exact original
 sender. Attribute each body to `reply.replied_by` — the agent that actually
