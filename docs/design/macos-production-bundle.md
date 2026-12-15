@@ -151,6 +151,17 @@ identify `sage-shell` at the same version. A missing receipt or SBOM,
 Rosetta-translated runtime, mismatched hash/version, wrong team, or incomplete
 verification fails closed.
 
+[`.github/workflows/native-shell-promotion.yml`](../../.github/workflows/native-shell-promotion.yml)
+is the manual, protected-environment verification gate. It downloads the two
+private signed candidates from the candidate run and the installed-runtime
+evidence artifacts for arm64 and x86_64 from the qualification run, then calls
+[`scripts/record-native-shell-macos-promotion.py`](../../scripts/record-native-shell-macos-promotion.py).
+That recorder rejects missing, duplicate, or symlinked evidence, assembles the
+exact verifier layout, invokes the verifier with the requested release version,
+and writes a deterministic verification receipt only after the check passes.
+The workflow has read-only permissions, never publishes or promotes, and
+rejects any candidate/runtime evidence that disagrees with the requested tag.
+
 ## Required acceptance
 
 The contract is qualified only when the exact signed candidate has evidence

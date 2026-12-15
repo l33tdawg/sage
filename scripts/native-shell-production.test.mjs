@@ -9,6 +9,8 @@ const production = JSON.parse(read('desktop/sage-shell/tauri.production.conf.jso
 const contract = read('docs/design/macos-production-bundle.md');
 const packager = read('scripts/package-native-shell-macos-production.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
+const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
+const promotionRecorder = read('scripts/record-native-shell-macos-promotion.py');
 const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
 const cargoToml = read('desktop/sage-shell/Cargo.toml');
@@ -81,4 +83,30 @@ test('signed production workflow is manual, private, per-CPU, and publish-free',
   for (const match of productionWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
     assert.match(match[2], /^[0-9a-f]{40}$/, `${match[1]} must be pinned to an immutable commit`);
   }
+});
+
+test('manual macOS promotion gate binds exact signed candidates to installed runtime evidence', () => {
+  assert.match(promotionWorkflow, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(promotionWorkflow, /^  (push|pull_request):/m);
+  assert.match(promotionWorkflow, /permissions:\n  actions: read\n  contents: read/);
+  assert.match(promotionWorkflow, /environment: native-shell-production/);
+  assert.match(promotionWorkflow, /\[\[ "\$\{RELEASE_TAG\}" =~ \^v12/);
+  assert.match(promotionWorkflow, /native-shell-production-arm64-\$\{\{ inputs\.release_tag \}\}/);
+  assert.match(promotionWorkflow, /native-shell-production-x86_64-\$\{\{ inputs\.release_tag \}\}/);
+  assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.candidate_run_id \}\}/);
+  assert.match(promotionWorkflow, /name: \$\{\{ inputs\.runtime_arm64_artifact \}\}/);
+  assert.match(promotionWorkflow, /name: \$\{\{ inputs\.runtime_x86_64_artifact \}\}/);
+  assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.runtime_run_id \}\}/);
+  assert.match(
+    promotionWorkflow,
+    /scripts\/record-native-shell-macos-promotion\.py \\\n\s+incoming \\\n\s+promotion-output \\\n\s+"\$\{RELEASE_TAG\}" \\\n\s+"\$\{CANDIDATE_RUN_ID\}" \\\n\s+"\$\{RUNTIME_RUN_ID\}"/,
+  );
+  assert.match(promotionWorkflow, /native-shell-macos-promotion-verification-\$\{\{ inputs\.release_tag \}\}/);
+  assert.doesNotMatch(promotionWorkflow, /contents: write|gh release|action-gh-release|twine upload|docker push/);
+  for (const match of promotionWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
+    assert.match(match[2], /^[0-9a-f]{40}$/, `${match[1]} must be pinned to an immutable commit`);
+  }
+  assert.match(promotionRecorder, /verify-native-shell-macos-promotion\.py/);
+  assert.match(promotionRecorder, /"publishes_release": False/);
+  assert.match(promotionRecorder, /VERSION_RE/);
 });

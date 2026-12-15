@@ -2,7 +2,7 @@
 """Require complete signed and installed-runtime evidence before macOS promotion.
 
 usage:
-  verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root>
+  verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root> [expected-version]
 
 Layout:
   <signed-candidate-root>/<arm64|x86_64>/production-evidence.json
@@ -176,13 +176,18 @@ def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dic
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(
             "usage: verify-native-shell-macos-promotion.py "
-            "<signed-candidate-root> <runtime-evidence-root>"
+            "<signed-candidate-root> <runtime-evidence-root> [expected-version]"
         )
     candidate_root = pathlib.Path(sys.argv[1])
     runtime_root = pathlib.Path(sys.argv[2])
+    expected_version = None
+    if len(sys.argv) == 4:
+        expected_version = sys.argv[3].removeprefix("v")
+        if VERSION_RE.fullmatch(expected_version) is None:
+            fail(f"requested version is not a qualified 12.0.x release: {sys.argv[3]}")
     require(candidate_root.is_dir(), f"candidate root is unavailable: {candidate_root}")
     require(runtime_root.is_dir(), f"runtime evidence root is unavailable: {runtime_root}")
 
@@ -194,6 +199,11 @@ def main() -> int:
         candidates[arch] = candidate
     require(len(versions) == 1, "signed candidates disagree on release version")
     version = next(iter(versions))
+    if expected_version is not None:
+        require(
+            version == expected_version,
+            f"candidate version {version} does not match requested {expected_version}",
+        )
     for arch in ARCHES:
         validate_runtime(runtime_root, arch, version, candidates[arch])
 

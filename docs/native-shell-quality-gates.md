@@ -268,6 +268,30 @@ is updater-logic evidence only: the signed candidate, real current-updater
 acceptance on both CPUs, tray retirement, and native Intel hardware remain
 open.
 
+**Signed-candidate promotion evidence gate (December 16, 2026).** A new manual,
+protected-environment workflow
+([`.github/workflows/native-shell-promotion.yml`](../.github/workflows/native-shell-promotion.yml))
+requires the private signed arm64 and x86_64 candidate artifacts from the
+production build run plus their installed-runtime evidence artifacts from the
+qualification run. The workflow has only `actions: read` and `contents: read`;
+it downloads the four artifacts, rejects malformed tags/run IDs/artifact names,
+rejects missing, duplicate, or symlinked evidence, and invokes
+`scripts/record-native-shell-macos-promotion.py`. That recorder runs
+`scripts/verify-native-shell-macos-promotion.py` with the requested exact
+release version and writes `promotion-verification.json` only after candidate
+runtime hashes, native host architecture, SBOM, signing receipt, and DMG hash
+all match. The workflow uploads this receipt and never publishes or promotes a
+release.
+
+The verifier tests now cover a matching requested version, a malformed requested
+version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
+evidence; recorder tests exercise real nested artifact layouts and confirm the
+receipt contains both architectures' exact candidate and runtime hashes. All
+11 Python promotion tests and the production/release workflow contract tests
+pass. This is the executable evidence gate for the future signed/notarized
+candidate; the real candidate, native Intel hardware, Gatekeeper-installed
+acceptance, and human checks remain open.
+
 On the same date, Tauri 2.11.4 with `--no-sign` and the checked-in production
 overlay produced an unsigned `SAGE.app` containing `com.sage.brain`,
 `sage-shell`, `LSMinimumSystemVersion=12.0`, the `sage` URL scheme, and the
