@@ -275,6 +275,34 @@ bundled `Resources/binaries/sage-gui` daemon. The bundle verifier accepted the
 clean app copy. This was an overlay/layout check against the 11.26.1 base
 version, not a v12 signed candidate or a qualifying install.
 
+**Production-layout Intel rehearsal under translation (December 15, 2026).**
+From an isolated checkout of `c4bf84b0` with Cargo, Cargo.lock, Tauri and the
+bundled daemon all aligned to the disposable `12.0.0` rehearsal version,
+Tauri 2.11.4 produced an unsigned x86_64 `SAGE.app` with `com.sage.brain`,
+minimum macOS 12.0, the `sage` scheme, the x86_64 `Contents/Resources/binaries/sage-gui`,
+and the x86_64 `Contents/MacOS/sage-update-helper`. The bundle verifier
+accepted both the app and a locally assembled HFS+ DMG with the helper present.
+
+On the same arm64 M5 Max running macOS 27.2.1 (26B131),
+`scripts/native-shell-macos-runtime-smoke.sh` passed with
+`SAGE_CHECK_EXPLORER_BROWSER=1` and `SAGE_CHECK_EXPLORER_AX=1`. It installed
+the x86_64 pair under Rosetta and verified relaunch handoff, daemon survival,
+uninstall preservation, three distinct install/staged/reinstall generations,
+the embedded Chromium record-open path, the complete Accessibility practice
+data and sharing tours, saved display preferences, and task ownership after
+reinstall. The [raw evidence](../desktop/cerebrum-v12/mac-runtime-x86_64-c4bf84b0.json)
+records the host/pair architecture, OS and WebKit versions, generation IDs and
+checksums:
+
+- DMG SHA-256: `8f0ccfed45a557105824c50ca410ca13843a966dac6768e25acd27d85634709a`
+- Shell SHA-256: `f00cecbcd0c30901576594be65b3b37cf2a7cd34bcf57c7a90b5701c9078114d`
+- Daemon SHA-256: `1d7f64098273cfef49d25c5759a44fb14df955dcb0feebe666b8589972823bbc`
+- Update helper SHA-256: `25c210d8cc05cce4e10b18be81e9cb752cb0ed924e05b38fc7c36397af903312`
+
+This extends translated compatibility evidence to the production layout and
+helper. It is not native Intel hardware, a signed/notarized candidate,
+LaunchServices, installed updater acceptance or spoken VoiceOver.
+
 An isolated unsigned 11.26.1 production-layout app with the separately
 installed `sage-update-helper` also passed the DMG install, relaunch,
 uninstall-preservation, reinstall and generation checks, writing the new

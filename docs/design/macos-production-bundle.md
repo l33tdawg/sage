@@ -145,7 +145,7 @@ for both supported architectures:
 - one daemon only, with the exact daemon and helper signatures recorded;
 - native Intel execution, not Rosetta-translated rehearsal.
 
-Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals and an
-`x86_64` rehearsal under Rosetta. The signed candidate, current-updater
-acceptance on both CPUs, native Intel hardware, and tray-to-shell migration
-remain open.
+Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals and a
+production-layout `x86_64` rehearsal under Rosetta. The signed candidate,
+current-updater acceptance on both CPUs, native Intel hardware, and
+tray-to-shell migration remain open.
