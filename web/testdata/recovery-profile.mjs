@@ -31,6 +31,8 @@ function observe() {
           : state === "incompatible"
             ? "#browser-fallback"
             : null;
+      const action =
+        state === "dashboard-delayed" ? "#dashboard-delayed a" : fallback;
       const help =
         state === "retrying"
           ? "#retrying summary"
@@ -38,23 +40,27 @@ function observe() {
             ? "#locked summary"
             : state === "draining"
               ? "#draining p:last-of-type"
-              : fallback || "#support summary";
-      let fallbackReady = true;
-      if (fallback) {
-        const link = document.querySelector(fallback);
-        fallbackReady = false;
+              : action || "#support summary";
+      let actionReady = true;
+      if (action) {
+        const link = document.querySelector(action);
+        actionReady = false;
         if (link && !link.hidden && link.href) {
-          try {
-            const url = new URL(link.href);
-            fallbackReady =
-              ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
-              url.protocol === "http:" &&
-              url.pathname === "/ui/" &&
-              url.search === "" &&
-              url.hash === "" &&
-              visible(fallback);
-          } catch (_) {
-            fallbackReady = false;
+          if (fallback) {
+            try {
+              const url = new URL(link.href);
+              actionReady =
+                ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+                url.protocol === "http:" &&
+                url.pathname === "/ui/" &&
+                url.search === "" &&
+                url.hash === "" &&
+                visible(action);
+            } catch (_) {
+              actionReady = false;
+            }
+          } else {
+            actionReady = visible(action);
           }
         }
       }
@@ -63,10 +69,10 @@ function observe() {
         visible(heading) &&
         document.activeElement === document.querySelector(heading) &&
         visible(help) &&
-        fallbackReady
+        actionReady
       ) {
         await frame();
-        if (visible(heading) && visible(help) && fallbackReady) {
+        if (visible(heading) && visible(help) && actionReady) {
           reported = state;
           report(state);
         }

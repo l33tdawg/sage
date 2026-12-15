@@ -580,7 +580,6 @@ fn dashboard_destination(
         return Some(pinned_ui_url(pin, state.last_route.as_deref()));
     }
     if let DashboardLoad::Opening(start) = state.dashboard
-        && local.is_some()
         && now.duration_since(start) >= Duration::from_secs(10)
     {
         state.dashboard = DashboardLoad::AwaitingRetry;
@@ -852,12 +851,10 @@ mod tests {
             Some(destination.clone())
         );
         assert!(dashboard_destination(&mut state, &pin, false, Some(&connecting), now).is_none());
-        assert!(
-            dashboard_destination(&mut state, &pin, false, Some(&destination), later).is_none()
-        );
+        assert!(dashboard_destination(&mut state, &pin, false, Some(&destination), now).is_none());
         let help = recovery_url(RecoveryView::DashboardDelayed, None);
         assert_eq!(
-            dashboard_destination(&mut state, &pin, false, Some(&connecting), later),
+            dashboard_destination(&mut state, &pin, false, Some(&destination), later),
             Some(help.clone())
         );
         assert!(dashboard_destination(&mut state, &pin, false, Some(&help), later).is_none());
@@ -865,9 +862,13 @@ mod tests {
         retry.set_fragment(Some("retry-dashboard"));
         assert_eq!(
             dashboard_destination(&mut state, &pin, false, Some(&retry), later),
-            Some(destination)
+            Some(destination.clone())
         );
         assert!(dashboard_destination(&mut state, &pin, false, Some(&retry), later).is_none());
+        state.dashboard = DashboardLoad::Idle;
+        assert!(
+            dashboard_destination(&mut state, &pin, false, Some(&destination), later).is_none()
+        );
     }
 
     #[test]

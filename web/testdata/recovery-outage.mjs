@@ -10,7 +10,8 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,12 +23,20 @@ const shellFirst = scenario === "shell-first";
 const staleControl = scenario === "stale-control";
 const interruptedStartup = scenario === "interrupted-startup";
 const versionSkew = scenario === "version-skew";
+const incompatible = scenario === "incompatible";
+const locked = scenario === "locked";
+const draining = scenario === "draining";
+const dashboardDelayed = scenario === "dashboard-delayed";
 if (
   !dockFirst &&
   !shellFirst &&
   !staleControl &&
   !interruptedStartup &&
   !versionSkew &&
+  !incompatible &&
+  !locked &&
+  !draining &&
+  !dashboardDelayed &&
   !["automatic", "stop", "exhaust", "handoff", "coordinated"].includes(
     scenario,
   )
@@ -44,28 +53,60 @@ if (
   ).trim() !== "com.sage.recovery.profile"
 )
   throw Error("Expected the dedicated recovery profile build");
+const bundleVersion = execFileSync(
+  "plutil",
+  ["-extract", "CFBundleShortVersionString", "raw", contents + "/Info.plist"],
+  { encoding: "utf8" },
+).trim();
+const fakeView = versionSkew
+  ? "version-mismatch"
+  : incompatible
+    ? "incompatible"
+    : locked
+      ? "locked"
+      : draining
+        ? "draining"
+        : dashboardDelayed
+          ? "dashboard-delayed"
+          : null;
 const home = await mkdtemp("/private/tmp/sage-loss-");
 const sockets = [],
   groups = [];
 let fakeControl;
 let fakeControlRequests = 0;
+let blackHole;
 const controller = new AbortController();
 const stopped = Promise.withResolvers();
+stopped.promise.catch(() => {});
 const cancel = () => stopped.reject(Error("Interrupted"));
 let last = "launch",
   timer;
 const quitting = new Set();
+const stderrTails = new WeakMap();
 function launch(path, args, env, stdin = "ignore") {
   const child = spawn(path, args, {
     env,
     detached: true,
-    stdio: [stdin, "pipe", "ignore"],
+    stdio: [stdin, "pipe", "pipe"],
   });
   groups.push(child);
+  let stderrTail = "";
+  child.stderr.on("data", (chunk) => {
+    stderrTail = (stderrTail + chunk).slice(-2000);
+  });
+  child.stderr.on("error", () => {});
+  stderrTails.set(child, () => stderrTail.trim());
   child.once("error", stopped.reject);
-  child.once("exit", (code) => {
-    if (!quitting.has(child) || code !== 0)
-      stopped.reject(Error("Unexpected exit after " + last));
+  child.once("exit", (code, signal) => {
+    if (!quitting.has(child) || code !== 0) {
+      const stderr = stderrTails.get(child)?.();
+      stopped.reject(
+        Error(
+          `Unexpected exit after ${last} (code ${code ?? signal})` +
+            (stderr ? ": " + stderr : ""),
+        ),
+      );
+    }
   });
   return child;
 }
@@ -86,7 +127,7 @@ async function stop(child) {
 }
 try {
   for (let i = 0; i < 4; i++) {
-    const socket = createServer();
+    const socket = createNetServer();
     sockets.push(socket);
     socket.listen(0, "127.0.0.1");
     await once(socket, "listening");
@@ -123,22 +164,27 @@ sock.close()`,
     if (!(await stat(home + "/run/shell-control.sock")).isSocket())
       throw Error("Expected a stale control socket fixture");
   }
-  if (versionSkew) {
+  if (fakeView) {
     await mkdir(home + "/run", { recursive: true, mode: 0o700 });
     await chmod(home + "/run", 0o700);
+    const status = {
+      control_protocol: incompatible ? 2 : 1,
+      daemon_version: versionSkew ? "99.0.0" : bundleVersion,
+      api_schema: incompatible ? 2 : 1,
+      min_shell_protocol: 1,
+      max_shell_protocol: 1,
+      instance_generation: "A".repeat(43),
+      state: locked
+        ? "locked"
+        : draining
+          ? "draining"
+          : "ready",
+      ...(locked || draining ? {} : { ui_origin: "http://" + rest }),
+    };
     const response = Buffer.from(
-      JSON.stringify({
-        control_protocol: 1,
-        daemon_version: "99.0.0",
-        api_schema: 1,
-        min_shell_protocol: 1,
-        max_shell_protocol: 1,
-        instance_generation: "A".repeat(43),
-        state: "ready",
-        ui_origin: "http://" + rest,
-      }),
+      JSON.stringify(status),
     );
-    fakeControl = createServer((socket) => {
+    fakeControl = createNetServer((socket) => {
       let request = Buffer.alloc(0);
       let replied = false;
       socket.on("error", () => {});
@@ -177,6 +223,14 @@ sock.close()`,
       fakeControl.listen(home + "/run/shell-control.sock", resolve);
     });
     await chmod(home + "/run/shell-control.sock", 0o600);
+    if (dashboardDelayed) {
+      const port = Number(new URL("http://" + rest).port);
+      blackHole = createHttpServer(() => {});
+      await new Promise((resolve, reject) => {
+        blackHole.once("error", reject);
+        blackHole.listen(port, "127.0.0.1", resolve);
+      });
+    }
   }
   if (interruptedStartup) {
     await writeFile(home + "/preserve.sentinel", "interrupted-startup\n");
@@ -229,6 +283,7 @@ sock.close()`,
       "locked",
       "slow-start",
       "draining",
+      "dashboard-delayed",
     ].map((name) => [name, Promise.withResolvers()]),
   );
   process.once("SIGINT", cancel);
@@ -292,18 +347,23 @@ sock.close()`,
       throw Error("Unexpected relaunch");
   };
   measurements.scenario = scenario;
-  if (versionSkew) {
-    const shown = await wait("version-mismatch");
+  if (fakeView) {
+    const shown = await wait(fakeView);
     if (children().length)
-      throw Error("Shell launched a daemon against an incompatible service");
+      throw Error("Shell launched a daemon despite a staged live service");
     if (!fakeControlRequests)
-      throw Error("Shell did not query the incompatible control endpoint");
-    await stoppedCheck(3000);
+      throw Error("Shell did not query the staged control endpoint");
+    await stoppedCheck(dashboardDelayed ? 1000 : 3000);
     measurements.interruptions = [
-      {
-        state: "version-mismatch",
-        startToMismatchMs: Math.ceil(shown - start),
-      },
+      versionSkew
+        ? {
+            state: fakeView,
+            startToMismatchMs: Math.ceil(shown - start),
+          }
+        : {
+            state: fakeView,
+            startToHelpMs: Math.ceil(shown - start),
+          },
     ];
   } else if (interruptedStartup) {
     const pid = await waitForChild();
@@ -433,7 +493,7 @@ sock.close()`,
     }
   }
   const log = await readFile(home + "/logs/sage.log", "utf8").catch((error) => {
-    if ((dockFirst || versionSkew) && error.code === "ENOENT") return "";
+    if ((dockFirst || fakeView) && error.code === "ENOENT") return "";
     throw error;
   });
   measurements.launches =
@@ -450,10 +510,14 @@ sock.close()`,
     "stale-control": 1,
     "interrupted-startup": 1,
     "version-skew": 0,
+    incompatible: 0,
+    locked: 0,
+    draining: 0,
+    "dashboard-delayed": 0,
   };
   if (measurements.launches !== expectedLaunches[scenario])
     throw Error("Unexpected shell launch count");
-  if (!dockFirst && !versionSkew && measurements.startingMs === undefined)
+  if (!dockFirst && !fakeView && measurements.startingMs === undefined)
     throw Error("Missing initial recovery observation");
   if (
     scenario !== "stop" &&
@@ -465,6 +529,10 @@ sock.close()`,
   clearTimeout(timer);
   for (const s of sockets) if (s.listening) s.close();
   for (const child of groups) if (child.pid) await stop(child);
+  if (blackHole?.listening) {
+    blackHole.closeAllConnections?.();
+    await new Promise((resolve) => blackHole.close(resolve));
+  }
   if (fakeControl?.listening)
     await new Promise((resolve) => fakeControl.close(resolve));
   await rm(home, { recursive: true, force: true });
