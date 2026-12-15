@@ -487,6 +487,43 @@ Gatekeeper still rejects the app and DMG as `Unnotarized Developer ID`; native
 Intel hardware, Gatekeeper installation, LaunchServices, the installed
 updater, VoiceOver, and human acceptance remain open.
 
+**Cold-start and agent-scoped Search deep-link repair (December 16, 2026).**
+Commit `64970bdb` fixes two native-shell routing defects found while exercising
+LaunchServices directly. A cold `open -a ... -u "sage://..."` launch previously
+opened on Home because the startup URL event could arrive before the live
+`on_open_url` listener was registered; the shell now consumes the plugin's
+current startup URL before installing that listener. Separately,
+`sage://search/<agent>` had been queued as `/search/<agent>`, while CEREBRUM
+routes an agent-filtered Search through `#/search?agent=<id>`; the shell now
+emits that bounded query route and preserves only that narrow query shape
+across reattachment, while rejecting nested paths on other routes.
+
+The new `scripts/native-shell-macos-launchservices-smoke.sh` harness refuses
+`/Applications` apps and the production `com.sage.brain` identifier, copies a
+unique disposable bundle into a temporary directory, registers and then
+unregisters only that copy, launches it through `/usr/bin/open -a` with an
+isolated `SAGE_HOME` and loopback ports, and verifies the visible page and agent
+filter through Accessibility. It also steals focus before each warm launch,
+rejects an invalid route without navigation, checks one shell process, and
+SIGKILLs the exact socket-derived disposable daemon to confirm route
+restoration through supervision. Its contract test is wired into the native
+shell quality gate.
+
+A Developer ID-signed-only disposable arm64 `12.0.0-rc.1` candidate built from
+`64970bdb` with the production overlay and a temporary bundle identifier passed
+that rehearsal on macOS 27.2.1 (26B131): cold `sage://search/agent-cold`, warm
+Tasks, invalid `sage://admin/root` refusal, warm `sage://search/agent-warm`,
+`sage://explore`, warm `sage://search/agent-restart`, and the same filtered
+Search route after a supervised daemon restart with a new generation. Warm
+LaunchServices launches restored the original shell process as frontmost, and
+the Rust suite passed 28/28 with Clippy warnings denied. Raw details:
+[`mac-launchservices-v12.0.0-rc.1-64970bdb.json`](../desktop/cerebrum-v12/mac-launchservices-v12.0.0-rc.1-64970bdb.json).
+The candidate is not notarized or stapled, is rejected by Gatekeeper as
+`Unnotarized Developer ID`, and uses a temporary identity rather than
+`com.sage.brain`. This proves the routing repair and LaunchServices behavior on
+this host, not Gatekeeper-installed production acceptance, native Intel,
+VoiceOver, or the separate warm-window focus budget; those gates remain open.
+
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
 `693c49eb157f7ef809bdb9af764918448ee7f7163df62e0df6508687bab020d0`)

@@ -163,8 +163,15 @@ Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals, a
 production-layout `x86_64` rehearsal under Rosetta, and one Developer
 ID-signed-only arm64 `12.0.0-rc.1` layout/helper/lifecycle rehearsal plus a
 clean production-profile signed-only `x86_64` rehearsal under Rosetta from
-`789bec4d`. Neither signed-only rehearsal is notarized or stapled; both are
+`789bec4d`. A disposable Developer ID-signed-only arm64 `12.0.0-rc.1` candidate
+from `64970bdb` with a temporary bundle identifier also passed a direct
+LaunchServices rehearsal covering cold-start and warm deep links, agent-scoped
+Search, invalid-route refusal, repeated-launch focus, and route restoration
+after supervised daemon restart; see
+[`native-shell-quality-gates.md`](../native-shell-quality-gates.md).
+None of these signed-only rehearsals is notarized or stapled, and all are
 rejected by Gatekeeper as `Unnotarized Developer ID`, so they do not satisfy
 installed Gatekeeper acceptance. The fully signed and notarized
-per-architecture candidate, current-updater acceptance on both CPUs, native
-Intel hardware, and tray-to-shell migration remain open.
+per-architecture candidate, production-identity gatekeeper launch,
+current-updater acceptance on both CPUs, native Intel hardware, and
+tray-to-shell migration remain open.

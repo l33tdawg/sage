@@ -1,0 +1,133 @@
+{
+  "schema": "dev.sage.native-shell.macos-launchservices-result/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "64970bdbecdbe7119525b42226c33d1eb247e597",
+  "status": "passed",
+  "os_version": "27.2.1",
+  "os_build": "26B131",
+  "arch": "arm64",
+  "webkit_system_version": "22625.2.8.11.9",
+  "expected_version": "12.0.0-rc.1",
+  "bundle_identifier": "com.sage.launchprobe.20261216",
+  "url_scheme": "sage",
+  "app_codesign_valid": true,
+  "candidate": {
+    "version": "12.0.0-rc.1",
+    "architecture": "arm64",
+    "production_overlay": true,
+    "minimum_macos": "12.0",
+    "bundle_identifier": "com.sage.launchprobe.20261216",
+    "url_scheme": "sage",
+    "signing": {
+      "method": "Developer ID Application",
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "cdhash_full": "414694bf1e7393e91e56bc624882e17022f06df94acbdc23dd2c283a5b29c219",
+      "timestamp": "16 Dec 2026 at 02:08:12",
+      "hardened_runtime": true
+    },
+    "artifacts": {
+      "shell": {
+        "size_bytes": 3184576,
+        "sha256": "a5c598a63174bdeb48e4979f4483eb0b603dffd1c1a164cf8fc9e31005f57471"
+      },
+      "update_helper": {
+        "size_bytes": 29928784,
+        "sha256": "43f286ae878d0fedcf9f3281378bacb83103ae91e42fc99f47742490ea479c69"
+      },
+      "daemon": {
+        "size_bytes": 71799856,
+        "sha256": "d99ad3a0415c7f40407cb02af1e58d58878d43389fe47e9edf307b9360561402"
+      }
+    }
+  },
+  "notarization": {
+    "notarized": false,
+    "ticket_stapled": false,
+    "gatekeeper": "rejected: Unnotarized Developer ID"
+  },
+  "shell_sha256": "a5c598a63174bdeb48e4979f4483eb0b603dffd1c1a164cf8fc9e31005f57471",
+  "daemon_sha256": "d99ad3a0415c7f40407cb02af1e58d58878d43389fe47e9edf307b9360561402",
+  "single_shell_pid": 40601,
+  "daemon_restart": {
+    "before_pid": 40611,
+    "after_pid": 40671,
+    "before_generation": "H6nTWtRqyeAwk1HXTpnliZatAaNUrUJSdTJxkkeZ04E",
+    "after_generation": "XKccjsHPZjHEgyfQ6UGN0bCcgdOWIZ0zA_gIJj1MirQ"
+  },
+  "observations": [
+    {
+      "agent_filter": "agent-cold",
+      "frontmost": true,
+      "frontmost_pid": 40601,
+      "heading": "CEREBRUM - Search",
+      "mode": "route",
+      "pid": 40601
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 107.8856666572392,
+      "frontmost": true,
+      "heading": "CEREBRUM - Tasks",
+      "matched_ms": 351.691124989884,
+      "mode": "warm",
+      "pid": 40601,
+      "url": "sage://tasks"
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 103.49025001050904,
+      "frontmost": true,
+      "heading": "CEREBRUM - Tasks",
+      "matched_ms": 103.49025001050904,
+      "mode": "warm",
+      "pid": 40601,
+      "url": "sage://admin/root"
+    },
+    {
+      "agent_filter": "agent-warm",
+      "focused_ms": 105.91291665332392,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 295.6575416610576,
+      "mode": "warm",
+      "pid": 40601,
+      "url": "sage://search/agent-warm"
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 54.19733331655152,
+      "frontmost": true,
+      "heading": "CEREBRUM - Memory explorer",
+      "matched_ms": 299.3119166640099,
+      "mode": "warm",
+      "pid": 40601,
+      "url": "sage://explore"
+    },
+    {
+      "agent_filter": "agent-restart",
+      "focused_ms": 107.4885833368171,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 295.98833332420327,
+      "mode": "warm",
+      "pid": 40601,
+      "url": "sage://search/agent-restart"
+    },
+    {
+      "agent_filter": "agent-restart",
+      "frontmost": true,
+      "frontmost_pid": 40601,
+      "heading": "CEREBRUM - Search",
+      "mode": "route",
+      "pid": 40601
+    }
+  ],
+  "harness": {
+    "script": "scripts/native-shell-macos-launchservices-smoke.sh",
+    "accessibility_helper": "scripts/native-shell-macos-launchservices.swift",
+    "contract_test": "scripts/native-shell-macos-launchservices-smoke.test.sh",
+    "rust_tests_passed": 28
+  },
+  "limits": "This is a Developer ID-signed-only, arm64 disposable rehearsal built from 64970bdb with a temporary bundle identifier and a freshly built 12.0.0-rc.1 production-overlay pair. It does not install into /Applications, is not notarized or stapled, and is rejected by Gatekeeper as Unnotarized Developer ID. It verifies LaunchServices cold-start and warm deep-link delivery, the agent-scoped Search mapping, invalid-route refusal, repeated-launch focus, single-shell supervision, and route restoration after an exact SIGKILLed daemon was restarted on this host. It does not qualify the notarized production identity, Gatekeeper-launched installation, native Intel hardware, VoiceOver, or human acceptance."
+}
