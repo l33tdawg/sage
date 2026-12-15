@@ -389,43 +389,56 @@ new, but OS caches are not cleared. Neither measurement identifies the
 compositor’s first presented frame. An installed candidate, real input,
 and VoiceOver still need separate verification.
 
-**Current-checkout fourteen-scenario recovery recheck (December 15, 2026).**
-A disposable unsigned `com.sage.recovery.profile` build from `2848269b` on the
-same M5 Max, 128 GiB, macOS 27.2.1 (26B131) reran all fourteen
+**Current-checkout fifteen-scenario recovery recheck (December 15, 2026).**
+A disposable unsigned `com.sage.recovery.profile` build from `063f23c5` on the
+same M5 Max, 128 GiB, macOS 27.2.1 (26B131) reran all fifteen
 [`recovery-outage.mjs`](../../web/testdata/recovery-outage.mjs) scenarios.
 The instrumented shell SHA-256 was
-`d83ee07942583afa686cf9475486f546ad7cbff8fd3e01324e5f61fe6d887769`
+`0573a6516c3bfa8f785da399296ccb01b27fec95b0ef11ab049e9107a5b339fe`
 and the bundled daemon was
-`9471c2eed682f1b283c7c9f5680495a3ab2a708db2efae7506a5ffcbe369a8b2`.
-[Raw results](mac-recovery-2848269b.json) record the exact observer output:
+`cc30f992b0bda89fb8c540ba0dd78335e6ec06d90ec1131f33b88c29bdfbab71`
+(both `11.26.2` after merging mainline into this branch).
+[Raw results](mac-recovery-063f23c5.json) record the exact observer output:
 
 | Scenario | Starting screen | Initial Explorer | Recovery observations | Shell launches |
 | --- | ---: | ---: | --- | ---: |
-| `automatic` | 732 ms | 1,232 ms | Help 321 ms after crash; Explorer 2,623 ms after crash | 2 |
-| `stop` | 317 ms | 551 ms | Unavailable help 321 ms after SIGTERM; no restart for 3 s | 1 |
-| `exhaust` | 304 ms | 556 ms | Help 340 / 96 / 121 ms; Explorer 2,657 / 4,464 / 8,523 ms across three retries; `exhausted` help 116 ms and no fifth launch for 9 s | 4 |
-| `handoff` | 316 ms | 558 ms | Help 324 ms after crash; external replacement reached Explorer 609 ms after crash without a shell launch | 1 |
-| `coordinated` | 369 ms | 804 ms | Settings returned 651 ms after Explorer; restart kept the same child with a new session generation; later crash help 97 ms and Explorer 2,432 ms | 2 |
-| `dock-first` | 304 ms | 550 ms | Dock Stop showed unavailable help in 327 ms; Dock Start reached Explorer in 528 ms; 2 Dock launches | 0 |
-| `shell-first` | 322 ms | 814 ms | Quit Dock App Only left the same child, session and Explorer view intact; 1 window launch, 0 Dock launches | 1 |
-| `stale-control` | 439 ms | 832 ms | A stale user-owned control socket was replaced; one bundled daemon launched and Explorer opened | 1 |
-| `interrupted-startup` | 321 ms | — | The exact child was held before readiness and killed; focused `failed` help appeared 67 ms later, no replacement launched for 3.5 s, and the data sentinel survived | 1 |
-| `version-skew` | 300 ms | — | An incompatible service made the shell show focused `version-mismatch` help 366 ms after launch, with the validated `/ui/` browser fallback visible and no daemon launch for 3 s | 0 |
-| `incompatible` | 300 ms | — | An incompatible control protocol showed focused `incompatible` help 367 ms after launch, with the validated `/ui/` browser fallback visible and no daemon launch | 0 |
-| `locked` | 297 ms | — | The shell showed focused vault-locked instructions 379 ms after launch without starting a daemon | 0 |
-| `draining` | 341 ms | — | The shell showed focused draining guidance 392 ms after launch without starting a daemon | 0 |
-| `dashboard-delayed` | 309 ms | — | A ready service with an unresponsive HTTP UI showed focused delayed-dashboard help 10,525 ms after launch, with a visible retry link and no daemon launch | 0 |
+| `automatic` | 327 ms | 566 ms | Help 317 ms after crash; Explorer 2,654 ms after crash | 2 |
+| `stop` | 336 ms | 819 ms | Unavailable help 340 ms after SIGTERM; no restart for 3 s | 1 |
+| `exhaust` | 322 ms | 559 ms | Help 346 / 145 / 129 ms; Explorer 2,678 / 4,530 / 8,646 ms across three retries; `exhausted` help 126 ms and no fifth launch for 9 s | 4 |
+| `handoff` | 338 ms | 809 ms | Help 278 ms after crash; external replacement reached Explorer 613 ms after crash without a shell launch | 1 |
+| `coordinated` | 327 ms | 555 ms | Settings returned 658 ms after Explorer; restart kept the same child with a new session generation; later crash help 110 ms and Explorer 2,462 ms | 2 |
+| `dock-first` | 334 ms | 561 ms | Dock Stop showed unavailable help in 340 ms; Dock Start reached Explorer in 309 ms; 2 Dock launches | 0 |
+| `shell-first` | 390 ms | 865 ms | Quit Dock App Only left the same child, session and Explorer view intact; 1 window launch, 0 Dock launches | 1 |
+| `stale-control` | 351 ms | 567 ms | A stale user-owned control socket was replaced; one bundled daemon launched and Explorer opened | 1 |
+| `interrupted-startup` | 338 ms | — | The exact child was held before readiness and killed; focused `failed` help appeared 282 ms later, no replacement launched for 3.5 s, and the data sentinel survived | 1 |
+| `version-skew` | 321 ms | — | An incompatible service made the shell show focused `version-mismatch` help 388 ms after launch, with the validated `/ui/` browser fallback visible and no daemon launch for 3 s | 0 |
+| `incompatible` | 325 ms | — | An incompatible control protocol showed focused `incompatible` help 392 ms after launch, with the validated `/ui/` browser fallback visible and no daemon launch | 0 |
+| `locked` | 328 ms | — | A staged `locked` control state showed focused vault-locked instructions 378 ms after launch without starting a daemon | 0 |
+| `draining` | 322 ms | — | A staged `draining` state showed focused draining guidance 373 ms after launch without starting a daemon | 0 |
+| `dashboard-delayed` | — | — | A ready service with an unresponsive HTTP UI showed focused delayed-dashboard help 10,647 ms after launch, with a visible retry link and no daemon launch | 0 |
+| `real-locked` | 332 ms | — | A real encrypted daemon restarted without a passphrase, reported ready in 325 ms and stayed locked; the native shell showed the focused CEREBRUM unlock field in 481 ms, with one daemon for 3 s | 1 |
 
-All fourteen runs passed the runner's marker, route, process-ownership,
-launch-count and bounded-retry assertions. The `dashboard-delayed` run also
-reproduced a real shell bug: WebKit reports the requested target URL before a
-slow navigation commits, so the earlier local-document check suppressed help
-forever. `2848269b` removes that dependency; the shell now shows the focused
-10-second recovery action without starting another daemon.
+All fifteen runs passed the runner's marker, route, process-ownership,
+launch-count and bounded-retry assertions. The `real-locked` fixture generated
+its passphrase in memory, initialized a disposable vault through the isolated
+daemon, then discarded the process and temporary home; no passphrase or
+recovery key entered the evidence. The staged `locked` scenario separately
+verifies the shell's native recovery view when SSCP reports `locked`.
+
+The earlier `dashboard-delayed` run reproduced a real shell bug: WebKit reports
+the requested target URL before a slow navigation commits, so the previous
+local-document check suppressed help forever. `2848269b` removes that
+dependency; the shell now shows the focused 10-second recovery action without
+starting another daemon.
 
 This is a current-checkout rehearsal with unsigned disposable instrumentation,
 not evidence for the signed installed candidate, the installed Dock icon, real
 input or VoiceOver.
+
+**Earlier fourteen-scenario recovery recheck (December 15, 2026).** The
+pre-merge `2848269b` build recorded in
+[raw results](mac-recovery-2848269b.json) covered the ten cases above plus
+`incompatible`, `locked`, `draining` and the fixed `dashboard-delayed` path.
 
 **Earlier ten-scenario recovery recheck (December 15, 2026).** The disposable
 `6c076516` build recorded in
