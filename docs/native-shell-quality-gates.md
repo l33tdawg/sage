@@ -384,6 +384,24 @@ the reference; the node database and full archive contain neither the value nor
 the Secrets directory. This is a local synthetic-function check, not an
 interactive terminal walkthrough or an installed signed-app pass.
 
+**Installed encrypted layout rehearsal (December 15, 2026).** An isolated
+unsigned 11.26.1 production-overlay app from `c75b4b8c` with
+`sage-update-helper` installed in `Contents/MacOS` passed
+`SAGE_CHECK_EXPLORER_LOCK=1 SAGE_CHECK_EXPLORER_BROWSER=1` through the
+temporary DMG lifecycle. The harness opened the submitted task from Live
+activity, enabled encryption in the disposable profile, locked from task
+ownership, unlocked, reopened the original task by ID, and completed the
+reinstall journey with preserved state. The emitted `runtime-result.json`
+recorded DMG SHA-256
+`807e51f5d111f735d54162b7885c3446df11eced4d23dc9b56a892f309ac5f77`,
+shell SHA-256
+`013a624f69960d8b5422fba563a3d93334dc9fb12a01b7797779cf15d673bc3a`,
+and daemon SHA-256
+`b58ddadd4a30af42e2490e91436befcb6cd150b5ca7b26e5700da423008ec7b0`.
+The separate browser-only daemon lock journey also passed across restart.
+This remains unsigned temporary-layout evidence, not a signed installed
+candidate or VoiceOver pass.
+
 ### Offline startup (macOS)
 
 macOS additionally runs an offline startup smoke. It launches the shell with
