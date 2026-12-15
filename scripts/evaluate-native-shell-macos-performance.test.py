@@ -233,6 +233,7 @@ class PerformanceQualificationTest(unittest.TestCase):
             [400, 420, 400, 420, 400, 420],
         )
         self.assertEqual(receipt["baseline"]["mode"], "missing-recorded")
+        self.assertEqual(len(receipt["measurement_limits"]), 2)
         self.assertEqual(len(receipt["budgets"]), 9)
         self.assertTrue(all(row["pass"] for row in receipt["budgets"].values()))
         self.assertEqual(receipt["budgets"]["shell_rss_kib_p95"]["observed"], 120000)

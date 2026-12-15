@@ -1339,7 +1339,10 @@ handling. The protected promotion workflow now requires this evaluator to pass
 before it will record a receipt. This enforces the nine budgets without turning
 the current rehearsals into a pass: a complete raw bundle for the exact signed
 candidate is still missing, and minimized warm focus remains above its 500 ms
-budget pending product disposition.
+budget pending product disposition. The existing
+`atlas-native.mjs` navigation probe drives scripted DOM actions; the evaluator
+records that limit and does not treat its timings as proof of physical native
+input or display presentation.
 
 ### Warm window focus
 

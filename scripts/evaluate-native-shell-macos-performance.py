@@ -775,6 +775,14 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "regressions_over_10_percent": regressions,
         "undisposed_regressions": [item["metric"] for item in undisposed],
         "frame_pacing_gaps_over_100": max(per_run_gaps),
+        "measurement_limits": [
+            "The evaluator verifies the supplied navigation probe but does not itself "
+            "establish whether that probe used physical native input; the release "
+            "dossier must record that distinction.",
+            "Recovery timing uses the instrumented recovery profile. Candidate hash "
+            "binding proves which executable was tested, not Gatekeeper installation "
+            "or human accessibility acceptance.",
+        ],
         "details": {
             "process": process_results,
             "warm_focus": focus_results,
