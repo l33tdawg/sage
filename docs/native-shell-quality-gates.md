@@ -850,6 +850,15 @@ ten runs. The earlier concurrent-run timeout remains unexplained and is not
 cleared by a standalone pass. These are temporary WebKit and Chromium
 surfaces, not the installed signed app or spoken VoiceOver.
 
+On December 16, after the dialog-reconciliation and federation-map fixes in
+`22263b3c` and the semantic-recall routing fix in `06471e82`, the standalone
+native `TestExplorerMacTauri` journey passed in 50.87 seconds. It completed the
+full temporary Tauri/WebKit walkthrough, including registration step/back
+focus, source trails, map and federation controls, both `status=200 rows=0`
+sent-retention requests, off-map task recovery and return-focus checks. This
+is a native-engine regression pass, not the installed signed candidate,
+VoiceOver or real-user gates.
+
 With Playwright Chromium installed, run the same fixture journey headlessly with
 `go test ./web -tags=explorerchromium -run '^TestExplorerChromium$' -count=1 -v`.
 This checks the embedded app and handlers without a GUI; it does not satisfy the
