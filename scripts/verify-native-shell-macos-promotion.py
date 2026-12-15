@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Require complete signed and installed-runtime evidence before macOS promotion.
+
+usage:
+  verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root>
+
+Layout:
+  <signed-candidate-root>/<arm64|x86_64>/production-evidence.json
+  <signed-candidate-root>/<arm64|x86_64>/release-pair-{app,dmg}.json
+  <signed-candidate-root>/<arm64|x86_64>/<dmg file>
+  <runtime-evidence-root>/<arm64|x86_64>/runtime-result.json
+  <runtime-evidence-root>/<arm64|x86_64>/runtime-pair.json
+  <runtime-evidence-root>/<arm64|x86_64>/first-install.json
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import re
+import sys
+
+EXPECTED_TEAM_ID = "2N7GKZ8D8Z"
+EXPECTED_BUNDLE_ID = "com.sage.brain"
+EXPECTED_PRODUCT = "SAGE.app"
+EXPECTED_MINIMUM_MACOS = "12.0"
+ARCHES = {
+    "arm64": "aarch64-apple-darwin",
+    "x86_64": "x86_64-apple-darwin",
+}
+VERSION_RE = re.compile(
+    r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
+)
+
+
+def fail(message: str) -> None:
+    raise SystemExit(f"macOS promotion evidence rejected: {message}")
+
+
+def read_json(path: pathlib.Path) -> dict:
+    try:
+        value = json.loads(path.read_text())
+    except FileNotFoundError:
+        fail(f"missing required evidence: {path}")
+    except (OSError, json.JSONDecodeError) as error:
+        fail(f"cannot read evidence {path}: {error}")
+    if not isinstance(value, dict):
+        fail(f"evidence is not a JSON object: {path}")
+    return value
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        fail(message)
+
+
+def sha256_file(path: pathlib.Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def validate_candidate(root: pathlib.Path, arch: str, target: str) -> tuple[str, dict]:
+    directory = root / arch
+    evidence = read_json(directory / "production-evidence.json")
+    require(
+        evidence.get("schema") == "dev.sage.native-shell.macos-production/v1",
+        f"{arch}: unsupported production evidence schema",
+    )
+    version = evidence.get("version")
+    require(isinstance(version, str) and VERSION_RE.fullmatch(version) is not None,
+            f"{arch}: production version is not a qualified 12.0.x release")
+    require(evidence.get("target") == target, f"{arch}: candidate target mismatch")
+    require(evidence.get("architecture") == arch, f"{arch}: candidate architecture mismatch")
+    require(evidence.get("bundle_identifier") == EXPECTED_BUNDLE_ID,
+            f"{arch}: bundle identifier must be {EXPECTED_BUNDLE_ID}")
+    require(evidence.get("minimum_macos") == EXPECTED_MINIMUM_MACOS,
+            f"{arch}: minimum macOS must be {EXPECTED_MINIMUM_MACOS}")
+    require(evidence.get("team_id") == EXPECTED_TEAM_ID,
+            f"{arch}: signing team must be {EXPECTED_TEAM_ID}")
+    verified = evidence.get("verified")
+    require(isinstance(verified, dict) and
+            all(verified.get(key) is True for key in
+                ("codesign", "gatekeeper", "notarized", "stapled", "bundle_layout")),
+            f"{arch}: production verification receipt is incomplete")
+
+    artifact = evidence.get("shell_artifact")
+    require(isinstance(artifact, dict), f"{arch}: shell_artifact evidence is missing")
+    require(artifact.get("identifier") == EXPECTED_BUNDLE_ID,
+            f"{arch}: shell artifact identifier mismatch")
+    dmg_path = directory / str(artifact.get("package_path", ""))
+    require(dmg_path.name == artifact.get("package_path") and dmg_path.is_file(),
+            f"{arch}: signed DMG is missing from candidate directory")
+    require(dmg_path.stat().st_size == artifact.get("size_bytes"),
+            f"{arch}: signed DMG size does not match evidence")
+    require(sha256_file(dmg_path) == artifact.get("sha256"),
+            f"{arch}: signed DMG hash does not match evidence")
+
+    daemon = evidence.get("bundled_daemon")
+    helper = evidence.get("update_helper")
+    shell = evidence.get("shell_executable")
+    for label, record, identifier, package_path in (
+        ("shell", shell, EXPECTED_BUNDLE_ID, f"{EXPECTED_PRODUCT}/Contents/MacOS/sage-shell"),
+        ("daemon", daemon, "sage-gui", f"{EXPECTED_PRODUCT}/Contents/Resources/binaries/sage-gui"),
+        ("helper", helper, "sage-update-helper", f"{EXPECTED_PRODUCT}/Contents/MacOS/sage-update-helper"),
+    ):
+        require(isinstance(record, dict), f"{arch}: {label} evidence is missing")
+        require(record.get("identifier") == identifier, f"{arch}: {label} identifier mismatch")
+        require(record.get("package_path") == package_path,
+                f"{arch}: {label} package path mismatch")
+        require(re.fullmatch(r"[0-9a-f]{64}", str(record.get("sha256", ""))) is not None,
+                f"{arch}: {label} SHA-256 is malformed")
+        require(isinstance(record.get("size_bytes"), int) and record["size_bytes"] > 0,
+                f"{arch}: {label} size is invalid")
+
+    for kind, expected_sha in (
+        ("app", shell.get("sha256")),
+        ("dmg", artifact.get("sha256")),
+    ):
+        pair = read_json(directory / f"release-pair-{kind}.json")
+        require(pair.get("schema") == "dev.sage.native-shell.release-pair/v1",
+                f"{arch}: release-pair-{kind} schema mismatch")
+        require(pair.get("target") == target, f"{arch}: release-pair-{kind} target mismatch")
+        require(pair.get("build_version") == version,
+                f"{arch}: release-pair-{kind} version mismatch")
+        require(pair.get("bundled_daemon", {}).get("sha256") == daemon.get("sha256"),
+                f"{arch}: release-pair-{kind} daemon hash mismatch")
+        require(pair.get("update_helper", {}).get("sha256") == helper.get("sha256"),
+                f"{arch}: release-pair-{kind} helper hash mismatch")
+        require(pair.get("shell_artifact", {}).get("sha256") == expected_sha,
+                f"{arch}: release-pair-{kind} shell artifact hash mismatch")
+    return version, evidence
+
+
+def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dict) -> None:
+    directory = root / arch
+    result = read_json(directory / "runtime-result.json")
+    require(result.get("schema") == "dev.sage.native-shell.macos-runtime-result/v1",
+            f"{arch}: unsupported runtime result schema")
+    require(result.get("status") == "passed", f"{arch}: installed runtime did not pass")
+    require(result.get("version") == version, f"{arch}: installed runtime version mismatch")
+    require(result.get("host_arch") == arch, f"{arch}: runtime host was not native {arch}")
+    require(result.get("pair_arch") == arch, f"{arch}: installed pair architecture mismatch")
+
+    pair = read_json(directory / "runtime-pair.json")
+    require(pair.get("host_arch") == arch, f"{arch}: runtime-pair host architecture mismatch")
+    require(pair.get("pair_arch") == arch, f"{arch}: runtime-pair installed architecture mismatch")
+    require(pair.get("dmg_sha256") == candidate["shell_artifact"]["sha256"],
+            f"{arch}: runtime DMG hash does not match the signed candidate")
+    require(pair.get("shell_sha256") == candidate["shell_executable"]["sha256"],
+            f"{arch}: runtime shell hash does not match the signed candidate")
+    require(pair.get("daemon_sha256") == candidate["bundled_daemon"]["sha256"],
+            f"{arch}: runtime daemon hash does not match the signed candidate")
+
+    first = read_json(directory / "first-install.json")
+    status = first.get("status")
+    require(isinstance(status, dict), f"{arch}: first-install SSCP status is missing")
+    require(status.get("daemon_version") == version, f"{arch}: installed daemon version mismatch")
+    require(status.get("state") in {"ready", "degraded"},
+            f"{arch}: installed daemon was not renderable")
+    require(isinstance(first.get("daemon_pid"), int) and first["daemon_pid"] > 0,
+            f"{arch}: first-install daemon PID is missing")
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        raise SystemExit(
+            "usage: verify-native-shell-macos-promotion.py "
+            "<signed-candidate-root> <runtime-evidence-root>"
+        )
+    candidate_root = pathlib.Path(sys.argv[1])
+    runtime_root = pathlib.Path(sys.argv[2])
+    require(candidate_root.is_dir(), f"candidate root is unavailable: {candidate_root}")
+    require(runtime_root.is_dir(), f"runtime evidence root is unavailable: {runtime_root}")
+
+    versions = set()
+    candidates = {}
+    for arch, target in ARCHES.items():
+        version, candidate = validate_candidate(candidate_root, arch, target)
+        versions.add(version)
+        candidates[arch] = candidate
+    require(len(versions) == 1, "signed candidates disagree on release version")
+    version = next(iter(versions))
+    for arch in ARCHES:
+        validate_runtime(runtime_root, arch, version, candidates[arch])
+
+    print(f"macOS promotion evidence verified for SAGE {version}: arm64 and native x86_64")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

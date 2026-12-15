@@ -25,6 +25,8 @@ on:
       - "scripts/tauri-appimage-tools.sha256"
       - "scripts/verify-native-shell-bundle.sh"
       - "scripts/verify-native-shell-bundle.test.sh"
+      - "scripts/verify-native-shell-macos-promotion.py"
+      - "scripts/verify-native-shell-macos-promotion.test.py"
       - "scripts/native-shell-linux-runtime-smoke.sh"
       - "scripts/native-shell-linux-runtime-smoke.test.sh"
       - "scripts/native-shell-macos-runtime-smoke.sh"
@@ -64,6 +66,8 @@ on:
       - "scripts/tauri-appimage-tools.sha256"
       - "scripts/verify-native-shell-bundle.sh"
       - "scripts/verify-native-shell-bundle.test.sh"
+      - "scripts/verify-native-shell-macos-promotion.py"
+      - "scripts/verify-native-shell-macos-promotion.test.py"
       - "scripts/native-shell-linux-runtime-smoke.sh"
       - "scripts/native-shell-linux-runtime-smoke.test.sh"
       - "scripts/native-shell-macos-runtime-smoke.sh"
@@ -337,6 +341,7 @@ jobs:
       - name: Gate records are published
         run: |
           node --test scripts/native-shell-production.test.mjs
+          python3 scripts/verify-native-shell-macos-promotion.test.py
           scripts/verify-native-shell-bundle.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh
           scripts/native-shell-macos-runtime-smoke.test.sh

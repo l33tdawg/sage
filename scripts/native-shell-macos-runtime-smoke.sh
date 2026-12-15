@@ -754,4 +754,31 @@ if [ -f "${SHELL_LOG}" ]; then
   tail -n 400 "${SHELL_LOG}" > "${DIAGNOSTICS}/shell-tail.log"
 fi
 
+python3 - "$DIAGNOSTICS/runtime-result.json" "$EXPECTED_VERSION" "$HOST_ARCH" "$SHELL_ARCH" \
+  "$DMG_HASH" "$SHELL_HASH" "$DAEMON_HASH" \
+  "$FIRST_GENERATION" "$STAGED_GENERATION" "$REINSTALLED_GENERATION" <<'PYRESULT'
+import json
+import pathlib
+import sys
+
+(output, version, host_arch, pair_arch, dmg_sha256, shell_sha256, daemon_sha256,
+ install_generation, staged_generation, reinstall_generation) = sys.argv[1:]
+record = {
+    "schema": "dev.sage.native-shell.macos-runtime-result/v1",
+    "status": "passed",
+    "version": version,
+    "host_arch": host_arch,
+    "pair_arch": pair_arch,
+    "dmg_sha256": dmg_sha256,
+    "shell_sha256": shell_sha256,
+    "daemon_sha256": daemon_sha256,
+    "generations": {
+        "install": install_generation,
+        "staged": staged_generation,
+        "reinstall": reinstall_generation,
+    },
+}
+pathlib.Path(output).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+PYRESULT
+
 echo "native-shell macOS installed runtime smoke passed dmg=${FIRST_GENERATION} app=${STAGED_GENERATION} reinstall=${REINSTALLED_GENERATION}"

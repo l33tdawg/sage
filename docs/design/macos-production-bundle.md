@@ -121,6 +121,14 @@ tag, imports the Developer ID certificate into an ephemeral keychain, builds
 and verifies both signed DMGs, generates an SBOM, uploads private qualification
 artifacts, and never publishes or promotes a release.
 
+The runtime smoke writes `runtime-result.json` only after its full install,
+relaunch, uninstall, reinstall, and rollback sequence passes.
+[`scripts/verify-native-shell-macos-promotion.py`](../../scripts/verify-native-shell-macos-promotion.py)
+cross-checks both architectures' signed candidate evidence against those
+runtime receipts, including exact DMG, shell, and daemon SHA-256 values and
+native host architecture. A missing receipt, Rosetta-translated runtime,
+mismatched hash/version, wrong team, or incomplete verification fails closed.
+
 ## Required acceptance
 
 The contract is qualified only when the exact signed candidate has evidence
