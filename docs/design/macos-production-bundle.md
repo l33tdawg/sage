@@ -70,6 +70,14 @@ Update state remains outside the signed bundle, beside `SAGE.app`:
 `.update-pending`, `.update-old`, `.update-started`, and `.update-helper`.
 Nothing inside the signed bundle is edited in place.
 
+The detached `sage-update-helper` binds its watch to both the updater PID and
+that process's kernel start identity, passed by the current updater as the
+private `--pid-start SEC:USEC` argument. The helper treats a zombie or a PID
+whose start identity changed as the old process being gone, so PID reuse
+cannot masquerade as a still-running updater and strand rollback. Invocations
+from an older updater without `--pid-start` remain accepted and begin
+identity checking from the helper's first observation.
+
 ## Update and migration contract
 
 The updater in [`web/update_darwin.go`](../../web/update_darwin.go) selects the

@@ -13,22 +13,40 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/updateprocess"
 	"github.com/l33tdawg/sage/web"
 )
 
 const replacementStartupGrace = 30 * time.Second
+const helperPollInterval = 250 * time.Millisecond
+
+type updateWatcher struct {
+	pid           int
+	execPath      string
+	bundle        string
+	startupMarker string
+	expected      *updateprocess.Identity
+	grace         time.Duration
+	poll          time.Duration
+	lookup        updateprocess.LookupFunc
+	rollback      func(string) (bool, error)
+	relaunch      func(string) error
+	startupExists func(string) (bool, error)
+	sleep         func(time.Duration)
+	now           func() time.Time
+}
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "watch" {
-		fmt.Fprintln(os.Stderr, "usage: sage-update-helper watch --pid PID --exec PATH")
+		fmt.Fprintln(os.Stderr, "usage: sage-update-helper watch --pid PID --exec PATH [--pid-start SEC:USEC]")
 		os.Exit(2)
 	}
 	flags := flag.NewFlagSet("watch", flag.ContinueOnError)
 	pid := flags.Int("pid", 0, "process ID being replaced")
 	execPath := flags.String("exec", "", "installed sage-gui path")
+	pidStart := flags.String("pid-start", "", "updater process start identity SEC:USEC")
 	if err := flags.Parse(os.Args[2:]); err != nil || *pid < 2 || *execPath == "" || !filepath.IsAbs(*execPath) {
 		os.Exit(2)
 	}
@@ -38,39 +56,112 @@ func main() {
 	if !ok {
 		os.Exit(2)
 	}
-	startupMarker := bundle + ".update-started"
-	for {
-		if _, err := os.Lstat(startupMarker); err == nil {
-			return
-		} else if !os.IsNotExist(err) {
-			return
+	var expected *updateprocess.Identity
+	if *pidStart != "" {
+		identity, err := updateprocess.Parse(*pidStart)
+		if err != nil {
+			os.Exit(2)
 		}
-		if err := syscall.Kill(*pid, 0); err == nil || errors.Is(err, syscall.EPERM) {
-			time.Sleep(250 * time.Millisecond)
-			continue
+		expected = &identity
+	} else {
+		// Older updaters do not pass --pid-start. Preserve that invocation while
+		// checking identity from the helper's first observation onward.
+		identity, err := updateprocess.Lookup(*pid)
+		if err == nil {
+			expected = &identity
+		} else if !errors.Is(err, updateprocess.ErrGone) {
+			os.Exit(1)
+		}
+	}
+	startupMarker := bundle + ".update-started"
+	watcher := updateWatcher{
+		pid:           *pid,
+		execPath:      filepath.Clean(*execPath),
+		bundle:        bundle,
+		startupMarker: startupMarker,
+		expected:      expected,
+		grace:         replacementStartupGrace,
+		poll:          helperPollInterval,
+		lookup:        updateprocess.Lookup,
+		rollback:      web.RollbackPendingUpdate,
+		relaunch: func(bundle string) error {
+			// Deliberately not exec.CommandContext: this launcher must outlive the
+			// caller, which is exiting precisely so the bundle can be replaced.
+			// Binding it to a context would kill the relaunch mid-update.
+			//nolint:noctx // must outlive the caller, which is exiting to let the bundle be replaced
+			return exec.Command("/usr/bin/open", bundle).Start() // #nosec G204 -- fixed launcher and derived app path
+		},
+		startupExists: startupMarkerExists,
+		sleep:         time.Sleep,
+		now:           time.Now,
+	}
+	if err := watcher.run(); err != nil {
+		os.Exit(1)
+	}
+}
+
+func (w updateWatcher) run() error {
+	for {
+		exists, err := w.startupExists(w.startupMarker)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+		if w.expected != nil {
+			alive, err := updaterStillRunning(w.pid, *w.expected, w.lookup)
+			if err != nil {
+				return fmt.Errorf("verify updater process: %w", err)
+			}
+			if alive {
+				w.sleep(w.poll)
+				continue
+			}
 		}
 		// The replacement cannot create its startup marker until the old process
 		// releases the single-instance lock and launchd/the tray starts the new app.
 		// Give that normal handoff a bounded window before deciding launch failed.
-		deadline := time.Now().Add(replacementStartupGrace)
-		for time.Now().Before(deadline) {
-			if _, err := os.Lstat(startupMarker); err == nil {
-				return
-			} else if !os.IsNotExist(err) {
-				return
+		deadline := w.now().Add(w.grace)
+		for {
+			exists, err := w.startupExists(w.startupMarker)
+			if err != nil {
+				return err
 			}
-			time.Sleep(250 * time.Millisecond)
+			if exists {
+				return nil
+			}
+			if !w.now().Before(deadline) {
+				break
+			}
+			w.sleep(w.poll)
 		}
-		rolledBack, err := web.RollbackPendingUpdate(*execPath)
+		rolledBack, err := w.rollback(w.execPath)
 		if err != nil || !rolledBack {
-			return
+			return err
 		}
-		// Deliberately not exec.CommandContext: this launcher must outlive the
-		// caller, which is exiting precisely so the bundle can be replaced.
-		// Binding it to a context would kill the relaunch mid-update.
-		//nolint:noctx // must outlive the caller, which is exiting to let the bundle be replaced
-		_ = exec.Command("/usr/bin/open", bundle).Start() // #nosec G204 -- fixed launcher and derived app path
-		return
+		return w.relaunch(w.bundle)
+	}
+}
+
+func updaterStillRunning(pid int, expected updateprocess.Identity, lookup updateprocess.LookupFunc) (bool, error) {
+	current, err := lookup(pid)
+	if errors.Is(err, updateprocess.ErrGone) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return current == expected, nil
+}
+
+func startupMarkerExists(path string) (bool, error) {
+	if _, err := os.Lstat(path); err == nil {
+		return true, nil
+	} else if os.IsNotExist(err) {
+		return false, nil
+	} else {
+		return false, err
 	}
 }
 

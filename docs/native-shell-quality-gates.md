@@ -1002,6 +1002,15 @@ on both CPUs still needs LaunchServices/deep links, installed disk-full,
 failed/interrupted update, safe rollback, signed uninstall/reinstall
 preservation, a real browser-fallback click, and keyboard/VoiceOver evidence.
 
+On December 16, the detached macOS update helper was hardened to bind its
+watch to the updater's kernel start identity as well as its numeric PID.
+Zombies and reused PIDs are treated as the old updater being gone, while an
+in-place `exec` that preserves the PID still hands off when the replacement
+writes its startup marker. Focused helper and update/rollback tests pass on
+arm64 and for the `x86_64` test binary under Rosetta. This closes the
+recovery-owner PID-reuse defect; it does not substitute for signed installed
+Gatekeeper update/rollback acceptance on both CPUs.
+
 The initial macOS candidate POC selected Tauri at 142,544 KiB settled RSS with
 a 14,586,400-byte executable. The promoted attach/recovery foundation then
 built to 3,847,408 bytes and measured 128,448 KiB RSS. These are selection and

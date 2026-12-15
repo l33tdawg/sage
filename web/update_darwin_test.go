@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/l33tdawg/sage/internal/updateprocess"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -147,6 +148,19 @@ func TestNativeShellBundleSiblingMarkers(t *testing.T) {
 	require.Equal(t, bundle+pendingUpdateSuffix, platformPendingUpdateMarker(execPath))
 	require.Equal(t, bundle+".update-started", pendingAppStartupMarker(execPath))
 	require.Equal(t, bundle+".update-helper", pendingAppExternalHelper(execPath))
+}
+
+func TestPendingUpdateHelperArgsBindUpdaterStartIdentity(t *testing.T) {
+	execPath := "/Applications/SAGE.app/Contents/Resources/binaries/sage-gui"
+	require.Equal(t, []string{
+		"watch",
+		"--pid", "4242",
+		"--exec", execPath,
+		"--pid-start", "1797353405:123456",
+	}, pendingUpdateHelperArgs(4242, execPath, updateprocess.Identity{
+		Sec:  1_797_353_405,
+		Usec: 123_456,
+	}))
 }
 
 func TestRequireRealDirectoryRejectsBundleSymlink(t *testing.T) {
