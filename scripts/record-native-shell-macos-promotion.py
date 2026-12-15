@@ -4,17 +4,20 @@
 usage:
   record-native-shell-macos-promotion.py \
     <incoming-dir> <output-dir> <release-tag> <candidate-run-id> <runtime-run-id> \
-    <runtime-arm64-artifact> <runtime-x86_64-artifact>
+    <runtime-arm64-artifact> <runtime-x86_64-artifact> <performance-run-id> \
+    <performance-artifact>
 
 The incoming directory has the layout written by the manual promotion workflow:
   incoming/candidate/<arch>/**/production-evidence.json
   incoming/runtime/<arch>/**/runtime-result.json
+  incoming/performance/**/qualification.json
 
 The script rejects missing, duplicate, or symlinked evidence, copies each exact
 evidence directory into the layout required by
-verify-native-shell-macos-promotion.py, runs that verifier with the requested
-release version, and writes a deterministic verification receipt only after
-the verifier succeeds. It never publishes or promotes a release.
+verify-native-shell-macos-promotion.py, runs the nine-budget performance
+evaluator with the requested release version, and writes deterministic
+verification receipts only after every gate succeeds. It never publishes or
+promotes a release.
 """
 
 from __future__ import annotations
@@ -47,9 +50,12 @@ def sha256(path: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
-def assemble(incoming: pathlib.Path, output: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+def assemble(
+    incoming: pathlib.Path, output: pathlib.Path
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
     candidate_root = output / "signed-candidate"
     runtime_root = output / "runtime-evidence"
+    performance_root = output / "performance-evidence"
     for arch in ARCHES:
         for kind, filename, destination_root in (
             ("candidate", "production-evidence.json", candidate_root),
@@ -72,7 +78,23 @@ def assemble(incoming: pathlib.Path, output: pathlib.Path) -> tuple[pathlib.Path
                 fail(f"duplicate assembled evidence directory: {destination}")
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(source.parent, destination)
-    return candidate_root, runtime_root
+
+    performance_source_root = incoming / "performance"
+    if performance_source_root.is_symlink() or not performance_source_root.is_dir():
+        fail(f"performance: downloaded artifact directory is missing: {performance_source_root}")
+    matches = list(performance_source_root.rglob("qualification.json"))
+    if len(matches) != 1:
+        fail(f"performance: expected exactly one qualification.json, found {len(matches)}")
+    source = matches[0]
+    if source.is_symlink() or not source.is_file():
+        fail("performance: qualification.json must be a regular file")
+    for entry in source.parent.rglob("*"):
+        if entry.is_symlink():
+            fail(f"performance: evidence contains an unsupported symlink: {entry}")
+    if performance_root.exists():
+        fail(f"duplicate assembled performance directory: {performance_root}")
+    shutil.copytree(source.parent, performance_root)
+    return candidate_root, runtime_root, performance_root
 
 
 def write_receipt(
@@ -82,6 +104,9 @@ def write_receipt(
     candidate_run_id: int,
     runtime_run_id: int,
     runtime_artifacts: dict[str, str],
+    performance_run_id: int,
+    performance_artifact: str,
+    performance: dict,
 ) -> pathlib.Path:
     architectures = {}
     for arch in ARCHES:
@@ -107,6 +132,22 @@ def write_receipt(
         "candidate_run_id": candidate_run_id,
         "runtime_run_id": runtime_run_id,
         "runtime_artifacts": runtime_artifacts,
+        "performance_run_id": performance_run_id,
+        "performance_artifact": performance_artifact,
+        "performance": {
+            "arch": performance["arch"],
+            "shell_sha256": performance["candidate"]["shell_sha256"],
+            "daemon_sha256": performance["candidate"]["daemon_sha256"],
+            "runs": performance["runs"],
+            "workload": performance["workload"],
+            "baseline": performance["baseline"],
+            "qualification_sha256": sha256(
+                output / "performance-evidence" / "qualification.json"
+            ),
+            "verification_sha256": sha256(
+                output / "performance-verification.json"
+            ),
+        },
         "architectures": architectures,
         "verification": {
             "exact_release_match": True,
@@ -114,6 +155,7 @@ def write_receipt(
             "candidate_runtime_hash_match": True,
             "signed_evidence_complete": True,
             "sbom_match": True,
+            "performance_qualified": True,
             "publishes_release": False,
         },
     }
@@ -125,11 +167,12 @@ def write_receipt(
 
 
 def main() -> int:
-    if len(sys.argv) != 8:
+    if len(sys.argv) != 10:
         raise SystemExit(
             "usage: record-native-shell-macos-promotion.py "
             "<incoming-dir> <output-dir> <release-tag> <candidate-run-id> "
-            "<runtime-run-id> <runtime-arm64-artifact> <runtime-x86_64-artifact>"
+            "<runtime-run-id> <runtime-arm64-artifact> <runtime-x86_64-artifact> "
+            "<performance-run-id> <performance-artifact>"
         )
     incoming = pathlib.Path(sys.argv[1])
     output = pathlib.Path(sys.argv[2])
@@ -138,18 +181,22 @@ def main() -> int:
     runtime_run_id_text = sys.argv[5]
     runtime_arm64_artifact = sys.argv[6]
     runtime_x86_64_artifact = sys.argv[7]
+    performance_run_id_text = sys.argv[8]
+    performance_artifact = sys.argv[9]
 
     if not release_tag.startswith("v") or VERSION_RE.fullmatch(release_tag[1:]) is None:
         fail(f"release tag is not an exact v12.0.x tag: {release_tag}")
     for label, value in (
         ("candidate run id", candidate_run_id_text),
         ("runtime run id", runtime_run_id_text),
+        ("performance run id", performance_run_id_text),
     ):
         if re.fullmatch(r"[1-9][0-9]*", value) is None:
             fail(f"{label} is not a positive integer: {value}")
     for label, value in (
         ("runtime arm64 artifact", runtime_arm64_artifact),
         ("runtime x86_64 artifact", runtime_x86_64_artifact),
+        ("performance artifact", performance_artifact),
     ):
         if ARTIFACT_RE.fullmatch(value) is None:
             fail(f"{label} name is invalid: {value}")
@@ -159,7 +206,7 @@ def main() -> int:
         fail(f"output directory must be fresh: {output}")
     output.mkdir(parents=True)
 
-    candidate_root, runtime_root = assemble(incoming, output)
+    candidate_root, runtime_root, performance_root = assemble(incoming, output)
     version = release_tag[1:]
     verifier = pathlib.Path(__file__).with_name("verify-native-shell-macos-promotion.py")
     subprocess.run(
@@ -168,10 +215,24 @@ def main() -> int:
             str(verifier),
             str(candidate_root),
             str(runtime_root),
+            str(performance_root),
             version,
         ],
         check=True,
     )
+    evaluator = pathlib.Path(__file__).with_name("evaluate-native-shell-macos-performance.py")
+    performance_receipt = output / "performance-verification.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(evaluator),
+            str(performance_root),
+            str(performance_receipt),
+            version,
+        ],
+        check=True,
+    )
+    performance = json.loads(performance_receipt.read_text())
     receipt = write_receipt(
         output,
         release_tag,
@@ -179,6 +240,9 @@ def main() -> int:
         int(candidate_run_id_text),
         int(runtime_run_id_text),
         {"arm64": runtime_arm64_artifact, "x86_64": runtime_x86_64_artifact},
+        int(performance_run_id_text),
+        performance_artifact,
+        performance,
     )
     print(f"macOS promotion evidence verified and recorded: {receipt}")
     return 0

@@ -11,6 +11,8 @@ const packager = read('scripts/package-native-shell-macos-production.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
 const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
 const promotionRecorder = read('scripts/record-native-shell-macos-promotion.py');
+const promotionVerifier = read('scripts/verify-native-shell-macos-promotion.py');
+const performanceEvaluator = read('scripts/evaluate-native-shell-macos-performance.py');
 const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
 const cargoToml = read('desktop/sage-shell/Cargo.toml');
@@ -94,7 +96,7 @@ test('signed production workflow is manual, private, per-CPU, and publish-free',
   }
 });
 
-test('manual macOS promotion gate binds exact signed candidates to installed runtime evidence', () => {
+test('manual macOS promotion gate binds exact signed candidates to runtime and nine-budget performance evidence', () => {
   assert.match(promotionWorkflow, /^on:\n  workflow_dispatch:/m);
   assert.doesNotMatch(promotionWorkflow, /^  (push|pull_request):/m);
   assert.match(promotionWorkflow, /permissions:\n  actions: read\n  contents: read/);
@@ -105,17 +107,35 @@ test('manual macOS promotion gate binds exact signed candidates to installed run
   assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.candidate_run_id \}\}/);
   assert.match(promotionWorkflow, /name: \$\{\{ inputs\.runtime_arm64_artifact \}\}/);
   assert.match(promotionWorkflow, /name: \$\{\{ inputs\.runtime_x86_64_artifact \}\}/);
+  assert.match(promotionWorkflow, /performance_run_id:/);
+  assert.match(promotionWorkflow, /performance_artifact:/);
+  assert.match(promotionWorkflow, /name: \$\{\{ inputs\.performance_artifact \}\}/);
+  assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.performance_run_id \}\}/);
   assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.runtime_run_id \}\}/);
   assert.match(
     promotionWorkflow,
     /scripts\/record-native-shell-macos-promotion\.py \\\n\s+incoming \\\n\s+promotion-output \\\n\s+"\$\{RELEASE_TAG\}" \\\n\s+"\$\{CANDIDATE_RUN_ID\}" \\\n\s+"\$\{RUNTIME_RUN_ID\}"/,
   );
+  assert.match(
+    promotionWorkflow,
+    /"\$\{RUNTIME_X86_64_ARTIFACT\}" \\\n\s+"\$\{PERFORMANCE_RUN_ID\}" \\\n\s+"\$\{PERFORMANCE_ARTIFACT\}"/,
+  );
+  assert.match(promotionWorkflow, /promotion-output\/performance-verification\.json/);
   assert.match(promotionWorkflow, /native-shell-macos-promotion-verification-\$\{\{ inputs\.release_tag \}\}/);
   assert.doesNotMatch(promotionWorkflow, /contents: write|gh release|action-gh-release|twine upload|docker push/);
   for (const match of promotionWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
     assert.match(match[2], /^[0-9a-f]{40}$/, `${match[1]} must be pinned to an immutable commit`);
   }
   assert.match(promotionRecorder, /verify-native-shell-macos-promotion\.py/);
+  assert.match(promotionRecorder, /evaluate-native-shell-macos-performance\.py/);
+  assert.match(promotionRecorder, /performance-evidence/);
+  assert.match(promotionRecorder, /performance-verification\.json/);
+  assert.match(promotionRecorder, /"performance_qualified": True/);
   assert.match(promotionRecorder, /"publishes_release": False/);
   assert.match(promotionRecorder, /VERSION_RE/);
+  assert.match(promotionVerifier, /evaluate-native-shell-macos-performance\.py/);
+  assert.match(promotionVerifier, /def validate_performance/);
+  assert.match(promotionVerifier, /performance shell hash does not match the signed candidate/);
+  assert.match(promotionVerifier, /performance qualification failed/);
+  assert.match(performanceEvaluator, /frame_pacing_median_fps_min/);
 });

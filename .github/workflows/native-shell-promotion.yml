@@ -23,6 +23,14 @@ on:
         description: Artifact name containing x86_64 runtime-result.json, runtime-pair.json, and first-install.json
         required: true
         type: string
+      performance_run_id:
+        description: Run ID that produced the nine-budget macOS performance qualification artifact
+        required: true
+        type: string
+      performance_artifact:
+        description: Artifact name containing qualification.json and all raw performance evidence
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -52,12 +60,15 @@ jobs:
           RUNTIME_RUN_ID: ${{ inputs.runtime_run_id }}
           RUNTIME_ARM64_ARTIFACT: ${{ inputs.runtime_arm64_artifact }}
           RUNTIME_X86_64_ARTIFACT: ${{ inputs.runtime_x86_64_artifact }}
+          PERFORMANCE_RUN_ID: ${{ inputs.performance_run_id }}
+          PERFORMANCE_ARTIFACT: ${{ inputs.performance_artifact }}
         run: |
           set -euo pipefail
           [[ "${RELEASE_TAG}" =~ ^v12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
           [[ "${CANDIDATE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
           [[ "${RUNTIME_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
-          for artifact in "${RUNTIME_ARM64_ARTIFACT}" "${RUNTIME_X86_64_ARTIFACT}"; do
+          [[ "${PERFORMANCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
+          for artifact in "${RUNTIME_ARM64_ARTIFACT}" "${RUNTIME_X86_64_ARTIFACT}" "${PERFORMANCE_ARTIFACT}"; do
             [[ "${artifact}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]
           done
 
@@ -97,6 +108,15 @@ jobs:
           run-id: ${{ inputs.runtime_run_id }}
           github-token: ${{ github.token }}
 
+      - name: Download nine-budget macOS performance evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.performance_artifact }}
+          path: incoming/performance
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.performance_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Assemble evidence, verify exact release binding, and record receipt
         shell: bash
         env:
@@ -105,6 +125,8 @@ jobs:
           RUNTIME_RUN_ID: ${{ inputs.runtime_run_id }}
           RUNTIME_ARM64_ARTIFACT: ${{ inputs.runtime_arm64_artifact }}
           RUNTIME_X86_64_ARTIFACT: ${{ inputs.runtime_x86_64_artifact }}
+          PERFORMANCE_RUN_ID: ${{ inputs.performance_run_id }}
+          PERFORMANCE_ARTIFACT: ${{ inputs.performance_artifact }}
         run: |
           set -euo pipefail
           python3 scripts/record-native-shell-macos-promotion.py \
@@ -114,12 +136,16 @@ jobs:
             "${CANDIDATE_RUN_ID}" \
             "${RUNTIME_RUN_ID}" \
             "${RUNTIME_ARM64_ARTIFACT}" \
-            "${RUNTIME_X86_64_ARTIFACT}"
+            "${RUNTIME_X86_64_ARTIFACT}" \
+            "${PERFORMANCE_RUN_ID}" \
+            "${PERFORMANCE_ARTIFACT}"
 
       - name: Upload promotion verification receipt
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-shell-macos-promotion-verification-${{ inputs.release_tag }}
-          path: promotion-output/promotion-verification.json
+          path: |
+            promotion-output/promotion-verification.json
+            promotion-output/performance-verification.json
           if-no-files-found: error
           retention-days: 30

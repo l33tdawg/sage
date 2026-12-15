@@ -24,11 +24,159 @@ ARCHES = {
     "arm64": "aarch64-apple-darwin",
     "x86_64": "x86_64-apple-darwin",
 }
+PHASES = ("flow", "focus", "spin", "drag", "zoom", "playback")
 
 
 def write(path: pathlib.Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2) + "\n")
+
+
+def read_json(path: pathlib.Path) -> dict:
+    return json.loads(path.read_text())
+
+
+def write_performance_fixture(
+    root: pathlib.Path, version: str, shell_sha: str, daemon_sha: str
+) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    runs = []
+    for index in range(1, 4):
+        run = root / f"run-{index}"
+        run.mkdir(parents=True, exist_ok=True)
+        process_lines = []
+        for sample in range(120):
+            stamp = f"{sample / 4:.3f}"
+            process_lines.append(f"{stamp}\tshell\t100\t1\t120000\t0.4")
+            process_lines.append(f"{stamp}\tdaemon\t200\t100\t70000\t1.1")
+        (run / "process-samples.txt").write_text("\n".join(process_lines) + "\n")
+        write(
+            run / "sustained.json",
+            {
+                "schema": "dev.sage.native-shell.macos-performance/v1",
+                "window": "sustained",
+                "baseline_machine": "qualification-mac",
+                "build_version": version,
+                "arch": "arm64",
+                "shell_rss_kib": {"p95": 120000},
+                "shell_idle_cpu_percent": {"p95": 0.4},
+                "shell_process_count_max": 1,
+                "budgets": {"idle_cpu_enforced": True},
+            },
+        )
+        write(
+            run / "warm-focus.json",
+            {
+                "background": {
+                    "samples_ms": [100.0] * 20,
+                    "p50_ms": 100.0,
+                    "p95_ms": 100.0,
+                },
+                "minimized": {
+                    "samples_ms": [300.0] * 20,
+                    "p50_ms": 300.0,
+                    "p95_ms": 300.0,
+                },
+            },
+        )
+        write(
+            run / "recovery.json",
+            {
+                "runs": [
+                    {
+                        "scenario": "automatic",
+                        "startingMs": 400,
+                        "interruptions": [
+                            {"state": "retrying", "lossToHelpMs": 120}
+                        ],
+                    },
+                    {
+                        "scenario": "stop",
+                        "startingMs": 420,
+                        "interruptions": [
+                            {"state": "unavailable", "lossToHelpMs": 300}
+                        ],
+                    },
+                ]
+            },
+        )
+        write(run / "startup.json", {"readyToMapUpperMs": 800})
+        navigation = []
+        order = (
+            ("WKWebView", 20.0),
+            ("Chromium 145.0.1", 10.0),
+            ("Chromium 145.0.1", 10.0),
+            ("WKWebView", 20.0),
+            ("WKWebView", 20.0),
+            ("Chromium 145.0.1", 10.0),
+        )
+        for engine, value in order:
+            navigation.append(
+                json.dumps(
+                    {
+                        "engine": engine,
+                        "domains": [value] * 25,
+                        "back": [value] * 25,
+                    }
+                )
+            )
+        (run / "navigation.jsonl").write_text("\n".join(navigation) + "\n")
+        offsets = [round(sample * 16.666667, 6) for sample in range(60)]
+        write(
+            run / "presented.json",
+            {
+                "schema": "dev.sage.native-shell.presented-frames/v1",
+                "draws": {"size": 500},
+                "interactions": {
+                    phase: {"frames": len(offsets), "frameOffsetsMs": offsets}
+                    for phase in PHASES
+                },
+                "aggregate": {"medianFps": 60.0, "gapsOver100": 0},
+            },
+        )
+        runs.append(
+            {
+                "process": f"run-{index}/process-samples.txt",
+                "sustained": f"run-{index}/sustained.json",
+                "warm_focus": f"run-{index}/warm-focus.json",
+                "recovery": f"run-{index}/recovery.json",
+                "startup": f"run-{index}/startup.json",
+                "navigation": f"run-{index}/navigation.jsonl",
+                "presented": f"run-{index}/presented.json",
+            }
+        )
+    write(
+        root / "qualification.json",
+        {
+            "schema": "dev.sage.native-shell.macos-performance-qualification/v1",
+            "version": version,
+            "arch": "arm64",
+            "host": {
+                "name": "qualification-mac",
+                "arch": "arm64",
+                "os_version": "27.2.1",
+                "os_build": "26B131",
+                "chip": "Apple M5 Max",
+                "gpu": "Apple M5 Max",
+                "display_hz": 120,
+            },
+            "candidate": {
+                "shell_sha256": shell_sha,
+                "daemon_sha256": daemon_sha,
+            },
+            "workload": {
+                "description": "synthetic 500-record Explorer qualification scene",
+                "store_records": 500,
+            },
+            "baseline": {
+                "name": "qualification-mac",
+                "previous_release": None,
+                "missing_reason": "No published v12 native baseline exists yet.",
+            },
+            "regression_dispositions": {},
+            "runs": runs,
+        },
+    )
 
 
 class PromotionEvidenceTest(unittest.TestCase):
@@ -37,6 +185,7 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.root = pathlib.Path(self.temporary.name)
         self.candidate = self.root / "candidate"
         self.runtime = self.root / "runtime"
+        self.performance = self.root / "performance"
         self.evidence = {}
         self.runtime_pair = {}
         self.runtime_result = {}
@@ -157,6 +306,12 @@ class PromotionEvidenceTest(unittest.TestCase):
             }
             self.first_install[arch] = first
             write(self.runtime / arch / "first-install.json", first)
+        write_performance_fixture(
+            self.performance,
+            VERSION,
+            self.evidence["arm64"]["shell_executable"]["sha256"],
+            self.evidence["arm64"]["bundled_daemon"]["sha256"],
+        )
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -166,7 +321,12 @@ class PromotionEvidenceTest(unittest.TestCase):
         stderr = io.StringIO()
         previous = sys.argv
         try:
-            sys.argv = [str(SCRIPT), str(self.candidate), str(self.runtime)]
+            sys.argv = [
+                str(SCRIPT),
+                str(self.candidate),
+                str(self.runtime),
+                str(self.performance),
+            ]
             if expected_version is not None:
                 sys.argv.append(expected_version)
             with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -222,6 +382,30 @@ class PromotionEvidenceTest(unittest.TestCase):
         write(self.runtime / "x86_64" / "runtime-result.json", self.runtime_result["x86_64"])
         self.reject("installed runtime version mismatch")
 
+    def test_missing_or_failing_performance_evidence_is_rejected(self) -> None:
+        (self.performance / "qualification.json").unlink()
+        self.reject("performance evidence rejected")
+
+        self.tearDown()
+        self.setUp()
+        path = self.performance / "run-1" / "warm-focus.json"
+        document = read_json(path)
+        document["minimized"]["samples_ms"] = [600.0] * 20
+        write(path, document)
+        self.reject("performance qualification failed: warm_focus_p95_ms")
+
+    def test_performance_evidence_must_bind_exact_candidate_hashes(self) -> None:
+        path = self.performance / "qualification.json"
+        document = read_json(path)
+        document["candidate"]["shell_sha256"] = "0" * 64
+        write(path, document)
+        self.reject("performance shell hash does not match the signed candidate")
+
+        document["candidate"]["shell_sha256"] = self.evidence["arm64"]["shell_executable"]["sha256"]
+        document["candidate"]["daemon_sha256"] = "0" * 64
+        write(path, document)
+        self.reject("performance daemon hash does not match the signed candidate")
+
     def test_wrong_team_and_incomplete_verification_are_rejected(self) -> None:
         self.evidence["arm64"]["team_id"] = "WRONG"
         write(self.candidate / "arm64" / "production-evidence.json", self.evidence["arm64"])
@@ -266,6 +450,10 @@ class PromotionEvidenceTest(unittest.TestCase):
                 / "diagnostics"
             )
             shutil.copytree(self.runtime / arch, runtime_target)
+        shutil.copytree(
+            self.performance,
+            incoming / "performance" / "native-shell-performance-v12",
+        )
         return incoming
 
     def test_recorder_assembles_exact_evidence_and_writes_receipt(self) -> None:
@@ -282,6 +470,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "67890",
                 "native-shell-runtime-arm64-v12",
                 "native-shell-runtime-x86_64-v12",
+                "98765",
+                "native-shell-performance-v12",
             ],
             capture_output=True,
             text=True,
@@ -296,12 +486,24 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.assertEqual(receipt["version"], VERSION)
         self.assertEqual(receipt["candidate_run_id"], 12345)
         self.assertEqual(receipt["runtime_run_id"], 67890)
+        self.assertEqual(receipt["performance_run_id"], 98765)
         self.assertEqual(
             receipt["runtime_artifacts"],
             {
                 "arm64": "native-shell-runtime-arm64-v12",
                 "x86_64": "native-shell-runtime-x86_64-v12",
             },
+        )
+        self.assertEqual(receipt["performance_artifact"], "native-shell-performance-v12")
+        self.assertEqual(receipt["performance"]["arch"], "arm64")
+        self.assertEqual(receipt["performance"]["runs"], 3)
+        self.assertEqual(
+            receipt["performance"]["shell_sha256"],
+            self.evidence["arm64"]["shell_executable"]["sha256"],
+        )
+        self.assertEqual(
+            receipt["performance"]["daemon_sha256"],
+            self.evidence["arm64"]["bundled_daemon"]["sha256"],
         )
         for arch in ARCHES:
             self.assertEqual(
@@ -319,6 +521,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 (output / "runtime-evidence" / arch / "runtime-result.json").is_file()
             )
         self.assertFalse(receipt["verification"]["publishes_release"])
+        self.assertTrue(receipt["verification"]["performance_qualified"])
+        self.assertTrue((output / "performance-verification.json").is_file())
 
     def test_recorder_rejects_requested_release_mismatch(self) -> None:
         incoming = self.materialize_incoming()
@@ -334,6 +538,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "67890",
                 "native-shell-runtime-arm64-v12",
                 "native-shell-runtime-x86_64-v12",
+                "98765",
+                "native-shell-performance-v12",
             ],
             capture_output=True,
             text=True,
@@ -344,6 +550,32 @@ class PromotionEvidenceTest(unittest.TestCase):
             result.stdout + result.stderr,
         )
         self.assertFalse((output / "promotion-verification.json").exists())
+
+    def test_recorder_rejects_missing_performance_artifact(self) -> None:
+        incoming = self.materialize_incoming()
+        shutil.rmtree(incoming / "performance")
+        output = self.root / "performance-missing-output"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(RECORDER),
+                str(incoming),
+                str(output),
+                "v" + VERSION,
+                "12345",
+                "67890",
+                "native-shell-runtime-arm64-v12",
+                "native-shell-runtime-x86_64-v12",
+                "98765",
+                "native-shell-performance-v12",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("performance: downloaded artifact directory is missing", result.stdout + result.stderr)
+        self.assertFalse((output / "promotion-verification.json").exists())
+        self.assertFalse((output / "performance-verification.json").exists())
 
 
 if __name__ == "__main__":

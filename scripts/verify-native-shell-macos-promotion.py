@@ -2,7 +2,7 @@
 """Require complete signed and installed-runtime evidence before macOS promotion.
 
 usage:
-  verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root> [expected-version]
+  verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root> <performance-evidence-root> [expected-version]
 
 Layout:
   <signed-candidate-root>/<arm64|x86_64>/production-evidence.json
@@ -11,11 +11,14 @@ Layout:
   <runtime-evidence-root>/<arm64|x86_64>/runtime-result.json
   <runtime-evidence-root>/<arm64|x86_64>/runtime-pair.json
   <runtime-evidence-root>/<arm64|x86_64>/first-install.json
+  <performance-evidence-root>/qualification.json
+  <performance-evidence-root>/**  (raw evidence referenced by qualification.json)
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import pathlib
 import re
@@ -175,17 +178,65 @@ def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dic
             f"{arch}: first-install daemon PID is missing")
 
 
+def validate_performance(
+    root: pathlib.Path, candidates: dict[str, dict], version: str
+) -> dict:
+    require(root.is_dir() and not root.is_symlink(),
+            f"performance evidence root is unavailable: {root}")
+    evaluator_path = pathlib.Path(__file__).with_name(
+        "evaluate-native-shell-macos-performance.py"
+    )
+    spec = importlib.util.spec_from_file_location("macos_performance", evaluator_path)
+    require(spec is not None and spec.loader is not None,
+            "performance evaluator could not be loaded")
+    evaluator = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(evaluator)
+        verification = evaluator.evaluate(root, version)
+    except SystemExit as error:
+        fail(f"performance evidence rejected: {error}")
+    require(
+        verification.get("status") == "passed",
+        "performance qualification failed: "
+        + ", ".join(
+            verification.get("failed_budgets", [])
+            + verification.get("undisposed_regressions", [])
+        ),
+    )
+    arch = verification.get("arch")
+    require(arch in ARCHES, f"performance qualification used unsupported architecture: {arch}")
+    require(arch in candidates, f"performance architecture {arch} is not in the signed candidate set")
+    candidate = candidates[arch]
+    require(
+        verification.get("candidate", {}).get("shell_sha256")
+        == candidate["shell_executable"]["sha256"],
+        f"{arch}: performance shell hash does not match the signed candidate",
+    )
+    require(
+        verification.get("candidate", {}).get("daemon_sha256")
+        == candidate["bundled_daemon"]["sha256"],
+        f"{arch}: performance daemon hash does not match the signed candidate",
+    )
+    require(
+        verification.get("host", {}).get("arch") == arch,
+        f"{arch}: performance host was not native {arch}",
+    )
+    return verification
+
+
 def main() -> int:
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) not in (4, 5):
         raise SystemExit(
             "usage: verify-native-shell-macos-promotion.py "
-            "<signed-candidate-root> <runtime-evidence-root> [expected-version]"
+            "<signed-candidate-root> <runtime-evidence-root> "
+            "<performance-evidence-root> [expected-version]"
         )
     candidate_root = pathlib.Path(sys.argv[1])
     runtime_root = pathlib.Path(sys.argv[2])
+    performance_root = pathlib.Path(sys.argv[3])
     expected_version = None
-    if len(sys.argv) == 4:
-        expected_version = sys.argv[3].removeprefix("v")
+    if len(sys.argv) == 5:
+        expected_version = sys.argv[4].removeprefix("v")
         if VERSION_RE.fullmatch(expected_version) is None:
             fail(f"requested version is not a qualified 12.0.x release: {sys.argv[3]}")
     require(candidate_root.is_dir(), f"candidate root is unavailable: {candidate_root}")
@@ -207,7 +258,11 @@ def main() -> int:
     for arch in ARCHES:
         validate_runtime(runtime_root, arch, version, candidates[arch])
 
-    print(f"macOS promotion evidence verified for SAGE {version}: arm64 and native x86_64")
+    performance = validate_performance(performance_root, candidates, version)
+    print(
+        f"macOS promotion evidence verified for SAGE {version}: arm64 and native x86_64 "
+        f"runtime; nine-budget performance on native {performance['arch']}"
+    )
     return 0
 
 
