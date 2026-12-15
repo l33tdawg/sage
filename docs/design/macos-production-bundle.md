@@ -155,9 +155,12 @@ for both supported architectures:
 
 Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals, a
 production-layout `x86_64` rehearsal under Rosetta, and one Developer
-ID-signed-only arm64 `12.0.0-rc.1` layout/helper/lifecycle rehearsal. The
-signed-only rehearsal is not notarized or stapled and is rejected by
-Gatekeeper as `Unnotarized Developer ID`, so it does not satisfy installed
-Gatekeeper acceptance. The fully signed and notarized per-architecture
-candidate, current-updater acceptance on both CPUs, native Intel hardware,
-and tray-to-shell migration remain open.
+ID-signed-only arm64 `12.0.0-rc.1` layout/helper/lifecycle rehearsal plus a
+signed-only `x86_64` rehearsal under Rosetta. The x86_64 rehearsal is
+unstripped because of a local Rust 1.97.1/macOS 27.2.1 proc-macro dylib
+issue and is not production-packager or CI output. Neither signed-only
+rehearsal is notarized or stapled; both are rejected by Gatekeeper as
+`Unnotarized Developer ID`, so they do not satisfy installed Gatekeeper
+acceptance. The fully signed and notarized per-architecture candidate,
+current-updater acceptance on both CPUs, native Intel hardware, and
+tray-to-shell migration remain open.

@@ -452,6 +452,27 @@ tray UI, Gatekeeper-launched installation, LaunchServices and deep links,
 native Intel hardware, the installed updater, VoiceOver, and human
 acceptance remain open.
 
+**Signed-only x86_64 candidate rehearsal (December 16, 2026).** A disposable
+`12.0.0-rc.1` production-layout `x86_64` candidate from `e1e3ed94` was signed
+on the arm64 M5 Max with the same Developer ID, hardened runtime, secure
+timestamps, and camera entitlement. The mounted app, all three Mach-O leaves,
+and the signed DMG passed strict `codesign` verification. A local rustc/cargo
+1.97.1 build with the checked-in `strip = true` profile produced malformed
+proc-macro dylibs on this macOS 27.2.1 host, so the rehearsal used
+`CARGO_PROFILE_RELEASE_STRIP=false`; the candidate is unstripped and is not
+production-packager or CI evidence. Exact signed sizes and hashes:
+[raw evidence](../desktop/cerebrum-v12/mac-signed-only-x86_64-v11.26.2-to-12.0.0-rc.1-e1e3ed94.json).
+
+The published `v11.26.2` bridge daemon handed the isolated profile to the
+signed x86_64 candidate under Rosetta. Seed, upgrade, staged launch, reinstall,
+and rollback produced 2 → 3 → 3 → 3 → 2 tasks, both sides stayed on app-v30,
+and the chain ID, original task rows, and block 5 hash matched throughout.
+Install, staged, and reinstall produced three distinct generations. `spctl`
+still rejects the app and DMG as `Unnotarized Developer ID` and neither has a
+stapled ticket. This does not qualify native Intel hardware, Gatekeeper-launched
+installation, LaunchServices or deep links, the Swift v11 tray UI, the
+installed updater, VoiceOver, or human acceptance.
+
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
 `693c49eb157f7ef809bdb9af764918448ee7f7163df62e0df6508687bab020d0`)
