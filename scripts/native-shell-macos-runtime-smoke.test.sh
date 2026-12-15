@@ -27,11 +27,17 @@ for required in \
   'refusing to signal pid' \
   'preserve.sentinel' \
   'Contents/Resources/binaries/sage-gui' \
+  'Contents/MacOS/sage-shell' \
   'served SSCP from an unexpected daemon' \
   'STAGED_GENERATION' \
   'REINSTALLED_GENERATION'; do
   grep -Fq "${required}" "${HARNESS}"
 done
+
+if grep -Fq 'list_matches "${app}/Contents/MacOS" -maxdepth 1 -type f' "${HARNESS}"; then
+  echo 'macOS runtime harness treats every MacOS file as the shell executable' >&2
+  exit 1
+fi
 
 # Containment: the harness must never reach for a process by name, and must not
 # fall back to the Linux-only /proc environment scan.

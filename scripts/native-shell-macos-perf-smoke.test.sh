@@ -12,6 +12,7 @@ for required in \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'SAGE_CMT_RPC_ADDR=' \
+  'Contents/MacOS/sage-shell' \
   'process-samples.txt'; do
   if ! grep -Fq "${required}" "${HARNESS}"; then
     # A bare `grep -Fq` under `set -e` aborts with no output, which makes a
@@ -20,6 +21,11 @@ for required in \
     exit 1
   fi
 done
+
+if grep -Fq 'list_matches "${STAGED_APP}/Contents/MacOS" -maxdepth 1 -type f' "${HARNESS}"; then
+  echo 'macOS performance harness treats every MacOS file as the shell executable' >&2
+  exit 1
+fi
 
 # 200 MiB exactly. This is the ceiling the framework decision rests on: the ADR
 # rejected Electron at 358,720 KiB against it and selected Tauri at 142,544 KiB.

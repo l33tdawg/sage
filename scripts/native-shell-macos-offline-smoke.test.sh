@@ -13,11 +13,17 @@ for required in \
   'SSCP daemon is not renderable offline' \
   'non-loopback socket' \
   'SAGE_TLS_ADDR=' \
+  'Contents/MacOS/sage-shell' \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'socket-samples.txt'; do
   grep -Fq "${required}" "${HARNESS}"
 done
+
+if grep -Fq 'list_matches "${STAGED_APP}/Contents/MacOS" -maxdepth 1 -type f' "${HARNESS}"; then
+  echo 'macOS offline harness treats every MacOS file as the shell executable' >&2
+  exit 1
+fi
 
 # The sampler must run continuously, not once: a single end-state check cannot
 # see a transient boot-time request.

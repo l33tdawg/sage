@@ -49,8 +49,8 @@ exactly_one() {
 
 STAGED_APP=$(exactly_one 'staged macOS app' \
   "$(list_matches "${BUNDLE_ROOT}/macos" -maxdepth 1 -type d -name '*.app')")
-SHELL_EXECUTABLE=$(exactly_one 'shell executable' \
-  "$(list_matches "${STAGED_APP}/Contents/MacOS" -maxdepth 1 -type f)")
+SHELL_EXECUTABLE="${STAGED_APP}/Contents/MacOS/sage-shell"
+test -f "${SHELL_EXECUTABLE}" && test ! -L "${SHELL_EXECUTABLE}" && test -x "${SHELL_EXECUTABLE}"
 BUNDLED_DAEMON="${STAGED_APP}/Contents/Resources/binaries/sage-gui"
 test -x "${BUNDLED_DAEMON}"
 

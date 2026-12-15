@@ -356,9 +356,12 @@ require_socket_gone() {
 }
 
 app_executable() {
-  local app=$1
-  exactly_one 'installed shell executable' \
-    "$(list_matches "${app}/Contents/MacOS" -maxdepth 1 -type f)"
+  local app=$1 executable="${app}/Contents/MacOS/sage-shell"
+  if [ ! -f "${executable}" ] || [ -L "${executable}" ] || [ ! -x "${executable}" ]; then
+    echo "installed app is missing executable Contents/MacOS/sage-shell: ${app}" >&2
+    return 1
+  fi
+  printf '%s\n' "${executable}"
 }
 
 install_from_dmg() {
