@@ -336,6 +336,36 @@ hash matched throughout. Both versions ran app-v30. This verifies selected
 records in a disposable profile, not a schema downgrade, restoration of
 post-upgrade work to v11, the production updater or signed distribution.
 
+**Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
+immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
+`693c49eb157f7ef809bdb9af764918448ee7f7163df62e0df6508687bab020d0`)
+and a `12.0.0` build from the same checkout (`6d4dab6f`, SHA-256
+`28b95144a5b4eb7d8230874da7094cb58a91dfb097b179daf722efd7b4c96e3a`)
+both reported `max-app-v31, auto-v30`; the rehearsed chains remained on
+app-v30 and did not activate app-v31.
+
+On isolated loopback homes,
+`node web/testdata/explorer-live.mjs ... --upgrade-board ...` passed: the v11
+node created completed and planned tasks, approved a read-only reviewer, formed
+an Access Group and assigned work. A stopped full backup was restored under
+the 12.0.0 binary with the sampled block ID, chain ID and live app version
+preserved. The original board, author, assignment, notice and read-only pickup
+refusal survived restart; reopening a task recorded one new v12 change.
+`--upgrade-peers` also passed on two v11 nodes: after separate stopped full
+restores, receiver first, both retained their peer and role identity, clearance,
+two distinct sharing rules, pause state and retained copy. The lookup-only
+topic remained absent from delivery and portable export. Explicit Resume,
+including cancel and confirm, caught up only the agreed topic; paired restarts
+preserved the state and export boundaries.
+
+`TestSecretsBackupIsSeparateAndReferenceSurvivesNodeRestore` verifies that a
+synthetic local Secrets reference remains valid in a restored node database
+while the encrypted value exists only in the separately backed-up
+`sage-secrets` directory. Restoring that directory with its passphrase resolves
+the reference; the node database and full archive contain neither the value nor
+the Secrets directory. This is a local synthetic-function check, not an
+interactive terminal walkthrough or an installed signed-app pass.
+
 ### Offline startup (macOS)
 
 macOS additionally runs an offline startup smoke. It launches the shell with
