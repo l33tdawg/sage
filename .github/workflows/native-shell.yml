@@ -16,6 +16,8 @@ on:
       - "server.json"
       - "scripts/version-alignment.test.mjs"
       - "scripts/native-shell-production.test.mjs"
+      - "scripts/package-native-shell-macos-production.sh"
+      - "scripts/package-native-shell-macos-production.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -53,6 +55,8 @@ on:
       - "server.json"
       - "scripts/version-alignment.test.mjs"
       - "scripts/native-shell-production.test.mjs"
+      - "scripts/package-native-shell-macos-production.sh"
+      - "scripts/package-native-shell-macos-production.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -195,6 +199,10 @@ jobs:
               "desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle/native-shell-release-pair-${package_kind}.json" \
               "${package_kind}"
           done
+      - name: Exercise production macOS packaging and signing contract
+        if: runner.os == 'macOS'
+        shell: bash
+        run: scripts/package-native-shell-macos-production.test.sh
       - name: Verify Linux package release pairs
         if: runner.os == 'Linux'
         shell: bash

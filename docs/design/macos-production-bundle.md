@@ -105,6 +105,15 @@ must carry the layout-aware updater, a handoff that retires the legacy tray,
 failure/rollback tests, and a signed qualification on both architectures. This
 contract does not treat a bridge as delivered.
 
+[`scripts/package-native-shell-macos-production.sh`](../../scripts/package-native-shell-macos-production.sh)
+is the production candidate packager. It requires a Developer ID Application
+identity for team `2N7GKZ8D8Z`, builds the shell with the production Tauri
+overlay, embeds the separately signed update helper, signs the bundle and both
+nested executables, notarizes and staples the DMG, assesses the installed copy
+with Gatekeeper, and writes per-architecture evidence and checksums. Its mock
+contract test exercises both `arm64` and `x86_64` packaging paths without
+claiming real signing or notarization evidence.
+
 ## Required acceptance
 
 The contract is qualified only when the exact signed candidate has evidence

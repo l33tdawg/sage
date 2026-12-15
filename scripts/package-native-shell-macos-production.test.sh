@@ -1,0 +1,323 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+FIXTURE=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/sage-native-production-package-test.XXXXXX")" && pwd -P)
+cleanup() {
+  rm -rf -- "${FIXTURE}"
+}
+trap cleanup EXIT INT TERM
+
+PACKAGE="${FIXTURE}/scripts/package-native-shell-macos-production.sh"
+VERIFY="${FIXTURE}/scripts/verify-native-shell-bundle.sh"
+STAGER="${FIXTURE}/scripts/stage-native-shell-daemon.sh"
+BASE_CONFIG="${FIXTURE}/desktop/sage-shell/tauri.conf.json"
+OVERLAY="${FIXTURE}/desktop/sage-shell/tauri.production.conf.json"
+ENTITLEMENTS="${FIXTURE}/desktop/sage-shell/Entitlements.plist"
+MOCK_BIN="${FIXTURE}/mock-bin"
+COMMAND_LOG="${FIXTURE}/commands.log"
+OUTPUT_ROOT="${FIXTURE}/output"
+TEMPLATE_DAEMON="${FIXTURE}/template-daemon"
+TEMPLATE_SHELL="${FIXTURE}/template-shell"
+TEMPLATE_DAEMON_X86="${FIXTURE}/template-daemon-amd64"
+TEMPLATE_SHELL_X86="${FIXTURE}/template-shell-amd64"
+mkdir -p \
+  "${FIXTURE}/scripts" \
+  "${FIXTURE}/desktop/sage-shell/ui" \
+  "${FIXTURE}/cmd/sage-update-helper" \
+  "${MOCK_BIN}"
+printf 'module fixture\n\ngo 1.26\n' > "${FIXTURE}/go.mod"
+
+cp "${REPO_ROOT}/scripts/package-native-shell-macos-production.sh" "${PACKAGE}"
+cp "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" "${VERIFY}"
+cp "${REPO_ROOT}/desktop/sage-shell/tauri.production.conf.json" "${OVERLAY}"
+cp "${REPO_ROOT}/desktop/sage-shell/Entitlements.plist" "${ENTITLEMENTS}"
+chmod +x "${PACKAGE}" "${VERIFY}"
+printf '<!doctype html><title>SAGE</title>\n' > "${FIXTURE}/desktop/sage-shell/ui/index.html"
+cat > "${FIXTURE}/cmd/sage-update-helper/main.go" <<'GO'
+package main
+func main() {}
+GO
+cat > "${BASE_CONFIG}" <<'CONFIG'
+{
+  "productName": "SAGE Native Preview",
+  "version": "12.0.0-rc.1",
+  "identifier": "com.sage.native-preview",
+  "build": { "frontendDist": "ui" },
+  "bundle": {
+    "active": true,
+    "macOS": { "entitlements": "Entitlements.plist" },
+    "resources": ["binaries/*"]
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["sage"] } }
+  }
+}
+CONFIG
+cat > "${FIXTURE}/daemon.go" <<'GO'
+package main
+var version = "dev"
+func main() {}
+GO
+cat > "${FIXTURE}/shell.go" <<'GO'
+package main
+func main() {}
+GO
+env CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
+  GOCACHE="${FIXTURE}/gocache" \
+  GOPATH="${FIXTURE}/gopath" \
+  go build -ldflags "-X main.version=12.0.0-rc.1" -o "${TEMPLATE_DAEMON}" "${FIXTURE}/daemon.go"
+env CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
+  GOCACHE="${FIXTURE}/gocache" \
+  GOPATH="${FIXTURE}/gopath" \
+  go build -o "${TEMPLATE_SHELL}" "${FIXTURE}/shell.go"
+env CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 \
+  GOCACHE="${FIXTURE}/gocache" \
+  GOPATH="${FIXTURE}/gopath" \
+  go build -ldflags "-X main.version=12.0.0-rc.1" -o "${TEMPLATE_DAEMON_X86}" "${FIXTURE}/daemon.go"
+env CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 \
+  GOCACHE="${FIXTURE}/gocache" \
+  GOPATH="${FIXTURE}/gopath" \
+  go build -o "${TEMPLATE_SHELL_X86}" "${FIXTURE}/shell.go"
+
+cat > "${STAGER}" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+test "$#" -eq 1
+test -n "${SAGE_DAEMON_VERSION:-}"
+test -n "${SAGE_TEST_DAEMON_BIN:-}"
+test -n "${SAGE_TEST_COMMAND_LOG:-}"
+mkdir -p "$(dirname "$0")/../desktop/sage-shell/binaries"
+cp "${SAGE_TEST_DAEMON_BIN}" "$(dirname "$0")/../desktop/sage-shell/binaries/sage-gui"
+printf 'stager target=%s version=%s\n' "$1" "${SAGE_DAEMON_VERSION}" >> "${SAGE_TEST_COMMAND_LOG}"
+SH
+chmod +x "${STAGER}"
+
+cat > "${MOCK_BIN}/cargo" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+test "${1:-}" = tauri
+test "${2:-}" = build
+printf 'cargo %s\n' "$*" >> "${SAGE_TEST_COMMAND_LOG}"
+target=
+config=
+shift 2
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --target) target=$2; shift 2 ;;
+    --config) config=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+test -n "${target}"
+test -n "${config}"
+app="${PWD}/target/${target}/release/bundle/macos/SAGE.app"
+rm -rf -- "${PWD}/target/${target}/release/bundle/macos"
+mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources/binaries"
+cp "${SAGE_TEST_SHELL_BIN}" "${app}/Contents/MacOS/sage-shell"
+cp "${PWD}/binaries/sage-gui" "${app}/Contents/Resources/binaries/sage-gui"
+python3 - "${SAGE_TEST_BASE_CONFIG}" "${config}" "${app}/Contents/Info.plist" <<'PY'
+import json, pathlib, plistlib, sys
+base = json.loads(pathlib.Path(sys.argv[1]).read_text())
+overlay = json.loads(pathlib.Path(sys.argv[2]).read_text())
+def merge(dst, src):
+    for key, value in src.items():
+        if isinstance(value, dict) and isinstance(dst.get(key), dict):
+            merge(dst[key], value)
+        else:
+            dst[key] = value
+merge(base, overlay)
+info = {
+    "CFBundleExecutable": "sage-shell",
+    "CFBundleIdentifier": base["identifier"],
+    "CFBundleName": base["productName"],
+    "CFBundleVersion": base["version"],
+    "CFBundleShortVersionString": base["version"],
+    "CFBundlePackageType": "APPL",
+    "LSMinimumSystemVersion": base["bundle"]["macOS"]["minimumSystemVersion"],
+    "CFBundleURLTypes": [{"CFBundleURLSchemes": base["plugins"]["deep-link"]["desktop"]["schemes"]}],
+}
+with open(sys.argv[3], "wb") as stream:
+    plistlib.dump(info, stream)
+PY
+SH
+
+cat > "${MOCK_BIN}/codesign" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'codesign %s\n' "$*" >> "${SAGE_TEST_COMMAND_LOG}"
+last=
+for arg in "$@"; do last=$arg; done
+case " $* " in
+  *" -dv "*)
+    case "${last}" in
+      */sage-update-helper) identifier=sage-update-helper ;;
+      */sage-gui) identifier=sage-gui ;;
+      *) identifier=com.sage.brain ;;
+    esac
+    echo "Identifier=${identifier}"
+    echo "TeamIdentifier=2N7GKZ8D8Z"
+    ;;
+esac
+SH
+
+cat > "${MOCK_BIN}/xcrun" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'xcrun %s\n' "$*" >> "${SAGE_TEST_COMMAND_LOG}"
+case "${1:-} ${2:-}" in
+  "notarytool submit")
+    case " $* " in
+      *" --wait "*) ;;
+      *) echo "notarytool submission omitted --wait" >&2; exit 1 ;;
+    esac
+    ;;
+  "stapler staple"|"stapler validate") ;;
+  *) echo "unexpected xcrun invocation: $*" >&2; exit 1 ;;
+esac
+SH
+
+cat > "${MOCK_BIN}/spctl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'spctl %s\n' "$*" >> "${SAGE_TEST_COMMAND_LOG}"
+test "${1:-}" = --assess
+SH
+
+cat > "${MOCK_BIN}/hdiutil" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'hdiutil %s\n' "$*" >> "${SAGE_TEST_COMMAND_LOG}"
+operation=${1:-}
+shift || true
+case "${operation}" in
+  create)
+    source=
+    previous=
+    output=
+    for arg in "$@"; do
+      if [ "${previous}" = -srcfolder ]; then source=$arg; fi
+      previous=$arg
+      output=$arg
+    done
+    test -d "${source}"
+    rm -rf -- "${output}.payload"
+    /usr/bin/ditto "${source}" "${output}.payload"
+    printf 'fixture dmg\n' > "${output}"
+    ;;
+  attach)
+    mount=
+    dmg=
+    previous=
+    for arg in "$@"; do
+      if [ "${previous}" = -mountpoint ]; then mount=$arg; fi
+      case "${arg}" in
+        *.dmg) dmg=$arg ;;
+      esac
+      previous=$arg
+    done
+    test -d "${mount}"
+    test -d "${dmg}.payload"
+    /usr/bin/ditto "${dmg}.payload" "${mount}"
+    ;;
+  detach) ;;
+  *) echo "unexpected hdiutil invocation: ${operation}" >&2; exit 1 ;;
+esac
+SH
+chmod +x "${MOCK_BIN}"/*
+
+run_package() {
+  local target=$1 daemon=$2 shell=$3
+  env \
+    PATH="${MOCK_BIN}:${PATH}" \
+    SIGN_IDENTITY="Developer ID Application: SAGE Test (2N7GKZ8D8Z)" \
+    APPLE_TEAM_ID=2N7GKZ8D8Z \
+    APPLE_ID=test@example.invalid \
+    APPLE_PASSWORD=test-password \
+    SAGE_OUTPUT_ROOT="${OUTPUT_ROOT}" \
+    GOCACHE="${FIXTURE}/gocache" \
+    GOPATH="${FIXTURE}/gopath" \
+    SAGE_TEST_DAEMON_BIN="${daemon}" \
+    SAGE_TEST_SHELL_BIN="${shell}" \
+    SAGE_TEST_BASE_CONFIG="${BASE_CONFIG}" \
+    SAGE_TEST_COMMAND_LOG="${COMMAND_LOG}" \
+    "${PACKAGE}" "${target}"
+}
+
+if env PATH="${MOCK_BIN}:${PATH}" APPLE_TEAM_ID=WRONG \
+  SIGN_IDENTITY="Developer ID Application: SAGE Test (2N7GKZ8D8Z)" \
+  APPLE_ID=test@example.invalid APPLE_PASSWORD=test-password \
+  "${PACKAGE}" aarch64-apple-darwin >"${FIXTURE}/rejected.out" 2>&1; then
+  echo "production packager accepted a wrong Apple team" >&2
+  exit 1
+fi
+grep -Fq 'APPLE_TEAM_ID must be 2N7GKZ8D8Z' "${FIXTURE}/rejected.out"
+
+run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}"
+
+OUTPUT="${OUTPUT_ROOT}/v12.0.0-rc.1/arm64"
+DMG_NAME=SAGE-v12.0.0-rc.1-macOS-arm64.dmg
+test -s "${OUTPUT}/${DMG_NAME}"
+test -s "${OUTPUT}/${DMG_NAME}.sha256"
+test -s "${OUTPUT}/production-evidence.json"
+test -s "${OUTPUT}/release-pair-app.json"
+test -s "${OUTPUT}/release-pair-dmg.json"
+(
+  cd "${OUTPUT}"
+  shasum -a 256 -c "${DMG_NAME}.sha256"
+)
+
+python3 - "${OUTPUT}" "${DMG_NAME}" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+dmg_name = sys.argv[2]
+evidence = json.loads((out / "production-evidence.json").read_text())
+assert evidence["schema"] == "dev.sage.native-shell.macos-production/v1"
+assert evidence["target"] == "aarch64-apple-darwin"
+assert evidence["architecture"] == "arm64"
+assert evidence["version"] == "12.0.0-rc.1"
+assert evidence["bundle_identifier"] == "com.sage.brain"
+assert evidence["minimum_macos"] == "12.0"
+assert evidence["team_id"] == "2N7GKZ8D8Z"
+assert evidence["shell_artifact"]["package_path"] == dmg_name
+assert evidence["bundled_daemon"]["identifier"] == "sage-gui"
+assert evidence["update_helper"]["identifier"] == "sage-update-helper"
+assert len(evidence["shell_artifact"]["sha256"]) == 64
+assert all(evidence["verified"].values())
+for name in ("release-pair-app.json", "release-pair-dmg.json"):
+    pair = json.loads((out / name).read_text())
+    assert pair["schema"] == "dev.sage.native-shell.release-pair/v1"
+    assert pair["bundled_daemon"]["sha256"] == evidence["bundled_daemon"]["sha256"]
+    assert pair["update_helper"]["sha256"] == evidence["update_helper"]["sha256"]
+PY
+
+grep -F 'cargo tauri build --ci --no-sign' "${COMMAND_LOG}" >/dev/null
+grep -F -- "--config ${OVERLAY}" "${COMMAND_LOG}" >/dev/null
+grep -F -- '--identifier sage-gui --sign Developer ID Application: SAGE Test (2N7GKZ8D8Z)' "${COMMAND_LOG}" >/dev/null
+grep -F -- '--identifier sage-update-helper --sign Developer ID Application: SAGE Test (2N7GKZ8D8Z)' "${COMMAND_LOG}" >/dev/null
+grep -F -- '--identifier com.sage.brain --entitlements' "${COMMAND_LOG}" >/dev/null
+grep -F 'xcrun notarytool submit' "${COMMAND_LOG}" >/dev/null
+grep -F 'xcrun stapler staple' "${COMMAND_LOG}" >/dev/null
+grep -F 'xcrun stapler validate' "${COMMAND_LOG}" >/dev/null
+grep -F 'spctl --assess --type execute' "${COMMAND_LOG}" >/dev/null
+
+run_package x86_64-apple-darwin "${TEMPLATE_DAEMON_X86}" "${TEMPLATE_SHELL_X86}"
+X86_OUTPUT="${OUTPUT_ROOT}/v12.0.0-rc.1/x86_64"
+X86_DMG="SAGE-v12.0.0-rc.1-macOS-x86_64.dmg"
+test -s "${X86_OUTPUT}/${X86_DMG}"
+test -s "${X86_OUTPUT}/production-evidence.json"
+test -s "${X86_OUTPUT}/release-pair-dmg.json"
+python3 - "${X86_OUTPUT}" "${X86_DMG}" <<'PY'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+evidence = json.loads((out / "production-evidence.json").read_text())
+assert evidence["target"] == "x86_64-apple-darwin"
+assert evidence["architecture"] == "x86_64"
+assert evidence["shell_artifact"]["package_path"] == sys.argv[2]
+pair = json.loads((out / "release-pair-dmg.json").read_text())
+assert pair["target"] == "x86_64-apple-darwin"
+assert pair["bundled_daemon"]["sha256"] == evidence["bundled_daemon"]["sha256"]
+PY
+
+echo "native-shell production macOS packaging tests passed"
