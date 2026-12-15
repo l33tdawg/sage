@@ -1,0 +1,139 @@
+{
+  "schema": "dev.sage.native-shell.atlas-native-stall-recheck/v1",
+  "recorded_on": "2026-12-15",
+  "ui_source_commit": "3b3e679c062f0b723c832d6cd84fb9c2270b0a9d",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os": "macOS 27.2.1 (26B131)",
+    "architecture": "arm64"
+  },
+  "artifact": {
+    "kind": "disposable unsigned com.sage.explorer.profile preview build",
+    "version": "11.26.1",
+    "shell_sha256": "32d880b119eea1c5c93cf3147256178c1143e41942ad1522a0d141492d650c22",
+    "daemon_sha256": "4093bba62b600bc752825b5a5137b96a649d5925c1452381db6615a9f34095e9"
+  },
+  "harness": {
+    "runner_script_sha256": "f5cb8303857cb4a56409e5b5c7c3c4109b6ca0eb23bb865d13e39afcb9894160",
+    "mode": "atlas-native 500",
+    "ui": "checkout web/static fixture",
+    "fresh_home_and_ports_per_run": true,
+    "heartbeat_interval_ms": 2000,
+    "timeout_ms": 45000
+  },
+  "summary": {
+    "runs": 10,
+    "first_draw_stalls_reproduced": 0,
+    "no_report_stalls_reproduced": 0,
+    "median_gap_ms_all_phases": 17,
+    "max_gap_ms_range": [17, 20],
+    "gaps_over_25_ms": 0,
+    "gaps_over_100_ms": 0,
+    "all_picked_expected_record": true
+  },
+  "runs": [
+    {
+      "run": 1,
+      "pid": 28982,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 54, "playback": 162},
+      "phaseMaxGapMs": {"flow": 18, "focus": 18, "spin": 18, "drag": 17, "zoom": 18, "playback": 18},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 2,
+      "pid": 29088,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 54, "playback": 161},
+      "phaseMaxGapMs": {"flow": 18, "focus": 18, "spin": 19, "drag": 19, "zoom": 19, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 3,
+      "pid": 29192,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 54, "playback": 162},
+      "phaseMaxGapMs": {"flow": 19, "focus": 19, "spin": 19, "drag": 19, "zoom": 19, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 4,
+      "pid": 29306,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 54, "playback": 161},
+      "phaseMaxGapMs": {"flow": 19, "focus": 18, "spin": 19, "drag": 19, "zoom": 19, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 5,
+      "pid": 29449,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 54, "playback": 162},
+      "phaseMaxGapMs": {"flow": 20, "focus": 19, "spin": 19, "drag": 19, "zoom": 20, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 6,
+      "pid": 29577,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 53, "playback": 163},
+      "phaseMaxGapMs": {"flow": 19, "focus": 18, "spin": 19, "drag": 19, "zoom": 19, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 7,
+      "pid": 29759,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 53, "playback": 162},
+      "phaseMaxGapMs": {"flow": 19, "focus": 18, "spin": 19, "drag": 19, "zoom": 19, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 8,
+      "pid": 29920,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 54, "playback": 162},
+      "phaseMaxGapMs": {"flow": 19, "focus": 19, "spin": 19, "drag": 19, "zoom": 19, "playback": 20},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 9,
+      "pid": 30064,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 53, "playback": 162},
+      "phaseMaxGapMs": {"flow": 19, "focus": 19, "spin": 19, "drag": 19, "zoom": 19, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    },
+    {
+      "run": 10,
+      "pid": 30157,
+      "medianGapMs": 17,
+      "phaseFrames": {"flow": 90, "focus": 39, "spin": 90, "drag": 60, "zoom": 54, "playback": 161},
+      "phaseMaxGapMs": {"flow": 19, "focus": 18, "spin": 18, "drag": 19, "zoom": 19, "playback": 19},
+      "over25": 0,
+      "over100": 0,
+      "picked": "Finding 497"
+    }
+  ],
+  "limits": "Ten clean synthetic 500-record passes narrow current-build reproducibility only. They are not the installed profile or a representative committed store, and do not close the intermittent 4-second first-draw or 45-second no-report stall task."
+}

@@ -34,6 +34,11 @@ const stages = cycles
 const seeded = Promise.withResolvers();
 let expectedID;
 let progress = "waiting for document";
+let progressAt = performance.now();
+function setProgress(value) {
+  progress = value;
+  progressAt = performance.now();
+}
 const samples = [];
 if (
   process.platform !== "darwin" ||
@@ -261,14 +266,14 @@ try {
       let body = "";
       for await (const chunk of req) body += chunk;
       if (body === "document") {
-        progress = "document loaded";
+        setProgress("document loaded");
         return res
           .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
           .end();
       }
       if (contact && expectedCall && body === expectedCall) {
         expectedCall = null;
-        progress = "MCP " + body;
+        setProgress("MCP " + body);
         const {
           SAGE_PROVIDER,
           SAGE_HOME,
@@ -330,7 +335,7 @@ try {
         .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
         .end();
       if (!startup && body.startsWith("PHASE ")) {
-        progress = body.slice(6);
+        setProgress(body.slice(6));
         return;
       }
       if (startup) {
@@ -345,7 +350,7 @@ try {
           stage === "committed" &&
           Number.isInteger(ms)
         ) {
-          progress = "verified tasks: " + ms;
+          setProgress("verified tasks: " + ms);
           console.log(progress);
           return;
         }
@@ -356,13 +361,13 @@ try {
           typeof id === "string" &&
           /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)
         ) {
-          progress = "restarting";
+          setProgress("restarting");
           seeded.resolve(id);
           return;
         }
         if (stage !== stages[samples.length] || !Number.isFinite(ms) || ms < 0)
           throw Error("Failed native interaction: " + stage);
-        progress = stage;
+        setProgress(stage);
         samples.push({ stage, ms, received: performance.now() });
         if (samples.length === stages.length) done.resolve(samples);
         return;
@@ -418,6 +423,7 @@ try {
  window.atlasPhase=phase=>window.atlasReport("PHASE "+phase+" "+document.visibilityState+" draws="+(window.framesDrawn||0));
  document.addEventListener("visibilitychange",()=>window.atlasPhase("visibility"));
  window.atlasPhase("document");
+ setInterval(()=>window.atlasPhase("heartbeat"),2000);
  </script><script src="/ui/profile.js"></script>`,
       ),
     );
@@ -515,7 +521,11 @@ try {
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
   const timeout = () =>
-    done.reject(Error("Native profile timeout: " + progress));
+    done.reject(
+      Error(
+        `Native profile timeout: ${progress} (last report ${Math.ceil(performance.now() - progressAt)} ms ago)`,
+      ),
+    );
   timer = setTimeout(timeout, populated ? 900000 : activity ? 90000 : 45000);
   if (returning) {
     openShell();
@@ -585,7 +595,7 @@ try {
       launch,
       controller.signal,
     ).then((value) => {
-      if (progress === "waiting for document") progress = "daemon ready";
+      if (progress === "waiting for document") setProgress("daemon ready");
       ready = value;
     }, done.reject);
     const result = await done.promise;

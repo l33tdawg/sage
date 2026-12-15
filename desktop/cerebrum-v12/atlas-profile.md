@@ -645,6 +645,21 @@ without a report. The runner now records the last observed phase, page
 visibility and draw count for this timeout. The final 500-memory run passed
 including picking after motion. Neither timeout has a confirmed cause.
 
+**Current-build synthetic recheck (December 15, 2026).** Ten further fresh
+500-record runs against the disposable preview build (shell SHA-256
+`32d880b119eea1c5c93cf3147256178c1143e41942ad1522a0d141492d650c22`,
+daemon `4093bba62b600bc752825b5a5137b96a649d5925c1452381db6615a9f34095e9`)
+all completed and picked `Finding 497`. Every phase reported a 17 ms median
+draw gap; per-phase maxima were 17–20 ms with zero gaps over 25 or 100 ms.
+The runner now includes the age of the last report in a timeout, and the
+instrumented page sends a fixed two-second visibility/draw heartbeat so a
+hidden or throttled WebView can be distinguished from a blocked main thread.
+[Raw summary](mac-atlas-500-heartbeat-3b3e679c.json) records the ten runs.
+This narrows current-build reproducibility but does not close the stall task:
+the runs are synthetic/source-UI evidence, not an installed profile with a
+representative committed store, and no 4 s first-draw or 45 s no-report stall
+reproduced.
+
 ### Installed profiling build with 250 committed tasks
 
 Pass the path to a disposable copy of the dedicated profiling build. Allow
