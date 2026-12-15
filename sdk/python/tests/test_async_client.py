@@ -606,7 +606,7 @@ async def test_canonical_messages_async_contract(async_client, mock_api):
     mock_api.post("/v1/messages").mock(
         return_value=httpx.Response(201, json={
             "message_id": "message-async", "status": "pending",
-            "expires_at": "2026-08-02T10:00:00Z", "idempotent_replay": False,
+            "retention": "durable_until_handled", "idempotent_replay": False,
         })
     )
     mock_api.post("/v1/messages/receive").mock(
@@ -630,7 +630,10 @@ async def test_canonical_messages_async_contract(async_client, mock_api):
         })
     )
 
-    assert (await async_client.message_send("agent-b", "payload", "async-123")).message_id == "message-async"
+    sent = await async_client.message_send("agent-b", "payload", "async-123")
+    assert sent.message_id == "message-async"
+    assert sent.expires_at is None
+    assert sent.retention == "durable_until_handled"
     assert (await async_client.messages_receive("receive-async")).items == []
     assert (await async_client.message_reply("message-async", "done")).idempotent_replay is True
     assert (await async_client.message_mark_read("message-async")).read_status == "confirmed"
