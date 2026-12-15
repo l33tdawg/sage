@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.1`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.2`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,17 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.1 and earlier)</summary>
+<summary>Recent release notes (v11.26.2 and earlier)</summary>
+
+## What's New in v11.26.2
+
+Embedding outages stay bounded. The Ollama and OpenAI-compatible clients now
+fail fast through a short provider circuit after an exhausted timeout, network
+or upstream 5xx failure, and admit one recovery probe after cooldown. A
+provider-wide batch failure no longer fans out into per-item retries, and
+automatic re-embedding stops the pass instead of walking every pending row
+while the provider is down. App-v30 and the consensus state machine are
+unchanged. Container: `ghcr.io/l33tdawg/sage:11.26.2`. SDK 11.26.2.
 
 ## What's New in v11.26.1
 
