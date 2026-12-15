@@ -537,15 +537,15 @@ test('wheel smoke installs declared runtime dependencies and verifies durable me
     assert.ok(verifier.includes(marker), `wheel verifier is missing marker: ${marker}`);
   }
   assert.match(sdkReadme, /retention="durable_until_handled"/);
-  assert.match(sdkReadme, /v11\.26\.1 SDK/);
+  assert.match(sdkReadme, /v11\.26\.1 through v11\.26\.3 SDKs/);
   assert.match(sdkReadme, /same\s+sender identity and the same idempotency key/);
   assert.match(
     upgrading,
-    /\| v11\.26\.3 \|[^\n]*`MessageSendResponse`[^\n]*same sender identity and the same idempotency key/,
+    /\| v11\.26\.4 \|[^\n]*`MessageSendResponse`[^\n]*same sender identity and the same idempotency key/,
   );
   assert.match(
     rootReadme,
-    /## What's New in v11\.26\.3[\s\S]*`MessageSendResponse`[\s\S]*same sender identity and the same idempotency key/,
+    /## What's New in v11\.26\.4[\s\S]*`MessageSendResponse`[\s\S]*same sender identity and the same idempotency key/,
   );
 });
 

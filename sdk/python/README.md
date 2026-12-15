@@ -2,7 +2,7 @@
 
 Python client for the SAGE (Sovereign Agent Governed Experience) protocol -- a governed, verifiable institutional memory layer for multi-agent systems.
 
-**Requires Python 3.10+** | **SAGE v11.26.3 SDK** | **TLS, app-v27 record-author lifecycle authority, app-v26 explicit Access Group authority, app-v24 memory integrity, app-v25 immutable envelopes and historical continuity recovery, canonical local and federated Messages with read receipts, read-only federation, scoped governance, and per-record `classification` supported**
+**Requires Python 3.10+** | **SAGE v11.26.4 SDK** | **TLS, app-v27 record-author lifecycle authority, app-v26 explicit Access Group authority, app-v24 memory integrity, app-v25 immutable envelopes and historical continuity recovery, canonical local and federated Messages with read receipts, read-only federation, scoped governance, and per-record `classification` supported**
 
 ## Installation
 
@@ -467,11 +467,12 @@ for reply in client.pipe_results(limit=5).items:
 
 A durable send returns `retention="durable_until_handled"` with
 `expires_at=None`; a timed send returns an `expires_at` timestamp with
-`retention=None`. The v11.26.1 SDK required a timestamp even on a durable
-response, so its missing-`expires_at` validation error did not prove the send
-failed. Upgrade to this SDK and retry the identical request under the same
-sender identity and the same idempotency key. Compare `message_id` and
-`idempotent_replay`; creating a new key can enqueue a second copy.
+`retention=None`. The v11.26.1 through v11.26.3 SDKs required a timestamp even
+on a durable response, so their missing-`expires_at` validation error did not
+prove the send failed. Upgrade to this SDK and retry the identical request
+under the same sender identity and the same idempotency key. Compare
+`message_id` and `idempotent_replay`; creating a new key can enqueue a second
+copy.
 
 **Reading replies (v11.18.2).** `pipe_results()` is currently the only client
 method that returns a reply body, and it is scoped to the exact original

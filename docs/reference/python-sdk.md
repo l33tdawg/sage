@@ -1,8 +1,8 @@
-Verified against SDK source for SAGE v11.26.3. Package: sage-agent-sdk.
+Verified against SDK source for SAGE v11.26.4. Package: sage-agent-sdk.
 
 # SAGE Python SDK Reference
 
-**Package:** `sage-agent-sdk` **Version:** 11.26.3
+**Package:** `sage-agent-sdk` **Version:** 11.26.4
 **Requires:** Python 3.10+ | httpx ≥ 0.25 | pydantic ≥ 2.0 | PyNaCl ≥ 1.5
 
 ```bash
@@ -203,7 +203,7 @@ response is already on-chain even though the governed memory lifecycle remains
 
 **Optional memory gate:** a transaction receipt may still have
 `status="proposed"` while node-local judging or operator review is pending.
-Inspect `get_memory(memory_id)` for the final lifecycle status. SDK v11.26.3
+Inspect `get_memory(memory_id)` for the final lifecycle status. SDK v11.26.4
 has no evidence-upload helper or `propose(evidence_id=...)` argument; use
 MCP `sage_remember(evidence=...)` or the signed
 [REST evidence flow](rest-api.md#post-v1memoryevidence) when supplying source
@@ -1251,14 +1251,15 @@ exact retry returns the original `message_id`; reusing the key for different
 content is HTTP 409. Omitted/`None`/`0` `ttl_minutes` is durable until handled;
 pass 1–1440 only to request explicit expiry.
 
-In the v12 preview, both Python clients return `retention="durable_until_handled"`
-and `expires_at=None` for a durable send. Timed sends have an `expires_at`
-timestamp and `retention=None`. The Python SDK at v11.26.1 required a timestamp
-even on a successful durable send. A missing `expires_at` validation error
-therefore does **not** establish failure. Upgrade the client and repeat the
-identical request under the same sender identity with the same idempotency
-key. Check `message_id` and `idempotent_replay`. Using a new key could send
-another copy. See `MessageSendResponse` in `sdk/python/src/sage_sdk/models.py`.
+Starting in v11.26.4 and in the v12 preview, both Python clients return
+`retention="durable_until_handled"` and `expires_at=None` for a durable send.
+Timed sends have an `expires_at` timestamp and `retention=None`. The v11.26.1
+through v11.26.3 SDKs required a timestamp even on a successful durable send.
+A missing `expires_at` validation error therefore does **not** establish
+failure. Upgrade the client and repeat the identical request under the same
+sender identity with the same idempotency key. Check `message_id` and
+`idempotent_replay`. Using a new key could send another copy. See
+`MessageSendResponse` in `sdk/python/src/sage_sdk/models.py`.
 
 `require_encrypted_storage=True` includes that exact boolean in the signed JSON
 body and requests the server's atomic encrypted-storage admission guard. False

@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.3`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.4`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,19 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.3 and earlier)</summary>
+<summary>Recent release notes (v11.26.4 and earlier)</summary>
+
+## What's New in v11.26.4
+
+The Python SDK now accepts durable `MessageSendResponse` receipts
+(`retention="durable_until_handled"`, `expires_at=None`) and rejects ambiguous
+lifetime combinations. The v11.26.1 through v11.26.3 SDKs required an expiry
+timestamp even after a durable send had succeeded. If an older SDK raised a
+missing-`expires_at` validation error, upgrade and retry the identical request
+under the same sender identity and the same idempotency key; a new key can
+enqueue a second copy. Release wheel smoke now verifies this contract on the
+installed package. App-v30 and the consensus state machine are unchanged.
+Container: `ghcr.io/l33tdawg/sage:11.26.4`. SDK 11.26.4.
 
 ## What's New in v11.26.3
 

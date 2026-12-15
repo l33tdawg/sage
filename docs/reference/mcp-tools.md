@@ -1,4 +1,4 @@
-Reconciled against internal/mcp for SAGE v11.26.3, with the unified agent lookup contract verified against current source.
+Reconciled against internal/mcp for SAGE v11.26.4, with the unified agent lookup contract verified against current source.
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
