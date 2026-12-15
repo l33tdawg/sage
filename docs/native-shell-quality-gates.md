@@ -511,7 +511,7 @@ from daemon boot, model boot, consensus, and queries.
 | Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | partly — staged Mac interruption and [current-checkout seven-scenario recovery recheck](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss) with focused heading, visible help and route restoration; installed timing outstanding |
 | Shell/navigation input response | <= 100 ms p95 | first distribution (v12) | partly — staged setup, Explorer and domain filter DOM response; native input and presentation outstanding |
 | Native overhead over same browser action | <= 25 ms p95 | first distribution (v12) | partly — [matched domain navigation](../desktop/cerebrum-v12/atlas-profile.md#matched-domain-navigation) in staged WebKit and visible Chromium; installed input and presentation outstanding |
-| MRI frame pacing | >= 55 FPS median; no recurring >100 ms stalls | first distribution (v12) | partly — [drawing callbacks](../desktop/cerebrum-v12/atlas-profile.md#current-checkout-idle-and-motion) on a real Mac; presentation timing outstanding |
+| MRI frame pacing | >= 55 FPS median; no recurring >100 ms stalls | first distribution (v12) | partly — [window-compositor delivery](../desktop/cerebrum-v12/atlas-profile.md#presented-frame-pacing) passed three 500-record runs at ~60 FPS median with zero >100 ms gaps; signed candidate, real input and system Reduce Motion outstanding |
 
 **RSS blocks from v11.11 because it is the premise of the framework decision,
 not because it is convenient.** `desktop-shell-decision.md` rejected Electron at

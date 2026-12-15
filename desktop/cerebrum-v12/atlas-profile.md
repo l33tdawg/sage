@@ -74,14 +74,83 @@ on keyboard input and picked the expected point.
 An 8 s Animation Hitches trace attached to the 500-record shell matched 94 of
 544 frame lifetimes to shell updates by display, swap ID and surface ID.
 That does not identify a continuous stream of presented WebKit frames.
-The 55 FPS gate remains open. Repeat with attributable presentation timing,
-real pointer input and the system Reduce Motion setting before switching.
+That trace did not establish the 55 FPS gate. The
+[presented-frame follow-up](#presented-frame-pacing) supplies
+window-compositor delivery timing; real pointer input, the system Reduce
+Motion setting and the signed candidate remain open.
 
 Two separate 12 s runs of `scripts/native-shell-macos-perf-smoke.sh` used
 the bundled dashboard, without the synthetic workload. Shell RSS p95 was
 109,776 and 110,944 KiB (limit 204,800); CPU p95 was 3.3% and 4.7% (target
 ≤1%). The second run followed trace completion. Investigate idle work on the
 release baseline; these measurements do not isolate the Explorer's cost.
+
+### Presented-frame pacing
+
+Use a **disposable** `com.sage.explorer.profile` build on a visible desktop:
+
+```sh
+node web/testdata/atlas-native.mjs \
+  "desktop/sage-shell/target/aarch64-apple-darwin/release/bundle/macos/SAGE Native Preview.app" \
+  500 --presented /private/tmp/sage-presented-500.json
+```
+
+[`atlas-native.mjs`](../../web/testdata/atlas-native.mjs) compiles two helpers
+from `web/testdata`. [`raise-window.swift`](../../web/testdata/raise-window.swift)
+waits for the exact disposable PID's layer-0 window and brings it forward,
+using Accessibility only if it is not naturally frontmost.
+[`window-frames.swift`](../../web/testdata/window-frames.swift) captures only
+that window with ScreenCaptureKit at a requested 1/120 s minimum interval,
+ignores non-complete frames and reduces sampled pixels to an in-memory
+fingerprint so unchanged capture frames are discarded. No pixels are written
+or transmitted. The workload waits on `/ready` until the window is frontmost
+and capture is active, then the existing 250/500-record
+[`atlas-profile.js`](../../web/testdata/atlas-profile.js) sequence runs. Each
+interaction records host wall-clock start and end; `--presented` attributes
+captured changed frames to those six windows and fails if median FPS is below
+55 or any gap exceeds 100 ms.
+
+**December 15, 2026 · harness `a6a79c10` · standalone arm64 profiling app
+built from `a9062fe6` with checkout UI** · Apple M5 Max, 128 GiB, macOS 27.2.1
+(26B131), 120 Hz display, 1180 × 768 content viewport, scale 2, 2360 × 1600
+captured window pixels, 1492 × 600 canvas. Three consecutive fresh-home
+500-record runs and one 250-record run passed:
+
+| Run | Records | rAF draws | Captured changed frames | Median FPS | Min FPS | p95 gap | Max gap | >100 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 500 run 1 | 500 | 495 | 495 | 60.27 | 59.35 | 24.96 | 30.70 | 0 |
+| 500 run 2 | 500 | 495 | 495 | 60.16 | 59.59 | 25.40 | 27.45 | 0 |
+| 500 run 3 | 500 | 495 | 496 | 60.42 | 59.78 | 25.25 | 28.39 | 0 |
+| 250 run | 250 | 494 | 494 | 60.22 | 60.00 | 24.91 | 29.49 | 0 |
+
+Raw runs: [500 record 1](mac-presented-500-a6a79c10-run1.json),
+[500 record 2](mac-presented-500-a6a79c10-run2.json),
+[500 record 3](mac-presented-500-a6a79c10-run3.json) and
+[250 record](mac-presented-250-a6a79c10.json).
+
+Across the measured interactions, window capture counted nearly the same
+number of changed frames as the page's canvas rAF callbacks. Raw capture
+callbacks included repeated or idle frames (821–949 per run), which the
+fingerprint discarded, so the pacing figures are conservative. The capture
+was allowed 120 frames/s on a 120 Hz display, yet both the canvas callbacks
+and delivered window changes settled at about 60 FPS. No gap exceeded 31 ms
+across the four runs and none exceeded 100 ms.
+
+This passes the staged synthetic frame-pacing budget using actual
+window-compositor delivery rather than JavaScript callbacks alone. It does not
+qualify the signed installed candidate, real OS pointer input, system Reduce
+Motion or physical scan-out hardware, and the earlier 4 s/45 s stall remains
+open.
+
+**Visibility control discovered during these runs.** Before the harness raised
+its own window, one 500-record run failed at first draw with
+`surface unavailable: {"visibility":"hidden","explorer":true,"records":500,"canvas":true,"alert":false,"draws":0}`,
+and a 250-record `--frames` run timed out at `drag hidden draws=194`, while the
+disposable window was behind the active terminal. `raise-window.swift` now
+raises only the exact test PID and the page waits for that gate. A later
+occlusion still fails because the workload requires visible state. This
+records a test-runner visibility cause for those runs; it does not explain
+every earlier no-report timeout.
 
 ### Follow-up: launch versus sustained idle
 
