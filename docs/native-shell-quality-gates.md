@@ -317,9 +317,10 @@ unsigned production-layout evidence; the signed candidate remains required.
 See
 [`desktop/cerebrum-v12/atlas-profile.md`](../desktop/cerebrum-v12/atlas-profile.md#steady-state-url-polling-removed).
 The same unsigned bundle passed the offline startup smoke with 220 observed
-sockets, all loopback and no external endpoint. This checks startup and
-liveness only; fully offline onboarding, embedding, reranking and recall on
-the signed candidate remain open.
+sockets, all loopback and no external endpoint. The later kernel-egress
+workflow adds local onboarding, hash embedding, task persistence and
+supervised restart checks; fully offline model-backed embedding, reranking,
+recall and signed-candidate acceptance remain open.
 
 **Cross-version messaging compatibility (December 15, 2026).** Using the
 immutable v11.26.1 baseline and 12.0.0 source rehearsal binaries above, the
@@ -432,12 +433,18 @@ candidate or VoiceOver pass.
 
 ### Offline startup (macOS)
 
-macOS additionally runs an offline startup smoke. It launches the shell with
-every proxy variable pointed at a dead loopback port, waits for the daemon to
-report a renderable SSCP state, and holds a five-second settle window after
-ready. This measures daemon readiness and shell liveness, not a visible paint.
-The offline, runtime and performance harnesses allocate separate loopback
-ports for REST, HTTPS, RPC and P2P so a running personal node can keep its ports.
+macOS additionally runs an offline smoke. It launches the shell with every
+proxy variable pointed at a dead loopback port, waits for the daemon to report
+a renderable SSCP state, completes onboarding on the fresh home, creates and
+waits for one task to commit through the local CEREBRUM browser boundary,
+checks the active local hash embedding, kills the exact verified bundled
+daemon PID, requires a new daemon PID and instance generation in `ready`
+state, and verifies onboarding, task and embedding state survived. It holds a
+five-second settle window after startup and another after restart. This
+measures daemon readiness, local state persistence and shell supervision, not
+a visible paint. The offline, runtime and performance harnesses allocate
+separate loopback ports for REST, HTTPS, RPC and P2P so a running personal
+node can keep its ports.
 
 Throughout, it **continuously samples** the internet sockets of every process
 running the exact staged shell executable or the exact bundled daemon path, and
@@ -488,8 +495,37 @@ isolated unsigned pairs under the same profile:
 The [raw evidence](../desktop/cerebrum-v12/mac-offline-kernel-egress-1eba5e8c.json)
 records the enforcement and run details. The full v12/09 release check remains
 open: WKWebView XPC network processes are outside the sandbox and sampler, and
-this smoke does not exercise onboarding, embedding, reranking, recall, restart
-or recovery on a signed installed candidate.
+this startup-only run did not exercise onboarding, embedding, reranking,
+recall, restart or recovery.
+
+**Kernel-egress-blocked local workflow and supervised restart (December 15,
+2026).** The extended harness (`9a8cd11e`) ran on the same M5 Max / macOS
+27.2.1 host. Its native negative control again returned `EPERM` for external
+TCP (`192.0.2.1:9`) and the DNS resolver socket. Both isolated unsigned pairs
+completed onboarding, created one planned task, waited for it to commit, saw
+`embedding_provider: hash` with one embedded memory, replaced the
+`SIGKILL`ed bundled daemon through the shell supervisor, and verified the
+same task and onboarding state after restart:
+
+- arm64 `11.26.1` profiling app: 153 loopback-only socket observations,
+  shell SHA-256
+  `32d880b119eea1c5c93cf3147256178c1143e41942ad1522a0d141492d650c22`,
+  daemon SHA-256
+  `4093bba62b600bc752825b5a5137b96a649d5925c1452381db6615a9f34095e9`.
+- x86_64 `12.0.0` rehearsal pair under Rosetta: 199 loopback-only socket
+  observations, shell SHA-256
+  `3f8527277886af901d35c95991f00584d4caf7eb5695636a845673efcd027627`,
+  daemon SHA-256
+  `1d7f64098273cfef49d25c5759a44fb14df955dcb0feebe666b8589972823bbc`.
+
+The [raw evidence](../desktop/cerebrum-v12/mac-offline-workflow-9a8cd11e.json)
+records both runs, restart identities and limits. This is API-level evidence
+through the local browser boundary, not a rendered UI or human onboarding
+walkthrough. Hash embedding is the built-in local fallback; semantic model
+embedding, reranking and semantic recall are not exercised. WKWebView XPC
+processes remain outside the sandbox and sampler, the x86 run is translated
+rather than native Intel hardware, and the signed installed candidate remains
+required for v12/09 sign-off.
 
 ## Supported matrix
 

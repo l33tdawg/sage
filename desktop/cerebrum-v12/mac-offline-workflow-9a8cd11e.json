@@ -1,0 +1,133 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-workflow/v1",
+  "recorded_on": "2026-12-15",
+  "harness_commit": "9a8cd11e38ac3299cea934a6973a78dce2b1d06e",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "sandbox": {
+    "tool": "/usr/bin/sandbox-exec",
+    "network_outbound_default": "deny",
+    "allowed_outbound": [
+      "loopback",
+      "exact <SAGE_HOME>/run/shell-control.sock"
+    ],
+    "negative_controls": {
+      "external_tcp": {
+        "target": "192.0.2.1:9",
+        "errno": "EPERM"
+      },
+      "dns_resolver_socket": {
+        "target": "/private/var/run/mDNSResponder",
+        "errno": "EPERM"
+      }
+    }
+  },
+  "workflow": [
+    "fresh-home onboarding false -> true -> readback",
+    "create one planned task through the local CEREBRUM browser boundary",
+    "wait for quorum commit on the single-validator loopback node",
+    "verify active local hash embedding via embeddings/status",
+    "SIGKILL the exact verified bundled daemon PID",
+    "wait for a new daemon PID and instance generation in ready state",
+    "verify onboarding, task fields and hash embedding count survived restart",
+    "five-second post-restart settle with continuous socket sampling"
+  ],
+  "runs": [
+    {
+      "artifact": "isolated arm64 Explorer profiling app",
+      "expected_version": "11.26.1",
+      "host_arch": "arm64",
+      "pair_arch": "arm64",
+      "shell_sha256": "32d880b119eea1c5c93cf3147256178c1143e41942ad1522a0d141492d650c22",
+      "daemon_sha256": "4093bba62b600bc752825b5a5137b96a649d5925c1452381db6615a9f34095e9",
+      "kernel_egress_block": true,
+      "initial_daemon_state": "ready",
+      "onboarding": {
+        "initial_done": false,
+        "saved_done": true,
+        "persisted_after_restart": true
+      },
+      "task": {
+        "memory_id": "03caf104-1fdc-4f33-b79a-ab0d2093927b",
+        "content": "[TASK] Offline persistence check",
+        "task_status": "planned",
+        "memory_status": "committed",
+        "persisted_after_restart": true
+      },
+      "embedding": {
+        "provider": "hash",
+        "embedded_memories": 1,
+        "persisted_after_restart": true
+      },
+      "supervised_restart": {
+        "shell_pid": 90679,
+        "before_pid": 90684,
+        "after_pid": 90824,
+        "before_generation": "ZS0bnj5a3tgaT8LhfV7qEfLaQDV7b8nUzrmoIdrSBGw",
+        "after_generation": "Vfs0JmZX7lYkhjow8DtuwcyNEONzQzUVfeGO8s0_dBA",
+        "after_state": "ready"
+      },
+      "initial_settle_seconds": 5,
+      "post_restart_settle_seconds": 5,
+      "socket_observations": 153,
+      "non_loopback_observations": 0,
+      "passed": true
+    },
+    {
+      "artifact": "x86_64 12.0.0 unsigned rehearsal app under Rosetta",
+      "expected_version": "12.0.0",
+      "host_arch": "arm64",
+      "pair_arch": "x86_64",
+      "shell_sha256": "3f8527277886af901d35c95991f00584d4caf7eb5695636a845673efcd027627",
+      "daemon_sha256": "1d7f64098273cfef49d25c5759a44fb14df955dcb0feebe666b8589972823bbc",
+      "kernel_egress_block": true,
+      "initial_daemon_state": "ready",
+      "onboarding": {
+        "initial_done": false,
+        "saved_done": true,
+        "persisted_after_restart": true
+      },
+      "task": {
+        "memory_id": "7a6edc65-a8db-4aea-b803-970a3c9a752e",
+        "content": "[TASK] Offline persistence check",
+        "task_status": "planned",
+        "memory_status": "committed",
+        "persisted_after_restart": true
+      },
+      "embedding": {
+        "provider": "hash",
+        "embedded_memories": 1,
+        "persisted_after_restart": true
+      },
+      "supervised_restart": {
+        "shell_pid": 95930,
+        "before_pid": 95956,
+        "after_pid": 96124,
+        "before_generation": "Iq8f2Z8F6gSpT0xyTmi4yXKUZNzTiKjMq20iYfFetWo",
+        "after_generation": "Yo-OkwekS_ezWgWWNH6VQUxQ-cZ_08iPpF0-MxmM1C8",
+        "after_state": "ready"
+      },
+      "initial_settle_seconds": 5,
+      "post_restart_settle_seconds": 5,
+      "socket_observations": 199,
+      "non_loopback_observations": 0,
+      "passed": true
+    }
+  ],
+  "limits": {
+    "signed_candidate": false,
+    "native_intel_hardware": false,
+    "rendered_ui_exercised": false,
+    "semantic_model_embedding_exercised": false,
+    "reranker_exercised": false,
+    "semantic_recall_exercised": false,
+    "webkit_xpc_outside_sandbox": true,
+    "webkit_xpc_outside_socket_sampler": true
+  }
+}
