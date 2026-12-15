@@ -875,6 +875,19 @@ crash, coordinated restart, no network, disk full, incompatible shell/daemon,
 failed update, rollback, browser fallback, uninstall, and reinstall. Each case
 must state what data remains safe and must never start a second daemon.
 
+As of December 15, 2026, the unsigned disposable sixteen-scenario matrix in
+[`atlas-profile.md`](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss)
+exercises crash, stop, retry exhaustion, external handoff, coordinated restart,
+Dock/window ownership, stale control endpoint, interrupted startup, version
+skew, incompatible protocol, staged and real locked vaults, draining,
+dashboard delay, and disk-full failure. The unsigned runtime harness covers
+clean install, bridge seed/upgrade/rollback, reinstall, and uninstall
+preservation; the offline smoke covers blocked network startup with hash
+embedding. These do not close the installed rows: the exact signed candidate
+on both CPUs still needs LaunchServices/deep links, installed disk-full,
+failed/interrupted update, safe rollback, signed uninstall/reinstall
+preservation, a real browser-fallback click, and keyboard/VoiceOver evidence.
+
 The initial macOS candidate POC selected Tauri at 142,544 KiB settled RSS with
 a 14,586,400-byte executable. The promoted attach/recovery foundation then
 built to 3,847,408 bytes and measured 128,448 KiB RSS. These are selection and
