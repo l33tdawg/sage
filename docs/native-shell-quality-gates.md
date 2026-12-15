@@ -446,11 +446,16 @@ end-state check because a one-shot check cannot see a transient boot-time
 request. Wildcard binds are reported as well as outbound connections. As
 everywhere else, processes are matched on absolute executable path, never name.
 
-Enforcement limit, stated plainly: macOS has no unprivileged per-process network
-namespace, so this harness does **not** kernel-block egress. It can miss brief
-connections between samples and does not include separate WebKit processes.
-The Linux `unshare -n` approach would be strictly stronger, but
-Linux is not a distributed platform for this release.
+Enforcement limit, stated plainly: when `sandbox-exec` is available, the
+harness wraps the shell and its daemon in a Seatbelt profile that denies
+`network-outbound` except loopback and the exact `run/shell-control.sock` Unix
+socket. It records a negative control showing external TCP and the
+`/private/var/run/mDNSResponder` socket both return `EPERM`, so outbound DNS and
+external connections are kernel-blocked for that process tree. WKWebView's
+network XPC processes do not inherit the shell profile, and the continuous
+socket sampler covers only the shell and daemon executable paths. If
+`sandbox-exec` is unavailable, the preflight records
+`kernel_egress_block: false` and falls back to the proxy sinkhole and sampling.
 
 The detector is verified in both directions against a synthetic bundle: a
 deliberate outbound connection is caught and reported with the offending socket,
@@ -459,7 +464,32 @@ and a realistic loopback-only topology passes. Zero observed sockets fail the ru
 December 13, 2026: the staged arm64 11.26.1 preview at `3b9b48f4` (isolated
 profiling identifier and URL scheme) reached a renderable state on macOS
 27.2.1 (26B131). The offline harness recorded 238 loopback socket observations
-and no external endpoints. The blocked DNS/HTTP release check remains open.
+and no external endpoints.
+
+**Kernel-egress-blocked startup (December 15, 2026).** The updated harness
+(`1eba5e8c`) ran on the same M5 Max / macOS 27.2.1 host with `sandbox-exec`
+active. Its native negative control recorded `EPERM` for both an external TCP
+connect (`192.0.2.1:9`) and the DNS resolver socket. It then launched two
+isolated unsigned pairs under the same profile:
+
+- arm64 `11.26.1` profiling app: daemon reached `ready`, stayed alive through
+  the five-second settle, and produced 68 loopback-only socket observations.
+  Shell SHA-256
+  `32d880b119eea1c5c93cf3147256178c1143e41942ad1522a0d141492d650c22`;
+  daemon SHA-256
+  `4093bba62b600bc752825b5a5137b96a649d5925c1452381db6615a9f34095e9`.
+- x86_64 `12.0.0` production-layout pair under Rosetta: daemon reached
+  `ready`, stayed alive through the five-second settle, and produced 70
+  loopback-only socket observations. Shell SHA-256
+  `f00cecbcd0c30901576594be65b3b37cf2a7cd34bcf57c7a90b5701c9078114d`;
+  daemon SHA-256
+  `1d7f64098273cfef49d25c5759a44fb14df955dcb0feebe666b8589972823bbc`.
+
+The [raw evidence](../desktop/cerebrum-v12/mac-offline-kernel-egress-1eba5e8c.json)
+records the enforcement and run details. The full v12/09 release check remains
+open: WKWebView XPC network processes are outside the sandbox and sampler, and
+this smoke does not exercise onboarding, embedding, reranking, recall, restart
+or recovery on a signed installed candidate.
 
 ## Supported matrix
 
