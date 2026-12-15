@@ -83,7 +83,11 @@ test('signed production workflow is manual, private, per-CPU, and publish-free',
   assert.match(productionWorkflow, /security find-identity -v -p codesigning/);
   assert.match(productionWorkflow, /security delete-keychain/);
   assert.match(productionWorkflow, /cargo cyclonedx/);
+  assert.match(productionWorkflow, /scripts\/native-shell-macos-runtime-smoke\.sh "\$\{bundle_root\}" "\$\{version\}"/);
+  assert.match(productionWorkflow, /native-shell-runtime-bundle\.XXXXXX/);
   assert.match(productionWorkflow, /name: native-shell-production-\$\{\{ matrix\.label \}\}-\$\{\{ inputs\.release_tag \}\}/);
+  assert.match(productionWorkflow, /name: native-shell-runtime-\$\{\{ matrix\.label \}\}-\$\{\{ inputs\.release_tag \}\}/);
+  assert.match(productionWorkflow, /runner\.temp \}\}\/sage-native-shell-macos-runtime\.\*\/diagnostics/);
   assert.doesNotMatch(productionWorkflow, /gh release|action-gh-release|twine upload|docker push/);
   for (const match of productionWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
     assert.match(match[2], /^[0-9a-f]{40}$/, `${match[1]} must be pinned to an immutable commit`);

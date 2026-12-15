@@ -130,6 +130,25 @@ jobs:
             .metadata.component.version == $version
           ' "${sbom}" >/dev/null
           cp "${sbom}" "${RUNNER_TEMP}/native-shell-production/v${version}/${LABEL}/"
+      - name: Exercise the installed signed candidate lifecycle on the native runner
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          LABEL: ${{ matrix.label }}
+          RUST_TARGET: ${{ matrix.rust-target }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          output_dir="${RUNNER_TEMP}/native-shell-production/v${version}/${LABEL}"
+          dmg="${output_dir}/SAGE-v${version}-macOS-${LABEL}.dmg"
+          app="${PWD}/desktop/sage-shell/target/${RUST_TARGET}/release/bundle/macos/SAGE.app"
+          test -f "${dmg}"
+          test -d "${app}"
+          bundle_root=$(mktemp -d "${RUNNER_TEMP}/native-shell-runtime-bundle.XXXXXX")
+          mkdir -p "${bundle_root}/macos" "${bundle_root}/dmg"
+          /usr/bin/ditto "${app}" "${bundle_root}/macos/SAGE.app"
+          cp "${dmg}" "${bundle_root}/dmg/"
+          scripts/native-shell-macos-runtime-smoke.sh "${bundle_root}" "${version}"
       - name: Remove the ephemeral signing keychain
         if: always()
         shell: bash
@@ -144,5 +163,12 @@ jobs:
         with:
           name: native-shell-production-${{ matrix.label }}-${{ inputs.release_tag }}
           path: ${{ runner.temp }}/native-shell-production/**
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload private native installed-runtime evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-shell-runtime-${{ matrix.label }}-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/sage-native-shell-macos-runtime.*/diagnostics
           if-no-files-found: error
           retention-days: 30

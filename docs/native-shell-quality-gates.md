@@ -283,6 +283,14 @@ runtime hashes, native host architecture, SBOM, signing receipt, and DMG hash
 all match. The workflow uploads this receipt and never publishes or promotes a
 release.
 
+The preceding protected candidate workflow now also runs
+`scripts/native-shell-macos-runtime-smoke.sh` against each exact signed DMG on
+its matching native runner and uploads the resulting diagnostics as
+`native-shell-runtime-<arch>-<release-tag>`. Those receipts cover the
+temporary-app install, relaunch handoff, daemon survival after shell exit,
+uninstall preservation, reinstall, and distinct instance generations for the
+exact signed candidate; they are the inputs the promotion workflow downloads.
+
 The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the

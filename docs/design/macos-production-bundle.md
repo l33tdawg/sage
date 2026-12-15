@@ -140,8 +140,10 @@ evidence.
 is the manual, protected-environment workflow that runs that packager on
 native Apple Silicon and Intel GitHub runners. It validates an exact v12.0.x
 tag, imports the Developer ID certificate into an ephemeral keychain, builds
-and verifies both signed DMGs, generates an SBOM, uploads private qualification
-artifacts, and never publishes or promotes a release.
+and verifies both signed DMGs, generates an SBOM, runs the installed lifecycle
+smoke against each exact signed DMG on its native runner, uploads the private
+candidate and `native-shell-runtime-<arch>-<release-tag>` evidence artifacts,
+and never publishes or promotes a release.
 
 The runtime smoke writes `runtime-result.json` only after its full install,
 relaunch, uninstall, reinstall, and rollback sequence passes.
