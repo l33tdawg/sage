@@ -1,0 +1,67 @@
+{
+  "schema": "dev.sage.v12.messaging-legacy-rest-compatibility/v1",
+  "recorded_on": "2026-12-16",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "v12_daemon": {
+    "version": "12.0.0-rc.1",
+    "source_base_commit": "8acc00520f58",
+    "build": "unsigned local arm64 binary built from the current worktree with main.version=12.0.0-rc.1",
+    "size_bytes": 71970562,
+    "sha256": "358cc4e7299c46375276dfa2ebabb5ff760f22ecfc45b1bfe1ebe863628172df"
+  },
+  "v11_client": {
+    "version": "11.26.3",
+    "source": "exact published v11.26.3 arm64 sage-gui extracted read-only from the release DMG",
+    "sha256": "97c6f672f36fac0d944a304803bc5b225376d2608cb5d4b5ff843cbb6c36b0fb"
+  },
+  "harness": {
+    "path": "web/testdata/explorer-live-messages.mjs",
+    "method": "Ed25519-signed REST requests use fresh timestamp and nonce-bound canonical payloads; each MCP client is a separate process",
+    "change": "Added legacy pipe REST send/replay, passive inbox, session-bound claim, result completion, status, sender results projection, and canonical MCP status readback"
+  },
+  "runs": [
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-daemon> --messages",
+      "clients": ["v12.0.0-rc.1 MCP"],
+      "passed": true,
+      "results": [
+        "PASS: distinct reply and no-reply evidence survived restart",
+        "PASS: legacy pipe REST send, idempotent retry, claim, result and results share the canonical queue"
+      ]
+    },
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-daemon> --messages <v11.26.3-sage-gui>",
+      "clients": ["v11.26.3 MCP", "v12.0.0-rc.1 MCP"],
+      "passed": true,
+      "results": [
+        "PASS: distinct reply and no-reply evidence survived restart",
+        "PASS: cross-version replay, legacy reply, passive turns and one dashboard history",
+        "PASS: legacy pipe REST send, idempotent retry, claim, result and results share the canonical queue"
+      ]
+    }
+  ],
+  "surfaces": [
+    "POST /v1/pipe/send with exact to_agent and idempotency_key returns msg-*; identical retry returns the original ID with idempotent_replay=true",
+    "GET /v1/pipe/inbox returns the pending request once without claiming it and labels payload request_only",
+    "sage_turn reports passive message_inbox_unread, message_inbox_unread_count and message_inbox_action; it returns no pipe_inbox, pipe_results or messages payload collections and no request body",
+    "PUT /v1/pipe/{id}/claim with claimant_session_id binds the exact receiver claim",
+    "PUT /v1/pipe/{id}/result completes the same canonical row",
+    "GET /v1/pipe/{id} and GET /v1/pipe/results expose completed status/result with result_authority=data_only and exact replied_by attribution",
+    "sage_message_status observes the same row as workflow_status=completed and sage_inbox reports its retained reply",
+    "Exact released v11.26.3 MCP and v12 MCP share one queue, replay keyed sends without duplication, and retain passive payload-free turn behavior"
+  ],
+  "limits": {
+    "installed_signed_mac_app": false,
+    "gatekeeper_or_notarization": false,
+    "mixed_network_federation_delivery": false,
+    "python_sdk_rerun": false,
+    "evidence_scope": "Local loopback daemon compatibility between the current v12 source build and exact released v11.26.3 MCP client, covering canonical MCP messaging plus legacy signed pipe REST routes. It does not qualify an installed signed app, mixed-network federation, or the separate v11.26.3 Python SDK parser limitation."
+  }
+}

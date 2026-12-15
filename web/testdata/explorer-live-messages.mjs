@@ -1,10 +1,177 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  sign as signEd25519,
+} from "node:crypto";
+import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
 import { api, mcp, openMap } from "./explorer-live-flow.mjs";
+
+function signedRestClient(node, keyPath) {
+  const raw = readFileSync(keyPath);
+  assert.ok(
+    raw.length === 32 || raw.length === 64,
+    `expected a 32- or 64-byte Ed25519 key at ${keyPath}`,
+  );
+  const seed = raw.subarray(0, 32);
+  const privateKey = createPrivateKey({
+    key: Buffer.concat([
+      Buffer.from("302e020100300506032b657004220420", "hex"),
+      seed,
+    ]),
+    format: "der",
+    type: "pkcs8",
+  });
+  const publicKey = createPublicKey(privateKey)
+    .export({ format: "der", type: "spki" })
+    .subarray(-32);
+  const agentID = publicKey.toString("hex");
+
+  return {
+    agentID,
+    async request(method, path, body) {
+      const verb = method.toUpperCase();
+      const bodyText = body === undefined ? "" : JSON.stringify(body);
+      const timestamp = BigInt(Math.floor(Date.now() / 1000));
+      const timestampBytes = Buffer.alloc(8);
+      timestampBytes.writeBigInt64BE(timestamp);
+      const nonce = randomBytes(8);
+      const digest = createHash("sha256")
+        .update(`${verb} ${path}\n${bodyText}`)
+        .digest();
+      const signature = signEd25519(
+        null,
+        Buffer.concat([digest, timestampBytes, nonce]),
+        privateKey,
+      );
+      const headers = {
+        "X-Agent-ID": agentID,
+        "X-Signature": signature.toString("hex"),
+        "X-Timestamp": timestamp.toString(),
+        "X-Nonce": nonce.toString("hex"),
+      };
+      if (body !== undefined) headers["Content-Type"] = "application/json";
+      const response = await fetch(node.origin + path, {
+        method: verb,
+        headers,
+        ...(body === undefined ? {} : { body: bodyText }),
+      });
+      const data = await response.json().catch(() => ({}));
+      return { status: response.status, data };
+    },
+  };
+}
+
+async function exerciseLegacyPipeRest(n, to, sender, receiver) {
+  const senderRest = signedRestClient(
+    n,
+    n.env.SAGE_VENDORED_AGENT_KEY_FILE,
+  );
+  const receiverRest = signedRestClient(
+    n,
+    join(n.home, "agents/review/agent.key"),
+  );
+  assert.equal(receiverRest.agentID, to);
+
+  const payload = "Legacy REST compatibility request";
+  const result = "Legacy REST compatibility result";
+  const sendBody = {
+    to_agent: to,
+    intent: "Legacy REST compatibility",
+    payload,
+    ttl_minutes: 30,
+    idempotency_key: "legacy-rest-compat",
+  };
+  const sent = await senderRest.request("POST", "/v1/pipe/send", sendBody);
+  assert.equal(sent.status, 201, JSON.stringify(sent.data));
+  assert.equal(sent.data.status, "pending");
+  assert.equal(sent.data.idempotent_replay, false);
+  assert.match(sent.data.pipe_id, /^msg-/);
+  const id = sent.data.pipe_id;
+
+  const replayed = await senderRest.request(
+    "POST",
+    "/v1/pipe/send",
+    sendBody,
+  );
+  assert.equal(replayed.status, 200, JSON.stringify(replayed.data));
+  assert.equal(replayed.data.pipe_id, id);
+  assert.equal(replayed.data.idempotent_replay, true);
+
+  const pendingInbox = await receiverRest.request(
+    "GET",
+    "/v1/pipe/inbox?limit=20",
+  );
+  assert.equal(pendingInbox.status, 200, JSON.stringify(pendingInbox.data));
+  const pendingRows = pendingInbox.data.items.filter(
+    (item) => item.pipe_id === id,
+  );
+  assert.equal(pendingRows.length, 1);
+  assert.equal(pendingRows[0].payload, payload);
+  assert.equal(pendingRows[0].payload_authority, "request_only");
+  assert.equal(pendingRows[0].from_agent, senderRest.agentID);
+
+  const turn = await receiver("sage_turn", {
+    topic: "Legacy REST compatibility pointer",
+  });
+  assert.ok(turn.message_inbox_unread_count >= 1);
+  for (const key of ["pipe_inbox", "pipe_results", "messages"]) {
+    assert.equal(turn[key], undefined);
+  }
+  assert.ok(!JSON.stringify(turn).includes(payload));
+
+  const claim = await receiverRest.request(
+    "PUT",
+    `/v1/pipe/${encodeURIComponent(id)}/claim?claimant_session_id=legacy-rest-compat`,
+  );
+  assert.equal(claim.status, 200, JSON.stringify(claim.data));
+  assert.equal(claim.data.status, "claimed");
+  assert.equal(claim.data.claimant_session_id, "legacy-rest-compat");
+
+  const completed = await receiverRest.request(
+    "PUT",
+    `/v1/pipe/${encodeURIComponent(id)}/result`,
+    { result, claimant_session_id: "legacy-rest-compat" },
+  );
+  assert.equal(completed.status, 200, JSON.stringify(completed.data));
+  assert.equal(completed.data.status, "completed");
+
+  const status = await senderRest.request(
+    "GET",
+    `/v1/pipe/${encodeURIComponent(id)}`,
+  );
+  assert.equal(status.status, 200, JSON.stringify(status.data));
+  assert.equal(status.data.status, "completed");
+  assert.equal(status.data.result, result);
+  assert.equal(status.data.result_authority, "data_only");
+  assert.equal(status.data.claimed_by, receiverRest.agentID);
+
+  const results = await senderRest.request("GET", "/v1/pipe/results?limit=20");
+  assert.equal(results.status, 200, JSON.stringify(results.data));
+  const resultRows = results.data.items.filter((item) => item.pipe_id === id);
+  assert.equal(resultRows.length, 1);
+  assert.equal(resultRows[0].result, result);
+  assert.equal(resultRows[0].payload, "");
+  assert.equal(resultRows[0].authority, "data_only");
+  assert.equal(resultRows[0].replied_by, receiverRest.agentID);
+
+  const canonicalStatus = await sender("sage_message_status", {
+    message_id: id,
+  });
+  assert.equal(canonicalStatus.workflow_status, "completed");
+  const retained = await sender("sage_inbox");
+  assert.ok(retained.retained_reply_count >= 1);
+  console.log(
+    "PASS: legacy pipe REST send, idempotent retry, claim, result and results share the canonical queue",
+  );
+}
 
 // Both peers belong to the temporary home created by explorer-live.mjs.
 // Only the local agent process accepts and completes a request.
@@ -277,89 +444,91 @@ export async function exerciseMessages(n, binary, restart, older, sdk) {
   await verify();
   console.log("PASS: distinct reply and no-reply evidence survived restart");
 
-  if (!older) return;
-  const previous = (name, args = {}) => mcp(older, n, name, args);
-  const replay = await previous("sage_message_send", request);
-  assert.equal(replay.message_id, message_id);
-  await status("completed", "confirmed");
-  const payload = "Which synthetic station collected the sample?";
-  const result = "Synthetic station 506";
-  const legacy = await previous("sage_pipe", { to, payload });
-  assert.ok(legacy.pipe_id);
-  assert.notEqual(legacy.pipe_id, message_id);
-  assert.equal(legacy.status, "pending");
-  assert.ok(legacy.expires_at);
-  const id = legacy.pipe_id;
-  const checkTurn = (turn, count) => {
-    assert.equal(turn.message_inbox_unread, count > 0);
-    assert.equal(turn.message_inbox_unread_count, count);
-    for (const key of ["pipe_inbox", "pipe_results", "messages"])
-      assert.equal(turn[key], undefined);
-    for (const body of [question, answer, payload, result])
-      assert.ok(!JSON.stringify(turn).includes(body));
-  };
-  for (const client of [older, binary]) {
-    checkTurn(
-      await receiver(
-        "sage_turn",
-        { topic: "Synthetic compatibility" },
-        undefined,
-        client,
-      ),
-      1,
-    );
-    const { items } = await receiver("sage_inbox", {}, undefined, client);
-    assert.deepEqual(
-      items.map((item) => item.message_id),
-      [id],
-    );
-    assert.equal(items[0].requires_reply, false);
-  }
-  assert.equal(
-    (await sender("sage_message_status", { message_id: id })).workflow_status,
-    "pending",
-  );
-  console.log("Both clients observed one pending request without claiming it");
-  const receipt = await receiver(
-    "sage_message_claim",
-    { message_id: id },
-    async (item) => {
-      assert.equal(item.requires_reply, true);
-      return result;
-    },
-    older,
-    true,
-  );
-  assert.equal(receipt.status, "completed");
-  assert.equal(receipt.scope, "local");
-  for (const client of [previous, sender]) {
-    checkTurn(
-      await client("sage_turn", { topic: "Synthetic compatibility" }),
-      0,
-    );
-    assert.equal((await client("sage_inbox")).retained_reply_count, 2);
-    const { items } = await client("sage_message_replies");
-    assert.equal(items.length, 2);
-    for (const [key, text] of [
-      [id, result],
-      [message_id, answer],
-    ]) {
-      const reply = items.find((item) => item.message_id === key);
-      assert.equal(reply.result, text);
-      assert.equal(reply.requires_reply, false);
-      assert.equal(reply.replied_by_is_addressee, true);
+  if (older) {
+    const previous = (name, args = {}) => mcp(older, n, name, args);
+    const replay = await previous("sage_message_send", request);
+    assert.equal(replay.message_id, message_id);
+    await status("completed", "confirmed");
+    const payload = "Which synthetic station collected the sample?";
+    const result = "Synthetic station 506";
+    const legacy = await previous("sage_pipe", { to, payload });
+    assert.ok(legacy.pipe_id);
+    assert.notEqual(legacy.pipe_id, message_id);
+    assert.equal(legacy.status, "pending");
+    assert.ok(legacy.expires_at);
+    const id = legacy.pipe_id;
+    const checkTurn = (turn, count) => {
+      assert.equal(turn.message_inbox_unread, count > 0);
+      assert.equal(turn.message_inbox_unread_count, count);
+      for (const key of ["pipe_inbox", "pipe_results", "messages"])
+        assert.equal(turn[key], undefined);
+      for (const body of [question, answer, payload, result])
+        assert.ok(!JSON.stringify(turn).includes(body));
+    };
+    for (const client of [older, binary]) {
+      checkTurn(
+        await receiver(
+          "sage_turn",
+          { topic: "Synthetic compatibility" },
+          undefined,
+          client,
+        ),
+        1,
+      );
+      const { items } = await receiver("sage_inbox", {}, undefined, client);
+      assert.deepEqual(
+        items.map((item) => item.message_id),
+        [id],
+      );
+      assert.equal(items[0].requires_reply, false);
     }
+    assert.equal(
+      (await sender("sage_message_status", { message_id: id })).workflow_status,
+      "pending",
+    );
+    console.log("Both clients observed one pending request without claiming it");
+    const receipt = await receiver(
+      "sage_message_claim",
+      { message_id: id },
+      async (item) => {
+        assert.equal(item.requires_reply, true);
+        return result;
+      },
+      older,
+      true,
+    );
+    assert.equal(receipt.status, "completed");
+    assert.equal(receipt.scope, "local");
+    for (const client of [previous, sender]) {
+      checkTurn(
+        await client("sage_turn", { topic: "Synthetic compatibility" }),
+        0,
+      );
+      assert.equal((await client("sage_inbox")).retained_reply_count, 2);
+      const { items } = await client("sage_message_replies");
+      assert.equal(items.length, 2);
+      for (const [key, text] of [
+        [id, result],
+        [message_id, answer],
+      ]) {
+        const reply = items.find((item) => item.message_id === key);
+        assert.equal(reply.result, text);
+        assert.equal(reply.requires_reply, false);
+        assert.equal(reply.replied_by_is_addressee, true);
+      }
+    }
+    await openHistory();
+    await dialog().getByLabel("Delivery status").selectOption("completed");
+    await expect(dialog().locator(".mx-totals")).toContainText("3 retained");
+    await lookup().fill(id);
+    const detail = dialog().locator("details").filter({ hasText: id });
+    await expect(detail).toHaveCount(1);
+    await detail.locator("summary").click();
+    await expect(detail).toContainText(payload);
+    await expect(detail).toContainText(result);
+    console.log(
+      "PASS: cross-version replay, legacy reply, passive turns and one dashboard history",
+    );
   }
-  await openHistory();
-  await dialog().getByLabel("Delivery status").selectOption("completed");
-  await expect(dialog().locator(".mx-totals")).toContainText("3 retained");
-  await lookup().fill(id);
-  const detail = dialog().locator("details").filter({ hasText: id });
-  await expect(detail).toHaveCount(1);
-  await detail.locator("summary").click();
-  await expect(detail).toContainText(payload);
-  await expect(detail).toContainText(result);
-  console.log(
-    "PASS: cross-version replay, legacy reply, passive turns and one dashboard history",
-  );
+  await exerciseLegacyPipeRest(n, to, sender, receiver);
 }

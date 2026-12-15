@@ -397,6 +397,27 @@ signed-only, not notarized or Gatekeeper-installed, and the test did not exercis
 mixed-network federation or the installed app. The released v11.26.3 Python
 parser limitation and pending downstream SDK distribution remain unchanged.
 
+**Legacy pipe REST on the shared messaging queue (December 16, 2026).** The
+messaging harness now signs fresh Ed25519 REST requests and exercises
+`POST /v1/pipe/send`, its identical idempotency-key retry,
+`GET /v1/pipe/inbox`, a session-bound `PUT /v1/pipe/{id}/claim`,
+`PUT /v1/pipe/{id}/result`, sender status, and `GET /v1/pipe/results` against
+the same v12 daemon used by the MCP journey. The keyed exact-local send created
+one `msg-*` row; the retry returned the same ID with `idempotent_replay:true`;
+the passive inbox returned the payload once with `request_only` authority; the
+claim and result completed that same row; and status/results exposed the result
+with `data_only` authority and exact `replied_by` attribution.
+
+Both the v12-to-v12 run and the run with the exact published `v11.26.3` MCP
+client passed the canonical journey and the legacy REST journey. `sage_turn`
+stayed payload-free with only its unread pointer/count and action; the
+historical `pipe_inbox` and `pipe_results` turn channels were deliberately
+removed before v12 and remain absent in both v11.26.3 and v12, as corrected in
+[`agent-message-receipts.md`](design/agent-message-receipts.md). Raw details:
+[`mac-messaging-v11.26.3-to-12.0.0-rc.1-8acc0052.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.3-to-12.0.0-rc.1-8acc0052.json).
+This is loopback daemon compatibility evidence, not an installed signed app,
+mixed-network federation, or a rerun of the published Python SDK parser case.
+
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be

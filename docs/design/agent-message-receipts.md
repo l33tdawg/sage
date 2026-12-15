@@ -85,17 +85,22 @@ after a lost response without claiming another row. Batch recovery does not
 create a bulk receipt: the client still signs one exact acknowledgement for
 each returned message.
 
-`sage_turn` keeps the existing bounded `pipe_inbox` and `pipe_results`
-compatibility fields by default. It does not duplicate the same rows into a
-second normalized `messages` collection. A future opt-in may use the canonical
-receive service only after the same durable idempotency guarantee exists.
+`sage_turn` is payload-free for messaging in the current compatibility contract:
+it reports the passive unread flag/count and task notices, and does not include
+`pipe_inbox`, `pipe_results`, or `messages` payload collections. The historical
+`pipe_inbox` and `pipe_results` turn channels were removed; clients inspect
+work through `sage_inbox` (passively) and `sage_message_claim`, and senders read
+completed replies through `sage_message_replies`. A future opt-in may use the
+canonical receive service only after the same durable idempotency guarantee
+exists.
 
-The existing `sage_pipe`, `sage_inbox`, `sage_pipe_result`, legacy pipe REST
-routes, `sage_turn.pipe_inbox`, and `sage_turn.pipe_results` remain compatibility
-wrappers through v12 and for at least two feature-release cycles. They call the same service
-methods and preserve existing response fields; they do not maintain a second
-queue or independently mutate state. Deprecation warnings belong in
-documentation and optional metadata, never stderr/noisy agent context.
+The existing `sage_pipe`, `sage_inbox`, `sage_pipe_result`, and legacy pipe REST
+routes remain compatibility wrappers through v12 and for at least two
+feature-release cycles. They call the same service methods and preserve the
+current response fields; they do not maintain a second queue or independently
+mutate state. `sage_turn` retains its passive unread pointer/count contract
+without reintroducing duplicate payload channels. Deprecation warnings belong
+in documentation and optional metadata, never stderr/noisy agent context.
 
 Consolidation is deliberately at the public model and service layer. The
 following facts remain separate typed fields internally and externally:
@@ -156,7 +161,7 @@ federated read receipt:
   state must therefore derive from the exact sent message, never directory
   presence or a pre-send lookup result.
 - `sage_inbox` returns work addressed to the receiver, while a sender sees
-  completed replies through `sage_turn.pipe_results` (backed by the results
+  completed replies through `sage_message_replies` (backed by the results
   surface), not through its own inbox. Receipts must remain a third,
   payload-free sender status surface; they must not be inferred from either
   stream or silently mixed into inbox semantics.
@@ -608,10 +613,10 @@ Receipts do not ship until all of the following are green:
   expired replay metadata is reclaimed after its bounded retention window;
 - sender status remains queryable with the vault locked and never invokes a
   payload/proof-decrypting row loader;
-- compatibility `sage_inbox`, `sage_turn.pipe_results`, and
-  the legacy pipe REST status/result routes retain distinct receiver-work,
-  sender-result, and sender-status semantics without inventing a historical
-  `sage_pipe_status` MCP tool;
+- compatibility `sage_inbox`, `sage_message_replies` (successor to the removed
+  `sage_turn.pipe_results` channel), and the legacy pipe REST status/result
+  routes retain distinct receiver-work, sender-result, and sender-status
+  semantics without inventing a historical `sage_pipe_status` MCP tool;
 - old and new calls cannot double-claim, double-reply, double-acknowledge, or
   produce divergent state;
 - REST, MCP, synchronous and asynchronous Python SDK contract tests; and
