@@ -515,32 +515,47 @@ fn attach_ready<R: tauri::Runtime>(
         return;
     };
     let pin = OriginPin::from_url(&origin);
-
-    let current_url = window.url().ok();
-    let destination = {
-        let mut state = session.lock().expect("shell session lock");
-        remember_current_route(&mut state, current_url.as_ref());
+    let now = Instant::now();
+    let (changed, inspect_dashboard) = {
+        let state = session.lock().expect("shell session lock");
         let changed = !state.attached
             || state.generation.as_deref() != Some(status.instance_generation.as_str())
             || state.pin.as_ref() != Some(&pin);
+        let inspect_dashboard = dashboard_needs_current_url(&state.dashboard, now);
+        (changed, inspect_dashboard)
+    };
+    let current_url = if changed || inspect_dashboard {
+        window.url().ok()
+    } else {
+        None
+    };
+    let destination = {
+        let mut state = session.lock().expect("shell session lock");
+        if changed {
+            remember_current_route(&mut state, current_url.as_ref());
+        }
         state.pin = Some(pin.clone());
         state.generation = Some(status.instance_generation.clone());
         state.attached = true;
         state.recovery_view = None;
         state.browser_fallback = None;
-        dashboard_destination(
-            &mut state,
-            &pin,
-            changed,
-            current_url.as_ref(),
-            Instant::now(),
-        )
+        dashboard_destination(&mut state, &pin, changed, current_url.as_ref(), now)
     };
 
     if let Some(url) = destination
         && window.navigate(url).is_err()
     {
         show_recovery(app, session, RecoveryView::Unavailable, None);
+    }
+}
+
+fn dashboard_needs_current_url(dashboard: &DashboardLoad, now: Instant) -> bool {
+    match dashboard {
+        DashboardLoad::Idle => false,
+        DashboardLoad::Opening(start) => {
+            now.saturating_duration_since(*start) >= Duration::from_secs(10)
+        }
+        DashboardLoad::AwaitingRetry => true,
     }
 }
 
@@ -850,6 +865,24 @@ mod tests {
             Some(destination)
         );
         assert!(dashboard_destination(&mut state, &pin, false, Some(&retry), later).is_none());
+    }
+
+    #[test]
+    fn steady_state_attachment_does_not_query_the_webview_url() {
+        let now = Instant::now();
+        assert!(!dashboard_needs_current_url(&DashboardLoad::Idle, now));
+        assert!(!dashboard_needs_current_url(
+            &DashboardLoad::Opening(now),
+            now + Duration::from_millis(250)
+        ));
+        assert!(dashboard_needs_current_url(
+            &DashboardLoad::Opening(now),
+            now + Duration::from_secs(10)
+        ));
+        assert!(dashboard_needs_current_url(
+            &DashboardLoad::AwaitingRetry,
+            now
+        ));
     }
 
     #[test]
