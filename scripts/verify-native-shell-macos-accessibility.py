@@ -33,6 +33,7 @@ VERSION_RE = re.compile(
 AXE_STANDARD_MIN_SURFACES = 46
 AXE_HIGH_CONTRAST_MIN_SURFACES = 84
 AXE_HIGH_CONTRAST_MIN_MORE = 38
+SHELL_UI_ASSETS = ("index.html", "recovery.css", "recovery.js")
 AXE_COUNT_KEYS = (
     "critical",
     "serious",
@@ -159,6 +160,17 @@ def sha256_file(path: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
+def validate_shell_ui(value: object, label: str) -> dict:
+    require(
+        isinstance(value, dict) and set(value) == set(SHELL_UI_ASSETS),
+        f"{label} must name the exact three recovery assets",
+    )
+    return {
+        name: sha256_text(value.get(name), f"{label} {name} SHA-256")
+        for name in SHELL_UI_ASSETS
+    }
+
+
 def validate_runtime(
     result: dict,
     pair: dict,
@@ -212,13 +224,12 @@ def validate_axe(
         f"{path}: axe daemon hash does not match candidate",
     )
     shell_ui = candidate.get("shell_ui_sha256")
-    require(isinstance(shell_ui, dict), f"{path}: shell UI asset hashes are missing")
-    require(
-        set(shell_ui) == {"index.html", "recovery.css", "recovery.js"},
-        f"{path}: shell UI hash inventory must name the exact three recovery assets",
-    )
-    for name, digest in shell_ui.items():
-        sha256_text(digest, f"{path}: shell UI {name} SHA-256")
+    if not isinstance(shell_ui, dict):
+        fail(f"{path}: shell UI hash inventory is missing")
+    if set(shell_ui) != set(SHELL_UI_ASSETS):
+        fail(f"{path}: shell UI hash inventory must name the exact three recovery assets")
+    for name in SHELL_UI_ASSETS:
+        sha256_text(shell_ui.get(name), f"{path}: shell UI {name} SHA-256")
     surfaces = report.get("surfaces")
     require(isinstance(surfaces, list), f"{path}: surfaces are missing")
     require(len(surfaces) >= minimum_surfaces, f"{path}: expected at least {minimum_surfaces} scanned surfaces")
@@ -383,6 +394,10 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "dmg_sha256": sha256_text(candidate.get("dmg_sha256"), "candidate.dmg_sha256"),
         "shell_sha256": sha256_text(candidate.get("shell_sha256"), "candidate.shell_sha256"),
         "daemon_sha256": sha256_text(candidate.get("daemon_sha256"), "candidate.daemon_sha256"),
+        "shell_ui_sha256": validate_shell_ui(
+            candidate.get("shell_ui_sha256"),
+            "candidate.shell_ui_sha256",
+        ),
     }
 
     evidence_map = manifest.get("evidence")
@@ -433,6 +448,14 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     require(
         standard["candidate"]["shell_ui_sha256"] == high_contrast["candidate"]["shell_ui_sha256"],
         "standard and high-contrast axe reports used different shell UI assets",
+    )
+    require(
+        standard["candidate"]["shell_ui_sha256"] == bound["shell_ui_sha256"],
+        f"{paths['axe_standard']}: shell UI hashes do not match candidate",
+    )
+    require(
+        high_contrast["candidate"]["shell_ui_sha256"] == bound["shell_ui_sha256"],
+        f"{paths['axe_high_contrast']}: shell UI hashes do not match candidate",
     )
     require(
         standard["candidate"]["version"] == version

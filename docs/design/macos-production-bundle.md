@@ -132,8 +132,11 @@ overlay, embeds the separately signed update helper, signs the bundle and both
 nested executables, notarizes and staples the DMG, assesses the installed copy
 with Gatekeeper, compares byte manifests and file modes across the built app,
 mounted DMG app, and writable installed copy, and writes per-architecture
-evidence and checksums. Its mock contract test exercises both `arm64` and
-`x86_64` packaging paths without claiming real signing or notarization
+evidence and checksums. The evidence records SHA-256 values for the exact three
+shell recovery UI assets embedded in `sage-shell`; the promotion verifier binds
+both accessibility axe reports to that build inventory as well as the signed
+shell, daemon, and DMG hashes. Its mock contract test exercises both `arm64`
+and `x86_64` packaging paths without claiming real signing or notarization
 evidence.
 
 [`.github/workflows/native-shell-production.yml`](../../.github/workflows/native-shell-production.yml)
@@ -149,9 +152,10 @@ The runtime smoke writes `runtime-result.json` only after its full install,
 relaunch, uninstall, reinstall, and rollback sequence passes.
 [`scripts/verify-native-shell-macos-promotion.py`](../../scripts/verify-native-shell-macos-promotion.py)
 cross-checks both architectures' signed candidate evidence against those
-runtime receipts, including exact DMG, shell, and daemon SHA-256 values and
-native host architecture, and requires each architecture's CycloneDX SBOM to
-identify `sage-shell` at the same version. A missing receipt or SBOM,
+runtime receipts, including exact DMG, shell, daemon, and embedded recovery UI
+asset SHA-256 values and native host architecture, and requires each
+architecture's CycloneDX SBOM to identify `sage-shell` at the same version. A
+missing receipt or SBOM,
 Rosetta-translated runtime, mismatched hash/version, wrong team, incomplete
 verification, failed nine-budget performance qualification, or failed offline
 pack or accessibility qualification fails closed.
@@ -174,7 +178,9 @@ Offline evidence must also pass the kernel egress negative control, pinned-pack
 byte check, loopback socket review, WebKit XPC attribution, supervised restart
 and artifact-loss repair. Accessibility evidence must carry zero axe
 critical/serious/moderate/minor/unresolved findings, the native AX transcripts
-and the named human VoiceOver/keyboard attestation.
+and the named human VoiceOver/keyboard attestation. Both axe reports and the
+qualification must name the exact recovery UI asset hashes recorded by the
+packager for that signed candidate.
 The workflow has read-only permissions, never publishes or promotes, and
 rejects any candidate, runtime, performance, offline or accessibility evidence
 that disagrees with the requested tag.

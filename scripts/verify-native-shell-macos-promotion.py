@@ -39,6 +39,7 @@ ARCHES = {
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
+EXPECTED_SHELL_UI_ASSETS = ("index.html", "recovery.css", "recovery.js")
 
 
 def fail(message: str) -> None:
@@ -93,6 +94,17 @@ def validate_candidate(root: pathlib.Path, arch: str, target: str) -> tuple[str,
             all(verified.get(key) is True for key in
                 ("codesign", "gatekeeper", "notarized", "stapled", "bundle_layout", "writable_copy")),
             f"{arch}: production verification receipt is incomplete")
+
+    shell_ui = evidence.get("shell_ui_sha256")
+    require(
+        isinstance(shell_ui, dict) and set(shell_ui) == set(EXPECTED_SHELL_UI_ASSETS),
+        f"{arch}: shell UI hash inventory mismatch",
+    )
+    for name in EXPECTED_SHELL_UI_ASSETS:
+        require(
+            re.fullmatch(r"[0-9a-f]{64}", str(shell_ui.get(name, ""))) is not None,
+            f"{arch}: shell UI {name} SHA-256 is malformed",
+        )
 
     artifact = evidence.get("shell_artifact")
     require(isinstance(artifact, dict), f"{arch}: shell_artifact evidence is missing")
@@ -305,6 +317,11 @@ def validate_accessibility(
             verification.get("candidate", {}).get(key) == expected,
             f"{arch}: accessibility {label} hash does not match the signed candidate",
         )
+    require(
+        verification.get("candidate", {}).get("shell_ui_sha256")
+        == candidate["shell_ui_sha256"],
+        f"{arch}: accessibility shell UI hashes do not match the signed candidate",
+    )
     require(
         verification.get("host", {}).get("arch") == arch,
         f"{arch}: accessibility host was not native {arch}",

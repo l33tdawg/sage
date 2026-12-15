@@ -35,6 +35,8 @@ cp "${REPO_ROOT}/desktop/sage-shell/tauri.production.conf.json" "${OVERLAY}"
 cp "${REPO_ROOT}/desktop/sage-shell/Entitlements.plist" "${ENTITLEMENTS}"
 chmod +x "${PACKAGE}" "${VERIFY}"
 printf '<!doctype html><title>SAGE</title>\n' > "${FIXTURE}/desktop/sage-shell/ui/index.html"
+printf 'body { margin: 0; }\n' > "${FIXTURE}/desktop/sage-shell/ui/recovery.css"
+printf 'window.reportRecovery = () => {};\n' > "${FIXTURE}/desktop/sage-shell/ui/recovery.js"
 cat > "${FIXTURE}/cmd/sage-update-helper/main.go" <<'GO'
 package main
 func main() {}
@@ -258,6 +260,15 @@ if env PATH="${MOCK_BIN}:${PATH}" APPLE_TEAM_ID=WRONG \
 fi
 grep -Fq 'APPLE_TEAM_ID must be 2N7GKZ8D8Z' "${FIXTURE}/rejected.out"
 
+printf 'unexpected\n' > "${FIXTURE}/desktop/sage-shell/ui/extra.txt"
+if run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
+  >"${FIXTURE}/unexpected-ui.stdout" 2>"${FIXTURE}/unexpected-ui.stderr"; then
+  echo "production packager accepted an unexpected shell UI asset" >&2
+  exit 1
+fi
+grep -Fq 'shell recovery UI inventory mismatch' "${FIXTURE}/unexpected-ui.stderr"
+rm -f -- "${FIXTURE}/desktop/sage-shell/ui/extra.txt"
+
 run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}"
 
 OUTPUT="${OUTPUT_ROOT}/v12.0.0-rc.1/arm64"
@@ -272,10 +283,11 @@ test -s "${OUTPUT}/release-pair-dmg.json"
   shasum -a 256 -c "${DMG_NAME}.sha256"
 )
 
-python3 - "${OUTPUT}" "${DMG_NAME}" <<'PY'
-import json, pathlib, sys
+python3 - "${OUTPUT}" "${DMG_NAME}" "${FIXTURE}/desktop/sage-shell/ui" <<'PY'
+import hashlib, json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
 dmg_name = sys.argv[2]
+ui = pathlib.Path(sys.argv[3])
 evidence = json.loads((out / "production-evidence.json").read_text())
 assert evidence["schema"] == "dev.sage.native-shell.macos-production/v1"
 assert evidence["target"] == "aarch64-apple-darwin"
@@ -287,6 +299,10 @@ assert evidence["team_id"] == "2N7GKZ8D8Z"
 assert evidence["shell_artifact"]["package_path"] == dmg_name
 assert evidence["bundled_daemon"]["identifier"] == "sage-gui"
 assert evidence["update_helper"]["identifier"] == "sage-update-helper"
+assert evidence["shell_ui_sha256"] == {
+    path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+    for path in sorted(ui.iterdir())
+}
 assert len(evidence["shell_artifact"]["sha256"]) == 64
 assert all(evidence["verified"].values())
 assert evidence["verified"]["writable_copy"] is True
@@ -320,13 +336,18 @@ X86_DMG="SAGE-v12.0.0-rc.1-macOS-x86_64.dmg"
 test -s "${X86_OUTPUT}/${X86_DMG}"
 test -s "${X86_OUTPUT}/production-evidence.json"
 test -s "${X86_OUTPUT}/release-pair-dmg.json"
-python3 - "${X86_OUTPUT}" "${X86_DMG}" <<'PY'
-import json, pathlib, sys
+python3 - "${X86_OUTPUT}" "${X86_DMG}" "${FIXTURE}/desktop/sage-shell/ui" <<'PY'
+import hashlib, json, pathlib, sys
 out = pathlib.Path(sys.argv[1])
+ui = pathlib.Path(sys.argv[3])
 evidence = json.loads((out / "production-evidence.json").read_text())
 assert evidence["target"] == "x86_64-apple-darwin"
 assert evidence["architecture"] == "x86_64"
 assert evidence["shell_artifact"]["package_path"] == sys.argv[2]
+assert evidence["shell_ui_sha256"] == {
+    path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+    for path in sorted(ui.iterdir())
+}
 pair = json.loads((out / "release-pair-dmg.json").read_text())
 assert pair["target"] == "x86_64-apple-darwin"
 assert pair["bundled_daemon"]["sha256"] == evidence["bundled_daemon"]["sha256"]

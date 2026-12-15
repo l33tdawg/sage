@@ -65,6 +65,8 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /signed leaf must have mode 0755/);
   assert.match(packager, /"writable_copy": True/);
   assert.match(packager, /dev\.sage\.native-shell\.macos-production\/v1/);
+  assert.match(packager, /expected_ui = \("index\.html", "recovery\.css", "recovery\.js"\)/);
+  assert.match(packager, /"shell_ui_sha256": shell_ui_sha256/);
 });
 
 test('release stripping keeps host procedural macros loadable', () => {
@@ -159,6 +161,11 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.match(promotionRecorder, /"performance_qualified": True/);
   assert.match(promotionRecorder, /"offline_qualified": True/);
   assert.match(promotionRecorder, /"accessibility_qualified": True/);
+  assert.match(promotionRecorder, /"shell_ui_sha256": candidate\["shell_ui_sha256"\]/);
+  assert.match(
+    promotionRecorder,
+    /"shell_ui_sha256": accessibility\["candidate"\]\["shell_ui_sha256"\]/,
+  );
   assert.match(promotionRecorder, /"publishes_release": False/);
   assert.match(promotionRecorder, /VERSION_RE/);
   assert.match(promotionVerifier, /evaluate-native-shell-macos-performance\.py/);
@@ -174,6 +181,13 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.match(promotionVerifier, /verify-native-shell-macos-accessibility\.py/);
   assert.match(promotionVerifier, /def validate_accessibility/);
   assert.match(promotionVerifier, /accessibility \{label\} hash does not match the signed candidate/);
+  assert.match(promotionVerifier, /shell UI hash inventory mismatch/);
+  assert.match(promotionVerifier, /accessibility shell UI hashes do not match the signed candidate/);
   assert.match(promotionVerifier, /accessibility qualification did not pass/);
   assert.match(accessibilityVerifier, /Human VoiceOver\/keyboard evidence/);
+  assert.match(
+    accessibilityVerifier,
+    /SHELL_UI_ASSETS = \("index\.html", "recovery\.css", "recovery\.js"\)/,
+  );
+  assert.match(accessibilityVerifier, /shell UI hashes do not match candidate/);
 });

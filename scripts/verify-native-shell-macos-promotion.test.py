@@ -494,6 +494,7 @@ def write_accessibility_fixture(
                 "dmg_sha256": dmg_sha,
                 "shell_sha256": shell_sha,
                 "daemon_sha256": daemon_sha,
+                "shell_ui_sha256": dict(A11Y_TEST.SHELL_UI),
             },
             "evidence": {
                 "runtime_result": "runtime-result.json",
@@ -537,6 +538,7 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "bundle_identifier": "com.sage.brain",
                 "minimum_macos": "12.0",
                 "team_id": "2N7GKZ8D8Z",
+                "shell_ui_sha256": dict(A11Y_TEST.SHELL_UI),
                 "shell_artifact": {
                     "package_path": dmg.name,
                     "identifier": "com.sage.brain",
@@ -823,6 +825,37 @@ class PromotionEvidenceTest(unittest.TestCase):
                     write(target, record)
             self.reject(f"accessibility {label} hash does not match the signed candidate")
 
+        self.tearDown()
+        self.setUp()
+        changed_ui = dict(A11Y_TEST.SHELL_UI)
+        changed_ui["recovery.js"] = "0" * 64
+        qualification_path = self.accessibility / "qualification.json"
+        qualification = read_json(qualification_path)
+        qualification["candidate"]["shell_ui_sha256"] = changed_ui
+        write(qualification_path, qualification)
+        for name in ("axe-standard.json", "axe-high-contrast.json"):
+            target = self.accessibility / name
+            record = read_json(target)
+            record["candidate"]["shell_ui_sha256"] = changed_ui
+            write(target, record)
+        self.reject("accessibility shell UI hashes do not match the signed candidate")
+
+    def test_candidate_shell_ui_hash_inventory_is_required(self) -> None:
+        del self.evidence["arm64"]["shell_ui_sha256"]["recovery.css"]
+        write(
+            self.candidate / "arm64" / "production-evidence.json",
+            self.evidence["arm64"],
+        )
+        self.reject("shell UI hash inventory mismatch")
+
+        self.evidence["arm64"]["shell_ui_sha256"] = dict(A11Y_TEST.SHELL_UI)
+        self.evidence["arm64"]["shell_ui_sha256"]["index.html"] = "not-a-sha256"
+        write(
+            self.candidate / "arm64" / "production-evidence.json",
+            self.evidence["arm64"],
+        )
+        self.reject("shell UI index.html SHA-256 is malformed")
+
     def test_wrong_team_and_incomplete_verification_are_rejected(self) -> None:
         self.evidence["arm64"]["team_id"] = "WRONG"
         write(self.candidate / "arm64" / "production-evidence.json", self.evidence["arm64"])
@@ -961,6 +994,10 @@ class PromotionEvidenceTest(unittest.TestCase):
             receipt["accessibility"]["daemon_sha256"],
             self.evidence["arm64"]["bundled_daemon"]["sha256"],
         )
+        self.assertEqual(
+            receipt["accessibility"]["shell_ui_sha256"],
+            A11Y_TEST.SHELL_UI,
+        )
         self.assertEqual(receipt["accessibility"]["axe_standard_surfaces"], 46)
         self.assertEqual(
             receipt["accessibility"]["axe_high_contrast_surfaces"],
@@ -974,6 +1011,10 @@ class PromotionEvidenceTest(unittest.TestCase):
             self.assertEqual(
                 receipt["architectures"][arch]["daemon_sha256"],
                 self.evidence[arch]["bundled_daemon"]["sha256"],
+            )
+            self.assertEqual(
+                receipt["architectures"][arch]["shell_ui_sha256"],
+                A11Y_TEST.SHELL_UI,
             )
             self.assertTrue(
                 (output / "signed-candidate" / arch / "production-evidence.json").is_file()

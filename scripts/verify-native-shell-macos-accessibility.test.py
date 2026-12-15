@@ -230,6 +230,7 @@ class AccessibilityQualificationTest(unittest.TestCase):
                 "dmg_sha256": DMG_SHA,
                 "shell_sha256": SHELL_SHA,
                 "daemon_sha256": DAEMON_SHA,
+                "shell_ui_sha256": dict(SHELL_UI),
             },
             "evidence": {
                 "runtime_result": "runtime-result.json",
@@ -279,6 +280,7 @@ class AccessibilityQualificationTest(unittest.TestCase):
             receipt["checks"]["human_attestation"]["tester"],
             "Named Accessibility Tester",
         )
+        self.assertEqual(receipt["candidate"]["shell_ui_sha256"], SHELL_UI)
         self.assertEqual(len(receipt["evidence_files"]), 8)
 
     def test_each_accessibility_evidence_breach_is_rejected(self) -> None:
@@ -318,6 +320,14 @@ class AccessibilityQualificationTest(unittest.TestCase):
             document = read_json(path)
             del document["candidate"]["shell_ui_sha256"]["recovery.js"]
             write_json(path, document)
+
+        def candidate_shell_ui_missing() -> None:
+            del self.manifest["candidate"]["shell_ui_sha256"]
+            self.rewrite_manifest()
+
+        def candidate_wrong_shell_ui() -> None:
+            self.manifest["candidate"]["shell_ui_sha256"]["recovery.js"] = "0" * 64
+            self.rewrite_manifest()
 
         def missing_ax_control() -> None:
             path = self.root / "explorer-ax-install.log"
@@ -363,6 +373,11 @@ class AccessibilityQualificationTest(unittest.TestCase):
             ("expected at least 84 scanned surfaces", high_contrast_too_small),
             ("axe daemon hash does not match candidate", axe_wrong_daemon),
             ("shell UI hash inventory", axe_shell_ui_missing),
+            (
+                "candidate.shell_ui_sha256 must name the exact three recovery assets",
+                candidate_shell_ui_missing,
+            ),
+            ("shell UI hashes do not match candidate", candidate_wrong_shell_ui),
             ("AX transcript is missing", missing_ax_control),
             ("shell_sha256 does not match candidate", runtime_wrong_shell),
             ("tester is a placeholder", human_placeholder),

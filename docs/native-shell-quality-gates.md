@@ -297,6 +297,9 @@ daemon hashes, carry zero axe critical/serious/moderate/minor/unresolved
 findings across at least 46 standard and 84 high-contrast surfaces, contain the
 AX install/reinstall transcripts, and include a named human VoiceOver/keyboard
 attestation with all required surfaces, checks and retests recorded.
+The packager also records the three embedded shell recovery UI asset hashes in
+production evidence; both axe reports and the accessibility qualification must
+match that inventory, so stale UI evidence from another build cannot pass.
 
 The preceding protected candidate workflow now also runs
 `scripts/native-shell-macos-runtime-smoke.sh` against each exact signed DMG on
@@ -310,16 +313,18 @@ The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the
 receipt contains both architectures' exact candidate and runtime hashes plus
-the performance, offline and accessibility qualification bindings. All 20
+the performance, offline and accessibility qualification bindings. All 21
 Python promotion tests, 11 performance-evaluator tests, four offline-verifier
 tests, four accessibility-verifier tests, and the production/release workflow
 contract tests pass. The production packager now also requires every signed
 leaf to have mode
 `0755` and compares byte manifests across the built app, mounted DMG app, and
 writable installed copy; the promotion verifier requires the resulting
-`writable_copy` receipt bit. This is the executable evidence gate for the
-future signed/notarized candidate; the real candidate, native Intel hardware,
-Gatekeeper-installed acceptance, and human checks remain open.
+`writable_copy` receipt bit and binds both accessibility axe UI inventories to
+the signed candidate's three-asset production evidence. This is the executable
+evidence gate for the future signed/notarized candidate; the real candidate,
+native Intel hardware, Gatekeeper-installed acceptance, and human checks remain
+open.
 
 On the same date, Tauri 2.11.4 with `--no-sign` and the checked-in production
 overlay produced an unsigned `SAGE.app` containing `com.sage.brain`,
@@ -1677,6 +1682,10 @@ signed-candidate human VoiceOver attestation exists yet, so the promotion gate
 remains fail-closed until the accessibility run is repeated on the exact
 candidate. The verifier checks recorded human evidence; it cannot itself prove
 spoken VoiceOver output or physical system settings.
+The accessibility qualification and both axe reports must carry the exact
+three shell recovery UI asset hashes recorded in the signed candidate's
+production evidence, and the promotion verifier fails closed on any missing,
+extra, malformed, or mismatched asset hash.
 A live worktree-daemon run on `0b616b1f` plus this slice confirmed the new
 metadata fields and scanned 84 surfaces (38 `prefers-contrast: more`) with zero
 critical, serious, moderate, minor or unresolved findings. Raw summary:

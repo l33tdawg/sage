@@ -303,7 +303,8 @@ python3 - \
   "${OUTPUT_DIR}/${DMG_NAME}" \
   "${APP_PATH}/Contents/MacOS/sage-shell" \
   "${APP_PATH}/Contents/Resources/binaries/sage-gui" \
-  "${APP_PATH}/Contents/MacOS/sage-update-helper" <<'PYEVIDENCE'
+  "${APP_PATH}/Contents/MacOS/sage-update-helper" \
+  "${REPO_ROOT}/desktop/sage-shell/ui" <<'PYEVIDENCE'
 import hashlib
 import json
 import os
@@ -311,19 +312,35 @@ import pathlib
 import sys
 
 evidence_path, target, arch, version, team = sys.argv[1:6]
-dmg, shell, daemon, helper = [pathlib.Path(item) for item in sys.argv[6:10]]
+dmg, shell, daemon, helper, ui_root = [pathlib.Path(item) for item in sys.argv[6:11]]
 
-def record(path, package_path, identifier):
+def sha256(path):
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
+    return digest.hexdigest()
+
+def record(path, package_path, identifier):
     return {
         "package_path": package_path,
         "identifier": identifier,
         "size_bytes": path.stat().st_size,
-        "sha256": digest.hexdigest(),
+        "sha256": sha256(path),
     }
+
+if not ui_root.is_dir() or ui_root.is_symlink():
+    raise SystemExit(f"shell recovery UI directory is unavailable: {ui_root}")
+expected_ui = ("index.html", "recovery.css", "recovery.js")
+actual_ui = tuple(sorted(path.name for path in ui_root.iterdir()))
+if actual_ui != expected_ui:
+    raise SystemExit(f"shell recovery UI inventory mismatch: expected {expected_ui}, got {actual_ui}")
+shell_ui_sha256 = {}
+for name in expected_ui:
+    path = ui_root / name
+    if not path.is_file() or path.is_symlink():
+        raise SystemExit(f"shell recovery UI asset is not a regular file: {name}")
+    shell_ui_sha256[name] = sha256(path)
 
 evidence = {
     "schema": "dev.sage.native-shell.macos-production/v1",
@@ -333,6 +350,7 @@ evidence = {
     "bundle_identifier": "com.sage.brain",
     "minimum_macos": "12.0",
     "team_id": team,
+    "shell_ui_sha256": shell_ui_sha256,
     "shell_artifact": record(dmg, dmg.name, "com.sage.brain"),
     "shell_executable": record(shell, "SAGE.app/Contents/MacOS/sage-shell", "com.sage.brain"),
     "bundled_daemon": record(daemon, "SAGE.app/Contents/Resources/binaries/sage-gui", "sage-gui"),
