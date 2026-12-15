@@ -605,9 +605,6 @@ func runServe(startupProof string) (rerr error) {
 	// (saved preferences, the managed sidecar, the Settings toggle).
 	sqliteStore.SetRerankMaxCandidates(embedding.ResolveRerankerConfig().MaxCandidates)
 	sqliteStore.SetRerankFallbackObserver(rerankFallbackLogger(logger))
-	// Manager for the optional llama.cpp reranker sidecar (guided setup from
-	// the dashboard; adopt-or-spawn on boot when the operator enabled it).
-	rerankdMgr := rerankd.New(SageHome())
 	// Manager for the local Ollama runtime used by smart memory setup. It
 	// follows the same adopt-or-spawn model as rerankd.
 	managedOllamaModel, managedOllamaDimension := ollamad.ModelName, ollamad.ModelDimension
@@ -619,8 +616,8 @@ func runServe(startupProof string) (rerr error) {
 			managedOllamaDimension = cfg.Embedding.Dimension
 		}
 	}
-	ollamaMgr, ollamaConfigErr := ollamad.NewConfigured(
-		SageHome(), managedOllamaModel, managedOllamaDimension,
+	ollamaMgr, ollamaConfigErr := ollamad.NewConfiguredAtPort(
+		SageHome(), managedOllamaModel, managedOllamaDimension, managedOllamaPort(cfg),
 	)
 	if ollamaConfigErr != nil {
 		logger.Fatal().Err(ollamaConfigErr).Msg("invalid managed Ollama vector space")
@@ -634,7 +631,9 @@ func runServe(startupProof string) (rerr error) {
 	// needing SAGE_RERANK_* env vars. A stored "0" explicitly turns it off.
 	managedReranker := false
 	managedOllama := false
+	var persistedPreferences map[string]string
 	if prefs, perr := sqliteStore.GetAllPreferences(context.Background()); perr == nil {
+		persistedPreferences = prefs
 		if v, ok := prefs["reranker_enabled"]; ok {
 			cfg := embedding.ResolveRerankerConfig()
 			cfg.Enabled = v == "1" || v == "true"
@@ -652,6 +651,14 @@ func runServe(startupProof string) (rerr error) {
 		}
 		managedReranker = prefs["reranker_managed"] == "1"
 		managedOllama = prefs["ollama_managed"] == "1"
+	}
+	// Manager for the optional llama.cpp reranker sidecar (guided setup from
+	// the dashboard; adopt-or-spawn on boot when the operator enabled it).
+	// A persisted or explicitly configured llama.cpp loopback URL owns the
+	// managed sidecar's port; otherwise remain on the historical default.
+	rerankdMgr, rerankConfigErr := rerankd.NewAtPort(SageHome(), managedRerankerPort(persistedPreferences))
+	if rerankConfigErr != nil {
+		logger.Fatal().Err(rerankConfigErr).Msg("invalid managed reranker port")
 	}
 
 	// Unlock encryption vault if enabled
@@ -1820,6 +1827,9 @@ func runServe(startupProof string) (rerr error) {
 	// preconfigured Ollama CPU profile retains its exact model and dimension.
 	dashboard.SetEmbeddingProvider = func(provider string) error {
 		applyEmbeddingProviderSelection(cfg, provider)
+		if provider == "ollama" {
+			retainManagedOllamaLoopbackURL(cfg, ollamaMgr.URL())
+		}
 		return SaveConfig(cfg)
 	}
 	dashboard.SetNetworkMode = func(enabled bool) error {

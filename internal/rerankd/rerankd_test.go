@@ -91,6 +91,15 @@ func TestModelPathUnderDataDir(t *testing.T) {
 	assert.Contains(t, m.URL(), "127.0.0.1")
 }
 
+func TestNewAtPortUsesExplicitLoopbackPort(t *testing.T) {
+	manager, err := NewAtPort(t.TempDir(), 18082)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:18082", manager.URL())
+
+	_, err = NewAtPort(t.TempDir(), 65536)
+	require.ErrorContains(t, err, "port must be between 1 and 65535")
+}
+
 func TestImportModel_VerifiesAndInstallsFromLocalFile(t *testing.T) {
 	payload := []byte("local reranker gguf bytes")
 	sum := sha256.Sum256(payload)

@@ -74,6 +74,15 @@ func New(dataDir string) *Manager {
 	return &Manager{dataDir: dataDir, port: DefaultPort}
 }
 
+// NewAtPort returns a manager bound to an explicit loopback port. An explicit
+// configured sidecar URL must not collapse back to DefaultPort.
+func NewAtPort(dataDir string, port int) (*Manager, error) {
+	if port < 1 || port > 65535 {
+		return nil, fmt.Errorf("managed reranker port must be between 1 and 65535")
+	}
+	return &Manager{dataDir: dataDir, port: port}, nil
+}
+
 // URL is the sidecar's base URL, valid whether spawned or adopted.
 func (m *Manager) URL() string { return fmt.Sprintf("http://127.0.0.1:%d", m.port) }
 

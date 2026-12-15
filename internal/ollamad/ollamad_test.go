@@ -101,6 +101,15 @@ func TestNewConfiguredRejectsAmbiguousVectorSpace(t *testing.T) {
 	require.ErrorContains(t, err, "dimension must be positive")
 }
 
+func TestNewConfiguredAtPortUsesExplicitLoopbackPort(t *testing.T) {
+	manager, err := NewConfiguredAtPort(t.TempDir(), ModelName, ModelDimension, 19434)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:19434", manager.URL())
+
+	_, err = NewConfiguredAtPort(t.TempDir(), ModelName, ModelDimension, 0)
+	require.ErrorContains(t, err, "port must be between 1 and 65535")
+}
+
 func testServerPort(t *testing.T, srv *httptest.Server) int {
 	t.Helper()
 	_, port, err := net.SplitHostPort(srv.Listener.Addr().String())

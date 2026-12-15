@@ -71,6 +71,21 @@ func NewConfigured(dataDir, model string, dimension int) (*Manager, error) {
 	}, nil
 }
 
+// NewConfiguredAtPort binds the managed runtime to an explicit loopback port.
+// It keeps a configured Ollama base URL and the managed sidecar on the same
+// listener instead of silently falling back to DefaultPort.
+func NewConfiguredAtPort(dataDir, model string, dimension, port int) (*Manager, error) {
+	if port < 1 || port > 65535 {
+		return nil, fmt.Errorf("managed Ollama port must be between 1 and 65535")
+	}
+	manager, err := NewConfigured(dataDir, model, dimension)
+	if err != nil {
+		return nil, err
+	}
+	manager.port = port
+	return manager, nil
+}
+
 func (m *Manager) URL() string { return fmt.Sprintf("http://127.0.0.1:%d", m.port) }
 
 func (m *Manager) engineDir() string { return filepath.Join(m.dataDir, "ollama") }
