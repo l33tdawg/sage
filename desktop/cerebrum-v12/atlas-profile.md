@@ -157,12 +157,38 @@ label. [Raw shell samples](mac-idle-09ce7062.csv) cover all six windows.
 
 All three sustained runs pass the 1% CPU and 200 MiB RSS gates. The
 `after_ready` window still contains the WebKit startup burst; it is not
-claimed as settled idle, and a blank-shell and interactive Explorer
-comparison remain required. These figures still exclude the daemon and
-separate WebKit XPC processes.
+claimed as settled idle. These figures still exclude the daemon and separate
+WebKit XPC processes.
 
 SHA-256: shell `c89409b434cf639d0b0efcbf3df2844e19a5822c527519602e3f051fa04f9d5d`;
 daemon `174079fa66e0d4416e0f115ec1d630e6674f7ae9700e942d7d45b357e11b8fa1`.
+
+**Blank shell and settled Explorer comparison (December 15, 2026).** The same
+M5 Max baseline used the unsigned production-overlay build from `f8fb1573`
+(shell SHA-256
+`0aac36f50d2d0f69fbb2bffae204dd3ed2dea1681b9d8bf84a095c40dc828d99`;
+daemon SHA-256
+`b58ddadd4a30af42e2490e91436befcb6cd150b5ca7b26e5700da423008ec7b0`).
+The blank case used a disposable app copy without its bundled daemon, waited
+five seconds for the local recovery screen to settle, then sampled 12 seconds.
+The Explorer case launched normally with `sage://explore`, which the route
+test maps to `/ui/#/explore`, and kept the same 12-second plus 30-second
+windows.
+
+| Scene | Window | Samples | CPU % p50 / p95 | RSS KiB p50 / p95 |
+| --- | --- | ---: | ---: | ---: |
+| Blank recovery shell | blank_after_settle | 37 | 0.0 / 0.0 | 102,928 / 103,024 |
+| Bundled dashboard (runs 1–3) | sustained | 96–97 | 0.0 / 0.0–0.1 | 99,552–105,792 / 99,600–105,840 |
+| Deep-linked Explorer | after_ready | 39 | 0.0 / 4.0 | 105,856 / 106,000 |
+| Deep-linked Explorer | sustained | 97 | 0.0 / 0.1 | 105,824 / 105,872 |
+
+The settled blank shell and Explorer are below the 1% CPU and 200 MiB RSS
+budgets, matching the settled bundled dashboard. Both dashboard and Explorer
+still show a multi-percent `after_ready` burst during initial WebKit content
+startup; the blank after-settle window does not. Raw reports:
+[blank](mac-idle-blank-f8fb1573.json),
+[Explorer after_ready](mac-idle-explorer-after-ready-f8fb1573.json), and
+[Explorer sustained](mac-idle-explorer-sustained-f8fb1573.json).
 
 The same unsigned app with `sage-update-helper` installed in
 `Contents/MacOS` also passed the isolated DMG lifecycle smoke: install,
