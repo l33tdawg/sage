@@ -897,6 +897,11 @@ pressed states. The lowest reviewed text ratio is 4.56:1 and the lowest
 status-glyph ratio is 4.6:1. This follows the landmark-cleared run in
 [`mac-axe-483cd727.json`](../desktop/cerebrum-v12/mac-axe-483cd727.json),
 which reduced moderate findings from 235 to 7 heading-order items.
+A current-branch rerun on December 16 (`e83691c7`, after the CEREBRUM dialog
+and federation-map toolbar sizing fixes) again scanned 46 surfaces with 0
+critical, serious, moderate or minor findings, 379 reviewed color-contrast
+incomplete checks and 0 unresolved serious incomplete results. Raw report:
+[`mac-axe-e83691c7.json`](../desktop/cerebrum-v12/mac-axe-e83691c7.json).
 
 The fixes from this audit are part of `d6714161`: theme-aware primary, accent,
 warning and danger-text tokens; accessible status pills; dark-theme muted text
