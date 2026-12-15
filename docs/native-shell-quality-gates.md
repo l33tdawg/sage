@@ -806,6 +806,19 @@ the promoted foundation measured 128,448 KiB. If the shipped shell drifts past
 Electron's stronger tooling and accessibility — for a benefit it no longer has.
 That makes RSS the one performance number with a decision riding on it today.
 
+**Signed-only embedded idle recheck (December 16, 2026).** The disposable
+Developer ID-signed-only arm64 `12.0.0-rc.1` candidate from `96a79e6d`
+measured embedded Home and `sage://explore` with the exact shell executable
+only. Both 30-second sustained windows recorded 0.00% p95 shell CPU and
+105,568 KiB p95 RSS across 96 samples, with one shell process; both 12-second
+`after_ready` windows still included a 3.0–4.2% p95 WebKit startup burst.
+Daemon RSS and unattributed WebKit XPC processes remain excluded. See
+[`atlas-profile.md`](../desktop/cerebrum-v12/atlas-profile.md#signed-only-embedded-ui-idle-check-december-16-2026)
+and the [raw performance evidence](../desktop/cerebrum-v12/mac-performance-v12.0.0-rc.1-96a79e6d.json).
+This supports the RSS and settled-idle rows but does not close the full
+nine-budget performance gate, installed notarized measurements, or
+representative-store evidence.
+
 ### Warm window focus
 
 On an unlocked Mac with Accessibility already enabled for the runner, use

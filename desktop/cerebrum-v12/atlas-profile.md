@@ -266,6 +266,27 @@ fresh generations. Its `runtime-result.json` recorded DMG SHA-256
 `74341a3a30092bc12519f10380d4a840e4bf5ac04d354428dcaf815093c126ab` and
 the exact shell and daemon hashes above.
 
+### Signed-only embedded-UI idle check (December 16, 2026)
+
+The disposable Developer ID-signed-only arm64 `12.0.0-rc.1` candidate from
+`96a79e6d` used embedded daemon UI and no `SAGE_UI_DIR`. Two fresh isolated
+history-free runs exercised Home and `sage://explore` with the same 12-second
+`after_ready` and 30-second `sustained` observation windows.
+
+| Scene | Window | Samples | CPU % p50 / p95 | RSS KiB p50 / p95 |
+| --- | --- | ---: | ---: | ---: |
+| Embedded Home | after_ready | 39 | 0.0 / 3.0 | 105,568 / 105,824 |
+| Embedded Home | sustained | 96 | 0.0 / 0.0 | 105,488 / 105,568 |
+| Embedded Explorer | after_ready | 39 | 0.0 / 4.2 | 105,600 / 105,776 |
+| Embedded Explorer | sustained | 96 | 0.0 / 0.0 | 105,504 / 105,568 |
+
+Both sustained windows are below the 1% idle CPU and 200 MiB shell RSS
+budgets, with one shell process throughout. The `after_ready` windows still
+contain WebKit startup bursts; these figures exclude the daemon and separate
+WebKit XPC processes and do not replace the nine-budget installed qualification
+or representative-store work. Raw data:
+[`mac-performance-v12.0.0-rc.1-96a79e6d.json`](mac-performance-v12.0.0-rc.1-96a79e6d.json).
+
 ### Recovery after a daemon loss
 
 Use a **disposable** export of the checkout under
