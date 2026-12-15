@@ -2,6 +2,7 @@
   "schema": "dev.sage.native-shell.macos-signed-update-rehearsal/v1",
   "recorded_on": "2026-12-16",
   "source_commit": "96a79e6d6fab9ab331713daaab6cca0d6bf000ba",
+  "test_harness_base_commit": "43845842bbaaa1fcfd4b78c6a5dce69d65916288",
   "status": "passed",
   "test": "web/update_darwin_signed_rehearsal_test.go",
   "host": {
@@ -61,7 +62,7 @@
     {
       "name": "TestSignedNativeShellPendingUpdateInstallAndRollback",
       "result": "passed",
-      "duration_seconds": 3.23,
+      "duration_seconds": 3.0,
       "verified": [
         "pending marker records rc.2 with rc.1 rollback version",
         "activated destination passes cryptographic Developer ID verification and reports rc.2",
@@ -72,14 +73,27 @@
     {
       "name": "TestSignedNativeShellPendingUpdateRestoresAfterActivationFailure",
       "result": "passed",
-      "duration_seconds": 2.47,
+      "duration_seconds": 2.52,
       "verified": [
         "post-activation verification failure triggers restoration of signed rc.1",
         "restored destination passes cryptographic Developer ID verification",
         "pending marker and rollback archive are removed after restore"
       ]
+    },
+    {
+      "name": "TestSignedNativeShellDetachedHelperConfirmsStartup",
+      "result": "passed",
+      "duration_seconds": 2.2,
+      "verified": [
+        "signed rc.2 update helper is copied to SAGE.app.update-helper and its Developer ID leaf is verified",
+        "production startPendingUpdateRecovery launches the signed helper with updater PID and kernel start identity",
+        "signed helper remains alive across multiple polls while the updater is live and leaves the pending rc.2 app and rollback copy intact",
+        "MarkPendingUpdateStartup writes SAGE.app.update-started and the signed helper exits without rolling back rc.2",
+        "ConfirmPendingUpdate clears the pending marker, rollback copy and external helper while retaining the startup marker",
+        "activated destination still passes cryptographic bundle verification and reports rc.2"
+      ]
     }
   ],
-  "verification_scope": "Both candidates are real Developer-ID-signed-only arm64 production-layout apps with the production identifier, hardened runtime, secure timestamps, camera entitlement, and signed daemon/helper leaves. The test deliberately uses verifySignedSAGEAppCryptographic instead of spctl so it can exercise the production pending-update and rollback filesystem core without a notarization ticket. It does not run the detached helper process, startup confirmation, socket-derived installed update flow, or Gatekeeper acceptance.",
-  "limits": "This is a signed-only package-transition rehearsal on an arm64 host. Both apps are rejected by Gatekeeper as Unnotarized Developer ID. No notarized candidate, installed /Applications replacement, external update helper lifecycle, native Intel execution, or human acceptance is claimed."
+  "verification_scope": "Both candidates are real Developer-ID-signed-only arm64 production-layout apps with the production identifier, hardened runtime, secure timestamps, camera entitlement, and signed daemon/helper leaves. The tests deliberately use verifySignedSAGEAppCryptographic instead of spctl so they can exercise the production pending-update, rollback and signed-helper startup-confirmation paths without a notarization ticket. They launch the real signed rc.2 helper through startPendingUpdateRecovery and confirm startup via MarkPendingUpdateStartup and ConfirmPendingUpdate. They do not exercise the signed helper's failed-start automatic rollback-and-relaunch branch, the socket-derived installed update flow, or Gatekeeper acceptance.",
+  "limits": "This is a signed-only package-transition and helper startup rehearsal on an arm64 host. Both apps are rejected by Gatekeeper as Unnotarized Developer ID. No notarized candidate, installed /Applications replacement, signed failed-start helper relaunch, native Intel execution, or human acceptance is claimed."
 }

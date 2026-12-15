@@ -584,16 +584,25 @@ installed updater or human first-use pass.
 
 **Signed-only update staging and rollback core rehearsal (December 16, 2026).**
 `web/update_darwin_signed_rehearsal_test.go` adds opt-in Darwin integration
-coverage for the production pending-update and rollback core. Two real
-Developer ID-signed-only `12.0.0-rc.1` and `12.0.0-rc.2` production-layout
-apps built from `96a79e6d` (production identifier, hardened runtime, secure
-timestamps, camera entitlement, and signed daemon/helper leaves) were supplied
-through `SAGE_SIGNED_UPDATE_OLD_APP` and `SAGE_SIGNED_UPDATE_NEW_APP`. The first
-case staged rc.2, verified the pending marker and rollback copy, activated the
-signed replacement, verified the final path cryptographically, then rolled back
-to a freshly copied rc.1 and cleared recovery state. The second case simulated a
-post-activation verification failure after the signed rc.2 reached the final
-path and confirmed the same signed rc.1 rollback restored cleanly.
+coverage for the production pending-update, rollback and detached-helper
+startup paths. Two real Developer ID-signed-only `12.0.0-rc.1` and
+`12.0.0-rc.2` production-layout apps built from `96a79e6d` (production
+identifier, hardened runtime, secure timestamps, camera entitlement, and signed
+daemon/helper leaves) were supplied through `SAGE_SIGNED_UPDATE_OLD_APP` and
+`SAGE_SIGNED_UPDATE_NEW_APP`. The first case staged rc.2, verified the pending
+marker and rollback copy, activated the signed replacement, verified the final
+path cryptographically, then rolled back to a freshly copied rc.1 and cleared
+recovery state. The second case simulated a post-activation verification
+failure after the signed rc.2 reached the final path and confirmed the same
+signed rc.1 rollback restored cleanly. The third case copied the signed rc.2
+helper to its external recovery path and launched it through the production
+`startPendingUpdateRecovery` path. The real helper remained alive across
+multiple polls of the updater's PID and kernel start identity, observed the
+startup marker written by `MarkPendingUpdateStartup`, and exited without
+rolling back the signed rc.2 app. `ConfirmPendingUpdate` then removed the
+pending marker, rollback copy and external helper while retaining the startup
+marker; the final app still passed cryptographic verification and reported
+rc.2.
 
 The test deliberately calls the cryptographic bundle verifier rather than
 `spctl`, because neither candidate is notarized and Gatekeeper rejects them
@@ -601,9 +610,10 @@ as `Unnotarized Developer ID`; it therefore exercises the filesystem
 activation/rollback core without falsely claiming installed updater acceptance.
 Raw details:
 [`mac-signed-update-v12.0.0-rc.1-to-rc.2-96a79e6d.json`](../desktop/cerebrum-v12/mac-signed-update-v12.0.0-rc.1-to-rc.2-96a79e6d.json).
-The detached helper process, startup confirmation, real `/Applications`
-installation, Gatekeeper/notarized candidates, native Intel and human acceptance
-remain open.
+The signed helper's failed-start automatic rollback-and-relaunch branch remains
+covered by the helper unit tests and the signed rollback-core rehearsal rather
+than one signed helper process. Real `/Applications` installation,
+Gatekeeper/notarized candidates, native Intel and human acceptance remain open.
 
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256

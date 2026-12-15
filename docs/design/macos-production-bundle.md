@@ -183,5 +183,8 @@ A signed-only arm64 rehearsal also exercised the production pending-update and
 rollback core with real Developer ID-signed `12.0.0-rc.1` and `12.0.0-rc.2`
 bundles from `96a79e6d`, including post-activation failure restoration. It uses
 the cryptographic verifier because neither bundle is notarized; see the
-[update rehearsal evidence](../native-shell-quality-gates.md). The detached
-helper lifecycle and Gatekeeper-accepted installed updater path remain open.
+[update rehearsal evidence](../native-shell-quality-gates.md). The same
+rehearsal also launched the real signed rc.2 helper through the production
+recovery path and confirmed its startup handoff and pending-update cleanup. The
+signed helper's failed-start automatic rollback-and-relaunch branch and the
+Gatekeeper-accepted installed updater path remain open.

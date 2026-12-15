@@ -7,10 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/updateprocess"
 	"github.com/stretchr/testify/require"
 )
 
@@ -68,6 +73,53 @@ func stageSignedRehearsalApp(t *testing.T, source, destination string) string {
 	execPath := paths.Daemon
 	require.FileExists(t, execPath)
 	return execPath
+}
+
+func signedRehearsalHelperPID(t *testing.T, helperPath, execPath string) int {
+	t.Helper()
+	updaterPID := os.Getpid()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, err := exec.Command("/bin/ps", "-axww", "-o", "pid=,ppid=,command=").Output()
+		require.NoError(t, err)
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 3 {
+				continue
+			}
+			pid, pidErr := strconv.Atoi(fields[0])
+			ppid, ppidErr := strconv.Atoi(fields[1])
+			if pidErr != nil || ppidErr != nil || ppid != updaterPID {
+				continue
+			}
+			if strings.Contains(line, helperPath+" watch ") &&
+				strings.Contains(line, "--pid "+strconv.Itoa(updaterPID)+" ") &&
+				strings.Contains(line, "--exec "+execPath+" ") &&
+				strings.Contains(line, "--pid-start ") {
+				return pid
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("signed update helper %s did not start under updater PID %d", helperPath, updaterPID)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func signedRehearsalWaitForHelperExit(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := updateprocess.Lookup(pid)
+		if errors.Is(err, updateprocess.ErrGone) {
+			return
+		}
+		require.NoError(t, err)
+		if time.Now().After(deadline) {
+			t.Fatalf("signed update helper PID %d did not exit after replacement startup", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // These opt-in tests prove the production pending-update and rollback core with
@@ -142,4 +194,57 @@ func TestSignedNativeShellPendingUpdateRestoresAfterActivationFailure(t *testing
 	require.NoError(t, signedRehearsalVerifier(oldVersion)(destination))
 	require.NoDirExists(t, destination+".update-old")
 	require.Empty(t, PendingUpdateVersion(execPath))
+}
+
+func TestSignedNativeShellDetachedHelperConfirmsStartup(t *testing.T) {
+	oldApp, newApp, oldVersion, newVersion := signedRehearsalApps(t)
+	root := t.TempDir()
+	destination := filepath.Join(root, "Applications", "SAGE.app")
+	execPath := stageSignedRehearsalApp(t, oldApp, destination)
+	staged := filepath.Join(root, "staged", "SAGE.app")
+	stageSignedRehearsalApp(t, newApp, staged)
+
+	helperSource := filepath.Join(staged, "Contents", "MacOS", sageUpdateHelperName)
+	helperPath := pendingAppExternalHelper(execPath)
+	require.NoError(t, copyFileDurable(helperSource, helperPath, 0755))
+	require.NoError(t, verifySignedSAGELeaf(context.Background(), helperPath, sageHelperIdentifier))
+
+	require.NoError(t, installPendingAppBundleWithVerifier(
+		execPath,
+		staged,
+		newVersion,
+		oldVersion,
+		signedRehearsalVerifier(newVersion),
+		signedRehearsalVerifier(oldVersion),
+	))
+
+	commit, abort, err := startPendingUpdateRecovery(execPath)
+	require.NoError(t, err)
+	defer abort()
+
+	helperPID := signedRehearsalHelperPID(t, helperPath, execPath)
+	t.Cleanup(func() { _ = syscall.Kill(helperPID, syscall.SIGTERM) })
+	commit()
+
+	// Keep the updater alive through several helper polls. A broken start
+	// identity contract would make the signed helper exit and begin rollback.
+	time.Sleep(750 * time.Millisecond)
+	_, err = updateprocess.Lookup(helperPID)
+	require.NoError(t, err, "signed helper must keep watching its live updater")
+	require.Equal(t, newVersion, diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, newVersion, PendingUpdateVersion(execPath))
+
+	require.NoError(t, MarkPendingUpdateStartup(execPath))
+	signedRehearsalWaitForHelperExit(t, helperPID)
+
+	require.Equal(t, newVersion, diskBinaryVersion(context.Background(), execPath))
+	require.FileExists(t, platformPendingUpdateMarker(execPath))
+	require.DirExists(t, destination+".update-old")
+
+	require.NoError(t, ConfirmPendingUpdate(execPath))
+	require.Empty(t, PendingUpdateVersion(execPath))
+	require.NoDirExists(t, destination+".update-old")
+	require.NoFileExists(t, helperPath)
+	require.FileExists(t, pendingAppStartupMarker(execPath))
+	require.NoError(t, signedRehearsalVerifier(newVersion)(destination))
 }
