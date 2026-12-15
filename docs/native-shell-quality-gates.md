@@ -290,6 +290,21 @@ sockets, all loopback and no external endpoint. This checks startup and
 liveness only; fully offline onboarding, embedding, reranking and recall on
 the signed candidate remain open.
 
+**Cross-version messaging compatibility (December 15, 2026).** Using the
+immutable v11.26.1 baseline and 12.0.0 source rehearsal binaries above, the
+current daemon passed both
+`node web/testdata/explorer-live.mjs ... --messages <v11-binary>` and
+`node web/testdata/explorer-live.mjs ... --message-sdk <v11-sdk-source>`.
+The v11 and v12 MCP clients observed the same queue, same-key replay kept the
+original message ID, the v11 `sage_pipe` request was claimed and replied to
+through `sage_pipe_result`, passive `sage_turn` remained payload-free, and
+`sage_message_replies` returned both attributed replies while the dashboard
+showed one combined history. The older Python SDK rejected the durable-send
+receipt as expected; the current SDK recovered the original ID with the same
+request, completed it after restart, and kept the timed and durable sends as
+separate entries. This covers local MCP/SDK clients, not installed signed-app
+or mixed-network federation.
+
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be
