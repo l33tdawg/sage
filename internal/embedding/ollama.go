@@ -144,8 +144,8 @@ func (c *Client) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 }
 
 func (c *Client) embedTexts(ctx context.Context, texts []string) (result [][]float32, err error) {
-	if err := c.circuit.before(); err != nil {
-		return nil, err
+	if circuitErr := c.circuit.before(); circuitErr != nil {
+		return nil, circuitErr
 	}
 	defer func() { c.circuit.settle(err) }()
 	var lastErr error

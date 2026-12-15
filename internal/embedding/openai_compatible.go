@@ -98,8 +98,8 @@ func (c *OpenAICompatibleClient) EmbedBatch(ctx context.Context, texts []string)
 }
 
 func (c *OpenAICompatibleClient) embed(ctx context.Context, input any, count int) (results [][]float32, err error) {
-	if err := c.circuit.before(); err != nil {
-		return nil, err
+	if circuitErr := c.circuit.before(); circuitErr != nil {
+		return nil, circuitErr
 	}
 	defer func() { c.circuit.settle(err) }()
 	body, err := json.Marshal(openAIEmbedRequest{
