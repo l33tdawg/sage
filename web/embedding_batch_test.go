@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -156,4 +158,14 @@ func TestImportEmbeddingWindowsStayBoundedForLargeInputs(t *testing.T) {
 			require.Empty(t, authErrors[recordIndex], "unauthorized content reached the embedding provider")
 		}
 	}
+}
+
+func TestEmbedBestEffortBoundsProviderInputs(t *testing.T) {
+	provider := &importBatchCountingEmbedder{}
+	text := strings.Repeat("é", embedding.MaxInputRunes+100)
+	vectors, errs := embedBestEffort(context.Background(), provider, []string{text})
+	require.Len(t, vectors, 1)
+	require.NoError(t, errs[0])
+	require.Len(t, provider.batchTexts, 1)
+	require.Equal(t, embedding.MaxInputRunes, utf8.RuneCountInString(provider.batchTexts[0][0]))
 }

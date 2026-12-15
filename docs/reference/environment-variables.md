@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.2. Every variable below was located at the cited file:line via `os.Getenv` or the local env helper. When the code changes, re-verify and bump this header. -->
+<!-- Reconciled through SAGE v11.26.3. Every variable below was located at the cited file:line via `os.Getenv` or the local env helper. When the code changes, re-verify and bump this header. -->
 
 # SAGE Reference — Environment Variables
 
@@ -155,6 +155,7 @@ These override `config.yaml`'s embedding block. Provider values: `hash` (built-i
 | `OLLAMA_URL` | **Legacy** alias for the base URL. `SAGE_EMBEDDING_BASE_URL` wins when both are set. | (none) | `cmd/sage-gui/config.go:166` |
 | `OLLAMA_MODEL` | **Legacy** alias for the model. `SAGE_EMBEDDING_MODEL` wins when both are set. | (none) | `cmd/sage-gui/config.go:169` |
 | `OLLAMA_KEEP_ALIVE` | How long Ollama keeps the embed model resident, sent as `keep_alive` on every embed request so it isn't unloaded between turns (the fix for intermittent embed failures). Accepts a duration (`24h`) or integer seconds (`-1` pins in memory, `0` unloads); an integer is sent to Ollama as a JSON number, an unparseable value falls back to the default. | `30m` | `internal/embedding/ollama.go:81` |
+| `SAGE_EMBEDDING_REPAIR_ENABLED` | Enables the background embedding-repair loop in `amid`. Accepts `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`; invalid values warn and use the default. Set `0` on every replica to pause repair without editing the database. | `1` | `cmd/amid/main.go` (`embeddingRepairEnabledFromEnv`) |
 | `SAGE_PROVIDER` | Provider label the MCP server reports for itself. | (empty) | `internal/mcp/server.go:95` |
 
 `sage-gui` defaults to the built-in `hash` provider. The standalone `amid`
@@ -164,6 +165,14 @@ model, base URL, API key, dimension, and timeout variables. An explicit invalid
 dimension, unsupported provider, or incomplete OpenAI-compatible configuration
 makes `amid` fail before opening its REST listener; it never silently stamps the
 legacy Ollama vector space over a requested custom one (`cmd/amid/main.go`).
+
+Semantic embedding inputs are capped to the first 1,024 Unicode code points
+(`internal/embedding.MaxInputRunes`) for submit, co-commit, direct `/v1/embed`,
+imports, and repair. Stored memory content is never truncated; only the vector
+input is bounded so a large audit or transcript record cannot monopolize a CPU
+embedding model for tens of seconds. `amid` uses bounded batches when its
+embedding provider supports native batching and coordinates repair with a
+PostgreSQL advisory lock, so one replica repairs at a time.
 
 ---
 

@@ -23,6 +23,7 @@ import (
 
 	"github.com/l33tdawg/sage/api/rest/middleware"
 	"github.com/l33tdawg/sage/internal/authzdenial"
+	"github.com/l33tdawg/sage/internal/embedding"
 	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/governance"
 	"github.com/l33tdawg/sage/internal/idfmt"
@@ -1507,7 +1508,7 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 	// If the active provider is temporarily unavailable, preserve the observation
 	// without a vector; the repair worker backfills it in the same vector space.
 	if s.embedder != nil {
-		if emb, embedErr := s.embedder.Embed(r.Context(), req.Content); embedErr != nil {
+		if emb, embedErr := s.embedder.Embed(r.Context(), embedding.BoundInput(req.Content)); embedErr != nil {
 			s.logger.Warn().Err(embedErr).Msg("active embedding provider unavailable; memory queued for repair")
 			req.Embedding = nil
 		} else {

@@ -151,6 +151,12 @@ type Server struct {
 	// federation surface — handlers 501 and the recall merge is skipped, so
 	// unwired deployments/tests behave exactly pre-v11.
 	federation FederationService
+
+	// embeddingRepairMu gates the retry of rows previously tagged 'error'.
+	// Resetting that tag on every 30-second pass turns one provider timeout
+	// into an endless retry loop against the same large input.
+	embeddingRepairMu       sync.Mutex
+	lastEmbeddingErrorReset time.Time
 }
 
 // AgentMessageNotification is metadata-only best-effort wake-up data for an

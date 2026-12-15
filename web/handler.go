@@ -4770,13 +4770,14 @@ func (h *DashboardHandler) handleCreateTaskDashboard(w http.ResponseWriter, r *h
 	}
 
 	taskContent := applyTaskPrefix(body.Content)
+	embeddingInput := embedding.BoundInput(taskContent)
 	memoryID := uuid.New().String()
 
 	// Generate embedding
 	var embedding []float32
 	var embeddingHash []byte
 	if h.embedder != nil {
-		if emb, err := h.embedder.Embed(r.Context(), taskContent); err == nil {
+		if emb, err := h.embedder.Embed(r.Context(), embeddingInput); err == nil {
 			embedding = emb
 			eh := sha256.New()
 			for _, v := range emb {

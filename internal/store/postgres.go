@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -864,6 +865,52 @@ func (s *PostgresStore) ResetErroredEmbeddings(ctx context.Context) (int, error)
 		return 0, err
 	}
 	return int(tag.RowsAffected()), nil
+}
+
+// TryAcquireEmbeddingRepairLease uses a PostgreSQL session advisory lock on a
+// pinned connection so only one amid replica runs an embedding-repair pass at
+// a time. A crash or lost connection releases the lock automatically.
+func (s *PostgresStore) TryAcquireEmbeddingRepairLease(
+	ctx context.Context,
+	key int64,
+) (func(), bool, error) {
+	if s.pool == nil {
+		return func() {}, false, nil
+	}
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("acquire postgres connection for embedding repair lease: %w", err)
+	}
+	var acquired bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&acquired); err != nil {
+		conn.Release()
+		return nil, false, fmt.Errorf("try embedding repair advisory lock: %w", err)
+	}
+	if !acquired {
+		conn.Release()
+		return func() {}, false, nil
+	}
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, unlockErr := conn.Exec(
+				unlockCtx,
+				`SELECT pg_advisory_unlock($1)`,
+				key,
+			); unlockErr != nil {
+				// Never return a session that may still hold the advisory lock
+				// to the pool.
+				if raw := conn.Hijack(); raw != nil {
+					_ = raw.Close(unlockCtx)
+				}
+				return
+			}
+			conn.Release()
+		})
+	}
+	return release, true, nil
 }
 
 func (s *PostgresStore) RekeyUnreadableMemories(_ context.Context, _ *vault.Vault, _ bool) (int, error) {

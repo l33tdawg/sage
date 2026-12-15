@@ -144,6 +144,7 @@ func (c *Client) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 }
 
 func (c *Client) embedTexts(ctx context.Context, texts []string) (result [][]float32, err error) {
+	texts = BoundInputs(texts)
 	if circuitErr := c.circuit.before(); circuitErr != nil {
 		return nil, circuitErr
 	}

@@ -585,7 +585,11 @@ func startServices(ctx context.Context, app *sageabci.SageApp, restAddr, metrics
 		cometRPC, version,
 		app.IsAppV23ActiveForNextTx, amidLocalAgentKeyResolver(resolveCEREBRUMRootKey, localAgentKeyDir),
 	)
-	restServer.StartEmbeddingRepair(ctx)
+	if embeddingRepairEnabledFromEnv() {
+		restServer.StartEmbeddingRepair(ctx)
+	} else {
+		logger.Info().Msg("embedding repair disabled by SAGE_EMBEDDING_REPAIR_ENABLED")
+	}
 	restServer.SetSuppCache(app.SuppCache)
 	// v8.0: wire the off-consensus fork-gate accessor so REST handlers
 	// flip to ancestor-walk access checks once the chain reports a post-fork
@@ -751,6 +755,10 @@ func envBoolOrDefault(key string, defaultVal bool) bool {
 		fmt.Fprintf(os.Stderr, "amid: %s=%q is not a recognized boolean (use true/false); using default %v\n", key, v, defaultVal)
 		return defaultVal
 	}
+}
+
+func embeddingRepairEnabledFromEnv() bool {
+	return envBoolOrDefault("SAGE_EMBEDDING_REPAIR_ENABLED", true)
 }
 
 func loadCometConfig(home string) (*config.Config, error) {
