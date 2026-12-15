@@ -1677,6 +1677,12 @@ signed-candidate human VoiceOver attestation exists yet, so the promotion gate
 remains fail-closed until the accessibility run is repeated on the exact
 candidate. The verifier checks recorded human evidence; it cannot itself prove
 spoken VoiceOver output or physical system settings.
+A live worktree-daemon run on `0b616b1f` plus this slice confirmed the new
+metadata fields and scanned 84 surfaces (38 `prefers-contrast: more`) with zero
+critical, serious, moderate, minor or unresolved findings. Raw summary:
+[`mac-axe-accessibility-metadata-0b616b1f.json`](../desktop/cerebrum-v12/mac-axe-accessibility-metadata-0b616b1f.json).
+That is harness validation against a worktree build, not signed-candidate or
+spoken VoiceOver qualification.
 
 The fixes from this audit are part of `d6714161`: theme-aware primary, accent,
 warning and danger-text tokens; accessible status pills; dark-theme muted text
