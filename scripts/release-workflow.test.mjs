@@ -366,6 +366,15 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(evidence, /id: windows-x64/);
   assert.match(evidence, /id: macos-arm64\n\s+os: macos-15/);
   assert.match(nativeShellWorkflow, /- os: macos-15/);
+  assert.match(
+    nativeShellWorkflow,
+    /- os: macos-15\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/,
+  );
+  assert.match(
+    nativeShellWorkflow,
+    /- os: macos-15-intel\n\s+host-arch: x86_64\n\s+rust-target: x86_64-apple-darwin/,
+  );
+  assert.match(nativeShellWorkflow, /uname -m.*matrix\.host-arch/);
   assert.doesNotMatch(workflow, /macos-14/);
   assert.doesNotMatch(nativeShellWorkflow, /macos-14/);
   // macOS and Windows are the shell's target platforms; Linux is not. (v11.11

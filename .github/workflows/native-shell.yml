@@ -94,7 +94,12 @@ jobs:
       matrix:
         include:
           - os: macos-15
+            host-arch: arm64
             rust-target: aarch64-apple-darwin
+            bundle: app,dmg
+          - os: macos-15-intel
+            host-arch: x86_64
+            rust-target: x86_64-apple-darwin
             bundle: app,dmg
           - os: windows-2025
             rust-target: x86_64-pc-windows-msvc
@@ -106,6 +111,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify native macOS runner architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        run: test "$(uname -m)" = "${{ matrix.host-arch }}"
       - name: Check release metadata and select the checked-in version
         shell: bash
         run: |
