@@ -13,8 +13,12 @@ test('cleanup errors are not returned as successful results', async t => {
     const originalFetch = globalThis.fetch;
     t.after(() => { globalThis.fetch = originalFetch; });
     globalThis.fetch = async () => new Response(JSON.stringify({error: 'worker unavailable'}), {status: 503});
-    for (const request of [() => fetchCleanupSettings(), () => saveCleanupSettings({}), () => runCleanup(false)]) {
-        await assert.rejects(request(), /worker unavailable/);
+    for (const [request, expected] of [
+        [() => fetchCleanupSettings(), /Cleanup request failed \(503\)\. Check the node and try again\./],
+        [() => saveCleanupSettings({}), /Cleanup request failed \(503\)\. Check the node and try again\./],
+        [() => runCleanup(false), /Unconfirmed cleanup request/],
+    ]) {
+        await assert.rejects(request(), expected);
     }
 });
 

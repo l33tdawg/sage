@@ -14654,7 +14654,7 @@ function ExplorerFederation({ back, close, target, sse }) {
     });
     return html`<div class="wizard-overlay mx-setup">
         <div class=${target?.owner ? "wizard-modal" : "wizard-modal mx-federation"} role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
-            ${target?.owner ? html`<${OwnerSharing} target=${target} close=${close} confirm=${showConfirmation} />`
+            ${target?.owner ? html`<${OwnerSharing} target=${target} close=${close} confirmAction=${showConfirmation} />`
               : html`<${FederationPage} sse=${sse} target=${target} navigation=${html`<div class="wizard-header">
                 <${ExplorerLock} className="btn" />
                 ${!target?.topic && html`<button class="btn" onClick=${back}>← Back to setup</button>`}
@@ -18898,7 +18898,7 @@ function FedPermissionsPanel({ conn, agentReview, pauseReceipt, reviewTopic, inc
                 offers=${remoteKnown ? fedPermissionSnapshot(remote).map(row => row.domain) : null}
                 paused=${conn.sharing_paused || remotePaused}
                 roster=${fedAgentExposureGet} restrictions=${fedReaderRestrictionsGet}
-                save=${fedReaderRestrictionSet} confirm=${showConfirmation} />
+                save=${fedReaderRestrictionSet} confirmAction=${showConfirmation} />
             <${AccessGuide} />
         </section>`}
 		${roleKnown && html`<${FederationDirectory} key=${chain} networkID=${chain} agentReview=${agentReview}

@@ -6,7 +6,7 @@ import { ExplorerLock, watchEvidence } from "./memory-evidence.js?v=1";
 const { useLayoutEffect, useRef, useState } = preactHooks;
 const html = window.html;
 
-export function OwnerSharing({ target, close, confirm }) {
+export function OwnerSharing({ target, close, confirmAction }) {
   const [scope, show] = useState(null);
   const [phase, setPhase] = useState("loading");
   const watch = useRef();
@@ -39,7 +39,7 @@ export function OwnerSharing({ target, close, confirm }) {
     const { id, owner, level, revision } = target;
     let sent = false;
     try {
-      const accepted = await confirm(
+      const accepted = await confirmAction(
         `This stops Read through ${scope.rule.name || owner} for ${scope.name} (${id}). It applies to all topics shared through this agent. The networks stay connected. Separate topic and group rules remain. Copies already saved stay with the other network.`,
         {
           title: "Stop sharing through this agent?",

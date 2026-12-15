@@ -223,7 +223,7 @@ function ReaderEditor({
   roster,
   restrictions,
   save,
-  confirm,
+  confirmAction,
   offers,
   paused,
 }) {
@@ -326,7 +326,7 @@ function ReaderEditor({
     try {
       if (
         broader &&
-        !(await confirm(
+        !(await confirmAction(
           `${readerLabel(agent)} (${id})\nFrom: ${peerName} (${chain})\n\nSaved: ${describe(saved)}\nAfter saving: ${describe(draft)}\n\n${impact}`,
           {
             title: "Reduce reader limits?",
