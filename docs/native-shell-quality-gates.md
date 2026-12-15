@@ -997,6 +997,23 @@ This extends offline compatibility under Rosetta; it does not build the native
 Intel `llama-b9870-bin-macos-x64.tar.gz` pack, qualify native Intel hardware,
 or replace the signed installed and human gates.
 
+**Native x86_64 offline pack archive (December 16, 2026).** The pack builder now
+accepts `SAGE_OFFLINE_PACK_ARCH=x86_64` for cross-packaging from Apple Silicon.
+Native host builds still run the production provisioning path; cross-arch mode
+verifies every pinned file size and SHA-256 before writing the archive and
+records native execution as an Intel hardware gate. The official
+`llama-b9870-bin-macos-x64.tar.gz` release asset matched its pinned
+11,452,018-byte size and SHA-256 `8f12b275…`. The resulting
+`SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-x86_64.tar.gz` is 991,849,244 bytes
+with SHA-256 `3c2d2a21…`; its outer checksum, extracted inner checksums, manifest
+and exact four-artifact listing all verified. Its extracted x86_64
+`llama-server` ran its version probe under Rosetta and reported `9870
+(2d973636e)`, built by AppleClang 17 for Darwin x86_64. Raw details:
+[`mac-offline-pack-x86_64-c01b53b9.json`](../desktop/cerebrum-v12/mac-offline-pack-x86_64-c01b53b9.json).
+This supplies the native-Intel pack artifact, but native x86_64 SAGE
+provisioning/semantic recall on Intel hardware, the signed installed app,
+human picker/VoiceOver, and WKWebView containment remain open for v12/09.
+
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code
 project folder and calls the same-origin `/v1/dashboard/connect/claude-code` writer

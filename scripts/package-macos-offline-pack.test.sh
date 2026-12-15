@@ -114,6 +114,39 @@ for item in files:
 PY
 echo "offline pack packaging created a verified archive, manifest, and checksums"
 
+if SAGE_OFFLINE_PACK_ARCH=ppc SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${fixture}/unused" \
+  "${SCRIPT}" 12.0.0 "${source_dir}" "${fixture}/bad-arch" \
+  >"${fixture}/bad-arch.stdout" 2>"${fixture}/bad-arch.stderr"; then
+  echo "packaging unexpectedly accepted an unsupported architecture" >&2
+  exit 1
+fi
+grep -Fq 'unsupported offline pack architecture: ppc' "${fixture}/bad-arch.stderr"
+
+if [ "${ARCH}" = arm64 ]; then
+  cross_dir="${fixture}/cross-source"
+  mkdir -p "${cross_dir}"
+  for name in ollama-darwin.tgz llama-b9870-bin-macos-x64.tar.gz nomic-embed-text.gguf bge-reranker-v2-m3-Q8_0.gguf; do
+    printf 'fixture bytes for %s\n' "${name}" > "${cross_dir}/${name}"
+  done
+  cross_marker="${fixture}/cross-verifier-ran"
+  if SAGE_OFFLINE_PACK_ARCH=x86_64 SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${cross_marker}" \
+    "${SCRIPT}" 12.0.0 "${cross_dir}" "${fixture}/cross-out" \
+    >"${fixture}/cross.stdout" 2>"${fixture}/cross.stderr"; then
+    echo "cross-architecture packaging unexpectedly accepted unpinned bytes" >&2
+    exit 1
+  fi
+  grep -Fq 'size mismatch' "${fixture}/cross.stderr"
+  test ! -e "${cross_marker}"
+else
+  if SAGE_OFFLINE_PACK_ARCH=arm64 SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${fixture}/unused" \
+    "${SCRIPT}" 12.0.0 "${source_dir}" "${fixture}/cross-out" \
+    >"${fixture}/cross.stdout" 2>"${fixture}/cross.stderr"; then
+    echo "packaging unexpectedly accepted arm64 from an x86_64 host" >&2
+    exit 1
+  fi
+  grep -Fq 'cannot package arm64 from an x86_64 host' "${fixture}/cross.stderr"
+fi
+
 if "${SCRIPT}" 12.1.0 "${source_dir}" "${fixture}/bad-version" \
   >"${fixture}/bad-version.stdout" 2>"${fixture}/bad-version.stderr"; then
   echo "packaging unexpectedly accepted a non-v12 version" >&2

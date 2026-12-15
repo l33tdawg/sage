@@ -2,8 +2,10 @@
 # Validate and package a complete pinned macOS offline model pack.
 #
 # The source directory must contain exactly the four runtime/model artifacts
-# expected for this host architecture. Before archiving, the built SAGE daemon
-# runs the same offline provisioning path the native app uses. The resulting
+# expected for the target architecture. For a native package, the built SAGE
+# daemon also runs the same offline provisioning path the native app uses.
+# Cross-packaging x86_64 from an arm64 host verifies every pinned byte and
+# records that native execution remains an Intel hardware gate. The resulting
 # archive contains a manifest and inner SHA256SUMS; an outer .sha256 file pins
 # the archive itself for transfer.
 #
@@ -11,9 +13,10 @@
 #   scripts/package-macos-offline-pack.sh [v]12.0.x <source-dir> <output-dir>
 #
 # Optional environment:
-#   SAGE_GUI_BIN  Prebuilt sage-gui verifier binary. When omitted, the script
-#                 builds the current checkout for this host.
-#   GOCACHE       Go build cache used when building sage-gui.
+#   SAGE_OFFLINE_PACK_ARCH  arm64 or x86_64 (default: this host)
+#   SAGE_GUI_BIN            Prebuilt native sage-gui verifier binary. When
+#                           omitted, native packaging builds this checkout.
+#   GOCACHE                 Go build cache used when building sage-gui.
 
 set -euo pipefail
 
@@ -45,19 +48,28 @@ if [[ ! "${VERSION}" =~ ^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?
   exit 2
 fi
 
-case "$(uname -m)" in
+HOST_ARCH=$(uname -m)
+case "${HOST_ARCH}" in
+  arm64|x86_64) ;;
+  *)
+    die "unsupported macOS architecture: ${HOST_ARCH}"
+    ;;
+esac
+ARCH=${SAGE_OFFLINE_PACK_ARCH:-${HOST_ARCH}}
+case "${ARCH}" in
   arm64)
-    ARCH=arm64
     LLAMA_RUNTIME=llama-b9870-bin-macos-arm64.tar.gz
     ;;
   x86_64)
-    ARCH=x86_64
     LLAMA_RUNTIME=llama-b9870-bin-macos-x64.tar.gz
     ;;
   *)
-    die "unsupported macOS architecture: $(uname -m)"
+    die "unsupported offline pack architecture: ${ARCH}"
     ;;
 esac
+if [ "${ARCH}" = arm64 ] && [ "${HOST_ARCH}" = x86_64 ]; then
+  die "cannot package arm64 from an x86_64 host"
+fi
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 SOURCE_DIR=$2
@@ -89,35 +101,76 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-VERIFY_HOME="${WORK_ROOT}/verify-home"
-mkdir -p "${VERIFY_HOME}"
-if [ -n "${SAGE_GUI_BIN:-}" ]; then
-  case "${SAGE_GUI_BIN}" in
-    /*) ;;
-    *) die "SAGE_GUI_BIN must be an absolute path" ;;
-  esac
-  [ -x "${SAGE_GUI_BIN}" ] || die "SAGE_GUI_BIN is not executable: ${SAGE_GUI_BIN}"
-  SAGE_GUI=${SAGE_GUI_BIN}
-else
-  command -v go >/dev/null 2>&1 || die "Go is required to build the pack verifier"
-  SAGE_GUI="${WORK_ROOT}/sage-gui"
-  echo "==> Building sage-gui pack verifier"
-  (
-    cd "${REPO_ROOT}"
-    env CGO_ENABLED=0 GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-offline-pack-gocache}" \
-      go build -o "${SAGE_GUI}" ./cmd/sage-gui
-  ) || die "build sage-gui pack verifier"
-fi
+if [ "${ARCH}" = "${HOST_ARCH}" ]; then
+  VERIFY_HOME="${WORK_ROOT}/verify-home"
+  mkdir -p "${VERIFY_HOME}"
+  if [ -n "${SAGE_GUI_BIN:-}" ]; then
+    case "${SAGE_GUI_BIN}" in
+      /*) ;;
+      *) die "SAGE_GUI_BIN must be an absolute path" ;;
+    esac
+    [ -x "${SAGE_GUI_BIN}" ] || die "SAGE_GUI_BIN is not executable: ${SAGE_GUI_BIN}"
+    SAGE_GUI=${SAGE_GUI_BIN}
+  else
+    command -v go >/dev/null 2>&1 || die "Go is required to build the pack verifier"
+    SAGE_GUI="${WORK_ROOT}/sage-gui"
+    echo "==> Building sage-gui pack verifier"
+    (
+      cd "${REPO_ROOT}"
+      env CGO_ENABLED=0 GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-offline-pack-gocache}" \
+        go build -o "${SAGE_GUI}" ./cmd/sage-gui
+    ) || die "build sage-gui pack verifier"
+  fi
 
-echo "==> Verifying ${ARCH} pack with the production offline provisioning path"
-if ! env \
-  SAGE_HOME="${VERIFY_HOME}" \
-  HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1" \
-  ALL_PROXY="socks5://127.0.0.1:1" NO_PROXY="" \
-  "${SAGE_GUI}" models provision-offline --dir "${SOURCE_DIR}" \
-  >"${WORK_ROOT}/verify.log" 2>&1; then
-  tail -80 "${WORK_ROOT}/verify.log" >&2 || true
-  die "sage-gui rejected the source pack"
+  echo "==> Verifying ${ARCH} pack with the production offline provisioning path"
+  if ! env \
+    SAGE_HOME="${VERIFY_HOME}" \
+    HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1" \
+    ALL_PROXY="socks5://127.0.0.1:1" NO_PROXY="" \
+    "${SAGE_GUI}" models provision-offline --dir "${SOURCE_DIR}" \
+    >"${WORK_ROOT}/verify.log" 2>&1; then
+    tail -80 "${WORK_ROOT}/verify.log" >&2 || true
+    die "sage-gui rejected the source pack"
+  fi
+else
+  echo "==> Verifying cross-arch ${ARCH} artifact sizes and pinned SHA-256"
+  if ! python3 - "${SOURCE_DIR}" "${ARCH}" <<'PY'
+import hashlib
+import os
+import sys
+
+source_dir, arch = sys.argv[1:3]
+pins = {
+    "arm64": [
+        ("ollama-darwin.tgz", 129037451, "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"),
+        ("llama-b9870-bin-macos-arm64.tar.gz", 11138009, "9384fc29bfad58a665a617f3c5e490d5ab9f1f5506383b011d912f1bcc92804a"),
+        ("nomic-embed-text.gguf", 274290656, "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"),
+        ("bge-reranker-v2-m3-Q8_0.gguf", 635676416, "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"),
+    ],
+    "x86_64": [
+        ("ollama-darwin.tgz", 129037451, "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"),
+        ("llama-b9870-bin-macos-x64.tar.gz", 11452018, "8f12b275bec2083caa13643471bd86083549659f48b2d1fad72c61e84bd5ee59"),
+        ("nomic-embed-text.gguf", 274290656, "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"),
+        ("bge-reranker-v2-m3-Q8_0.gguf", 635676416, "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"),
+    ],
+}
+for name, want_size, want_sha in pins[arch]:
+    path = os.path.join(source_dir, name)
+    actual_size = os.path.getsize(path)
+    if actual_size != want_size:
+        raise SystemExit(f"{name}: size mismatch (got {actual_size}, expected {want_size})")
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    actual_sha = digest.hexdigest()
+    if actual_sha != want_sha:
+        raise SystemExit(f"{name}: checksum mismatch (got {actual_sha}, expected {want_sha})")
+PY
+  then
+    die "pinned artifact verification failed"
+  fi
+  echo "==> Cross-arch ${ARCH} pack: pinned bytes verified; native execution remains an Intel hardware gate"
 fi
 
 mkdir -p "${OUTPUT_DIR}" || die "create output directory: ${OUTPUT_DIR}"
