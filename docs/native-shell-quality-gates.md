@@ -530,6 +530,23 @@ The candidate is not notarized or stapled, is rejected by Gatekeeper as
 this host, not Gatekeeper-installed production acceptance, native Intel,
 VoiceOver, or the separate warm-window focus budget; those gates remain open.
 
+The same Developer ID-signed-only `96a79e6d` arm64 candidate was assembled into
+a signed disposable DMG and passed
+`SAGE_CHECK_EXPLORER_BROWSER=1 SAGE_CHECK_EXPLORER_AX=1 scripts/native-shell-macos-runtime-smoke.sh`
+against the embedded daemon UI. Install, staged launch and reinstall produced
+three distinct generations; the daemon survived shell close; uninstall
+preserved the isolated home; Chromium opened the submitted task notification on
+install and after reinstall; and the Accessibility tour verified the first-run
+setup, Live activity controls, sample search, both sharing practices, theme and
+display preferences, and task ownership after reinstall. The harness now saves
+the install and reinstall Accessibility transcripts beside its diagnostics.
+Raw summary:
+[`mac-signed-only-runtime-v12.0.0-rc.1-96a79e6d.json`](../desktop/cerebrum-v12/mac-signed-only-runtime-v12.0.0-rc.1-96a79e6d.json).
+This extends embedded-UI and Accessibility evidence to a Developer ID-signed
+disposable pair, but still uses a temporary bundle identity and directory and
+is not a Gatekeeper-installed candidate, spoken VoiceOver, native Intel,
+installed updater or human first-use pass.
+
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
 `693c49eb157f7ef809bdb9af764918448ee7f7163df62e0df6508687bab020d0`)

@@ -1,0 +1,58 @@
+{
+  "schema": "dev.sage.native-shell.macos-signed-runtime/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "96a79e6d6fab9ab331713daaab6cca0d6bf000ba",
+  "status": "passed",
+  "version": "12.0.0-rc.1",
+  "host_arch": "arm64",
+  "pair_arch": "arm64",
+  "os_version": "27.2.1",
+  "os_build": "26B131",
+  "webkit_system_version": "22625.2.8.11.9",
+  "bundle_identifier": "com.sage.launchprobe.20261216",
+  "artifacts": {
+    "dmg": {
+      "sha256": "727d973fe14a47619fdc995562fc375d3317e911033bb12c5235e7256ada8ac5"
+    },
+    "shell": {
+      "sha256": "4b00843ca6196cda53d2c0461174af4f12fd83bdde7b31e66b528d0cb7ff8c4d"
+    },
+    "daemon": {
+      "sha256": "a8e1ed350daff34a9960d876b80095b6ee415428db60b5eb5a5265fd30b96a13"
+    }
+  },
+  "generations": {
+    "install": "sxT1oxODIXdt0Nq-55dV878JyOTOv3FJ2emnX5T-4dc",
+    "staged": "U_YaTfRQOZMNMC_2nxyflauAcFM5NU7uhgP6lJufu3A",
+    "reinstall": "Py9IWFb79tUsjR5NPr-R3eSMssFdOWqq8knTSgpTfr8"
+  },
+  "explorer_task_id": "97877e41-bdcf-4744-b2da-4509660ceee9",
+  "checks": {
+    "developer_id_signed_only": true,
+    "dmg_strict_codesign_verified": true,
+    "embedded_ui": true,
+    "relaunch_handoff": true,
+    "daemon_survived_shell_close": true,
+    "uninstall_preserved_data": true,
+    "reinstall_started_new_generation": true,
+    "chromium_task_notification_install": true,
+    "chromium_task_notification_reinstall": true,
+    "accessibility_first_run_and_tours_install": true,
+    "accessibility_preferences_and_task_ownership_reinstall": true,
+    "raw_ax_logs_saved": true
+  },
+  "notarization": {
+    "notarized": false,
+    "ticket_stapled": false,
+    "gatekeeper": "rejected: Unnotarized Developer ID"
+  },
+  "harness": {
+    "command": "SAGE_CHECK_EXPLORER_BROWSER=1 SAGE_CHECK_EXPLORER_AX=1 scripts/native-shell-macos-runtime-smoke.sh <bundle-root> 12.0.0-rc.1",
+    "script": "scripts/native-shell-macos-runtime-smoke.sh",
+    "ax_logs": [
+      "explorer-ax-install.log (97 lines)",
+      "explorer-ax-reinstall.log (19 lines)"
+    ]
+  },
+  "limits": "This is a Developer ID-signed-only disposable arm64 rehearsal built from 96a79e6d with a temporary bundle identifier. The app was copied from a signed DMG into a temporary Applications directory, not installed into /Applications through Gatekeeper, and it is rejected as Unnotarized Developer ID. Chromium exercised the embedded CEREBRUM UI, and Accessibility exercised the shell's real controls and tours, but this is not spoken VoiceOver, physical macOS Increase Contrast or Reduce Motion, native Intel hardware, in-app signed update/rollback, or human first-use acceptance."
+}

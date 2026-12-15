@@ -28,6 +28,8 @@ for required in \
   'preserve.sentinel' \
   'Contents/Resources/binaries/sage-gui' \
   'Contents/MacOS/sage-shell' \
+  'explorer-ax-install.log' \
+  'explorer-ax-reinstall.log' \
   'runtime-result.json' \
   'dev.sage.native-shell.macos-runtime-result/v1' \
   'served SSCP from an unexpected daemon' \
