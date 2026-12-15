@@ -285,6 +285,10 @@ consecutive 30-second sustained shell CPU p95 results to **0.10%, 0.00% and
 `after_ready` window still records a 2.1–5.7% startup burst, so this is a
 sustained-idle pass, not a blank-shell/Explorer equivalence claim. See
 [`desktop/cerebrum-v12/atlas-profile.md`](../desktop/cerebrum-v12/atlas-profile.md#steady-state-url-polling-removed).
+The same unsigned bundle passed the offline startup smoke with 220 observed
+sockets, all loopback and no external endpoint. This checks startup and
+liveness only; fully offline onboarding, embedding, reranking and recall on
+the signed candidate remain open.
 
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
