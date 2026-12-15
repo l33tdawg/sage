@@ -705,6 +705,7 @@ mod tests {
         assert!(supported_daemon_version("11.25.0"));
         assert!(supported_daemon_version("v11.25.1-rc.1+build.7"));
         assert!(supported_daemon_version("11.26.0"));
+        assert!(supported_daemon_version("11.26.2"));
         assert!(!supported_daemon_version("11.27.0"));
         assert!(!supported_daemon_version("eleven"));
         assert!(valid_generation(&"A".repeat(43)));
@@ -718,6 +719,7 @@ mod tests {
         assert!(compatible_release("v12.0.0-rc.1", shell));
         assert!(compatible_release("12.0.0", "12.0.0"));
         assert!(compatible_release("11.26.1", shell));
+        assert!(compatible_release("11.26.2", shell));
         assert!(!compatible_release(shell, "11.26.1"));
         assert!(!compatible_release("12.0.0", shell));
         assert!(!compatible_release("12.0.0-rc.2", shell));

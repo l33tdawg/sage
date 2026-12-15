@@ -32,9 +32,16 @@ for required in \
   'dev.sage.native-shell.macos-runtime-result/v1' \
   'served SSCP from an unexpected daemon' \
   'STAGED_GENERATION' \
-  'REINSTALLED_GENERATION'; do
+  'REINSTALLED_GENERATION' \
+  'BRIDGE_VERSION=$(plutil -extract CFBundleShortVersionString raw' \
+  'query_status "${BRIDGE_VERSION}"'; do
   grep -Fq "${required}" "${HARNESS}"
 done
+
+if grep -Fq 'query_status 11.26.1' "${HARNESS}"; then
+  echo 'macOS runtime harness hardcodes the prior bridge version' >&2
+  exit 1
+fi
 
 if grep -Fq 'list_matches "${app}/Contents/MacOS" -maxdepth 1 -type f' "${HARNESS}"; then
   echo 'macOS runtime harness treats every MacOS file as the shell executable' >&2

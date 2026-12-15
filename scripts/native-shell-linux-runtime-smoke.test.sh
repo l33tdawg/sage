@@ -31,7 +31,7 @@ from pathlib import Path
 import sys
 
 source = Path(sys.argv[1]).read_text().split("query_status() {", 1)[1].split("<<'PY'\n", 1)[1].split("def read_exact(", 1)[0]
-for candidate in ("11.26.1", "12.0.0-rc.1", "12.0.0"):
+for candidate in ("11.26.1", "11.26.2", "12.0.0-rc.1", "12.0.0"):
     sys.argv = ["-", "unused", "http://127.0.0.1:9000", candidate]
     context = {}
     exec(source, context)

@@ -10,7 +10,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
   exit 1
 fi
 if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
-  echo "usage: $0 <tauri-bundle-root> <expected-version> [11.26.1.app]" >&2
+  echo "usage: $0 <tauri-bundle-root> <expected-version> [bridge.app]" >&2
   exit 1
 fi
 
@@ -28,6 +28,18 @@ fi
 BUNDLE_ROOT=$1
 EXPECTED_VERSION=$2
 BRIDGE_APP=${3:-}
+BRIDGE_VERSION=
+if [ -n "${BRIDGE_APP}" ]; then
+  test -d "${BRIDGE_APP}/Contents" || {
+    echo "bridge app does not exist: ${BRIDGE_APP}" >&2
+    exit 1
+  }
+  BRIDGE_VERSION=$(plutil -extract CFBundleShortVersionString raw "${BRIDGE_APP}/Contents/Info.plist")
+  if [ -z "${BRIDGE_VERSION}" ]; then
+    echo "bridge app has no CFBundleShortVersionString: ${BRIDGE_APP}" >&2
+    exit 1
+  fi
+fi
 if [ ! -d "${BUNDLE_ROOT}" ]; then
   echo "native-shell bundle root does not exist: ${BUNDLE_ROOT}" >&2
   exit 1
@@ -517,7 +529,7 @@ run_bridge() {
   executable=$(app_executable "${app}")
   launch_shell "${executable}"
   shell_pid=${LAUNCHED_PID}
-  status=$(query_status 11.26.1)
+  status=$(query_status "${BRIDGE_VERSION}")
   daemon_pid=$(printf '%s\n' "${status}" | status_daemon_pid)
   track_pid "${daemon_pid}"
   test "$(process_path "${daemon_pid}")" = "${app}/Contents/Resources/binaries/sage-gui"
@@ -530,7 +542,6 @@ run_bridge() {
 }
 
 if [ -n "${BRIDGE_APP}" ]; then
-  test -d "${BRIDGE_APP}/Contents"
   run_bridge seed
   ditto "${SAGE_SMOKE_HOME}" "${SMOKE_ROOT}/before-upgrade"
 fi

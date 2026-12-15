@@ -327,7 +327,7 @@ test('native daemon staging rejects unsupported pairs before replacing resources
     });
     assert.equal(result.status, status, version + ': ' + result.stderr);
   }
-  for (const version of ['11.10.0', '11.26.1', 'v12.0.0-rc.1']) {
+  for (const version of ['11.10.0', '11.26.1', '11.26.2', 'v12.0.0-rc.1']) {
     stage(version, 0);
     assert.equal(readFileSync(resource, 'utf8').trim(), version);
   }
