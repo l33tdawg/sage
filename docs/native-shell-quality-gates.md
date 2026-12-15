@@ -530,6 +530,17 @@ The candidate is not notarized or stapled, is rejected by Gatekeeper as
 this host, not Gatekeeper-installed production acceptance, native Intel,
 VoiceOver, or the separate warm-window focus budget; those gates remain open.
 
+A matching Developer ID-signed-only `x86_64` `12.0.0-rc.2` production-overlay
+candidate from the same `96a79e6d` source also passed the complete
+LaunchServices/deep-link matrix under Rosetta: cold agent Search, warm Tasks,
+invalid-route refusal, consecutive agent-search filter replacement, Explorer,
+and filtered Search restoration after daemon restart, all in one shell process.
+Raw details:
+[`mac-launchservices-x86_64-v12.0.0-rc.2-96a79e6d.json`](../desktop/cerebrum-v12/mac-launchservices-x86_64-v12.0.0-rc.2-96a79e6d.json).
+This extends translated compatibility evidence to both v12 shell architectures;
+native Intel hardware, Gatekeeper installation, and spoken VoiceOver remain
+open.
+
 The same Developer ID-signed-only `96a79e6d` arm64 candidate was assembled into
 a signed disposable DMG and passed
 `SAGE_CHECK_EXPLORER_BROWSER=1 SAGE_CHECK_EXPLORER_AX=1 scripts/native-shell-macos-runtime-smoke.sh`

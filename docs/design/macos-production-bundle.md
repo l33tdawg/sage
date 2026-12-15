@@ -170,6 +170,8 @@ Search including replacement of an active filter, invalid-route refusal,
 repeated-launch focus, and route restoration after supervised daemon restart;
 see
 [`native-shell-quality-gates.md`](../native-shell-quality-gates.md).
+The matching signed-only `x86_64` candidate from the same source passed that
+LaunchServices matrix under Rosetta; native Intel remains open.
 None of these signed-only rehearsals is notarized or stapled, and all are
 rejected by Gatekeeper as `Unnotarized Developer ID`, so they do not satisfy
 installed Gatekeeper acceptance. The fully signed and notarized
