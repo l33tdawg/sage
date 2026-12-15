@@ -961,6 +961,19 @@ critical, serious, moderate or minor findings, 379 reviewed color-contrast
 incomplete checks and 0 unresolved serious incomplete results. Raw report:
 [`mac-axe-e83691c7.json`](../desktop/cerebrum-v12/mac-axe-e83691c7.json).
 
+**High-contrast palette audit (December 16, 2026).** Commit `a08989a7` adds
+explicit `prefers-contrast: more` tokens for CEREBRUM in dark and light themes
+and for the native recovery page. Focused Playwright tests check both shell
+and Explorer palettes without horizontal overflow, and `npm test` passes
+476/476. The expanded axe run at `a08989a7` scanned 84 surfaces: the original
+46 plus 38 high-contrast shell and dashboard surfaces in both themes. It
+reported 0 critical, 0 serious, 0 moderate and 0 minor violations, with 498
+reviewed color-contrast incomplete checks and 0 unresolved serious incomplete
+results. Raw report:
+[`mac-axe-high-contrast-a08989a7.json`](../desktop/cerebrum-v12/mac-axe-high-contrast-a08989a7.json).
+This is emulated `prefers-contrast: more` evidence, not the physical macOS
+Increase Contrast setting or spoken VoiceOver.
+
 The fixes from this audit are part of `d6714161`: theme-aware primary, accent,
 warning and danger-text tokens; accessible status pills; dark-theme muted text
 and MRI labels; correct foregrounds on filled controls; SVG/CSS icon glyphs
@@ -974,11 +987,12 @@ Overview, Settings, Brain-domain and Federation section headings from `h3` to
 heading-order findings without changing layout.
 Targeted Playwright runs passed for startup/guide/help (14/14), Live activity
 and typed brain controls (2/2), and offline recovery (2/2).
-`scripts/cerebrum-shell.test.mjs` passes all 76 tests, and the five connectome
+`scripts/cerebrum-shell.test.mjs` passes all 77 tests, and the five connectome
 suites pass all 115 tests.
 
-This is automated Chromium and shell-HTML coverage. It does not replace
-WebKit/Tauri, spoken VoiceOver, system high contrast, OS Reduce Motion,
+This is automated Chromium and shell-HTML coverage. The high-contrast emulation
+is not the physical macOS System Settings switch. It does not replace
+WebKit/Tauri, spoken VoiceOver, real macOS Increase Contrast, OS Reduce Motion,
 camera denial or the signed installed candidate, so v12/11 remains open.
 
 ## Recovery sign-off
