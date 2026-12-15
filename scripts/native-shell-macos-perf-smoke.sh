@@ -275,7 +275,13 @@ launch_shell() {
   track_pid "${LAUNCHED_PID}"
 }
 
-launch_shell "${SHELL_EXECUTABLE}"
+# SAGE_PERF_ROUTE is an optional diagnostic deep link (for example
+# sage://explore). The shell still validates and bounds the route.
+if [ -n "${SAGE_PERF_ROUTE:-}" ]; then
+  launch_shell "${SHELL_EXECUTABLE}" "${SAGE_PERF_ROUTE}"
+else
+  launch_shell "${SHELL_EXECUTABLE}"
+fi
 SHELL_PID=${LAUNCHED_PID}
 
 STATUS=$(query_status)

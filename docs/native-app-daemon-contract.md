@@ -100,7 +100,9 @@ RBAC role, agent identity, federation identity, or signing authority.
 
 ## Lifecycle and recovery
 
-Repeated launch focuses the one window and queues a validated `sage://` route.
+Repeated launch focuses the one window and queues a validated `sage://` route,
+including `sage://explore` for the v12 Explorer and the existing legacy
+destinations.
 If its initial control check finds no service, the shell may start one fixed
 daemon executable bundled in its resource directory with `serve` and
 `SAGE_NO_BROWSER=1`; it never resolves a command from `PATH`. The daemon's

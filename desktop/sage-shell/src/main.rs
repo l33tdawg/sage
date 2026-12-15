@@ -811,7 +811,10 @@ fn parse_deep_link(raw: &str) -> Option<String> {
         return None;
     }
     let host = url.host_str()?;
-    if !matches!(host, "brain" | "search" | "pipeline" | "tasks" | "settings") {
+    if !matches!(
+        host,
+        "brain" | "search" | "pipeline" | "tasks" | "settings" | "explore"
+    ) {
         return None;
     }
     let path = url.path().trim_matches('/');
@@ -915,6 +918,16 @@ mod tests {
             Some("/search/agent-123".into())
         );
         assert_eq!(parse_deep_link("sage://tasks"), Some("/tasks".into()));
+        assert_eq!(parse_deep_link("sage://explore"), Some("/explore".into()));
+        let pin = OriginPin {
+            scheme: "http".into(),
+            host: "127.0.0.1".into(),
+            port: 8080,
+        };
+        assert_eq!(
+            pinned_ui_url(&pin, parse_deep_link("sage://explore").as_deref()).as_str(),
+            "http://127.0.0.1:8080/ui/#/explore"
+        );
         assert_eq!(parse_deep_link("sage://admin/root"), None);
         assert_eq!(parse_deep_link("sage://search/a?token=secret"), None);
         assert_eq!(parse_deep_link("javascript:alert(1)"), None);

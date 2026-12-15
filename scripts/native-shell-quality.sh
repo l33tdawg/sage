@@ -39,6 +39,7 @@ cargo build --locked --release --manifest-path "${MANIFEST}"
 # in the working tree, while CI's package job exercises the real bundle path.
 scripts/stage-native-shell-daemon.sh "$(rustc -vV | sed -n 's/^host: //p')"
 scripts/verify-native-shell-bundle.test.sh
+scripts/native-shell-macos-blank-idle.test.sh
 if [ "$(uname -s)" = "Darwin" ]; then
   scripts/package-native-shell-macos-production.test.sh
 fi

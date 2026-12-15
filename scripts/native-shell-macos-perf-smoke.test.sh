@@ -12,6 +12,7 @@ for required in \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'SAGE_CMT_RPC_ADDR=' \
+  'SAGE_PERF_ROUTE' \
   'Contents/MacOS/sage-shell' \
   'process-samples.txt'; do
   if ! grep -Fq "${required}" "${HARNESS}"; then
