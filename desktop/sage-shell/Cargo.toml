@@ -45,6 +45,12 @@ opt-level = "s"
 panic = "abort"
 strip = true
 
+# Host proc-macro dylibs must not inherit release stripping. Rust 1.97.1 on
+# macOS 27 can emit a malformed LINKEDIT string pool when they do, breaking a
+# clean cross-target build before the final stripped shell is produced.
+[profile.release.build-override]
+strip = false
+
 # Wry's macOS URL getter is also used by Tauri's page-load delegate.
 # Keep the nullable-URL guards and Mac attachment response checks when rebasing.
 [patch.crates-io]

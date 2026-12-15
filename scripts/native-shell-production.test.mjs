@@ -11,6 +11,7 @@ const packager = read('scripts/package-native-shell-macos-production.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
 const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
+const cargoToml = read('desktop/sage-shell/Cargo.toml');
 
 test('preview identity stays isolated from the production macOS overlay', () => {
   assert.equal(base.productName, 'SAGE Native Preview');
@@ -53,6 +54,11 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /spctl --assess --type execute/);
   assert.match(packager, /SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1/);
   assert.match(packager, /dev\.sage\.native-shell\.macos-production\/v1/);
+});
+
+test('release stripping keeps host procedural macros loadable', () => {
+  assert.match(cargoToml, /\[profile\.release\][\s\S]*?\bstrip = true/);
+  assert.match(cargoToml, /\[profile\.release\.build-override\]\nstrip = false/);
 });
 
 test('signed production workflow is manual, private, per-CPU, and publish-free', () => {
