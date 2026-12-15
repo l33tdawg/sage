@@ -652,7 +652,7 @@ at the locked screen, changes states and checks heading focus, help and
 horizontal fit. From the repo root, run
 `node_modules/.bin/playwright test e2e/native-recovery.spec.js` to check
 offline keyboard navigation at 320 CSS pixels and the conditional browser
-link. These checks simulate all ten views. A pending launch should keep the
+link. These checks simulate all eleven views. A pending launch should keep the
 connecting screen across missed checks, show local help after 30 seconds,
 and retain a startup failure until another service state is observed. A
 disconnection after a successful start should show reconnect guidance.
@@ -663,6 +663,15 @@ These checks do not prove that a running node emits each state, time a real
 outage or verify VoiceOver. In particular,
 the current daemon can report ready while the dashboard itself handles
 unlocking. Test that path separately from the shell's locked view.
+
+On December 15, 2026, the current checkout passed all three checks:
+`swift testdata/explorer.swift --recovery` covered eleven states with heading
+focus and horizontal fit; the Playwright recovery suite passed both cases;
+and the full `TestExplorerMacWebKit` run passed in 45.79 seconds, including
+the previously intermittent `same sent cursor after retention` path with a
+visible document and the recorded check/retry diagnostics. These are
+temporary WebKit and Chromium surfaces, not the installed signed app or
+spoken VoiceOver.
 
 With Playwright Chromium installed, run the same fixture journey headlessly with
 `go test ./web -tags=explorerchromium -run '^TestExplorerChromium$' -count=1 -v`.
