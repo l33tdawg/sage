@@ -130,9 +130,11 @@ is the production candidate packager. It requires a Developer ID Application
 identity for team `2N7GKZ8D8Z`, builds the shell with the production Tauri
 overlay, embeds the separately signed update helper, signs the bundle and both
 nested executables, notarizes and staples the DMG, assesses the installed copy
-with Gatekeeper, and writes per-architecture evidence and checksums. Its mock
-contract test exercises both `arm64` and `x86_64` packaging paths without
-claiming real signing or notarization evidence.
+with Gatekeeper, compares byte manifests and file modes across the built app,
+mounted DMG app, and writable installed copy, and writes per-architecture
+evidence and checksums. Its mock contract test exercises both `arm64` and
+`x86_64` packaging paths without claiming real signing or notarization
+evidence.
 
 [`.github/workflows/native-shell-production.yml`](../../.github/workflows/native-shell-production.yml)
 is the manual, protected-environment workflow that runs that packager on

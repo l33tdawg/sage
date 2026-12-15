@@ -220,6 +220,9 @@ case "${operation}" in
     test -d "${mount}"
     test -d "${dmg}.payload"
     /usr/bin/ditto "${dmg}.payload" "${mount}"
+    if [ "${SAGE_TEST_CORRUPT_ATTACH:-0}" = 1 ]; then
+      printf 'corrupt' >> "${mount}/SAGE.app/Contents/Info.plist"
+    fi
     ;;
   detach) ;;
   *) echo "unexpected hdiutil invocation: ${operation}" >&2; exit 1 ;;
@@ -242,6 +245,7 @@ run_package() {
     SAGE_TEST_SHELL_BIN="${shell}" \
     SAGE_TEST_BASE_CONFIG="${BASE_CONFIG}" \
     SAGE_TEST_COMMAND_LOG="${COMMAND_LOG}" \
+    SAGE_TEST_CORRUPT_ATTACH="${SAGE_TEST_CORRUPT_ATTACH:-0}" \
     "${PACKAGE}" "${target}"
 }
 
@@ -285,6 +289,7 @@ assert evidence["bundled_daemon"]["identifier"] == "sage-gui"
 assert evidence["update_helper"]["identifier"] == "sage-update-helper"
 assert len(evidence["shell_artifact"]["sha256"]) == 64
 assert all(evidence["verified"].values())
+assert evidence["verified"]["writable_copy"] is True
 for name in ("release-pair-app.json", "release-pair-dmg.json"):
     pair = json.loads((out / name).read_text())
     assert pair["schema"] == "dev.sage.native-shell.release-pair/v1"
@@ -301,6 +306,13 @@ grep -F 'xcrun notarytool submit' "${COMMAND_LOG}" >/dev/null
 grep -F 'xcrun stapler staple' "${COMMAND_LOG}" >/dev/null
 grep -F 'xcrun stapler validate' "${COMMAND_LOG}" >/dev/null
 grep -F 'spctl --assess --type execute' "${COMMAND_LOG}" >/dev/null
+
+if SAGE_TEST_CORRUPT_ATTACH=1 run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
+  >"${FIXTURE}/corrupt-dmg.stdout" 2>"${FIXTURE}/corrupt-dmg.stderr"; then
+  echo "production packager accepted a DMG whose mounted app drifted" >&2
+  exit 1
+fi
+grep -Fq 'DMG contents differ from the signed app' "${FIXTURE}/corrupt-dmg.stderr"
 
 run_package x86_64-apple-darwin "${TEMPLATE_DAEMON_X86}" "${TEMPLATE_SHELL_X86}"
 X86_OUTPUT="${OUTPUT_ROOT}/v12.0.0-rc.1/x86_64"

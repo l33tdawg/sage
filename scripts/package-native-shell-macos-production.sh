@@ -209,6 +209,8 @@ verify_signatures() {
     expected_identifier=${leaf_spec##*:}
     test -f "${leaf}" && test ! -L "${leaf}" && test -x "${leaf}" ||
       die "signed leaf is missing or invalid: ${leaf}"
+    test "$(stat -f '%Lp' "${leaf}")" = 755 ||
+      die "signed leaf must have mode 0755: ${leaf}"
     codesign --verify --strict --verbose=2 "${leaf}"
     identity=$(codesign -dv --verbose=4 "${leaf}" 2>&1)
     printf '%s\n' "${identity}" | grep -Fx "Identifier=${expected_identifier}" >/dev/null ||
@@ -255,6 +257,29 @@ mkdir -p "${COPY_ROOT}"
 /usr/bin/ditto "${MOUNTED_APP}" "${COPY_ROOT}/${EXPECTED_PRODUCT_NAME}.app"
 verify_signatures "${COPY_ROOT}/${EXPECTED_PRODUCT_NAME}.app"
 spctl --assess --type execute --verbose=4 "${COPY_ROOT}/${EXPECTED_PRODUCT_NAME}.app"
+
+bundle_byte_manifest() {
+  local bundle_root=$1
+  (
+    cd "${bundle_root}"
+    find . -type f -print | LC_ALL=C sort | while IFS= read -r rel; do
+      hash=$(shasum -a 256 "${rel}" | awk '{print $1}')
+      mode=$(stat -f '%Lp' "${rel}")
+      printf 'F %s %s %s\n' "${mode}" "${hash}" "${rel}"
+    done
+    find . -type l -print | LC_ALL=C sort | while IFS= read -r rel; do
+      mode=$(stat -f '%Lp' "${rel}")
+      printf 'L %s %s -> %s\n' "${mode}" "${rel}" "$(readlink "${rel}")"
+    done
+  )
+}
+bundle_byte_manifest "${APP_PATH}" > "${WORK_ROOT}/built.manifest"
+bundle_byte_manifest "${MOUNTED_APP}" > "${WORK_ROOT}/mounted.manifest"
+bundle_byte_manifest "${COPY_ROOT}/${EXPECTED_PRODUCT_NAME}.app" > "${WORK_ROOT}/copied.manifest"
+diff -u "${WORK_ROOT}/built.manifest" "${WORK_ROOT}/mounted.manifest" ||
+  die "DMG contents differ from the signed app"
+diff -u "${WORK_ROOT}/mounted.manifest" "${WORK_ROOT}/copied.manifest" ||
+  die "writable app copy differs from the mounted signed app"
 
 SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${OVERLAY}" \
   SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1 \
@@ -318,6 +343,7 @@ evidence = {
         "notarized": True,
         "stapled": True,
         "bundle_layout": True,
+        "writable_copy": True,
     },
 }
 temporary = pathlib.Path(evidence_path + ".tmp")

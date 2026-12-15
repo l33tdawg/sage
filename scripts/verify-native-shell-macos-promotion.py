@@ -84,7 +84,7 @@ def validate_candidate(root: pathlib.Path, arch: str, target: str) -> tuple[str,
     verified = evidence.get("verified")
     require(isinstance(verified, dict) and
             all(verified.get(key) is True for key in
-                ("codesign", "gatekeeper", "notarized", "stapled", "bundle_layout")),
+                ("codesign", "gatekeeper", "notarized", "stapled", "bundle_layout", "writable_copy")),
             f"{arch}: production verification receipt is incomplete")
 
     artifact = evidence.get("shell_artifact")

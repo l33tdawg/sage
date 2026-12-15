@@ -288,9 +288,12 @@ version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the
 receipt contains both architectures' exact candidate and runtime hashes. All
 11 Python promotion tests and the production/release workflow contract tests
-pass. This is the executable evidence gate for the future signed/notarized
-candidate; the real candidate, native Intel hardware, Gatekeeper-installed
-acceptance, and human checks remain open.
+pass. The production packager now also requires every signed leaf to have mode
+`0755` and compares byte manifests across the built app, mounted DMG app, and
+writable installed copy; the promotion verifier requires the resulting
+`writable_copy` receipt bit. This is the executable evidence gate for the
+future signed/notarized candidate; the real candidate, native Intel hardware,
+Gatekeeper-installed acceptance, and human checks remain open.
 
 On the same date, Tauri 2.11.4 with `--no-sign` and the checked-in production
 overlay produced an unsigned `SAGE.app` containing `com.sage.brain`,

@@ -55,6 +55,11 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /xcrun stapler validate/);
   assert.match(packager, /spctl --assess --type execute/);
   assert.match(packager, /SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1/);
+  assert.match(packager, /bundle_byte_manifest/);
+  assert.match(packager, /DMG contents differ from the signed app/);
+  assert.match(packager, /writable app copy differs from the mounted signed app/);
+  assert.match(packager, /signed leaf must have mode 0755/);
+  assert.match(packager, /"writable_copy": True/);
   assert.match(packager, /dev\.sage\.native-shell\.macos-production\/v1/);
 });
 

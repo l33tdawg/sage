@@ -87,6 +87,7 @@ class PromotionEvidenceTest(unittest.TestCase):
                     "notarized": True,
                     "stapled": True,
                     "bundle_layout": True,
+                    "writable_copy": True,
                 },
             }
             self.evidence[arch] = evidence
@@ -228,6 +229,11 @@ class PromotionEvidenceTest(unittest.TestCase):
 
         self.evidence["arm64"]["team_id"] = "2N7GKZ8D8Z"
         self.evidence["arm64"]["verified"]["gatekeeper"] = False
+        write(self.candidate / "arm64" / "production-evidence.json", self.evidence["arm64"])
+        self.reject("production verification receipt is incomplete")
+
+        self.evidence["arm64"]["verified"]["gatekeeper"] = True
+        self.evidence["arm64"]["verified"]["writable_copy"] = False
         write(self.candidate / "arm64" / "production-evidence.json", self.evidence["arm64"])
         self.reject("production verification receipt is incomplete")
 
