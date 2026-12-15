@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,6 +46,30 @@ func TestStartEmbeddingRepairMigratesToActiveHashSpace(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, counts["hash"])
 	require.Zero(t, counts[""])
+}
+
+func TestAutomaticEmbeddingRepairStopsAfterProviderOutage(t *testing.T) {
+	h, s := newTestHandler(t)
+	const pending = embeddingBatchSize + 4
+	for i := 0; i < pending; i++ {
+		insertTestMemory(t, s, fmt.Sprintf("outage-%02d", i), "test")
+	}
+	provider := &outageBatchEmbedder{}
+	h.SetEmbedder(provider)
+	h.RunBackground = func(fn func(context.Context)) { fn(context.Background()) }
+
+	started, err := h.StartEmbeddingRepairIfNeeded(context.Background())
+	require.NoError(t, err)
+	require.True(t, started)
+
+	require.Equal(t, 1, provider.batchCalls,
+		"one outage should stop after the first batch instead of walking every row")
+	require.Zero(t, provider.scalarCalls)
+	counts, err := s.CountMemoriesByProvider(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, pending, counts["error"])
+	require.Zero(t, counts[""])
+	require.Contains(t, h.reembed.snapshot()["error"], "embedding provider unavailable")
 }
 
 func TestEmbeddingStatusUsesActiveCustomSemanticSpace(t *testing.T) {

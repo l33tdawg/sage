@@ -81,6 +81,9 @@ func (s *Server) RepairEmbeddingsOnce(ctx context.Context) (int, error) {
 				if markErr := s.store.MarkMemoryEmbeddingError(ctx, item.MemoryID); markErr != nil {
 					return repaired, fmt.Errorf("mark memory %s errored: %w", item.MemoryID, markErr)
 				}
+				if err != nil && (embedding.IsProviderUnavailable(err) || ctx.Err() != nil) {
+					return repaired, fmt.Errorf("active embedder unavailable: %w", err)
+				}
 				continue
 			}
 			if err := s.store.UpdateMemoryEmbedding(ctx, item.MemoryID, vector, target); err != nil {
