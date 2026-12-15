@@ -6,6 +6,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   rm,
   stat,
@@ -29,6 +30,7 @@ const locked = scenario === "locked";
 const draining = scenario === "draining";
 const dashboardDelayed = scenario === "dashboard-delayed";
 const realLocked = scenario === "real-locked";
+const diskFull = scenario === "disk-full";
 if (
   !dockFirst &&
   !shellFirst &&
@@ -40,6 +42,7 @@ if (
   !draining &&
   !dashboardDelayed &&
   !realLocked &&
+  !diskFull &&
   !["automatic", "stop", "exhaust", "handoff", "coordinated"].includes(
     scenario,
   )
@@ -72,7 +75,7 @@ const fakeView = versionSkew
         : dashboardDelayed
           ? "dashboard-delayed"
           : null;
-const home = await mkdtemp("/private/tmp/sage-loss-");
+let home, diskWork, diskMount;
 const sockets = [],
   groups = [];
 let fakeControl;
@@ -130,6 +133,83 @@ async function stop(child) {
   throw Error("Profiling process group still running");
 }
 try {
+  if (diskFull) {
+    diskWork = await mkdtemp("/private/tmp/sage-diskfull-");
+    const image = diskWork + "/disk.dmg";
+    try {
+      execFileSync("diskutil", [
+        "image",
+        "create",
+        "blank",
+        "--format",
+        "RAW",
+        "--fs",
+        "ExFAT",
+        "--size",
+        "64M",
+        "--volumeName",
+        "SAGEDF",
+        image,
+      ]);
+    } catch {
+      execFileSync("hdiutil", [
+        "create",
+        "-size",
+        "64m",
+        "-fs",
+        "ExFAT",
+        "-volname",
+        "SAGEDF",
+        "-type",
+        "UDRW",
+        "-ov",
+        image,
+      ]);
+    }
+    diskMount = diskWork + "/mnt";
+    await mkdir(diskMount, { recursive: true });
+    try {
+      execFileSync("diskutil", [
+        "image",
+        "attach",
+        "--nobrowse",
+        "--mountPoint",
+        diskMount,
+        image,
+      ]);
+    } catch {
+      execFileSync("hdiutil", [
+        "attach",
+        image,
+        "-nobrowse",
+        "-mountpoint",
+        diskMount,
+      ]);
+    }
+    home = diskMount + "/home";
+    await mkdir(home, { mode: 0o700 });
+    await writeFile(home + "/preserve.sentinel", "disk-full-preservation\n");
+    const filler = await open(home + "/fill.bin", "w");
+    const chunk = Buffer.alloc(1024 * 1024);
+    let filled = 0;
+    try {
+      for (;;) {
+        try {
+          const { bytesWritten } = await filler.write(chunk);
+          filled += bytesWritten;
+        } catch (error) {
+          if (error.code === "ENOSPC") break;
+          throw error;
+        }
+      }
+    } finally {
+      await filler.close();
+    }
+    if (filled < 16 * 1024 * 1024)
+      throw Error("Disk-full fixture filled fewer than 16 MiB");
+  } else {
+    home = await mkdtemp("/private/tmp/sage-loss-");
+  }
   for (let i = 0; i < 4; i++) {
     const socket = createNetServer();
     sockets.push(socket);
@@ -449,6 +529,19 @@ sock.close()`,
     measurements.readyMs = Math.ceil(initial.observed - start);
     measurements.lockedScreenMs = Math.ceil(shown - start);
     measurements.interruptions = [];
+  } else if (diskFull) {
+    const shown = await wait("failed");
+    await Promise.race([delay(3000), stopped.promise]);
+    if (children().length)
+      throw Error("Disk-full recovery left a failed daemon running");
+    if (
+      (await readFile(home + "/preserve.sentinel", "utf8")) !==
+      "disk-full-preservation\n"
+    )
+      throw Error("Disk-full recovery changed the preserved data directory");
+    measurements.interruptions = [
+      { state: "failed", startToHelpMs: Math.ceil(shown - start) },
+    ];
   } else {
     const initial = await Promise.race([ready(start), stopped.promise]);
     measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
@@ -558,7 +651,8 @@ sock.close()`,
     }
   }
   const log = await readFile(home + "/logs/sage.log", "utf8").catch((error) => {
-    if ((dockFirst || fakeView) && error.code === "ENOENT") return "";
+    if ((dockFirst || fakeView || diskFull) && error.code === "ENOENT")
+      return "";
     throw error;
   });
   measurements.launches =
@@ -580,13 +674,19 @@ sock.close()`,
     draining: 0,
     "dashboard-delayed": 0,
     "real-locked": 1,
+    "disk-full": 1,
   };
-  if (measurements.launches !== expectedLaunches[scenario])
+  if (
+    diskFull
+      ? measurements.launches > 1
+      : measurements.launches !== expectedLaunches[scenario]
+  )
     throw Error("Unexpected shell launch count");
   if (
     !dockFirst &&
     !fakeView &&
     !realLocked &&
+    !diskFull &&
     measurements.startingMs === undefined
   )
     throw Error("Missing initial recovery observation");
@@ -607,5 +707,22 @@ sock.close()`,
   }
   if (fakeControl?.listening)
     await new Promise((resolve) => fakeControl.close(resolve));
-  await rm(home, { recursive: true, force: true });
+  if (diskFull) {
+    if (diskMount) {
+      try {
+        execFileSync("hdiutil", ["detach", diskMount, "-quiet"], {
+          stdio: "ignore",
+        });
+      } catch {
+        try {
+          execFileSync("hdiutil", ["detach", diskMount, "-force", "-quiet"], {
+            stdio: "ignore",
+          });
+        } catch {}
+      }
+    }
+    if (diskWork) await rm(diskWork, { recursive: true, force: true });
+  } else if (home) {
+    await rm(home, { recursive: true, force: true });
+  }
 }
