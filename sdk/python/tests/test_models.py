@@ -743,3 +743,17 @@ def test_derived_from_parent_uses_utf8_byte_limits(field, limit):
         values[field] = value
         with pytest.raises(ValueError):
             DerivedFromParent(**values)
+
+
+@pytest.mark.parametrize("lifetime", [
+    {},
+    {"expires_at": None},
+    {"retention": "unrecognized"},
+    {"expires_at": "2026-08-02T10:00:00Z", "retention": "durable_until_handled"},
+])
+def test_message_send_rejects_ambiguous_lifetime(lifetime):
+    from pydantic import ValidationError
+    from sage_sdk.models import MessageSendResponse
+
+    with pytest.raises(ValidationError):
+        MessageSendResponse(message_id="msg-1", status="pending", **lifetime)

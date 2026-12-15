@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.3 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.4 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,17 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.4 release
+
+- Accept durable Python `MessageSendResponse` receipts with
+  `retention="durable_until_handled"` and `expires_at=None`, while rejecting
+  ambiguous lifetime combinations.
+- Verify the installed Python wheel against durable, timed and replay receipts
+  in release CI.
+- Keep same-sender/same-idempotency-key retry guidance for callers of
+  v11.26.1–v11.26.3. App-v30 unchanged; no consensus, chain-reset or
+  data-migration change.
 
 ## v11.26.3 release
 

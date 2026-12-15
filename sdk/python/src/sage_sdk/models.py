@@ -744,8 +744,15 @@ class MessageStorageStatus(_WorkflowWireModel):
 class MessageSendResponse(BaseModel):
     message_id: str
     status: str
-    expires_at: datetime
+    expires_at: datetime | None = None
+    retention: Literal["durable_until_handled"] | None = None
     idempotent_replay: bool = False
+
+    @model_validator(mode="after")
+    def validate_lifetime(self) -> MessageSendResponse:
+        if (self.expires_at is None) == (self.retention is None):
+            raise ValueError("Expected either expires_at or durable retention")
+        return self
 
 
 class MessageItem(BaseModel):
