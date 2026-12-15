@@ -672,7 +672,7 @@ from daemon boot, model boot, consensus, and queries.
 |---|---:|---|---|
 | Incremental shell RSS, daemon excluded | <= 200 MiB p95 | **v11.11** | yes — process RSS |
 | Settled shell idle CPU | <= 1% p95 | first distribution (v12) | yes — sampled over the settle window |
-| Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | partly — [background and minimized windows](#warm-window-focus) measured via Accessibility; signed candidate outstanding |
+| Warm re-open to focused existing window | <= 500 ms p95 | first distribution (v12) | **blocked** — background passed at 61 ms p95; minimized native AppKit floor is 537–554 ms p95 across all animation modes; product disposition and signed-candidate recheck outstanding |
 | Cold launch to bundled recovery paint | <= 1,000 ms p95 | first distribution (v12) | partly — [staged recovery](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss) checks visible controls across animation callbacks; installed paint outstanding |
 | Ready daemon to interactive CEREBRUM | <= 2,000 ms p95 | first distribution (v12) | partly — setup and 250-task relaunch with instrumented UI; embedded release assets outstanding |
 | Daemon loss to visible recovery action | <= 2,000 ms | first distribution (v12) | partly — staged Mac interruption and [current-checkout sixteen-scenario recovery recheck](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss) covering focused help, route restoration, stale control takeover, interrupted startup, locked/draining/incompatible guidance, real encrypted-vault unlock focus, ENOSPC failure, version-skew browser fallback and a fixed 10-second delayed-dashboard action; installed timing outstanding |
@@ -778,6 +778,21 @@ SAGE direct restoration measured 540/548 ms. Late polling does not explain
 the control's miss. The notification does not measure display presentation
 or the duration of an individual animation. Keep the minimized case open
 for release review with the system settings and candidate recorded.
+
+**AppKit animation-mode probe (December 16, 2026).** The standalone
+[`native-shell-macos-animation-probe.swift`](../scripts/native-shell-macos-animation-probe.swift)
+diagnostic ran from an Accessibility-trusted terminal on macOS 27.2.1
+(26B131). It set each disposable plain `NSWindow` to `default`,
+`documentWindow`, `utilityWindow`, `alertPanel`, and `none`, then ran eight
+minimize/restore trials per mode. P50 / P95 restore times were 548.8 / 552.1,
+543.1 / 549.8, 548.3 / 554.8, 548.0 / 550.6, and 547.5 / 553.1 ms. Even
+`.none` stayed above 500 ms. `animationBehavior` therefore does not control
+this native minimize/restore interval. Avoiding the delay would require
+bypassing native minimization or changing system animation settings, neither
+of which is accepted here. Raw samples:
+[`mac-minimize-animation-modes-9594e217.json`](../desktop/cerebrum-v12/mac-minimize-animation-modes-9594e217.json).
+The minimized case remains open for an explicit product decision and
+signed-candidate recheck; it is not a pass.
 
 ### Startup and idle measurements
 
