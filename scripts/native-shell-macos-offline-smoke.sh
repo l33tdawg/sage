@@ -212,7 +212,7 @@ PY
 EXPECTED_UI_ORIGIN="http://127.0.0.1:${REST_PORT}"
 
 query_status() {
-  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${EXPECTED_VERSION}" <<'PY'
+  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${EXPECTED_VERSION}" "${1:-0}" "${2:-}" <<'PY'
 import json
 import re
 import socket
@@ -221,6 +221,8 @@ import sys
 import time
 
 endpoint, expected_origin, expected_version = sys.argv[1], sys.argv[2], sys.argv[3]
+previous_pid = int(sys.argv[4])
+previous_generation = sys.argv[5]
 request = json.dumps(
     {"control_protocol": 1, "shell_protocol": 1, "operation": "status"},
     separators=(",", ":"),
@@ -272,6 +274,11 @@ while time.monotonic() < deadline:
             if size > 16 * 1024:
                 raise RuntimeError(f"oversized SSCP response: {size}")
             status = json.loads(read_exact(stream, size))
+            if previous_pid and (
+                daemon_pid == previous_pid
+                or status.get("instance_generation") == previous_generation
+            ):
+                raise RuntimeError("waiting for the supervised daemon replacement")
             validate(status)
             print(json.dumps({"status": status, "daemon_pid": daemon_pid}, sort_keys=True))
             raise SystemExit(0)
@@ -281,6 +288,162 @@ while time.monotonic() < deadline:
         time.sleep(0.1)
 
 raise SystemExit(f"timed out waiting for an offline-renderable SSCP status: {last_error}")
+PY
+}
+
+run_offline_workflow() {
+  local stage=$1 state=$2
+  python3 - "${EXPECTED_UI_ORIGIN}" "${stage}" "${state}" <<'PY'
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+base, stage, state_path = sys.argv[1], sys.argv[2], sys.argv[3]
+task_content = "Offline persistence check"
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def request(method, path, body=None, expected=(200,)):
+    data = None if body is None else json.dumps(body).encode()
+    headers = {
+        "Accept": "application/json",
+        "Origin": base,
+        "Sec-Fetch-Site": "same-origin",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+    try:
+        with opener.open(req, timeout=15) as response:
+            status = response.status
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")[:200]
+        raise SystemExit(f"{method} {path} failed: HTTP {error.code}: {detail}")
+    if status not in expected:
+        raise SystemExit(f"{method} {path}: expected HTTP {expected}, got {status}")
+    try:
+        return status, json.loads(raw or b"{}")
+    except json.JSONDecodeError:
+        raise SystemExit(f"{method} {path}: response was not JSON")
+
+
+def wait_task(task_id):
+    deadline = time.monotonic() + 60
+    last = None
+    while time.monotonic() < deadline:
+        _, page = request("GET", "/v1/dashboard/tasks?all=true&limit=500")
+        rows = page.get("tasks")
+        if not isinstance(rows, list):
+            raise SystemExit("task board response is missing tasks")
+        matches = [row for row in rows if row.get("memory_id") == task_id]
+        if len(matches) > 1:
+            raise SystemExit("task board returned duplicate task rows")
+        if matches and matches[0].get("memory_status") == "committed":
+            row = matches[0]
+            if (
+                row.get("content") != "[TASK] " + task_content
+                or row.get("domain_tag") != "general"
+                or row.get("task_status") != "planned"
+            ):
+                raise SystemExit("committed task fields changed")
+            return row
+        last = page
+        time.sleep(0.25)
+    raise SystemExit(f"task did not commit offline: {last!r}")
+
+
+def wait_embedding(expected_count):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        _, status = request("GET", "/v1/dashboard/embeddings/status")
+        if status.get("provider") != "hash":
+            raise SystemExit(
+                f"offline embedding provider was {status.get('provider')!r}, expected hash"
+            )
+        on_hash = status.get("on_hash")
+        if not isinstance(on_hash, int):
+            raise SystemExit("embeddings status is missing on_hash")
+        if status.get("unreadable") != 0 or status.get("errored") != 0:
+            raise SystemExit(
+                "offline embeddings reported unreadable or errored records: "
+                f"{status.get('unreadable')!r}/{status.get('errored')!r}"
+            )
+        if on_hash >= expected_count:
+            return status
+        time.sleep(0.25)
+    raise SystemExit(f"offline hash embedding count did not reach {expected_count}")
+
+
+if stage == "seed":
+    _, before = request("GET", "/v1/dashboard/settings/onboarding")
+    if before != {"done": False}:
+        raise SystemExit(f"fresh node onboarding state was {before!r}")
+    _, saved = request(
+        "POST", "/v1/dashboard/settings/onboarding", {"done": True}
+    )
+    if saved != {"done": True}:
+        raise SystemExit(f"onboarding save response was {saved!r}")
+    _, after = request("GET", "/v1/dashboard/settings/onboarding")
+    if after != {"done": True}:
+        raise SystemExit("onboarding did not persist before restart")
+    _, receipt = request(
+        "POST",
+        "/v1/dashboard/tasks",
+        {"content": task_content, "domain": "general"},
+        expected=(201,),
+    )
+    task_id = receipt.get("memory_id", "")
+    if not re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        task_id,
+    ):
+        raise SystemExit(f"invalid offline task receipt: {receipt!r}")
+    task = wait_task(task_id)
+    embedding = wait_embedding(1)
+    result = {
+        "task_memory_id": task_id,
+        "task_content": task["content"],
+        "task_status": task["task_status"],
+        "memory_status": task["memory_status"],
+        "embedding_provider": embedding["provider"],
+        "embedded_memories": embedding["on_hash"],
+        "onboarding_done": True,
+    }
+    with open(state_path, "w") as handle:
+        json.dump(result, handle, sort_keys=True, indent=2)
+    print(
+        f"offline onboarding, hash embedding and committed task verified: {task_id}",
+        flush=True,
+    )
+elif stage == "verify":
+    with open(state_path) as handle:
+        saved_state = json.load(handle)
+    _, onboarding = request("GET", "/v1/dashboard/settings/onboarding")
+    if onboarding != {"done": True}:
+        raise SystemExit("onboarding state was lost after restart")
+    task = wait_task(saved_state["task_memory_id"])
+    embedding = wait_embedding(saved_state["embedded_memories"])
+    if (
+        task["content"] != saved_state["task_content"]
+        or task["task_status"] != saved_state["task_status"]
+    ):
+        raise SystemExit("task fields changed after restart")
+    if (
+        embedding["provider"] != saved_state["embedding_provider"]
+        or embedding["on_hash"] != saved_state["embedded_memories"]
+    ):
+        raise SystemExit("embedding state changed after restart")
+    print(
+        "offline persistence survived supervised restart: "
+        + saved_state["task_memory_id"],
+        flush=True,
+    )
+else:
+    raise SystemExit(f"unknown offline workflow stage: {stage}")
 PY
 }
 
@@ -421,12 +584,70 @@ SHELL_PID=${LAUNCHED_PID}
 STATUS=$(query_status)
 printf '%s\n' "${STATUS}" > "${DIAGNOSTICS}/offline-status.json"
 DAEMON_PID=$(printf '%s\n' "${STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon_pid"])')
+INSTANCE_GENERATION=$(printf '%s\n' "${STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"]["instance_generation"])')
 track_pid "${DAEMON_PID}"
 require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after daemon readiness'
 
-# Settle: keep sampling after ready so a delayed phone-home is still caught.
+# Settle once before local work so delayed startup requests are still caught.
 sleep 5
-require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after offline settle'
+require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after initial offline settle'
+
+WORKFLOW_STATE="${DIAGNOSTICS}/offline-workflow.json"
+run_offline_workflow seed "${WORKFLOW_STATE}"
+require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after offline task commit'
+
+ACTUAL_DAEMON_PATH=$(process_path "${DAEMON_PID}")
+if [ "${ACTUAL_DAEMON_PATH}" != "${BUNDLED_DAEMON}" ]; then
+  echo "refusing to restart pid ${DAEMON_PID}: expected ${BUNDLED_DAEMON}, found ${ACTUAL_DAEMON_PATH:-<missing>}" >&2
+  exit 1
+fi
+kill -KILL "${DAEMON_PID}"
+RESTARTED_STATUS=$(query_status "${DAEMON_PID}" "${INSTANCE_GENERATION}")
+printf '%s\n' "${RESTARTED_STATUS}" > "${DIAGNOSTICS}/offline-status-after-restart.json"
+NEW_DAEMON_PID=$(printf '%s\n' "${RESTARTED_STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon_pid"])')
+ACTUAL_DAEMON_PATH=$(process_path "${NEW_DAEMON_PID}")
+if [ "${NEW_DAEMON_PID}" = "${DAEMON_PID}" ] || [ "${ACTUAL_DAEMON_PATH}" != "${BUNDLED_DAEMON}" ]; then
+  echo "supervised offline restart did not produce a new bundled daemon (old ${DAEMON_PID}, new ${NEW_DAEMON_PID}, path ${ACTUAL_DAEMON_PATH:-<missing>})" >&2
+  exit 1
+fi
+track_pid "${NEW_DAEMON_PID}"
+
+python3 - "${DIAGNOSTICS}/offline-status.json" "${DIAGNOSTICS}/offline-status-after-restart.json" "${SHELL_PID}" "${DIAGNOSTICS}/offline-restart.json" <<'PY'
+import json
+import sys
+
+before = json.load(open(sys.argv[1]))
+after = json.load(open(sys.argv[2]))
+old_pid, new_pid = before["daemon_pid"], after["daemon_pid"]
+old_generation = before["status"]["instance_generation"]
+new_generation = after["status"]["instance_generation"]
+if old_pid == new_pid or old_generation == new_generation:
+    raise SystemExit("offline daemon identity did not change after supervised restart")
+if after["status"]["state"] != "ready":
+    raise SystemExit(f"restarted offline daemon was {after['status']['state']!r}, expected ready")
+with open(sys.argv[4], "w") as handle:
+    json.dump(
+        {
+            "shell_pid": int(sys.argv[3]),
+            "before_pid": old_pid,
+            "after_pid": new_pid,
+            "before_generation": old_generation,
+            "after_generation": new_generation,
+            "state": after["status"]["state"],
+        },
+        handle,
+        indent=2,
+        sort_keys=True,
+    )
+PY
+
+DAEMON_PID="${NEW_DAEMON_PID}"
+run_offline_workflow verify "${WORKFLOW_STATE}"
+require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after offline daemon restart'
+
+# Settle after the supervised restart and verify loopback confinement.
+sleep 5
+require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after final offline settle'
 
 kill -TERM "${SAMPLER_PID}" 2>/dev/null || true
 wait "${SAMPLER_PID}" 2>/dev/null || true
@@ -480,4 +701,4 @@ PY
 stop_shell "${SHELL_PID}" "${SHELL_EXECUTABLE}"
 stop_exact_pid "${DAEMON_PID}" ""
 
-echo "native-shell macOS offline smoke passed (no external sockets, daemon reached a renderable state)"
+echo "native-shell macOS offline smoke passed (onboarding, hash embedding, task persistence and supervised restart verified; no external sockets)"

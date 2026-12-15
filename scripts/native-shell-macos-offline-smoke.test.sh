@@ -25,7 +25,15 @@ for required in \
   'EPERM' \
   'flush=True' \
   'pair_arch' \
-  'shell_sha256'; do
+  'shell_sha256' \
+  'run_offline_workflow' \
+  'Offline persistence check' \
+  '/v1/dashboard/settings/onboarding' \
+  'embedding_provider' \
+  'supervised daemon replacement' \
+  'offline-status-after-restart.json' \
+  'kill -KILL "${DAEMON_PID}"' \
+  'run_offline_workflow verify'; do
   grep -Fq "${required}" "${HARNESS}"
 done
 
@@ -81,7 +89,7 @@ for name in ("track_pid", "process_path", "stop_exact_pid", "launch_shell",
     match = re.search(rf"^{name}\(\) \{{\n.*?^\}}", source, re.M | re.S)
     if match:
         functions.append(match.group())
-tail = source[source.index("# Settle: keep sampling after ready"):]
+tail = source[source.index("# Settle after the supervised restart and verify loopback confinement."):]
 Path(sys.argv[2]).write_text('''#!/usr/bin/env bash
 set -euo pipefail
 ''' + "\n\n".join(functions) + '''
@@ -165,7 +173,10 @@ if bash "${fixture}/liveness.sh" unsampled "${fixture}/unsampled" >"${fixture}/e
   echo "offline harness accepted a run without socket evidence" >&2
   exit 1
 fi
-grep -Fq 'observed no sockets' "${fixture}/empty.out"
+if ! grep -Fq 'observed no sockets' "${fixture}/empty.out"; then
+  cat "${fixture}/empty.out" >&2
+  exit 1
+fi
 
 for scenario in settle-134 settle-0 shutdown-134; do
   if bash "${fixture}/liveness.sh" "${scenario}" "${fixture}/${scenario}" \
