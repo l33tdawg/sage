@@ -308,8 +308,12 @@ daemon launch, the shell runs the bundled daemon's
 `models provision-offline --dir <SAGE_HOME>/offline-pack` command and writes
 `<SAGE_HOME>/offline-pack.installed` with a file fingerprint only after success.
 Subsequent launches skip an unchanged pack; changing the pack retries
-provisioning. A failure is logged to `logs/sage.log` and SAGE still launches in
-hash mode so the node is not bricked by a bad pack.
+provisioning. A matching marker is also skipped only while the installed
+managed binary paths, Ollama blob and manifest, and pinned model sizes are
+intact; deleting or truncating an installed output retries the local-pack
+install and replaces an unusable runtime binary. A failure is logged to
+`logs/sage.log` and SAGE still launches in hash mode so the node is not bricked
+by a bad pack.
 
 On macOS, the app menu also offers **Install Offline Model Pack…**. The native
 folder picker records the selected absolute folder in

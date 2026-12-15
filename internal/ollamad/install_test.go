@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,6 +77,30 @@ func TestInstallEngineFromFileVerifiesAndExtracts(t *testing.T) {
 	assert.Equal(t, int64(len(archive)), lastDone)
 	assert.True(t, m.EngineInstalled())
 	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+}
+
+func TestInstallEngineFromFileRepairsUnusableInstalledBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is only executable on Unix")
+	}
+	archive := testTarGz(t, map[string]string{
+		"bin/ollama": "#!/bin/sh\nexit 0\n",
+	})
+	restore := stubEngineAsset(t, archive, "tar.gz")
+	defer restore()
+	archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+	require.NoError(t, os.WriteFile(archivePath, archive, 0o600))
+
+	m := New(t.TempDir())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	original, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(m.managedBinaryPath(), []byte("corrupt installed runtime"), 0o755))
+
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	repaired, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	assert.Equal(t, original, repaired)
 }
 
 func TestInstallEngineFromFileRefusesWrongSizeOrChecksum(t *testing.T) {

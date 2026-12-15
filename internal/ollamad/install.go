@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -69,7 +70,13 @@ func (m *Manager) EngineSizeBytes() int64 {
 	return a.size
 }
 
-func (m *Manager) installVerifiedEngineArchive(asset engineAsset, archivePath string) error {
+func (m *Manager) installedRuntimeRuns(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, m.managedBinaryPath(), "--version")
+	cmd.Env = m.childEnv()
+	return cmd.Run() == nil
+}
+
+func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engineAsset, archivePath string) error {
 	tmpDir := m.engineDir() + ".part"
 	_ = os.RemoveAll(tmpDir)
 	if mkdirErr := os.MkdirAll(tmpDir, 0o755); mkdirErr != nil {
@@ -93,7 +100,7 @@ func (m *Manager) installVerifiedEngineArchive(asset engineAsset, archivePath st
 	if !binaryExistsIn(tmpDir) {
 		return fmt.Errorf("ollama runtime archive did not contain %s", binaryName)
 	}
-	if m.EngineInstalled() {
+	if m.EngineInstalled() && m.installedRuntimeRuns(ctx) {
 		return nil
 	}
 	_ = os.RemoveAll(m.engineDir())
@@ -187,7 +194,7 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 		return fmt.Errorf("close runtime archive: %w", closeErr)
 	}
 
-	return m.installVerifiedEngineArchive(asset, tmpArchive)
+	return m.installVerifiedEngineArchive(ctx, asset, tmpArchive)
 }
 
 // InstallEngineFromFile installs the pinned Ollama runtime archive from local
@@ -195,7 +202,9 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 // network and never changes the node's model directory.
 func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string, progress func(done, total int64)) error {
 	if m.EngineInstalled() {
-		return nil
+		if m.installedRuntimeRuns(ctx) {
+			return nil
+		}
 	}
 	m.dlMu.Lock()
 	if m.installing {
@@ -260,7 +269,7 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != asset.sha256 {
 		return fmt.Errorf("ollama runtime checksum mismatch (got %s) - refusing to install it", sum)
 	}
-	return m.installVerifiedEngineArchive(asset, archivePath)
+	return m.installVerifiedEngineArchive(ctx, asset, archivePath)
 }
 
 func binaryExistsIn(root string) bool {

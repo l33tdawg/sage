@@ -166,6 +166,27 @@ func TestInstallEngineFromFile_VerifiesPinnedArchive(t *testing.T) {
 	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
 }
 
+func TestInstallEngineFromFile_RepairsUnusableInstalledBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is only executable on Unix")
+	}
+	payload := makeTarGz(t, serverBinaryName())
+	withFakeEngine(t, payload, "tar.gz")
+	archivePath := filepath.Join(t.TempDir(), "llama-test.tar.gz")
+	require.NoError(t, os.WriteFile(archivePath, payload, 0o600))
+
+	m := New(t.TempDir())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	original, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(m.managedBinaryPath(), []byte("corrupt installed runtime"), 0o755))
+
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	repaired, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	assert.Equal(t, original, repaired)
+}
+
 func TestInstallEngineFromFile_RefusesWrongSizeOrChecksum(t *testing.T) {
 	payload := makeTarGz(t, serverBinaryName())
 	for _, tc := range []struct {

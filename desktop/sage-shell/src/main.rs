@@ -848,7 +848,9 @@ fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result
         return Ok(false);
     }
     let marker = sage_home.join("offline-pack.installed");
-    if std::fs::read_to_string(&marker).ok().as_deref() == Some(fingerprint.as_str()) {
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(fingerprint.as_str())
+        && offline_pack_installed_artifacts_intact(sage_home)
+    {
         return Ok(false);
     }
     let output = Command::new(daemon)
@@ -879,6 +881,77 @@ fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result
         return Err(format!("install offline pack marker: {error}"));
     }
     Ok(true)
+}
+
+const OFFLINE_PACK_EMBEDDING_SHA256: &str =
+    "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6";
+const OFFLINE_PACK_EMBEDDING_BYTES: u64 = 274_290_656;
+const OFFLINE_PACK_RERANKER_BYTES: u64 = 635_676_416;
+
+fn regular_file_with_len(path: &Path, want: Option<u64>) -> bool {
+    match std::fs::metadata(path) {
+        Ok(metadata) => {
+            metadata.is_file()
+                && metadata.len() > 0
+                && want.is_none_or(|expected| metadata.len() == expected)
+        }
+        Err(_) => false,
+    }
+}
+
+// A matching source fingerprint is not enough to skip repair: the managed
+// outputs can be deleted or truncated independently of the offline pack. Keep
+// these paths/lengths aligned with internal/offlinepack.installedArtifactsIntact.
+fn offline_pack_installed_artifacts_intact(sage_home: &Path) -> bool {
+    let exe = std::env::consts::EXE_SUFFIX;
+    let ollama_candidates = [
+        sage_home.join("ollama").join(format!("ollama{exe}")),
+        sage_home
+            .join("ollama")
+            .join("bin")
+            .join(format!("ollama{exe}")),
+        sage_home
+            .join("ollama")
+            .join("ollama")
+            .join(format!("ollama{exe}")),
+    ];
+    if !ollama_candidates
+        .iter()
+        .any(|path| regular_file_with_len(path, None))
+    {
+        return false;
+    }
+    let embedding_blob = sage_home
+        .join("ollama-models")
+        .join("blobs")
+        .join(format!("sha256-{OFFLINE_PACK_EMBEDDING_SHA256}"));
+    if !regular_file_with_len(&embedding_blob, Some(OFFLINE_PACK_EMBEDDING_BYTES)) {
+        return false;
+    }
+    let embedding_manifest = sage_home
+        .join("ollama-models")
+        .join("manifests")
+        .join("registry.ollama.ai")
+        .join("library")
+        .join("nomic-embed-text")
+        .join("latest");
+    if !regular_file_with_len(&embedding_manifest, None) {
+        return false;
+    }
+    if !regular_file_with_len(
+        &sage_home
+            .join("llama.cpp")
+            .join(format!("llama-server{exe}")),
+        None,
+    ) {
+        return false;
+    }
+    regular_file_with_len(
+        &sage_home
+            .join("models")
+            .join("bge-reranker-v2-m3-Q8_0.gguf"),
+        Some(OFFLINE_PACK_RERANKER_BYTES),
+    )
 }
 
 fn offline_pack_marker_fingerprint(pack_dir: &Path, daemon: &Path) -> Result<String, String> {
@@ -1790,6 +1863,74 @@ mod tests {
         std::fs::remove_dir_all(root).expect("remove format fixture");
     }
 
+    fn write_installed_offline_pack_artifacts(home: &Path) {
+        for path in [
+            home.join("ollama").join("ollama"),
+            home.join("ollama-models")
+                .join("blobs")
+                .join("sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"),
+            home.join("ollama-models")
+                .join("manifests")
+                .join("registry.ollama.ai")
+                .join("library")
+                .join("nomic-embed-text")
+                .join("latest"),
+            home.join("llama.cpp").join("llama-server"),
+        ] {
+            std::fs::create_dir_all(path.parent().expect("artifact parent"))
+                .expect("create artifact parent");
+            std::fs::write(path, b"installed").expect("write installed artifact");
+        }
+        let embedding_blob = home
+            .join("ollama-models")
+            .join("blobs")
+            .join("sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&embedding_blob)
+            .expect("open embedding blob")
+            .set_len(274_290_656)
+            .expect("size embedding blob");
+        let reranker_model = home.join("models").join("bge-reranker-v2-m3-Q8_0.gguf");
+        std::fs::create_dir_all(reranker_model.parent().expect("model parent"))
+            .expect("create model parent");
+        std::fs::File::create(&reranker_model)
+            .expect("create reranker model")
+            .set_len(635_676_416)
+            .expect("size reranker model");
+    }
+
+    #[test]
+    fn offline_pack_installed_artifact_check_requires_every_pinned_output() {
+        let home =
+            std::env::temp_dir().join(format!("sage-shell-offline-intact-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        write_installed_offline_pack_artifacts(&home);
+        assert!(offline_pack_installed_artifacts_intact(&home));
+
+        let reranker_model = home.join("models").join("bge-reranker-v2-m3-Q8_0.gguf");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&reranker_model)
+            .expect("open reranker model")
+            .set_len(1)
+            .expect("truncate reranker model");
+        assert!(!offline_pack_installed_artifacts_intact(&home));
+
+        write_installed_offline_pack_artifacts(&home);
+        std::fs::remove_file(
+            home.join("ollama-models")
+                .join("manifests")
+                .join("registry.ollama.ai")
+                .join("library")
+                .join("nomic-embed-text")
+                .join("latest"),
+        )
+        .expect("remove embedding manifest");
+        assert!(!offline_pack_installed_artifacts_intact(&home));
+        std::fs::remove_dir_all(home).expect("remove installed artifact fixture");
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn full_backup_coordination_stops_backs_up_then_relaunches() {
@@ -1947,6 +2088,7 @@ mod tests {
         let pack = home.join("offline-pack");
         std::fs::create_dir_all(&pack).expect("create pack fixture");
         std::fs::write(pack.join("model.gguf"), b"pack one").expect("write pack fixture");
+        write_installed_offline_pack_artifacts(&home);
         let daemon = home.join("fake-sage-gui");
         std::fs::write(
             &daemon,
@@ -1999,6 +2141,78 @@ mod tests {
             "3"
         );
         std::fs::remove_dir_all(home).expect("remove pack run fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn offline_pack_provisioning_repairs_missing_or_truncated_artifacts() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = std::env::temp_dir().join(format!(
+            "sage-shell-offline-pack-repair-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let pack = home.join("offline-pack");
+        std::fs::create_dir_all(&pack).expect("create pack fixture");
+        std::fs::write(pack.join("model.gguf"), b"pack one").expect("write pack fixture");
+        write_installed_offline_pack_artifacts(&home);
+        let daemon = home.join("fake-sage-gui");
+        std::fs::write(
+            &daemon,
+            b"#!/bin/sh\ncount=0\nif [ -f \"$SAGE_HOME/pack-calls\" ]; then count=$(cat \"$SAGE_HOME/pack-calls\"); fi\necho $((count+1)) > \"$SAGE_HOME/pack-calls\"\n",
+        )
+        .expect("write fake daemon");
+        let mut permissions = std::fs::metadata(&daemon)
+            .expect("stat fake daemon")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&daemon, permissions).expect("make fake daemon executable");
+
+        assert!(provision_offline_pack_with_daemon(&daemon, &home).expect("first provisioning"));
+        assert!(!provision_offline_pack_with_daemon(&daemon, &home).expect("intact skip"));
+        assert_eq!(
+            std::fs::read_to_string(home.join("pack-calls"))
+                .expect("read first call count")
+                .trim(),
+            "1"
+        );
+
+        let reranker_model = home.join("models").join("bge-reranker-v2-m3-Q8_0.gguf");
+        std::fs::remove_file(&reranker_model).expect("remove reranker model");
+        assert!(
+            provision_offline_pack_with_daemon(&daemon, &home)
+                .expect("repair missing reranker model")
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("pack-calls"))
+                .expect("read repaired call count")
+                .trim(),
+            "2"
+        );
+
+        write_installed_offline_pack_artifacts(&home);
+        let blob = home
+            .join("ollama-models")
+            .join("blobs")
+            .join("sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&blob)
+            .expect("open embedding blob")
+            .set_len(1)
+            .expect("truncate embedding blob");
+        assert!(
+            provision_offline_pack_with_daemon(&daemon, &home)
+                .expect("repair truncated embedding blob")
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("pack-calls"))
+                .expect("read truncated call count")
+                .trim(),
+            "3"
+        );
+        std::fs::remove_dir_all(home).expect("remove repair fixture");
     }
 
     #[cfg(unix)]

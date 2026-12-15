@@ -930,6 +930,29 @@ human keyboard/VoiceOver setup were not exercised, native Intel hardware remains
 unqualified, and WKWebView XPC traffic stays outside the Seatbelt profile and
 socket sampler. Those gates still block v12/09 sign-off.
 
+**Offline-pack installed-artifact recovery (December 16, 2026).** A second
+isolated rehearsal closed an offline-recovery defect: the source-only install
+marker previously let both the shell and daemon skip repair after managed
+outputs were deleted or truncated. Both sides now verify the installed runtime
+paths, Ollama model blob and manifest, and pinned model sizes before treating
+the marker as complete; a mismatch runs the idempotent local-pack installer,
+and the runtime installers replace an installed-but-unusable binary when repair
+runs. On the M5 Max / macOS 27.2.1 arm64 host, the harness stopped both managed
+sidecars, removed `ollama/ollama`, removed the 274,290,656-byte Ollama blob,
+truncated `llama-server` to 1 byte, truncated the 635,676,416-byte reranker
+model to 1 byte, and killed the daemon. The replacement daemon logged all four
+offline-pack stages before becoming ready, restored every file to its exact
+prior SHA-256, restarted managed Ollama and the reranker on isolated loopback
+ports, and retained five embedded memories plus the same hybrid recall order.
+Continuous sampling recorded 1,042 sockets across the shell, daemon, Ollama,
+and `llama-server`, all loopback and none on the host's pre-existing `11434`
+or `8082` listeners; external TCP and the DNS resolver socket remained
+kernel-denied with `EPERM`. Raw details:
+[`mac-offline-pack-repair-bf036268.json`](../desktop/cerebrum-v12/mac-offline-pack-repair-bf036268.json).
+This remains unsigned preview-shell recovery evidence and does not replace the
+signed installed candidate, native Intel, rendered UI, or human acceptance
+gates.
+
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code
 project folder and calls the same-origin `/v1/dashboard/connect/claude-code` writer

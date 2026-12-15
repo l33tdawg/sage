@@ -28,11 +28,45 @@ func writePinnedPack(t *testing.T, packDir string) {
 	}
 }
 
+func useSmallInstalledSizes(t *testing.T) {
+	t.Helper()
+	embedding, reranker := installedEmbeddingBytes, installedRerankerBytes
+	installedEmbeddingBytes, installedRerankerBytes = 8, 16
+	t.Cleanup(func() {
+		installedEmbeddingBytes, installedRerankerBytes = embedding, reranker
+	})
+}
+
+func writeInstalledArtifacts(t *testing.T, home string) {
+	t.Helper()
+	for _, path := range []string{
+		filepath.Join(home, "ollama", "ollama"),
+		filepath.Join(home, "ollama-models", "blobs", "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"),
+		filepath.Join(home, "ollama-models", "manifests", "registry.ollama.ai", "library", "nomic-embed-text", "latest"),
+		filepath.Join(home, "llama.cpp", "llama-server"),
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("installed"), 0o600))
+	}
+	require.NoError(t, os.Truncate(
+		filepath.Join(home, "ollama-models", "blobs", "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"),
+		installedEmbeddingBytes,
+	))
+	modelPath := filepath.Join(home, "models", "bge-reranker-v2-m3-Q8_0.gguf")
+	require.NoError(t, os.MkdirAll(filepath.Dir(modelPath), 0o755))
+	model, err := os.Create(modelPath)
+	require.NoError(t, err)
+	require.NoError(t, model.Truncate(installedRerankerBytes))
+	require.NoError(t, model.Close())
+}
+
 func TestProvisionIfPresentRunsOnceThenTracksPackAndDaemonChanges(t *testing.T) {
+	useSmallInstalledSizes(t)
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	pack := filepath.Join(home, packFolderName)
 	writePinnedPack(t, pack)
+	writeInstalledArtifacts(t, home)
 	daemon := filepath.Join(root, "sage-gui")
 	require.NoError(t, os.WriteFile(daemon, []byte("daemon one"), 0o755))
 
@@ -70,10 +104,12 @@ func TestProvisionIfPresentRunsOnceThenTracksPackAndDaemonChanges(t *testing.T) 
 }
 
 func TestProvisionIfPresentUsesSelectedPointerDirectory(t *testing.T) {
+	useSmallInstalledSizes(t)
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	selected := filepath.Join(root, "selected pack")
 	writePinnedPack(t, selected)
+	writeInstalledArtifacts(t, home)
 	require.NoError(t, os.MkdirAll(home, 0o700))
 	canonical, err := filepath.EvalSymlinks(selected)
 	require.NoError(t, err)
@@ -99,6 +135,47 @@ func TestProvisionIfPresentUsesSelectedPointerDirectory(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Len(t, calls, 4)
+}
+
+func TestNeedsProvisioningRepairsMissingOrTruncatedInstalledArtifacts(t *testing.T) {
+	useSmallInstalledSizes(t)
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	pack := filepath.Join(home, packFolderName)
+	writePinnedPack(t, pack)
+	writeInstalledArtifacts(t, home)
+	daemon := filepath.Join(root, "sage-gui")
+	require.NoError(t, os.WriteFile(daemon, []byte("daemon"), 0o755))
+
+	var calls []string
+	ollama := &fakeOllama{calls: &calls}
+	reranker := &fakeReranker{calls: &calls}
+	changed, err := ProvisionIfPresent(context.Background(), home, daemon, ollama, reranker, nil)
+	require.NoError(t, err)
+	require.True(t, changed)
+	needed, _, err := NeedsProvisioning(home, daemon)
+	require.NoError(t, err)
+	assert.False(t, needed)
+	assert.True(t, installedArtifactsIntact(home))
+
+	modelPath := filepath.Join(home, "models", "bge-reranker-v2-m3-Q8_0.gguf")
+	require.NoError(t, os.Truncate(modelPath, installedRerankerBytes-1))
+	needed, _, err = NeedsProvisioning(home, daemon)
+	require.NoError(t, err)
+	assert.True(t, needed)
+	assert.False(t, installedArtifactsIntact(home))
+
+	changed, err = ProvisionIfPresent(context.Background(), home, daemon, ollama, reranker, nil)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Len(t, calls, 8)
+
+	blobPath := filepath.Join(home, "ollama-models", "blobs", "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6")
+	require.NoError(t, os.Remove(blobPath))
+	needed, _, err = NeedsProvisioning(home, daemon)
+	require.NoError(t, err)
+	assert.True(t, needed)
+	assert.False(t, installedArtifactsIntact(home))
 }
 
 func TestResolveDirectoryRejectsUnavailableSelectedFolder(t *testing.T) {

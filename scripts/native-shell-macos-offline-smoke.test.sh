@@ -44,6 +44,8 @@ for required in \
   'offline-pack.installed' \
   '/v1/dashboard/embeddings/start-ollama' \
   '/v1/dashboard/reranker/setup/start' \
+  'offline-pack-repair.json' \
+  'embedding_blob_removed' \
   'complete offline pack auto-provisioning' \
   'reranker ablation returned the same order'; do
   grep -Fq -- "${required}" "${HARNESS}"

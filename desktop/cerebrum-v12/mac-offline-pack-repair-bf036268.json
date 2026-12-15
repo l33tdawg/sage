@@ -1,0 +1,170 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-repair/v1",
+  "recorded_on": "2026-12-16",
+  "base_commit": "bf0362685653e34c8e37fc0095bae69412e91ebb",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "artifact": {
+    "kind": "isolated unsigned production-layout SAGE.app with the release shell and daemon rebuilt from bf036268 plus the offline-pack repair working tree",
+    "expected_version": "11.26.3",
+    "pair_arch": "arm64",
+    "shell_sha256": "cb812f7c109ecd03a4a0a637ec8b6ea44e3dbefee64e87aecb4ccdc340f780c9",
+    "daemon_sha256": "7538d34fa0f6de03d065c397fb8ec9a5aafcb6d236fefa7b2e78056ab59f2baa",
+    "signed": false
+  },
+  "offline_pack": {
+    "source": "local pinned folder, not bundled in the app",
+    "artifacts": [
+      {
+        "name": "ollama-darwin.tgz",
+        "size_bytes": 129037451,
+        "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"
+      },
+      {
+        "name": "llama-b9870-bin-macos-arm64.tar.gz",
+        "size_bytes": 11138009,
+        "sha256": "9384fc29bfad58a665a617f3c5e490d5ab9f1f5506383b011d912f1bcc92804a"
+      },
+      {
+        "name": "nomic-embed-text.gguf",
+        "size_bytes": 274290656,
+        "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+      },
+      {
+        "name": "bge-reranker-v2-m3-Q8_0.gguf",
+        "size_bytes": 635676416,
+        "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+      }
+    ]
+  },
+  "damage_rehearsal": {
+    "managed_sidecars_stopped_before_damage": true,
+    "ollama_runtime_removed": {
+      "path": "ollama/ollama",
+      "expected_sha256": "70d5359868104050bcfd6bcd4876913baa86e32d543a0f6ddb0e9d64f515bf70"
+    },
+    "embedding_blob_removed": {
+      "path": "ollama-models/blobs/sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
+      "expected_sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+    },
+    "reranker_runtime_truncated_bytes": 1,
+    "reranker_runtime_expected_sha256": "12df97ffa9d48545e96cd3237a71f78efd1cc0222f971cbd65f7ab57e793b128",
+    "reranker_model_truncated_bytes": 1,
+    "reranker_model_expected_sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
+    "daemon_killed_after_damage": true
+  },
+  "recovery": {
+    "marker_source_match_was_not_enough": true,
+    "daemon_ran_all_four_offline_pack_steps_before_ready": [
+      "ollama-runtime",
+      "embedding-model",
+      "reranker-runtime",
+      "reranker-model"
+    ],
+    "restored_exact_hashes": {
+      "ollama_runtime_sha256": "70d5359868104050bcfd6bcd4876913baa86e32d543a0f6ddb0e9d64f515bf70",
+      "embedding_blob_sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
+      "reranker_runtime_sha256": "12df97ffa9d48545e96cd3237a71f78efd1cc0222f971cbd65f7ab57e793b128",
+      "reranker_model_sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+    },
+    "managed_ollama_restarted": {
+      "port": 59974,
+      "installed_binary": "ollama/ollama"
+    },
+    "managed_reranker_restarted": {
+      "port": 59975,
+      "installed_binary": "llama.cpp/llama-server"
+    },
+    "passed": true
+  },
+  "isolation": {
+    "kernel_egress_block": true,
+    "enforcement": "sandbox-exec kernel network-outbound block (loopback + exact shell-control socket allowed) + proxy sinkhole + continuous socket sampling",
+    "negative_controls": {
+      "external_tcp": "192.0.2.1:9 denied with EPERM",
+      "dns_resolver_socket": "/private/var/run/mDNSResponder denied with EPERM"
+    },
+    "sampled_socket_observations_by_process": {
+      "sage-gui": 765,
+      "ollama": 131,
+      "llama-server": 146
+    },
+    "socket_observations": 1042,
+    "non_loopback_observations": 0,
+    "default_port_observations": 0
+  },
+  "result": {
+    "task": {
+      "memory_id": "76f8f356-a6ce-4861-a305-ab07a8463764",
+      "content": "[TASK] Offline persistence check",
+      "task_status": "planned",
+      "memory_status": "committed",
+      "persisted_after_repair_and_restart": true
+    },
+    "agent_id": "2cb3e86bcf3bd4ebad5abe059a783337aaf2590bd04b23749363f9083cde2e10",
+    "seeded_memory_ids": [
+      "56157a28-7bf2-48a5-9bd3-048708a2ce8d",
+      "ce760cd7-81c8-433f-b22f-2d8735fea252",
+      "7887cbc5-e971-4857-bdff-6c6088047deb",
+      "898917e8-5a01-48a0-a7c0-8c745602a73b"
+    ],
+    "embedded_memories": 5,
+    "embedding_provider": "ollama",
+    "vector_space": "ollama",
+    "recall_mode": "hybrid",
+    "semantic_degraded": false,
+    "query": "How do astronomers clean the main mirror of an observatory telescope before stargazing?",
+    "expected_top_content": "The orbital telescope primary reflector is cleaned with isopropyl alcohol before observation.",
+    "with_reranker_order": [
+      "56157a28-7bf2-48a5-9bd3-048708a2ce8d",
+      "ce760cd7-81c8-433f-b22f-2d8735fea252",
+      "7887cbc5-e971-4857-bdff-6c6088047deb",
+      "898917e8-5a01-48a0-a7c0-8c745602a73b"
+    ],
+    "without_reranker_order": [
+      "56157a28-7bf2-48a5-9bd3-048708a2ce8d",
+      "ce760cd7-81c8-433f-b22f-2d8735fea252",
+      "898917e8-5a01-48a0-a7c0-8c745602a73b",
+      "7887cbc5-e971-4857-bdff-6c6088047deb"
+    ],
+    "same_hybrid_order_after_artifact_repair_and_recovery": true,
+    "supervised_restart": {
+      "shell_pid": 13110,
+      "before_pid": 13195,
+      "after_pid": 13708,
+      "before_generation": "xHJzuAhPXPRpAAykYyXGH99volF6UEZBSDHEg3TFA3g",
+      "after_generation": "hMdOBmQ0lxeZl3HqYbdLMNjfuhCJLB385h7rp-tcnso",
+      "after_state": "ready"
+    },
+    "passed": true
+  },
+  "diagnostic_sha256": {
+    "preflight.json": "9c494212e2eba48990bcedcc2372801265148280da0322b2dbb08f21a2c5da18",
+    "offline-pack-repair.json": "e8a9a2cc5c33f487d4c0e27a1fcd8f8f762e3ceee3c5a3014bd46d09e8e93e61",
+    "offline-pack-runtime.json": "7f914d5ce6e1d1ad6ebb1722d0098fa455d7778c05eb69fd057612a46e01bfe6",
+    "offline-workflow.json": "3a674a5ffb3f935554f40bf627443c93d4ba01f5ab03091986d3664d6848f594",
+    "offline-restart.json": "5ac7e6009ba9a3add3b822fb071f45e192f12280d97268c5247af33c37673983",
+    "offline-status.json": "723136a47ff80f85791d617884ab56a5cee794b232448d127d22ae1b19ac3f27",
+    "offline-status-after-restart.json": "f47932bb4be6701184d0225da3bc471fe74c37e3d971164e014e4556e4c50f74",
+    "socket-samples.txt": "2adc803bae2b74393e400b198ef0d189d6c1741229c71ec39c675b89db98a9d0",
+    "sandbox-negative-control.txt": "94827678304ee96f2804f3c1806b5b0819d5a99012b4e90c2b54c6985349c04e"
+  },
+  "limits": {
+    "signed_installed_candidate": false,
+    "native_intel_hardware": false,
+    "rendered_native_ui_exercised": false,
+    "human_menu_picker_and_onboarding": false,
+    "model_weights_bundled_in_app": false,
+    "retrieval_quality_claim": false,
+    "representative_large_corpus": false,
+    "webkit_xpc_outside_sandbox": true,
+    "webkit_xpc_outside_socket_sampler": true,
+    "remaining_gate": "Package or offer the complete offline pack from the signed notarized installed candidate, qualify native Intel and WKWebView XPC containment, and complete human menu/setup acceptance before v12/09 sign-off."
+  }
+}

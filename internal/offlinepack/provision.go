@@ -5,15 +5,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/l33tdawg/sage/internal/ollamad"
+	"github.com/l33tdawg/sage/internal/rerankd"
 )
 
 const (
 	packFolderName = "offline-pack"
 	packPointer    = "offline-pack.path"
 	packMarker     = "offline-pack.installed"
+)
+
+var (
+	installedEmbeddingBytes = ollamad.DefaultModelGGUFSizeBytes
+	installedRerankerBytes  = int64(rerankd.ModelSizeBytes)
 )
 
 // ResolveDirectory returns the offline pack source without copying it. A fixed
@@ -146,8 +155,72 @@ func markerPath(sageHome string) string {
 	return filepath.Join(sageHome, packMarker)
 }
 
+func regularNonEmpty(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+func regularSize(path string, want int64) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == want
+}
+
+// installedArtifactsIntact distinguishes a completed install from a stale
+// source marker. Checking the final paths and pinned model sizes keeps the
+// common startup path cheap while letting missing or truncated outputs trigger
+// an idempotent repair from the still-local pack.
+func installedArtifactsIntact(sageHome string) bool {
+	exe := ""
+	if runtime.GOOS == "windows" {
+		exe = ".exe"
+	}
+	ollamaInstalled := false
+	for _, candidate := range []string{
+		filepath.Join(sageHome, "ollama", "ollama"+exe),
+		filepath.Join(sageHome, "ollama", "bin", "ollama"+exe),
+		filepath.Join(sageHome, "ollama", "ollama", "ollama"+exe),
+	} {
+		if regularNonEmpty(candidate) {
+			ollamaInstalled = true
+			break
+		}
+	}
+	if !ollamaInstalled {
+		return false
+	}
+	embeddingBlob := filepath.Join(
+		sageHome,
+		"ollama-models",
+		"blobs",
+		"sha256-"+ollamad.DefaultModelGGUFSHA256,
+	)
+	if !regularSize(embeddingBlob, installedEmbeddingBytes) {
+		return false
+	}
+	embeddingManifest := filepath.Join(
+		sageHome,
+		"ollama-models",
+		"manifests",
+		"registry.ollama.ai",
+		"library",
+		ollamad.ModelName,
+		"latest",
+	)
+	if !regularNonEmpty(embeddingManifest) {
+		return false
+	}
+	if !regularNonEmpty(filepath.Join(sageHome, "llama.cpp", "llama-server"+exe)) {
+		return false
+	}
+	return regularSize(
+		filepath.Join(sageHome, "models", rerankd.ModelFilename()),
+		installedRerankerBytes,
+	)
+}
+
 // NeedsProvisioning reports whether the configured pack/daemon fingerprint
-// differs from the last successfully installed marker.
+// differs from the last successfully installed marker, or whether any pinned
+// output it should represent is missing or truncated.
 func NeedsProvisioning(sageHome, daemonPath string) (bool, string, error) {
 	packDir, ok, err := ResolveDirectory(sageHome)
 	if err != nil || !ok {
@@ -158,7 +231,7 @@ func NeedsProvisioning(sageHome, daemonPath string) (bool, string, error) {
 		return false, "", err
 	}
 	current, err := os.ReadFile(markerPath(sageHome))
-	if err == nil && string(current) == fingerprint {
+	if err == nil && string(current) == fingerprint && installedArtifactsIntact(sageHome) {
 		return false, fingerprint, nil
 	}
 	if err != nil && !os.IsNotExist(err) {

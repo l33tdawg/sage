@@ -160,7 +160,12 @@ func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engine
 	// Belt-and-braces: if another install won the race while we were extracting,
 	// leave its engine in place rather than RemoveAll/Rename over it.
 	if m.EngineInstalled() {
-		return m.preflightEngine(ctx)
+		if err := m.preflightEngine(ctx); err != nil {
+			return err
+		}
+		if m.managedEngineRuns(ctx) {
+			return nil
+		}
 	}
 	_ = os.RemoveAll(m.engineDir())
 	if err := os.Rename(tmpDir, m.engineDir()); err != nil {
@@ -240,7 +245,12 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 // shares the same extraction and preflight checks as InstallEngine.
 func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string, progress func(done, total int64)) error {
 	if m.EngineInstalled() {
-		return m.preflightEngine(ctx)
+		if err := m.preflightEngine(ctx); err != nil {
+			return err
+		}
+		if m.managedEngineRuns(ctx) {
+			return nil
+		}
 	}
 	release, err := m.beginEngineInstall()
 	if err != nil {
@@ -319,6 +329,11 @@ func (e *EngineIncompatibleError) Error() string {
 			"Bring your own instead: run your own llama-server and set SAGE_RERANK_ENABLED=1, "+
 			"SAGE_RERANK_KIND=llamacpp, and SAGE_RERANK_URL to its address.",
 		e.OS, e.Arch, e.Detail)
+}
+
+func (m *Manager) managedEngineRuns(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, m.managedBinaryPath(), "--version")
+	return cmd.Run() == nil
 }
 
 // preflightEngine confirms the freshly-installed managed binary can actually
