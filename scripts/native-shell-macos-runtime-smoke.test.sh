@@ -70,6 +70,13 @@ fi
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-macos-fixture.XXXXXX")
 trap 'rm -rf "${fixture}"' EXIT INT TERM
+mkdir -p "${fixture}/SAGE.app/Contents/MacOS"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-shell"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-update-helper"
+chmod +x "${fixture}/SAGE.app/Contents/MacOS/sage-shell" "${fixture}/SAGE.app/Contents/MacOS/sage-update-helper"
+eval "$(sed -n '/^app_executable() {/,/^}/p' "${HARNESS}")"
+test "$(app_executable "${fixture}/SAGE.app")" = "${fixture}/SAGE.app/Contents/MacOS/sage-shell"
+
 if "${HARNESS}" "${fixture}" 11.11.0-contract >"${fixture}/stdout" 2>"${fixture}/stderr"; then
   echo "runtime harness unexpectedly accepted an empty bundle" >&2
   exit 1
