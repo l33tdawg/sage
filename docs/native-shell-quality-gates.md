@@ -669,7 +669,10 @@ On December 15, 2026, the current checkout passed all three checks:
 focus and horizontal fit; the Playwright recovery suite passed both cases;
 and the full `TestExplorerMacWebKit` run passed in 45.79 seconds, including
 the previously intermittent `same sent cursor after retention` path with a
-visible document and the recorded check/retry diagnostics. These are
+visible document and the recorded check/retry diagnostics. The private Tauri
+Explorer (`TestExplorerMacTauri`) also passed standalone in 53.78 seconds
+through the same retention path; the earlier concurrent-run timeout remains
+unexplained and is not cleared by a standalone pass. These are
 temporary WebKit and Chromium surfaces, not the installed signed app or
 spoken VoiceOver.
 
