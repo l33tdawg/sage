@@ -8276,6 +8276,74 @@ async function registration(page) {
   ).toHaveAttribute("aria-pressed", "true");
   return { panel, send, trigger };
 }
+test("explorer named-agent local setup configures a Claude Code project without a terminal", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const id = "d".repeat(64);
+  const writes = [];
+  await page.route("**/network/agents", (r) => {
+    if (r.request().method() !== "POST")
+      return r.fulfill({ json: { agents: [] } });
+    return r.fulfill({
+      status: 201,
+      json: {
+        agent_id: id,
+        agent: { agent_id: id, name: "Tern" },
+        approval_required: true,
+        claim_token: "local-claim-token",
+      },
+    });
+  });
+  await page.route("**/network/redeploy", (r) =>
+    r.fulfill({ json: { status: "completed" } }),
+  );
+  await page.route("**/connect/claude-code", (r) => {
+    writes.push(r.request().postDataJSON());
+    return r.fulfill({
+      json: {
+        ok: true,
+        provider: "claude-code",
+        files: [
+          { path: "/example/project/.mcp.json", action: "merged" },
+          { path: "/example/project/.claude/settings.json", action: "created" },
+        ],
+      },
+    });
+  });
+
+  await page.getByRole("button", { name: "Connect agent", exact: true }).click();
+  await page.getByRole("button", { name: /Register a named agent/ }).click();
+  const panel = page.getByRole("dialog", { name: "Register a named agent" });
+  await panel.getByLabel("Name", { exact: true }).fill("Tern");
+  await panel.getByRole("button", { name: "Next" }).click();
+  await panel.getByRole("button", { name: "Next" }).click();
+  await expect(
+    panel.getByRole("button", { name: /Local project/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "Create Agent" }).click();
+  await expect(panel).toContainText("Agent registered · review required");
+  await expect(panel.getByText("Open a terminal")).toHaveCount(0);
+  await expect(panel.getByText("sage-gui mcp install")).toHaveCount(0);
+
+  const project = panel.getByLabel("Project folder", { exact: true });
+  await expect(
+    panel.getByRole("button", { name: "Configure project" }),
+  ).toBeDisabled();
+  await project.fill("/example/project");
+  await panel.getByRole("button", { name: "Configure project" }).click();
+  const projectReceipt = panel.locator('.setup-receipt[role="status"]');
+  await expect(projectReceipt).toContainText("Project configured");
+  await expect(
+    panel.getByRole("button", { name: "Project configured" }),
+  ).toBeDisabled();
+  await expect(projectReceipt).toContainText(
+    "/example/project/.mcp.json",
+  );
+  expect(writes).toEqual([
+    { path: "/example/project", token: "local-claim-token" },
+  ]);
+});
 test("explorer setup registration cancellation and access withdrawal restore focus without writes", async ({
   page,
 }) => {

@@ -323,6 +323,8 @@ Use **Guided tour** in the toolbar. The eight steps demonstrate the selected poi
 
 **Connect agent** distinguishes local tools, remote clients and separate SAGE nodes. The local and remote examples show identity, scope and proposed access before adding Atlas to the in-memory roster. No tool is configured and no credentials are requested. **Inspect record** explains confidence separately from commitment. Sample sharing is a domain-level illustration, not an effective permission calculation.
 
+In live **Register a named agent → Local project**, enter the absolute Claude Code project folder and choose **Configure project**. SAGE sends the one-time claim token to the same-origin connect writer, which claims that identity and writes `.mcp.json`, hooks and `CLAUDE.md` in the project. The wizard shows the exact files updated and never displays a terminal command or claim token. Restart Claude Code after configuration; the pre-created agent remains a restricted pending Member until its policy is approved in Agents. The CLI `sage-gui mcp install --token` remains available, but is no longer required by the native flow.
+
 ## Evidence model for the live build
 
 - Keep immutable author, domain owner, current assignee, worker, completer, sender, recipient, decision author and recording agent distinct. Display names can change. Bind to stable IDs and chain of origin. A thread is a view across records, not a new grant.

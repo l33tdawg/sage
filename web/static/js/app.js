@@ -13239,6 +13239,11 @@ function AddAgentWizard({ onClose, onCreated }) {
     const deployPollRef = useRef(null);
     const [pairingCode, setPairingCode] = useState(null);
     const [pairingExpiry, setPairingExpiry] = useState(null);
+    const [localProjectPath, setLocalProjectPath] = useState('');
+    const [localProjectBusy, setLocalProjectBusy] = useState(false);
+    const [localProjectReceipt, setLocalProjectReceipt] = useState(null);
+    const [localProjectError, setLocalProjectError] = useState(null);
+    const localProjectFeedbackRef = useRef(null);
 
     const dialogRef = useModalDialog(onClose);
     const mounted = useRef(false);
@@ -13351,6 +13356,37 @@ function AddAgentWizard({ onClose, onCreated }) {
             if (mounted.current) setCreating(false);
         }
     };
+
+    const configureLocalProject = async () => {
+        const path = localProjectPath.trim();
+        if (!createdAgent?.claim_token || !path || localProjectBusy) return;
+        setLocalProjectBusy(true);
+        setLocalProjectReceipt(null);
+        setLocalProjectError(null);
+        try {
+            const data = await connectProvider('claude-code', {
+                path,
+                token: createdAgent.claim_token,
+            });
+            const receipt = localSetupReceipt(data, 'claude-code');
+            setLocalProjectReceipt(receipt);
+            if (!receipt.ok) {
+                setLocalProjectError(receipt.error || 'SAGE could not confirm the project configuration.');
+            }
+        } catch (e) {
+            setLocalProjectError(e instanceof TypeError || e instanceof SyntaxError
+                ? unconfirmedSetup
+                : e.message || 'Project configuration failed.');
+        } finally {
+            setLocalProjectBusy(false);
+        }
+    };
+
+    useEffect(() => {
+        if (localProjectReceipt || localProjectError) {
+            localProjectFeedbackRef.current?.focus({ preventScroll: true });
+        }
+    }, [localProjectReceipt, localProjectError]);
 
     useLayoutEffect(() => {
         if (error) dialogRef.current.querySelector('[role="alert"]')?.focus();
@@ -13510,7 +13546,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                                             <p style="font-size:13px;color:var(--text-dim);margin-bottom:20px;">
                                                 ${createdAgent.approval_required
                                                     ? name + ' is a restricted pending Member. Review the registration in Agents to approve its role, security profile, clearance, and home domain.'
-                                                    : 'Check the registration and permissions in Agents.'} ${connectMethod === 'local' ? 'Run the install command in your project folder.' : connectMethod === 'bundle' ? 'Download the bundle to set up the agent.' : 'Use the pairing code on the target machine.'}
+                                                    : 'Check the registration and permissions in Agents.'} ${connectMethod === 'local' ? 'Configure a Claude Code project on this computer.' : connectMethod === 'bundle' ? 'Download the bundle to set up the agent.' : 'Use the pairing code on the target machine.'}
                                             </p>
                                         </div>
                                         ${deployStatus && deployStatus.status === 'completed' && html`
@@ -13522,21 +13558,36 @@ function AddAgentWizard({ onClose, onCreated }) {
                                         <div style="margin-top:20px;text-align:center;">
                                             ${connectMethod === 'local' && createdAgent && createdAgent.claim_token && html`
                                                 <div style="text-align:left;margin-bottom:16px;">
-                                                    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px;">
-                                                        Open a terminal in your project folder and run:
+                                                    <label for="agent-project-path" style="display:block;font-size:13px;color:var(--text-dim);margin-bottom:6px;">Project folder</label>
+                                                    <input id="agent-project-path" class="wizard-input" value=${localProjectPath}
+                                                        disabled=${localProjectBusy || !!localProjectReceipt?.ok}
+                                                        onInput=${e => {
+                                                            setLocalProjectPath(e.target.value);
+                                                            setLocalProjectReceipt(null);
+                                                            setLocalProjectError(null);
+                                                        }}
+                                                        placeholder="/Users/you/project" />
+                                                    <p style="font-size:11px;color:var(--text-muted);margin-top:6px;">
+                                                        Enter the full path to the Claude Code project that should use this agent. SAGE writes .mcp.json, hooks and CLAUDE.md there.
                                                     </p>
-                                                    <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px;padding:16px;font-family:monospace;font-size:14px;word-break:break-all;position:relative;">
-                                                        <span style="color:var(--primary);">sage-gui mcp install</span> <span style="color:var(--accent);">--token ${createdAgent.claim_token}</span>
-                                                        <button style="position:absolute;top:8px;right:8px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;color:var(--text-dim);" onClick=${() => {
-                                                            navigator.clipboard.writeText('sage-gui mcp install --token ' + createdAgent.claim_token);
-                                                        }}>Copy</button>
+                                                    <button class="btn btn-primary" style="width:100%;margin-top:10px;" onClick=${configureLocalProject}
+                                                        disabled=${localProjectBusy || !localProjectPath.trim() || !!localProjectReceipt?.ok}>
+                                                        ${localProjectBusy ? 'Configuring project…' : localProjectReceipt?.ok ? 'Project configured' : 'Configure project'}
+                                                    </button>
+                                                    <div ref=${localProjectFeedbackRef} tabindex="-1">
+                                                        ${localProjectError && html`<div class="import-error setup-receipt" role="alert" style="margin-top:10px;">${localProjectError}</div>`}
+                                                        ${localProjectReceipt?.ok && html`
+                                                            <div class="setup-receipt" role="status" style="margin-top:10px;text-align:left;">
+                                                                <strong>Project configured</strong>
+                                                                ${localProjectReceipt.files.map(f => html`
+                                                                    <div style="font-size:12px;margin-top:4px;"><code>${f.path}</code> · ${f.action}</div>
+                                                                `)}
+                                                                <p style="font-size:12px;color:var(--text-dim);margin:8px 0 0;">
+                                                                    Restart Claude Code in this folder. The agent connects as a restricted Member until you approve its policy in Agents.
+                                                                </p>
+                                                            </div>
+                                                        `}
                                                     </div>
-                                                    <p style="font-size:11px;color:var(--text-muted);margin-top:8px;">
-                                                        Token expires in 24 hours. One-time use — the key is delivered securely and the token is invalidated.
-                                                    </p>
-                                                    <p style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-                                                        After running, restart your Claude Code session. The agent connects as a restricted Member until you approve its policy in Agents.
-                                                    </p>
                                                 </div>
                                             `}
                                             ${connectMethod === 'bundle' && createdAgent && html`

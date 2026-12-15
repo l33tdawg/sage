@@ -874,6 +874,18 @@ bundled, the signed installed candidate and native Intel path remain required,
 installed menu-picker acceptance is outstanding, and WKWebView XPC traffic remains
 outside the Seatbelt profile and socket sampler.
 
+**Named-agent local setup without a terminal (December 16, 2026).** The
+**Register a named agent → Local project** step now accepts an absolute Claude Code
+project folder and calls the same-origin `/v1/dashboard/connect/claude-code` writer
+with the one-time claim token. SAGE claims the pre-created identity and writes
+`.mcp.json`, hooks and `CLAUDE.md` in place, then reports the exact files and
+status without displaying a terminal command or token. A Playwright regression
+covers the disabled button, local-project selection, request body, configured
+receipt and absence of terminal instructions; the seven related registration
+fixtures and all 476 JavaScript/static tests pass. This closes the legacy wizard's
+terminal-only path in the browser and embedded UI; the native installed candidate
+and spoken VoiceOver/keyboard acceptance remain required for v12/08 sign-off.
+
 ## Supported matrix
 
 | Platform | Build/install floor | Required package evidence |
