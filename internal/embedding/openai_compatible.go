@@ -31,6 +31,7 @@ type OpenAICompatibleClient struct {
 	httpClient *http.Client
 	mu         sync.RWMutex
 	ready      bool
+	circuit    *providerCircuit
 }
 
 // NewOpenAICompatibleClient creates a client for an OpenAI-compatible
@@ -55,6 +56,7 @@ func NewOpenAICompatibleClient(baseURL, model, apiKey string, dimension int) *Op
 		httpClient: &http.Client{
 			Timeout: resolveHTTPTimeout(),
 		},
+		circuit: newProviderCircuit(),
 	}
 }
 
@@ -95,7 +97,11 @@ func (c *OpenAICompatibleClient) EmbedBatch(ctx context.Context, texts []string)
 	return c.embed(ctx, texts, len(texts))
 }
 
-func (c *OpenAICompatibleClient) embed(ctx context.Context, input any, count int) ([][]float32, error) {
+func (c *OpenAICompatibleClient) embed(ctx context.Context, input any, count int) (results [][]float32, err error) {
+	if circuitErr := c.circuit.before(); circuitErr != nil {
+		return nil, circuitErr
+	}
+	defer func() { c.circuit.settle(err) }()
 	body, err := json.Marshal(openAIEmbedRequest{
 		Model: c.model,
 		Input: input,
@@ -116,12 +122,19 @@ func (c *OpenAICompatibleClient) embed(ctx context.Context, input any, count int
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("openai-compatible embed request: %w", err)
+		if ctx.Err() != nil {
+			return nil, providerContextError(ctx.Err())
+		}
+		return nil, fmt.Errorf("%w: openai-compatible embed request: %w", ErrProviderUnavailable, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20)) // 1 MB max
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+			return nil, fmt.Errorf("%w: openai-compatible embed error (status %d): %s",
+				ErrProviderUnavailable, resp.StatusCode, string(respBody))
+		}
 		return nil, fmt.Errorf("openai-compatible embed error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
@@ -137,7 +150,7 @@ func (c *OpenAICompatibleClient) embed(ctx context.Context, input any, count int
 		return nil, fmt.Errorf("openai-compatible endpoint returned %d embeddings for %d inputs", len(embedResp.Data), count)
 	}
 
-	results := make([][]float32, count)
+	results = make([][]float32, count)
 	seen := make([]bool, count)
 	for position, item := range embedResp.Data {
 		index := item.Index

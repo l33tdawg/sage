@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.1 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.2 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,15 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.2 release
+
+- Bound embedding provider outages: a failure that exhausts the client retry
+  budget opens a short fail-fast circuit, admits one recovery probe after
+  cooldown, and stops batch repair from fanning out into per-item retries.
+- Stop automatic re-embedding passes after the first provider-wide outage
+  instead of walking every pending row.
+- Keep app-v30 active; no consensus, chain-reset, or data-migration change.
 
 ## v11.26.1 release
 
@@ -2316,10 +2325,10 @@ federated extension are in
 
 **Feature freeze effective December 12, 2026.** Target January 1, 2027 for
 macOS native distribution. Keep app-v30 as the automatic ceiling. Limit work
-to the 11.26.1 local Secrets patch, maintenance and release blockers. Agent
+to 11.26.x maintenance patches and release blockers. Agent
 secret grants, remote resolution and new consensus activation are deferred.
 
-- Dec 12–18: prepare 11.26.1; qualify v12 daemon pairing, signed and notarized
+- Dec 12–18: prepare 11.26.x maintenance; qualify v12 daemon pairing, signed and notarized
   macOS packaging and production staging. Schedule first-time users now.
 - Dec 19–25: test the installed build offline, upgrade, rollback and recovery.
   Complete VoiceOver and keyboard checks, performance instrumentation and

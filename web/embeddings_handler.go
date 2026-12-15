@@ -743,10 +743,14 @@ func (h *DashboardHandler) runReembed(ctx context.Context) {
 			}
 		}
 		vectors, embedErrs := embedBestEffort(ctx, provider, texts)
+		var outageErr error
 		for i, memoryIndex := range readableIndexes {
 			m := mems[memoryIndex]
 			var tagErr error
 			if embedErrs[i] != nil {
+				if embedding.IsProviderUnavailable(embedErrs[i]) && outageErr == nil {
+					outageErr = embedErrs[i]
+				}
 				tagErr = markErrored(m.MemoryID)
 			} else if upErr := h.store.UpdateMemoryEmbedding(ctx, m.MemoryID, vectors[i], target); upErr != nil {
 				tagErr = markErrored(m.MemoryID)
@@ -759,6 +763,10 @@ func (h *DashboardHandler) runReembed(ctx context.Context) {
 				fail("tag write failed: " + tagErr.Error())
 				return
 			}
+		}
+		if outageErr != nil {
+			fail("embedding provider unavailable; repair deferred: " + outageErr.Error())
+			return
 		}
 	}
 }
