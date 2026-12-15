@@ -9,7 +9,7 @@ mod window;
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -269,6 +269,7 @@ fn supervise<R: tauri::Runtime>(
     let mut launch_attempt = None;
     let mut startup = StartupDisplay::Idle;
     let mut supervisor = restart::Supervisor::default();
+    let mut offline_pack_checked = false;
     loop {
         let response = control::status(&sage_home);
         let now = Instant::now();
@@ -320,17 +321,26 @@ fn supervise<R: tauri::Runtime>(
                     RecoveryView::Incompatible
                 } else {
                     match supervisor.unavailable(now) {
-                        restart::Action::Launch => match launch_bundled_daemon(&app, &sage_home) {
-                            Ok(attempt) => {
-                                startup = StartupDisplay::Pending(now);
-                                launch_attempt = Some(attempt);
-                                RecoveryView::Starting
+                        restart::Action::Launch => {
+                            if !offline_pack_checked {
+                                offline_pack_checked = true;
+                                // Long model-pack verification must not delay window
+                                // creation past the control-plane startup timeout.
+                                signal_initialized(&mut initialized);
+                                provision_offline_pack_if_present(&app, &sage_home);
                             }
-                            Err(_) => {
-                                startup = StartupDisplay::Failed;
-                                RecoveryView::Failed
+                            match launch_bundled_daemon(&app, &sage_home) {
+                                Ok(attempt) => {
+                                    startup = StartupDisplay::Pending(now);
+                                    launch_attempt = Some(attempt);
+                                    RecoveryView::Starting
+                                }
+                                Err(_) => {
+                                    startup = StartupDisplay::Failed;
+                                    RecoveryView::Failed
+                                }
                             }
-                        },
+                        }
                         restart::Action::Waiting => RecoveryView::Retrying,
                         restart::Action::Exhausted => RecoveryView::Exhausted,
                         restart::Action::Offline => startup.waiting(now),
@@ -445,6 +455,151 @@ fn launch_bundled_daemon<R: tauri::Runtime>(
         child: Some(child),
         attach_existing: false,
     })
+}
+
+fn provision_offline_pack_if_present<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sage_home: &Path,
+) {
+    if !sage_home.join("offline-pack").is_dir() {
+        return;
+    }
+    let daemon = match bundled_daemon_path(app) {
+        Ok(daemon) => daemon,
+        Err(error) => {
+            append_launch_log(
+                sage_home,
+                &format!("offline model pack was not provisioned: {error}"),
+            );
+            return;
+        }
+    };
+    match provision_offline_pack_with_daemon(&daemon, sage_home) {
+        Ok(true) => append_launch_log(sage_home, "offline model pack provisioned"),
+        Ok(false) => (),
+        Err(error) => append_launch_log(
+            sage_home,
+            &format!("offline model pack was not provisioned: {error}"),
+        ),
+    }
+}
+
+fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result<bool, String> {
+    let pack_dir = sage_home.join("offline-pack");
+    if !pack_dir.is_dir() {
+        return Ok(false);
+    }
+    let fingerprint = offline_pack_fingerprint(&pack_dir)?;
+    if fingerprint.is_empty() {
+        return Ok(false);
+    }
+    let daemon_metadata = std::fs::metadata(daemon)
+        .map_err(|error| format!("inspect bundled SAGE daemon for offline pack: {error}"))?;
+    let daemon_modified = daemon_metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| format!("{}.{}", duration.as_secs(), duration.subsec_nanos()))
+        .unwrap_or_default();
+    let fingerprint = format!(
+        "{fingerprint}daemon\t{}\t{}\t{daemon_modified}\n",
+        daemon.display(),
+        daemon_metadata.len()
+    );
+    let marker = sage_home.join("offline-pack.installed");
+    if std::fs::read_to_string(&marker).ok().as_deref() == Some(fingerprint.as_str()) {
+        return Ok(false);
+    }
+    let output = Command::new(daemon)
+        .args(["models", "provision-offline", "--dir"])
+        .arg(&pack_dir)
+        .env_remove("SAGE_PASSPHRASE")
+        .env_remove("SAGE_EMBEDDING_API_KEY")
+        .env("SAGE_HOME", sage_home)
+        .output()
+        .map_err(|error| format!("run bundled offline model pack command: {error}"))?;
+    let mut detail = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    if !stderr.is_empty() {
+        if !detail.is_empty() {
+            detail.push('\n');
+        }
+        detail.push_str(&stderr);
+    }
+    if detail.len() > 16_384 {
+        let mut start = detail.len() - 16_384;
+        while !detail.is_char_boundary(start) {
+            start += 1;
+        }
+        detail = detail[start..].to_owned();
+    }
+    if !output.status.success() {
+        return Err(format!(
+            "offline model pack command failed ({}): {detail}",
+            output.status
+        ));
+    }
+    std::fs::create_dir_all(sage_home)
+        .map_err(|error| format!("create SAGE home for pack marker: {error}"))?;
+    let temporary = sage_home.join(format!(
+        ".offline-pack.installed.{}.tmp",
+        std::process::id()
+    ));
+    std::fs::write(&temporary, fingerprint.as_bytes())
+        .map_err(|error| format!("write offline pack marker: {error}"))?;
+    if let Err(error) = std::fs::rename(&temporary, &marker) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("install offline pack marker: {error}"));
+    }
+    Ok(true)
+}
+
+fn offline_pack_fingerprint(pack_dir: &Path) -> Result<String, String> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(pack_dir).map_err(|error| {
+        format!(
+            "read offline model pack directory {}: {error}",
+            pack_dir.display()
+        )
+    })? {
+        let entry = entry.map_err(|error| format!("read offline model pack entry: {error}"))?;
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let metadata = entry
+            .metadata()
+            .map_err(|error| format!("inspect offline model pack entry: {error}"))?;
+        if !metadata.is_file() {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| format!("{}.{}", duration.as_secs(), duration.subsec_nanos()))
+            .unwrap_or_default();
+        files.push(format!(
+            "{}\t{}\t{}",
+            name.to_string_lossy(),
+            metadata.len(),
+            modified
+        ));
+    }
+    files.sort();
+    if files.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(files.join("\n") + "\n")
+}
+
+fn append_launch_log(sage_home: &Path, message: &str) {
+    if let Ok(mut log) = open_launch_log(sage_home) {
+        let _ = writeln!(
+            log,
+            "\n--- SAGE native shell offline model pack ---\n{message}"
+        );
+    }
 }
 
 fn open_launch_log(sage_home: &std::path::Path) -> Result<File, String> {
@@ -1147,6 +1302,125 @@ mod tests {
             assert_eq!(mode & 0o077, 0);
         }
         std::fs::remove_dir_all(home).expect("remove launch log fixture");
+    }
+
+    #[test]
+    fn offline_pack_fingerprint_tracks_local_file_changes() {
+        let home = std::env::temp_dir().join(format!(
+            "sage-shell-offline-pack-fingerprint-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let pack = home.join("offline-pack");
+        std::fs::create_dir_all(&pack).expect("create pack fixture");
+        std::fs::write(pack.join("model.gguf"), b"first").expect("write first pack file");
+        let first = offline_pack_fingerprint(&pack).expect("fingerprint first pack");
+        assert!(first.contains("model.gguf\t5\t"));
+
+        std::fs::write(pack.join("model.gguf"), b"second version").expect("replace pack file");
+        let second = offline_pack_fingerprint(&pack).expect("fingerprint changed pack");
+        assert_ne!(first, second);
+        assert!(second.contains("model.gguf\t14\t"));
+        std::fs::remove_dir_all(home).expect("remove pack fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn offline_pack_provisioning_is_idempotent_and_retries_after_pack_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = std::env::temp_dir().join(format!(
+            "sage-shell-offline-pack-run-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let pack = home.join("offline-pack");
+        std::fs::create_dir_all(&pack).expect("create pack fixture");
+        std::fs::write(pack.join("model.gguf"), b"pack one").expect("write pack fixture");
+        let daemon = home.join("fake-sage-gui");
+        std::fs::write(
+            &daemon,
+            b"#!/bin/sh\ncount=0\nif [ -f \"$SAGE_HOME/pack-calls\" ]; then count=$(cat \"$SAGE_HOME/pack-calls\"); fi\necho $((count+1)) > \"$SAGE_HOME/pack-calls\"\nprintf '%s\\n' \"$@\" > \"$SAGE_HOME/pack-args\"\n",
+        )
+        .expect("write fake daemon");
+        let mut permissions = std::fs::metadata(&daemon)
+            .expect("stat fake daemon")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&daemon, permissions).expect("make fake daemon executable");
+
+        assert!(provision_offline_pack_with_daemon(&daemon, &home).expect("first provisioning"));
+        assert_eq!(
+            std::fs::read_to_string(home.join("pack-calls"))
+                .expect("read call count")
+                .trim(),
+            "1"
+        );
+        let args = std::fs::read_to_string(home.join("pack-args")).expect("read fake daemon args");
+        assert!(args.contains("models\nprovision-offline\n--dir\n"));
+        assert!(args.contains(&pack.to_string_lossy().to_string()));
+        assert!(home.join("offline-pack.installed").is_file());
+
+        assert!(!provision_offline_pack_with_daemon(&daemon, &home).expect("idempotent skip"));
+        assert_eq!(
+            std::fs::read_to_string(home.join("pack-calls"))
+                .expect("read call count after skip")
+                .trim(),
+            "1"
+        );
+        std::fs::write(
+            &daemon,
+            b"#!/bin/sh\ncount=0\nif [ -f \"$SAGE_HOME/pack-calls\" ]; then count=$(cat \"$SAGE_HOME/pack-calls\"); fi\necho $((count+1)) > \"$SAGE_HOME/pack-calls\"\nprintf '%s\\n' \"$@\" > \"$SAGE_HOME/pack-args\"\n# updated daemon\n",
+        )
+        .expect("update fake daemon");
+        assert!(provision_offline_pack_with_daemon(&daemon, &home).expect("app-update rerun"));
+        assert_eq!(
+            std::fs::read_to_string(home.join("pack-calls"))
+                .expect("read call count after daemon change")
+                .trim(),
+            "2"
+        );
+        std::fs::write(pack.join("model.gguf"), b"pack two changed").expect("change pack fixture");
+        assert!(provision_offline_pack_with_daemon(&daemon, &home).expect("refresh changed pack"));
+        assert_eq!(
+            std::fs::read_to_string(home.join("pack-calls"))
+                .expect("read call count after change")
+                .trim(),
+            "3"
+        );
+        std::fs::remove_dir_all(home).expect("remove pack run fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn offline_pack_provisioning_failure_does_not_mark_complete() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = std::env::temp_dir().join(format!(
+            "sage-shell-offline-pack-fail-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+        let pack = home.join("offline-pack");
+        std::fs::create_dir_all(&pack).expect("create pack fixture");
+        std::fs::write(pack.join("model.gguf"), b"bad pack").expect("write pack fixture");
+        let daemon = home.join("fake-sage-gui");
+        std::fs::write(
+            &daemon,
+            b"#!/bin/sh\necho 'model checksum mismatch' >&2\nexit 7\n",
+        )
+        .expect("write failing daemon");
+        let mut permissions = std::fs::metadata(&daemon)
+            .expect("stat failing daemon")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&daemon, permissions).expect("make failing daemon executable");
+
+        let error = provision_offline_pack_with_daemon(&daemon, &home)
+            .expect_err("invalid pack must fail provisioning");
+        assert!(error.contains("model checksum mismatch"));
+        assert!(!home.join("offline-pack.installed").exists());
+        std::fs::remove_dir_all(home).expect("remove failed pack fixture");
     }
 
     #[test]

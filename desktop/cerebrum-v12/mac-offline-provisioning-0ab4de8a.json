@@ -47,15 +47,34 @@
       "CLI argument and simple-command validation"
     ]
   },
+  "shell_auto_provisioning": {
+    "base_commit": "9a4ddca78b3cd542706cb85ef472c5f231970270",
+    "pack_directory": "<SAGE_HOME>/offline-pack",
+    "marker": "<SAGE_HOME>/offline-pack.installed",
+    "command": "cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml",
+    "result": "passed",
+    "unit_tests": 31,
+    "fmt_check": "passed",
+    "clippy_deny_warnings": "passed",
+    "verified": [
+      "offline pack fingerprint changes when local file content changes",
+      "first launch runs bundled daemon models provision-offline --dir <pack>",
+      "unchanged pack is skipped without a second daemon provisioning call",
+      "changed pack reruns provisioning",
+      "changed bundled daemon identity reruns provisioning after an app update",
+      "failed provisioning keeps the marker absent"
+    ]
+  },
   "limits": {
     "pack_bundled_in_app": false,
-    "installed_app_ui_handoff": false,
+    "installed_app_ui_picker": false,
     "signed_installed_candidate": false,
     "native_intel_hardware": false,
     "pinned_ollama_runtime_version_exercised_live": false,
     "reranker_real_weight_import_exercised": false,
     "reranker_fixture_coverage": "synthetic pinned archive and GGUF fixtures",
+    "complete_pinned_pack_exercised_in_shell": false,
     "webkit_xpc_outside_sandbox": true,
-    "remaining_gate": "Package or offer the offline pack through the installed app, qualify the pinned runtime archives on signed arm64 and native Intel, exercise the real reranker weight, and contain WKWebView XPC egress before v12/09 sign-off."
+    "remaining_gate": "Package or offer the complete offline pack through the installed app, qualify the pinned runtime archives on signed arm64 and native Intel, exercise the real reranker weight, and contain WKWebView XPC egress before v12/09 sign-off."
   }
 }

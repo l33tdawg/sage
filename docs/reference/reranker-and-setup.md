@@ -302,6 +302,15 @@ bytes, SHA-256 `970aa74c…`), and `bge-reranker-v2-m3-Q8_0.gguf` (635,676,416 b
 SHA-256 `a43c7c9b…`). Explicit `--ollama-runtime`, `--embedding-model`,
 `--reranker-runtime`, and `--reranker-model` flags are available instead.
 
+The native shell can run this without a terminal. Put those four files in
+`<SAGE_HOME>/offline-pack` (normally `~/.sage/offline-pack`). Before the first
+daemon launch, the shell runs the bundled daemon's
+`models provision-offline --dir <SAGE_HOME>/offline-pack` command and writes
+`<SAGE_HOME>/offline-pack.installed` with a file fingerprint only after success.
+Subsequent launches skip an unchanged pack; changing the pack retries
+provisioning. A failure is logged to `logs/sage.log` and SAGE still launches in
+hash mode so the node is not bricked by a bad pack.
+
 All four paths are validated before any mutation, the SAGE instance lock must be
 free, and every artifact is verified against its pinned size and SHA-256 before
 installation. The embedding import starts a private ephemeral loopback Ollama
@@ -313,7 +322,7 @@ verification. No download path is invoked.
 After provisioning, Smart memory and Reranker setup in the app see the installed
 engine and model, start the managed loopback runtimes, and skip both downloads.
 The offline pack is not embedded in the DMG yet, and the app UI does not invoke
-this command for the user, so v12/09 still requires packaging/UI handoff,
+this command with a file picker yet, so v12/09 still requires packaging/UI handoff,
 WKWebView egress containment, and signed installed acceptance.
 
 ### Streaming protocol

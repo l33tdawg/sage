@@ -824,8 +824,19 @@ without clobbering a good reranker model, orchestration order, progress events,
 and CLI argument validation. Raw run details:
 [`mac-offline-provisioning-0ab4de8a.json`](../desktop/cerebrum-v12/mac-offline-provisioning-0ab4de8a.json).
 
+The native shell now also consumes `<SAGE_HOME>/offline-pack` before first daemon
+launch: it runs the bundled daemon's provisioning command, logs output, and writes
+`offline-pack.installed` with a local file fingerprint only after success.
+Unchanged packs are skipped; changed packs retry; failures leave the marker absent
+and still allow normal launch. Rust tests cover fingerprint changes, one-time
+idempotency, changed-pack retry, and failed-pack safety; shell formatting,
+Clippy with warnings denied, and 31 unit tests pass. This remains a rehearsal
+mechanism rather than installed-app sign-off because a complete pinned pack was
+not present locally, the signed installed candidate was not exercised, and the UI
+still relies on the fixed `offline-pack` folder rather than a picker.
+
 This is managed-provisioning evidence, not v12/09 sign-off: the pack is not yet
-bundled or offered through the installed app UI, the signed installed candidate
+bundled or offered through an installed-app picker, the signed installed candidate
 and native Intel path remain required, and WKWebView XPC traffic remains outside
 the Seatbelt profile and socket sampler.
 
