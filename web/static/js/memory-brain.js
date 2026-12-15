@@ -175,13 +175,19 @@ function Brain({
                 aria-label="Zoom in"
                 onClick=${() => atlas.current?.zoomBy(0.2)}
               >
-                +
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
               </button>
               <button
                 aria-label="Zoom out"
                 onClick=${() => atlas.current?.zoomBy(-0.2)}
               >
-                −
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                  <path d="M5 12h14" />
+                </svg>
               </button>
               ${
                 pauseRotation &&

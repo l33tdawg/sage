@@ -33,6 +33,7 @@ const activity = process.argv[3] === "--activity";
 const health = process.argv[3] === "--health";
 const handoff = process.argv[3] === "--handoff";
 const messages = process.argv[3] === "--messages";
+const a11y = process.argv[3] === "--a11y";
 if (
   process.argv.length !==
   (sdk || mixed || upgradeBoard || upgradePeers || (messages && process.argv[4])
@@ -46,13 +47,14 @@ if (
         handoff ||
         activity ||
         health ||
+        a11y ||
         cleanup ||
         backup
       ? 4
       : 3)
 )
   throw Error(
-    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --sources, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup, --activity or --health",
+    "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --sources, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup, --activity, --health or --a11y",
   );
 const binary = resolve(process.argv[2]);
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
@@ -264,7 +266,7 @@ try {
   const a = await start("a");
   await warm(a);
   browser = await chromium.launch();
-  await openPage(a);
+  if (!a11y) await openPage(a);
   shutdown.signal.throwIfAborted();
   if (activity) {
     const { exerciseActivity } = await import("./explorer-live-activity.mjs");
@@ -296,6 +298,9 @@ try {
   } else if (health) {
     const { exerciseHealth } = await import("./explorer-live-health.mjs");
     await exerciseHealth(a, restart);
+  } else if (a11y) {
+    const { exerciseA11y } = await import("./dashboard-axe.mjs");
+    await exerciseA11y(a, browser);
   } else if (messages || sdk) {
     const { exerciseMessages } = await import("./explorer-live-messages.mjs");
     await exerciseMessages(

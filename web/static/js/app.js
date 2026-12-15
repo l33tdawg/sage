@@ -597,8 +597,8 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose, onWithdr
                         <span>Automatic memory repair</span>
                         <h2 id="memory-repair-resolution-title">${onWithdraw ? 'Review historical memories' : 'Resolve preserved historical records'}</h2>
                     </div>
-                    <button type="button" class="wizard-close" aria-label="Close memory repair resolution"
-                        disabled=${!!submitting} onClick=${requestClose}>×</button>
+                    <${CloseButton} className="wizard-close" label="Close memory repair resolution"
+                        disabled=${!!submitting} onClick=${requestClose} />
                 </header>
                 <fieldset class="cerebrum-repair-body" disabled=${!!onWithdraw && inventoryLoading}>
                     <p id="memory-repair-resolution-summary">
@@ -1298,8 +1298,19 @@ function HelpTip({ text, label = "More information" }) {
     if (!useTooltips()) return null;
     return html`<span class="help-tip">
         <button type="button" class="help-tip-trigger" aria-label=${label}
-                data-tooltip=${text}>?</button>
+                data-tooltip=${text}></button>
     </span>`;
+}
+
+function CloseButton({ label, onClick, disabled, title, className = "detail-close" }) {
+    return html`<button type="button" class=${className} aria-label=${label}
+            title=${title} disabled=${disabled} onClick=${onClick}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18"/>
+        </svg>
+    </button>`;
 }
 
 function positionTip(node, target) {
@@ -2644,7 +2655,8 @@ function BrainView({ sse, onSelectMemory, timelineFilter }) {
                     <div class="wizard-modal" style="max-width:420px;">
                         <div class="wizard-header">
                             <h2>${bulkAction === 'domain' ? 'Move to Domain' : 'Add Tag'}</h2>
-                            <button class="detail-close" onClick=${() => { setBulkAction(null); setBulkInput(''); }}>×</button>
+                            <${CloseButton} label=${`Close ${bulkAction === 'domain' ? 'move' : 'tag'} dialog`}
+                                onClick=${() => { setBulkAction(null); setBulkInput(''); }} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             <p style="color:var(--text-dim);margin-bottom:12px;">
@@ -2866,7 +2878,8 @@ function ToastContainer() {
                 <div key=${t.id} class="toast ${t.type} ${t.removing ? 'removing' : ''}">
                     <span class="toast-icon">${icons[t.type] || icons.info}</span>
                     <span class="toast-content">${t.message}</span>
-                    <button class="toast-close" onClick=${() => dismissToast(t.id)}>\u00D7</button>
+                    <${CloseButton} className="toast-close" label="Dismiss notification"
+                        onClick=${() => dismissToast(t.id)} />
                 </div>
             `)}
         </div>
@@ -3137,7 +3150,7 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline,
         <div class="detail-overlay ${visible ? 'open' : ''}" onTransitionEnd=${handleTransitionEnd}>
             <div class="detail-header">
                 <h2>Memory Detail</h2>
-                <button class="detail-close" onClick=${onClose}>×</button>
+                <${CloseButton} label="Close memory details" onClick=${onClose} />
             </div>
             <div class="detail-body">
                 ${bodyContent}
@@ -3712,7 +3725,12 @@ function TasksPage({ sse, focusRecord }) {
                         </select>
                     `}
                     <button class="btn" onClick=${() => setShowAddForm(!showAddForm)} title="Add task" style="font-weight:bold;">+ Add</button>
-                    <button class="btn" onClick=${() => loadTasks()} title="Refresh" aria-label="Refresh task board">↻</button>
+                    <button class="btn" onClick=${() => loadTasks()} title="Refresh" aria-label="Refresh task board">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                            <path d="M20 7v5h-5M4 17v-5h5M6.1 9a7 7 0 0111.7-2.6L20 8M4 16l2.2 1.6A7 7 0 0017.9 15"/>
+                        </svg>
+                    </button>
                 </div>
             </div>
             ${showAddForm && html`
@@ -4637,7 +4655,8 @@ function SearchPage({ initial, back, forget, sse }) {
                     <div class="wizard-modal" style="max-width:560px;">
                         <div class="wizard-header">
                             <h2>${domXfer.step === 'domains' ? 'Transfer domain ownership' : 'Select the new owner'}</h2>
-                            <button class="detail-close" onClick=${() => setDomXfer(null)}>×</button>
+                            <${CloseButton} label="Close domain ownership transfer"
+                                onClick=${() => setDomXfer(null)} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             ${domXfer.step === 'domains' ? html`
@@ -5092,7 +5111,7 @@ function SynapticLedgerModal({ onClose }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" style="max-width:620px;" role="dialog" aria-modal="true" aria-labelledby="ledger-setup-title">
                 <div class="wizard-header">
                     <h2 id="ledger-setup-title">Protect and recover your memories</h2>
-                    <button class="detail-close" onClick=${onClose} aria-label="Close encryption and recovery setup">×</button>
+                    <${CloseButton} label="Close encryption and recovery setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body">
                     <${SynapticLedger} />
@@ -6446,7 +6465,8 @@ function EmbeddingsSetupModal({ onClose, onDone }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="embedding-setup-title" style="max-width:560px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2 id="embedding-setup-title">Turn on smart memory</h2>
-                    <button class="detail-close" onClick=${requestClose} disabled=${busy} title=${busy ? 'Please wait — a task is running' : 'Close'} aria-label="Close smart memory setup">×</button>
+                    <${CloseButton} label="Close smart memory setup" onClick=${requestClose}
+                        disabled=${busy} title=${busy ? 'Please wait — a task is running' : 'Close'} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     ${loading && html`<p style="color:var(--text-dim);text-align:center;padding:24px;">Checking…</p>`}
@@ -6855,7 +6875,8 @@ function RerankerSetupModal({ onClose, onDone }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="reranker-setup-title" style="max-width:540px;">
                 <div class="wizard-header">
                     <h2 id="reranker-setup-title">Set up the reranker</h2>
-                    <button class="detail-close" onClick=${requestClose} disabled=${busy} title=${busy ? 'Please wait - setup is running' : 'Close'} aria-label="Close reranker setup">\u00D7</button>
+                    <${CloseButton} label="Close reranker setup" onClick=${requestClose}
+                        disabled=${busy} title=${busy ? 'Please wait - setup is running' : 'Close'} />
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${phase === 'check' && html`<p style="color:var(--text-dim);text-align:center;padding:20px;">Checking what's already in place\u2026</p>`}
@@ -7673,7 +7694,7 @@ function ImportPage({ sse }) {
     }
 
     return html`
-        <div class="import-page">
+        <div class="import-page" role="region" aria-label="Import memories" tabIndex="0">
             <div class="import-inner">
             <div class="import-header">
                 <h2>Import Memories</h2>
@@ -8577,7 +8598,7 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
             <div class="help-modal guide-modal" data-size=${textSize}>
                 <div class="help-modal-header">
                     <h2 id="guide-heading">CEREBRUM Guide</h2>
-                    <button class="detail-close" aria-label="Close guide" onClick=${handleDismiss}>×</button>
+                    <${CloseButton} label="Close guide" onClick=${handleDismiss} />
                 </div>
                 <select class="guide-picker" aria-label="Guide topic" value=${activeSection.key}
                         onChange=${e => setOpenSection(e.currentTarget.value)}>
@@ -8604,7 +8625,7 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
                                onChange=${(e) => setDontShow(e.target.checked)} />
                         Don't show again
                     </label>
-                    <button class="btn" style="background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600;"
+                    <button class="btn" style="background: var(--primary); color: var(--on-accent); border-color: var(--primary); font-weight: 600;"
                             onClick=${handleDismiss}>Got it</button>
                 </div>
             </div>
@@ -10634,7 +10655,7 @@ function AppV23AccessControl() {
                         <span>Active ordinary agents may live-read peer-exported domains by default unless explicitly denied. Remote Write is reserved and denied; Linked readers and messaging never enable it.</span>
                     `}
                 </div>
-                <div class="v23-access-legend" aria-label="Identity type legend">
+                <div class="v23-access-legend" role="group" aria-label="Identity type legend">
                     <span class="local"><i aria-hidden="true"></i>Local agent</span>
                     <span class="federated"><i aria-hidden="true"></i>Federated agent</span>
                 </div>
@@ -10662,7 +10683,7 @@ function AppV23AccessControl() {
             ${(reviewQueueOnly || activeAccessTab === 'agents') && html`
             <div class="v23-access-grid" id="access-panel-agents" role=${reviewQueueOnly ? undefined : 'tabpanel'}
                 aria-labelledby=${reviewQueueOnly ? undefined : 'access-tab-agents'}>
-                <div class="v23-agent-rail ${dragSourceGroupID ? 'remove-drop-ready' : ''}" aria-label="Local agents"
+                <div class="v23-agent-rail ${dragSourceGroupID ? 'remove-drop-ready' : ''}" role="group" aria-label="Local agents"
                     onDragOver=${e => {
                         if (readLocalDrag(e).sourceGroupID) e.preventDefault();
                     }}
@@ -12633,7 +12654,8 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
                     <div class="wizard-modal" style=${`max-width:${govNewOp === 'scope_action' ? '760px' : '520px'};`}>
                         <div class="wizard-header">
                             <h2>New Governance Proposal</h2>
-                            <button class="detail-close" onClick=${() => setShowGovModal(false)}>×</button>
+                            <${CloseButton} label="Close governance proposal"
+                                onClick=${() => setShowGovModal(false)} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             <div class="wizard-field">
@@ -12819,7 +12841,7 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
                                     <span style="display:flex;align-items:center;gap:6px;">
                                         <span class="agent-status-dot ${agent.status}"></span>
                                         ${agent.status}
-                                        <${HelpTip} text="Green = active, Yellow = pending setup, Red = offline, Gray = removed." />
+                                        <span class="help-tip-trigger" aria-hidden="true" title="Green = active, Yellow = pending setup, Red = offline, Gray = removed.">?</span>
                                     </span>
                                     ${agent.on_chain_height > 0 ? html`<span class="on-chain-badge" title="Registered on-chain at block ${agent.on_chain_height}">On-Chain</span>` : ''}
                                     <span>${agent.memory_count || 0} memories</span>
@@ -13134,7 +13156,8 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
                     <div class="wizard-modal" style="max-width:480px;">
                         <div class="wizard-header">
                             <h2>Choose the new owner</h2>
-                            <button class="detail-close" onClick=${() => setMergeTarget(null)}>×</button>
+                            <${CloseButton} label="Close new owner selection"
+                                onClick=${() => setMergeTarget(null)} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             <p style="color:var(--text-dim);margin-bottom:8px;">
@@ -13171,7 +13194,8 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
             ${showRotateConfirm && html`
                 <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) setShowRotateConfirm(null); }}>
                     <div class="wizard-modal" style="max-width:440px;">
-                        <div class="wizard-header"><h2>Rotate Agent Key</h2><button class="detail-close" onClick=${() => setShowRotateConfirm(null)}>×</button></div>
+                        <div class="wizard-header"><h2>Rotate Agent Key</h2><${CloseButton} label="Close agent key rotation"
+                            onClick=${() => setShowRotateConfirm(null)} /></div>
                         <div class="wizard-body" style="padding:20px;">
                             <p style="color:var(--text-dim);margin-bottom:16px;">
                                 This will generate a new Ed25519 identity key for <strong>${showRotateConfirm.name}</strong>.
@@ -13338,7 +13362,7 @@ function AddAgentWizard({ onClose, onCreated }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="registration-title">
                 <div class="wizard-header">
                     <h2 id="registration-title">Register a named agent</h2>
-                    <button class="detail-close" aria-label="Close registration" onClick=${onClose}>×</button>
+                    <${CloseButton} label="Close registration" onClick=${onClose} />
                 </div>
                 <div class="wizard-body">
                     <div class="wizard-stepper">
@@ -13689,7 +13713,7 @@ ${runCommand}`;
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="chatgpt-tunnel-title" style="max-width:720px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
 					<h2 id="chatgpt-tunnel-title">Connect ChatGPT Work</h2>
-                    <button class="detail-close" onClick=${onClose} aria-label="Close ChatGPT connection setup">×</button>
+                    <${CloseButton} label="Close ChatGPT connection setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     <div style="display:flex;align-items:flex-start;gap:12px;background:var(--success-tint);border:1px solid rgba(16,185,129,0.28);border-radius:8px;padding:14px;margin-bottom:16px;">
@@ -13955,7 +13979,8 @@ function RemoteAccessWizard({ agents, onClose, target }) {
             <div class="wizard-modal" style="max-width:680px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2>${forChatGPT ? 'Connect to ChatGPT' : 'Set up remote access'} — Step ${step} of 7</h2>
-                    <button class="detail-close" onClick=${onClose}>×</button>
+                    <${CloseButton} label=${`Close ${forChatGPT ? 'ChatGPT' : 'remote access'} setup`}
+                        onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;">
                     ${error && html`<div class="import-error" style="margin-bottom:12px;">${error}</div>`}
@@ -14233,7 +14258,7 @@ function CursorSetupPanel({ agents, onClose }) {
             <div class="wizard-modal" style="max-width:620px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2>Connect to Cursor / Cline / Claude Desktop</h2>
-                    <button class="detail-close" onClick=${onClose}>×</button>
+                    <${CloseButton} label="Close local AI tool setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     <div class="summary-card" style="padding:14px;margin-bottom:14px;">
@@ -14771,7 +14796,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
                 <div class="wizard-header">
                     <h2 id="connect-tool-title">Connect an AI tool</h2>
                     <${ExplorerLock} className="btn" />
-                    <button class="detail-close" onClick=${onClose} aria-label="Close AI tool setup">×</button>
+                    <${CloseButton} label="Close AI tool setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     ${view === 'branch' && html`
@@ -15065,7 +15090,7 @@ function NetworkJoinGuestPanel({ onClose }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="join-network-title" style="max-width:560px;">
                 <div class="wizard-header">
                     <h2 id="join-network-title">Join a SAGE network</h2>
-                    <button class="detail-close" onClick=${closeJoin} aria-label="Close network join setup">×</button>
+                    <${CloseButton} label="Close network join setup" onClick=${closeJoin} />
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${!sas && html`
@@ -15240,7 +15265,8 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" style="max-width:560px;" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
                 <div class="wizard-header">
                     <h2 id="onboarding-title">${titles[step]}</h2>
-                    <button class="detail-close" onClick=${finish} title="Close - you can rerun this from Settings > Maintenance" aria-label="Close setup">×</button>
+                    <${CloseButton} label="Close setup" onClick=${finish}
+                        title="Close - you can rerun this from Settings > Maintenance" />
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${step === 0 && html`
@@ -15699,17 +15725,11 @@ function OverviewPage({ sse }) {
     }, []);
 
     // ---- tone tokens + small render helpers ----
-    const TONE = {
-        healthy:  { bg: 'rgba(16,185,129,0.15)', fg: '#10b981' },
-        degraded: { bg: 'rgba(245,158,11,0.15)', fg: '#f59e0b' },
-        limited:  { bg: 'rgba(245,158,11,0.15)', fg: '#f59e0b' }, // amber like degraded, but a capability note, not a node fault
-        danger:   { bg: 'rgba(239,68,68,0.15)',  fg: '#ef4444' },
-        neutral:  { bg: 'rgba(107,114,128,0.15)', fg: '#9ca3af' },
-    };
     const pill = (tone, text) => {
-        const t = TONE[tone] || TONE.neutral;
-        return html`<span style=${`display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;padding:3px 10px;border-radius:999px;background:${t.bg};color:${t.fg};`}>
-            <span style=${`width:7px;height:7px;border-radius:50%;background:${t.fg};`}></span>${text}</span>`;
+        const safeTone = ['healthy', 'degraded', 'limited', 'danger', 'neutral'].includes(tone)
+            ? tone : 'neutral';
+        return html`<span class=${`status-pill ${safeTone}`}>
+            <i aria-hidden="true"></i>${text}</span>`;
     };
     const tile = (value, label, opts = {}) => {
         const s = [];
@@ -15781,13 +15801,13 @@ function OverviewPage({ sse }) {
         else chainTone = 'healthy';
     }
     const chainTiles = [
-        tile(chain ? Number(chain.block_height || 0).toLocaleString() : '--', 'Block height', { color: '#10b981', title: 'Total blocks committed to the chain.' }),
+        tile(chain ? Number(chain.block_height || 0).toLocaleString() : '--', 'Block height', { color: 'var(--success)', title: 'Total blocks committed to the chain.' }),
         tile(fmtAge(blockElapsed), 'Last block age', { title: 'Time since the last committed block.', sub: chainIdle ? 'idle - not a stall' : '' }),
-        tile(chain ? (chain.catching_up ? 'Catching up' : 'In sync') : '--', 'Sync state', { small: true, color: chain ? (chain.catching_up ? '#f59e0b' : '#10b981') : undefined }),
-        tile(appVerShown, 'App version', { small: true, color: appVerTone === 'healthy' ? '#10b981' : (appVerTone === 'degraded' ? '#f59e0b' : undefined), title: 'CometBFT app protocol version. Green when current (26).' }),
+        tile(chain ? (chain.catching_up ? 'Catching up' : 'In sync') : '--', 'Sync state', { small: true, color: chain ? (chain.catching_up ? 'var(--warning)' : 'var(--success)') : undefined }),
+        tile(appVerShown, 'App version', { small: true, color: appVerTone === 'healthy' ? 'var(--success)' : (appVerTone === 'degraded' ? 'var(--warning)' : undefined), title: 'CometBFT app protocol version. Green when current (26).' }),
         tile(chainIdle ? 'Idle' : (blockRate ? blockRate.toFixed(1) + 's' : '--'), 'Block rate', { small: chainIdle, title: 'Seconds per block, derived client-side from height deltas.' }),
         tile(uptimeDisplay, 'Node uptime', { small: true, title: 'Time since this node process started.' }),
-        tile(chain && chain.mempool_txs != null ? chain.mempool_txs : '--', 'Pending transactions', { color: mempoolHot ? '#f59e0b' : undefined, title: 'Unconfirmed transactions waiting in the mempool. Amber above 50 signals a backlog.' }),
+        tile(chain && chain.mempool_txs != null ? chain.mempool_txs : '--', 'Pending transactions', { color: mempoolHot ? 'var(--warning)' : undefined, title: 'Unconfirmed transactions waiting in the mempool. Amber above 50 signals a backlog.' }),
         tile(chain?.app_hash ? chain.app_hash.slice(0, 10) : '--', 'State fingerprint', { small: true, title: chain?.app_hash || 'Short prefix of the app hash (consensus state root).' }),
     ];
 
@@ -15818,12 +15838,12 @@ function OverviewPage({ sse }) {
         (new Date(b.last_seen || 0).getTime() - new Date(a.last_seen || 0).getTime()));
     const mostActive = rankedAgents[0] || null;
     const topAgents = rankedAgents.slice(0, 5);
-    const dotColor = (a) => { const ms = agentAge(a); return ms < 5 * 60 * 1000 ? '#10b981' : (ms < 60 * 60 * 1000 ? '#f59e0b' : '#6b7280'); };
+    const dotColor = (a) => { const ms = agentAge(a); return ms < 5 * 60 * 1000 ? 'var(--success)' : (ms < 60 * 60 * 1000 ? 'var(--warning)' : 'var(--text-muted)'); };
     let agentTone = 'neutral';
     if (agents.length) agentTone = online > 0 ? 'healthy' : 'neutral';
     const agentTiles = [
-        tile(agents.length ? online : '--', 'Agents online', { color: '#10b981', title: 'Agents seen in the last 5 minutes.' }),
-        tile(agents.length ? offline : '--', 'Agents offline', { color: '#6b7280', title: 'Agents not seen for over 60 minutes.' }),
+        tile(agents.length ? online : '--', 'Agents online', { color: 'var(--success)', title: 'Agents seen in the last 5 minutes.' }),
+        tile(agents.length ? offline : '--', 'Agents offline', { color: 'var(--text-muted)', title: 'Agents not seen for over 60 minutes.' }),
         tile(storedMem != null ? Number(storedMem).toLocaleString() : '--', 'Stored memories', { title: 'Total memories stored on this node.' }),
         tile(mostActive ? (mostActive.name || (mostActive.agent_id || '').slice(0, 8)) : '--', 'Most active agent', { small: true, sub: mostActive ? (mostActive.memory_count || 0) + ' memories' : '', title: 'Agent holding the most memories.' }),
     ];
@@ -15856,10 +15876,10 @@ function OverviewPage({ sse }) {
     else embTone = emb.online ? 'healthy' : 'degraded';
     const embTiles = [
         tile(emb.displayName || '--', 'Provider', { small: true, title: emb.label || '' }),
-        tile(emb.online ? 'Online' : 'Offline', 'Runtime state', { small: true, color: emb.online ? '#10b981' : '#ef4444' }),
+        tile(emb.online ? 'Online' : 'Offline', 'Runtime state', { small: true, color: emb.online ? 'var(--success)' : 'var(--danger-text)' }),
         tile(health?.embedder?.model || '--', 'Model', { small: true }),
         tile(health?.embedder?.dimension || '--', 'Vector dimensions', { title: 'Embedding vector width.' }),
-        tile(rrText, 'Reranker', { small: true, color: rrOn ? '#10b981' : '#6b7280', title: (rr && rr.url) ? rr.url : 'Cross-encoder reranker over recall candidates.' }),
+        tile(rrText, 'Reranker', { small: true, color: rrOn ? 'var(--success)' : 'var(--text-muted)', title: (rr && rr.url) ? rr.url : 'Cross-encoder reranker over recall candidates.' }),
     ];
 
     // ---- overall node banner (worst section wins) ----
@@ -16554,9 +16574,9 @@ function App() {
                     </button>
                 `}
                 <div class="text-size-toggle" title="Text size" role="group" aria-label="Text size">
-                    <button class="text-size-btn sz-s ${textSize === 'small' ? 'active' : ''}" aria-label="Small text" aria-pressed=${textSize === 'small'} onClick=${() => changeTextSize('small')}>A</button>
-                    <button class="text-size-btn sz-m ${textSize === 'medium' ? 'active' : ''}" aria-label="Medium text" aria-pressed=${textSize === 'medium'} onClick=${() => changeTextSize('medium')}>A</button>
-                    <button class="text-size-btn sz-l ${textSize === 'large' ? 'active' : ''}" aria-label="Large text" aria-pressed=${textSize === 'large'} onClick=${() => changeTextSize('large')}>A</button>
+                    <button class="text-size-btn sz-s ${textSize === 'small' ? 'active' : ''}" aria-label="Small text" aria-pressed=${textSize === 'small'} onClick=${() => changeTextSize('small')}></button>
+                    <button class="text-size-btn sz-m ${textSize === 'medium' ? 'active' : ''}" aria-label="Medium text" aria-pressed=${textSize === 'medium'} onClick=${() => changeTextSize('medium')}></button>
+                    <button class="text-size-btn sz-l ${textSize === 'large' ? 'active' : ''}" aria-label="Large text" aria-pressed=${textSize === 'large'} onClick=${() => changeTextSize('large')}></button>
                 </div>
                 <button class="theme-toggle" title=${theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'} aria-label=${theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'} onClick=${() => changeTheme(theme === 'light' ? 'dark' : 'light')}>
                     ${theme === 'light'

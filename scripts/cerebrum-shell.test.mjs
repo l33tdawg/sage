@@ -709,7 +709,7 @@ test('first-run onboarding offers a real create-or-join decision', () => {
         'choosing sharing must still leave an obvious way to finish without sharing now');
     assert.match(onboarding, /role="dialog" aria-modal="true" aria-labelledby="onboarding-title"/);
     assert.match(onboarding, /ref=\$\{dialogRef\} tabIndex="-1"/);
-    assert.match(onboarding, /aria-label="Close setup"/);
+    assert.match(onboarding, /<\$\{CloseButton\} label="Close setup"/);
     assert.match(guestJoin, /Your stored memories are kept/,
         'the destructive-action warning must say what remains safe');
     assert.match(guestJoin, /export a backup from <em>Settings → Maintenance<\/em> first/,
@@ -751,7 +751,7 @@ test('onboarding setup dialogs own and restore keyboard focus', () => {
         assert.match(source, /ref=\$\{dialogRef\} tabIndex="-1"/);
     }
     assert.match(join, /aria-labelledby="join-network-title"/);
-    assert.match(join, /aria-label="Close network join setup"/);
+    assert.match(join, /<\$\{CloseButton\} label="Close network join setup"/);
 });
 
 test('recovery-key backup confirmation is durable and explicit', () => {
@@ -779,7 +779,7 @@ test('recovery-key backup confirmation is durable and explicit', () => {
     assert.doesNotMatch(ledger, /<span class="label">Vault<\/span>/,
         'the normal security view must not lead with an internal vault path');
     assert.match(appSource, /aria-labelledby="ledger-setup-title"/);
-    assert.match(appSource, /aria-label="Close encryption and recovery setup"/);
+    assert.match(appSource, /<\$\{CloseButton\} label="Close encryption and recovery setup"/);
 });
 
 test('recovery-key transition restores keyboard and screen-reader context', () => {

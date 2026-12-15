@@ -340,18 +340,25 @@ export function ExplorerActivity({ sse, snapshot, inspect, checkRoster, paused }
         summary.current.focus();
       }
     }}>
-    <button type="button" class="mx-live-toggle" ref=${summary}
-      aria-expanded=${expanded} aria-controls="mx-live-log" onClick=${toggle} aria-label=${held ? "Live activity · Display paused" : stateLabel}>
-      <span class="mx-live-state" data-online=${online}>
-        <i key=${latest?.sequence} class=${latest && !held ? "mx-live-pulse" : ""}></i>
-        ${stateLabel}
-      </span>
-      <span class="mx-live-latest">${latest ? describe(latest) : online ? "Waiting for events" : "Waiting for a connection"}</span>
+    <div class="mx-live-bar" onClick=${toggle}>
+      <button type="button" class="mx-live-toggle" ref=${summary}
+        aria-expanded=${expanded} aria-controls="mx-live-log" aria-describedby="mx-live-latest"
+        onClick=${e => { e.stopPropagation(); toggle(); }}
+        aria-label=${held ? "Live activity · Display paused" : stateLabel}>
+        <span class="mx-live-state" data-online=${online}>
+          <i key=${latest?.sequence} class=${latest && !held ? "mx-live-pulse" : ""}></i>
+          ${stateLabel}
+        </span>
+      </button>
+      <span id="mx-live-latest" class="mx-live-latest">${latest ? describe(latest) : online ? "Waiting for events" : "Waiting for a connection"}</span>
       <span class="mx-live-tape" aria-hidden="true">
         ${events.slice(0, 24).reverse().map(e => html`<i key=${e.sequence} data-kind=${e.group}></i>`)}
       </span>
-      <span aria-hidden="true" class="mx-live-arrow">⌄</span>
-    </button>
+      <svg aria-hidden="true" class="mx-live-arrow" width="16" height="16" viewBox="0 0 24 24"
+        fill="none" stroke="currentColor" stroke-width="2" focusable="false">
+        <polyline points="6 9 12 15 18 9"></polyline>
+      </svg>
+    </div>
     <div class="mx-live-body" id="mx-live-log" hidden=${!expanded}>
       <div class="mx-row">
         <select aria-label="Filter live activity" value=${filter} onChange=${e => { selectMethod(""); choose(e.currentTarget.value); }}>

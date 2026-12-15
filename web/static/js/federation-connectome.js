@@ -810,8 +810,29 @@ export function FederationConnectome({ Tour, Evidence, LocalMessages, sse, conne
             </div>`}
             <div class="fc-map-tools">
                 ${spatial && [-1,1].map(step => html`<button class="btn" aria-label=${step < 0 ? "Rotate left" : "Rotate right"}
-                    onClick=${() => setAngle(a => ({ ...a, yaw:a.yaw + step*Math.PI/8 }))}>${step < 0 ? '↶' : '↷'}</button>`)}
-                <button class="btn" aria-pressed=${motionOn && !reducedMotion} disabled=${reducedMotion} title="Decorative movement; pauses over an agent, during keyboard inspection, or while dragging. It does not indicate agent presence." onClick=${() => setMotionOn(value => !value)}>${reducedMotion ? 'Reduced motion' : motionOn ? 'Pause motion' : 'Resume motion'}</button><button class="btn" aria-label="Zoom in" onClick=${() => setCamera(c => ({ ...c, zoom: Math.min(2.5,c.zoom + .2) }))}>+</button><button class="btn" aria-label="Zoom out" onClick=${() => setCamera(c => ({ ...c, zoom: Math.max(.5,c.zoom - .2) }))}>−</button><button class="btn" onClick=${fit}>Fit view</button></div><div class="fc-map-hint">${spatial ? center ? 'Click empty space to pull back' : 'Drag to rotate · select a network to fly in' : 'Drag space to pan · select a dot to inspect an agent'}</div></div>` : html`<div class="fc-list">${nodes.filter(nodeVisible).map(node => html`<section key=${node.id}><button class="fc-list-node" onClick=${e => inspectList(e, node)}>${node.name}<small>${node.state}${!node.known ? " · Directory unavailable" : ""}</small></button>${filterFederationAgents(node.loadedAgents,nodeMatches(node) ? '' : query).map(agent => html`<button class="fc-list-agent" key=${agent.agent_id} onClick=${e => inspectList(e, node, agent)}><strong>${agentLabel(agent)}</strong><small>${access(node,agent)}</small></button>`)}</section>`)}</div>`}
+                    onClick=${() => setAngle(a => ({ ...a, yaw:a.yaw + step*Math.PI/8 }))}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                        <path d=${step < 0 ? "M8 5l-4 4 4 4M4 9h10a6 6 0 010 12" : "M16 5l4 4-4 4M20 9H10a6 6 0 000 12"} />
+                    </svg>
+                </button>`)}
+                <button class="btn" aria-pressed=${motionOn && !reducedMotion} disabled=${reducedMotion}
+                    title="Decorative movement; pauses over an agent, during keyboard inspection, or while dragging. It does not indicate agent presence."
+                    onClick=${() => setMotionOn(value => !value)}>${reducedMotion ? 'Reduced motion' : motionOn ? 'Pause motion' : 'Resume motion'}</button>
+                <button class="btn" aria-label="Zoom in" onClick=${() => setCamera(c => ({ ...c, zoom: Math.min(2.5,c.zoom + .2) }))}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                        <path d="M12 5v14M5 12h14" />
+                    </svg>
+                </button>
+                <button class="btn" aria-label="Zoom out" onClick=${() => setCamera(c => ({ ...c, zoom: Math.max(.5,c.zoom - .2) }))}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                        <path d="M5 12h14" />
+                    </svg>
+                </button>
+                <button class="btn" onClick=${fit}>Fit view</button>
+            </div><div class="fc-map-hint">${spatial ? center ? 'Click empty space to pull back' : 'Drag to rotate · select a network to fly in' : 'Drag space to pan · select a dot to inspect an agent'}</div></div>` : html`<div class="fc-list">${nodes.filter(nodeVisible).map(node => html`<section key=${node.id}><button class="fc-list-node" onClick=${e => inspectList(e, node)}>${node.name}<small>${node.state}${!node.known ? " · Directory unavailable" : ""}</small></button>${filterFederationAgents(node.loadedAgents,nodeMatches(node) ? '' : query).map(agent => html`<button class="fc-list-agent" key=${agent.agent_id} onClick=${e => inspectList(e, node, agent)}><strong>${agentLabel(agent)}</strong><small>${access(node,agent)}</small></button>`)}</section>`)}</div>`}
         ${view === 'graph' && html`<div class="fc-legend"><span>● Agent</span><span>─ Trusted connection</span><span>┄ Allowed messaging on selection</span><span>Short pulse = queued or failed</span><span>Full trail = delivered or received</span><span>Ring = successful check</span><span>Drift is decorative</span></div>`}
         <div class="fc-pagination">${nodes.filter(n => n.grant?.next_cursor || (n.local ? cursors[connectionKey(localChain, sourcePeer?.conn)]?.local : cursors[connectionKey(localChain, n.conn)]?.remote)).map(n => html`<div key=${n.id}><span>${n.name}</span><button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote','')}>First agents</button>${n.grant?.next_cursor && html`<button class="btn btn-sm" onClick=${() => navigate(n,n.local ? 'local':'remote',n.grant.next_cursor)}>Next agents</button>`}</div>`)}
             ${connections.length > pageSize && html`<button class="btn" disabled=${activePage === 0} onClick=${() => { setPage(activePage-1);setSelection(null); }}>Previous nodes</button><span>Node page ${activePage+1}</span><button class="btn" disabled=${(activePage+1)*pageSize>=connections.length} onClick=${() => {setPage(activePage+1);setSelection(null);}}>Next nodes</button>`}</div>
