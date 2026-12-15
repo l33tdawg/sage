@@ -108,7 +108,10 @@ and capture is active, then the existing 250/500-record
 [`atlas-profile.js`](../../web/testdata/atlas-profile.js) sequence runs. Each
 interaction records host wall-clock start and end; `--presented` attributes
 captured changed frames to those six windows and fails if median FPS is below
-55 or any gap exceeds 100 ms.
+55 or any gap exceeds 100 ms. New reports also retain each interaction's raw
+`frameOffsetsMs` array, allowing the nine-budget evaluator to recompute FPS
+and >100 ms gaps independently; the historical reports below predate that
+field and must be rerun before they can serve as qualification evidence.
 
 **December 15, 2026 · harness `a6a79c10` · standalone arm64 profiling app
 built from `a9062fe6` with checkout UI** · Apple M5 Max, 128 GiB, macOS 27.2.1

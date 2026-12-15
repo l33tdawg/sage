@@ -129,6 +129,7 @@ function summarizePresented(metrics, text) {
       over100: gaps.filter((gap) => gap > 100).length,
       tailMs: rows.length ? round(end - rows.at(-1).wall_ms) : null,
       windowMs: round(end - start),
+      frameOffsetsMs: rows.map((row) => round(row.wall_ms - start, 6)),
     };
   }
   const sortedGaps = allGaps.toSorted((a, b) => a - b);

@@ -1305,6 +1305,36 @@ This supports the RSS and settled-idle rows but does not close the full
 nine-budget performance gate, installed notarized measurements, or
 representative-store evidence.
 
+**Nine-budget qualification evaluator (December 16, 2026).**
+`scripts/evaluate-native-shell-macos-performance.py` evaluates a qualification
+directory containing at least three complete runs against all nine v12
+performance budgets. Each run binds raw process samples, the matching sustained
+report, 20-sample background and minimized focus measurements, recovery
+`startingMs`/`lossToHelpMs` samples, the returning-profile
+`readyToMapUpperMs`, six matched WKWebView/Chromium navigation runs, and raw
+presented-frame offsets. The evaluator recomputes RSS/CPU/FPS percentiles,
+paired native overhead, cold recovery paint and daemon-loss recovery time from
+the raw data and hashes every input file into its verification receipt.
+
+The qualification manifest must declare the exact version, native host
+architecture, named baseline machine, GPU/os metadata and shell/daemon SHA-256
+bindings. When a previous release baseline is supplied, every measure is
+compared against it; a regression over 10% fails closed unless the manifest
+carries an explicit disposition for that exact metric. With no prior published
+native baseline, the manifest must record that reason honestly and the absolute
+budgets apply. A measured breach still writes the receipt, with the failed
+metric and observed value, before exiting non-zero.
+
+`web/testdata/atlas-native.mjs --presented` now also retains each interaction's
+raw `frameOffsetsMs` array so the FPS and >100 ms gap results are independently
+recomputable. The Python contract suite drives a passing three-run fixture, a
+failure for each budget, missing/symlinked/traversal evidence, version/arch/
+baseline mismatches, tampered summaries, and baseline-regression disposition
+handling. This enforces the nine budgets when a real qualification bundle is
+assembled; it does not turn the current rehearsals into a pass. A complete
+raw bundle for the exact signed candidate is still missing, and minimized warm
+focus remains above its 500 ms budget pending product disposition.
+
 ### Warm window focus
 
 On an unlocked Mac with Accessibility already enabled for the runner, use

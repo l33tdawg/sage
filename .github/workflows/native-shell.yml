@@ -22,6 +22,8 @@ on:
       - "scripts/package-macos-offline-pack.test.sh"
       - "scripts/macos-offline-pack-pins.json"
       - "scripts/offline-pack-pins.test.mjs"
+      - "scripts/evaluate-native-shell-macos-performance.py"
+      - "scripts/evaluate-native-shell-macos-performance.test.py"
       - "scripts/verify-macos-offline-pack.sh"
       - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
@@ -77,6 +79,8 @@ on:
       - "scripts/package-macos-offline-pack.test.sh"
       - "scripts/macos-offline-pack-pins.json"
       - "scripts/offline-pack-pins.test.mjs"
+      - "scripts/evaluate-native-shell-macos-performance.py"
+      - "scripts/evaluate-native-shell-macos-performance.test.py"
       - "scripts/verify-macos-offline-pack.sh"
       - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
@@ -379,6 +383,7 @@ jobs:
           node --test scripts/offline-pack-pins.test.mjs
           node --test scripts/native-shell-production.test.mjs
           python3 scripts/verify-native-shell-macos-promotion.test.py
+          python3 scripts/evaluate-native-shell-macos-performance.test.py
           scripts/verify-native-shell-bundle.test.sh
           scripts/verify-macos-offline-pack.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh
