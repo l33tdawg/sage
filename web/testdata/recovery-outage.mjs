@@ -1,5 +1,6 @@
 // Only run against the instrumented, disposable macOS build.
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
   chmod,
@@ -27,6 +28,7 @@ const incompatible = scenario === "incompatible";
 const locked = scenario === "locked";
 const draining = scenario === "draining";
 const dashboardDelayed = scenario === "dashboard-delayed";
+const realLocked = scenario === "real-locked";
 if (
   !dockFirst &&
   !shellFirst &&
@@ -37,6 +39,7 @@ if (
   !locked &&
   !draining &&
   !dashboardDelayed &&
+  !realLocked &&
   !["automatic", "stop", "exhaust", "handoff", "coordinated"].includes(
     scenario,
   )
@@ -75,6 +78,7 @@ const sockets = [],
 let fakeControl;
 let fakeControlRequests = 0;
 let blackHole;
+let setupDaemon;
 const controller = new AbortController();
 const stopped = Promise.withResolvers();
 stopped.promise.catch(() => {});
@@ -232,6 +236,50 @@ sock.close()`,
       });
     }
   }
+  if (realLocked) {
+    const setupStart = performance.now();
+    setupDaemon = spawn(daemon, ["serve"], {
+      env,
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    setupDaemon.stderr.on("data", () => {});
+    setupDaemon.once("error", stopped.reject);
+    await Promise.race([
+      observeReady(home, "http://" + rest, setupStart, controller.signal),
+      stopped.promise,
+    ]);
+    const passphrase = randomBytes(24).toString("hex");
+    const origin = "http://" + rest;
+    const enabled = await fetch(
+      origin + "/v1/dashboard/settings/ledger/enable",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin,
+          "sec-fetch-site": "same-origin",
+        },
+        body: JSON.stringify({ passphrase }),
+        signal: controller.signal,
+      },
+    );
+    if (!enabled.ok)
+      throw Error(
+        `Enable isolated vault failed (${enabled.status}): ${await enabled.text()}`,
+      );
+    const result = await enabled.json();
+    if (!result.ok || !result.recovery_key)
+      throw Error("Isolated vault enablement did not return a recovery key");
+    const auth = await fetch(origin + "/v1/dashboard/auth/check", {
+      signal: controller.signal,
+    });
+    const state = await auth.json();
+    if (!state.auth_required || state.authenticated)
+      throw Error("Enabled vault did not require a fresh session");
+    await stop(setupDaemon);
+    setupDaemon = null;
+  }
   if (interruptedStartup) {
     await writeFile(home + "/preserve.sentinel", "interrupted-startup\n");
   }
@@ -284,6 +332,7 @@ sock.close()`,
       "slow-start",
       "draining",
       "dashboard-delayed",
+      "locked-vault",
     ].map((name) => [name, Promise.withResolvers()]),
   );
   process.once("SIGINT", cancel);
@@ -384,6 +433,22 @@ sock.close()`,
       "interrupted-startup\n"
     )
       throw Error("Interrupted startup changed the data directory");
+  } else if (realLocked) {
+    const initial = await Promise.race([ready(start), stopped.promise]);
+    const shown = await wait("locked-vault");
+    const pid = onlyChild();
+    const auth = await fetch("http://" + rest + "/v1/dashboard/auth/check", {
+      signal: controller.signal,
+    });
+    const state = await auth.json();
+    if (!state.auth_required || state.authenticated)
+      throw Error("Native shell did not reach the real locked vault");
+    await Promise.race([delay(3000), stopped.promise]);
+    if (onlyChild() !== pid || last !== "locked-vault")
+      throw Error("Locked vault state changed or launched a duplicate daemon");
+    measurements.readyMs = Math.ceil(initial.observed - start);
+    measurements.lockedScreenMs = Math.ceil(shown - start);
+    measurements.interruptions = [];
   } else {
     const initial = await Promise.race([ready(start), stopped.promise]);
     measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
@@ -514,10 +579,16 @@ sock.close()`,
     locked: 0,
     draining: 0,
     "dashboard-delayed": 0,
+    "real-locked": 1,
   };
   if (measurements.launches !== expectedLaunches[scenario])
     throw Error("Unexpected shell launch count");
-  if (!dockFirst && !fakeView && measurements.startingMs === undefined)
+  if (
+    !dockFirst &&
+    !fakeView &&
+    !realLocked &&
+    measurements.startingMs === undefined
+  )
     throw Error("Missing initial recovery observation");
   if (
     scenario !== "stop" &&
@@ -528,6 +599,7 @@ sock.close()`,
   controller.abort();
   clearTimeout(timer);
   for (const s of sockets) if (s.listening) s.close();
+  if (setupDaemon) await stop(setupDaemon).catch(() => {});
   for (const child of groups) if (child.pid) await stop(child);
   if (blackHole?.listening) {
     blackHole.closeAllConnections?.();

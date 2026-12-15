@@ -89,6 +89,18 @@ function observe() {
     let switched = false,
       closed = false;
     function check() {
+      const lockInput = document.querySelector("#login-passphrase");
+      const lockTitle = [...document.querySelectorAll(".login-title")].find(
+        (el) => el.textContent.trim() === "SAGE is Encrypted",
+      );
+      if (
+        visible("#login-passphrase") &&
+        lockTitle &&
+        document.activeElement === lockInput
+      ) {
+        report("locked-vault");
+        return;
+      }
       if (returnedToSettings && visible(".settings-tab")) {
         report("settings");
         location.hash = "#/explore";
@@ -174,6 +186,7 @@ await writeFile(
           "PROFILE:locked" | "PROFILE:draining" | "PROFILE:failed" |
           "PROFILE:unavailable" | "PROFILE:retrying" | "PROFILE:exhausted" |
           "PROFILE:version-mismatch" | "PROFILE:incompatible" |
+          "PROFILE:locked-vault" |
           "PROFILE:explorer" | "PROFILE:restored" => println!("{}", title),
           _ => (),
       }
