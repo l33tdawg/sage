@@ -11,6 +11,16 @@
 # internet sockets from launch through settle. WebKit XPC processes do not
 # inherit the shell profile and are outside the socket sampler; if
 # sandbox-exec is unavailable, the run records that it used sampling only.
+#
+# Optional real model-backed verification (both paths required together):
+#   SAGE_OFFLINE_EMBED_GGUF=/path/nomic-embed-text.gguf
+#   SAGE_OFFLINE_RERANK_GGUF=/path/bge-reranker-v2-m3-Q8_0.gguf
+#   SAGE_OFFLINE_LLAMA_SERVER=/path/to/llama-server
+# The same Seatbelt policy wraps two disposable loopback llama-server processes,
+# and the staged daemon uses semantic embedding, hybrid recall and reranking.
+# Optional SAGE_OFFLINE_EMBED_SHA256 / SAGE_OFFLINE_RERANK_SHA256 pin the
+# supplied weight files. This mode never downloads or writes model files.
+#
 # Written for bash 3.2 so it runs against the system bash on an Apple runner.
 set -euo pipefail
 
@@ -30,6 +40,39 @@ if [ ! -d "${BUNDLE_ROOT}" ]; then
   exit 1
 fi
 BUNDLE_ROOT=$(cd "${BUNDLE_ROOT}" && pwd -P)
+
+MODEL_BACKED=false
+OFFLINE_EMBED_MODEL=""
+OFFLINE_RERANK_MODEL=""
+OFFLINE_LLAMA_SERVER=""
+if [ -n "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -n "${SAGE_OFFLINE_RERANK_GGUF:-}" ]; then
+  if [ -z "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -z "${SAGE_OFFLINE_RERANK_GGUF:-}" ]; then
+    echo "set both SAGE_OFFLINE_EMBED_GGUF and SAGE_OFFLINE_RERANK_GGUF for model-backed offline verification" >&2
+    exit 2
+  fi
+  OFFLINE_EMBED_MODEL=${SAGE_OFFLINE_EMBED_GGUF}
+  OFFLINE_RERANK_MODEL=${SAGE_OFFLINE_RERANK_GGUF}
+  OFFLINE_LLAMA_SERVER=${SAGE_OFFLINE_LLAMA_SERVER:-}
+  if [ -z "${OFFLINE_LLAMA_SERVER}" ]; then
+    OFFLINE_LLAMA_SERVER=$(command -v llama-server 2>/dev/null || true)
+  fi
+  case "${OFFLINE_LLAMA_SERVER}" in
+    /*) ;;
+    *)
+      echo "SAGE_OFFLINE_LLAMA_SERVER must be an absolute path to llama-server" >&2
+      exit 2
+      ;;
+  esac
+  if [ ! -x "${OFFLINE_LLAMA_SERVER}" ]; then
+    echo "llama-server is not executable: ${OFFLINE_LLAMA_SERVER}" >&2
+    exit 2
+  fi
+  if [ ! -f "${OFFLINE_EMBED_MODEL}" ] || [ ! -f "${OFFLINE_RERANK_MODEL}" ]; then
+    echo "model-backed offline verification requires both local GGUF files" >&2
+    exit 2
+  fi
+  MODEL_BACKED=true
+fi
 
 list_matches() {
   local dir=$1
@@ -87,6 +130,24 @@ mkdir -p "${SAGE_SMOKE_HOME}" "${DIAGNOSTICS}"
 
 TRACKED_PIDS=""
 SAMPLER_PID=""
+EMBED_SERVER_PID=""
+RERANK_SERVER_PID=""
+LLAMA_SERVER_SHA256=""
+EMBED_MODEL_SHA256=""
+RERANK_MODEL_SHA256=""
+if [ "${MODEL_BACKED:-false}" = true ]; then
+  LLAMA_SERVER_SHA256=$(shasum -a 256 "${OFFLINE_LLAMA_SERVER}" | cut -d ' ' -f1)
+  EMBED_MODEL_SHA256=$(shasum -a 256 "${OFFLINE_EMBED_MODEL}" | cut -d ' ' -f1)
+  RERANK_MODEL_SHA256=$(shasum -a 256 "${OFFLINE_RERANK_MODEL}" | cut -d ' ' -f1)
+  if [ -n "${SAGE_OFFLINE_EMBED_SHA256:-}" ] && [ "${EMBED_MODEL_SHA256}" != "${SAGE_OFFLINE_EMBED_SHA256}" ]; then
+    echo "embedding model sha256 mismatch: got ${EMBED_MODEL_SHA256}, expected ${SAGE_OFFLINE_EMBED_SHA256}" >&2
+    exit 1
+  fi
+  if [ -n "${SAGE_OFFLINE_RERANK_SHA256:-}" ] && [ "${RERANK_MODEL_SHA256}" != "${SAGE_OFFLINE_RERANK_SHA256}" ]; then
+    echo "reranker model sha256 mismatch: got ${RERANK_MODEL_SHA256}, expected ${SAGE_OFFLINE_RERANK_SHA256}" >&2
+    exit 1
+  fi
+fi
 
 track_pid() {
   case " ${TRACKED_PIDS} " in
@@ -194,12 +255,12 @@ cleanup() {
 trap 'cleanup $?' EXIT
 trap 'exit 130' INT TERM
 
-read -r REST_PORT RPC_PORT P2P_PORT TLS_PORT < <(python3 - <<'PY'
+read -r REST_PORT RPC_PORT P2P_PORT TLS_PORT EMBED_PORT RERANK_PORT < <(python3 - <<'PY'
 import socket
 
 sockets = []
 try:
-    for _ in range(4):
+    for _ in range(6):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
         sockets.append(listener)
@@ -291,18 +352,64 @@ raise SystemExit(f"timed out waiting for an offline-renderable SSCP status: {las
 PY
 }
 
-run_offline_workflow() {
-  local stage=$1 state=$2
-  python3 - "${EXPECTED_UI_ORIGIN}" "${stage}" "${state}" <<'PY'
+wait_for_model_ready() {
+  local port=$1 label=$2 log=$3
+  python3 - "${port}" "${label}" "${log}" <<'PY'
 import json
-import re
 import sys
 import time
 import urllib.error
 import urllib.request
 
-base, stage, state_path = sys.argv[1], sys.argv[2], sys.argv[3]
+port, label, log_path = sys.argv[1], sys.argv[2], sys.argv[3]
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+deadline = time.monotonic() + 120
+last = None
+while time.monotonic() < deadline:
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/health", timeout=3) as response:
+            payload = json.load(response)
+        if response.status == 200 and payload.get("status") == "ok":
+            print(f"{label} model server ready on 127.0.0.1:{port}", flush=True)
+            raise SystemExit(0)
+        last = payload
+    except (OSError, ValueError, urllib.error.URLError) as error:
+        last = error
+    time.sleep(0.25)
+try:
+    detail = open(log_path).read()[-2000:]
+except OSError:
+    detail = ""
+raise SystemExit(
+    f"{label} model server did not become ready on 127.0.0.1:{port}: {last!r}\n{detail}"
+)
+PY
+}
+
+run_offline_workflow() {
+  local stage=$1 state=$2
+  python3 - "${EXPECTED_UI_ORIGIN}" "${stage}" "${state}" \
+    "${SAGE_SMOKE_HOME}" "${BUNDLED_DAEMON}" "${MODEL_BACKED}" <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+base, stage, state_path, home, daemon, model_mode = sys.argv[1:7]
+model_backed = model_mode == "true"
 task_content = "Offline persistence check"
+query = "How do astronomers clean the main mirror of an observatory telescope before stargazing?"
+facts = [
+    "The orbital telescope primary reflector is cleaned with isopropyl alcohol before observation.",
+    "For wet optical surfaces, a lint-free cloth with ninety-nine percent ethanol removes residue without scratching.",
+    "SAGE serves the dashboard on localhost port 8080.",
+    "The recording studio uses purple acoustic foam to damp echoes.",
+]
+expected_top = facts[0]
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -356,7 +463,7 @@ def wait_task(task_id):
     raise SystemExit(f"task did not commit offline: {last!r}")
 
 
-def wait_embedding(expected_count):
+def wait_hash_embedding(expected_count):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         _, status = request("GET", "/v1/dashboard/embeddings/status")
@@ -376,6 +483,206 @@ def wait_embedding(expected_count):
             return status
         time.sleep(0.25)
     raise SystemExit(f"offline hash embedding count did not reach {expected_count}")
+
+
+def wait_model_embeddings(expected_count):
+    deadline = time.monotonic() + 60
+    last = None
+    while time.monotonic() < deadline:
+        _, status = request("GET", "/v1/dashboard/embeddings/status")
+        last = status
+        if (
+            status.get("is_semantic") is True
+            and status.get("model_available") is True
+            and status.get("provider") == "openai-compatible"
+            and status.get("model") == "nomic-embed-text"
+            and status.get("dimension") == 768
+            and status.get("vector_space") == "openai-compatible:nomic-embed-text:768"
+            and status.get("on_hash") == 0
+            and status.get("unreadable") == 0
+            and status.get("errored") == 0
+            and status.get("need_reembed") == 0
+            and isinstance(status.get("total_memories"), int)
+            and status.get("total_memories") >= expected_count
+            and isinstance(status.get("on_ollama"), int)
+            and status.get("on_ollama") >= expected_count
+        ):
+            return status
+        time.sleep(0.25)
+    raise SystemExit(f"offline model embeddings did not settle: {last!r}")
+
+
+def wait_embedding(expected_count):
+    if model_backed:
+        return wait_model_embeddings(expected_count)
+    return wait_hash_embedding(expected_count)
+
+
+def mcp_call(tool, arguments, agent_key):
+    env = os.environ.copy()
+    env.pop("SAGE_IDENTITY_PATH", None)
+    env.update(
+        {
+            "SAGE_HOME": home,
+            "SAGE_API_URL": base,
+            "SAGE_AGENT_KEY": agent_key,
+            "SAGE_PROVIDER": "codex",
+            "SAGE_PROJECT": "offline-models",
+            "SAGE_RECALL_HYBRID": "1",
+            "HTTP_PROXY": "http://127.0.0.1:1",
+            "HTTPS_PROXY": "http://127.0.0.1:1",
+            "ALL_PROXY": "socks5://127.0.0.1:1",
+            "NO_PROXY": "127.0.0.1,localhost,[::1]",
+            "no_proxy": "127.0.0.1,localhost,[::1]",
+        }
+    )
+    proc = subprocess.Popen(
+        [daemon, "mcp"],
+        cwd=home,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    def rpc(request_id, method, params):
+        proc.stdin.write(
+            json.dumps(
+                {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+            )
+            + "\n"
+        )
+        proc.stdin.flush()
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                raise SystemExit(
+                    f"{tool}: MCP exited before response: {proc.stderr.read()[-1000:]}"
+                )
+            message = json.loads(line)
+            if message.get("id") == request_id:
+                return message
+
+    try:
+        rpc(
+            1,
+            "initialize",
+            {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "sage-offline-models", "version": "1"},
+            },
+        )
+        response = rpc(2, "tools/call", {"name": tool, "arguments": arguments})
+    finally:
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+    if "error" in response:
+        raise SystemExit(f"{tool} MCP error: {response['error']!r}")
+    result = response.get("result") or {}
+    content = result.get("content") or []
+    if result.get("isError") or not content:
+        raise SystemExit(f"{tool} failed: {result!r}")
+    text = content[0].get("text", "")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        raise SystemExit(f"{tool} returned non-JSON text: {text[:1000]}")
+
+
+def create_model_agent():
+    _, created = request(
+        "POST",
+        "/v1/dashboard/network/agents",
+        {"name": "Offline Model Reviewer", "provider": "codex"},
+        expected=(201,),
+    )
+    agent_id = created.get("agent_id", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", agent_id):
+        raise SystemExit(f"offline agent registration returned an invalid ID: {created!r}")
+    if created.get("approval_required") is not True:
+        raise SystemExit("fresh app-v23 agent was not pending explicit approval")
+    _, access = request("GET", "/v1/dashboard/network/access")
+    pending = [
+        row
+        for row in access.get("agents", [])
+        if row.get("agent_id") == agent_id and row.get("needs_approval") is True
+    ]
+    if len(pending) != 1:
+        raise SystemExit(f"expected one pending offline agent, got {pending!r}")
+    revision = pending[0].get("enrollment_revision")
+    _, approved = request(
+        "PUT",
+        f"/v1/dashboard/network/access/agents/{agent_id}/policy?pending_revision={revision}",
+        {
+            "role": "member",
+            "profile": "standard",
+            "clearance": 1,
+            "capabilities": 0,
+            "home_domain": "offline-home",
+        },
+    )
+    if approved.get("ok") is not True:
+        raise SystemExit(f"offline agent approval failed: {approved!r}")
+    key_path = os.path.join(home, "bundles", agent_id, "agent.key")
+    if not os.path.isfile(key_path):
+        raise SystemExit("offline agent key was not written to the disposable bundle")
+    return agent_id, key_path
+
+
+def recall_hybrid(agent_key, fact_ids):
+    deadline = time.monotonic() + 60
+    last = None
+    while time.monotonic() < deadline:
+        result = mcp_call(
+            "sage_recall",
+            {"query": query, "domain": "offline-home", "top_k": 10},
+            agent_key,
+        )
+        last = result
+        if result.get("recall_mode") != "hybrid":
+            raise SystemExit(
+                f"semantic offline recall used {result.get('recall_mode')!r}, expected hybrid"
+            )
+        if result.get("semantic_degraded") is not False:
+            raise SystemExit("hybrid recall incorrectly reported semantic degradation")
+        memories = result.get("memories") or []
+        ordered = [row for row in memories if row.get("memory_id") in fact_ids]
+        if len(ordered) == len(fact_ids):
+            return [row["memory_id"] for row in ordered], [
+                row["content"] for row in ordered
+            ]
+        time.sleep(0.5)
+    raise SystemExit(f"hybrid recall did not return all seeded facts: {last!r}")
+
+
+def set_reranker(enabled):
+    rerank_url = os.environ.get("SAGE_OFFLINE_RERANK_URL", "")
+    _, saved = request(
+        "POST",
+        "/v1/dashboard/settings/reranker",
+        {
+            "enabled": enabled,
+            "url": rerank_url if enabled else "",
+            "model": "bge-reranker-v2-m3",
+            "kind": "llamacpp",
+        },
+    )
+    if saved.get("enabled") is not enabled:
+        raise SystemExit(f"reranker setting did not change to {enabled}: {saved!r}")
+    return saved
 
 
 if stage == "seed":
@@ -403,22 +710,84 @@ if stage == "seed":
     ):
         raise SystemExit(f"invalid offline task receipt: {receipt!r}")
     task = wait_task(task_id)
-    embedding = wait_embedding(1)
     result = {
         "task_memory_id": task_id,
         "task_content": task["content"],
         "task_status": task["task_status"],
         "memory_status": task["memory_status"],
-        "embedding_provider": embedding["provider"],
-        "embedded_memories": embedding["on_hash"],
         "onboarding_done": True,
+        "model_backed": model_backed,
     }
+    if model_backed:
+        agent_id, agent_key = create_model_agent()
+        memory_ids = []
+        for content in facts:
+            remembered = mcp_call(
+                "sage_remember",
+                {
+                    "content": content,
+                    "domain": "offline-home",
+                    "type": "fact",
+                    "confidence": 0.96,
+                },
+                agent_key,
+            )
+            memory_id = remembered.get("memory_id", "")
+            if not re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                memory_id,
+            ):
+                raise SystemExit(f"invalid offline fact receipt: {remembered!r}")
+            memory_ids.append(memory_id)
+        embedding = wait_model_embeddings(len(memory_ids) + 1)
+        fact_ids = set(memory_ids)
+        with_ids, with_contents = recall_hybrid(agent_key, fact_ids)
+        if with_contents[0] != expected_top:
+            raise SystemExit(
+                f"model-backed recall returned the wrong top fact: {with_contents[0]!r}"
+            )
+        set_reranker(False)
+        without_ids, _ = recall_hybrid(agent_key, fact_ids)
+        if set(without_ids) != set(with_ids) or without_ids == with_ids:
+            raise SystemExit(
+                "reranker ablation returned the same order; the cross-encoder did not reorder candidates"
+            )
+        set_reranker(True)
+        restored_ids, _ = recall_hybrid(agent_key, fact_ids)
+        if restored_ids != with_ids:
+            raise SystemExit("re-enabled reranker did not restore the expected hybrid order")
+        result.update(
+            {
+                "agent_id": agent_id,
+                "agent_key": agent_key,
+                "memory_ids": memory_ids,
+                "query": query,
+                "without_reranker_order": without_ids,
+                "with_reranker_order": with_ids,
+                "expected_top_content": expected_top,
+                "vector_space": embedding["vector_space"],
+                "embedded_memories": embedding["on_ollama"],
+            }
+        )
+        print(
+            "offline real-model embeddings, hybrid recall and reranker ablation verified: "
+            + task_id,
+            flush=True,
+        )
+    else:
+        embedding = wait_hash_embedding(1)
+        result.update(
+            {
+                "embedding_provider": embedding["provider"],
+                "embedded_memories": embedding["on_hash"],
+            }
+        )
+        print(
+            f"offline onboarding, hash embedding and committed task verified: {task_id}",
+            flush=True,
+        )
     with open(state_path, "w") as handle:
         json.dump(result, handle, sort_keys=True, indent=2)
-    print(
-        f"offline onboarding, hash embedding and committed task verified: {task_id}",
-        flush=True,
-    )
 elif stage == "verify":
     with open(state_path) as handle:
         saved_state = json.load(handle)
@@ -426,22 +795,49 @@ elif stage == "verify":
     if onboarding != {"done": True}:
         raise SystemExit("onboarding state was lost after restart")
     task = wait_task(saved_state["task_memory_id"])
-    embedding = wait_embedding(saved_state["embedded_memories"])
     if (
         task["content"] != saved_state["task_content"]
         or task["task_status"] != saved_state["task_status"]
     ):
         raise SystemExit("task fields changed after restart")
-    if (
-        embedding["provider"] != saved_state["embedding_provider"]
-        or embedding["on_hash"] != saved_state["embedded_memories"]
-    ):
-        raise SystemExit("embedding state changed after restart")
-    print(
-        "offline persistence survived supervised restart: "
-        + saved_state["task_memory_id"],
-        flush=True,
-    )
+    if saved_state.get("model_backed") is True:
+        if not model_backed:
+            raise SystemExit("model-backed offline state cannot be verified in hash mode")
+        embedding = wait_model_embeddings(len(saved_state["memory_ids"]) + 1)
+        if embedding.get("vector_space") != saved_state["vector_space"]:
+            raise SystemExit("model-backed vector space changed after restart")
+        _, reranker = request("GET", "/v1/dashboard/settings/reranker")
+        if (
+            reranker.get("enabled") is not True
+            or reranker.get("url") != os.environ.get("SAGE_OFFLINE_RERANK_URL")
+            or reranker.get("kind") != "llamacpp"
+        ):
+            raise SystemExit(f"reranker configuration did not survive restart: {reranker!r}")
+        recalled_ids, recalled_contents = recall_hybrid(
+            saved_state["agent_key"], set(saved_state["memory_ids"])
+        )
+        if (
+            recalled_ids != saved_state["with_reranker_order"]
+            or recalled_contents[0] != saved_state["expected_top_content"]
+        ):
+            raise SystemExit("semantic hybrid recall order changed after supervised restart")
+        print(
+            "offline real-model embeddings, hybrid recall and reranker survived supervised restart: "
+            + saved_state["task_memory_id"],
+            flush=True,
+        )
+    else:
+        embedding = wait_hash_embedding(saved_state["embedded_memories"])
+        if (
+            embedding["provider"] != saved_state["embedding_provider"]
+            or embedding["on_hash"] != saved_state["embedded_memories"]
+        ):
+            raise SystemExit("embedding state changed after restart")
+        print(
+            "offline persistence survived supervised restart: "
+            + saved_state["task_memory_id"],
+            flush=True,
+        )
 else:
     raise SystemExit(f"unknown offline workflow stage: {stage}")
 PY
@@ -451,7 +847,8 @@ PY
 # executable or the exact bundled daemon. Matching is on absolute executable
 # path, never on a process name.
 sample_sockets() {
-  exec python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" <<'PY'
+  exec python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" \
+    "${EMBED_SERVER_PID}" "${RERANK_SERVER_PID}" <<'PY'
 import signal
 import subprocess
 import sys
@@ -466,6 +863,7 @@ signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
 
 wanted = {sys.argv[1], sys.argv[2]}
+model_pids = {pid for pid in sys.argv[3:5] if pid}
 while True:
     pids = []
     try:
@@ -477,7 +875,7 @@ while True:
             if not line:
                 continue
             pid, _, path = line.partition(" ")
-            if path.strip() in wanted and pid.isdigit():
+            if pid.isdigit() and (path.strip() in wanted or pid in model_pids):
                 pids.append(pid)
         if pids:
             out = subprocess.run(
@@ -537,7 +935,15 @@ launch_shell() {
   printf '  "kernel_egress_block": %s,\n' "${KERNEL_EGRESS_BLOCK}"
   printf '  "sandbox_negative_control": "%s",\n' "${NEGATIVE_CONTROL}"
   printf '  "enforcement": "%s",\n' "${ENFORCEMENT}"
-  printf '  "expected_version": "%s"\n' "${EXPECTED_VERSION}"
+  printf '  "expected_version": "%s",\n' "${EXPECTED_VERSION}"
+  if [ "${MODEL_BACKED}" = true ]; then
+    printf '  "model_backed": true,\n'
+    printf '  "llama_server_sha256": "%s",\n' "${LLAMA_SERVER_SHA256}"
+    printf '  "embedding_model_sha256": "%s",\n' "${EMBED_MODEL_SHA256}"
+    printf '  "reranker_model_sha256": "%s"\n' "${RERANK_MODEL_SHA256}"
+  else
+    printf '  "model_backed": false\n'
+  fi
   printf '}\n'
 } > "${DIAGNOSTICS}/preflight.json"
 
@@ -569,6 +975,49 @@ PY
     echo "offline sandbox negative control failed" >&2
     exit 1
   fi
+fi
+
+if [ "${MODEL_BACKED}" = true ]; then
+  if [ -n "${SANDBOX_EXEC}" ]; then
+    "${SANDBOX_EXEC}" -f "${SANDBOX_PROFILE}" "${OFFLINE_LLAMA_SERVER}" \
+      --model "${OFFLINE_EMBED_MODEL}" --host 127.0.0.1 --port "${EMBED_PORT}" \
+      --embedding --pooling mean --ctx-size 2048 --parallel 1 -t 2 --no-webui \
+      >> "${DIAGNOSTICS}/embed-model.log" 2>&1 &
+  else
+    "${OFFLINE_LLAMA_SERVER}" \
+      --model "${OFFLINE_EMBED_MODEL}" --host 127.0.0.1 --port "${EMBED_PORT}" \
+      --embedding --pooling mean --ctx-size 2048 --parallel 1 -t 2 --no-webui \
+      >> "${DIAGNOSTICS}/embed-model.log" 2>&1 &
+  fi
+  EMBED_SERVER_PID=$!
+  track_pid "${EMBED_SERVER_PID}"
+  if [ -n "${SANDBOX_EXEC}" ]; then
+    "${SANDBOX_EXEC}" -f "${SANDBOX_PROFILE}" "${OFFLINE_LLAMA_SERVER}" \
+      --model "${OFFLINE_RERANK_MODEL}" --host 127.0.0.1 --port "${RERANK_PORT}" \
+      --rerank --ctx-size 2048 --parallel 1 -t 2 --no-webui \
+      >> "${DIAGNOSTICS}/rerank-model.log" 2>&1 &
+  else
+    "${OFFLINE_LLAMA_SERVER}" \
+      --model "${OFFLINE_RERANK_MODEL}" --host 127.0.0.1 --port "${RERANK_PORT}" \
+      --rerank --ctx-size 2048 --parallel 1 -t 2 --no-webui \
+      >> "${DIAGNOSTICS}/rerank-model.log" 2>&1 &
+  fi
+  RERANK_SERVER_PID=$!
+  track_pid "${RERANK_SERVER_PID}"
+  wait_for_model_ready "${EMBED_PORT}" embedding "${DIAGNOSTICS}/embed-model.log"
+  wait_for_model_ready "${RERANK_PORT}" reranker "${DIAGNOSTICS}/rerank-model.log"
+  export SAGE_EMBEDDING_PROVIDER=openai-compatible
+  export SAGE_EMBEDDING_BASE_URL="http://127.0.0.1:${EMBED_PORT}"
+  export SAGE_EMBEDDING_MODEL=nomic-embed-text
+  export SAGE_EMBEDDING_DIMENSION=768
+  export SAGE_EMBEDDING_TIMEOUT=30s
+  export SAGE_RERANK_ENABLED=1
+  export SAGE_RERANK_KIND=llamacpp
+  export SAGE_RERANK_URL="http://127.0.0.1:${RERANK_PORT}"
+  export SAGE_RERANK_MODEL=bge-reranker-v2-m3
+  export SAGE_RERANK_TIMEOUT_MS=15000
+  export SAGE_RERANK_MAX_CANDIDATES=8
+  export SAGE_OFFLINE_RERANK_URL="${SAGE_RERANK_URL}"
 fi
 
 sample_sockets >> "${SAMPLES}" 2>/dev/null &
@@ -701,4 +1150,8 @@ PY
 stop_shell "${SHELL_PID}" "${SHELL_EXECUTABLE}"
 stop_exact_pid "${DAEMON_PID}" ""
 
-echo "native-shell macOS offline smoke passed (onboarding, hash embedding, task persistence and supervised restart verified; no external sockets)"
+if [ "${MODEL_BACKED:-false}" = true ]; then
+  echo "native-shell macOS offline smoke passed (real local embeddings, hybrid recall, reranker ablation, task persistence and supervised restart verified; no external sockets)"
+else
+  echo "native-shell macOS offline smoke passed (onboarding, hash embedding, task persistence and supervised restart verified; no external sockets)"
+fi

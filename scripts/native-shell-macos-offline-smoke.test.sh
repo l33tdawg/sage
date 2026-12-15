@@ -33,8 +33,15 @@ for required in \
   'supervised daemon replacement' \
   'offline-status-after-restart.json' \
   'kill -KILL "${DAEMON_PID}"' \
-  'run_offline_workflow verify'; do
-  grep -Fq "${required}" "${HARNESS}"
+  'run_offline_workflow verify' \
+  'SAGE_OFFLINE_EMBED_GGUF' \
+  'SAGE_OFFLINE_RERANK_GGUF' \
+  'SAGE_OFFLINE_LLAMA_SERVER' \
+  '--embedding --pooling mean' \
+  '--rerank --ctx-size 2048' \
+  'SAGE_EMBEDDING_PROVIDER=openai-compatible' \
+  'reranker ablation returned the same order'; do
+  grep -Fq -- "${required}" "${HARNESS}"
 done
 
 if grep -Fq 'list_matches "${STAGED_APP}/Contents/MacOS" -maxdepth 1 -type f' "${HARNESS}"; then
@@ -194,6 +201,15 @@ for scenario in alive shutdown-0 shutdown-137; do
   grep -Fq 'native-shell macOS offline smoke passed' "${fixture}/${scenario}.stdout"
   echo "offline liveness accepted intentional shutdown: ${scenario}"
 done
+
+if SAGE_OFFLINE_EMBED_GGUF="${fixture}/embed.gguf" \
+  "${HARNESS}" "${fixture}" 11.11.0-contract >"${fixture}/model-missing.stdout" 2>"${fixture}/model-missing.stderr"; then
+  echo "offline harness unexpectedly accepted only one model path" >&2
+  exit 1
+fi
+grep -Fq 'set both SAGE_OFFLINE_EMBED_GGUF and SAGE_OFFLINE_RERANK_GGUF' \
+  "${fixture}/model-missing.stderr"
+echo "offline harness requires both local model artifacts together"
 
 if "${HARNESS}" "${fixture}" 11.11.0-contract >"${fixture}/stdout" 2>"${fixture}/stderr"; then
   echo "offline harness unexpectedly accepted an empty bundle" >&2
