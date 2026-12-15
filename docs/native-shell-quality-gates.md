@@ -488,15 +488,19 @@ Intel hardware, Gatekeeper installation, LaunchServices, the installed
 updater, VoiceOver, and human acceptance remain open.
 
 **Cold-start and agent-scoped Search deep-link repair (December 16, 2026).**
-Commit `64970bdb` fixes two native-shell routing defects found while exercising
-LaunchServices directly. A cold `open -a ... -u "sage://..."` launch previously
-opened on Home because the startup URL event could arrive before the live
-`on_open_url` listener was registered; the shell now consumes the plugin's
+Commits `64970bdb` and `96a79e6d` fix three routing defects found while
+exercising LaunchServices directly. A cold `open -a ... -u "sage://..."` launch
+previously opened on Home because the startup URL event could arrive before the
+live `on_open_url` listener was registered; the shell now consumes the plugin's
 current startup URL before installing that listener. Separately,
 `sage://search/<agent>` had been queued as `/search/<agent>`, while CEREBRUM
 routes an agent-filtered Search through `#/search?agent=<id>`; the shell now
 emits that bounded query route and preserves only that narrow query shape
 across reattachment, while rejecting nested paths on other routes.
+Finally, a second agent-search link delivered while Search was already open
+updated the hash without refreshing the page's mount-only filter state; the
+Search route now remounts on each validated search hash so the new agent filter
+and result request replace the old one immediately.
 
 The new `scripts/native-shell-macos-launchservices-smoke.sh` harness refuses
 `/Applications` apps and the production `com.sage.brain` identifier, copies a
@@ -510,14 +514,16 @@ restoration through supervision. Its contract test is wired into the native
 shell quality gate.
 
 A Developer ID-signed-only disposable arm64 `12.0.0-rc.1` candidate built from
-`64970bdb` with the production overlay and a temporary bundle identifier passed
+`96a79e6d` with the production overlay and a temporary bundle identifier passed
 that rehearsal on macOS 27.2.1 (26B131): cold `sage://search/agent-cold`, warm
 Tasks, invalid `sage://admin/root` refusal, warm `sage://search/agent-warm`,
-`sage://explore`, warm `sage://search/agent-restart`, and the same filtered
-Search route after a supervised daemon restart with a new generation. Warm
-LaunchServices launches restored the original shell process as frontmost, and
-the Rust suite passed 28/28 with Clippy warnings denied. Raw details:
-[`mac-launchservices-v12.0.0-rc.1-64970bdb.json`](../desktop/cerebrum-v12/mac-launchservices-v12.0.0-rc.1-64970bdb.json).
+then `sage://search/agent-warm-2` while Search stayed open, `sage://explore`,
+warm `sage://search/agent-restart`, and the same filtered Search route after a
+supervised daemon restart with a new generation. Warm LaunchServices launches
+restored the original shell process as frontmost; the Rust suite passed 28/28
+with Clippy warnings denied, `npm test` passed 476/476, and the focused
+Search/library Playwright run passed 4/4. Raw details:
+[`mac-launchservices-v12.0.0-rc.1-96a79e6d.json`](../desktop/cerebrum-v12/mac-launchservices-v12.0.0-rc.1-96a79e6d.json).
 The candidate is not notarized or stapled, is rejected by Gatekeeper as
 `Unnotarized Developer ID`, and uses a temporary identity rather than
 `com.sage.brain`. This proves the routing repair and LaunchServices behavior on
@@ -1099,9 +1105,10 @@ dashboard delay, and disk-full failure. The unsigned runtime harness covers
 clean install, bridge seed/upgrade/rollback, reinstall, and uninstall
 preservation; the offline smoke covers blocked network startup with hash
 embedding. These do not close the installed rows: the exact signed candidate
-on both CPUs still needs LaunchServices/deep links, installed disk-full,
-failed/interrupted update, safe rollback, signed uninstall/reinstall
-preservation, a real browser-fallback click, and keyboard/VoiceOver evidence.
+on both CPUs still needs production-identity Gatekeeper-installed
+LaunchServices/deep links, installed disk-full, failed/interrupted update, safe
+rollback, signed uninstall/reinstall preservation, a real browser-fallback
+click, and keyboard/VoiceOver evidence.
 
 On December 16, the detached macOS update helper was hardened to bind its
 watch to the updater's kernel start identity as well as its numeric PID.

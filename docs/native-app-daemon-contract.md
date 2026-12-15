@@ -107,7 +107,8 @@ and `sage://search`; `sage://search/<agent>` maps to the dashboard's
 `#/search?agent=<agent>` filter rather than an unsupported nested page path.
 Unknown routes, credentials, queries, fragments, and out-of-bounds values are
 rejected. Startup consumes a cold open URL before registering the live
-listener, and a validated filtered Search route survives daemon reattachment.
+listener; repeated agent-search links replace the active filter without leaving
+Search, and a validated filtered Search route survives daemon reattachment.
 If its initial control check finds no service, the shell may start one fixed
 daemon executable bundled in its resource directory with `serve` and
 `SAGE_NO_BROWSER=1`; it never resolves a command from `PATH`. The daemon's
