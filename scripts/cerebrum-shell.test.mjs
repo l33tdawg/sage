@@ -1450,7 +1450,11 @@ test('access-control bulk actions stay scoped and saves expose consensus progres
     assert.doesNotMatch(createPayload, /\b(role|clearance_level|domain_access|security_profile|capability_mask)\s*:/,
         'registration must carry identity metadata only, never unenforced access intent');
     assert.match(addAgent, /restricted pending Member/);
-    assert.match(addAgent, /review the pending agent in Agents to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction/,
+    assert.match(addAgent, /Registration does not approve access\./,
+        'agent creation must state that registration does not approve access');
+    assert.match(addAgent, /check the exact agent ID before approving it/,
+        'agent creation must direct the operator to exact-ID review');
+    assert.match(addAgent, /records the role, profile, clearance and home domain together when access is approved/,
         'agent creation must direct the operator to the atomic post-registration policy approval');
 });
 
@@ -1621,7 +1625,7 @@ test('federation ceremony controls expose accessible dialog, focus, and table se
     assert.match(appSource, /role=\$\{rendered \? 'button' : null\} tabindex=\$\{rendered \? '0' : '-1'\}/,
         'a failed QR render must not leave a dead keyboard button');
     assert.match(appSource, /role="dialog" aria-modal="true"/);
-    assert.match(appSource, /triggerRef\.current\.focus\(\)/);
+    assert.match(appSource, /triggerRef\.current\?\.focus\(\)/);
     assert.match(appSource, /for="fed-safety-code"/);
     assert.match(appSource, /role="alert">That doesn't match/);
     assert.match(appSource, /querySelector\('\.fed-step h2, \.fed-step h3, \.fed-compare h3'\)/);

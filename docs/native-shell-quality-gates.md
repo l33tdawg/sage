@@ -878,10 +878,9 @@ Overview, Settings, Brain-domain and Federation section headings from `h3` to
 `h2` under the global `h1` in `21135da9` cleared the final seven moderate
 heading-order findings without changing layout.
 Targeted Playwright runs passed for startup/guide/help (14/14), Live activity
-and typed brain controls (2/2), and offline recovery (2/2). `scripts/cerebrum-shell.test.mjs`
-has two unrelated pre-existing assertion drifts (agent-activation copy and
-optional-chaining `triggerRef` focus); all 116 other assertions in the
-connectome and CEREBRUM shell files pass.
+and typed brain controls (2/2), and offline recovery (2/2).
+`scripts/cerebrum-shell.test.mjs` passes all 76 tests, and the five connectome
+suites pass all 115 tests.
 
 This is automated Chromium and shell-HTML coverage. It does not replace
 WebKit/Tauri, spoken VoiceOver, system high contrast, OS Reduce Motion,
