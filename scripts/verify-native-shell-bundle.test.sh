@@ -12,21 +12,30 @@ trap cleanup EXIT INT TERM
 APP_PATH=${FIXTURE_ROOT}/bundle/macos/SAGE.app
 DAEMON_PATH=${APP_PATH}/Contents/Resources/binaries/sage-gui
 SHELL_PATH=${APP_PATH}/Contents/MacOS/sage-shell
+HELPER_PATH=${APP_PATH}/Contents/MacOS/sage-update-helper
 EVIDENCE_PATH=${FIXTURE_ROOT}/bundle/native-shell-pair.json
 CONFIG=${FIXTURE_ROOT}/desktop/sage-shell/tauri.conf.json
+PRODUCTION_OVERLAY=${FIXTURE_ROOT}/desktop/sage-shell/tauri.production.conf.json
 VERIFY=${FIXTURE_ROOT}/scripts/verify-native-shell-bundle.sh
 mkdir -p "$(dirname "${DAEMON_PATH}")" "$(dirname "${SHELL_PATH}")" "$(dirname "${CONFIG}")" "$(dirname "${VERIFY}")"
 cp "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" "${VERIFY}"
 cat > "${CONFIG}" <<'CONFIG'
 {"version":"12.0.0-rc.1","productName":"SAGE","identifier":"com.sage.fixture","bundle":{"macOS":{}},"plugins":{"deep-link":{"desktop":{"schemes":["fixture"]}}}}
 CONFIG
+cat > "${PRODUCTION_OVERLAY}" <<'CONFIG'
+{"productName":"SAGE","identifier":"com.sage.brain","bundle":{"macOS":{"minimumSystemVersion":"12.0"}},"plugins":{"deep-link":{"desktop":{"schemes":["sage"]}}}}
+CONFIG
 plist() {
-  python3 - "${APP_PATH}/Contents/Info.plist" "${1:-com.sage.fixture}" "${2:-12.0.0-rc.1}" "${3:-fixture}" <<'PYMAC'
+  python3 - "${APP_PATH}/Contents/Info.plist" "${1:-com.sage.fixture}" "${2:-12.0.0-rc.1}" "${3:-fixture}" "${4:-}" <<'PYMAC'
 import plistlib, sys
+identifier, version, scheme, minimum = sys.argv[2:]
 with open(sys.argv[1], 'wb') as output:
-    plistlib.dump(dict(CFBundleExecutable='sage-shell', CFBundleIdentifier=sys.argv[2],
-        CFBundleName='SAGE', CFBundleVersion=sys.argv[3], CFBundleShortVersionString=sys.argv[3],
-        CFBundlePackageType='APPL', CFBundleURLTypes=[dict(CFBundleURLSchemes=[sys.argv[4]])]), output)
+    data = dict(CFBundleExecutable='sage-shell', CFBundleIdentifier=identifier,
+        CFBundleName='SAGE', CFBundleVersion=version, CFBundleShortVersionString=version,
+        CFBundlePackageType='APPL', CFBundleURLTypes=[dict(CFBundleURLSchemes=[scheme])])
+    if minimum:
+        data['LSMinimumSystemVersion'] = minimum
+    plistlib.dump(data, output)
 PYMAC
 }
 printf '%s\n' 'package main' 'var version string' 'func main(){println(version)}' > "${FIXTURE_ROOT}/fixture.go"
@@ -36,9 +45,21 @@ build() {
 verify() {
   "${VERIFY}" "$1-apple-darwin" "${FIXTURE_ROOT}/bundle" 12.0.0-rc.1 "${EVIDENCE_PATH}"
 }
+verify_production() {
+  SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${PRODUCTION_OVERLAY}" \
+    SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1 \
+    "${VERIFY}" "$1-apple-darwin" "${FIXTURE_ROOT}/bundle" 12.0.0-rc.1 "${EVIDENCE_PATH}"
+}
 reject() {
   if verify aarch64 > "${FIXTURE_ROOT}/error" 2>&1; then
     echo "accepted mismatch: $1" >&2
+    exit 1
+  fi
+  grep -F "$1" "${FIXTURE_ROOT}/error" >/dev/null
+}
+reject_production() {
+  if verify_production aarch64 > "${FIXTURE_ROOT}/error" 2>&1; then
+    echo "accepted production mismatch: $1" >&2
     exit 1
   fi
   grep -F "$1" "${FIXTURE_ROOT}/error" >/dev/null
@@ -70,6 +91,32 @@ cp "${DAEMON_PATH}" "${SHELL_PATH}"
 reject 'sage-shell executable architecture'
 verify x86_64
 grep -F '"target": "x86_64-apple-darwin"' "${EVIDENCE_PATH}" >/dev/null
+
+build arm64 12.0.0-rc.1 "${DAEMON_PATH}"
+cp "${DAEMON_PATH}" "${SHELL_PATH}"
+plist com.sage.brain 12.0.0-rc.1 sage 12.0
+if [ -e "${HELPER_PATH}" ]; then
+  echo "production fixture unexpectedly retained an update helper" >&2
+  exit 1
+fi
+reject_production 'missing executable sage-update-helper'
+
+build arm64 12.0.0-rc.1 "${HELPER_PATH}"
+verify_production aarch64
+grep -F '"package_path": "SAGE.app/Contents/MacOS/sage-update-helper"' "${EVIDENCE_PATH}" >/dev/null
+grep -F '"name": "sage-update-helper"' "${EVIDENCE_PATH}" >/dev/null
+
+printf '#!/bin/sh\nexit 0\n' > "${APP_PATH}/Contents/MacOS/sage-gui"
+chmod +x "${APP_PATH}/Contents/MacOS/sage-gui"
+reject_production 'unsupported MacOS entry: sage-gui'
+rm "${APP_PATH}/Contents/MacOS/sage-gui"
+
+plist com.sage.brain 12.0.0-rc.1 sage 11.0
+reject_production 'LSMinimumSystemVersion'
+plist com.sage.brain 12.0.0-rc.1 sage 12.0
+
+build amd64 12.0.0-rc.1 "${HELPER_PATH}"
+reject_production 'sage-update-helper executable architecture'
 
 APPIMAGE_PATH=${FIXTURE_ROOT}/bundle/appimage/SAGE_11.11.0-test.1_amd64.AppImage
 APPIMAGE_EVIDENCE_PATH=${FIXTURE_ROOT}/bundle/native-shell-pair-appimage.json

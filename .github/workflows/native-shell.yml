@@ -15,6 +15,7 @@ on:
       - "go.sum"
       - "server.json"
       - "scripts/version-alignment.test.mjs"
+      - "scripts/native-shell-production.test.mjs"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -51,6 +52,7 @@ on:
       - "go.sum"
       - "server.json"
       - "scripts/version-alignment.test.mjs"
+      - "scripts/native-shell-production.test.mjs"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -317,6 +319,7 @@ jobs:
             --override-filename native-shell.cdx
       - name: Gate records are published
         run: |
+          node --test scripts/native-shell-production.test.mjs
           scripts/verify-native-shell-bundle.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh
           scripts/native-shell-macos-runtime-smoke.test.sh
