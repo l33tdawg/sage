@@ -725,6 +725,20 @@ processes remain outside the sandbox and sampler, the x86 run is translated
 rather than native Intel hardware, and the signed installed candidate remains
 required for v12/09 sign-off.
 
+**Signed-only kernel-egress-blocked workflow recheck (December 16, 2026).** The
+disposable Developer ID-signed-only arm64 `12.0.0-rc.1` candidate from
+`96a79e6d` repeated the kernel-blocked offline workflow. The negative control
+denied external TCP and the DNS resolver socket with `EPERM`; continuous
+sampling observed 179 sockets, all loopback. Onboarding completed, hash
+embedding produced a committed task, and after killing the verified bundled
+daemon the shell produced a new PID/generation in `ready` state with the
+onboarding and task preserved. Raw evidence:
+[`mac-offline-signed-v12.0.0-rc.1-96a79e6d.json`](../desktop/cerebrum-v12/mac-offline-signed-v12.0.0-rc.1-96a79e6d.json).
+This is hash-embedding, API-level evidence only; semantic models are supplied
+locally rather than bundled, WKWebView XPC network processes remain outside
+the kernel profile and sampler, and the signed installed candidate still
+remains required for v12/09.
+
 **Real local-model embedding, reranking and recall (December 16, 2026).**
 The offline harness now has an opt-in local-model mode that starts disposable
 loopback `llama-server` processes under the same Seatbelt policy and checks
