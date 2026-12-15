@@ -20,6 +20,7 @@ trap cleanup_test_binary EXIT INT TERM
 
 cd "${REPO_ROOT}"
 
+node --test scripts/offline-pack-pins.test.mjs
 node --test scripts/native-shell-production.test.mjs
 python3 scripts/verify-native-shell-macos-promotion.test.py
 env GOCACHE="${SHELL_GOCACHE}" go test ./internal/shellcontrol -count=1
@@ -44,6 +45,7 @@ scripts/native-shell-macos-launchservices-smoke.test.sh
 if [ "$(uname -s)" = "Darwin" ]; then
   scripts/package-native-shell-macos-production.test.sh
   scripts/package-macos-offline-pack.test.sh
+  scripts/verify-macos-offline-pack.test.sh
 fi
 scripts/prepare-tauri-appimage-tools.test.sh
 

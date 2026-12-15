@@ -355,6 +355,25 @@ intentionally runs the native arm64 `llama-server`, so the arm64 archive is
 also the sidecar payload for Rosetta. Native Intel Macs use the separate
 x86_64 archive built with `llama-b9870-bin-macos-x64.tar.gz`.
 
+The builder and distribution verifier share
+`scripts/macos-offline-pack-pins.json`, which records the exact four artifact
+names, byte sizes, and SHA-256 values for both `arm64` and `x86_64`.
+`scripts/offline-pack-pins.test.mjs` keeps those values aligned with the Go
+provisioning constants. To verify a transferred archive before use, without
+extracting it:
+
+```sh
+scripts/verify-macos-offline-pack.sh v12.0.0-rc.1 arm64 \
+  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz
+```
+
+The verifier checks the adjacent outer `.sha256` first, then reads the `.tar.gz`
+as a stream. It rejects unsafe paths, AppleDouble metadata, links, and duplicate,
+nested, missing, or unexpected members; verifies the inner `SHA256SUMS`; checks
+the manifest version, architecture, and exact file list; and compares all four
+artifacts with the shared pins. The same verifier accepts an `x86_64` archive on
+any host because verification does not execute the archived binaries.
+
 After provisioning, Smart memory and Reranker setup in the app see the installed
 engine and model, start the managed loopback runtimes, and skip both downloads.
 When an explicit plain-HTTP loopback URL is configured for Ollama embeddings or

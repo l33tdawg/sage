@@ -1080,6 +1080,40 @@ This supplies the native-Intel pack artifact, but native x86_64 SAGE
 provisioning/semantic recall on Intel hardware, the signed installed app,
 human picker/VoiceOver, and WKWebView containment remain open for v12/09.
 
+**Shared offline-pack distribution verification (December 16, 2026).** The
+packaging builder and a standalone transfer verifier now share
+`scripts/macos-offline-pack-pins.json`, which records the exact filename, byte
+size, and SHA-256 of all four artifacts for both `arm64` and `x86_64`. A Node
+contract test compares those pins with the authoritative Ollama, llama.cpp,
+embedding-model, and reranker constants in the Go provisioning path. The builder
+validates the complete two-architecture pins document before packaging, so an
+incomplete override cannot silently skip an artifact during cross-arch
+generation.
+
+`scripts/verify-macos-offline-pack.sh` verifies a transferred archive without
+extracting or executing it. It first checks the adjacent outer `.sha256`, then
+streams the tar archive and rejects unsafe paths, AppleDouble metadata, symlinks,
+hard links, duplicate or nested entries, missing or unexpected files, and
+oversized metadata. It validates the inner `SHA256SUMS`, manifest
+schema/version/architecture/file list, and every artifact against the shared
+pins. Negative contract tests cover each refusal path and run in both the
+macOS compile matrix and the Linux gate-definition job.
+
+Both real archives were re-verified through the new path on the M5 Max /
+macOS 27.2.1 host:
+
+- `SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz` (991,537,481 bytes,
+  SHA-256 `0d218bd1…`) and
+- `SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-x86_64.tar.gz` (991,849,244 bytes,
+  SHA-256 `3c2d2a21…`)
+
+Each passed its outer sidecar, six-member structure, inner checksums, manifest,
+and four pinned artifact checks. Raw details:
+[`mac-offline-pack-verification-7af92ff4.json`](../desktop/cerebrum-v12/mac-offline-pack-verification-7af92ff4.json).
+This proves distribution integrity, not native Intel execution, a signed
+installed candidate, human picker/VoiceOver use, or WebKit kernel containment;
+those v12/09 gates remain open.
+
 **LaunchServices-attributed WebKit XPC socket sampling (December 16, 2026).**
 The offline harness previously excluded WKWebView's out-of-process networking
 from its socket observer. It now maps the staged app's `CFBundleName` to the

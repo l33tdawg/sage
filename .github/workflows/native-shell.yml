@@ -20,6 +20,10 @@ on:
       - "scripts/package-native-shell-macos-production.test.sh"
       - "scripts/package-macos-offline-pack.sh"
       - "scripts/package-macos-offline-pack.test.sh"
+      - "scripts/macos-offline-pack-pins.json"
+      - "scripts/offline-pack-pins.test.mjs"
+      - "scripts/verify-macos-offline-pack.sh"
+      - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -71,6 +75,10 @@ on:
       - "scripts/package-native-shell-macos-production.test.sh"
       - "scripts/package-macos-offline-pack.sh"
       - "scripts/package-macos-offline-pack.test.sh"
+      - "scripts/macos-offline-pack-pins.json"
+      - "scripts/offline-pack-pins.test.mjs"
+      - "scripts/verify-macos-offline-pack.sh"
+      - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -240,6 +248,10 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: scripts/package-macos-offline-pack.test.sh
+      - name: Exercise macOS offline model pack verification contract
+        if: runner.os == 'macOS'
+        shell: bash
+        run: scripts/verify-macos-offline-pack.test.sh
       - name: Verify Linux package release pairs
         if: runner.os == 'Linux'
         shell: bash
@@ -364,9 +376,11 @@ jobs:
             --override-filename native-shell.cdx
       - name: Gate records are published
         run: |
+          node --test scripts/offline-pack-pins.test.mjs
           node --test scripts/native-shell-production.test.mjs
           python3 scripts/verify-native-shell-macos-promotion.test.py
           scripts/verify-native-shell-bundle.test.sh
+          scripts/verify-macos-offline-pack.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh
           scripts/native-shell-macos-runtime-smoke.test.sh
           scripts/native-shell-macos-launchservices-smoke.test.sh
