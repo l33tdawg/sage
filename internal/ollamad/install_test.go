@@ -61,6 +61,63 @@ func TestInstallEngineChecksumMismatchRefuses(t *testing.T) {
 	assert.False(t, m.EngineInstalled())
 }
 
+func TestInstallEngineFromFileVerifiesAndExtracts(t *testing.T) {
+	archive := testTarGz(t, map[string]string{"bin/ollama": "binary"})
+	restore := stubEngineAsset(t, archive, "tar.gz")
+	defer restore()
+	archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+	require.NoError(t, os.WriteFile(archivePath, archive, 0o600))
+
+	m := New(t.TempDir())
+	var lastDone int64
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, func(done, _ int64) {
+		lastDone = done
+	}))
+	assert.Equal(t, int64(len(archive)), lastDone)
+	assert.True(t, m.EngineInstalled())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+}
+
+func TestInstallEngineFromFileRefusesWrongSizeOrChecksum(t *testing.T) {
+	archive := testTarGz(t, map[string]string{"ollama": "binary"})
+	restore := stubEngineAsset(t, archive, "tar.gz")
+	defer restore()
+	for _, tc := range []struct {
+		name   string
+		input  []byte
+		mutate func([]byte) []byte
+		want   string
+	}{
+		{
+			name:  "wrong size",
+			input: archive,
+			mutate: func(in []byte) []byte {
+				return in[:len(in)-1]
+			},
+			want: "size mismatch",
+		},
+		{
+			name:  "wrong checksum",
+			input: archive,
+			mutate: func(in []byte) []byte {
+				out := append([]byte(nil), in...)
+				out[len(out)-1] ^= 0xff
+				return out
+			},
+			want: "checksum mismatch",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+			require.NoError(t, os.WriteFile(archivePath, tc.mutate(tc.input), 0o600))
+			m := New(t.TempDir())
+			err := m.InstallEngineFromFile(context.Background(), archivePath, nil)
+			require.ErrorContains(t, err, tc.want)
+			assert.False(t, m.EngineInstalled())
+		})
+	}
+}
+
 func stubEngineAsset(t *testing.T, payload []byte, format string) func() {
 	t.Helper()
 	oldBase, oldAssetFor := engineBaseURL, engineAssetFor

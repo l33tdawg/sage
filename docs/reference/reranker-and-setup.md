@@ -286,6 +286,36 @@ embedding (`internal/ollamad/ollamad.go`). Unlike the runtime archive, the model
 pulled by Ollama tag through Ollama's registry protocol; SAGE verifies the runtime
 asset itself, but delegates model integrity/storage semantics to Ollama.
 
+### Offline pack provisioning (v12)
+
+`internal/offlinepack` and `sage-gui models provision-offline` stage the same
+managed runtimes and pinned weights from local files without making network
+requests:
+
+```sh
+sage-gui models provision-offline --dir /Volumes/SAGE-Offline-Pack
+```
+
+The default directory layout uses the host-specific pinned Ollama runtime archive,
+the host-specific pinned llama.cpp archive, `nomic-embed-text.gguf` (274,290,656
+bytes, SHA-256 `970aa74c…`), and `bge-reranker-v2-m3-Q8_0.gguf` (635,676,416 bytes,
+SHA-256 `a43c7c9b…`). Explicit `--ollama-runtime`, `--embedding-model`,
+`--reranker-runtime`, and `--reranker-model` flags are available instead.
+
+All four paths are validated before any mutation, the SAGE instance lock must be
+free, and every artifact is verified against its pinned size and SHA-256 before
+installation. The embedding import starts a private ephemeral loopback Ollama
+server against the managed model directory, runs local `ollama create`, verifies a
+768-dimensional embedding, and stops that server again. The reranker model is
+copied to an adjacent temporary file and atomically renamed only after full
+verification. No download path is invoked.
+
+After provisioning, Smart memory and Reranker setup in the app see the installed
+engine and model, start the managed loopback runtimes, and skip both downloads.
+The offline pack is not embedded in the DMG yet, and the app UI does not invoke
+this command for the user, so v12/09 still requires packaging/UI handoff,
+WKWebView egress containment, and signed installed acceptance.
+
 ### Streaming protocol
 
 `install-ollama` and `pull-model` both stream `text/plain` lines:

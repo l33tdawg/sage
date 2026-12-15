@@ -805,6 +805,30 @@ in `SAGE.app`, the run did not render the native UI, WKWebView XPC processes
 remain outside the sandbox and sampler, no retrieval-quality improvement is
 claimed, and the signed installed candidate on both CPUs remains required.
 
+**Local offline-pack provisioning primitives (December 16, 2026).** The managed
+embedding and reranker runtimes now accept content-pinned local files without a
+download path: `internal/offlinepack` validates all four artifacts before any
+mutation and orchestrates runtime/model staging under the SAGE instance lock.
+`sage-gui models provision-offline` exposes the same flow for an offline pack
+directory or explicit local paths. The Ollama importer starts a private ephemeral
+loopback server with an isolated model directory, runs local `ollama create`,
+verifies a 768-dimensional embedding, and stops the server; a live default-port
+Ollama runtime is refused so provisioning cannot race a node.
+
+The real-runtime embedding check ran on the M5 Max / macOS 27.2.1 arm64 host with
+the installed `ollama` binary and the pinned 274,290,656-byte
+`nomic-embed-text.gguf` in a temporary SAGE home and completed in 1.73 seconds,
+including the live 768-dimensional embedding probe. Synthetic pinned-archive and
+GGUF tests cover runtime extraction, size and checksum refusal, atomic replacement
+without clobbering a good reranker model, orchestration order, progress events,
+and CLI argument validation. Raw run details:
+[`mac-offline-provisioning-0ab4de8a.json`](../desktop/cerebrum-v12/mac-offline-provisioning-0ab4de8a.json).
+
+This is managed-provisioning evidence, not v12/09 sign-off: the pack is not yet
+bundled or offered through the installed app UI, the signed installed candidate
+and native Intel path remain required, and WKWebView XPC traffic remains outside
+the Seatbelt profile and socket sampler.
+
 ## Supported matrix
 
 | Platform | Build/install floor | Required package evidence |

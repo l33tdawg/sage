@@ -150,6 +150,58 @@ func TestInstallEngine_ChecksumMismatchRefuses(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "nothing may be installed on mismatch")
 }
 
+func TestInstallEngineFromFile_VerifiesPinnedArchive(t *testing.T) {
+	payload := makeTarGz(t, serverBinaryName())
+	withFakeEngine(t, payload, "tar.gz")
+	archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+	require.NoError(t, os.WriteFile(archivePath, payload, 0o600))
+
+	m := New(t.TempDir())
+	var lastDone int64
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, func(done, _ int64) {
+		lastDone = done
+	}))
+	assert.Equal(t, int64(len(payload)), lastDone)
+	assert.True(t, m.EngineInstalled())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+}
+
+func TestInstallEngineFromFile_RefusesWrongSizeOrChecksum(t *testing.T) {
+	payload := makeTarGz(t, serverBinaryName())
+	for _, tc := range []struct {
+		name   string
+		mutate func([]byte) []byte
+		want   string
+	}{
+		{
+			name: "wrong size",
+			mutate: func([]byte) []byte {
+				return payload[:len(payload)-1]
+			},
+			want: "size mismatch",
+		},
+		{
+			name: "wrong checksum",
+			mutate: func(in []byte) []byte {
+				out := append([]byte(nil), in...)
+				out[len(out)-1] ^= 0xff
+				return out
+			},
+			want: "checksum mismatch",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withFakeEngine(t, payload, "tar.gz")
+			archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+			require.NoError(t, os.WriteFile(archivePath, tc.mutate(payload), 0o600))
+			m := New(t.TempDir())
+			err := m.InstallEngineFromFile(context.Background(), archivePath, nil)
+			require.ErrorContains(t, err, tc.want)
+			assert.False(t, m.EngineInstalled())
+		})
+	}
+}
+
 func TestInstallEngine_MissingServerBinaryRefuses(t *testing.T) {
 	payload := makeTarGz(t, "some-other-tool") // archive without llama-server
 	withFakeEngine(t, payload, "tar.gz")

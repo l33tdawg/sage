@@ -93,6 +93,20 @@ func (m *Manager) InstallSupported() bool {
 	return ok
 }
 
+// PinnedEngineFilename returns the exact llama.cpp archive name expected for
+// this host, so an offline pack can use the same pinned artifact as the
+// download path.
+func PinnedEngineFilename() string {
+	asset, ok := engineAssetFor()
+	if !ok {
+		return ""
+	}
+	return asset.name
+}
+
+// ModelFilename returns the exact GGUF basename used by the managed sidecar.
+func ModelFilename() string { return modelFileName }
+
 // EngineSizeBytes is the pinned download size for this platform (0 when
 // unsupported) so the UI can show an honest number before consent.
 func (m *Manager) EngineSizeBytes() int64 {
@@ -103,13 +117,7 @@ func (m *Manager) EngineSizeBytes() int64 {
 	return a.size
 }
 
-// InstallEngine downloads the pinned release archive, verifies its sha256,
-// and extracts it into engineDir. Idempotent: returns immediately when the
-// managed binary is already present.
-func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total int64)) error {
-	if m.EngineInstalled() {
-		return m.preflightEngine(ctx)
-	}
+func (m *Manager) beginEngineInstall() (func(), error) {
 	// Guard against concurrent installs racing on the shared .part dir and
 	// rename (same pattern as Download). Without it, a second call's
 	// RemoveAll(tmpDir)/RemoveAll(engineDir) can delete the tree an earlier
@@ -117,15 +125,62 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 	m.dlMu.Lock()
 	if m.installing {
 		m.dlMu.Unlock()
-		return fmt.Errorf("an engine install is already in progress")
+		return nil, fmt.Errorf("an engine install is already in progress")
 	}
 	m.installing = true
 	m.dlMu.Unlock()
-	defer func() {
+	return func() {
 		m.dlMu.Lock()
 		m.installing = false
 		m.dlMu.Unlock()
-	}()
+	}, nil
+}
+
+func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engineAsset, archive []byte) error {
+	// Extract into a temp dir, then atomically move into place.
+	tmpDir := m.engineDir() + ".part"
+	_ = os.RemoveAll(tmpDir)
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		return fmt.Errorf("create engine dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }() // no-op after the success rename
+
+	var xerr error
+	if asset.format == "zip" {
+		xerr = extractZipFlat(archive, tmpDir)
+	} else {
+		xerr = extractTarGzFlat(bytes.NewReader(archive), tmpDir)
+	}
+	if xerr != nil {
+		return fmt.Errorf("extract engine: %w", xerr)
+	}
+	if st, err := os.Stat(filepath.Join(tmpDir, serverBinaryName())); err != nil || st.IsDir() {
+		return fmt.Errorf("engine archive did not contain %s", serverBinaryName())
+	}
+	// Belt-and-braces: if another install won the race while we were extracting,
+	// leave its engine in place rather than RemoveAll/Rename over it.
+	if m.EngineInstalled() {
+		return m.preflightEngine(ctx)
+	}
+	_ = os.RemoveAll(m.engineDir())
+	if err := os.Rename(tmpDir, m.engineDir()); err != nil {
+		return fmt.Errorf("install engine: %w", err)
+	}
+	return m.preflightEngine(ctx)
+}
+
+// InstallEngine downloads the pinned release archive, verifies its sha256,
+// and extracts it into engineDir. Idempotent: returns immediately when the
+// managed binary is already present.
+func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total int64)) error {
+	if m.EngineInstalled() {
+		return m.preflightEngine(ctx)
+	}
+	release, err := m.beginEngineInstall()
+	if err != nil {
+		return err
+	}
+	defer release()
 	asset, ok := engineAssetFor()
 	if !ok {
 		return fmt.Errorf("no pinned llama.cpp build for %s/%s - install llama.cpp manually (brew install llama.cpp) and rerun setup", runtime.GOOS, runtime.GOARCH)
@@ -177,36 +232,71 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 		return fmt.Errorf("engine checksum mismatch (got %s) - refusing to install it", sum)
 	}
 
-	// Extract into a temp dir, then atomically move into place.
-	tmpDir := m.engineDir() + ".part"
-	_ = os.RemoveAll(tmpDir)
-	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
-		return fmt.Errorf("create engine dir: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }() // no-op after the success rename
+	return m.installVerifiedEngineArchive(ctx, asset, buf.Bytes())
+}
 
-	var xerr error
-	if asset.format == "zip" {
-		xerr = extractZipFlat(buf.Bytes(), tmpDir)
-	} else {
-		xerr = extractTarGzFlat(bytes.NewReader(buf.Bytes()), tmpDir)
-	}
-	if xerr != nil {
-		return fmt.Errorf("extract engine: %w", xerr)
-	}
-	if st, err := os.Stat(filepath.Join(tmpDir, serverBinaryName())); err != nil || st.IsDir() {
-		return fmt.Errorf("engine archive did not contain %s", serverBinaryName())
-	}
-	// Belt-and-braces: if another install won the race while we were extracting,
-	// leave its engine in place rather than RemoveAll/Rename over it.
+// InstallEngineFromFile installs the pinned llama.cpp archive from local disk
+// after verifying its exact size and SHA-256. It never uses the network and
+// shares the same extraction and preflight checks as InstallEngine.
+func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string, progress func(done, total int64)) error {
 	if m.EngineInstalled() {
 		return m.preflightEngine(ctx)
 	}
-	_ = os.RemoveAll(m.engineDir())
-	if err := os.Rename(tmpDir, m.engineDir()); err != nil {
-		return fmt.Errorf("install engine: %w", err)
+	release, err := m.beginEngineInstall()
+	if err != nil {
+		return err
 	}
-	return m.preflightEngine(ctx)
+	defer release()
+	asset, ok := engineAssetFor()
+	if !ok {
+		return fmt.Errorf("no pinned llama.cpp build for %s/%s - install llama.cpp manually (brew install llama.cpp) and rerun setup", runtime.GOOS, runtime.GOARCH)
+	}
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		return fmt.Errorf("inspect llama.cpp archive: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("llama.cpp archive must be a regular file")
+	}
+	if info.Size() != asset.size {
+		return fmt.Errorf("llama.cpp archive size mismatch (got %d, expected %d) - refusing it", info.Size(), asset.size)
+	}
+	file, err := os.Open(archivePath) //nolint:gosec // operator-supplied local archive is size-checked and hashed before use
+	if err != nil {
+		return fmt.Errorf("open llama.cpp archive: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	hasher := sha256.New()
+	var archive bytes.Buffer
+	var done int64
+	rdBuf := make([]byte, 256<<10)
+	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		n, rerr := file.Read(rdBuf)
+		if n > 0 {
+			archive.Write(rdBuf[:n])
+			_, _ = hasher.Write(rdBuf[:n])
+			done += int64(n)
+			if progress != nil {
+				progress(done, asset.size)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return fmt.Errorf("read llama.cpp archive: %w", rerr)
+		}
+	}
+	if done != asset.size {
+		return fmt.Errorf("llama.cpp archive incomplete: got %d of %d bytes", done, asset.size)
+	}
+	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != asset.sha256 {
+		return fmt.Errorf("engine checksum mismatch (got %s) - refusing to install it", sum)
+	}
+	return m.installVerifiedEngineArchive(ctx, asset, archive.Bytes())
 }
 
 // EngineIncompatibleError means the managed engine downloaded and extracted

@@ -51,12 +51,56 @@ func (m *Manager) InstallSupported() bool {
 	return ok
 }
 
+// PinnedEngineFilename returns the exact Ollama runtime archive name expected
+// for this host, so an offline pack can stage the same verified artifact.
+func PinnedEngineFilename() string {
+	asset, ok := engineAssetFor()
+	if !ok {
+		return ""
+	}
+	return asset.name
+}
+
 func (m *Manager) EngineSizeBytes() int64 {
 	a, ok := engineAssetFor()
 	if !ok {
 		return 0
 	}
 	return a.size
+}
+
+func (m *Manager) installVerifiedEngineArchive(asset engineAsset, archivePath string) error {
+	tmpDir := m.engineDir() + ".part"
+	_ = os.RemoveAll(tmpDir)
+	if mkdirErr := os.MkdirAll(tmpDir, 0o755); mkdirErr != nil {
+		return fmt.Errorf("create runtime dir: %w", mkdirErr)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	var err error
+	switch asset.format {
+	case "tar.gz":
+		err = extractTarGz(archivePath, tmpDir)
+	case "tar.zst":
+		err = extractTarZst(archivePath, tmpDir)
+	case "zip":
+		err = extractZip(archivePath, tmpDir)
+	default:
+		err = fmt.Errorf("unknown archive format %q", asset.format)
+	}
+	if err != nil {
+		return fmt.Errorf("extract Ollama runtime: %w", err)
+	}
+	if !binaryExistsIn(tmpDir) {
+		return fmt.Errorf("ollama runtime archive did not contain %s", binaryName)
+	}
+	if m.EngineInstalled() {
+		return nil
+	}
+	_ = os.RemoveAll(m.engineDir())
+	if err := os.Rename(tmpDir, m.engineDir()); err != nil {
+		return fmt.Errorf("install Ollama runtime: %w", err)
+	}
+	return nil
 }
 
 func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total int64)) error {
@@ -143,36 +187,80 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 		return fmt.Errorf("close runtime archive: %w", closeErr)
 	}
 
-	tmpDir := m.engineDir() + ".part"
-	_ = os.RemoveAll(tmpDir)
-	if mkdirErr := os.MkdirAll(tmpDir, 0o755); mkdirErr != nil {
-		return fmt.Errorf("create runtime dir: %w", mkdirErr)
-	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-	switch asset.format {
-	case "tar.gz":
-		err = extractTarGz(tmpArchive, tmpDir)
-	case "tar.zst":
-		err = extractTarZst(tmpArchive, tmpDir)
-	case "zip":
-		err = extractZip(tmpArchive, tmpDir)
-	default:
-		err = fmt.Errorf("unknown archive format %q", asset.format)
-	}
-	if err != nil {
-		return fmt.Errorf("extract Ollama runtime: %w", err)
-	}
-	if !binaryExistsIn(tmpDir) {
-		return fmt.Errorf("ollama runtime archive did not contain %s", binaryName)
-	}
+	return m.installVerifiedEngineArchive(asset, tmpArchive)
+}
+
+// InstallEngineFromFile installs the pinned Ollama runtime archive from local
+// storage after verifying its exact size and SHA-256. It never uses the
+// network and never changes the node's model directory.
+func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string, progress func(done, total int64)) error {
 	if m.EngineInstalled() {
 		return nil
 	}
-	_ = os.RemoveAll(m.engineDir())
-	if err := os.Rename(tmpDir, m.engineDir()); err != nil {
-		return fmt.Errorf("install Ollama runtime: %w", err)
+	m.dlMu.Lock()
+	if m.installing {
+		m.dlMu.Unlock()
+		return fmt.Errorf("an Ollama runtime install is already in progress")
 	}
-	return nil
+	m.installing = true
+	m.dlDone, m.dlTotal = 0, m.EngineSizeBytes()
+	m.dlMu.Unlock()
+	defer func() {
+		m.dlMu.Lock()
+		m.installing = false
+		m.dlMu.Unlock()
+	}()
+	asset, ok := engineAssetFor()
+	if !ok {
+		return fmt.Errorf("no pinned Ollama runtime for %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		return fmt.Errorf("inspect Ollama runtime archive: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("Ollama runtime archive must be a regular file")
+	}
+	if info.Size() != asset.size {
+		return fmt.Errorf("Ollama runtime archive size mismatch (got %d, expected %d) - refusing it", info.Size(), asset.size)
+	}
+	file, err := os.Open(archivePath) //nolint:gosec // operator-supplied local archive is size-checked and hashed before use
+	if err != nil {
+		return fmt.Errorf("open Ollama runtime archive: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	hasher := sha256.New()
+	var done int64
+	buf := make([]byte, 1<<20)
+	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		n, rerr := file.Read(buf)
+		if n > 0 {
+			_, _ = hasher.Write(buf[:n])
+			done += int64(n)
+			m.dlMu.Lock()
+			m.dlDone = done
+			m.dlMu.Unlock()
+			if progress != nil {
+				progress(done, asset.size)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return fmt.Errorf("read Ollama runtime archive: %w", rerr)
+		}
+	}
+	if done != asset.size {
+		return fmt.Errorf("ollama runtime archive incomplete: got %d of %d bytes", done, asset.size)
+	}
+	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != asset.sha256 {
+		return fmt.Errorf("ollama runtime checksum mismatch (got %s) - refusing to install it", sum)
+	}
+	return m.installVerifiedEngineArchive(asset, archivePath)
 }
 
 func binaryExistsIn(root string) bool {

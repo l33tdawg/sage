@@ -1,0 +1,61 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-provisioning/v1",
+  "recorded_on": "2026-12-16",
+  "harness_base_commit": "0ab4de8ab859b97ec1b96780826985387d4042ae",
+  "host": {
+    "model": "MacBook Pro",
+    "model_identifier": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "runtime": {
+    "name": "ollama",
+    "version": "0.40.22",
+    "path": "/Applications/Ollama.app/Contents/Resources/ollama",
+    "sha256": "b832300874dd6fa293feffe4c876266e7a3b01e403368bc2b1c4c7d58c0717e9"
+  },
+  "embedding_model": {
+    "name": "nomic-embed-text.gguf",
+    "size_bytes": 274290656,
+    "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+  },
+  "real_runtime_test": {
+    "name": "TestImportModelFromGGUFRealOllama",
+    "result": "passed",
+    "duration_seconds": 1.73,
+    "isolated_temp_sage_home": true,
+    "ephemeral_loopback_port": true,
+    "network_downloads": false,
+    "host_ollama_model_store_modified": false,
+    "imported_through_local_ollama_create": true,
+    "embedding_probe_dimensions": 768,
+    "staging_removed": true,
+    "persisted_model_ready_after_second_managed_start": true
+  },
+  "focused_tests": {
+    "command": "go test ./internal/ollamad ./internal/rerankd ./internal/offlinepack",
+    "result": "passed",
+    "coverage": [
+      "pinned local Ollama runtime archive verification and extraction",
+      "pinned local llama.cpp runtime archive verification and extraction",
+      "local reranker GGUF size and SHA-256 verification with atomic install",
+      "mismatched local model refused without replacing a verified model",
+      "offline pack validation before mutation and deterministic stage order",
+      "CLI argument and simple-command validation"
+    ]
+  },
+  "limits": {
+    "pack_bundled_in_app": false,
+    "installed_app_ui_handoff": false,
+    "signed_installed_candidate": false,
+    "native_intel_hardware": false,
+    "pinned_ollama_runtime_version_exercised_live": false,
+    "reranker_real_weight_import_exercised": false,
+    "reranker_fixture_coverage": "synthetic pinned archive and GGUF fixtures",
+    "webkit_xpc_outside_sandbox": true,
+    "remaining_gate": "Package or offer the offline pack through the installed app, qualify the pinned runtime archives on signed arm64 and native Intel, exercise the real reranker weight, and contain WKWebView XPC egress before v12/09 sign-off."
+  }
+}
