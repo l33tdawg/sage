@@ -10233,9 +10233,12 @@ test("guided practice keyboard exit clears the sample and opens the real setup c
     page.getByRole("dialog", { name: "Connect an AI tool" }),
   ).toBeFocused();
   await press("Register a named agent");
+  await expect(d).toBeFocused();
   await expect(d.getByLabel("Name", { exact: true })).toHaveValue("");
-  await expect(d.getByRole("button", { name: "Next" })).toBeDisabled();
+  const next = d.getByRole("button", { name: "Next" });
+  await expect(next).toBeDisabled();
   await d.getByLabel("Name", { exact: true }).fill("Studio notes");
+  await expect(next).toBeEnabled();
   await press("Next");
   await expect(d).toContainText("Registration does not approve access");
   await expect(d).toContainText("check the exact agent ID");

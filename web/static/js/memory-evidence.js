@@ -1616,12 +1616,13 @@ async function trailEvidence(target, read, scope, attempt, signal, boundaries) {
 export function LocalAgentMessages({ agentID, sse, remote, label = "View conversation" }) {
   const [mode, open] = useState(null);
   const opener = useRef();
+  const sequence = useRef(0);
   function begin(event, direction) {
     opener.current = event.currentTarget;
     show(direction);
   }
   function show(direction, messageID) {
-    open({ direction, messageID, participant: { agent_id: agentID, direction, ...remote } });
+    open({ openID: ++sequence.current, direction, messageID, participant: { agent_id: agentID, direction, ...remote } });
   }
   function close() {
     open(null);
@@ -1641,7 +1642,7 @@ export function LocalAgentMessages({ agentID, sse, remote, label = "View convers
       ${mode.direction === "note"
         ? html`<${OperatorNote} localAgentID=${agentID} close=${close}
             find=${messageID => show("received", messageID)} />`
-        : html`<${Evidence} request=${{
+        : html`<${Evidence} key=${mode.openID} request=${{
             kind: "messages", messageID: mode.messageID,
             participant: mode.participant,
           }} records=${[]} sse=${sse} close=${close} />`}

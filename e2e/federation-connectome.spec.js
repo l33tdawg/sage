@@ -340,7 +340,7 @@ test('3D fly-in centers the chosen network, shows real details and clicks away w
  await expect(panel).toContainText('operator-tii');
  await expect(panel.locator('.fc-roster button')).toHaveCount(8);
  await page.screenshot({path:test.info().outputPath('focus.png'),fullPage:true});
- await map.locator('svg').click({position:{x:32,y:90}});
+ await map.locator(':scope > svg').click({position:{x:32,y:90}});
  await expect.poll(scale).toBe(1);
  await expect(panel).not.toContainText('operator-tii');
  await page.emulateMedia({reducedMotion:'reduce'});

@@ -8085,8 +8085,8 @@ input[type="range"]::-moz-range-thumb {
 .fc-workspace { display:grid; grid-template-columns:minmax(0,1fr) 285px; }
 .fc-map-area { min-width:0; }
 .fc-map { position:relative; min-height:420px; background:radial-gradient(ellipse at 50% 45%,#132a36 0%,#0b141f 65%,#0a1019 100%); overflow:hidden; }
-.fc-map svg { display:block; width:100%; min-height:420px; touch-action:none; cursor:grab; }
-.fc-map svg:active { cursor:grabbing; }
+.fc-map > svg { display:block; width:100%; min-height:420px; touch-action:none; cursor:grab; }
+.fc-map > svg:active { cursor:grabbing; }
 .fc-space {
     background: radial-gradient(ellipse at 50% 45%,#112837 0%,#091622 62%,#060e17);
     isolation:isolate;
@@ -8239,7 +8239,7 @@ input[type="range"]::-moz-range-thumb {
 .fed-directory-domain small { color:var(--text-secondary); margin-left:auto; font-size:10px; }
 @media (prefers-reduced-motion:reduce) { .fc-pulse path { animation:none; opacity:.6; stroke-dasharray:none; } }
 @media (max-width:1000px) { .fc-workspace { grid-template-columns:minmax(0,1fr) 235px; } .fc-heading { padding:20px; } .fc-heading h2 { font-size:21px; } .fc-inspector { padding:16px; } }
-@media (max-width:720px) { .fc-workspace { grid-template-columns:1fr; } .fc-inspector { border-left:0; border-top:1px solid var(--border); } .fc-heading { flex-direction:column; gap:8px; } .fc-toolbar { padding:14px; gap:10px; } .fc-toolbar label { width:100%; } .fc-toolbar input { width:100%; } .fc-map, .fc-map svg { min-height:340px; } .fc-map-hint { font-size:9px; } .fc-map-tools { bottom:8px; right:8px; } }
+@media (max-width:720px) { .fc-workspace { grid-template-columns:1fr; } .fc-inspector { border-left:0; border-top:1px solid var(--border); } .fc-heading { flex-direction:column; gap:8px; } .fc-toolbar { padding:14px; gap:10px; } .fc-toolbar label { width:100%; } .fc-toolbar input { width:100%; } .fc-map, .fc-map > svg { min-height:340px; } .fc-map-hint { font-size:9px; } .fc-map-tools { bottom:8px; right:8px; } }
 .fed-page .fed-landing { max-width:1440px; }
 .fed-onboarding { margin:24px 0; padding:24px; border:1px solid var(--border); border-radius:16px; }
 .fed-onboarding h2 { font-size:20px; margin:0 0 8px; }

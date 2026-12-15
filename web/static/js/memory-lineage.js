@@ -1067,16 +1067,11 @@ function SourceTrail({ record, lookupID, close, sse, review, resumePath }) {
         ${messages ? "Citations and message mentions" : "Source trail"}
       </h2>
       <div class="mx-actions">
-        ${
-          messages
-            ? html`<button onClick=${back}>Back to source trail</button>`
-            : html` ${path.length > 1 && html`<button onClick=${() => move(path.slice(0, -1))}>Back</button>`}
-                <button onClick=${refresh} disabled=${state.loading}>
-                  Refresh
-                </button>`
-        }
+        ${messages && html`<button key="back-to-source" onClick=${back}>Back to source trail</button>`}
+        ${!messages && path.length > 1 && html`<button key="back" onClick=${() => move(path.slice(0, -1))}>Back</button>`}
+        ${!messages && html`<button key="refresh" onClick=${refresh} disabled=${state.loading}>Refresh</button>`}
         <${ExplorerLock} />
-        <button onClick=${close}>Close</button>
+        <button key="close" onClick=${close}>Close</button>
       </div>
     </div>
     ${
