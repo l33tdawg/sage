@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,4 +30,11 @@ func TestSimpleCommandValidationAllowsModelsFlags(t *testing.T) {
 	require.NoError(t, validateSimpleCommandArgs([]string{
 		"models", "provision-offline", "--dir", "/tmp/offline-pack",
 	}))
+}
+
+func TestServeOfflinePackHookIsNoOpWithoutConfiguredPack(t *testing.T) {
+	t.Setenv("SAGE_HOME", t.TempDir())
+	installed, err := provisionConfiguredOfflinePack(zerolog.Nop())
+	require.NoError(t, err)
+	require.False(t, installed)
 }

@@ -22,6 +22,8 @@ const MAX_PENDING_ROUTES: usize = 32;
 const MAX_ROUTE_BYTES: usize = 2_048;
 const SHELL_STARTUP_CHALLENGE_ENV: &str = "SAGE_SHELL_STARTUP_CHALLENGE";
 const DAEMON_ALREADY_RUNNING_EXIT_CODE: i32 = 73;
+#[cfg(target_os = "macos")]
+const INSTALL_OFFLINE_PACK_MENU_ID: &str = "install-offline-model-pack";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OriginPin {
@@ -133,7 +135,7 @@ fn main() {
     }
 
     let single_session = Arc::clone(&session);
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(
             move |app, args, _cwd| {
                 if let Some(route) = route_from_args(args) {
@@ -142,7 +144,12 @@ fn main() {
                 focus_main_window(app);
             },
         ))
-        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_deep_link::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(build_app_menu)
+        .on_menu_event(handle_menu_event);
+    builder
         .setup({
             let session = Arc::clone(&session);
             move |app| {
@@ -226,6 +233,78 @@ fn main() {
         // bundled daemon is a separate process and therefore keeps serving.
         .run(tauri::generate_context!())
         .expect("SAGE native shell runtime failed");
+}
+
+#[cfg(target_os = "macos")]
+fn build_app_menu<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{MenuItem, MenuItemKind, PredefinedMenuItem};
+    let menu = tauri::menu::Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
+        let install = MenuItem::with_id(
+            app,
+            INSTALL_OFFLINE_PACK_MENU_ID,
+            "Install Offline Model Pack…",
+            true,
+            None::<&str>,
+        )?;
+        app_menu.insert(&install, 2)?;
+        app_menu.insert(&PredefinedMenuItem::separator(app)?, 3)?;
+    }
+    Ok(menu)
+}
+
+#[cfg(target_os = "macos")]
+fn handle_menu_event<R: tauri::Runtime>(app: &tauri::AppHandle<R>, event: tauri::menu::MenuEvent) {
+    if event.id().0.as_str() == INSTALL_OFFLINE_PACK_MENU_ID {
+        handle_install_offline_pack_menu(app);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn handle_install_offline_pack_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let app_for_menu = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        use objc2_app_kit::{NSAlert, NSModalResponseOK, NSOpenPanel};
+        use objc2_foundation::{MainThreadMarker, NSString};
+
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let panel = NSOpenPanel::openPanel(mtm);
+        panel.setCanChooseFiles(false);
+        panel.setCanChooseDirectories(true);
+        panel.setAllowsMultipleSelection(false);
+        panel.setPrompt(Some(&NSString::from_str("Select Pack")));
+        panel.setMessage(Some(&NSString::from_str(
+            "Choose the folder containing the four pinned SAGE offline model pack files. SAGE verifies them before installing anything.",
+        )));
+        if panel.runModal() != NSModalResponseOK {
+            return;
+        }
+        let Some(path) = panel.URL().and_then(|url| url.to_file_path()) else {
+            let alert = NSAlert::new(mtm);
+            alert.setMessageText(&NSString::from_str("Offline model pack folder is unavailable"));
+            alert.runModal();
+            return;
+        };
+        let result = save_offline_pack_source(&sage_home(&app_for_menu), &path);
+        let alert = NSAlert::new(mtm);
+        match result {
+            Ok(()) => {
+                alert.setMessageText(&NSString::from_str("Offline model pack selected"));
+                alert.setInformativeText(&NSString::from_str(
+                    "Restart SAGE from Settings → Maintenance after selecting this pack. SAGE will verify the four files and install them into its managed runtimes before the node returns. Your memories and current node are unchanged.",
+                ));
+            }
+            Err(error) => {
+                alert.setMessageText(&NSString::from_str("Offline model pack wasn’t selected"));
+                alert.setInformativeText(&NSString::from_str(&error));
+            }
+        }
+        alert.runModal();
+    });
 }
 
 // Presentation only. A missing status during launch is not a disconnect.
@@ -461,8 +540,16 @@ fn provision_offline_pack_if_present<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     sage_home: &Path,
 ) {
-    if !sage_home.join("offline-pack").is_dir() {
-        return;
+    match offline_pack_source_directory(sage_home) {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(error) => {
+            append_launch_log(
+                sage_home,
+                &format!("offline model pack was not provisioned: {error}"),
+            );
+            return;
+        }
     }
     let daemon = match bundled_daemon_path(app) {
         Ok(daemon) => daemon,
@@ -485,27 +572,13 @@ fn provision_offline_pack_if_present<R: tauri::Runtime>(
 }
 
 fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result<bool, String> {
-    let pack_dir = sage_home.join("offline-pack");
-    if !pack_dir.is_dir() {
+    let Some(pack_dir) = offline_pack_source_directory(sage_home)? else {
         return Ok(false);
-    }
-    let fingerprint = offline_pack_fingerprint(&pack_dir)?;
+    };
+    let fingerprint = offline_pack_marker_fingerprint(&pack_dir, daemon)?;
     if fingerprint.is_empty() {
         return Ok(false);
     }
-    let daemon_metadata = std::fs::metadata(daemon)
-        .map_err(|error| format!("inspect bundled SAGE daemon for offline pack: {error}"))?;
-    let daemon_modified = daemon_metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| format!("{}.{}", duration.as_secs(), duration.subsec_nanos()))
-        .unwrap_or_default();
-    let fingerprint = format!(
-        "{fingerprint}daemon\t{}\t{}\t{daemon_modified}\n",
-        daemon.display(),
-        daemon_metadata.len()
-    );
     let marker = sage_home.join("offline-pack.installed");
     if std::fs::read_to_string(&marker).ok().as_deref() == Some(fingerprint.as_str()) {
         return Ok(false);
@@ -554,6 +627,98 @@ fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result
     Ok(true)
 }
 
+fn offline_pack_marker_fingerprint(pack_dir: &Path, daemon: &Path) -> Result<String, String> {
+    let pack_dir = std::fs::canonicalize(pack_dir)
+        .map_err(|error| format!("resolve offline model pack folder: {error}"))?;
+    let daemon = std::fs::canonicalize(daemon)
+        .map_err(|error| format!("resolve bundled SAGE daemon for offline pack: {error}"))?;
+    let pack_files = offline_pack_fingerprint(&pack_dir)?;
+    if pack_files.is_empty() {
+        return Ok(String::new());
+    }
+    let daemon_metadata = std::fs::metadata(&daemon)
+        .map_err(|error| format!("inspect bundled SAGE daemon for offline pack: {error}"))?;
+    let daemon_modified = daemon_metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| format!("{}.{}", duration.as_secs(), duration.subsec_nanos()))
+        .unwrap_or_default();
+    Ok(format!(
+        "pack\t{}\n{pack_files}daemon\t{}\t{}\t{daemon_modified}\n",
+        pack_dir.display(),
+        daemon.display(),
+        daemon_metadata.len()
+    ))
+}
+
+fn save_offline_pack_source(sage_home: &Path, source: &Path) -> Result<(), String> {
+    let canonical = std::fs::canonicalize(source)
+        .map_err(|error| format!("resolve selected offline model pack folder: {error}"))?;
+    if !canonical.is_dir() {
+        return Err("offline model pack selection must be a folder".into());
+    }
+    let rendered = canonical
+        .to_str()
+        .ok_or_else(|| "offline model pack path is not valid UTF-8".to_owned())?;
+    if rendered.contains('\n') || rendered.contains('\r') {
+        return Err("offline model pack path cannot contain a newline".into());
+    }
+    std::fs::create_dir_all(sage_home)
+        .map_err(|error| format!("create SAGE home for offline pack path: {error}"))?;
+    let temporary = sage_home.join(format!(".offline-pack.path.{}.tmp", std::process::id()));
+    #[cfg(unix)]
+    let write_result = {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&temporary)
+            .and_then(|mut file| file.write_all(rendered.as_bytes()))
+    };
+    #[cfg(not(unix))]
+    let write_result = std::fs::write(&temporary, rendered.as_bytes());
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("write offline model pack path: {error}"));
+    }
+    if let Err(error) = std::fs::rename(&temporary, sage_home.join("offline-pack.path")) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("save offline model pack path: {error}"));
+    }
+    Ok(())
+}
+
+fn offline_pack_source_directory(sage_home: &Path) -> Result<Option<PathBuf>, String> {
+    let direct = sage_home.join("offline-pack");
+    if direct.is_dir() {
+        return std::fs::canonicalize(&direct)
+            .map(Some)
+            .map_err(|error| format!("resolve offline model pack folder: {error}"));
+    }
+    let pointer = sage_home.join("offline-pack.path");
+    let raw = match std::fs::read_to_string(&pointer) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("read offline model pack path: {error}")),
+    };
+    let selected = PathBuf::from(raw.trim_end_matches(['\r', '\n']));
+    if selected.as_os_str().is_empty() {
+        return Err("offline model pack path is empty".into());
+    }
+    if !selected.is_absolute() || !selected.is_dir() {
+        return Err(format!(
+            "configured offline model pack folder is unavailable: {}",
+            selected.display()
+        ));
+    }
+    std::fs::canonicalize(&selected)
+        .map(Some)
+        .map_err(|error| format!("resolve configured offline model pack folder: {error}"))
+}
+
 fn offline_pack_fingerprint(pack_dir: &Path) -> Result<String, String> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(pack_dir).map_err(|error| {
@@ -567,8 +732,7 @@ fn offline_pack_fingerprint(pack_dir: &Path) -> Result<String, String> {
         if name.to_string_lossy().starts_with('.') {
             continue;
         }
-        let metadata = entry
-            .metadata()
+        let metadata = std::fs::metadata(entry.path())
             .map_err(|error| format!("inspect offline model pack entry: {error}"))?;
         if !metadata.is_file() {
             continue;
@@ -1322,6 +1486,132 @@ mod tests {
         assert_ne!(first, second);
         assert!(second.contains("model.gguf\t14\t"));
         std::fs::remove_dir_all(home).expect("remove pack fixture");
+    }
+
+    #[test]
+    fn offline_pack_marker_fingerprint_matches_go_daemon_format() {
+        use std::fs::{FileTimes, OpenOptions};
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "sage-shell-offline-pack-format-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let pack = root.join("pack");
+        std::fs::create_dir_all(&pack).expect("create format pack");
+        let model = pack.join("a.bin");
+        std::fs::write(&model, b"abc").expect("write format model");
+        OpenOptions::new()
+            .write(true)
+            .open(&model)
+            .expect("open format model")
+            .set_times(
+                FileTimes::new()
+                    .set_modified(UNIX_EPOCH + Duration::new(1_700_000_000, 123_000_000)),
+            )
+            .expect("set model mtime");
+        let daemon = root.join("sage-gui");
+        std::fs::write(&daemon, b"daemon").expect("write format daemon");
+        OpenOptions::new()
+            .write(true)
+            .open(&daemon)
+            .expect("open format daemon")
+            .set_times(
+                FileTimes::new()
+                    .set_modified(UNIX_EPOCH + Duration::new(1_700_000_001, 456_000_000)),
+            )
+            .expect("set daemon mtime");
+        let canonical_pack = std::fs::canonicalize(&pack).expect("canonical format pack");
+        let canonical_daemon = std::fs::canonicalize(&daemon).expect("canonical format daemon");
+        let expected = format!(
+            "pack\t{}\na.bin\t3\t1700000000.123000000\ndaemon\t{}\t6\t1700000001.456000000\n",
+            canonical_pack.display(),
+            canonical_daemon.display()
+        );
+        assert_eq!(
+            offline_pack_marker_fingerprint(&pack, &daemon).expect("marker fingerprint"),
+            expected
+        );
+        std::fs::remove_dir_all(root).expect("remove format fixture");
+    }
+
+    #[test]
+    fn selected_offline_pack_folder_is_persisted_without_copying_files() {
+        let root = std::env::temp_dir().join(format!(
+            "sage-shell-offline-pack-selected-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let selected = root.join("selected pack");
+        std::fs::create_dir_all(&selected).expect("create selected pack");
+        std::fs::write(selected.join("model.gguf"), b"local pack").expect("write selected pack");
+        save_offline_pack_source(&home, &selected).expect("save selected pack path");
+
+        let expected = std::fs::canonicalize(&selected).expect("canonical selected pack");
+        assert_eq!(
+            std::fs::read_to_string(home.join("offline-pack.path")).expect("read pack path"),
+            expected.to_string_lossy()
+        );
+        assert!(!home.join("offline-pack").exists());
+        assert_eq!(
+            offline_pack_source_directory(&home).expect("resolve selected pack"),
+            Some(expected)
+        );
+        std::fs::create_dir_all(home.join("offline-pack")).expect("create direct pack folder");
+        assert_eq!(
+            offline_pack_source_directory(&home).expect("resolve direct pack"),
+            Some(std::fs::canonicalize(home.join("offline-pack")).expect("canonical direct pack"))
+        );
+        std::fs::remove_dir_all(home.join("offline-pack")).expect("remove direct pack folder");
+
+        std::fs::remove_dir_all(&selected).expect("remove selected pack");
+        let error = offline_pack_source_directory(&home).expect_err("missing selected pack");
+        assert!(error.contains("folder is unavailable"));
+        std::fs::remove_dir_all(root).expect("remove selected pack fixture");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn selected_offline_pack_folder_is_passed_to_bundled_daemon() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "sage-shell-offline-pack-selected-run-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let selected = root.join("selected-pack");
+        std::fs::create_dir_all(&selected).expect("create selected pack");
+        std::fs::write(selected.join("model.gguf"), b"selected pack").expect("write selected pack");
+        save_offline_pack_source(&home, &selected).expect("save selected pack path");
+        let daemon = root.join("fake-sage-gui");
+        std::fs::write(
+            &daemon,
+            b"#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$SAGE_HOME/selected-args\"\n",
+        )
+        .expect("write fake daemon");
+        let mut permissions = std::fs::metadata(&daemon)
+            .expect("stat fake daemon")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&daemon, permissions).expect("make fake daemon executable");
+
+        assert!(provision_offline_pack_with_daemon(&daemon, &home).expect("selected provisioning"));
+        let args = std::fs::read_to_string(home.join("selected-args")).expect("read selected args");
+        assert!(args.contains("models\nprovision-offline\n--dir\n"));
+        assert!(
+            args.contains(
+                &std::fs::canonicalize(&selected)
+                    .expect("canonical selected pack")
+                    .to_string_lossy()
+                    .to_string()
+            )
+        );
+        assert!(!home.join("offline-pack").exists());
+        std::fs::remove_dir_all(root).expect("remove selected provisioning fixture");
     }
 
     #[cfg(unix)]

@@ -65,9 +65,32 @@
       "failed provisioning keeps the marker absent"
     ]
   },
+  "macos_menu_picker": {
+    "base_commit": "0346b5972c923c5c7a55f5299c1debbb2a5e52cc",
+    "menu_item": "SAGE -> Install Offline Model Pack...",
+    "picker": "NSOpenPanel directory selection",
+    "persisted_pointer": "<SAGE_HOME>/offline-pack.path",
+    "copies_pack_files": false,
+    "unit_tests": 34,
+    "fmt_check": "passed",
+    "clippy_deny_warnings": "passed",
+    "verified": [
+      "selected folder is canonicalized and persisted without copying files",
+      "missing selected folder is reported as unavailable",
+      "fixed offline-pack directory is used directly when present",
+      "persisted selected folder is used when the fixed directory is absent",
+      "selected folder path is passed exactly to the bundled daemon provisioning command",
+      "pack path and bundled daemon identity invalidate the provisioning marker",
+      "Rust and Go marker fingerprints match byte-for-byte for the same pack and daemon",
+      "daemon startup computes the same pack and daemon fingerprint before opening stores or sidecars",
+      "menu selection applies after an in-place Settings -> Maintenance restart without copying pack files"
+    ],
+    "manual_acceptance": false
+  },
   "limits": {
     "pack_bundled_in_app": false,
     "installed_app_ui_picker": false,
+    "menu_picker_installed_acceptance": false,
     "signed_installed_candidate": false,
     "native_intel_hardware": false,
     "pinned_ollama_runtime_version_exercised_live": false,

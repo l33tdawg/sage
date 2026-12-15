@@ -311,6 +311,15 @@ Subsequent launches skip an unchanged pack; changing the pack retries
 provisioning. A failure is logged to `logs/sage.log` and SAGE still launches in
 hash mode so the node is not bricked by a bad pack.
 
+On macOS, the app menu also offers **Install Offline Model Pack…**. The native
+folder picker records the selected absolute folder in
+`<SAGE_HOME>/offline-pack.path` without copying the large files. After the user
+restarts SAGE from **Settings → Maintenance**, or starts a stopped node, both the
+daemon startup path and the native shell resolve that folder (the fixed
+`offline-pack` directory takes precedence when both exist) and verify the four
+pinned artifacts before installing anything. The selected folder is never
+modified.
+
 All four paths are validated before any mutation, the SAGE instance lock must be
 free, and every artifact is verified against its pinned size and SHA-256 before
 installation. The embedding import starts a private ephemeral loopback Ollama
@@ -321,9 +330,10 @@ verification. No download path is invoked.
 
 After provisioning, Smart memory and Reranker setup in the app see the installed
 engine and model, start the managed loopback runtimes, and skip both downloads.
-The offline pack is not embedded in the DMG yet, and the app UI does not invoke
-this command with a file picker yet, so v12/09 still requires packaging/UI handoff,
-WKWebView egress containment, and signed installed acceptance.
+The offline pack is not embedded in the DMG yet, and the menu picker has not
+been qualified on an installed signed app, so v12/09 still requires packaging
+and installed UI acceptance, WKWebView egress containment, and signed installed
+acceptance.
 
 ### Streaming protocol
 

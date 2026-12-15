@@ -48,6 +48,7 @@ import (
 	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/mcp"
 	"github.com/l33tdawg/sage/internal/metrics"
+	"github.com/l33tdawg/sage/internal/offlinepack"
 	"github.com/l33tdawg/sage/internal/ollamad"
 	"github.com/l33tdawg/sage/internal/orchestrator"
 	sagep2p "github.com/l33tdawg/sage/internal/p2p"
@@ -249,6 +250,39 @@ func validatedFederationListenAddr(configured string) (string, error) {
 	return addr, nil
 }
 
+func provisionConfiguredOfflinePack(logger zerolog.Logger) (bool, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return false, fmt.Errorf("resolve daemon executable for offline pack: %w", err)
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(executable); resolveErr == nil {
+		executable = resolved
+	}
+	ollama, err := ollamad.NewConfigured(SageHome(), ollamad.ModelName, ollamad.ModelDimension)
+	if err != nil {
+		return false, fmt.Errorf("configure managed Ollama for offline pack: %w", err)
+	}
+	reranker := rerankd.New(SageHome())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	return offlinepack.ProvisionIfPresent(
+		ctx,
+		SageHome(),
+		executable,
+		ollama,
+		reranker,
+		func(event offlinepack.Event) {
+			if event.Status == "progress" {
+				return
+			}
+			logger.Info().
+				Str("step", event.Step).
+				Str("status", event.Status).
+				Msg("offline model pack")
+		},
+	)
+}
+
 func runServe(startupProof string) (rerr error) {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -322,6 +356,16 @@ func runServe(startupProof string) (rerr error) {
 			}
 		}()
 		logger.Info().Str("endpoint", nativeControl.Endpoint()).Msg("native shell control endpoint ready for negotiation")
+	}
+
+	// Offline packs can be selected from the native menu while the node is
+	// already running. Provision before opening stores or supervised sidecars so
+	// the next in-place restart applies the verified local runtimes/models. This
+	// optional step is fail-open: normal hash-mode startup must continue.
+	if installed, packErr := provisionConfiguredOfflinePack(logger); packErr != nil {
+		logger.Warn().Err(packErr).Msg("offline model pack was not provisioned; continuing startup without it")
+	} else if installed {
+		logger.Info().Msg("offline model pack provisioned")
 	}
 
 	// Do not create the canonical Badger directory until activation recovery has

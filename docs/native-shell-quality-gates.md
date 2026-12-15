@@ -848,15 +848,31 @@ launch: it runs the bundled daemon's provisioning command, logs output, and writ
 Unchanged packs are skipped; changed packs retry; failures leave the marker absent
 and still allow normal launch. Rust tests cover fingerprint changes, one-time
 idempotency, changed-pack retry, and failed-pack safety; shell formatting,
-Clippy with warnings denied, and 31 unit tests pass. This remains a rehearsal
+Clippy with warnings denied, and 34 unit tests pass. This remains a rehearsal
 mechanism rather than installed-app sign-off because a complete pinned pack was
-not present locally, the signed installed candidate was not exercised, and the UI
-still relies on the fixed `offline-pack` folder rather than a picker.
+not present locally and the signed installed candidate was not exercised.
+
+On macOS, the native app menu now includes **Install Offline Model Pack…**, backed
+by `NSOpenPanel`. It stores the canonical selected folder in
+`<SAGE_HOME>/offline-pack.path` without copying or modifying pack files; the next
+shell launch or in-place daemon restart resolves that path, includes it and the
+bundled daemon identity in the marker fingerprint, and runs the same verified
+provisioning command. Daemon startup checks the same pack/pointer and computes
+the matching fingerprint before opening stores or supervised sidecars, so a
+pack selected from the menu while the node is running applies after **Settings →
+Maintenance → Restart SAGE** as well as after a stopped-node shell launch. A
+provisioning failure stays non-fatal and logs a warning. Rust tests cover
+canonical path persistence, missing-folder refusal, direct-folder precedence,
+selected-folder provisioning, changed-pack and app-update retries, and passing
+the exact path to the bundled daemon; Go tests cover the matching fingerprint,
+pointer resolution, one-time marker behavior, and changed-pack/daemon retries.
+The native menu click and alert flow on an installed signed app still require
+human/keyboard acceptance.
 
 This is managed-provisioning evidence, not v12/09 sign-off: the pack is not yet
-bundled or offered through an installed-app picker, the signed installed candidate
-and native Intel path remain required, and WKWebView XPC traffic remains outside
-the Seatbelt profile and socket sampler.
+bundled, the signed installed candidate and native Intel path remain required,
+installed menu-picker acceptance is outstanding, and WKWebView XPC traffic remains
+outside the Seatbelt profile and socket sampler.
 
 ## Supported matrix
 
