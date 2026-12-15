@@ -330,6 +330,13 @@ verification. No download path is invoked.
 
 After provisioning, Smart memory and Reranker setup in the app see the installed
 engine and model, start the managed loopback runtimes, and skip both downloads.
+When an explicit plain-HTTP loopback URL is configured for Ollama embeddings or
+the `llamacpp` reranker, the managed sidecar binds/adopts that URL's port instead
+of the default `11434` or `8082`; switching Smart memory on persists the exact
+managed manager URL. This lets isolated profiles coexist with other local model
+services. `scripts/native-shell-macos-offline-smoke.sh` accepts
+`SAGE_OFFLINE_PACK_DIR` to exercise this complete path under the macOS Seatbelt
+offline profile.
 The offline pack is not embedded in the DMG yet, and the menu picker has not
 been qualified on an installed signed app, so v12/09 still requires packaging
 and installed UI acceptance, WKWebView egress containment, and signed installed
@@ -691,8 +698,8 @@ runs locally; nothing leaves the machine.
 
 Node restarts happen via `syscall.Exec`, which orphans (not kills) a spawned child.
 So on boot SAGE **adopts** a healthy sidecar instead of double-spawning it: liveness
-is a real `/v1/rerank` **probe** of the port (`Probe`, `rerankd.go:241-247`), and
-`Start` returns the existing URL when the probe passes (`rerankd.go:257-259`). The
+is a real `/v1/rerank` **probe** of the port (`Probe`, `rerankd.go:250-261`), and
+`Start` returns the existing URL when the probe passes (`rerankd.go:262-353`). The
 sidecar binds `127.0.0.1:8082` by default (`DefaultPort`, `rerankd.go:39-42`). `Stop`
 kills our own child if we spawned it, otherwise it reads the pidfile from a previous
 incarnation and **verifies the pid is still `llama-server`** before signaling, so a

@@ -21,6 +21,14 @@
 # Optional SAGE_OFFLINE_EMBED_SHA256 / SAGE_OFFLINE_RERANK_SHA256 pin the
 # supplied weight files. This mode never downloads or writes model files.
 #
+# Optional complete offline-pack verification:
+#   SAGE_OFFLINE_PACK_DIR=/path/to/offline-pack
+# The staged native shell auto-provisions the four pinned local artifacts from
+# <SAGE_HOME>/offline-pack. The harness then exercises the same dashboard setup
+# endpoints a person uses to start managed Ollama and the managed reranker,
+# migrates existing hash embeddings, and proves hybrid recall and restart.
+# This mode is mutually exclusive with the explicit GGUF overrides above.
+#
 # Written for bash 3.2 so it runs against the system bash on an Apple runner.
 set -euo pipefail
 
@@ -42,10 +50,40 @@ fi
 BUNDLE_ROOT=$(cd "${BUNDLE_ROOT}" && pwd -P)
 
 MODEL_BACKED=false
+OFFLINE_PACK_MODE=false
+OFFLINE_PACK_DIR=""
+MODEL_MODE=hash
 OFFLINE_EMBED_MODEL=""
 OFFLINE_RERANK_MODEL=""
 OFFLINE_LLAMA_SERVER=""
-if [ -n "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -n "${SAGE_OFFLINE_RERANK_GGUF:-}" ]; then
+if [ -n "${SAGE_OFFLINE_PACK_DIR:-}" ]; then
+  if [ -n "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -n "${SAGE_OFFLINE_RERANK_GGUF:-}" ] ||
+    [ -n "${SAGE_OFFLINE_LLAMA_SERVER:-}" ]; then
+    echo "SAGE_OFFLINE_PACK_DIR cannot be combined with SAGE_OFFLINE_EMBED_GGUF, SAGE_OFFLINE_RERANK_GGUF or SAGE_OFFLINE_LLAMA_SERVER" >&2
+    exit 2
+  fi
+  case "${SAGE_OFFLINE_PACK_DIR}" in
+    /*) ;;
+    *)
+      echo "SAGE_OFFLINE_PACK_DIR must be an absolute path" >&2
+      exit 2
+      ;;
+  esac
+  if [ ! -d "${SAGE_OFFLINE_PACK_DIR}" ]; then
+    echo "offline model pack directory does not exist: ${SAGE_OFFLINE_PACK_DIR}" >&2
+    exit 2
+  fi
+  OFFLINE_PACK_DIR=$(cd "${SAGE_OFFLINE_PACK_DIR}" && pwd -P)
+  OFFLINE_EMBED_MODEL="${OFFLINE_PACK_DIR}/nomic-embed-text.gguf"
+  OFFLINE_RERANK_MODEL="${OFFLINE_PACK_DIR}/bge-reranker-v2-m3-Q8_0.gguf"
+  if [ ! -f "${OFFLINE_EMBED_MODEL}" ] || [ ! -f "${OFFLINE_RERANK_MODEL}" ]; then
+    echo "offline model pack must contain nomic-embed-text.gguf and bge-reranker-v2-m3-Q8_0.gguf" >&2
+    exit 2
+  fi
+  OFFLINE_PACK_MODE=true
+  MODEL_BACKED=true
+  MODEL_MODE=offline-pack
+elif [ -n "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -n "${SAGE_OFFLINE_RERANK_GGUF:-}" ]; then
   if [ -z "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -z "${SAGE_OFFLINE_RERANK_GGUF:-}" ]; then
     echo "set both SAGE_OFFLINE_EMBED_GGUF and SAGE_OFFLINE_RERANK_GGUF for model-backed offline verification" >&2
     exit 2
@@ -72,6 +110,7 @@ if [ -n "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -n "${SAGE_OFFLINE_RERANK_GGUF:-}"
     exit 2
   fi
   MODEL_BACKED=true
+  MODEL_MODE=llama-server
 fi
 
 list_matches() {
@@ -126,6 +165,9 @@ if command -v sandbox-exec >/dev/null 2>&1; then
   SANDBOX_EXEC=$(command -v sandbox-exec)
 fi
 mkdir -p "${SAGE_SMOKE_HOME}" "${DIAGNOSTICS}"
+if [ "${OFFLINE_PACK_MODE:-false}" = true ]; then
+  ln -s "${OFFLINE_PACK_DIR}" "${SAGE_SMOKE_HOME}/offline-pack"
+fi
 : > "${SAMPLES}"
 
 TRACKED_PIDS=""
@@ -136,7 +178,9 @@ LLAMA_SERVER_SHA256=""
 EMBED_MODEL_SHA256=""
 RERANK_MODEL_SHA256=""
 if [ "${MODEL_BACKED:-false}" = true ]; then
-  LLAMA_SERVER_SHA256=$(shasum -a 256 "${OFFLINE_LLAMA_SERVER}" | cut -d ' ' -f1)
+  if [ "${OFFLINE_PACK_MODE:-false}" != true ]; then
+    LLAMA_SERVER_SHA256=$(shasum -a 256 "${OFFLINE_LLAMA_SERVER}" | cut -d ' ' -f1)
+  fi
   EMBED_MODEL_SHA256=$(shasum -a 256 "${OFFLINE_EMBED_MODEL}" | cut -d ' ' -f1)
   RERANK_MODEL_SHA256=$(shasum -a 256 "${OFFLINE_RERANK_MODEL}" | cut -d ' ' -f1)
   if [ -n "${SAGE_OFFLINE_EMBED_SHA256:-}" ] && [ "${EMBED_MODEL_SHA256}" != "${SAGE_OFFLINE_EMBED_SHA256}" ]; then
@@ -231,6 +275,32 @@ except OSError:
 PY
 }
 
+track_managed_sidecar() {
+  local pidfile=$1 pid actual
+  [ -f "${pidfile}" ] || return 0
+  pid=$(tr -d '[:space:]' < "${pidfile}" 2>/dev/null || true)
+  case "${pid}" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  actual=$(process_path "${pid}")
+  case "${actual}" in
+    "${SAGE_SMOKE_HOME}/"*) track_pid "${pid}" ;;
+  esac
+}
+
+stop_managed_sidecar_file() {
+  local pidfile=$1 pid actual
+  [ -f "${pidfile}" ] || return 0
+  pid=$(tr -d '[:space:]' < "${pidfile}" 2>/dev/null || true)
+  case "${pid}" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  actual=$(process_path "${pid}")
+  case "${actual}" in
+    "${SAGE_SMOKE_HOME}/"*) stop_exact_pid "${pid}" "${actual}" ;;
+  esac
+}
+
 cleanup() {
   local original_status=$1 pid stray
   trap - EXIT
@@ -242,6 +312,8 @@ cleanup() {
   if [ -n "${stray}" ]; then
     track_pid "${stray}"
   fi
+  track_managed_sidecar "${SAGE_SMOKE_HOME}/ollamad.pid"
+  track_managed_sidecar "${SAGE_SMOKE_HOME}/rerankd.pid"
   for pid in ${TRACKED_PIDS}; do
     kill -0 "${pid}" 2>/dev/null && kill -TERM "${pid}" 2>/dev/null
   done
@@ -260,9 +332,12 @@ import socket
 
 sockets = []
 try:
-    for _ in range(6):
+    while len(sockets) < 6:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
+        if listener.getsockname()[1] in (11434, 8082):
+            listener.close()
+            continue
         sockets.append(listener)
     print(*(listener.getsockname()[1] for listener in sockets))
 finally:
@@ -273,7 +348,7 @@ PY
 EXPECTED_UI_ORIGIN="http://127.0.0.1:${REST_PORT}"
 
 query_status() {
-  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${EXPECTED_VERSION}" "${1:-0}" "${2:-}" <<'PY'
+  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${EXPECTED_VERSION}" "${1:-0}" "${2:-}" "${3:-90}" <<'PY'
 import json
 import re
 import socket
@@ -284,11 +359,12 @@ import time
 endpoint, expected_origin, expected_version = sys.argv[1], sys.argv[2], sys.argv[3]
 previous_pid = int(sys.argv[4])
 previous_generation = sys.argv[5]
+timeout_seconds = int(sys.argv[6])
 request = json.dumps(
     {"control_protocol": 1, "shell_protocol": 1, "operation": "status"},
     separators=(",", ":"),
 ).encode()
-deadline = time.monotonic() + 90
+deadline = time.monotonic() + timeout_seconds
 last_error = None
 expected_fields = {
     "control_protocol", "daemon_version", "api_schema", "min_shell_protocol",
@@ -389,7 +465,7 @@ PY
 run_offline_workflow() {
   local stage=$1 state=$2
   python3 - "${EXPECTED_UI_ORIGIN}" "${stage}" "${state}" \
-    "${SAGE_SMOKE_HOME}" "${BUNDLED_DAEMON}" "${MODEL_BACKED}" <<'PY'
+    "${SAGE_SMOKE_HOME}" "${BUNDLED_DAEMON}" "${MODEL_MODE}" <<'PY'
 import json
 import os
 import re
@@ -399,8 +475,9 @@ import time
 import urllib.error
 import urllib.request
 
-base, stage, state_path, home, daemon, model_mode = sys.argv[1:7]
-model_backed = model_mode == "true"
+base, stage, state_path, home, daemon, workflow_mode = sys.argv[1:7]
+model_backed = workflow_mode != "hash"
+offline_pack = workflow_mode == "offline-pack"
 task_content = "Offline persistence check"
 query = "How do astronomers clean the main mirror of an observatory telescope before stargazing?"
 facts = [
@@ -485,19 +562,53 @@ def wait_hash_embedding(expected_count):
     raise SystemExit(f"offline hash embedding count did not reach {expected_count}")
 
 
-def wait_model_embeddings(expected_count):
-    deadline = time.monotonic() + 60
+def wait_semantic_status(expected_count=0, timeout=90):
+    expected_provider = "ollama" if offline_pack else "openai-compatible"
+    expected_space = "ollama" if offline_pack else "openai-compatible:nomic-embed-text:768"
+    deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
-        _, status = request("GET", "/v1/dashboard/embeddings/status")
+        try:
+            _, status = request("GET", "/v1/dashboard/embeddings/status")
+        except (SystemExit, urllib.error.URLError, TimeoutError, OSError) as error:
+            last = error
+            time.sleep(0.25)
+            continue
         last = status
         if (
             status.get("is_semantic") is True
             and status.get("model_available") is True
-            and status.get("provider") == "openai-compatible"
+            and status.get("provider") == expected_provider
             and status.get("model") == "nomic-embed-text"
             and status.get("dimension") == 768
-            and status.get("vector_space") == "openai-compatible:nomic-embed-text:768"
+            and status.get("vector_space") == expected_space
+            and isinstance(status.get("total_memories"), int)
+            and status.get("total_memories") >= expected_count
+        ):
+            return status
+        time.sleep(0.25)
+    raise SystemExit(f"offline semantic embedding status did not settle: {last!r}")
+
+
+def wait_model_embeddings(expected_count, timeout=90):
+    return_status = wait_semantic_status(expected_count, timeout)
+    deadline = time.monotonic() + timeout
+    last = return_status
+    while time.monotonic() < deadline:
+        try:
+            _, status = request("GET", "/v1/dashboard/embeddings/status")
+        except (SystemExit, urllib.error.URLError, TimeoutError, OSError) as error:
+            last = error
+            time.sleep(0.25)
+            continue
+        last = status
+        if (
+            status.get("is_semantic") is True
+            and status.get("model_available") is True
+            and status.get("provider") == return_status.get("provider")
+            and status.get("model") == "nomic-embed-text"
+            and status.get("dimension") == 768
+            and status.get("vector_space") == return_status.get("vector_space")
             and status.get("on_hash") == 0
             and status.get("unreadable") == 0
             and status.get("errored") == 0
@@ -685,6 +796,117 @@ def set_reranker(enabled):
     return saved
 
 
+def wait_reranker_ready(timeout=120):
+    rerank_url = os.environ.get("SAGE_OFFLINE_RERANK_URL", "")
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        try:
+            _, status = request("GET", "/v1/dashboard/reranker/setup/status")
+        except (SystemExit, urllib.error.URLError, TimeoutError, OSError) as error:
+            last = error
+            time.sleep(0.25)
+            continue
+        last = status
+        if (
+            status.get("available") is True
+            and status.get("engine_installed") is True
+            and status.get("model_ready") is True
+            and status.get("running") is True
+            and status.get("managed") is True
+            and status.get("url") == rerank_url
+        ):
+            return status
+        time.sleep(0.25)
+    raise SystemExit(f"managed offline reranker did not become ready: {last!r}")
+
+
+def configure_offline_pack():
+    marker_path = os.path.join(home, "offline-pack.installed")
+    try:
+        marker_size = os.path.getsize(marker_path)
+    except OSError as error:
+        raise SystemExit(f"offline pack marker is missing after shell provisioning: {error}")
+    if marker_size <= 0:
+        raise SystemExit("offline pack marker is empty")
+    embed_url = os.environ.get("SAGE_EMBEDDING_BASE_URL", "")
+    rerank_url = os.environ.get("SAGE_OFFLINE_RERANK_URL", "")
+    if not embed_url or not rerank_url:
+        raise SystemExit("offline-pack verification requires isolated embedding and reranker URLs")
+    _, initial = request("GET", "/v1/dashboard/embeddings/status")
+    if initial.get("provider") != "hash" or initial.get("is_semantic") is not False:
+        raise SystemExit(f"fresh offline pack node did not start in hash mode: {initial!r}")
+    if initial.get("ollama_engine_installed") is not True or initial.get("ollama_binary_found") is not True:
+        raise SystemExit(f"offline pack did not install managed Ollama: {initial!r}")
+    binary_path = os.path.realpath(initial.get("ollama_binary_path", ""))
+    home_prefix = os.path.realpath(home) + os.sep
+    if not binary_path.startswith(home_prefix) or not os.path.isfile(binary_path):
+        raise SystemExit(f"managed Ollama binary escaped the isolated home: {initial.get('ollama_binary_path')!r}")
+    if initial.get("ollama_running") is not False or initial.get("model_available") is not False:
+        raise SystemExit(f"provisioned managed Ollama was unexpectedly already running: {initial!r}")
+    _, reranker_before = request("GET", "/v1/dashboard/reranker/setup/status")
+    if (
+        reranker_before.get("available") is not True
+        or reranker_before.get("engine_installed") is not True
+        or reranker_before.get("model_ready") is not True
+        or reranker_before.get("running") is not False
+        or reranker_before.get("managed") is not False
+        or reranker_before.get("url") != rerank_url
+    ):
+        raise SystemExit(f"offline pack reranker was not staged on the isolated port: {reranker_before!r}")
+    _, embedding_started = request("POST", "/v1/dashboard/embeddings/start-ollama")
+    if embedding_started.get("ok") is not True or embedding_started.get("url") != embed_url:
+        raise SystemExit(f"managed Ollama setup did not use the isolated URL: {embedding_started!r}")
+    _, started_status = request("GET", "/v1/dashboard/embeddings/status")
+    if (
+        started_status.get("provider") != "hash"
+        or started_status.get("ollama_running") is not True
+        or started_status.get("model_available") is not True
+    ):
+        raise SystemExit(f"provisioned Ollama model was not ready without network: {started_status!r}")
+    enable_status, enabled = request(
+        "POST", "/v1/dashboard/embeddings/enable", expected=(200, 202)
+    )
+    if enabled.get("ok") is not True or enable_status != 202:
+        raise SystemExit(f"smart-memory switch did not request a coordinated restart: HTTP {enable_status} {enabled!r}")
+    switched = wait_semantic_status(1, timeout=90)
+    reembed_called = False
+    if switched.get("need_reembed", 0) > 0:
+        request("POST", "/v1/dashboard/embeddings/reembed")
+        reembed_called = True
+    migrated = wait_model_embeddings(1, timeout=90)
+    _, reranker_started = request("POST", "/v1/dashboard/reranker/setup/start")
+    if reranker_started.get("ok") is not True or reranker_started.get("url") != rerank_url:
+        raise SystemExit(f"managed reranker setup did not use the isolated URL: {reranker_started!r}")
+    reranker_ready = wait_reranker_ready()
+    return {
+        "marker_present": True,
+        "initial_embedding_provider": initial.get("provider"),
+        "ollama_binary": initial.get("ollama_binary_path"),
+        "embedding_setup": {
+            "started_without_download": True,
+            "provider_after_switch": migrated.get("provider"),
+            "vector_space": migrated.get("vector_space"),
+            "on_ollama": migrated.get("on_ollama"),
+            "reembed_endpoint_called": reembed_called,
+        },
+        "reranker_setup": {
+            "staged_before_start": True,
+            "url": reranker_ready.get("url"),
+            "running": reranker_ready.get("running"),
+            "managed": reranker_ready.get("managed"),
+        },
+    }
+
+
+def restore_offline_pack_reranker():
+    rerank_url = os.environ.get("SAGE_OFFLINE_RERANK_URL", "")
+    _, started = request("POST", "/v1/dashboard/reranker/setup/start")
+    if started.get("ok") is not True or started.get("url") != rerank_url:
+        raise SystemExit(f"managed reranker did not restart on the isolated URL: {started!r}")
+    return wait_reranker_ready()
+
+
 if stage == "seed":
     _, before = request("GET", "/v1/dashboard/settings/onboarding")
     if before != {"done": False}:
@@ -717,8 +939,11 @@ if stage == "seed":
         "memory_status": task["memory_status"],
         "onboarding_done": True,
         "model_backed": model_backed,
+        "model_mode": workflow_mode,
     }
     if model_backed:
+        if offline_pack:
+            result["offline_pack_setup"] = configure_offline_pack()
         agent_id, agent_key = create_model_agent()
         memory_ids = []
         for content in facts:
@@ -752,7 +977,10 @@ if stage == "seed":
             raise SystemExit(
                 "reranker ablation returned the same order; the cross-encoder did not reorder candidates"
             )
-        set_reranker(True)
+        if offline_pack:
+            reranker_restored = restore_offline_pack_reranker()
+        else:
+            set_reranker(True)
         restored_ids, _ = recall_hybrid(agent_key, fact_ids)
         if restored_ids != with_ids:
             raise SystemExit("re-enabled reranker did not restore the expected hybrid order")
@@ -769,11 +997,24 @@ if stage == "seed":
                 "embedded_memories": embedding["on_ollama"],
             }
         )
-        print(
-            "offline real-model embeddings, hybrid recall and reranker ablation verified: "
-            + task_id,
-            flush=True,
-        )
+        if offline_pack:
+            _, setup_after_restore = request("GET", "/v1/dashboard/reranker/setup/status")
+            result["offline_pack_reranker_restored"] = {
+                "running": setup_after_restore.get("running"),
+                "managed": setup_after_restore.get("managed"),
+                "url": setup_after_restore.get("url"),
+            }
+            print(
+                "offline pack auto-provisioning, managed embeddings, hybrid recall and reranker ablation verified: "
+                + task_id,
+                flush=True,
+            )
+        else:
+            print(
+                "offline real-model embeddings, hybrid recall and reranker ablation verified: "
+                + task_id,
+                flush=True,
+            )
     else:
         embedding = wait_hash_embedding(1)
         result.update(
@@ -803,9 +1044,33 @@ elif stage == "verify":
     if saved_state.get("model_backed") is True:
         if not model_backed:
             raise SystemExit("model-backed offline state cannot be verified in hash mode")
+        if saved_state.get("model_mode") != workflow_mode:
+            raise SystemExit(
+                f"model-backed mode changed across restart: {saved_state.get('model_mode')!r} -> {workflow_mode!r}"
+            )
         embedding = wait_model_embeddings(len(saved_state["memory_ids"]) + 1)
         if embedding.get("vector_space") != saved_state["vector_space"]:
             raise SystemExit("model-backed vector space changed after restart")
+        if offline_pack:
+            if not os.path.isfile(os.path.join(home, "offline-pack.installed")):
+                raise SystemExit("offline pack marker disappeared across supervised restart")
+            reranker_runtime = wait_reranker_ready()
+            binary_path = os.path.realpath(embedding.get("ollama_binary_path", ""))
+            home_prefix = os.path.realpath(home) + os.sep
+            if (
+                embedding.get("ollama_engine_installed") is not True
+                or embedding.get("ollama_running") is not True
+                or not binary_path.startswith(home_prefix)
+            ):
+                raise SystemExit(f"managed Ollama did not survive restart in isolation: {embedding!r}")
+            saved_state["managed_runtime_after_restart"] = {
+                "embedding_provider": embedding.get("provider"),
+                "vector_space": embedding.get("vector_space"),
+                "embedded_memories": embedding.get("on_ollama"),
+                "reranker_running": reranker_runtime.get("running"),
+                "reranker_managed": reranker_runtime.get("managed"),
+                "reranker_url": reranker_runtime.get("url"),
+            }
         _, reranker = request("GET", "/v1/dashboard/settings/reranker")
         if (
             reranker.get("enabled") is not True
@@ -821,11 +1086,21 @@ elif stage == "verify":
             or recalled_contents[0] != saved_state["expected_top_content"]
         ):
             raise SystemExit("semantic hybrid recall order changed after supervised restart")
-        print(
-            "offline real-model embeddings, hybrid recall and reranker survived supervised restart: "
-            + saved_state["task_memory_id"],
-            flush=True,
-        )
+        if offline_pack:
+            saved_state["verified_after_restart"] = True
+            with open(state_path, "w") as handle:
+                json.dump(saved_state, handle, sort_keys=True, indent=2)
+            print(
+                "offline pack managed embeddings, hybrid recall and reranker survived supervised restart: "
+                + saved_state["task_memory_id"],
+                flush=True,
+            )
+        else:
+            print(
+                "offline real-model embeddings, hybrid recall and reranker survived supervised restart: "
+                + saved_state["task_memory_id"],
+                flush=True,
+            )
     else:
         embedding = wait_hash_embedding(saved_state["embedded_memories"])
         if (
@@ -847,8 +1122,9 @@ PY
 # executable or the exact bundled daemon. Matching is on absolute executable
 # path, never on a process name.
 sample_sockets() {
-  exec python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" \
+  exec python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" "${SAGE_SMOKE_HOME}" \
     "${EMBED_SERVER_PID}" "${RERANK_SERVER_PID}" <<'PY'
+import os
 import signal
 import subprocess
 import sys
@@ -863,7 +1139,8 @@ signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
 
 wanted = {sys.argv[1], sys.argv[2]}
-model_pids = {pid for pid in sys.argv[3:5] if pid}
+home_prefix = os.path.realpath(sys.argv[3]) + os.sep
+model_pids = {pid for pid in sys.argv[4:6] if pid}
 while True:
     pids = []
     try:
@@ -875,7 +1152,12 @@ while True:
             if not line:
                 continue
             pid, _, path = line.partition(" ")
-            if pid.isdigit() and (path.strip() in wanted or pid in model_pids):
+            executable = path.strip()
+            if pid.isdigit() and (
+                executable in wanted
+                or executable.startswith(home_prefix)
+                or pid in model_pids
+            ):
                 pids.append(pid)
         if pids:
             out = subprocess.run(
@@ -936,9 +1218,14 @@ launch_shell() {
   printf '  "sandbox_negative_control": "%s",\n' "${NEGATIVE_CONTROL}"
   printf '  "enforcement": "%s",\n' "${ENFORCEMENT}"
   printf '  "expected_version": "%s",\n' "${EXPECTED_VERSION}"
+  printf '  "model_mode": "%s",\n' "${MODEL_MODE}"
   if [ "${MODEL_BACKED}" = true ]; then
     printf '  "model_backed": true,\n'
-    printf '  "llama_server_sha256": "%s",\n' "${LLAMA_SERVER_SHA256}"
+    if [ "${OFFLINE_PACK_MODE}" = true ]; then
+      printf '  "offline_pack": true,\n'
+    else
+      printf '  "llama_server_sha256": "%s",\n' "${LLAMA_SERVER_SHA256}"
+    fi
     printf '  "embedding_model_sha256": "%s",\n' "${EMBED_MODEL_SHA256}"
     printf '  "reranker_model_sha256": "%s"\n' "${RERANK_MODEL_SHA256}"
   else
@@ -977,7 +1264,7 @@ PY
   fi
 fi
 
-if [ "${MODEL_BACKED}" = true ]; then
+if [ "${MODEL_BACKED}" = true ] && [ "${OFFLINE_PACK_MODE}" != true ]; then
   if [ -n "${SANDBOX_EXEC}" ]; then
     "${SANDBOX_EXEC}" -f "${SANDBOX_PROFILE}" "${OFFLINE_LLAMA_SERVER}" \
       --model "${OFFLINE_EMBED_MODEL}" --host 127.0.0.1 --port "${EMBED_PORT}" \
@@ -1020,6 +1307,22 @@ if [ "${MODEL_BACKED}" = true ]; then
   export SAGE_OFFLINE_RERANK_URL="${SAGE_RERANK_URL}"
 fi
 
+if [ "${OFFLINE_PACK_MODE}" = true ]; then
+  # Keep the clean-profile rehearsal off the host's normal Ollama/reranker
+  # ports. The staged shell provisions first, then the workflow turns these
+  # managed runtimes on through the dashboard setup endpoints.
+  export SAGE_EMBEDDING_BASE_URL="http://127.0.0.1:${EMBED_PORT}"
+  export SAGE_EMBEDDING_MODEL=nomic-embed-text
+  export SAGE_EMBEDDING_DIMENSION=768
+  export SAGE_EMBEDDING_TIMEOUT=30s
+  export SAGE_RERANK_KIND=llamacpp
+  export SAGE_RERANK_URL="http://127.0.0.1:${RERANK_PORT}"
+  export SAGE_RERANK_MODEL=bge-reranker-v2-m3
+  export SAGE_RERANK_TIMEOUT_MS=15000
+  export SAGE_RERANK_MAX_CANDIDATES=8
+  export SAGE_OFFLINE_RERANK_URL="${SAGE_RERANK_URL}"
+fi
+
 sample_sockets >> "${SAMPLES}" 2>/dev/null &
 SAMPLER_PID=$!
 
@@ -1030,12 +1333,20 @@ else
 fi
 SHELL_PID=${LAUNCHED_PID}
 
-STATUS=$(query_status)
+INITIAL_STATUS_TIMEOUT=90
+if [ "${OFFLINE_PACK_MODE}" = true ]; then
+  INITIAL_STATUS_TIMEOUT=180
+fi
+STATUS=$(query_status 0 "" "${INITIAL_STATUS_TIMEOUT}")
 printf '%s\n' "${STATUS}" > "${DIAGNOSTICS}/offline-status.json"
 DAEMON_PID=$(printf '%s\n' "${STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon_pid"])')
 INSTANCE_GENERATION=$(printf '%s\n' "${STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"]["instance_generation"])')
 track_pid "${DAEMON_PID}"
 require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after daemon readiness'
+if [ "${OFFLINE_PACK_MODE}" = true ] && [ ! -s "${SAGE_SMOKE_HOME}/offline-pack.installed" ]; then
+  echo "native shell reached readiness without writing the offline pack install marker" >&2
+  exit 1
+fi
 
 # Settle once before local work so delayed startup requests are still caught.
 sleep 5
@@ -1094,6 +1405,101 @@ DAEMON_PID="${NEW_DAEMON_PID}"
 run_offline_workflow verify "${WORKFLOW_STATE}"
 require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after offline daemon restart'
 
+if [ "${OFFLINE_PACK_MODE}" = true ]; then
+  python3 - "${SAGE_SMOKE_HOME}" "${DIAGNOSTICS}/offline-pack-runtime.json" \
+    "${EMBED_PORT}" "${RERANK_PORT}" "${OFFLINE_PACK_DIR}" <<'PY'
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+home = os.path.realpath(sys.argv[1])
+output_path = sys.argv[2]
+ports = {"ollama": int(sys.argv[3]), "reranker": int(sys.argv[4])}
+pack_dir = os.path.realpath(sys.argv[5])
+home_prefix = home + os.sep
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+ollama_candidates = [
+    os.path.join(home, "ollama", "ollama"),
+    os.path.join(home, "ollama", "bin", "ollama"),
+    os.path.join(home, "ollama", "ollama", "ollama"),
+]
+ollama_path = next((path for path in ollama_candidates if os.path.isfile(path)), None)
+reranker_path = os.path.join(home, "llama.cpp", "llama-server")
+if ollama_path is None:
+    raise SystemExit("managed Ollama binary was not installed under the isolated SAGE home")
+if not os.path.isfile(reranker_path):
+    raise SystemExit("managed llama-server binary was not installed under the isolated SAGE home")
+
+
+def managed_process(pidfile, binary, port):
+    raw = open(pidfile).read().strip()
+    if not raw.isdigit() or int(raw) <= 1:
+        raise SystemExit(f"invalid managed pid file: {pidfile}")
+    pid = int(raw)
+    try:
+        os.kill(pid, 0)
+    except OSError as error:
+        raise SystemExit(f"managed sidecar is not running for {pidfile}: {error}")
+    actual = subprocess.check_output(
+        ["ps", "-p", str(pid), "-o", "comm="], text=True
+    ).strip()
+    resolved = os.path.realpath(actual)
+    if not resolved.startswith(home_prefix) or not os.path.isfile(resolved):
+        raise SystemExit(
+            f"managed process {pid} escaped isolated home: {actual!r}"
+        )
+    return {
+        "pid": pid,
+        "installed_binary": os.path.relpath(binary, home),
+        "installed_binary_sha256": sha256(binary),
+        "running_executable": os.path.relpath(resolved, home),
+        "port": port,
+    }
+
+
+marker_path = os.path.join(home, "offline-pack.installed")
+if not os.path.isfile(marker_path):
+    raise SystemExit("offline pack marker is missing")
+pack_artifacts = []
+for name in sorted(os.listdir(pack_dir)):
+    path = os.path.join(pack_dir, name)
+    if name.startswith(".") or not os.path.isfile(path):
+        continue
+    pack_artifacts.append({
+        "name": name,
+        "size_bytes": os.path.getsize(path),
+        "sha256": sha256(path),
+    })
+if not pack_artifacts:
+    raise SystemExit("offline pack contained no regular artifacts")
+
+evidence = {
+    "schema": "dev.sage.native-shell.macos-offline-pack-installed/v1",
+    "marker_sha256": sha256(marker_path),
+    "pack_artifacts": pack_artifacts,
+    "managed_ollama": managed_process(
+        os.path.join(home, "ollamad.pid"), ollama_path, ports["ollama"]
+    ),
+    "managed_reranker": managed_process(
+        os.path.join(home, "rerankd.pid"), reranker_path, ports["reranker"]
+    ),
+}
+with open(output_path, "w") as handle:
+    json.dump(evidence, handle, sort_keys=True, indent=2)
+PY
+fi
+
 # Settle after the supervised restart and verify loopback confinement.
 sleep 5
 require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after final offline settle'
@@ -1102,11 +1508,12 @@ kill -TERM "${SAMPLER_PID}" 2>/dev/null || true
 wait "${SAMPLER_PID}" 2>/dev/null || true
 SAMPLER_PID=""
 
-python3 - "${SAMPLES}" <<'PY'
+python3 - "${SAMPLES}" "${OFFLINE_PACK_MODE:-false}" <<'PY'
 import re
 import sys
 
 loopback = re.compile(r"^(?:127\.\d+\.\d+\.\d+|\[?::1\]?|localhost)$")
+offline_pack = sys.argv[2] == "true"
 offenders = []
 seen = 0
 with open(sys.argv[1]) as handle:
@@ -1136,22 +1543,42 @@ with open(sys.argv[1]) as handle:
             if not loopback.match(host):
                 offenders.append(line)
                 break
+            raw_port = endpoint.rsplit(":", 1)[1]
+            port_match = re.match(r"\d+", raw_port)
+            if offline_pack and port_match and int(port_match.group(0)) in (11434, 8082):
+                # The offline-pack rehearsal deliberately leaves the host's
+                # existing Ollama/reranker ports alone.
+                offenders.append(line)
+                break
 
 if not seen:
     raise SystemExit("offline sampler observed no sockets; cannot verify loopback startup")
 if offenders:
-    print(f"native-shell made or exposed {len(offenders)} non-loopback socket(s) while offline:", file=sys.stderr)
+    print(f"native-shell made or exposed {len(offenders)} disallowed socket(s) while offline:", file=sys.stderr)
     for entry in sorted(set(offenders))[:20]:
         print(f"  {entry}", file=sys.stderr)
     raise SystemExit(1)
-print(f"offline socket sampling clean: {seen} socket observations, all loopback")
+if offline_pack:
+    print(
+        f"offline socket sampling clean: {seen} socket observations, all loopback on isolated managed ports"
+    )
+else:
+    print(f"offline socket sampling clean: {seen} socket observations, all loopback")
 PY
 
 stop_shell "${SHELL_PID}" "${SHELL_EXECUTABLE}"
 stop_exact_pid "${DAEMON_PID}" ""
+if [ "${OFFLINE_PACK_MODE:-false}" = true ]; then
+  stop_managed_sidecar_file "${SAGE_SMOKE_HOME}/rerankd.pid"
+  stop_managed_sidecar_file "${SAGE_SMOKE_HOME}/ollamad.pid"
+fi
 
 if [ "${MODEL_BACKED:-false}" = true ]; then
-  echo "native-shell macOS offline smoke passed (real local embeddings, hybrid recall, reranker ablation, task persistence and supervised restart verified; no external sockets)"
+  if [ "${OFFLINE_PACK_MODE:-false}" = true ]; then
+    echo "native-shell macOS offline smoke passed (complete offline pack auto-provisioning, managed embeddings, hybrid recall, reranker ablation, coordinated provider restart, task persistence and supervised recovery verified; no external sockets or shared default ports)"
+  else
+    echo "native-shell macOS offline smoke passed (real local embeddings, hybrid recall, reranker ablation, task persistence and supervised restart verified; no external sockets)"
+  fi
 else
   echo "native-shell macOS offline smoke passed (onboarding, hash embedding, task persistence and supervised restart verified; no external sockets)"
 fi

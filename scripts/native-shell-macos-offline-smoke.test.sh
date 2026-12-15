@@ -40,6 +40,11 @@ for required in \
   '--embedding --pooling mean' \
   '--rerank --ctx-size 2048' \
   'SAGE_EMBEDDING_PROVIDER=openai-compatible' \
+  'SAGE_OFFLINE_PACK_DIR' \
+  'offline-pack.installed' \
+  '/v1/dashboard/embeddings/start-ollama' \
+  '/v1/dashboard/reranker/setup/start' \
+  'complete offline pack auto-provisioning' \
   'reranker ablation returned the same order'; do
   grep -Fq -- "${required}" "${HARNESS}"
 done
@@ -210,6 +215,27 @@ fi
 grep -Fq 'set both SAGE_OFFLINE_EMBED_GGUF and SAGE_OFFLINE_RERANK_GGUF' \
   "${fixture}/model-missing.stderr"
 echo "offline harness requires both local model artifacts together"
+
+if SAGE_OFFLINE_PACK_DIR="${fixture}" \
+  SAGE_OFFLINE_EMBED_GGUF="${fixture}/embed.gguf" \
+  "${HARNESS}" "${fixture}" 11.11.0-contract \
+  >"${fixture}/pack-conflict.stdout" 2>"${fixture}/pack-conflict.stderr"; then
+  echo "offline harness unexpectedly accepted conflicting pack and explicit model inputs" >&2
+  exit 1
+fi
+grep -Fq 'cannot be combined with SAGE_OFFLINE_EMBED_GGUF' \
+  "${fixture}/pack-conflict.stderr"
+echo "offline harness rejects conflicting pack and explicit model inputs"
+
+if SAGE_OFFLINE_PACK_DIR="relative/offline-pack" \
+  "${HARNESS}" "${fixture}" 11.11.0-contract \
+  >"${fixture}/pack-relative.stdout" 2>"${fixture}/pack-relative.stderr"; then
+  echo "offline harness unexpectedly accepted a relative offline pack path" >&2
+  exit 1
+fi
+grep -Fq 'SAGE_OFFLINE_PACK_DIR must be an absolute path' \
+  "${fixture}/pack-relative.stderr"
+echo "offline harness requires an absolute offline pack path"
 
 if "${HARNESS}" "${fixture}" 11.11.0-contract >"${fixture}/stdout" 2>"${fixture}/stderr"; then
   echo "offline harness unexpectedly accepted an empty bundle" >&2

@@ -900,6 +900,36 @@ bundled in the notarized installed app, WKWebView XPC traffic remains outside th
 profile/sampler, and signed-installed, native Intel and human setup acceptance
 remain required for v12/09.
 
+**Complete offline-pack managed-runtime rehearsal (December 16, 2026).** The
+macOS offline harness now accepts `SAGE_OFFLINE_PACK_DIR` and exercises the real
+pack end to end through an isolated unsigned `11.26.3` bridge shell with a
+daemon rebuilt from `a953b89e`. In that run the shell auto-provisioned all four
+pinned artifacts from `<SAGE_HOME>/offline-pack`; a fresh hash-mode node then
+started managed Ollama through the dashboard setup endpoint, switched Smart
+memory through the coordinated in-process restart, re-embedded the existing
+task into the `ollama` vector space, started the staged managed reranker through
+its setup endpoint, and passed hybrid recall plus reranker ablation. The same
+hybrid order, five embedded memories, task, onboarding, and managed reranker
+preference all survived a forced bundled-daemon recovery. Continuous sampling
+recorded 1,182 sockets across the shell, daemon, managed Ollama, and
+`llama-server`; every observation was loopback and none used the host's
+pre-existing default Ollama `11434` or reranker `8082` listeners. External TCP
+and DNS resolver sockets remained kernel-denied with `EPERM`. The explicit
+`llama-server` mode also passed as a 771-observation regression.
+
+This run also fixed a source-level isolation defect: managed Ollama and
+reranker managers previously ignored explicit loopback base URLs and always
+returned to ports `11434` and `8082`. They now bind/adopt the configured
+loopback port, and Smart-memory selection persists the managed manager's exact
+URL. Raw details:
+[`mac-offline-pack-e2e-a953b89e.json`](../desktop/cerebrum-v12/mac-offline-pack-e2e-a953b89e.json).
+This closes the previously missing automatic pack-to-semantic-runtime rehearsal,
+but it is still unsigned preview-shell evidence: neither runtime nor the real
+pack is bundled in a signed installed app, the rendered WebKit surface and
+human keyboard/VoiceOver setup were not exercised, native Intel hardware remains
+unqualified, and WKWebView XPC traffic stays outside the Seatbelt profile and
+socket sampler. Those gates still block v12/09 sign-off.
+
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code
 project folder and calls the same-origin `/v1/dashboard/connect/claude-code` writer
