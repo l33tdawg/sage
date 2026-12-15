@@ -13,6 +13,7 @@ const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
 const promotionRecorder = read('scripts/record-native-shell-macos-promotion.py');
 const promotionVerifier = read('scripts/verify-native-shell-macos-promotion.py');
 const performanceEvaluator = read('scripts/evaluate-native-shell-macos-performance.py');
+const offlineVerifier = read('scripts/verify-native-shell-macos-offline.py');
 const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
 const cargoToml = read('desktop/sage-shell/Cargo.toml');
@@ -96,7 +97,7 @@ test('signed production workflow is manual, private, per-CPU, and publish-free',
   }
 });
 
-test('manual macOS promotion gate binds exact signed candidates to runtime and nine-budget performance evidence', () => {
+test('manual macOS promotion gate binds exact signed candidates to runtime, performance, and offline evidence', () => {
   assert.match(promotionWorkflow, /^on:\n  workflow_dispatch:/m);
   assert.doesNotMatch(promotionWorkflow, /^  (push|pull_request):/m);
   assert.match(promotionWorkflow, /permissions:\n  actions: read\n  contents: read/);
@@ -109,8 +110,12 @@ test('manual macOS promotion gate binds exact signed candidates to runtime and n
   assert.match(promotionWorkflow, /name: \$\{\{ inputs\.runtime_x86_64_artifact \}\}/);
   assert.match(promotionWorkflow, /performance_run_id:/);
   assert.match(promotionWorkflow, /performance_artifact:/);
+  assert.match(promotionWorkflow, /offline_run_id:/);
+  assert.match(promotionWorkflow, /offline_artifact:/);
   assert.match(promotionWorkflow, /name: \$\{\{ inputs\.performance_artifact \}\}/);
   assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.performance_run_id \}\}/);
+  assert.match(promotionWorkflow, /name: \$\{\{ inputs\.offline_artifact \}\}/);
+  assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.offline_run_id \}\}/);
   assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.runtime_run_id \}\}/);
   assert.match(
     promotionWorkflow,
@@ -120,7 +125,12 @@ test('manual macOS promotion gate binds exact signed candidates to runtime and n
     promotionWorkflow,
     /"\$\{RUNTIME_X86_64_ARTIFACT\}" \\\n\s+"\$\{PERFORMANCE_RUN_ID\}" \\\n\s+"\$\{PERFORMANCE_ARTIFACT\}"/,
   );
+  assert.match(
+    promotionWorkflow,
+    /"\$\{PERFORMANCE_ARTIFACT\}" \\\n\s+"\$\{OFFLINE_RUN_ID\}" \\\n\s+"\$\{OFFLINE_ARTIFACT\}"/,
+  );
   assert.match(promotionWorkflow, /promotion-output\/performance-verification\.json/);
+  assert.match(promotionWorkflow, /promotion-output\/offline-verification\.json/);
   assert.match(promotionWorkflow, /native-shell-macos-promotion-verification-\$\{\{ inputs\.release_tag \}\}/);
   assert.doesNotMatch(promotionWorkflow, /contents: write|gh release|action-gh-release|twine upload|docker push/);
   for (const match of promotionWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
@@ -128,9 +138,13 @@ test('manual macOS promotion gate binds exact signed candidates to runtime and n
   }
   assert.match(promotionRecorder, /verify-native-shell-macos-promotion\.py/);
   assert.match(promotionRecorder, /evaluate-native-shell-macos-performance\.py/);
+  assert.match(promotionRecorder, /verify-native-shell-macos-offline\.py/);
   assert.match(promotionRecorder, /performance-evidence/);
+  assert.match(promotionRecorder, /offline-evidence/);
   assert.match(promotionRecorder, /performance-verification\.json/);
+  assert.match(promotionRecorder, /offline-verification\.json/);
   assert.match(promotionRecorder, /"performance_qualified": True/);
+  assert.match(promotionRecorder, /"offline_qualified": True/);
   assert.match(promotionRecorder, /"publishes_release": False/);
   assert.match(promotionRecorder, /VERSION_RE/);
   assert.match(promotionVerifier, /evaluate-native-shell-macos-performance\.py/);
@@ -138,4 +152,9 @@ test('manual macOS promotion gate binds exact signed candidates to runtime and n
   assert.match(promotionVerifier, /performance shell hash does not match the signed candidate/);
   assert.match(promotionVerifier, /performance qualification failed/);
   assert.match(performanceEvaluator, /frame_pacing_median_fps_min/);
+  assert.match(promotionVerifier, /verify-native-shell-macos-offline\.py/);
+  assert.match(promotionVerifier, /def validate_offline/);
+  assert.match(promotionVerifier, /offline shell hash does not match the signed candidate/);
+  assert.match(promotionVerifier, /offline qualification did not pass/);
+  assert.match(offlineVerifier, /disallowed non-loopback or default-port socket/);
 });

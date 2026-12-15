@@ -25,6 +25,15 @@ ARCHES = {
     "x86_64": "x86_64-apple-darwin",
 }
 PHASES = ("flow", "focus", "spin", "drag", "zoom", "playback")
+PINS = json.loads(
+    (pathlib.Path(__file__).with_name("macos-offline-pack-pins.json")).read_text()
+)["architectures"]["arm64"]
+OFFLINE_MEMORY_IDS = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+    "33333333-3333-4333-8333-333333333333",
+    "44444444-4444-4444-8444-444444444444",
+]
 
 
 def write(path: pathlib.Path, value: dict) -> None:
@@ -179,6 +188,207 @@ def write_performance_fixture(
     )
 
 
+def write_offline_fixture(
+    root: pathlib.Path, version: str, shell_sha: str, daemon_sha: str
+) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    write(
+        root / "preflight.json",
+        {
+            "schema": "dev.sage.native-shell.macos-offline/v1",
+            "os_version": "27.2.1",
+            "os_build": "26B131",
+            "arch": "arm64",
+            "pair_arch": "arm64",
+            "shell_sha256": shell_sha,
+            "daemon_sha256": daemon_sha,
+            "kernel_egress_block": True,
+            "sandbox_negative_control": "external TCP + DNS resolver socket denied (EPERM)",
+            "enforcement": "sandbox-exec + proxy sinkholes + continuous socket sampling",
+            "expected_version": version,
+            "model_mode": "offline-pack",
+            "model_backed": True,
+            "offline_pack": True,
+            "embedding_model_sha256": PINS[2]["sha256"],
+            "reranker_model_sha256": PINS[3]["sha256"],
+        },
+    )
+    status = {
+        "status": {
+            "daemon_version": version,
+            "state": "ready",
+            "ui_origin": "http://127.0.0.1:56619",
+            "instance_generation": "A" * 43,
+        }
+    }
+    write(root / "offline-status.json", {"daemon_pid": 100, **status})
+    restarted = json.loads(json.dumps(status))
+    restarted["status"]["instance_generation"] = "B" * 43
+    write(root / "offline-status-after-restart.json", {"daemon_pid": 200, **restarted})
+    write(
+        root / "offline-restart.json",
+        {
+            "state": "ready",
+            "shell_pid": 50,
+            "before_pid": 100,
+            "after_pid": 200,
+            "before_generation": "A" * 43,
+            "after_generation": "B" * 43,
+        },
+    )
+    runtime_sha = "e" * 64
+    reranker_sha = "f" * 64
+    write(
+        root / "offline-workflow.json",
+        {
+            "agent_id": "a" * 64,
+            "agent_key": "/private/tmp/disposable/bundles/agent.key",
+            "embedded_memories": 5,
+            "expected_top_content": "The orbital telescope primary reflector is cleaned with isopropyl alcohol.",
+            "managed_runtime_after_restart": {
+                "embedded_memories": 5,
+                "embedding_provider": "ollama",
+                "reranker_managed": True,
+                "reranker_running": True,
+                "reranker_url": "http://127.0.0.1:56624",
+                "vector_space": "ollama",
+            },
+            "memory_ids": OFFLINE_MEMORY_IDS,
+            "memory_status": "committed",
+            "model_backed": True,
+            "model_mode": "offline-pack",
+            "offline_pack_reranker_restored": {
+                "managed": True,
+                "running": True,
+                "url": "http://127.0.0.1:56624",
+            },
+            "offline_pack_setup": {
+                "embedding_setup": {
+                    "on_ollama": 1,
+                    "provider_after_switch": "ollama",
+                    "reembed_endpoint_called": False,
+                    "started_without_download": True,
+                    "vector_space": "ollama",
+                },
+                "initial_embedding_provider": "hash",
+                "marker_present": True,
+                "reranker_setup": {
+                    "managed": True,
+                    "running": True,
+                    "staged_before_start": True,
+                    "url": "http://127.0.0.1:56624",
+                },
+            },
+            "onboarding_done": True,
+            "task_memory_id": "55555555-5555-4555-8555-555555555555",
+            "task_status": "planned",
+            "vector_space": "ollama",
+            "verified_after_restart": True,
+            "with_reranker_order": [
+                OFFLINE_MEMORY_IDS[0],
+                OFFLINE_MEMORY_IDS[1],
+                OFFLINE_MEMORY_IDS[2],
+                OFFLINE_MEMORY_IDS[3],
+            ],
+            "without_reranker_order": [
+                OFFLINE_MEMORY_IDS[0],
+                OFFLINE_MEMORY_IDS[2],
+                OFFLINE_MEMORY_IDS[3],
+                OFFLINE_MEMORY_IDS[1],
+            ],
+        },
+    )
+    write(
+        root / "offline-pack-runtime.json",
+        {
+            "schema": "dev.sage.native-shell.macos-offline-pack-installed/v1",
+            "marker_sha256": "1" * 64,
+            "pack_artifacts": PINS,
+            "managed_ollama": {
+                "installed_binary": "ollama/ollama",
+                "running_executable": "ollama/ollama",
+                "installed_binary_sha256": runtime_sha,
+                "pid": 10,
+                "port": 55000,
+            },
+            "managed_reranker": {
+                "installed_binary": "llama.cpp/llama-server",
+                "running_executable": "llama.cpp/llama-server",
+                "installed_binary_sha256": reranker_sha,
+                "pid": 11,
+                "port": 55001,
+            },
+        },
+    )
+    write(
+        root / "offline-pack-repair.json",
+        {
+            "passed": True,
+            "ollama_runtime_removed": True,
+            "embedding_blob_removed": True,
+            "reranker_runtime_truncated_bytes": 1,
+            "reranker_model_truncated_bytes": 1,
+            "ollama_runtime_restored": True,
+            "embedding_blob_restored": True,
+            "reranker_runtime_restored": True,
+            "reranker_model_restored": True,
+            "ollama_runtime_sha256": runtime_sha,
+            "embedding_blob_sha256": PINS[2]["sha256"],
+            "reranker_runtime_sha256": reranker_sha,
+            "reranker_model_sha256": PINS[3]["sha256"],
+            "recovered_sha256": {
+                "ollama_runtime_sha256": runtime_sha,
+                "embedding_blob_sha256": PINS[2]["sha256"],
+                "reranker_runtime_sha256": reranker_sha,
+                "reranker_model_sha256": PINS[3]["sha256"],
+            },
+        },
+    )
+    (root / "sandbox-negative-control.txt").write_text(
+        "external TCP: EPERM\nDNS resolver socket: EPERM\n"
+    )
+    (root / "socket-samples.txt").write_text(
+        "sage-gui 300 user 3u IPv4 0x1 0t0 TCP 127.0.0.1:55002->127.0.0.1:55000 (ESTABLISHED)\n"
+        "ollama 10 user 4u IPv4 0x2 0t0 TCP 127.0.0.1:55000 (LISTEN)\n"
+        "SAGENet 301 user 5u IPv4 0x3 0t0 TCP 127.0.0.1:55003->127.0.0.1:55004 (ESTABLISHED)\n"
+    )
+    (root / "webkit-processes.txt").write_text(
+        "301\tcom.apple.WebKit.Networking\tSAGE Networking\n"
+        "302\tcom.apple.WebKit.GPU\tSAGE Graphics and Media\n"
+        "303\tcom.apple.WebKit.WebContent\tSAGE Web Content\n"
+    )
+    write(
+        root / "qualification.json",
+        {
+            "schema": "dev.sage.native-shell.macos-offline-qualification/v1",
+            "version": version,
+            "arch": "arm64",
+            "host": {
+                "arch": "arm64",
+                "os_version": "27.2.1",
+                "os_build": "26B131",
+            },
+            "candidate": {
+                "shell_sha256": shell_sha,
+                "daemon_sha256": daemon_sha,
+            },
+            "pack": {"version": version, "arch": "arm64"},
+            "evidence": {
+                "preflight": "preflight.json",
+                "status": "offline-status.json",
+                "status_after_restart": "offline-status-after-restart.json",
+                "restart": "offline-restart.json",
+                "workflow": "offline-workflow.json",
+                "pack_runtime": "offline-pack-runtime.json",
+                "pack_repair": "offline-pack-repair.json",
+                "negative_control": "sandbox-negative-control.txt",
+                "socket_samples": "socket-samples.txt",
+                "webkit_processes": "webkit-processes.txt",
+            },
+        },
+    )
+
+
 class PromotionEvidenceTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory(prefix="sage-promotion-test.")
@@ -186,6 +396,7 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.candidate = self.root / "candidate"
         self.runtime = self.root / "runtime"
         self.performance = self.root / "performance"
+        self.offline = self.root / "offline"
         self.evidence = {}
         self.runtime_pair = {}
         self.runtime_result = {}
@@ -312,6 +523,12 @@ class PromotionEvidenceTest(unittest.TestCase):
             self.evidence["arm64"]["shell_executable"]["sha256"],
             self.evidence["arm64"]["bundled_daemon"]["sha256"],
         )
+        write_offline_fixture(
+            self.offline,
+            VERSION,
+            self.evidence["arm64"]["shell_executable"]["sha256"],
+            self.evidence["arm64"]["bundled_daemon"]["sha256"],
+        )
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -326,6 +543,7 @@ class PromotionEvidenceTest(unittest.TestCase):
                 str(self.candidate),
                 str(self.runtime),
                 str(self.performance),
+                str(self.offline),
             ]
             if expected_version is not None:
                 sys.argv.append(expected_version)
@@ -406,6 +624,39 @@ class PromotionEvidenceTest(unittest.TestCase):
         write(path, document)
         self.reject("performance daemon hash does not match the signed candidate")
 
+    def test_missing_or_failing_offline_evidence_is_rejected(self) -> None:
+        (self.offline / "qualification.json").unlink()
+        self.reject("offline evidence rejected")
+
+        self.tearDown()
+        self.setUp()
+        path = self.offline / "socket-samples.txt"
+        path.write_text(
+            path.read_text()
+            + "ollama 10 user 4u IPv4 0x4 0t0 TCP 203.0.113.4:443->198.51.100.9:443 (ESTABLISHED)\n"
+        )
+        self.reject("disallowed non-loopback or default-port socket")
+
+    def test_offline_evidence_must_bind_exact_candidate_hashes(self) -> None:
+        path = self.offline / "qualification.json"
+        document = read_json(path)
+        document["candidate"]["shell_sha256"] = "0" * 64
+        write(path, document)
+        preflight_path = self.offline / "preflight.json"
+        preflight = read_json(preflight_path)
+        preflight["shell_sha256"] = "0" * 64
+        write(preflight_path, preflight)
+        self.reject("offline shell hash does not match the signed candidate")
+
+        shell_sha = self.evidence["arm64"]["shell_executable"]["sha256"]
+        document["candidate"]["shell_sha256"] = shell_sha
+        document["candidate"]["daemon_sha256"] = "0" * 64
+        write(path, document)
+        preflight["shell_sha256"] = shell_sha
+        preflight["daemon_sha256"] = "0" * 64
+        write(preflight_path, preflight)
+        self.reject("offline daemon hash does not match the signed candidate")
+
     def test_wrong_team_and_incomplete_verification_are_rejected(self) -> None:
         self.evidence["arm64"]["team_id"] = "WRONG"
         write(self.candidate / "arm64" / "production-evidence.json", self.evidence["arm64"])
@@ -454,6 +705,10 @@ class PromotionEvidenceTest(unittest.TestCase):
             self.performance,
             incoming / "performance" / "native-shell-performance-v12",
         )
+        shutil.copytree(
+            self.offline,
+            incoming / "offline" / "native-shell-offline-v12",
+        )
         return incoming
 
     def test_recorder_assembles_exact_evidence_and_writes_receipt(self) -> None:
@@ -472,6 +727,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
+                "54321",
+                "native-shell-offline-v12",
             ],
             capture_output=True,
             text=True,
@@ -487,6 +744,7 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.assertEqual(receipt["candidate_run_id"], 12345)
         self.assertEqual(receipt["runtime_run_id"], 67890)
         self.assertEqual(receipt["performance_run_id"], 98765)
+        self.assertEqual(receipt["offline_run_id"], 54321)
         self.assertEqual(
             receipt["runtime_artifacts"],
             {
@@ -495,6 +753,7 @@ class PromotionEvidenceTest(unittest.TestCase):
             },
         )
         self.assertEqual(receipt["performance_artifact"], "native-shell-performance-v12")
+        self.assertEqual(receipt["offline_artifact"], "native-shell-offline-v12")
         self.assertEqual(receipt["performance"]["arch"], "arm64")
         self.assertEqual(receipt["performance"]["runs"], 3)
         self.assertEqual(
@@ -503,6 +762,17 @@ class PromotionEvidenceTest(unittest.TestCase):
         )
         self.assertEqual(
             receipt["performance"]["daemon_sha256"],
+            self.evidence["arm64"]["bundled_daemon"]["sha256"],
+        )
+        self.assertEqual(receipt["offline"]["arch"], "arm64")
+        self.assertEqual(receipt["offline"]["socket_offenders"], 0)
+        self.assertEqual(receipt["offline"]["socket_observations"], 3)
+        self.assertEqual(
+            receipt["offline"]["shell_sha256"],
+            self.evidence["arm64"]["shell_executable"]["sha256"],
+        )
+        self.assertEqual(
+            receipt["offline"]["daemon_sha256"],
             self.evidence["arm64"]["bundled_daemon"]["sha256"],
         )
         for arch in ARCHES:
@@ -522,7 +792,9 @@ class PromotionEvidenceTest(unittest.TestCase):
             )
         self.assertFalse(receipt["verification"]["publishes_release"])
         self.assertTrue(receipt["verification"]["performance_qualified"])
+        self.assertTrue(receipt["verification"]["offline_qualified"])
         self.assertTrue((output / "performance-verification.json").is_file())
+        self.assertTrue((output / "offline-verification.json").is_file())
 
     def test_recorder_rejects_requested_release_mismatch(self) -> None:
         incoming = self.materialize_incoming()
@@ -540,6 +812,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
+                "54321",
+                "native-shell-offline-v12",
             ],
             capture_output=True,
             text=True,
@@ -568,6 +842,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
+                "54321",
+                "native-shell-offline-v12",
             ],
             capture_output=True,
             text=True,
@@ -576,6 +852,35 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.assertIn("performance: downloaded artifact directory is missing", result.stdout + result.stderr)
         self.assertFalse((output / "promotion-verification.json").exists())
         self.assertFalse((output / "performance-verification.json").exists())
+        self.assertFalse((output / "offline-verification.json").exists())
+
+    def test_recorder_rejects_missing_offline_artifact(self) -> None:
+        incoming = self.materialize_incoming()
+        shutil.rmtree(incoming / "offline")
+        output = self.root / "offline-missing-output"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(RECORDER),
+                str(incoming),
+                str(output),
+                "v" + VERSION,
+                "12345",
+                "67890",
+                "native-shell-runtime-arm64-v12",
+                "native-shell-runtime-x86_64-v12",
+                "98765",
+                "native-shell-performance-v12",
+                "54321",
+                "native-shell-offline-v12",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("offline: downloaded artifact directory is missing", result.stdout + result.stderr)
+        self.assertFalse((output / "promotion-verification.json").exists())
+        self.assertFalse((output / "offline-verification.json").exists())
 
 
 if __name__ == "__main__":

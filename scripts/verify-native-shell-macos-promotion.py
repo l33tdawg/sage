@@ -2,7 +2,7 @@
 """Require complete signed and installed-runtime evidence before macOS promotion.
 
 usage:
-  verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root> <performance-evidence-root> [expected-version]
+  verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root> <performance-evidence-root> <offline-evidence-root> [expected-version]
 
 Layout:
   <signed-candidate-root>/<arm64|x86_64>/production-evidence.json
@@ -13,6 +13,8 @@ Layout:
   <runtime-evidence-root>/<arm64|x86_64>/first-install.json
   <performance-evidence-root>/qualification.json
   <performance-evidence-root>/**  (raw evidence referenced by qualification.json)
+  <offline-evidence-root>/qualification.json
+  <offline-evidence-root>/**  (raw offline smoke diagnostics)
 """
 
 from __future__ import annotations
@@ -224,19 +226,62 @@ def validate_performance(
     return verification
 
 
+def validate_offline(
+    root: pathlib.Path, candidates: dict[str, dict], version: str
+) -> dict:
+    require(root.is_dir() and not root.is_symlink(),
+            f"offline evidence root is unavailable: {root}")
+    verifier_path = pathlib.Path(__file__).with_name(
+        "verify-native-shell-macos-offline.py"
+    )
+    spec = importlib.util.spec_from_file_location("macos_offline", verifier_path)
+    require(spec is not None and spec.loader is not None,
+            "offline verifier could not be loaded")
+    verifier = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(verifier)
+        verification = verifier.evaluate(root, version)
+    except SystemExit as error:
+        fail(f"offline evidence rejected: {error}")
+    require(
+        verification.get("status") == "passed",
+        "offline qualification did not pass",
+    )
+    arch = verification.get("arch")
+    require(arch in ARCHES, f"offline qualification used unsupported architecture: {arch}")
+    require(arch in candidates, f"offline architecture {arch} is not in the signed candidate set")
+    candidate = candidates[arch]
+    require(
+        verification.get("candidate", {}).get("shell_sha256")
+        == candidate["shell_executable"]["sha256"],
+        f"{arch}: offline shell hash does not match the signed candidate",
+    )
+    require(
+        verification.get("candidate", {}).get("daemon_sha256")
+        == candidate["bundled_daemon"]["sha256"],
+        f"{arch}: offline daemon hash does not match the signed candidate",
+    )
+    require(
+        verification.get("host", {}).get("arch") == arch,
+        f"{arch}: offline host was not native {arch}",
+    )
+    return verification
+
+
 def main() -> int:
-    if len(sys.argv) not in (4, 5):
+    if len(sys.argv) not in (5, 6):
         raise SystemExit(
             "usage: verify-native-shell-macos-promotion.py "
             "<signed-candidate-root> <runtime-evidence-root> "
-            "<performance-evidence-root> [expected-version]"
+            "<performance-evidence-root> <offline-evidence-root> [expected-version]"
         )
     candidate_root = pathlib.Path(sys.argv[1])
     runtime_root = pathlib.Path(sys.argv[2])
     performance_root = pathlib.Path(sys.argv[3])
+    offline_root = pathlib.Path(sys.argv[4])
     expected_version = None
-    if len(sys.argv) == 5:
-        expected_version = sys.argv[4].removeprefix("v")
+    if len(sys.argv) == 6:
+        expected_version = sys.argv[5].removeprefix("v")
         if VERSION_RE.fullmatch(expected_version) is None:
             fail(f"requested version is not a qualified 12.0.x release: {sys.argv[3]}")
     require(candidate_root.is_dir(), f"candidate root is unavailable: {candidate_root}")
@@ -259,9 +304,11 @@ def main() -> int:
         validate_runtime(runtime_root, arch, version, candidates[arch])
 
     performance = validate_performance(performance_root, candidates, version)
+    offline = validate_offline(offline_root, candidates, version)
     print(
         f"macOS promotion evidence verified for SAGE {version}: arm64 and native x86_64 "
-        f"runtime; nine-budget performance on native {performance['arch']}"
+        f"runtime; nine-budget performance on native {performance['arch']}; "
+        f"offline pack qualification on native {offline['arch']}"
     )
     return 0
 

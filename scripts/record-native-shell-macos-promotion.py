@@ -5,17 +5,18 @@ usage:
   record-native-shell-macos-promotion.py \
     <incoming-dir> <output-dir> <release-tag> <candidate-run-id> <runtime-run-id> \
     <runtime-arm64-artifact> <runtime-x86_64-artifact> <performance-run-id> \
-    <performance-artifact>
+    <performance-artifact> <offline-run-id> <offline-artifact>
 
 The incoming directory has the layout written by the manual promotion workflow:
   incoming/candidate/<arch>/**/production-evidence.json
   incoming/runtime/<arch>/**/runtime-result.json
   incoming/performance/**/qualification.json
+  incoming/offline/**/qualification.json
 
 The script rejects missing, duplicate, or symlinked evidence, copies each exact
 evidence directory into the layout required by
 verify-native-shell-macos-promotion.py, runs the nine-budget performance
-evaluator with the requested release version, and writes deterministic
+evaluator and offline qualifier with the requested release version, and writes deterministic
 verification receipts only after every gate succeeds. It never publishes or
 promotes a release.
 """
@@ -52,10 +53,11 @@ def sha256(path: pathlib.Path) -> str:
 
 def assemble(
     incoming: pathlib.Path, output: pathlib.Path
-) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path, pathlib.Path]:
     candidate_root = output / "signed-candidate"
     runtime_root = output / "runtime-evidence"
     performance_root = output / "performance-evidence"
+    offline_root = output / "offline-evidence"
     for arch in ARCHES:
         for kind, filename, destination_root in (
             ("candidate", "production-evidence.json", candidate_root),
@@ -79,22 +81,26 @@ def assemble(
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(source.parent, destination)
 
-    performance_source_root = incoming / "performance"
-    if performance_source_root.is_symlink() or not performance_source_root.is_dir():
-        fail(f"performance: downloaded artifact directory is missing: {performance_source_root}")
-    matches = list(performance_source_root.rglob("qualification.json"))
-    if len(matches) != 1:
-        fail(f"performance: expected exactly one qualification.json, found {len(matches)}")
-    source = matches[0]
-    if source.is_symlink() or not source.is_file():
-        fail("performance: qualification.json must be a regular file")
-    for entry in source.parent.rglob("*"):
-        if entry.is_symlink():
-            fail(f"performance: evidence contains an unsupported symlink: {entry}")
-    if performance_root.exists():
-        fail(f"duplicate assembled performance directory: {performance_root}")
-    shutil.copytree(source.parent, performance_root)
-    return candidate_root, runtime_root, performance_root
+    def assemble_manifest(kind: str, destination: pathlib.Path) -> None:
+        source_root = incoming / kind
+        if source_root.is_symlink() or not source_root.is_dir():
+            fail(f"{kind}: downloaded artifact directory is missing: {source_root}")
+        matches = list(source_root.rglob("qualification.json"))
+        if len(matches) != 1:
+            fail(f"{kind}: expected exactly one qualification.json, found {len(matches)}")
+        source = matches[0]
+        if source.is_symlink() or not source.is_file():
+            fail(f"{kind}: qualification.json must be a regular file")
+        for entry in source.parent.rglob("*"):
+            if entry.is_symlink():
+                fail(f"{kind}: evidence contains an unsupported symlink: {entry}")
+        if destination.exists():
+            fail(f"duplicate assembled {kind} directory: {destination}")
+        shutil.copytree(source.parent, destination)
+
+    assemble_manifest("performance", performance_root)
+    assemble_manifest("offline", offline_root)
+    return candidate_root, runtime_root, performance_root, offline_root
 
 
 def write_receipt(
@@ -107,6 +113,9 @@ def write_receipt(
     performance_run_id: int,
     performance_artifact: str,
     performance: dict,
+    offline_run_id: int,
+    offline_artifact: str,
+    offline: dict,
 ) -> pathlib.Path:
     architectures = {}
     for arch in ARCHES:
@@ -148,6 +157,21 @@ def write_receipt(
                 output / "performance-verification.json"
             ),
         },
+        "offline_run_id": offline_run_id,
+        "offline_artifact": offline_artifact,
+        "offline": {
+            "arch": offline["arch"],
+            "shell_sha256": offline["candidate"]["shell_sha256"],
+            "daemon_sha256": offline["candidate"]["daemon_sha256"],
+            "pins_sha256": offline["pack"]["pins_sha256"],
+            "socket_observations": offline["checks"]["socket_observations"],
+            "webkit_xpc_processes": offline["checks"]["webkit_xpc_processes"],
+            "socket_offenders": offline["checks"]["socket_offenders"],
+            "qualification_sha256": sha256(
+                output / "offline-evidence" / "qualification.json"
+            ),
+            "verification_sha256": sha256(output / "offline-verification.json"),
+        },
         "architectures": architectures,
         "verification": {
             "exact_release_match": True,
@@ -156,6 +180,7 @@ def write_receipt(
             "signed_evidence_complete": True,
             "sbom_match": True,
             "performance_qualified": True,
+            "offline_qualified": True,
             "publishes_release": False,
         },
     }
@@ -167,12 +192,13 @@ def write_receipt(
 
 
 def main() -> int:
-    if len(sys.argv) != 10:
+    if len(sys.argv) != 12:
         raise SystemExit(
             "usage: record-native-shell-macos-promotion.py "
             "<incoming-dir> <output-dir> <release-tag> <candidate-run-id> "
             "<runtime-run-id> <runtime-arm64-artifact> <runtime-x86_64-artifact> "
-            "<performance-run-id> <performance-artifact>"
+            "<performance-run-id> <performance-artifact> "
+            "<offline-run-id> <offline-artifact>"
         )
     incoming = pathlib.Path(sys.argv[1])
     output = pathlib.Path(sys.argv[2])
@@ -183,6 +209,8 @@ def main() -> int:
     runtime_x86_64_artifact = sys.argv[7]
     performance_run_id_text = sys.argv[8]
     performance_artifact = sys.argv[9]
+    offline_run_id_text = sys.argv[10]
+    offline_artifact = sys.argv[11]
 
     if not release_tag.startswith("v") or VERSION_RE.fullmatch(release_tag[1:]) is None:
         fail(f"release tag is not an exact v12.0.x tag: {release_tag}")
@@ -190,6 +218,7 @@ def main() -> int:
         ("candidate run id", candidate_run_id_text),
         ("runtime run id", runtime_run_id_text),
         ("performance run id", performance_run_id_text),
+        ("offline run id", offline_run_id_text),
     ):
         if re.fullmatch(r"[1-9][0-9]*", value) is None:
             fail(f"{label} is not a positive integer: {value}")
@@ -197,6 +226,7 @@ def main() -> int:
         ("runtime arm64 artifact", runtime_arm64_artifact),
         ("runtime x86_64 artifact", runtime_x86_64_artifact),
         ("performance artifact", performance_artifact),
+        ("offline artifact", offline_artifact),
     ):
         if ARTIFACT_RE.fullmatch(value) is None:
             fail(f"{label} name is invalid: {value}")
@@ -206,7 +236,7 @@ def main() -> int:
         fail(f"output directory must be fresh: {output}")
     output.mkdir(parents=True)
 
-    candidate_root, runtime_root, performance_root = assemble(incoming, output)
+    candidate_root, runtime_root, performance_root, offline_root = assemble(incoming, output)
     version = release_tag[1:]
     verifier = pathlib.Path(__file__).with_name("verify-native-shell-macos-promotion.py")
     subprocess.run(
@@ -216,6 +246,7 @@ def main() -> int:
             str(candidate_root),
             str(runtime_root),
             str(performance_root),
+            str(offline_root),
             version,
         ],
         check=True,
@@ -233,6 +264,21 @@ def main() -> int:
         check=True,
     )
     performance = json.loads(performance_receipt.read_text())
+    offline_verifier = pathlib.Path(__file__).with_name(
+        "verify-native-shell-macos-offline.py"
+    )
+    offline_receipt = output / "offline-verification.json"
+    subprocess.run(
+        [
+            sys.executable,
+            str(offline_verifier),
+            str(offline_root),
+            str(offline_receipt),
+            version,
+        ],
+        check=True,
+    )
+    offline = json.loads(offline_receipt.read_text())
     receipt = write_receipt(
         output,
         release_tag,
@@ -243,6 +289,9 @@ def main() -> int:
         int(performance_run_id_text),
         performance_artifact,
         performance,
+        int(offline_run_id_text),
+        offline_artifact,
+        offline,
     )
     print(f"macOS promotion evidence verified and recorded: {receipt}")
     return 0

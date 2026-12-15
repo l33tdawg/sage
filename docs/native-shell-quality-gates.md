@@ -273,9 +273,10 @@ protected-environment workflow
 ([`.github/workflows/native-shell-promotion.yml`](../.github/workflows/native-shell-promotion.yml))
 requires the private signed arm64 and x86_64 candidate artifacts from the
 production build run, their installed-runtime evidence artifacts from the
-qualification run, and the nine-budget performance qualification artifact from
-the named baseline Mac. The workflow has only `actions: read` and
-`contents: read`; it downloads the five artifacts, rejects malformed
+qualification run, the nine-budget performance qualification artifact from
+the named baseline Mac, and the offline-pack qualification artifact from the
+isolated clean-profile run. The workflow has only `actions: read` and
+`contents: read`; it downloads the six artifacts, rejects malformed
 tags/run IDs/artifact names, rejects missing, duplicate, or symlinked
 evidence, and invokes
 `scripts/record-native-shell-macos-promotion.py`. That recorder runs
@@ -284,8 +285,12 @@ release version and writes `promotion-verification.json` only after candidate
 runtime hashes, native host architecture, SBOM, signing receipt, and DMG hash
 all match and the nine-budget evaluator passes for the tested native
 architecture. The performance receipt binds its shell and daemon SHA-256 values
-to that architecture's exact signed candidate. The workflow uploads both
-verification receipts and never publishes or promotes a release.
+to that architecture's exact signed candidate. The offline verifier also
+requires the exact candidate shell/daemon hashes, kernel egress denial,
+negative-control `EPERM`, the shared pinned pack bytes, loopback-only sampled
+sockets, attributed WebKit XPC processes, supervised restart and artifact-loss
+repair. The workflow uploads the promotion, performance and offline verification
+receipts and never publishes or promotes a release.
 
 The preceding protected candidate workflow now also runs
 `scripts/native-shell-macos-runtime-smoke.sh` against each exact signed DMG on
@@ -299,9 +304,10 @@ The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the
 receipt contains both architectures' exact candidate and runtime hashes plus
-the performance qualification binding. All 14 Python promotion tests, 11
-performance-evaluator tests, and the production/release workflow contract
-tests pass. The production packager now also requires every signed leaf to have mode
+the performance and offline qualification bindings. All 17 Python promotion tests, 11
+performance-evaluator tests, four offline-verifier tests, and the
+production/release workflow contract tests pass. The production packager now
+also requires every signed leaf to have mode
 `0755` and compares byte manifests across the built app, mounted DMG app, and
 writable installed copy; the promotion verifier requires the resulting
 `writable_copy` receipt bit. This is the executable evidence gate for the
