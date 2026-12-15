@@ -93,6 +93,12 @@ verifies the new layout after activation, and restores the previous layout on
 failure. The external helper accepts both daemon locations and continues to
 watch the bundle-sibling startup marker.
 
+Open at Login follows the same two-layout rule. The daemon resolves `SAGE.app`
+from either `Contents/MacOS/` or `Contents/Resources/binaries/`, so its
+LaunchAgent opens the application instead of launching a direct daemon that
+would compete with the app for instance ownership. Existing direct-daemon
+LaunchAgents are migrated to the app launcher on startup from either layout.
+
 An in-app layout change is refused before any app mutation. In particular,
 neither a v11 installer nor the v12 updater may swap a v11 bundle for a v12
 bundle while the legacy tray is still running. That combination would leave
