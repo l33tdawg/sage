@@ -268,6 +268,13 @@ is updater-logic evidence only: the signed candidate, real current-updater
 acceptance on both CPUs, tray retirement, and native Intel hardware remain
 open.
 
+On the same date, Tauri 2.11.4 with `--no-sign` and the checked-in production
+overlay produced an unsigned `SAGE.app` containing `com.sage.brain`,
+`sage-shell`, `LSMinimumSystemVersion=12.0`, the `sage` URL scheme, and the
+bundled `Resources/binaries/sage-gui` daemon. The bundle verifier accepted the
+clean app copy. This was an overlay/layout check against the 11.26.1 base
+version, not a v12 signed candidate or a qualifying install.
+
 Native shell CI checks the version in `server.json` against the release
 metadata before staging. Linux, macOS and Windows runtime checks require
 the exact packaged version, even when a different bridge daemon would be
