@@ -965,6 +965,33 @@ fixtures and all 476 JavaScript/static tests pass. This closes the legacy wizard
 terminal-only path in the browser and embedded UI; the native installed candidate
 and spoken VoiceOver/keyboard acceptance remain required for v12/08 sign-off.
 
+**Network join and named-agent setup without a terminal (December 16, 2026).**
+Federation now exposes **Join a SAGE network** on both the standalone page and
+the Explorer setup modal. For a running node, the modal opens the existing
+authenticated `/v1/dashboard/network/join/guest/start` ceremony, shows the
+six-digit comparison code, and can be cancelled with Escape without nesting
+dialogs. The host's **Connect agent → Add a SAGE node** screen now routes the
+other person to **Federation → Join a SAGE network** instead of
+`sage-gui pair`. The guest dialog also moves focus to its announced pairing-code
+status when the submit button disappears and restores focus to the opener on
+close. The named-agent wizard no longer offers the legacy short-code “Pair on
+your network” path: that `SAG-…` code belongs to a compatibility redemption API,
+while the displayed `sage-gui pair` command accepts only the newer long
+node-join token. Named-agent registration now offers local project setup or a
+downloadable bundle and points multi-computer setup to the working host/join
+screens.
+
+`npm test` passes 477 JavaScript/static checks, including static ownership of
+the new entry points and removal of the broken terminal instruction. The
+Federation/Pairing Playwright subset passes 9/9, including two new regressions
+for the Explorer modal and standalone page: the first verifies the authenticated
+join request, SAS announcement/focus, Escape cancellation, and opener focus
+return; the second verifies the standalone page path. The related join and
+named-agent registration subset passes 6/6. These are Chromium fixture tests,
+not a real two-computer LAN join or installed signed-app keyboard/VoiceOver
+acceptance, so v12/08 sign-off remains open. The user guide now describes the
+in-app host/join path and headless full-token CLI separately.
+
 **Native full backup from the macOS menu (December 16, 2026).** The SAGE app menu
 now offers **Save Full Backup…**. `NSSavePanel` chooses a new archive destination,
 and the shell refuses to replace an existing file. The supervisor sends SIGTERM

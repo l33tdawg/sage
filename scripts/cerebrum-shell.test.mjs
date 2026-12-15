@@ -736,6 +736,61 @@ test('first-run onboarding offers a real create-or-join decision', () => {
         'create-or-join choices must remain readable on a narrow window');
 });
 
+test('Federation exposes the LAN network join ceremony without a terminal', () => {
+    const federation = appSource.slice(
+        appSource.indexOf('function FederationPage('),
+        appSource.indexOf('function EmptyState('),
+    );
+    const explorer = appSource.slice(
+        appSource.indexOf('function ExplorerFederation('),
+        appSource.indexOf('function RemoteSetup('),
+    );
+    const host = appSource.slice(
+        appSource.indexOf('function NetworkJoinHostPanel('),
+        appSource.indexOf('function NetworkJoinGuestPanel('),
+    );
+    const guest = appSource.slice(
+        appSource.indexOf('function NetworkJoinGuestPanel('),
+        appSource.indexOf('function RemoveConfirmModal('),
+    );
+
+    assert.match(federation, /Join a SAGE network/,
+        'Federation must expose the same-network join after onboarding');
+    assert.match(federation, /onJoinNetwork \? onJoinNetwork\(\) : setShowJoinNetwork\(true\)/,
+        'the Federation page and Explorer modal must both open the join ceremony');
+    assert.match(federation, /!onJoinNetwork && showJoinNetwork && html`<\$\{NetworkJoinGuestPanel\}/,
+        'the standalone Federation page must open the real guest join dialog');
+    assert.match(federation, /Connect agent → Add a SAGE node/,
+        'the Federation page must still point hosts at the opposite ceremony');
+    assert.match(explorer, /NetworkJoinGuestPanel/,
+        'Explorer setup must replace the Federation modal with the join ceremony');
+    assert.match(explorer, /\}, !joinNetwork\);/,
+        'the outer Explorer modal focus trap must pause while the join dialog owns the screen');
+    assert.match(explorer, /onJoinNetwork=\$\{\(\) => setJoinNetwork\(true\)\}/);
+    assert.match(explorer, /document\.querySelector\('\.mx-federation \[data-action="join-network"\]'\)\?\.focus\(\)/,
+        'closing the join dialog in Explorer must restore focus to its opener');
+    assert.match(host, /Federation → Join a SAGE network/,
+        'the host screen must route the other computer to the in-app join entry');
+    assert.doesNotMatch(host, /sage-gui pair|terminal/i,
+        'the host screen must not require a terminal command');
+    assert.match(guest, /Connect agent → Add a SAGE node/,
+        'the joining screen must name the host-side app path accurately');
+    assert.match(guest, /ref=\$\{resultRef\} tabIndex="-1" role="status" aria-live="polite"/,
+        'pairing-code status must be announced and own focus after the submit button disappears');
+    assert.match(guest, /resultRef\.current\.focus\(\)/,
+        'the waiting/approved step must restore focus into the dialog');
+    assert.doesNotMatch(appSource, /showJoinGuest/,
+        'the unreachable legacy join state must not remain wired');
+    const registration = appSource.slice(
+        appSource.indexOf('function AddAgentWizard('),
+        appSource.indexOf('function ConnectToolModal('),
+    );
+    assert.doesNotMatch(registration, /Pair on your network|Generate Pairing Code|sage-gui pair/,
+        'named-agent registration must not offer a terminal-only pairing path');
+    assert.match(registration, /Connect agent → Add a SAGE node/);
+    assert.match(registration, /Federation → Join a SAGE network/);
+});
+
 test('onboarding setup dialogs own and restore keyboard focus', () => {
     const modalHook = appSource.slice(appSource.indexOf('function useModalDialog('), appSource.indexOf('// MriView'));
     const ledger = appSource.slice(appSource.indexOf('function SynapticLedgerModal('), appSource.indexOf('function SoftwareUpdate('));

@@ -7308,6 +7308,125 @@ async function pairingShell(page) {
   return { send, writes, errors };
 }
 
+test("Federation join-network entry uses the authenticated ceremony and restores focus", async ({
+  page,
+}) => {
+  const { errors } = await pairingShell(page);
+  const calls = { start: [], cancel: 0 };
+  await page.route("**/network/join/guest/start", (route) => {
+    calls.start.push(route.request().postDataJSON());
+    return route.fulfill({ json: { session_id: "join-1", sas: "482913" } });
+  });
+  await page.route("**/network/join/guest/status", (route) =>
+    route.fulfill({
+      json: {
+        state: "awaiting_approval",
+        sas: "482913",
+        network_name: "Family SAGE",
+      },
+    }),
+  );
+  await page.route("**/network/join/guest/cancel", (route) => {
+    calls.cancel += 1;
+    return route.fulfill({ json: { ok: true } });
+  });
+
+  const button = (name) => page.getByRole("button", { name });
+  await button(/^Connect agent$/).click();
+  await button(/Pair independent SAGE networks/).click();
+  const federation = page.getByRole("dialog", {
+    name: "Federation",
+    exact: true,
+  });
+  const openJoin = federation.getByRole("button", {
+    name: "Join a SAGE network",
+    exact: true,
+  });
+  await expect(openJoin).toBeVisible();
+  await expect(federation).toContainText(
+    "To add this computer to another SAGE network",
+  );
+  expect(
+    await federation
+      .locator(".fed-page")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+
+  await openJoin.click();
+  const join = page.getByRole("dialog", {
+    name: "Join a SAGE network",
+    exact: true,
+  });
+  await expect(join).toBeFocused();
+  await expect(join).toContainText("Your stored memories are kept");
+  await expect(join).toContainText(
+    "export a backup from Settings → Maintenance first",
+  );
+  await expect(
+    join.getByLabel("Pairing code from the host"),
+  ).toBeVisible();
+  const submit = join.getByRole("button", { name: "Join", exact: true });
+  await expect(submit).toBeDisabled();
+  await join.getByLabel("Pairing code from the host").fill("sage-pair-token");
+  await submit.click();
+  await expect(join).toContainText("482913");
+  await expect(join).toContainText("Waiting for the host to approve");
+  await expect(join.getByRole("status")).toBeFocused();
+  expect(calls.start).toEqual([{ token: "sage-pair-token" }]);
+  await expect(join).not.toContainText(/terminal|sage-gui pair/i);
+
+  await page.keyboard.press("Escape");
+  await expect(join).toHaveCount(0);
+  await expect.poll(() => calls.cancel).toBe(1);
+  await expect(
+    page.getByRole("button", { name: "Join a SAGE network", exact: true }),
+  ).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test("standalone Federation page opens join-network setup and restores focus", async ({
+  page,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await libraryShell(page);
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      close() {}
+    };
+  });
+  await page.route("**/settings/federation", (route) =>
+    route.fulfill({ json: { enabled: false, configurable: true } }),
+  );
+  await page.route("**/network/join/guest/cancel", (route) =>
+    route.fulfill({ json: { ok: true } }),
+  );
+  await page.goto("http://explorer.test/ui/#/federation");
+  await expect(
+    page.getByRole("heading", { name: "Federation", exact: true, level: 1 }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "You can still join this computer to another SAGE network with a pairing code.",
+    ),
+  ).toBeVisible();
+  const openJoin = page.getByRole("button", {
+    name: "Join a SAGE network",
+    exact: true,
+  });
+  await openJoin.click();
+  const join = page.getByRole("dialog", {
+    name: "Join a SAGE network",
+    exact: true,
+  });
+  await expect(join).toBeFocused();
+  await expect(join.getByLabel("Pairing code from the host")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(join).toHaveCount(0);
+  await expect(openJoin).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test("locking from the enlarged federation code hides it without confirming or cancelling pairing", async ({ page }) => {
   const { writes, errors } = await pairingShell(page);
   const pending = Promise.withResolvers();

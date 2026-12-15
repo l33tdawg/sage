@@ -165,11 +165,11 @@ For ChatGPT desktop **Codex mode**, Claude Code, Codex CLI, Cursor, Windsurf, or
 
 For ChatGPT Work on the web or in the desktop app, the dashboard uses an OpenAI plugin and **Secure MCP Tunnel**; ChatGPT cannot invoke SAGE's local stdio MCP server directly. CEREBRUM downloads the pinned `tunnel-client` release if needed, writes the local profile for the running SAGE app, and starts the tunnel daemon in the background. You only open the OpenAI Platform and ChatGPT tabs, paste the real tunnel ID/runtime key, and click **Set up and start tunnel**. SAGE does not store the runtime key. For other tools on a different machine, use the LAN/VPN flow or a reachable HTTPS endpoint you manage. Bearer-only clients that run on the same machine (Cursor, Cline, Claude Desktop) can also connect directly to `https://localhost:8443` without a tunnel.
 
-### 3. LAN pairing (another computer on your network joins your SAGE)
+### 3. Another computer joins your SAGE network
 
-For making another computer on your local network a **node in your SAGE network** - it runs its own SAGE and shares this node's memory. The host mints a **pairing code (shown as a QR plus a short code)** over a temporary LAN listener that only exists while a pairing is active. The joining machine proves it holds the code, then the two sides **compare a six-digit code** to confirm they reached each other and not an impostor. Only after that does the host hand over the (encrypted) join bundle. The session expires in about 10 minutes if you leave it. This is a peer node, not a validator; it shares the same memory ledger.
+For making another computer on your local network a **node in your SAGE network** - it runs its own SAGE and shares this node's memory. The host opens **Connect agent → Add a SAGE node** and shares the pairing code over a temporary LAN listener that exists only while pairing is active. On the other computer, open **Federation → Join a SAGE network**, paste the code, and compare the six-digit code shown on both screens. Only after the host approves does it deliver the encrypted join bundle; the joining app restarts and applies it at startup. The session expires if left idle. This is a peer node, not a validator. A headless guest can run `sage-gui pair <full pairing code>` instead of using the app.
 
-> The older per-agent LAN pairing (`sage-gui pair CODE`) is still available from the **Agents** page for wiring up a single agent identity on another machine - see [Multi-Agent Network](#multi-agent-network) below.
+The legacy per-agent pairing-code endpoint remains available for compatibility, but the managed app no longer presents a short `SAG-…` code as a `sage-gui pair` argument. Named-agent registration offers local project setup or a downloadable bundle.
 
 ---
 
@@ -366,16 +366,16 @@ Open `http://localhost:8080/ui/` and go to **Access Controls**. The governed flo
 3. **Approve a home domain** — Each ordinary local agent owns one non-shared home domain. The immutable agent ID and registered name stay fixed; **Rename agent** changes only its display label.
 4. **Add Access Groups when needed** — Choose exact members, domains, and one explicit authority: Read, Read + write, or Read + write + modify. Ownership never moves merely because a group changes.
 
-### LAN pairing quick setup
+### Add another computer to your SAGE network
 
-The fastest way to connect a new machine:
+The fastest way to add a peer node on your local network:
 
-1. On your main SAGE node, click **Add Agent** and select **LAN Pairing**
-2. You get a pairing code (valid for 15 minutes)
-3. On the new machine, run `sage-gui pair ABC123` (replacing with your code)
-4. The new machine automatically receives its config, keys, and connects to your network
+1. On the host, open **Connect agent → Add a SAGE node** and start pairing.
+2. Copy the full pairing code shown there.
+3. On the other computer, open **Federation → Join a SAGE network**, paste the code, and select **Join**.
+4. Compare the six-digit code on both screens, approve on the host, then select **Restart & finish joining** on the joining computer.
 
-No port forwarding, no config files to copy, no keys to email around. Everything happens over your local network.
+No terminal, port forwarding, config files, or emailed keys are needed. A headless guest can use `sage-gui pair <full pairing code>` with the same token.
 
 ### Access Group configuration
 

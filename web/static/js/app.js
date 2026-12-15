@@ -22,7 +22,7 @@ import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
 import { FederationDirectory, stageFederationDomains, normalizeFedAgentExposure } from './federation-directory.js';
-import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, createPairingCode, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
+import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
 rerankerSetupStatus, rerankerSetupDownload, rerankerSetupStart, rerankerSetupStop, rerankerSetupInstallEngine, fetchTasks, updateTaskStatus, reorderTasks, createTask, assignTask, fetchUnregisteredAgents, mergeAgent, fetchAgentDomains, reassignDomainOwnership, bulkUpdateMemories, fetchMemoryMode, saveMemoryMode, fetchPipeline, fetchPipelineStats, sendPipelineNote, fetchGovProposals, fetchGovProposalDetail, submitGovProposal, submitGovVote, fetchMemoryReanchorPlan, wizardCheckCloudflared, wizardInstallCloudflared, wizardStartLogin, wizardLoginStatus, wizardCreateTunnel, wizardMintToken, connectProvider, connectRemoteUrl, fetchUpdateStatus, selectEmbeddingProvider,
 embeddingsStatus, checkOllamaEmbed, installOllamaRuntime, startOllamaRuntime, pullEmbedModel, reembedMemories, reembedProgress, enableSemanticEmbeddings,
 deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPreview, recoverOrphans,
@@ -11740,8 +11740,6 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
     const [showCursorPanel, setShowCursorPanel] = useState(false);
     // Same-machine connect entry (Phase 5b-1)
     const [showConnectTool, setShowConnectTool] = useState(() => !accessMode && location.hash === '#/network?connect=1');
-    // LAN node-join guest entry (Phase 5b-3)
-    const [showJoinGuest, setShowJoinGuest] = useState(false);
 
     // Governance state
     const [govProposals, setGovProposals] = useState([]);
@@ -12773,7 +12771,6 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
                         </div>
                         <div class="ext-client-cta">Get started →</div>
                     </div>
-                    ${/* "Join a network" was moved to the Federation page — that's the single home for joining a network. The LAN paste-code guest flow (NetworkJoinGuestPanel) stays wired below for relocation there. */ ''}
                 </div>
             </div>
 
@@ -13189,7 +13186,6 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
             ${showConnectTool && html`<${ConnectToolModal} agents=${agents}
                 onOpenChatGPT=${() => { setShowConnectTool(false); setShowChatGPTWizard(true); }}
                 onClose=${() => setShowConnectTool(false)} />`}
-            ${showJoinGuest && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinGuest(false)} />`}
             ${showRemoveConfirm && html`<${RemoveConfirmModal} agent=${showRemoveConfirm} onConfirm=${() => handleRemove(showRemoveConfirm)} onCancel=${() => setShowRemoveConfirm(null)} />`}
             ${showRotateConfirm && html`
                 <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) setShowRotateConfirm(null); }}>
@@ -13237,8 +13233,6 @@ function AddAgentWizard({ onClose, onCreated }) {
     const [deploying, setDeploying] = useState(false);
     const [deployStatus, setDeployStatus] = useState(null);
     const deployPollRef = useRef(null);
-    const [pairingCode, setPairingCode] = useState(null);
-    const [pairingExpiry, setPairingExpiry] = useState(null);
     const [localProjectPath, setLocalProjectPath] = useState('');
     const [localProjectBusy, setLocalProjectBusy] = useState(false);
     const [localProjectReceipt, setLocalProjectReceipt] = useState(null);
@@ -13485,13 +13479,15 @@ function AddAgentWizard({ onClose, onCreated }) {
                                 ${[
                                     ['local', 'Local project', 'Install in a Claude Code project on this computer.'],
                                     ['bundle', 'Download bundle', 'Transfer a ZIP with configuration and keys manually.'],
-                                    ['lan', 'Pair on your network', 'Generate a pairing code for another computer.'],
                                 ].map(([key, title, detail]) => html`
                                     <button class="setup-choice" aria-pressed=${connectMethod === key} disabled=${creating || uncertain} onClick=${() => setConnectMethod(key)}>
                                         <span><strong>${title}</strong><small>${detail}</small></span>
                                     </button>
                                 `)}
                             </div>
+                            <p style="font-size:12px;color:var(--text-muted);margin-top:10px;">
+                                Adding another computer? Use <strong>Connect agent → Add a SAGE node</strong>, then on that computer <strong>Federation → Join a SAGE network</strong>. This wizard registers one AI agent.
+                            </p>
                         </div>
 
                         <div class="summary-card" style="margin-top:16px;">
@@ -13500,7 +13496,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                             <div class="summary-row"><span class="label">Registration</span><span class="value">Restricted Member · pending review</span></div>
                             <div class="summary-row"><span class="label">Avatar</span><span class="value">${avatar}</span></div>
                             <div class="summary-row"><span class="label">Access policy</span><span class="value">Assign after registration</span></div>
-                            <div class="summary-row"><span class="label">Connect</span><span class="value">${connectMethod === 'local' ? 'Local Project' : connectMethod === 'bundle' ? 'Bundle Download' : 'LAN Pairing'}</span></div>
+                            <div class="summary-row"><span class="label">Connect</span><span class="value">${connectMethod === 'local' ? 'Local Project' : 'Bundle Download'}</span></div>
                         </div>
 
                         <div class="warning-banner">
@@ -13546,7 +13542,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                                             <p style="font-size:13px;color:var(--text-dim);margin-bottom:20px;">
                                                 ${createdAgent.approval_required
                                                     ? name + ' is a restricted pending Member. Review the registration in Agents to approve its role, security profile, clearance, and home domain.'
-                                                    : 'Check the registration and permissions in Agents.'} ${connectMethod === 'local' ? 'Configure a Claude Code project on this computer.' : connectMethod === 'bundle' ? 'Download the bundle to set up the agent.' : 'Use the pairing code on the target machine.'}
+                                                    : 'Check the registration and permissions in Agents.'} ${connectMethod === 'local' ? 'Configure a Claude Code project on this computer.' : 'Download the bundle to set up the agent.'}
                                             </p>
                                         </div>
                                         ${deployStatus && deployStatus.status === 'completed' && html`
@@ -13595,26 +13591,6 @@ function AddAgentWizard({ onClose, onCreated }) {
                                                     const ok = await downloadBundle(createdAgent.agent_id);
                                                     if (!ok) showToast('Bundle generation failed. Please try again.', 'error');
                                                 }}>Download Bundle ZIP</button>
-                                            `}
-                                            ${connectMethod === 'lan' && html`
-                                                ${pairingCode ? html`
-                                                    <div class="pairing-code-display">
-                                                        ${pairingCode}
-                                                    </div>
-                                                    <p style="font-size:12px;color:var(--text-muted);margin-top:8px;">
-                                                        Valid for 15 minutes. Run <code style="background:var(--bg-elevated);padding:2px 6px;border-radius:4px;">sage-gui pair ${pairingCode}</code> on the new machine.
-                                                    </p>
-                                                ` : html`
-                                                    <button class="btn btn-primary" style="padding:12px 28px;font-size:14px;" onClick=${async () => {
-                                                        try {
-                                                            const res = await createPairingCode(createdAgent.agent_id);
-                                                            if (res.code) {
-                                                                setPairingCode(res.code);
-                                                                setPairingExpiry(res.expires_at);
-                                                            }
-                                                        } catch (e) { /* ignore */ }
-                                                    }}>Generate Pairing Code</button>
-                                                `}
                                             `}
                                         </div>
                                     `
@@ -14697,16 +14673,32 @@ function ExplorerPage({ sse, panelOpen, checkRoster }) {
 }
 
 function ExplorerFederation({ back, close, target, sse }) {
+    const [joinNetwork, setJoinNetwork] = useState(false);
+    const refocusJoin = useRef(false);
     const dialog = useModalDialog(() => {
         // Escape must take the wizard’s own cancellation path during pairing.
         const cancel = dialog.current.querySelector('.fed-back');
         if (cancel) cancel.click();
         else close();
-    });
+    }, !joinNetwork);
+    useEffect(() => {
+        if (joinNetwork || !refocusJoin.current) return undefined;
+        refocusJoin.current = false;
+        const frame = requestAnimationFrame(() => {
+            document.querySelector('.mx-federation [data-action="join-network"]')?.focus();
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [joinNetwork]);
+    if (joinNetwork) {
+        return html`<${NetworkJoinGuestPanel} onClose=${() => {
+            refocusJoin.current = true;
+            setJoinNetwork(false);
+        }} />`;
+    }
     return html`<div class="wizard-overlay mx-setup">
         <div class=${target?.owner ? "wizard-modal" : "wizard-modal mx-federation"} role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
             ${target?.owner ? html`<${OwnerSharing} target=${target} close=${close} confirmAction=${showConfirmation} />`
-              : html`<${FederationPage} sse=${sse} target=${target} navigation=${html`<div class="wizard-header">
+              : html`<${FederationPage} sse=${sse} target=${target} onJoinNetwork=${() => setJoinNetwork(true)} navigation=${html`<div class="wizard-header">
                 <${ExplorerLock} className="btn" />
                 ${!target?.topic && html`<button class="btn" onClick=${back}>← Back to setup</button>`}
                 <button class="btn" onClick=${close}>${target?.topic ? 'Return to source trail' : 'Return to map'}</button>
@@ -14814,7 +14806,7 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, o
         ...(onEnroll ? [['enroll', 'Register a named agent', 'Create a separate identity, then review its registration in Agents.', icons.tasks]] : []),
         ...(onCheck ? [['pending', 'Review pending registrations', 'Check the exact identity of an agent waiting for approval.', icons.access]] : []),
         ...(onFederate ? [['federation', 'Pair independent SAGE networks', 'Review trusted connections or compare codes with another operator. Choose visible agents and memory access separately.', icons.federation]] : []),
-        ['flow3', 'Add a SAGE node', 'Join another computer running SAGE to this network.', icons.network],
+        ['flow3', 'Add a SAGE node', 'Host this network and add another computer running SAGE.', icons.network],
     ];
     function choose(key) {
         if (key === 'federation') return onFederate();
@@ -15063,7 +15055,7 @@ function NetworkJoinHostPanel() {
     const st = (status && status.state) || 'waiting';
     return html`
         <h3 style="margin-top:0;">On the other computer</h3>
-        <p style="color:var(--text-dim);font-size:13px;">Open SAGE there → <em>Join a network</em> and paste this code (or run <code>sage-gui pair &lt;code&gt;</code> in a terminal):</p>
+        <p style="color:var(--text-dim);font-size:13px;">Open SAGE there → <strong>Federation → Join a SAGE network</strong> and paste this code:</p>
         <${ChatGPTCopyField} label="Pairing code" value=${session.token} sensitive=${true} />
 
         ${st === 'waiting' && html`
@@ -15103,6 +15095,7 @@ function NetworkJoinGuestPanel({ onClose }) {
     const [err, setErr] = useState(null);
     const [restarting, setRestarting] = useState(false);
     const pollRef = useRef(null);
+    const resultRef = useRef(null);
     const closeJoin = () => { joinGuestCancel().catch(() => {}); onClose(); };
     const dialogRef = useModalDialog(closeJoin);
 
@@ -15135,6 +15128,14 @@ function NetworkJoinGuestPanel({ onClose }) {
     };
 
     const st = status && status.state;
+    useEffect(() => {
+        if (!sas) return undefined;
+        const frame = requestAnimationFrame(() => {
+            if (resultRef.current?.isConnected) resultRef.current.focus();
+            else dialogRef.current?.focus();
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [sas, st]);
 
     return html`
         <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) closeJoin(); }}>
@@ -15146,7 +15147,7 @@ function NetworkJoinGuestPanel({ onClose }) {
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${!sas && html`
                         <p style="color:var(--text-dim);">This makes <strong>this computer</strong> part of another SAGE network — it keeps its own node but shares that network's memory.
-                            On the host, open <em>Connect an AI tool → another computer on my network</em> to get a pairing code, then paste it here.</p>
+                            On the host, open <em>Connect agent → Add a SAGE node</em> to get a pairing code, then paste it here.</p>
                         <div class="warning-banner" style="margin-bottom:12px;">
                             <strong>Before you continue:</strong> joining replaces this computer's current network history and restarts SAGE. Your stored memories are kept. If this SAGE has been used before, export a backup from <em>Settings → Maintenance</em> first.
                         </div>
@@ -15160,15 +15161,17 @@ function NetworkJoinGuestPanel({ onClose }) {
                     `}
 
                     ${sas && (!st || st === 'awaiting_approval' || st === 'connecting') && html`
-                        <p style="margin-top:0;">Check this code matches the one on the host, then have them approve:</p>
-                        <div style="text-align:center;font-size:34px;letter-spacing:8px;font-weight:700;color:var(--accent);margin:14px 0;">${sas}</div>
-                        <div style="display:flex;align-items:center;gap:8px;color:var(--text-dim);justify-content:center;">
-                            <span class="spinner" style="width:14px;height:14px;"></span> Waiting for the host to approve…
+                        <div ref=${resultRef} tabIndex="-1" role="status" aria-live="polite" style="text-align:center;">
+                            <p style="margin-top:0;">Check this code matches the one on the host, then have them approve:</p>
+                            <div style="font-size:34px;letter-spacing:8px;font-weight:700;color:var(--accent);margin:14px 0;">${sas}</div>
+                            <div style="display:flex;align-items:center;gap:8px;color:var(--text-dim);justify-content:center;">
+                                <span class="spinner" style="width:14px;height:14px;"></span> Waiting for the host to approve…
+                            </div>
                         </div>
                     `}
 
                     ${st === 'ready' && html`
-                        <div style="text-align:center;">
+                        <div ref=${resultRef} tabIndex="-1" role="status" aria-live="polite" style="text-align:center;">
                             <div style="font-size:38px;margin-bottom:8px;">✓</div>
                             <h3 style="margin:0 0 8px;color:var(--accent-green);">Approved${status.network_name ? html` — joining ${status.network_name}` : ''}</h3>
                             <p style="color:var(--text-dim);">This node will restart to finish joining and start syncing the shared memory.</p>
@@ -15179,7 +15182,7 @@ function NetworkJoinGuestPanel({ onClose }) {
                         </div>
                     `}
 
-                    ${st === 'error' && html`<div class="import-error" style="margin-top:12px;">${status.error || 'Join failed'}</div>`}
+                    ${st === 'error' && html`<div ref=${resultRef} tabIndex="-1" role="alert" class="import-error" style="margin-top:12px;">${status.error || 'Join failed'}</div>`}
                     ${err && html`<div class="import-error" style="margin-top:12px;">${err}</div>`}
                 </div>
             </div>
@@ -19743,8 +19746,9 @@ function federationConnectionAction(route, paused) {
 }
 
 // FederationPage - the 8th sidebar section landing: role fork + connections list.
-function FederationPage({ navigation, target, sse } = {}) {
+function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
     const [mode, setMode] = useState('landing'); // landing | guest | host
+    const [showJoinNetwork, setShowJoinNetwork] = useState(false);
     const [recoveryPeer, setRecoveryPeer] = useState('');
     const [conns, setConns] = useState(null);
     const [localChain, setLocalChain] = useState('');
@@ -20033,10 +20037,12 @@ function FederationPage({ navigation, target, sse } = {}) {
             <header class="fed-page-head">
                 <div class="fed-page-title">
                     <h1 ref=${landing} tabIndex="-1">Federation</h1>
-                    <p class="fed-landing-sub muted">Connect a separate network to choose visible agents and share memories. To add a computer to this network instead, use Connect agent → Add a SAGE node.</p>
+                    <p class="fed-landing-sub muted">Connect a separate network to choose visible agents and share memories. To add this computer to another SAGE network, use Join a SAGE network. To add another computer to this network, use Connect agent → Add a SAGE node.</p>
                     <${FedGreenRail} />
                 </div>
                 <div class="fed-page-actions">
+                    <button class="btn" data-action="join-network"
+                        onClick=${() => onJoinNetwork ? onJoinNetwork() : setShowJoinNetwork(true)}>Join a SAGE network</button>
                     <${FederationMasterSwitch} onChange=${setFedOn} />
                     ${fedOn && liveConns.length > 0 && html`<button class="btn ${showConnect ? '' : 'btn-primary'}"
                         onClick=${() => setShowConnect(current => !current)}>${showConnect ? 'Close' : 'Connect a SAGE'}</button>`}
@@ -20057,7 +20063,7 @@ function FederationPage({ navigation, target, sse } = {}) {
                     <button class="btn" aria-label="Dismiss connection-ended notice" onClick=${dismissRemoteNotice}>Dismiss</button>
                 </div>
             </div>`}
-            ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so joining or hosting a connection is unavailable. Turn it on above to connect.</div>`}
+            ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so connecting or hosting a separate SAGE connection is unavailable. You can still join this computer to another SAGE network with a pairing code.</div>`}
             ${html`<${FederationWarmup} onState=${(ready) => setWarming(!ready)} />`}
             ${(fedOn || (conns && conns.length > 0)) && html`<div class="fed-conns">
                 <h2>Your trusted SAGEs <${HelpTip} text="A trusted SAGE is a live, approved link to another SAGE. Its sharing and sync controls only work while this link is active." /></h2>
@@ -20192,6 +20198,7 @@ function FederationPage({ navigation, target, sse } = {}) {
                 <${SharingSyncGroupsPanel} connections=${liveConns} reachability=${connectionReachability} />
             </details>`}
         </div>
+        ${!onJoinNetwork && showJoinNetwork && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinNetwork(false)} />`}
     </div>`;
 }
 
