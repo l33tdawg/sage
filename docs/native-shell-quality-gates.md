@@ -787,6 +787,35 @@ Gatekeeper still rejects the app and DMG as `Unnotarized Developer ID`; native
 Intel hardware, Gatekeeper installation, LaunchServices, the installed
 updater, VoiceOver, and human acceptance remain open.
 
+**Current-HEAD dual-architecture signed staging (December 17, 2026).** A
+disposable clone of `ce6d9424` was rebuilt with the production overlay and
+`12.0.0-rc.1` rehearsal metadata for both `arm64` and `x86_64`, using the
+checked-in `strip = true` release profile with `build-override strip = false`
+and a temporary bundle identifier
+`com.sage.stageprobe.20261217`. The daemon was staged from the same commit,
+the update helper was built and embedded, and the app, `sage-shell`,
+`sage-update-helper`, bundled `sage-gui`, and DMG were signed with the
+Developer ID Application identity for team `2N7GKZ8D8Z`, hardened runtime,
+secure timestamps, and the camera entitlement.
+
+Strict `codesign` verification passed for both apps, all three Mach-O leaves,
+and both DMGs; the app copied from each DMG mounted read-only also verified,
+and its byte-and-mode manifest matched the packed app with an empty diff. Both
+release-pair records and the production bundle verifier passed for app and DMG.
+`LSMinimumSystemVersion` is `12.0`, every leaf is thin for its declared
+architecture with Mach-O `minos 12.0`, and each embedded daemon reports
+`sage-gui 12.0.0-rc.1 (commit ce6d9424, ... max-app-v31, auto-vote-v30)`.
+Exact sizes, SHA-256 values, CDHashes, UI asset hashes, and signature metadata:
+[`mac-signed-staging-v12.0.0-rc.1-ce6d9424.json`](../desktop/cerebrum-v12/mac-signed-staging-v12.0.0-rc.1-ce6d9424.json).
+
+No local notary credentials were available, so neither DMG was submitted or
+stapled; `spctl` rejects both apps and DMGs as `Unnotarized Developer ID`, and
+`stapler` finds no ticket. The temporary bundle identifier and `x86_64` build
+executed on the arm64 host mean this is signed staging evidence, not the
+protected production candidate or native Intel runtime acceptance. The desktop
+remained locked, so launch, LaunchServices, runtime recovery, VoiceOver, human
+acceptance, and the ordered three-host rollout remain open.
+
 **Cold-start and agent-scoped Search deep-link repair (December 16, 2026).**
 Commits `64970bdb` and `96a79e6d` fix three routing defects found while
 exercising LaunchServices directly. A cold `open -a ... -u "sage://..."` launch

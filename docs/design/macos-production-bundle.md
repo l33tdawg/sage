@@ -317,6 +317,10 @@ see
 [`native-shell-quality-gates.md`](../native-shell-quality-gates.md).
 The matching signed-only `x86_64` candidate from the same source passed that
 LaunchServices matrix under Rosetta; native Intel remains open.
+Current-head `ce6d9424` was subsequently rebuilt with the production overlay
+and Developer ID-signed for both `arm64` and `x86_64` in a disposable clone;
+strict app, leaf, DMG, and mounted-copy verification plus byte parity passed on
+both, while the temporary identifier remains unnotarized and unreleased.
 None of these signed-only rehearsals is notarized or stapled, and all are
 rejected by Gatekeeper as `Unnotarized Developer ID`, so they do not satisfy
 installed Gatekeeper acceptance. The fully signed and notarized
