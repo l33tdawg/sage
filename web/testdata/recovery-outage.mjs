@@ -127,17 +127,68 @@ function launch(path, args, env, stdin = "ignore") {
   });
   return child;
 }
+const ownUID = typeof process.getuid === "function" ? process.getuid() : null;
+function processGroupMembers(pgid) {
+  try {
+    return execFileSync("ps", ["-axo", "pid=,pgid=,uid=,stat="], {
+      encoding: "utf8",
+    })
+      .split("\n")
+      .map((line) => line.trim().split(/\s+/))
+      .filter(
+        (columns) =>
+          columns.length === 4 &&
+          Number(columns[1]) === pgid &&
+          !columns[3].startsWith("Z"),
+      )
+      .map(([pid, _, uid, stat]) => ({
+        pid: Number(pid),
+        uid: Number(uid),
+        stat,
+      }));
+  } catch {
+    return null;
+  }
+}
 async function stop(child) {
   for (const signal of ["SIGTERM", "SIGKILL"]) {
     try {
       process.kill(-child.pid, signal);
-      for (let i = 0; i < 50; i++) {
-        await delay(100);
-        process.kill(-child.pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") return;
+      if (error.code !== "EPERM" || ownUID === null) throw error;
+      const members = processGroupMembers(child.pid);
+      if (!members) throw error;
+      if (!members.length) return;
+      if (members.some((member) => member.uid !== ownUID))
+        throw Error(
+          "Refusing to signal a process group with another user's process: " +
+            JSON.stringify(members),
+        );
+      for (const member of members) {
+        try {
+          process.kill(member.pid, signal);
+        } catch (memberError) {
+          if (memberError.code !== "ESRCH") throw memberError;
+        }
       }
-    } catch (e) {
-      if (e.code === "ESRCH") return;
-      throw e;
+    }
+    for (let i = 0; i < 50; i++) {
+      await delay(100);
+      try {
+        process.kill(-child.pid, 0);
+      } catch (error) {
+        if (error.code === "ESRCH") return;
+        if (error.code !== "EPERM" || ownUID === null) throw error;
+        const members = processGroupMembers(child.pid);
+        if (!members) throw error;
+        if (!members.length) return;
+        if (members.some((member) => member.uid !== ownUID))
+          throw Error(
+            "Cannot verify a process group with another user's process: " +
+              JSON.stringify(members),
+          );
+      }
     }
   }
   throw Error("Profiling process group still running");
