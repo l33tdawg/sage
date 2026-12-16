@@ -10,8 +10,12 @@ const contract = read('docs/design/macos-production-bundle.md');
 const packager = read('scripts/package-native-shell-macos-production.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
 const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
+const rolloutWorkflow = read('.github/workflows/native-shell-production-rollout.yml');
 const promotionRecorder = read('scripts/record-native-shell-macos-promotion.py');
 const promotionVerifier = read('scripts/verify-native-shell-macos-promotion.py');
+const rolloutRecorder = read('scripts/record-native-shell-macos-production-rollout-stage.py');
+const releaseHandoffVerifier = read('scripts/verify-native-shell-macos-release-handoff.py');
+const productionEvidence = read('scripts/native_shell_macos_production_evidence.py');
 const performanceEvaluator = read('scripts/evaluate-native-shell-macos-performance.py');
 const offlineVerifier = read('scripts/verify-native-shell-macos-offline.py');
 const accessibilityVerifier = read('scripts/verify-native-shell-macos-accessibility.py');
@@ -190,4 +194,53 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
     /SHELL_UI_ASSETS = \("index\.html", "recovery\.css", "recovery\.js"\)/,
   );
   assert.match(accessibilityVerifier, /shell UI hashes do not match candidate/);
+});
+
+test('production rollout evidence is manual, protected, ordered, and private', () => {
+  assert.match(rolloutWorkflow, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(rolloutWorkflow, /^  (push|pull_request):/m);
+  assert.match(rolloutWorkflow, /permissions:\n  actions: read\n  contents: read/);
+  assert.match(rolloutWorkflow, /environment: native-shell-production/);
+  assert.match(rolloutWorkflow, /release_tag:/);
+  assert.match(rolloutWorkflow, /promotion_run_id:/);
+  assert.match(rolloutWorkflow, /previous_stage_run_id:/);
+  assert.match(rolloutWorkflow, /- stage-1\n\s+- stage-2\n\s+- stage-3/);
+  assert.match(rolloutWorkflow, /test "\$\{GITHUB_SHA\}" = "\$\(git rev-parse refs\/remotes\/origin\/main\)"/);
+  assert.match(rolloutWorkflow, /git merge-base --is-ancestor "refs\/tags\/\$\{RELEASE_TAG\}\^\{commit\}" refs\/remotes\/origin\/main/);
+  assert.match(rolloutWorkflow, /test -z "\$\{PREVIOUS_STAGE_RUN_ID\}"/);
+  assert.match(rolloutWorkflow, /\[\[ "\$\{PREVIOUS_STAGE_RUN_ID\}" =~ \^\[1-9\]\[0-9\]\*\$ \]\]/);
+  assert.match(rolloutWorkflow, /test "\$\{CONFIRMATION\}" = "validated-\$\{STAGE\}"/);
+  assert.match(rolloutWorkflow, /\.path == "\.github\/workflows\/native-shell-promotion\.yml"/);
+  assert.match(rolloutWorkflow, /\.path == "\.github\/workflows\/native-shell-production-rollout\.yml"/);
+  assert.match(rolloutWorkflow, /name: native-shell-macos-promotion-verification-\$\{\{ inputs\.release_tag \}\}/);
+  assert.match(rolloutWorkflow, /name: native-shell-macos-production-rollout-\$\{\{ inputs\.release_tag \}\}/);
+  assert.match(rolloutWorkflow, /run-id: \$\{\{ inputs\.promotion_run_id \}\}/);
+  assert.match(rolloutWorkflow, /run-id: \$\{\{ inputs\.previous_stage_run_id \}\}/);
+  assert.match(rolloutWorkflow, /record-native-shell-macos-production-rollout-stage\.py/);
+  assert.match(rolloutWorkflow, /--previous-root incoming\/previous/);
+  assert.match(rolloutWorkflow, /--install-verified/);
+  assert.match(rolloutWorkflow, /--launch-single-daemon/);
+  assert.match(rolloutWorkflow, /--data-preserved/);
+  assert.match(rolloutWorkflow, /--health-and-pairing/);
+  assert.match(rolloutWorkflow, /--restart-recovery/);
+  assert.match(rolloutWorkflow, /--core-workflow-smoke/);
+  assert.match(rolloutWorkflow, /--rollback-ready/);
+  assert.match(rolloutWorkflow, /name: native-shell-macos-production-rollout-\$\{\{ inputs\.release_tag \}\}\n\s+path: rollout-output\/\*\.json/);
+  assert.doesNotMatch(rolloutWorkflow, /contents: write|gh release|action-gh-release|twine upload|docker push/);
+  for (const match of rolloutWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
+    assert.match(match[2], /^[0-9a-f]{40}$/, `${match[1]} must be pinned to an immutable commit`);
+  }
+
+  assert.match(productionEvidence, /STAGE_IDS = \("stage-1", "stage-2", "stage-3"\)/);
+  assert.match(productionEvidence, /"install_verified"/);
+  assert.match(productionEvidence, /"rollback_ready"/);
+  assert.match(productionEvidence, /rollout stages must be recorded in strict sequential order/);
+  assert.match(productionEvidence, /promotion_receipt_sha256/);
+  assert.match(rolloutRecorder, /STAGE_IDS\.index\(args\.stage\) \+ 1/);
+  assert.match(rolloutRecorder, /load_rollout_stages\(\s*args\.previous_root\.resolve\(\),\s*order - 1/s);
+  assert.match(rolloutRecorder, /rollout stages must be recorded in strict sequential order/);
+  assert.match(releaseHandoffVerifier, /load_rollout_stages\(\s*rollout_root,\s*3/s);
+  assert.match(releaseHandoffVerifier, /release-assets-macos-\{arch\}/);
+  assert.match(releaseHandoffVerifier, /"ordered_production_rollout_passed": True/);
+  assert.match(releaseHandoffVerifier, /"publishes_release": False/);
 });

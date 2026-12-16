@@ -23,6 +23,8 @@ cd "${REPO_ROOT}"
 node --test scripts/offline-pack-pins.test.mjs
 node --test scripts/native-shell-production.test.mjs
 python3 scripts/verify-native-shell-macos-promotion.test.py
+python3 scripts/record-native-shell-macos-production-rollout-stage.test.py
+python3 scripts/verify-native-shell-macos-release-handoff.test.py
 python3 scripts/evaluate-native-shell-macos-performance.test.py
 python3 scripts/verify-native-shell-macos-offline.test.py
 python3 scripts/verify-native-shell-macos-accessibility.test.py

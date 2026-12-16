@@ -185,6 +185,21 @@ The workflow has read-only permissions, never publishes or promotes, and
 rejects any candidate, runtime, performance, offline or accessibility evidence
 that disagrees with the requested tag.
 
+[`.github/workflows/native-shell-production-rollout.yml`](../../.github/workflows/native-shell-production-rollout.yml)
+records the three ordered production rollout stages for a v12 candidate. The
+exact promoted candidate must run in production first on the owner's primary
+Mac, then on the secondary Mac mini, and finally on the third production Mac;
+the private operations record maps those hosts to `stage-1`, `stage-2`, and
+`stage-3`. Each protected `workflow_dispatch` requires the successful promotion
+run, the exact candidate tag, explicit operator and host metadata, and all seven
+required production checks. Stage 2 requires the successful stage-1 run and its
+artifact; stage 3 requires stage 2. Every stage stores the exact promotion
+receipt hash and candidate hashes, must have a strictly later timestamp than
+the previous stage, and uploads the cumulative private
+`native-shell-macos-production-rollout-<tag>` artifact. The workflow has only
+`actions: read` and `contents: read`, never publishes a release, and refuses to
+skip or reorder stages.
+
 ## Required acceptance
 
 The contract is qualified only when the exact signed candidates have evidence

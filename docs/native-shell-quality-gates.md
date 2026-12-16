@@ -1710,6 +1710,22 @@ The accessibility qualification and both axe reports must carry the exact
 three shell recovery UI asset hashes recorded in the signed candidate's
 production evidence, and the promotion verifier fails closed on any missing,
 extra, malformed, or mismatched asset hash.
+
+**Ordered production rollout gate (December 16, 2026).**
+`native-shell-production-rollout.yml` records the exact promoted candidate's
+three production stages in order. `stage-1`, `stage-2`, and `stage-3` map in
+private operations records to the owner's primary Mac, the secondary Mac mini,
+and the third production Mac. Each manual, protected run requires the successful
+promotion run ID and exact tag, records the host OS/build/hardware, operator,
+summary, and all seven checks (`install_verified`, `launch_single_daemon`,
+`data_preserved`, `health_and_pairing`, `restart_recovery`,
+`core_workflow_smoke`, `rollback_ready`), and binds the stage to the promotion
+receipt SHA-256 and exact candidate hashes. Stage 2 requires the successful
+stage-1 run and its artifact; stage 3 requires stage 2, with strictly
+increasing stage timestamps. The workflow uploads only a private cumulative
+artifact, never publishes, and cannot skip stages. A v12 public cut is not
+authorized until all three stages pass.
+
 A live worktree-daemon run on `0b616b1f` plus this slice confirmed the new
 metadata fields and scanned 84 surfaces (38 `prefers-contrast: more`) with zero
 critical, serious, moderate, minor or unresolved findings. Raw summary:
