@@ -232,34 +232,39 @@ PY
 # path only; never a process name.
 sample_processes() {
   local samples_file=$1
-  while :; do
-    python3 - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY' || true
+  python3 -u - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY' || true
 import subprocess
 import sys
 import time
 
 shell_path, daemon_path = sys.argv[1], sys.argv[2]
-try:
-    listing = subprocess.run(["ps", "-Ao", "pid=,ppid=,rss=,%cpu=,comm="],
-                             capture_output=True, text=True, timeout=5).stdout
-except Exception:
-    raise SystemExit(0)
-stamp = time.monotonic()
-for line in listing.splitlines():
-    parts = line.strip().split(None, 4)
-    if len(parts) < 5:
+while True:
+    try:
+        listing = subprocess.run(
+            ["ps", "-Ao", "pid=,ppid=,rss=,%cpu=,comm="],
+            capture_output=True, text=True, timeout=5
+        ).stdout
+    except Exception:
+        time.sleep(0.35)
         continue
-    pid, ppid, rss, cpu, path = parts
-    if path == shell_path:
-        role = "shell"
-    elif path == daemon_path:
-        role = "daemon"
-    else:
-        continue
-    print(f"{stamp:.3f}\t{role}\t{pid}\t{ppid}\t{rss}\t{cpu}")
+    stamp = time.monotonic()
+    rows = []
+    for line in listing.splitlines():
+        parts = line.strip().split(None, 4)
+        if len(parts) < 5:
+            continue
+        pid, ppid, rss, cpu, path = parts
+        if path == shell_path:
+            role = "shell"
+        elif path == daemon_path:
+            role = "daemon"
+        else:
+            continue
+        rows.append(f"{stamp:.3f}\t{role}\t{pid}\t{ppid}\t{rss}\t{cpu}")
+    if rows:
+        print("\n".join(rows), flush=True)
+    time.sleep(0.35)
 PY
-    sleep 0.25
-  done
 }
 
 launch_shell() {

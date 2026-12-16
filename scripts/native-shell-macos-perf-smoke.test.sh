@@ -9,6 +9,8 @@ for required in \
   'RSS_CEILING_KIB=204800' \
   'native-shell-perf-evaluate.py' \
   'sample_processes' \
+  'while True:' \
+  'time.sleep(0.35)' \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'SAGE_CMT_RPC_ADDR=' \
