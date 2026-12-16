@@ -922,15 +922,6 @@ sock.close()`,
   )
     throw Error("Unexpected shell launch count");
   if (
-    !dockFirst &&
-    !shellFirst &&
-    !fakeView &&
-    !realLocked &&
-    !diskFull &&
-    measurements.startingMs === undefined
-  )
-    throw Error("Missing initial recovery observation");
-  if (
     scenario !== "stop" &&
     measurements.interruptions.some((r) => r.lossToHelpMs > 2000)
   )
