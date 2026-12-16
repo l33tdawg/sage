@@ -1610,6 +1610,16 @@ gap over one second. The same daemon PID and generation must be renderable at
 the end. This is a bounded observation window, not a WebKit readiness signal;
 it cannot prove that the dashboard is interactive.
 
+**Continuous-sampler floor (December 16, 2026).** On the GitHub
+`macos-15-intel` runner after the `09f887e1` cadence fix, the 12-second
+`after_ready` window recorded 42 samples, shell RSS p95 45,952 KiB and
+startup-burst CPU p95 5.50%. The 30-second sustained window recorded **100
+samples**, one shell process, shell RSS p95 **45,828 KiB** and settled idle CPU
+p95 **0.60%**. The smoke passed, and all five jobs in
+[native-shell run 49753847195](https://github.com/l33tdawg/sage/actions/runs/49753847195)
+passed across Intel, arm64, Linux and Windows. This is hosted-runner evidence,
+not the named baseline Mac or the signed-candidate nine-budget qualification.
+
 **Incremental shell RSS is enforced from v11.11** in both windows. On the
 named Mac used for v12 qualification, run the following three consecutive
 times with the same staged bundle and machine label:
