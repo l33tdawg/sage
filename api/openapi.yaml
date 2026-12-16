@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: (S)AGE API
-  version: 11.26.4
+  version: 11.26.5
   description: |-
     (Sovereign) Agent Governed Experience — network REST API for memory
     submission, validation, and query.
@@ -6110,7 +6110,7 @@ paths:
         "413":
           description: Message payload or intent exceeds the pipeline size limit.
         "429":
-          description: Per-agent or node-wide open-message quota reached; response includes Retry-After.
+          description: Per-agent or node-wide open-message quota reached. Transient and global quota responses include Retry-After; durable-message exhaustion does not.
         "500":
           $ref: "#/components/responses/InternalError"
 
@@ -6500,6 +6500,10 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "413":
+          description: Pipeline payload or intent exceeds the pipeline size limit.
+        "429":
+          description: Per-agent or node-wide open-message quota reached. Transient and global quota responses include Retry-After; durable-message exhaustion does not.
         "500":
           $ref: "#/components/responses/InternalError"
         "501":

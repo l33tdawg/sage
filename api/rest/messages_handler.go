@@ -165,6 +165,10 @@ func (s *Server) handleMessageSend(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, store.ErrMessageIdempotencyConflict):
 			writeProblem(w, http.StatusConflict, "Idempotency key conflict",
 				"That idempotency key was already used for a different message.")
+		case errors.Is(err, store.ErrMessageQuotaPerAgent):
+			// Durable Messages do not age out. Waiting five seconds cannot free
+			// this quota; a recipient must reply or close open work first.
+			writeProblemTyped(w, http.StatusTooManyRequests, pipeQuotaProblemType, "Too many open messages", err.Error())
 		case errors.Is(err, store.ErrPipeQuotaPerAgent), errors.Is(err, store.ErrPipeQuotaGlobal):
 			w.Header().Set("Retry-After", "5")
 			writeProblemTyped(w, http.StatusTooManyRequests, pipeQuotaProblemType, "Too many open messages", err.Error())

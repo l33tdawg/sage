@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.4 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.5 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,17 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.5 release
+
+- Give durable canonical Messages a separate per-sender open-row ceiling of
+  1,024 while TTL-bound pipeline rows keep the 256-row E8c cap and the
+  node-wide 10,000-row ceiling continues to cover both.
+- Return HTTP 429 without `Retry-After` when durable-message capacity is
+  exhausted; waiting cannot free durable work, while a recipient reply or close
+  does.
+- Unblock existing senders already at 256 durable rows on upgrade without a
+  database migration. App-v30 and the consensus state machine are unchanged.
 
 ## v11.26.4 release
 

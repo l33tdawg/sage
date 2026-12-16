@@ -1,4 +1,4 @@
-Reconciled against SAGE v11.26.4 code. Cite file:line or file + symbol when behavior is non-obvious.
+Reconciled against SAGE v11.26.5 code. Cite file:line or file + symbol when behavior is non-obvious.
 
 # Message and Reply Lifecycle — who can see a reply, and where
 
@@ -438,6 +438,7 @@ Pinned by `TestGetCompletedForSenderBeforeReachesRepliesSharingACompletedMillise
 | Bound | Value | Why |
 |---|---|---|
 | Stored result size | 256 KiB (`store.MaxPipeContentBytes`, `internal/store/store.go`) | Enforced at the handler and at the `CompletePipeline` store chokepoint; over-cap submission is `413`. |
+| Open durable messages per sender | 1,024 (`store.MaxOpenDurableMessagesPerAgent`, `internal/store/store.go`) | Counts `pending`/`claimed` rows whose lifetime exceeds 48h, separate from the 256 transient-pipe ceiling. The node-wide 10,000 cap still covers both. Exhaustion returns `429` without `Retry-After` because only a recipient reply or close frees durable capacity. |
 | Replies per page | 1–20, default 5 | Out-of-range values clamp to the default, never widen the page. The page cap is **not** a cap on reachability: echoing each page's `next_before` composite cursor pages backward through the entire archive, so no reply is stranded behind the newest page — not even replies sharing one `completed_at` millisecond. |
 | Reply runes rendered to the model | 8,000 (`maxReplyResultRunes`, `internal/mcp/tools.go`) | A full page of maximum-size replies would flood a context window, and a hostile recipient could weaponise that. Truncation is marked with `result_truncated`, `result_runes_returned`, and `result_full_via`, which names `sage_message_history(folder="outbox")` as where the untruncated text still lives. |
 | Retention | canonical `msg-*` replies are retained indefinitely | `ExpirePipelines` touches only `pending`/`claimed`; `ExpireStalePipelines` and `PurgePipelines` both exclude `pipe_id LIKE 'msg-%'`. Deprecated `pipe-*` rows remain visible through the compatibility reply projection only until their transient retention window expires, so `retained_reply_count` is a current snapshot rather than a universally monotonic lifetime value. A retained row is still not a governance record — write a memory or a task for that. |
