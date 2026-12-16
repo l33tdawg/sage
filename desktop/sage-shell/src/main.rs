@@ -1264,7 +1264,12 @@ fn show_recovery_with_browser<R: tauri::Runtime>(
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let current_url = window.url().ok();
+    // Recovery-to-recovery updates have no dashboard route to preserve and
+    // must not wait on a synchronous WebView getter. Only query the URL while
+    // a dashboard is still attached and its current route can be remembered.
+    let current_url = recovery_needs_current_url(session)
+        .then(|| window.url().ok())
+        .flatten();
     let should_navigate = {
         let mut state = session.lock().expect("shell session lock");
         remember_current_route(&mut state, current_url.as_ref());
@@ -1287,6 +1292,10 @@ fn show_recovery_with_browser<R: tauri::Runtime>(
             eprintln!("SAGE shell: requested version mismatch recovery");
         }
     }
+}
+
+fn recovery_needs_current_url(session: &SharedSession) -> bool {
+    session.lock().expect("shell session lock").attached
 }
 
 fn remember_current_route(state: &mut ShellSession, current: Option<&Url>) {
@@ -2268,6 +2277,14 @@ mod tests {
         let state = session.lock().unwrap();
         assert_eq!(state.pending_routes.len(), MAX_PENDING_ROUTES);
         assert_eq!(state.pending_routes.front().unwrap(), "/tasks/2");
+    }
+
+    #[test]
+    fn recovery_only_queries_the_webview_url_while_dashboard_attached() {
+        let session = Arc::new(Mutex::new(ShellSession::default()));
+        assert!(!recovery_needs_current_url(&session));
+        session.lock().expect("shell session lock").attached = true;
+        assert!(recovery_needs_current_url(&session));
     }
 
     // The single-instance plugin hands a second launch's argv to
