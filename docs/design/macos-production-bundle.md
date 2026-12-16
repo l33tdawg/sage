@@ -192,6 +192,22 @@ The workflow has read-only permissions, never publishes or promotes, and
 rejects any candidate, runtime, performance, offline or accessibility evidence
 that disagrees with the requested tag.
 
+[`.github/workflows/native-shell-qualification.yml`](../../.github/workflows/native-shell-qualification.yml)
+is the manual packaging bridge between evidence collected on a named real Mac
+and the artifact run IDs required by promotion. The exact qualification
+directory is committed to protected `main` at
+`desktop/cerebrum-v12/qualification/<release-tag>/<kind>/`, where `<kind>` is
+`performance`, `offline`, or `accessibility`. A reviewer dispatches the
+workflow from current `main` with `release_tag`, `kind`, and `evidence_commit`.
+The workflow verifies that the commit is on `main`, follows the candidate tag,
+extracts only that committed directory from the Git tree, rejects symlinks, and
+reruns the matching evaluator or verifier against the requested tag before
+uploading `native-shell-macos-<kind>-qualification-<release-tag>`. It never
+signs, builds, or publishes a release, and the promotion workflow still
+re-verifies the packaged evidence against the exact signed candidates and
+refuses qualification runs that were not successful manual dispatches from
+`main`.
+
 [`.github/workflows/native-shell-production-rollout.yml`](../../.github/workflows/native-shell-production-rollout.yml)
 records the three ordered production rollout stages for a v12 candidate. The
 exact promoted candidate must run in production first on the owner's primary
@@ -230,6 +246,8 @@ Every protected v12 production job fails closed unless the
 required reviewer. The reviewer is the repository owner for the single-operator
 release; explicit approval is required before signing, promotion recording,
 each rollout stage, and the final production handoff.
+The repository environment is configured with `l33tdawg` as required reviewer
+and deployment restrictions for the `main` branch and `v12.0.*` tags.
 
 ## Required acceptance
 

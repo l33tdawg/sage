@@ -301,6 +301,20 @@ The packager also records the three embedded shell recovery UI asset hashes in
 production evidence; both axe reports and the accessibility qualification must
 match that inventory, so stale UI evidence from another build cannot pass.
 
+Evidence collected on the named real Mac is committed under
+`desktop/cerebrum-v12/qualification/<release-tag>/<kind>/` on protected `main`.
+The manual `native-shell-qualification.yml` workflow dispatches from current
+`main` with the exact tag, kind, and evidence commit. It verifies that the
+commit is protected-main history that follows the candidate tag, extracts only
+the committed evidence directory from the Git tree, rejects symlinks, reruns the
+matching performance evaluator or offline/accessibility verifier against the
+requested tag, and uploads
+`native-shell-macos-<kind>-qualification-<release-tag>`. The resulting run ID
+and artifact name are the inputs consumed by the promotion workflow, which
+still re-verifies the evidence against the exact signed candidates. This
+packages genuine local evidence; it does not turn a synthetic fixture or an
+unperformed human attestation into a pass.
+
 **Ordered production rollout gate (December 16, 2026).**
 `native-shell-production-rollout.yml` records the exact promoted candidate's
 three production stages in order. `stage-1`, `stage-2`, and `stage-3` map in
@@ -341,6 +355,8 @@ The production candidate, promotion, rollout, and release-handoff jobs fail
 closed unless the `native-shell-production` environment exists with at least
 one required reviewer. For this single-operator repository, the reviewer is the
 owner; self-review configuration must not bypass the explicit approval step.
+The environment is configured with `l33tdawg` as required reviewer and
+deployment restrictions for the `main` branch and `v12.0.*` tags.
 
 The preceding protected candidate workflow now also runs
 `scripts/native-shell-macos-runtime-smoke.sh` against each exact signed DMG on

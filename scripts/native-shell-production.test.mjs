@@ -11,6 +11,7 @@ const packager = read('scripts/package-native-shell-macos-production.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
 const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
 const rolloutWorkflow = read('.github/workflows/native-shell-production-rollout.yml');
+const qualificationWorkflow = read('.github/workflows/native-shell-qualification.yml');
 const promotionRecorder = read('scripts/record-native-shell-macos-promotion.py');
 const promotionVerifier = read('scripts/verify-native-shell-macos-promotion.py');
 const rolloutRecorder = read('scripts/record-native-shell-macos-production-rollout-stage.py');
@@ -212,6 +213,40 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
     /SHELL_UI_ASSETS = \("index\.html", "recovery\.css", "recovery\.js"\)/,
   );
   assert.match(accessibilityVerifier, /shell UI hashes do not match candidate/);
+});
+
+test('qualification packaging workflow uploads only verified evidence from protected main', () => {
+  assert.match(qualificationWorkflow, /^on:\n  workflow_dispatch:/m);
+  assert.doesNotMatch(qualificationWorkflow, /^  (push|pull_request):/m);
+  assert.match(qualificationWorkflow, /permissions:\n  contents: read/);
+  assert.match(qualificationWorkflow, /runs-on: ubuntu-24\.04/);
+  assert.match(qualificationWorkflow, /fetch-depth: 0\n\s+fetch-tags: true/);
+  assert.match(qualificationWorkflow, /test "\$\{GITHUB_REF\}" = refs\/heads\/main/);
+  assert.match(qualificationWorkflow, /test "\$\{GITHUB_SHA\}" = "\$\(git rev-parse refs\/remotes\/origin\/main\)"/);
+  assert.match(qualificationWorkflow, /performance\|offline\|accessibility/);
+  assert.match(qualificationWorkflow, /\[\[ "\$\{EVIDENCE_COMMIT\}" =~ \^\[0-9a-f\]\{40\}\$ \]\]/);
+  assert.match(qualificationWorkflow, /git merge-base --is-ancestor "\$\{EVIDENCE_COMMIT\}" refs\/remotes\/origin\/main/);
+  assert.match(qualificationWorkflow, /git merge-base --is-ancestor "\$\{tag_commit\}" refs\/remotes\/origin\/main/);
+  assert.match(qualificationWorkflow, /git merge-base --is-ancestor "\$\{tag_commit\}" "\$\{EVIDENCE_COMMIT\}"/);
+  assert.match(
+    qualificationWorkflow,
+    /desktop\/cerebrum-v12\/qualification\/\$\{RELEASE_TAG\}\/\$\{KIND\}/,
+  );
+  assert.match(qualificationWorkflow, /git archive --format=tar --output="\$\{archive\}" "\$\{EVIDENCE_COMMIT\}" "\$\{evidence_dir\}"/);
+  assert.match(qualificationWorkflow, /symlink=\$\(find "\$\{evidence_root\}" -type l -print -quit\)/);
+  assert.match(qualificationWorkflow, /if \[ -n "\$\{symlink\}" \]; then/);
+  assert.match(qualificationWorkflow, /evaluate-native-shell-macos-performance\.py/);
+  assert.match(qualificationWorkflow, /verify-native-shell-macos-offline\.py/);
+  assert.match(qualificationWorkflow, /verify-native-shell-macos-accessibility\.py/);
+  assert.match(
+    qualificationWorkflow,
+    /name: native-shell-macos-\$\{\{ inputs\.kind \}\}-qualification-\$\{\{ inputs\.release_tag \}\}/,
+  );
+  assert.match(qualificationWorkflow, /if-no-files-found: error/);
+  assert.doesNotMatch(qualificationWorkflow, /contents: write|gh release|action-gh-release|twine upload|docker push/);
+  for (const match of qualificationWorkflow.matchAll(/uses: ([^@\s]+)@([^\s]+)/g)) {
+    assert.match(match[2], /^[0-9a-f]{40}$/, `${match[1]} must be pinned to an immutable commit`);
+  }
 });
 
 test('production rollout evidence is manual, protected, ordered, and private', () => {
