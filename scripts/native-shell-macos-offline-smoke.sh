@@ -925,8 +925,12 @@ if stage == "seed":
         "/v1/dashboard/settings/onboarding",
         retry_statuses=(503,),
     )
-    if before != {"done": False}:
-        raise SystemExit(f"fresh node onboarding state was {before!r}")
+    # The native shell may open the first-run wizard during the settle window;
+    # the dashboard deliberately latches done before a setup-triggered restart
+    # so the wizard does not replay. The save and post-restart persistence are
+    # still verified below.
+    if set(before) != {"done"} or not isinstance(before.get("done"), bool):
+        raise SystemExit(f"offline onboarding state was {before!r}")
     _, saved = request(
         "POST", "/v1/dashboard/settings/onboarding", {"done": True}
     )
