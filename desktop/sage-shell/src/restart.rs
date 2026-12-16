@@ -1,5 +1,4 @@
 use std::process::{Child, ExitStatus};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::control::DaemonState;
@@ -8,7 +7,31 @@ struct Owner {
     pid: u32,
     generation: String,
     suspended: bool,
-    exit: mpsc::Receiver<ExitStatus>,
+    child: Option<Child>,
+    status: Option<ExitStatus>,
+}
+
+impl Owner {
+    // Keep an exited child unreaped until this poll observes it. Reaping it in
+    // a detached waiter would free its PID for reuse before the supervisor
+    // could distinguish an exit from a live process and would make any later
+    // signal unsafe.
+    fn poll(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        if let Some(status) = &self.status {
+            return Ok(Some(*status));
+        }
+        let Some(child) = self.child.as_mut() else {
+            return Ok(None);
+        };
+        match child.try_wait()? {
+            Some(status) => {
+                self.child = None;
+                self.status = Some(status);
+                Ok(Some(status))
+            }
+            None => Ok(None),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -30,7 +53,7 @@ pub enum Action {
 
 // Treat administrative stops, ordinary exit codes and ambiguous failures
 // conservatively. Go exits with code 2 on an unhandled panic.
-fn crashed(status: ExitStatus) -> bool {
+fn crashed(status: &ExitStatus) -> bool {
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::process::ExitStatusExt;
@@ -57,25 +80,34 @@ fn crashed(status: ExitStatus) -> bool {
 impl Supervisor {
     pub fn incompatible(&mut self) {
         self.observed = true;
-        self.owner = None;
+        self.detach_owner();
         self.ready_since = None;
         self.retry_at = None;
     }
 
+    fn detach_owner(&mut self) {
+        let Some(mut owner) = self.owner.take() else {
+            return;
+        };
+        // Once ownership is relinquished we must never signal this process
+        // again, but we still reap it if it has not exited so it cannot remain
+        // a zombie for the lifetime of the shell.
+        if let Some(mut child) = owner.child.take() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    }
+
     // Called only after this child has proved its identity and become renderable.
-    pub fn track(&mut self, generation: String, mut child: Child) {
-        let (tx, rx) = mpsc::channel();
+    pub fn track(&mut self, generation: String, child: Child) {
         let pid = child.id();
-        std::thread::spawn(move || {
-            if let Ok(status) = child.wait() {
-                let _ = tx.send(status);
-            }
-        });
         self.owner = Some(Owner {
             pid,
             generation,
             suspended: false,
-            exit: rx,
+            child: Some(child),
+            status: None,
         });
     }
 
@@ -84,53 +116,89 @@ impl Supervisor {
     // required. An externally owned node is never signaled.
     #[cfg(target_os = "macos")]
     pub fn stop_owned_for_backup(&mut self, timeout: Duration) -> Result<bool, String> {
-        let Some(pid) = self.owner.as_ref().map(|owner| owner.pid as i32) else {
+        if self.owner.is_none() {
             return Err(
                 "SAGE is not running as a child of this app; a full backup cannot stop it safely"
                     .into(),
             );
-        };
+        }
+        // The child remains unreaped until poll() observes it, so its PID cannot
+        // be reused between this check and either stop signal.
+        match self.owner.as_mut().expect("owner was checked above").poll() {
+            Ok(Some(_)) => {
+                self.owner = None;
+                self.ready_since = None;
+                self.retry_at = None;
+                self.retries = 0;
+                return Ok(true);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.detach_owner();
+                return Err(format!("inspect SAGE before full backup: {error}"));
+            }
+        }
+        let pid = self.owner.as_ref().expect("owner was checked above").pid as i32;
         let signal = unsafe { libc::kill(pid, libc::SIGTERM) };
         if signal != 0 {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() != Some(libc::ESRCH) {
                 return Err(format!("stop SAGE before full backup: {error}"));
             }
-        }
-        let owner = self.owner.take().expect("owner was checked above");
-        let deadline = Instant::now() + timeout;
-        loop {
-            match owner.exit.try_recv() {
-                Ok(_) => {
+            match self.owner.as_mut().expect("owner was checked above").poll() {
+                Ok(Some(_)) => {
+                    self.owner = None;
                     self.ready_since = None;
                     self.retry_at = None;
                     self.retries = 0;
                     return Ok(true);
                 }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.ready_since = None;
-                    self.retry_at = None;
-                    self.retries = 0;
+                Ok(None) | Err(_) => {
+                    self.detach_owner();
                     return Ok(false);
                 }
-                Err(mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
             }
         }
-        let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
+        let mut owner = self.owner.take().expect("owner was checked above");
+        let deadline = Instant::now() + timeout;
+        loop {
+            match owner.poll() {
+                Ok(Some(_)) => {
+                    self.ready_since = None;
+                    self.retry_at = None;
+                    self.retries = 0;
+                    return Ok(true);
+                }
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    self.owner = Some(owner);
+                    return Err(format!(
+                        "inspect SAGE while stopping for full backup: {error}"
+                    ));
+                }
+            }
+        }
+        if let Some(child) = owner.child.as_mut() {
+            let _ = child.kill();
+        }
         let kill_deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < kill_deadline {
-            match owner.exit.try_recv() {
-                Ok(_) | Err(mpsc::TryRecvError::Disconnected) => {
+            match owner.poll() {
+                Ok(Some(_)) => {
                     self.ready_since = None;
                     self.retry_at = None;
                     self.retries = 0;
                     return Ok(false);
                 }
-                Err(mpsc::TryRecvError::Empty) => {
-                    std::thread::sleep(Duration::from_millis(50));
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(error) => {
+                    self.owner = Some(owner);
+                    return Err(format!(
+                        "inspect SAGE after stopping for full backup: {error}"
+                    ));
                 }
             }
         }
@@ -155,17 +223,20 @@ impl Supervisor {
     ) {
         self.observed = true;
         self.retry_at = None;
+        let mut detach = false;
         if let Some(owner) = &mut self.owner {
+            let exited = match owner.poll() {
+                Ok(status) => status.is_some(),
+                Err(_) => true,
+            };
             // An in-place restart can skip the draining observation. Never
             // extend supervision to a new generation based on its name alone.
             if state == DaemonState::Failed || peer.is_some_and(|pid| pid != owner.pid) {
-                self.owner = None;
+                detach = true;
             } else if owner.generation != generation {
                 self.ready_since = None;
-                if peer != Some(owner.pid)
-                    || !matches!(owner.exit.try_recv(), Err(mpsc::TryRecvError::Empty))
-                {
-                    self.owner = None;
+                if peer != Some(owner.pid) || exited {
+                    detach = true;
                 } else if state.can_render() {
                     owner.generation = generation.to_owned();
                     owner.suspended = false;
@@ -175,6 +246,9 @@ impl Supervisor {
             } else if state == DaemonState::Draining {
                 owner.suspended = true;
             }
+        }
+        if detach {
+            self.detach_owner();
         }
         if self.owner.as_ref().is_some_and(|owner| !owner.suspended) && state == DaemonState::Ready
         {
@@ -192,13 +266,23 @@ impl Supervisor {
             self.observed = true;
             return Action::Launch;
         }
-        if let Some(owner) = &self.owner {
-            let suspended = owner.suspended;
-            let Ok(exit) = owner.exit.try_recv() else {
-                return Action::Offline;
+        if self.owner.is_some() {
+            let suspended = self
+                .owner
+                .as_ref()
+                .expect("owner was checked above")
+                .suspended;
+            let polled = self.owner.as_mut().expect("owner was checked above").poll();
+            let exit = match polled {
+                Ok(Some(exit)) => exit,
+                Ok(None) => return Action::Offline,
+                Err(_) => {
+                    self.detach_owner();
+                    return Action::Offline;
+                }
             };
             self.owner = None;
-            if !suspended && crashed(exit) {
+            if !suspended && crashed(&exit) {
                 self.retries += 1;
                 if self.retries <= 3 {
                     self.retry_at = Some(now + Duration::from_secs(1 << self.retries));
@@ -223,14 +307,13 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
 
     fn owned(now: Instant, raw: i32) -> Supervisor {
-        let (tx, rx) = mpsc::channel();
-        tx.send(ExitStatus::from_raw(raw)).unwrap();
         let mut s = Supervisor {
             owner: Some(Owner {
                 pid: 42,
                 generation: "mine".into(),
                 suspended: false,
-                exit: rx,
+                child: None,
+                status: Some(ExitStatus::from_raw(raw)),
             }),
             ..Default::default()
         };
@@ -259,7 +342,6 @@ mod tests {
     #[test]
     fn a_lost_status_check_cannot_start_a_second_child() {
         let now = Instant::now();
-        let (tx, rx) = mpsc::channel();
         let mut s = Supervisor::default();
         assert_eq!(s.unavailable(now), Action::Launch);
         assert_eq!(s.unavailable(now), Action::Offline);
@@ -267,11 +349,12 @@ mod tests {
             pid: 42,
             generation: "mine".into(),
             suspended: false,
-            exit: rx,
+            child: None,
+            status: None,
         });
         s.contact("mine", DaemonState::Ready, Some(42), now);
         assert_eq!(s.unavailable(now), Action::Offline);
-        tx.send(ExitStatus::from_raw(libc::SIGKILL)).unwrap();
+        s.owner.as_mut().unwrap().status = Some(ExitStatus::from_raw(libc::SIGKILL));
         assert_eq!(s.unavailable(now), Action::Waiting);
         s.incompatible();
         assert_eq!(
@@ -289,20 +372,22 @@ mod tests {
             (Some(43), DaemonState::Ready, Action::Offline),
             (None, DaemonState::Ready, Action::Offline),
         ] {
-            let (tx, exit) = mpsc::channel();
             let mut s = Supervisor {
                 owner: Some(Owner {
                     pid: 42,
                     generation: "before".into(),
                     suspended: false,
-                    exit,
+                    child: None,
+                    status: None,
                 }),
                 ..Default::default()
             };
             s.contact("before", DaemonState::Draining, Some(42), now);
             assert_eq!(s.unavailable(now), Action::Offline);
             s.contact("after", state, peer, now);
-            let _ = tx.send(ExitStatus::from_raw(libc::SIGKILL));
+            if let Some(owner) = s.owner.as_mut() {
+                owner.status = Some(ExitStatus::from_raw(libc::SIGKILL));
+            }
             assert_eq!(s.unavailable(now), expected);
         }
         // An already reaped child cannot be revived by a reused PID.
@@ -358,5 +443,39 @@ mod tests {
                 .expect("stop owned daemon")
         );
         assert!(supervisor.owner.is_none());
+    }
+
+    #[test]
+    fn full_backup_never_signals_a_reused_pid_after_observed_exit() {
+        let mut unrelated = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn unrelated process");
+        let mut supervisor = Supervisor {
+            owner: Some(Owner {
+                pid: unrelated.id(),
+                generation: "already-exited".into(),
+                suspended: false,
+                child: None,
+                status: Some(ExitStatus::from_raw(libc::SIGKILL)),
+            }),
+            ..Default::default()
+        };
+
+        assert!(
+            supervisor
+                .stop_owned_for_backup(Duration::from_secs(1))
+                .expect("an already-observed child exits cleanly")
+        );
+        assert!(
+            unrelated
+                .try_wait()
+                .expect("query unrelated process")
+                .is_none(),
+            "full backup must not signal a process that reused a reaped child PID"
+        );
+
+        let _ = unrelated.kill();
+        let _ = unrelated.wait();
     }
 }
