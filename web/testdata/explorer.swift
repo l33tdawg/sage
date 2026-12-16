@@ -12,7 +12,7 @@ final class Result: NSObject, WKScriptMessageHandler {
             if result == "ready" || result.hasPrefix("voting ") { return }
             exit(result.hasPrefix("verified ") ? 0 : 1)
         }
-        if result.hasPrefix("Checking: ") || result.hasPrefix("ATLAS ") { return }
+        if result.hasPrefix("Checking: ") || result.hasPrefix("Retention: ") || result.hasPrefix("ATLAS ") { return }
         exit(result == "PASS: Explorer WebKit" ? 0 : 1)
     }
 }
