@@ -100,7 +100,10 @@ activation or rollback failure cannot strand recovery ownership. The pending
 state check now runs before copying a new helper; only when no pending marker
 exists may an orphan helper from a crash before marker creation be replaced,
 so recovery state is never overwritten and a stale helper cannot block future
-updates.
+updates. Native-shell run
+[`49814241995`](https://github.com/l33tdawg/sage/actions/runs/49814241995)
+passed all five jobs on `e4a28a54`, including both native architectures'
+updater/rollback gates.
 
 ## The native shell is alpha and does not gate releases
 
