@@ -362,8 +362,16 @@ timings, generation change and Dock/shell launch counts. It includes no page
 text, message data or filesystem paths. Node syntax, the patched observer's
 `PROFILE:restored` plus heartbeat in headless Chromium, a bounded Unix-socket
 round trip for the shared control-status reader, and all 485 JavaScript/static
-tests passed. The full native Dock-first replay remains open until an unlocked
-desktop run; these diagnostics do not assign a root cause.
+tests passed. Native-shell CI run
+[`49846294476`](https://github.com/l33tdawg/sage/actions/runs/49846294476)
+then passed all five jobs on `5888c7ea` and exercised both scenarios in
+disposable instrumented apps on arm64 and native Intel. Dock-first recorded
+685 / 1,686 ms stop-to-help and 1,423 / 1,942 ms start-to-Explorer; shell-first
+kept one shell launch and zero Dock launches on both. Raw values:
+[`mac-dock-recovery-ci-5888c7ea.json`](mac-dock-recovery-ci-5888c7ea.json).
+This adds permanent two-architecture regression coverage for both launch
+orders. The historical intermittent timeout remains unexplained, and the
+installed signed pair plus VoiceOver acceptance remain open.
 
 **Before the dashboard opens.** On December 13, 2026, a disposable
 arm64 debug build with the same observer and a fresh data directory

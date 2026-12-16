@@ -2133,6 +2133,29 @@ to 465 / 875 ms and 403 / 822 ms. Raw results:
 This is current-checkout disposable evidence, not signed installed,
 Gatekeeper, native Intel, spoken VoiceOver or human acceptance.
 
+**Native CI coverage for both Dock launch orders (December 16, 2026).**
+Commits `c9da9bb3`, `19ce1740` and `5888c7ea` add disposable instrumented
+recovery builds to the macOS native-shell CI jobs. The workflow clones the exact
+commit under `/private/tmp/sage-outage.*`, patches only that clone's recovery
+observer, builds an unsigned app with identifier `com.sage.recovery.profile`,
+and runs both `dock-first` and `shell-first`. The observer emits metadata-only
+visibility heartbeats; timeout snapshots include phase, route sequence,
+heartbeat age, Dock menu/liveness, launch counts, daemon children, readiness
+timings, generation change and bounded SSCP status. The harness excludes a
+fast shell-first startup from the transient `starting`-screen assertion and
+handles macOS `EPERM` cleanup races only after verifying same-UID live group
+members.
+
+Native-shell run
+[`49846294476`](https://github.com/l33tdawg/sage/actions/runs/49846294476)
+passed all five jobs on `5888c7ea`. Disposable apps ran on arm64 and native
+Intel: Dock-first recorded 685 / 1,686 ms stop-to-help and 1,423 / 1,942 ms
+start-to-Explorer with two Dock launches and zero shell launches; Shell-first
+kept one shell launch and zero Dock launches on both. Raw values:
+[`mac-dock-recovery-ci-5888c7ea.json`](../desktop/cerebrum-v12/mac-dock-recovery-ci-5888c7ea.json).
+This adds permanent two-architecture regression coverage, not installed signed
+pair, physical Dock icon, VoiceOver or a root cause for the earlier timeout.
+
 On December 16, the detached macOS update helper was hardened to bind its
 watch to the updater's kernel start identity as well as its numeric PID.
 Zombies and reused PIDs are treated as the old updater being gone, while an
