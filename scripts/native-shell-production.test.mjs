@@ -11,6 +11,7 @@ const packager = read('scripts/package-native-shell-macos-production.sh');
 const hdiutilHelper = read('scripts/macos-hdiutil.sh');
 const hdiutilWrapper = read('scripts/macos-hdiutil-wrapper.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
+const nativeShellWorkflow = read('.github/workflows/native-shell.yml');
 const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
 const rolloutWorkflow = read('.github/workflows/native-shell-production-rollout.yml');
 const qualificationWorkflow = read('.github/workflows/native-shell-qualification.yml');
@@ -31,6 +32,7 @@ const accessibilityRecorder = read('scripts/record-native-shell-macos-accessibil
 const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
 const cargoToml = read('desktop/sage-shell/Cargo.toml');
+const nativeShellQuality = read('scripts/native-shell-quality.sh');
 
 test('preview identity stays isolated from the production macOS overlay', () => {
   assert.equal(base.productName, 'SAGE Native Preview');
@@ -95,6 +97,16 @@ test('production macOS packager fails closed on identity, signature, and notariz
 test('release stripping keeps host procedural macros loadable', () => {
   assert.match(cargoToml, /\[profile\.release\][\s\S]*?\bstrip = true/);
   assert.match(cargoToml, /\[profile\.release\.build-override\]\nstrip = false/);
+});
+
+test('macOS native CI gates updater mount retries and rollback mutations', () => {
+  assert.match(nativeShellWorkflow, /name: Go updater and rollback tests/);
+  assert.match(nativeShellWorkflow, /if: runner\.os == 'macOS'/);
+  assert.match(nativeShellWorkflow, /TestDarwinUpdateDMGAttach\|TestPending\|TestConfirmPending/);
+  assert.match(nativeShellWorkflow, /TestPreparedPending\|TestActivationFailure/);
+  assert.match(nativeShellQuality, /if \[ "\$\(uname -s\)" = "Darwin" \]; then/);
+  assert.match(nativeShellQuality, /TestDarwinUpdateDMGAttach\|TestPending\|TestConfirmPending/);
+  assert.match(nativeShellQuality, /TestPreparedPending\|TestActivationFailure/);
 });
 
 test('signed production workflow is manual, private, per-CPU, and publish-free', () => {

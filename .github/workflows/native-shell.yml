@@ -233,6 +233,12 @@ jobs:
         run: |
           go test ./internal/shellcontrol -count=1
           go test ./cmd/sage-gui -run 'Test(LocalAgentKeyResolver|ShellStartupProof)' -count=1
+      - name: Go updater and rollback tests
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          go test ./web -count=1 \
+            -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
       - name: Rust format
         run: cargo fmt --manifest-path desktop/sage-shell/Cargo.toml -- --check
       - name: Stage bundled daemon resource
