@@ -2020,6 +2020,22 @@ crash, coordinated restart, no network, disk full, incompatible shell/daemon,
 failed update, rollback, browser fallback, uninstall, and reinstall. Each case
 must state what data remains safe and must never start a second daemon.
 
+**Tauri recovery guidance correction (December 16, 2026).** Commit
+`792987ff` removes the retired v11 Swift Dock-app instructions (`Start SAGE`,
+`Stop SAGE`, `Open CEREBRUM`, `Show Log`) from the v12 native recovery page.
+The Tauri shell has no custom Dock menu: it starts and supervises its own
+bundled daemon, reconnects automatically, and opens the unlock screen in the
+embedded dashboard. Unavailable, exhausted and locked states now describe the
+actual actions: quit and reopen the SAGE app once to retry an owned launch,
+use the managing app's dashboard for an external service, and enter the
+passphrase on the real `SAGE is Encrypted` screen. The support panel names
+`$SAGE_HOME/logs/sage.log` directly instead of a nonexistent Dock `Show Log`
+action. The static production contract test, three offline Chromium recovery
+cases (including keyboard/focus and high contrast), and
+`swift testdata/explorer.swift --recovery` across all eleven 200% WebKit states
+passed; `npm test` passed 484/484. These are local automated checks, not
+installed spoken VoiceOver acceptance, so v12/05 and v12/11 remain open.
+
 As of December 15, 2026, the unsigned disposable sixteen-scenario matrix in
 [`atlas-profile.md`](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss)
 exercises crash, stop, retry exhaustion, external handoff, coordinated restart,
