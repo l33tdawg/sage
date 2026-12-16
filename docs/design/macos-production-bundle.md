@@ -340,3 +340,7 @@ rehearsal also launched the real signed rc.2 helper through the production
 recovery path and confirmed its startup handoff and pending-update cleanup. The
 signed helper's failed-start automatic rollback-and-relaunch branch and the
 Gatekeeper-accepted installed updater path remain open.
+The three signed filesystem and helper-startup tests were rerun successfully on
+current-head `d8509a5c` with fresh rc.1/rc.2 signed-only apps; that refreshes
+the same scope without changing the notarization, automatic failed-start
+relaunch, native Intel, or installed-updater limits.

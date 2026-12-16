@@ -923,6 +923,23 @@ covered by the helper unit tests and the signed rollback-core rehearsal rather
 than one signed helper process. Real `/Applications` installation,
 Gatekeeper/notarized candidates, native Intel and human acceptance remain open.
 
+**Current-HEAD signed update regression rehearsal (December 17, 2026).** The
+same three opt-in signed tests were rerun on `d8509a5c` with freshly built
+Developer ID-signed-only `12.0.0-rc.1` and `12.0.0-rc.2` production-layout
+arm64 apps, thereby covering the later updater-helper retention, transient
+`hdiutil` retry, and owned-child PID hardening. All three tests passed:
+pending install, cryptographic verification, rollback and cleanup (3.51 s);
+post-activation failure restoration of signed rc.1 (2.87 s); and the real
+signed rc.2 helper observing updater identity, confirming
+`MarkPendingUpdateStartup`, and exiting before `ConfirmPendingUpdate` removed
+rollback state (2.65 s). Neither app was launched, installed into
+`/Applications`, or allowed to touch the live node. `spctl` still rejects both as
+`Unnotarized Developer ID`. Raw sizes, hashes, CDHashes, versions, and test
+results:
+[`mac-signed-update-current-d8509a5c.json`](../desktop/cerebrum-v12/mac-signed-update-current-d8509a5c.json).
+The signed helper's failed-start automatic relaunch, Gatekeeper-accepted
+installed update, native Intel and human acceptance remain open.
+
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
 `693c49eb157f7ef809bdb9af764918448ee7f7163df62e0df6508687bab020d0`)
