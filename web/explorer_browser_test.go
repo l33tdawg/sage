@@ -492,11 +492,14 @@ data: {"type":"remember","memory_id":"live","content":"unverified text"}
 		}
 	}))
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	// TestExplorerMacWebKit precompiles its Swift helper, and TestExplorerMacTauri
+	// may still need to build its example. Keep a bounded run window that gives
+	// the helper's own 90-second watchdog room to report a UI timeout cleanly.
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, command, append(args, server.URL+"/ui/#/brain")...).CombinedOutput()
 	t.Log(string(out))
-	require.NoError(t, err)
+	require.NoError(t, err, "explorer command failed (context %v):\n%s", ctx.Err(), string(out))
 	require.Contains(t, string(out), success)
 	require.GreaterOrEqual(t, afterSweep.Load(), int32(2), "expected a recheck and a retry after retention")
 	// Each additional editor round trip checks the record before and after.

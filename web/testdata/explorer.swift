@@ -7,8 +7,8 @@ final class Result: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let result = message.body as? String else { exit(1) }
         print(result)
+        fflush(stdout)
         if quorum {
-            fflush(stdout)
             if result == "ready" || result.hasPrefix("voting ") { return }
             exit(result.hasPrefix("verified ") ? 0 : 1)
         }
@@ -60,7 +60,7 @@ if recovery {
 } else {
     view.load(URLRequest(url: URL(string: CommandLine.arguments[1])!))
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + (profile ? 35 : 62)) {
+DispatchQueue.main.asyncAfter(deadline: .now() + (profile ? 35 : 90)) {
     print("FAIL: WebKit timed out")
     exit(1)
 }
