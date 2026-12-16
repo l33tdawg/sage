@@ -216,6 +216,14 @@ missing or symlinked diagnostics, copies only the ten evidence files named by
 the verifier, re-runs the complete offline verifier, and publishes the output
 directory atomically only after it passes.
 
+`scripts/record-native-shell-macos-accessibility-qualification.py` similarly
+packages the exact candidate's signed production receipt, AX-enabled runtime
+receipts, both axe reports, and the named human VoiceOver/keyboard attestation.
+It requires the attestation to match the signed DMG, shell, daemon and release
+version, rejects missing or symlinked evidence, re-runs the complete
+accessibility verifier, and publishes the qualification directory atomically
+only after it passes.
+
 [`.github/workflows/native-shell-production-rollout.yml`](../../.github/workflows/native-shell-production-rollout.yml)
 records the three ordered production rollout stages for a v12 candidate. The
 exact promoted candidate must run in production first on the owner's primary

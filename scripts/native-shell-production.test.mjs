@@ -21,6 +21,7 @@ const performanceEvaluator = read('scripts/evaluate-native-shell-macos-performan
 const offlineVerifier = read('scripts/verify-native-shell-macos-offline.py');
 const offlineRecorder = read('scripts/record-native-shell-macos-offline-qualification.py');
 const accessibilityVerifier = read('scripts/verify-native-shell-macos-accessibility.py');
+const accessibilityRecorder = read('scripts/record-native-shell-macos-accessibility-qualification.py');
 const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
 const cargoToml = read('desktop/sage-shell/Cargo.toml');
@@ -217,6 +218,9 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
     /SHELL_UI_ASSETS = \("index\.html", "recovery\.css", "recovery\.js"\)/,
   );
   assert.match(accessibilityVerifier, /shell UI hashes do not match candidate/);
+  assert.match(accessibilityRecorder, /verify-native-shell-macos-accessibility\.py/);
+  assert.match(accessibilityRecorder, /human VoiceOver\/keyboard attestation/);
+  assert.match(accessibilityRecorder, /os\.replace\(staging, output\)/);
 });
 
 test('qualification packaging workflow uploads only verified evidence from protected main', () => {

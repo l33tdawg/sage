@@ -1782,6 +1782,16 @@ three shell recovery UI asset hashes recorded in the signed candidate's
 production evidence, and the promotion verifier fails closed on any missing,
 extra, malformed, or mismatched asset hash.
 
+`scripts/record-native-shell-macos-accessibility-qualification.py` packages
+that evidence for the qualification workflow. It accepts the signed candidate's
+`production-evidence.json`, the AX-enabled runtime diagnostics directory, both
+axe reports, a named human attestation JSON, and the tested host name and OS
+build. It refuses a mismatched or unsigned candidate, missing or symlinked
+inputs, or a placeholder/failed attestation, re-runs the complete
+accessibility verifier, and atomically publishes the qualification directory
+only when every check passes. It packages a genuine human test; it does not
+generate or validate spoken VoiceOver output by itself.
+
 A live worktree-daemon run on `0b616b1f` plus this slice confirmed the new
 metadata fields and scanned 84 surfaces (38 `prefers-contrast: more`) with zero
 critical, serious, moderate, minor or unresolved findings. Raw summary:

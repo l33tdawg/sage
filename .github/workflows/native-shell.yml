@@ -30,6 +30,8 @@ on:
       - "scripts/record-native-shell-macos-offline-qualification.test.py"
       - "scripts/verify-native-shell-macos-accessibility.py"
       - "scripts/verify-native-shell-macos-accessibility.test.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.test.py"
       - "scripts/verify-macos-offline-pack.sh"
       - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
@@ -101,6 +103,8 @@ on:
       - "scripts/record-native-shell-macos-offline-qualification.test.py"
       - "scripts/verify-native-shell-macos-accessibility.py"
       - "scripts/verify-native-shell-macos-accessibility.test.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.test.py"
       - "scripts/verify-macos-offline-pack.sh"
       - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
@@ -415,6 +419,7 @@ jobs:
           python3 scripts/verify-native-shell-macos-offline.test.py
           python3 scripts/record-native-shell-macos-offline-qualification.test.py
           python3 scripts/verify-native-shell-macos-accessibility.test.py
+          python3 scripts/record-native-shell-macos-accessibility-qualification.test.py
           scripts/verify-native-shell-bundle.test.sh
           scripts/verify-macos-offline-pack.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh
