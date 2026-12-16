@@ -39,6 +39,7 @@ ARCHES = {
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
+GENERATION_RE = re.compile(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 EXPECTED_SHELL_UI_ASSETS = ("index.html", "recovery.css", "recovery.js")
 
 
@@ -174,15 +175,39 @@ def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dic
     require(result.get("host_arch") == arch, f"{arch}: runtime host was not native {arch}")
     require(result.get("pair_arch") == arch, f"{arch}: installed pair architecture mismatch")
 
+    generations = result.get("generations")
+    require(
+        isinstance(generations, dict)
+        and set(generations) == {"install", "staged", "reinstall"},
+        f"{arch}: runtime result must bind install, staged and reinstall generations",
+    )
+    generation_values = []
+    for label in ("install", "staged", "reinstall"):
+        value = generations.get(label)
+        require(
+            isinstance(value, str) and GENERATION_RE.fullmatch(value) is not None,
+            f"{arch}: runtime result {label} generation is malformed",
+        )
+        generation_values.append(value)
+    require(
+        len(set(generation_values)) == 3,
+        f"{arch}: runtime result did not prove three distinct instance generations",
+    )
+
     pair = read_json(directory / "runtime-pair.json")
     require(pair.get("host_arch") == arch, f"{arch}: runtime-pair host architecture mismatch")
     require(pair.get("pair_arch") == arch, f"{arch}: runtime-pair installed architecture mismatch")
-    require(pair.get("dmg_sha256") == candidate["shell_artifact"]["sha256"],
-            f"{arch}: runtime DMG hash does not match the signed candidate")
-    require(pair.get("shell_sha256") == candidate["shell_executable"]["sha256"],
-            f"{arch}: runtime shell hash does not match the signed candidate")
-    require(pair.get("daemon_sha256") == candidate["bundled_daemon"]["sha256"],
-            f"{arch}: runtime daemon hash does not match the signed candidate")
+    for key, expected, label in (
+        ("dmg_sha256", candidate["shell_artifact"]["sha256"], "DMG"),
+        ("shell_sha256", candidate["shell_executable"]["sha256"], "shell"),
+        ("daemon_sha256", candidate["bundled_daemon"]["sha256"], "daemon"),
+    ):
+        require(pair.get(key) == expected,
+                f"{arch}: runtime {label} hash does not match the signed candidate")
+        require(result.get(key) == expected,
+                f"{arch}: runtime result {label} hash does not match the signed candidate")
+        require(pair.get(key) == result.get(key),
+                f"{arch}: runtime pair {label} hash does not match the runtime result")
 
     first = read_json(directory / "first-install.json")
     status = first.get("status")
@@ -192,6 +217,8 @@ def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dic
             f"{arch}: installed daemon was not renderable")
     require(isinstance(first.get("daemon_pid"), int) and first["daemon_pid"] > 0,
             f"{arch}: first-install daemon PID is missing")
+    require(status.get("instance_generation") == generations["install"],
+            f"{arch}: first-install generation does not match the runtime result")
 
 
 def validate_performance(

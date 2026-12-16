@@ -629,6 +629,11 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "dmg_sha256": dmg_sha,
                 "shell_sha256": shell_sha,
                 "daemon_sha256": daemon_sha,
+                "generations": {
+                    "install": "A" * 43,
+                    "staged": "E" * 43,
+                    "reinstall": "I" * 43,
+                },
             }
             self.runtime_result[arch] = result
             write(self.runtime / arch / "runtime-result.json", result)
@@ -728,6 +733,41 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.runtime_pair["arm64"]["shell_sha256"] = "0" * 64
         write(self.runtime / "arm64" / "runtime-pair.json", self.runtime_pair["arm64"])
         self.reject("runtime shell hash does not match the signed candidate")
+
+    def test_runtime_result_must_match_exact_candidate_hashes(self) -> None:
+        for key, label in (
+            ("dmg_sha256", "DMG"),
+            ("shell_sha256", "shell"),
+            ("daemon_sha256", "daemon"),
+        ):
+            self.tearDown()
+            self.setUp()
+            self.runtime_result["arm64"][key] = "0" * 64
+            write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
+            self.reject(f"runtime result {label} hash does not match the signed candidate")
+
+    def test_runtime_result_must_prove_three_distinct_generations(self) -> None:
+        del self.runtime_result["arm64"]["generations"]["staged"]
+        write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
+        self.reject("runtime result must bind install, staged and reinstall generations")
+
+        self.tearDown()
+        self.setUp()
+        self.runtime_result["arm64"]["generations"]["staged"] = self.runtime_result["arm64"]["generations"]["install"]
+        write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
+        self.reject("runtime result did not prove three distinct instance generations")
+
+        self.tearDown()
+        self.setUp()
+        self.runtime_result["arm64"]["generations"]["reinstall"] = "not-a-generation"
+        write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
+        self.reject("runtime result reinstall generation is malformed")
+
+        self.tearDown()
+        self.setUp()
+        self.first_install["arm64"]["status"]["instance_generation"] = self.runtime_result["arm64"]["generations"]["staged"]
+        write(self.runtime / "arm64" / "first-install.json", self.first_install["arm64"])
+        self.reject("first-install generation does not match the runtime result")
 
     def test_runtime_version_must_match_candidate(self) -> None:
         self.runtime_result["x86_64"]["version"] = "12.0.0"
