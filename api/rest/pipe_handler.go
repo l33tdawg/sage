@@ -1018,6 +1018,8 @@ func (s *Server) handlePipeSend(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, http.StatusConflict, "Idempotency key conflict", "That idempotency key was already used for a different message.")
 		case errors.Is(insertErr, store.ErrPipePayloadTooLarge), errors.Is(insertErr, store.ErrPipeIntentTooLarge):
 			writeProblemTyped(w, http.StatusRequestEntityTooLarge, pipeTooLargeProblemType, "Pipeline content too large", insertErr.Error())
+		case errors.Is(insertErr, store.ErrMessageQuotaPerAgent):
+			writeProblemTyped(w, http.StatusTooManyRequests, pipeQuotaProblemType, "Too many open messages", insertErr.Error())
 		case errors.Is(insertErr, store.ErrPipeQuotaPerAgent), errors.Is(insertErr, store.ErrPipeQuotaGlobal):
 			// Storage quota, not chain backpressure: tell the caller to drain
 			// their in-flight pipes before sending more.

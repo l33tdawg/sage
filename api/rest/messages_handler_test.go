@@ -560,6 +560,48 @@ func TestCanonicalLocalMessagesEndToEndAndAntiEnumeration(t *testing.T) {
 	require.NotContains(t, unauthorized.Body.String(), "bob")
 }
 
+func TestCanonicalMessageSendDurableQuotaSeparateFromLegacyPipes(t *testing.T) {
+	s, sqlite := newPipeServer(t)
+	addMessageAgent(t, sqlite, "alice")
+	addMessageAgent(t, sqlite, "bob")
+
+	ctx := t.Context()
+	now := time.Now().UTC()
+	seed := func(start, end int) {
+		for i := start; i < end; i++ {
+			require.NoError(t, sqlite.InsertPipeline(ctx, &store.PipelineMessage{
+				PipeID:    fmt.Sprintf("msg-seeded-%04d", i),
+				FromAgent: "alice",
+				ToAgent:   "bob",
+				Intent:    "seed",
+				Payload:   "seed",
+				Status:    "pending",
+				CreatedAt: now,
+				ExpiresAt: now.Add(store.CanonicalMessageLifetime),
+			}))
+		}
+	}
+
+	// The legacy 256-pipe ceiling no longer blocks durable Messages.
+	seed(0, store.MaxOpenPipesPerAgent)
+	first := callMessageJSON(t, messageRouterAs(s, "alice", true), http.MethodPost, "/v1/messages", map[string]any{
+		"to_agent": "bob", "intent": "status", "payload": "still allowed",
+		"idempotency_key": "durable-over-legacy-cap",
+	})
+	require.Equal(t, http.StatusCreated, first.Code, first.Body.String())
+
+	// The 1024 durable-message ceiling still applies and does not promise a
+	// useless short retry interval for work that only recipients can close.
+	seed(store.MaxOpenPipesPerAgent, store.MaxOpenDurableMessagesPerAgent-1)
+	limit := callMessageJSON(t, messageRouterAs(s, "alice", true), http.MethodPost, "/v1/messages", map[string]any{
+		"to_agent": "bob", "intent": "status", "payload": "over limit",
+		"idempotency_key": "durable-over-message-cap",
+	})
+	require.Equal(t, http.StatusTooManyRequests, limit.Code, limit.Body.String())
+	require.Equal(t, pipeQuotaProblemType, decodeProblem(t, limit)["type"])
+	require.Empty(t, limit.Header().Get("Retry-After"))
+}
+
 func TestClaimedElsewhereRecoveryIsPaginatedPassiveAndContentFree(t *testing.T) {
 	s, sqlite := newPipeServer(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)

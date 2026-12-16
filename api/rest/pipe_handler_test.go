@@ -1034,6 +1034,42 @@ func TestHandlePipeSend_QuotaExceeded(t *testing.T) {
 	assert.NotEmpty(t, rr.Header().Get("Retry-After"))
 }
 
+func TestHandlePipeSend_DurableMessageQuotaExceeded(t *testing.T) {
+	s, storeImpl := newPipeServer(t)
+	ctx := context.Background()
+	require.NoError(t, storeImpl.CreateAgent(ctx, &store.AgentEntry{
+		AgentID: "agent-bob-target", Name: "bob", Role: "assistant",
+		Status: "active", Clearance: 5, Provider: "perplexity",
+	}))
+
+	now := time.Now().UTC()
+	for i := 0; i < store.MaxOpenDurableMessagesPerAgent; i++ {
+		require.NoError(t, storeImpl.InsertPipeline(ctx, &store.PipelineMessage{
+			PipeID:     "msg-durable-fill-" + strconv.Itoa(i),
+			FromAgent:  "agent-alice",
+			ToProvider: "perplexity",
+			Intent:     "status",
+			Payload:    "work",
+			Status:     "pending",
+			CreatedAt:  now,
+			ExpiresAt:  now.Add(store.CanonicalMessageLifetime),
+		}))
+	}
+
+	body, _ := json.Marshal(map[string]any{
+		"to_provider":     "perplexity",
+		"payload":         "one more durable message",
+		"idempotency_key": "durable-pipe-over-cap",
+	})
+	rr := httptest.NewRecorder()
+	pipeRouterAs(s, "agent-alice").ServeHTTP(rr,
+		httptest.NewRequest(http.MethodPost, "/v1/pipe/send", bytes.NewReader(body)))
+
+	require.Equal(t, http.StatusTooManyRequests, rr.Code, rr.Body.String())
+	assert.Equal(t, pipeQuotaProblemType, decodeProblem(t, rr)["type"])
+	assert.Empty(t, rr.Header().Get("Retry-After"))
+}
+
 func TestConcurrentPipeInboxInspectionsLeaveProviderWorkAvailable(t *testing.T) {
 	server, sqlite := newPipeServer(t)
 	for _, id := range []string{"agent-a", "agent-b"} {

@@ -575,7 +575,7 @@ func (m *Manager) handlePipeEvent(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusConflict, "federated pipeline authorization changed")
 		case errors.Is(err, store.ErrPipelineTransportEquivocation), errors.Is(err, store.ErrPipelineTransportReplay):
 			httpError(w, http.StatusConflict, "federated pipeline replay conflict")
-		case errors.Is(err, store.ErrPipeQuotaGlobal), errors.Is(err, store.ErrPipeQuotaPerAgent), errors.Is(err, store.ErrPipeQuotaPerPeer):
+		case errors.Is(err, store.ErrPipeQuotaGlobal), errors.Is(err, store.ErrPipeQuotaPerAgent), errors.Is(err, store.ErrMessageQuotaPerAgent), errors.Is(err, store.ErrPipeQuotaPerPeer):
 			httpError(w, http.StatusTooManyRequests, "federated pipeline quota reached")
 		case errors.Is(err, store.ErrPipeContentUnavailable):
 			httpError(w, http.StatusServiceUnavailable, "pipeline vault is locked")
