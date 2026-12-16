@@ -12,6 +12,8 @@ Choose **Retrieval** to compare recall, keyword and hybrid search in the current
 
 Under **Tasks**, choose **View ownership** to check the current task, its handoffs and related messages, even outside the map or selected dates. If a new task isn’t available yet, the explorer checks again for a few seconds. **Try again** repeats only the read. The log doesn’t identify which change triggered the notification. Check the recorded history before attributing a change to someone. Board-wide updates such as reordering have no single task to open.
 
+At **Latest**, choose **Trace audit trail** to read the selected record’s verified declared sources, derived records and filing citation beside its local task changes, assignment notices and edit links in one chronological view. Use the cutoff to hide later recorded times, filter by exact contributor ID, or search the loaded evidence. Consensus records and off-chain local task events are labeled separately; attribution does not prove who completed the work. The trail rechecks current access and hides the evidence when it changes. **Search messages for this record** checks the separate message history and your current message access; message text is never folded into the timeline automatically.
+
 On a message notification, choose **Search near this time**. The log doesn’t receive message IDs or text. It opens the retained history you can currently read and filters each page to the five minutes before and after the notification arrived. For a queued or sent message, this checks send time. For a completion, it checks completion time. For a busy conversation, narrow **Time before and after** to one minute or ten seconds. Each row shows the message ID and how long before or after arrival the event was recorded. Several messages may fit, or none. Verify the participants and message ID before drawing a conclusion.
 
 History is ordered by send time, so a new reply to an old request can be on an older page. Choose **Search older messages** to keep looking with the time and text filters, or clear the time checkbox to widen the search. Opening history doesn’t claim a message or confirm that it was read.
@@ -326,6 +328,10 @@ Use **Guided tour** in the toolbar. The eight steps demonstrate the selected poi
 In live **Register a named agent → Local project**, enter the absolute Claude Code project folder and choose **Configure project**. SAGE sends the one-time claim token to the same-origin connect writer, which claims that identity and writes `.mcp.json`, hooks and `CLAUDE.md` in the project. The wizard shows the exact files updated and never displays a terminal command or claim token. Restart Claude Code after configuration; the pre-created agent remains a restricted pending Member until its policy is approved in Agents. The CLI `sage-gui mcp install --token` remains available, but is no longer required by the native flow.
 
 ## Evidence model for the live build
+
+The [temporal-audit receipt inventory](../../docs/design/cerebrum-temporal-audit.md)
+lists the live sources, time and identity meanings, authorization boundaries
+and remaining limits for the audit view.
 
 - Keep immutable author, domain owner, current assignee, worker, completer, sender, recipient, decision author and recording agent distinct. Display names can change. Bind to stable IDs and chain of origin. A thread is a view across records, not a new grant.
 - Represent each assignment, acceptance, reassignment, completion and follow-up as a separately timestamped event. Show task ID, actor, prior and new assignee, result and source reference. The [open-task projection](../../docs/reference/rest-api.md#L613) is not a history. Never infer a transfer from an agent mention, current status, or [session handoff](../../docs/reference/mcp-tools.md#L1187).

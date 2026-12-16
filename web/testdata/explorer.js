@@ -1407,6 +1407,48 @@
     restored.value = "handoff";
     restored.dispatchEvent(new Event("input", { bubbles: true }));
     await until("task history button", () => button("Task ownership"));
+    const auditShortcut = button("Trace audit trail");
+    auditShortcut.focus();
+    auditShortcut.click();
+    const auditDialog = await until("live audit trail", () => find("dialog.mx-audit"));
+    await until("audit records and local task history", () => {
+      const cutoff = auditDialog.querySelector('input[aria-label="Audit trail cutoff"]');
+      return (
+        auditDialog.querySelector('[data-kind="record"]')?.textContent.includes("Consensus record") &&
+        auditDialog.querySelector('[data-kind="source"]')?.textContent.includes("Budget from South") &&
+        auditDialog.querySelectorAll('[data-kind="task-change"]').length === 100 &&
+        auditDialog.textContent.includes("Completed by Aster") &&
+        auditDialog.textContent.includes("Reopened on the board") &&
+        auditDialog.textContent.includes("Reassigned on the board") &&
+        auditDialog.textContent.includes("older local task changes") &&
+        cutoff && !cutoff.disabled
+      );
+    });
+    const auditCutoff = auditDialog.querySelector('input[aria-label="Audit trail cutoff"]');
+    auditCutoff.value = "0";
+    auditCutoff.dispatchEvent(new Event("input", { bubbles: true }));
+    await until("audit cutoff hides later task events", () =>
+      auditDialog.querySelector(".mx-audit-time b")?.textContent.startsWith("Through") &&
+      !auditDialog.querySelector(".mx-audit-time b")?.textContent.includes("Time not recorded") &&
+      !auditDialog.textContent.includes("Completed by Aster"),
+    );
+    [...auditDialog.querySelectorAll("button")].find(
+      (el) => el.textContent.trim() === "Latest",
+    ).click();
+    await until("audit latest restores task history", () =>
+      auditDialog.textContent.includes("Completed by Aster"),
+    );
+    const auditContributor = auditDialog.querySelector(
+      'select[aria-label="Filter audit trail by contributor"]',
+    );
+    auditContributor.value = "Aster";
+    auditContributor.dispatchEvent(new Event("change", { bubbles: true }));
+    await until("audit contributor filter binds exact IDs", () =>
+      !auditDialog.querySelector('[data-kind="record"]') &&
+      auditDialog.textContent.includes("Completed by Aster"),
+    );
+    auditDialog.close();
+    await until("audit focus return", () => document.activeElement === button("Trace audit trail"));
     button("View source trail").click();
     const trailTask = () =>
       [...document.querySelectorAll(".mx-trail button")].find(

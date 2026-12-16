@@ -9,6 +9,7 @@ import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
 import { TaskBoard } from "./task-board.js?v=1";
 import { SourceTrail, readSource } from "./memory-lineage.js?v=3";
+import { AuditTrail } from "./memory-audit.js?v=1";
 import { MemoryTags } from "./memory-tags.js?v=1";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
@@ -159,6 +160,7 @@ const symbols = {
   agents:
     "M14 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M3 20v-1a7 5 0 0 1 14 0v1 M17 5q6 3 0 6 M18 14q4 1 4 6",
   sources: "M4 3h12l4 4v14H4z M14 3v6h6 M8 12h8 M8 16h6",
+  audit: "M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5 M2 8h3 M2 12h3 M2 16h3",
   thread:
     "M6 7v10 M6 13q12 0 12-6 M9 4a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M9 20a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M21 4a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
 };
@@ -312,6 +314,9 @@ function Inspector({
             role="group"
             aria-label="Inspect evidence"
           >
+            <button data-tour="audit" onClick=${() => inspect("audit", n)}>
+              ${icon("audit")}Trace audit trail
+            </button>
             <button data-tour="sources" onClick=${() => inspect("sources", n)}>
               ${icon("sources")}View source trail
             </button>
@@ -1011,25 +1016,32 @@ function Workspace({
                         if (changed) reload();
                       }}
                     />`
-                  : request.kind === "sources"
-                    ? !setupOpen && html`<${SourceTrail}
-                        key=${request.inspection}
-                        lookupID=${request.lookupID}
-                        sse=${sse}
+                  : request.kind === "audit"
+                    ? !setupOpen && html`<${AuditTrail}
+                        key=${request.record.id}
                         record=${request.record}
-                        resumePath=${request.resumePath}
-                        review=${connect && reviewSharing}
-                        close=${() => setRequest(current => current === request ? null : current)}
-                      />`
-                    : html`<${Evidence}
-                        key=${request.inspection}
-                        readSource=${readSource}
                         sse=${sse}
-                        request=${request}
-                        records=${records}
-                        select=${select}
-                        close=${() => setRequest(current => current === request ? null : current)}
-                      />`)
+                        close=${() => setRequest((current) => (current === request ? null : current))}
+                      />`
+                    : request.kind === "sources"
+                      ? !setupOpen && html`<${SourceTrail}
+                          key=${request.inspection}
+                          lookupID=${request.lookupID}
+                          sse=${sse}
+                          record=${request.record}
+                          resumePath=${request.resumePath}
+                          review=${connect && reviewSharing}
+                          close=${() => setRequest(current => current === request ? null : current)}
+                        />`
+                      : html`<${Evidence}
+                          key=${request.inspection}
+                          readSource=${readSource}
+                          sse=${sse}
+                          request=${request}
+                          records=${records}
+                          select=${select}
+                          close=${() => setRequest(current => current === request ? null : current)}
+                        />`)
     }`;
 }
 

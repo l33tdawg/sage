@@ -140,6 +140,7 @@ docs/*
 !docs/design/
 docs/design/*
 !docs/design/agent-message-receipts.md
+!docs/design/cerebrum-temporal-audit.md
 !docs/design/macos-production-bundle.md
 !docs/design/noesis-outcome-receipt-v1.schema.json
 !docs/design/noesis-outcome-receipts.md

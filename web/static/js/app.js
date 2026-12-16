@@ -12,7 +12,7 @@ import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { ExplorerTour } from './memory-tour.js?v=3';
-import { MemoryExplorer } from './memory-explorer.js?v=12';
+import { MemoryExplorer } from './memory-explorer.js?v=13';
 import { Evidence, ExplorerLock, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';

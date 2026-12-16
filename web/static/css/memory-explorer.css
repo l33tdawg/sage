@@ -902,6 +902,128 @@
 .memory-explorer dialog.mx-trail {
   width: min(940px, 94vw);
 }
+.memory-explorer dialog.mx-audit {
+  width: min(840px, 94vw);
+}
+.mx-audit .mx-actions {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mx-audit-body {
+  display: grid;
+  gap: 16px;
+  padding-top: 8px;
+}
+.mx-audit-summary,
+.mx-audit-controls {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+.mx-audit-summary p {
+  margin: 0 0 8px;
+  white-space: normal;
+}
+.mx-audit-summary small {
+  margin: 0;
+}
+.mx-audit-controls {
+  display: grid;
+  gap: 10px;
+}
+.mx-audit-seek {
+  justify-content: flex-start;
+}
+.mx-audit-seek input[type="range"] {
+  flex: 1 1 180px;
+  width: auto;
+  min-width: 80px;
+  margin: 0;
+}
+.mx-audit-search {
+  margin: 0 !important;
+}
+.mx-audit-filters {
+  justify-content: flex-start;
+  align-items: end;
+}
+.mx-audit-filters label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.mx-audit-actions small {
+  margin: 0;
+}
+.mx-audit-limit {
+  margin: 0;
+  padding: 8px 12px;
+  border-inline-start: 3px solid #d69e2e;
+  color: var(--muted);
+  white-space: normal;
+}
+.mx-audit-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.mx-audit-event {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  overflow-wrap: anywhere;
+}
+.mx-audit-event .mx-row {
+  position: static;
+  padding: 0;
+  background: none;
+}
+.mx-audit-category {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.mx-audit-category.offchain {
+  color: #d69e2e;
+}
+.mx-audit-event time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.mx-audit-event-title {
+  margin: 8px 0 4px;
+  white-space: pre-wrap;
+  font-weight: 600;
+  color: var(--text);
+}
+.mx-audit-event small {
+  margin: 0;
+  white-space: normal;
+}
+.mx-audit-actors {
+  margin-top: 6px !important;
+}
+.mx-audit-messages {
+  display: grid;
+  gap: 12px;
+}
+.mx-audit-messages > p {
+  margin: 0;
+  white-space: normal;
+}
+@media (max-width: 640px) {
+  .mx-audit-seek {
+    align-items: stretch;
+  }
+}
 .mx-trail .mx-actions {
   margin: 0;
 }

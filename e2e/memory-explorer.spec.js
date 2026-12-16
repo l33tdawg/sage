@@ -239,6 +239,233 @@ test("task authorship, pickup and last assignment remain distinct; revoked board
   await expect(page.getByText("Search messages")).toBeDisabled();
   await expect(page.getByText("Find message references")).toHaveCount(0);
 });
+
+test("live audit trail joins verified lineage, local task history and message checks under one cutoff", async ({
+  page,
+}) => {
+  await open(page, evidenceGraph);
+  const selected = evidenceGraph.nodes[3];
+  let lineageAllowed = true;
+  let taskAllowed = true;
+  const filing = {
+    id: taskId,
+    author: "Lin",
+    domain: "Design",
+    status: "committed",
+    content: selected.content,
+    content_hash: "a".repeat(64),
+    created_at: "2026-01-04T00:00:00Z",
+  };
+  const source = {
+    id: "1",
+    author: "Mira",
+    domain: "Design",
+    status: "committed",
+    content: "Seed observation",
+    content_hash: "b".repeat(64),
+    created_at: "2026-01-02T01:00:00Z",
+  };
+  await page.route(`**/dashboard/memory/${taskId}/lineage*`, route => {
+    const reveal = new URL(route.request().url()).searchParams.get("message") === "1";
+    return lineageAllowed
+      ? route.fulfill({
+          json: {
+            chain_id: "local",
+            local_task: true,
+            record: filing,
+            sources: [source],
+            derivatives: [],
+            signers: ["signer-a"],
+            child_window: 32,
+            message_citation: {
+              part: "request",
+              from: "Atlas",
+              to: "Mira",
+              message_id: pipeId,
+              sent_at: "2026-01-02T12:00:00Z",
+              ...(reveal ? { text: "Please review " + taskId } : {}),
+            },
+          },
+        })
+      : route.fulfill({ status: 403 });
+  });
+  await page.route(`**/dashboard/tasks/${taskId}/ownership*`, route =>
+    taskAllowed
+      ? route.fulfill({
+          json: {
+            memory_id: taskId,
+            domain_tag: "Design",
+            submitting_agent: "Lin",
+            agent_is_root: false,
+            content: selected.content,
+            task_status: "done",
+            assignee: "Mira",
+            task_picked_up_by: "Mira",
+            participant_names: {
+              Lin: "Lin Tao",
+              Mira: "Mira Chen",
+              Iris: "Iris",
+            },
+            changes: [
+              {
+                sequence: "4",
+                recorded_at: "2026-01-05T01:00:00Z",
+                operation: "agent_status",
+                version: 3,
+                actor: "Mira",
+                prior_status: "in_progress",
+                next_status: "done",
+                prior_assignee: "Mira",
+                next_assignee: "Mira",
+                prior_pickup: "Mira",
+                next_pickup: "Mira",
+              },
+              {
+                sequence: "3",
+                recorded_at: "2026-01-04T12:00:00Z",
+                operation: "assignment",
+                version: 2,
+                prior_status: "planned",
+                next_status: "planned",
+                prior_assignee: "Lin",
+                next_assignee: "Mira",
+                prior_pickup: "",
+                next_pickup: "",
+              },
+              {
+                sequence: "2",
+                recorded_at: "2026-01-04T06:00:00Z",
+                operation: "pickup",
+                version: 1,
+                actor: "Mira",
+                prior_status: "planned",
+                next_status: "in_progress",
+                prior_assignee: "Mira",
+                next_assignee: "Mira",
+                prior_pickup: "",
+                next_pickup: "Mira",
+              },
+              {
+                sequence: "1",
+                recorded_at: "2026-01-03T00:00:00Z",
+                operation: "board_status",
+                version: 1,
+                prior_status: "planned",
+                next_status: "planned",
+                prior_assignee: "Lin",
+                next_assignee: "Lin",
+                prior_pickup: "",
+                next_pickup: "",
+              },
+            ],
+            notices: [
+              { version: 2, agent: "Mira", created_at: "2026-01-04T12:00:00Z" },
+              {
+                version: 1,
+                agent: "Lin",
+                created_at: "2026-01-03T00:00:00Z",
+                acknowledged_at: "2026-01-03T02:00:00Z",
+              },
+            ],
+            replacements: [],
+            changes_truncated: false,
+            truncated: false,
+          },
+        })
+      : route.fulfill({ status: 403 }),
+  );
+  await page.route("**/dashboard/pipeline?**", route =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            pipe_id: pipeId,
+            from_agent: "Atlas",
+            to_agent: "Mira",
+            created_at: "2026-01-02T12:00:00Z",
+            payload: "Please review " + taskId,
+            status: "pending",
+          },
+        ],
+      },
+    }),
+  );
+
+  await page.getByRole("button", { name: "Trace audit trail" }).click();
+  const dialog = page.getByRole("dialog", { name: "Audit trail" });
+  await expect(dialog.getByText("Read-only audit trail")).toBeVisible();
+  const recordEvent = dialog.locator('.mx-audit-event[data-kind="record"]');
+  await expect(recordEvent).toContainText("Consensus record");
+  await expect(recordEvent).toContainText(selected.content);
+  await expect(recordEvent).toContainText("Filed by Lin");
+  await expect(dialog.locator('.mx-audit-event[data-kind="source"]')).toContainText(
+    "Seed observation",
+  );
+  const citation = dialog.locator('.mx-audit-event[data-kind="citation"]');
+  await expect(citation).toContainText("Filing citation");
+  await expect(citation).toContainText(pipeId);
+  await expect(citation).toContainText("Atlas");
+  await expect(citation).toContainText("Mira");
+  await expect(dialog.locator('.mx-audit-event[data-kind="task-change"]')).toHaveCount(4);
+  await expect(dialog.locator('.mx-audit-event[data-kind="notice"]')).toHaveCount(2);
+  await expect(dialog).toContainText("Completed by Mira Chen · Mira");
+  await expect(dialog).toContainText("Reassigned on the board");
+  await expect(dialog).toContainText("Lin Tao · Lin → Mira Chen · Mira");
+  await expect(dialog).toContainText("Local task change");
+  await expect(dialog).toContainText("outside consensus");
+  await page.setViewportSize({ width: 350, height: 800 });
+  expect(
+    await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
+  ).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const cutoff = dialog.getByLabel("Audit trail cutoff");
+  await cutoff.fill("1");
+  await expect(dialog.locator(".mx-audit-time b")).toContainText("Through");
+  await expect(dialog.locator(".mx-audit-time b")).not.toContainText("Time not recorded");
+  await expect(dialog.locator('.mx-audit-event[data-kind="source"]')).toBeVisible();
+  await expect(dialog.locator('.mx-audit-event[data-kind="citation"]')).toBeVisible();
+  await expect(dialog.locator('.mx-audit-event[data-kind="task-change"]')).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Latest" }).click();
+  await expect(dialog).toContainText("Completed by Mira Chen · Mira");
+
+  const contributor = dialog.getByLabel("Filter audit trail by contributor");
+  await contributor.selectOption("Mira");
+  await expect(dialog.locator('.mx-audit-event[data-kind="notice"]')).toHaveCount(1);
+  await expect(dialog.locator('.mx-audit-event[data-kind="notice"]')).toContainText(
+    "Mira Chen · Mira",
+  );
+  await expect(dialog).not.toContainText("Assignment notice · version 1");
+  await expect(dialog).not.toContainText("Filed by Lin");
+  await contributor.selectOption("");
+  const search = dialog.getByLabel("Search this audit trail");
+  await search.fill(pipeId);
+  await expect(dialog.locator('.mx-audit-event')).toHaveCount(1);
+  await expect(dialog).toContainText("Cited request");
+  await search.fill("");
+
+  await dialog.getByRole("button", { name: "Search messages for this record" }).click();
+  await expect(dialog.getByRole("heading", { name: "Messages tied to this record" })).toBeVisible();
+  await expect(dialog.locator("summary")).toHaveCount(1);
+  await dialog.locator("summary").click();
+  await expect(dialog).toContainText("Please review " + taskId);
+  await expect(dialog).toContainText("Filer cited this request");
+  await dialog.getByRole("button", { name: "Back to audit trail" }).click();
+  await expect(dialog.getByText("Read-only audit trail")).toBeVisible();
+
+  lineageAllowed = false;
+  await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Evidence is hidden");
+  await expect(dialog).not.toContainText("Seed observation");
+  await expect(dialog).not.toContainText("Completed by Mira Chen · Mira");
+
+  lineageAllowed = true;
+  taskAllowed = false;
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Evidence is hidden");
+  await expect(dialog).not.toContainText("Seed observation");
+  await expect(dialog).not.toContainText("Completed by Mira Chen · Mira");
+});
+
 test("message lookup uses whole IDs, supports reply search and reverse navigation, and clears denied content", async ({
   page,
 }) => {
