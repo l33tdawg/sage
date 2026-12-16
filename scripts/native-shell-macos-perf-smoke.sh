@@ -387,6 +387,9 @@ while True:
         missed = int((now - next_sample) / 0.1) + 1
         next_sample += missed * 0.1
     delay = next_sample - time.monotonic()
+    if delay <= 0:
+        next_sample += 0.1
+        delay = next_sample - time.monotonic()
     if delay > 0:
         time.sleep(delay)
 PY

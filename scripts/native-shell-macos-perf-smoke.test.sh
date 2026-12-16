@@ -34,6 +34,7 @@ for required in \
   'key = (pid, full_path, bsd.start_sec, bsd.start_usec)' \
   'if next_sample <= now:' \
   'missed = int((now - next_sample) / 0.1) + 1' \
+  'if delay <= 0:' \
   'process-samples.txt'; do
   if ! grep -Fq "${required}" "${HARNESS}"; then
     # A bare `grep -Fq` under `set -e` aborts with no output, which makes a
