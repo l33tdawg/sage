@@ -872,6 +872,7 @@ sock.close()`,
     throw Error("Unexpected shell launch count");
   if (
     !dockFirst &&
+    !shellFirst &&
     !fakeView &&
     !realLocked &&
     !diskFull &&

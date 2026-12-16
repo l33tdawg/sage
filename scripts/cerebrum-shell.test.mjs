@@ -1966,6 +1966,8 @@ test('recovery timeouts retain visibility, readiness and watchdog diagnostics wi
     }
     assert.doesNotMatch(snapshot, /stderrTail|payload|message text|content/,
         'timeout diagnostics must stay metadata-only');
+    assert.match(recoveryOutageSource, /!dockFirst &&\s*!shellFirst &&\s*!fakeView/,
+        'a fast shell-first startup need not expose a transient starting screen');
     assert.match(nativeShellWorkflowSource, /mktemp -d \/private\/tmp\/sage-outage\.XXXXXX/);
     assert.match(nativeShellWorkflowSource, /recovery-profile\.mjs/,
         'native CI must build a disposable instrumented recovery profile');
