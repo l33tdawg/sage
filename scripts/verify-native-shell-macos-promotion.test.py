@@ -707,13 +707,47 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.assertIn("arm64 and native x86_64", output)
 
     def test_requested_release_version_must_match_candidates(self) -> None:
-        self.reject("requested version is not a qualified 12.0.x release", "12.0")
+        self.reject(
+            "requested version is not a qualified 12.0.x release: 12.0",
+            "12.0",
+        )
         code, output = self.invoke("v12.0.0")
         self.assertNotEqual(code, 0, output)
         self.assertIn(
             f"candidate version {VERSION} does not match requested 12.0.0",
             output,
         )
+
+    def test_symlinked_roots_and_evidence_are_rejected(self) -> None:
+        candidate_real = self.root / "candidate-real"
+        self.candidate.rename(candidate_real)
+        self.candidate.symlink_to(candidate_real, target_is_directory=True)
+        self.reject("candidate root is unavailable or is a symlink")
+
+        self.tearDown()
+        self.setUp()
+        runtime_real = self.root / "runtime-real"
+        self.runtime.rename(runtime_real)
+        self.runtime.symlink_to(runtime_real, target_is_directory=True)
+        self.reject("runtime evidence root is unavailable or is a symlink")
+
+        self.tearDown()
+        self.setUp()
+        (self.runtime / "arm64" / "runtime-result.json").rename(
+            self.runtime / "arm64" / "runtime-result.real.json"
+        )
+        (self.runtime / "arm64" / "runtime-result.json").symlink_to(
+            "runtime-result.real.json"
+        )
+        self.reject("evidence must not be a symlink")
+
+        self.tearDown()
+        self.setUp()
+        dmg = self.candidate / "arm64" / f"SAGE-v{VERSION}-macOS-arm64.dmg"
+        dmg_real = self.root / "signed-dmg-real"
+        dmg.rename(dmg_real)
+        dmg.symlink_to(dmg_real)
+        self.reject("signed DMG must not be a symlink")
 
     def test_missing_runtime_receipt_is_rejected(self) -> None:
         (self.runtime / "x86_64" / "runtime-result.json").unlink()

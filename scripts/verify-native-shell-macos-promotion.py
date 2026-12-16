@@ -48,6 +48,7 @@ def fail(message: str) -> None:
 
 
 def read_json(path: pathlib.Path) -> dict:
+    require(not path.is_symlink(), f"evidence must not be a symlink: {path}")
     try:
         value = json.loads(path.read_text())
     except FileNotFoundError:
@@ -74,6 +75,10 @@ def sha256_file(path: pathlib.Path) -> str:
 
 def validate_candidate(root: pathlib.Path, arch: str, target: str) -> tuple[str, dict]:
     directory = root / arch
+    require(
+        directory.is_dir() and not directory.is_symlink(),
+        f"{arch}: candidate evidence directory is unavailable or is a symlink",
+    )
     evidence = read_json(directory / "production-evidence.json")
     require(
         evidence.get("schema") == "dev.sage.native-shell.macos-production/v1",
@@ -112,6 +117,7 @@ def validate_candidate(root: pathlib.Path, arch: str, target: str) -> tuple[str,
     require(artifact.get("identifier") == EXPECTED_BUNDLE_ID,
             f"{arch}: shell artifact identifier mismatch")
     dmg_path = directory / str(artifact.get("package_path", ""))
+    require(not dmg_path.is_symlink(), f"{arch}: signed DMG must not be a symlink")
     require(dmg_path.name == artifact.get("package_path") and dmg_path.is_file(),
             f"{arch}: signed DMG is missing from candidate directory")
     require(dmg_path.stat().st_size == artifact.get("size_bytes"),
@@ -167,6 +173,10 @@ def validate_candidate(root: pathlib.Path, arch: str, target: str) -> tuple[str,
 
 def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dict) -> None:
     directory = root / arch
+    require(
+        directory.is_dir() and not directory.is_symlink(),
+        f"{arch}: runtime evidence directory is unavailable or is a symlink",
+    )
     result = read_json(directory / "runtime-result.json")
     require(result.get("schema") == "dev.sage.native-shell.macos-runtime-result/v1",
             f"{arch}: unsupported runtime result schema")
@@ -373,9 +383,15 @@ def main() -> int:
     if len(sys.argv) == 7:
         expected_version = sys.argv[6].removeprefix("v")
         if VERSION_RE.fullmatch(expected_version) is None:
-            fail(f"requested version is not a qualified 12.0.x release: {sys.argv[3]}")
-    require(candidate_root.is_dir(), f"candidate root is unavailable: {candidate_root}")
-    require(runtime_root.is_dir(), f"runtime evidence root is unavailable: {runtime_root}")
+            fail(f"requested version is not a qualified 12.0.x release: {sys.argv[6]}")
+    require(
+        candidate_root.is_dir() and not candidate_root.is_symlink(),
+        f"candidate root is unavailable or is a symlink: {candidate_root}",
+    )
+    require(
+        runtime_root.is_dir() and not runtime_root.is_symlink(),
+        f"runtime evidence root is unavailable or is a symlink: {runtime_root}",
+    )
 
     versions = set()
     candidates = {}
