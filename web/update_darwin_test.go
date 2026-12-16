@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/l33tdawg/sage/internal/updateprocess"
 	"github.com/stretchr/testify/require"
@@ -148,6 +150,102 @@ func TestNativeShellBundleSiblingMarkers(t *testing.T) {
 	require.Equal(t, bundle+pendingUpdateSuffix, platformPendingUpdateMarker(execPath))
 	require.Equal(t, bundle+".update-started", pendingAppStartupMarker(execPath))
 	require.Equal(t, bundle+".update-helper", pendingAppExternalHelper(execPath))
+}
+
+func TestDarwinUpdateDMGAttachRetriesTransientResourceFailures(t *testing.T) {
+	for _, diagnostic := range []string{
+		"hdiutil: attach failed - Resource temporarily unavailable",
+		"hdiutil: attach failed - Resource busy",
+	} {
+		t.Run(diagnostic, func(t *testing.T) {
+			calls := 0
+			var observed []string
+			attempts, err := runHdiutilAttachWithRetry(
+				context.Background(),
+				5,
+				0,
+				func(_ context.Context, args ...string) ([]byte, error) {
+					calls++
+					observed = append([]string(nil), args...)
+					if calls < 3 {
+						return []byte("stdout from failed attempt\n" + diagnostic), errors.New("exit status 1")
+					}
+					return []byte("attached"), nil
+				},
+				"-readonly",
+				"-mountpoint",
+				"/tmp/sage-mount",
+				"/tmp/SAGE.dmg",
+			)
+			require.NoError(t, err)
+			require.Equal(t, 3, attempts)
+			require.Equal(t, 3, calls)
+			require.Equal(t, []string{
+				"attach",
+				"-readonly",
+				"-mountpoint",
+				"/tmp/sage-mount",
+				"/tmp/SAGE.dmg",
+			}, observed)
+		})
+	}
+}
+
+func TestDarwinUpdateDMGAttachFailsImmediatelyOnDeterministicError(t *testing.T) {
+	calls := 0
+	attempts, err := runHdiutilAttachWithRetry(
+		context.Background(),
+		5,
+		time.Hour,
+		func(_ context.Context, _ ...string) ([]byte, error) {
+			calls++
+			return []byte("hdiutil: attach failed - No such file or directory\n"), errors.New("exit status 16")
+		},
+		"/tmp/missing.dmg",
+	)
+	require.Equal(t, 1, attempts)
+	require.Equal(t, 1, calls)
+	require.ErrorContains(t, err, "mount signed DMG: exit status 16")
+	require.ErrorContains(t, err, "No such file or directory")
+}
+
+func TestDarwinUpdateDMGAttachBoundsTransientRetries(t *testing.T) {
+	calls := 0
+	attempts, err := runHdiutilAttachWithRetry(
+		context.Background(),
+		updateHdiutilAttachAttempts,
+		0,
+		func(_ context.Context, _ ...string) ([]byte, error) {
+			calls++
+			return []byte("hdiutil: attach failed - Resource busy\n"), errors.New("exit status 1")
+		},
+		"/tmp/contended.dmg",
+	)
+	require.Equal(t, updateHdiutilAttachAttempts, attempts)
+	require.Equal(t, updateHdiutilAttachAttempts, calls)
+	require.ErrorContains(t, err, "after 5 attempts")
+	require.ErrorContains(t, err, "Resource busy")
+}
+
+func TestDarwinUpdateDMGAttachStopsWaitingWhenContextCancels(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	calls := 0
+	started := time.Now()
+	attempts, err := runHdiutilAttachWithRetry(
+		ctx,
+		5,
+		5*time.Second,
+		func(_ context.Context, _ ...string) ([]byte, error) {
+			calls++
+			return []byte("hdiutil: attach failed - Resource temporarily unavailable\n"), errors.New("exit status 1")
+		},
+		"/tmp/contended.dmg",
+	)
+	require.Equal(t, 1, attempts)
+	require.Equal(t, 1, calls)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(started), time.Second)
 }
 
 func TestPendingUpdateHelperArgsBindUpdaterStartIdentity(t *testing.T) {

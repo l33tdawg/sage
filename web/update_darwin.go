@@ -21,6 +21,9 @@ const (
 	sageSigningTeamID    = "2N7GKZ8D8Z"
 	sageGUIIdentifier    = "sage-gui"
 	sageHelperIdentifier = "sage-update-helper"
+
+	updateHdiutilAttachAttempts   = 5
+	updateHdiutilAttachRetryDelay = time.Second
 )
 
 type macOSBundleLayout uint8
@@ -180,6 +183,75 @@ func platformPendingUpdateMarker(execPath string) string {
 	return execPath + pendingUpdateSuffix
 }
 
+type hdiutilRunner func(context.Context, ...string) ([]byte, error)
+
+func transientDarwinUpdateAttachFailure(output []byte) bool {
+	diagnostics := string(output)
+	return strings.Contains(diagnostics, "Resource temporarily unavailable") ||
+		strings.Contains(diagnostics, "Resource busy")
+}
+
+func runHdiutilAttachWithRetry(
+	ctx context.Context,
+	attempts int,
+	retryDelay time.Duration,
+	run hdiutilRunner,
+	mountArgs ...string,
+) (int, error) {
+	if attempts < 1 {
+		attempts = 1
+	}
+	if retryDelay < 0 {
+		retryDelay = 0
+	}
+	args := append([]string{"attach"}, mountArgs...)
+	for attempt := 1; attempt <= attempts; attempt++ {
+		output, err := run(ctx, args...)
+		if err == nil {
+			return attempt, nil
+		}
+		if ctx.Err() != nil {
+			return attempt, fmt.Errorf("mount signed DMG: %w", ctx.Err())
+		}
+		detail := strings.TrimSpace(string(output))
+		prefix := "mount signed DMG"
+		if attempt > 1 {
+			prefix = fmt.Sprintf("mount signed DMG after %d attempts", attempt)
+		}
+		if !transientDarwinUpdateAttachFailure(output) || attempt == attempts {
+			if detail == "" {
+				return attempt, fmt.Errorf("%s: %w", prefix, err)
+			}
+			return attempt, fmt.Errorf("%s: %w (%s)", prefix, err, detail)
+		}
+		timer := time.NewTimer(retryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return attempt, fmt.Errorf("mount signed DMG: %w", ctx.Err())
+		case <-timer.C:
+		}
+	}
+	return attempts, errors.New("mount signed DMG: attach retry loop exhausted")
+}
+
+func mountDarwinUpdateDMG(ctx context.Context, mountDir, dmgPath string) error {
+	_, err := runHdiutilAttachWithRetry(
+		ctx,
+		updateHdiutilAttachAttempts,
+		updateHdiutilAttachRetryDelay,
+		func(ctx context.Context, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, "/usr/bin/hdiutil", args...).CombinedOutput() // #nosec G204 -- fixed tool; verified local temp paths
+		},
+		"-nobrowse",
+		"-readonly",
+		"-mountpoint",
+		mountDir,
+		dmgPath,
+	)
+	return err
+}
+
 func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVersion string, prepareCandidate func(string) (func(), error)) (string, error) {
 	currentPaths, currentBundleOK := macOSBundleForExecutable(execPath)
 	if !currentBundleOK {
@@ -192,9 +264,8 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	}
 	defer func() { _ = os.RemoveAll(mountDir) }()
 
-	attach := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mountDir, dmgPath) // #nosec G204 -- fixed tool; verified local temp paths
-	if out, attachErr := attach.CombinedOutput(); attachErr != nil {
-		return "", fmt.Errorf("mount signed DMG: %w (%s)", attachErr, strings.TrimSpace(string(out)))
+	if err := mountDarwinUpdateDMG(ctx, mountDir, dmgPath); err != nil {
+		return "", err
 	}
 	defer func() {
 		detachCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

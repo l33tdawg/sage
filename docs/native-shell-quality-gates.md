@@ -81,6 +81,14 @@ packager already used the retry helper directly. Tests cover attach retries and
 non-attach passthrough; native-shell run `49801343739` is pending as the final
 matrix verification.
 
+The Go in-app updater's signed-DMG mount now applies the same exact
+five-attempt, one-second retry to `/usr/bin/hdiutil attach` in
+`web/update_darwin.go`. It retries only `Resource temporarily unavailable` and
+`Resource busy`, returns deterministic failures immediately with their original
+diagnostics, and stops waiting when the update context is cancelled. Focused
+Darwin updater tests cover both transient errors, immediate deterministic
+failure, retry exhaustion and context cancellation.
+
 ## The native shell is alpha and does not gate releases
 
 **Browser CEREBRUM is the product. The native shell is a background track.**
