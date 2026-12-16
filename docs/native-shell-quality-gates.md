@@ -434,8 +434,7 @@ entries. Raw details:
 [`mac-messaging-v11.26.3-to-12.0.0-rc.1-c2b97be3.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.3-to-12.0.0-rc.1-c2b97be3.json).
 This adds exact released-v11.26.3 local client/daemon evidence; it does not
 qualify the installed signed app or mixed-network federation. The v12 SDK
-parser fix still needs a downstream SDK package release for the v12/12
-follow-up.
+parser fix was subsequently published in v11.26.4 and verified below.
 
 **Signed bundled-daemon v11.26.3 compatibility matrix (December 16, 2026).**
 The same three messaging runs were repeated against the Developer ID-signed-only
@@ -453,7 +452,32 @@ restart and one dashboard history. Raw details:
 This ties compatibility to a real signed daemon leaf, but the rc.1 app is
 signed-only, not notarized or Gatekeeper-installed, and the test did not exercise
 mixed-network federation or the installed app. The released v11.26.3 Python
-parser limitation and pending downstream SDK distribution remain unchanged.
+parser limitation is recorded as the state of that run; the published v11.26.4
+client matrix below closes the downstream distribution follow-up.
+
+**Published v11.26.4 client matrix (December 16, 2026).** The exact published
+`v11.26.4` arm64 daemon was extracted read-only from the notarized release DMG
+(daemon SHA-256 `5494e998…`, DMG SHA-256 `69e64fbc…`) and tested against a
+disposable `12.0.0-rc.1` daemon built from merged v12 head `3a0841c2` (which
+includes `v11.26.4` merged at `ebd6a6cb`). The v12-to-v12 canonical messaging
+and legacy pipe REST journeys passed, including passive inbox inspection, exact
+claim/read confirmation, attributed reply, restart, reconnect and fresh
+Explorer readback. With the exact published `v11.26.4` MCP client, both clients
+shared one queue: same-key replay kept the original ID, the v11.26.4
+`sage_pipe` request was completed through `sage_pipe_result`, bounded
+`sage_turn` stayed payload-free, and `sage_message_replies` plus one dashboard
+history showed both attributed replies.
+
+With the exact published `sage-agent-sdk 11.26.4` sdist (SHA-256 `c5a47868…`)
+and the public wheel (SHA-256 `861aa08d…`), the released Python client accepted
+the durable receipt with `retention="durable_until_handled"` and
+`expires_at=None`. The current v12 SDK recovered the same message ID with the
+same idempotency key, replied after restart, verified attribution, and kept
+timed and durable sends as separate entries. Raw details:
+[`mac-messaging-v11.26.4-to-12.0.0-rc.1-3a0841c2.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.4-to-12.0.0-rc.1-3a0841c2.json).
+This closes the v12/12 downstream SDK distribution follow-up for the released
+Python client; it still does not qualify the installed signed app or
+mixed-network federation.
 
 **Legacy pipe REST on the shared messaging queue (December 16, 2026).** The
 messaging harness now signs fresh Ed25519 REST requests and exercises
