@@ -2156,6 +2156,22 @@ kept one shell launch and zero Dock launches on both. Raw values:
 This adds permanent two-architecture regression coverage, not installed signed
 pair, physical Dock icon, VoiceOver or a root cause for the earlier timeout.
 
+**Full recovery matrix in native CI (December 16, 2026).** Commits `02af4888`,
+`f3440a77` and `a5f93188` extend that job to all sixteen scenarios, make the
+transient starting screen optional on fast launches, and repair the older-runner
+disk-full fallback to a writable UDIF image. Native-shell run
+[`49860556599`](https://github.com/l33tdawg/sage/actions/runs/49860556599) on
+`a5f93188` passed every scenario on arm64 and native Intel. Attempt 1 passed the
+full recovery matrix on both jobs but failed later in Intel's separate sustained
+performance smoke on a hosted-runner `ps` scan gap (69 samples over 29.852 s,
+maximum gap 1.234 s); the strict sampler requirement was unchanged. A
+failed-only attempt 2 completed 5/5 jobs with 87 sustained samples, one shell
+process, 0.80% shell idle CPU p95 and 46,728 KiB shell RSS p95. Raw scenario
+values:
+[`mac-recovery-matrix-ci-a5f93188.json`](../desktop/cerebrum-v12/mac-recovery-matrix-ci-a5f93188.json).
+This is permanent disposable-app regression coverage, not installed signed
+pair, physical Dock icon, VoiceOver or production-host rollout.
+
 On December 16, the detached macOS update helper was hardened to bind its
 watch to the updater's kernel start identity as well as its numeric PID.
 Zombies and reused PIDs are treated as the old updater being gone, while an

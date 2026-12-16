@@ -1,0 +1,265 @@
+{
+  "schema": "dev.sage.v12.macos-recovery-matrix-ci/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "a5f931888beefcb36a8524b7d899b951700fcc22",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49860556599,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49860556599",
+    "head_sha": "a5f931888beefcb36a8524b7d899b951700fcc22",
+    "final_status": "success",
+    "final_attempt": 2,
+    "final_jobs_successful": 5,
+    "final_jobs_total": 5,
+    "attempt_1": {
+      "arm64_job_id": 153644126816,
+      "arm64_conclusion": "success",
+      "x86_64_job_id": 153644126731,
+      "x86_64_conclusion": "failure_after_recovery_matrix",
+      "recovery_matrix_result": "all 16 scenarios passed on both native architectures",
+      "later_gate": "The Intel job's downstream sustained performance smoke failed on hosted-runner ps jitter: 69 samples over 29.852 seconds with a 1.234-second gap; the shell RSS p95 was 46,288 KiB. The strict sampler threshold was not changed."
+    },
+    "attempt_2": {
+      "arm64_job_id": 153644126816,
+      "arm64_conclusion": "success",
+      "x86_64_job_id": 153673662017,
+      "x86_64_conclusion": "success",
+      "recovery_matrix_result": "all 16 scenarios passed again on native Intel",
+      "performance_recheck": "after_ready samples=37; sustained samples=87; shell_processes_max=1; idle_cpu_p95=0.80%; shell_RSS_p95=46728 KiB"
+    }
+  },
+  "artifact": {
+    "kind": "disposable unsigned macOS preview app built from an isolated clone of the exact commit",
+    "version": "11.26.5",
+    "bundle_identifier": "com.sage.recovery.profile",
+    "url_scheme": "sage-recovery-profile",
+    "instrumentation": "web/testdata/recovery-profile.mjs applied to the disposable main.rs only"
+  },
+  "scenarios": {
+    "arm64": [
+      {
+        "scenario": "automatic",
+        "explorerMs": 3309,
+        "interruptions": [{"state": "retrying", "lossToHelpMs": 623, "lossToExplorerMs": 3888}],
+        "launches": 2
+      },
+      {
+        "scenario": "stop",
+        "explorerMs": 3074,
+        "interruptions": [{"state": "unavailable", "lossToHelpMs": 393}],
+        "launches": 1
+      },
+      {
+        "scenario": "exhaust",
+        "explorerMs": 3903,
+        "interruptions": [
+          {"state": "retrying", "lossToHelpMs": 381, "lossToExplorerMs": 4382},
+          {"state": "retrying", "lossToHelpMs": 701, "lossToExplorerMs": 6458},
+          {"state": "retrying", "lossToHelpMs": 574, "lossToExplorerMs": 10137},
+          {"state": "exhausted", "lossToHelpMs": 307}
+        ],
+        "launches": 4
+      },
+      {
+        "scenario": "handoff",
+        "explorerMs": 3506,
+        "interruptions": [{"state": "retrying", "lossToHelpMs": 487, "lossToExplorerMs": 2894}],
+        "launches": 1
+      },
+      {
+        "scenario": "coordinated",
+        "explorerMs": 3040,
+        "settingsReturnedMs": 2467,
+        "interruptions": [{"state": "retrying", "lossToHelpMs": 379, "lossToExplorerMs": 4060}],
+        "launches": 2
+      },
+      {
+        "scenario": "dock-first",
+        "explorerMs": 2460,
+        "interruptions": [{"state": "unavailable", "lossToHelpMs": 815, "startToExplorerMs": 1438}],
+        "dockLaunches": 2,
+        "launches": 0
+      },
+      {
+        "scenario": "shell-first",
+        "explorerMs": 3017,
+        "interruptions": [],
+        "dockLaunches": 0,
+        "launches": 1
+      },
+      {
+        "scenario": "stale-control",
+        "explorerMs": 2953,
+        "interruptions": [],
+        "launches": 1
+      },
+      {
+        "scenario": "interrupted-startup",
+        "startingMs": 1715,
+        "interruptions": [{"state": "failed", "lossToHelpMs": 194}],
+        "launches": 1
+      },
+      {
+        "scenario": "version-skew",
+        "interruptions": [{"state": "version-mismatch", "startToMismatchMs": 1778}],
+        "launches": 0
+      },
+      {
+        "scenario": "incompatible",
+        "interruptions": [{"state": "incompatible", "startToHelpMs": 1745}],
+        "launches": 0
+      },
+      {
+        "scenario": "locked",
+        "interruptions": [{"state": "locked", "startToHelpMs": 1657}],
+        "launches": 0
+      },
+      {
+        "scenario": "draining",
+        "interruptions": [{"state": "draining", "startToHelpMs": 1580}],
+        "launches": 0
+      },
+      {
+        "scenario": "dashboard-delayed",
+        "interruptions": [{"state": "dashboard-delayed", "startToHelpMs": 11043}],
+        "launches": 0
+      },
+      {
+        "scenario": "real-locked",
+        "readyMs": 374,
+        "lockedScreenMs": 1975,
+        "interruptions": [],
+        "launches": 1
+      },
+      {
+        "scenario": "disk-full",
+        "interruptions": [{"state": "failed", "startToHelpMs": 2008}],
+        "launches": 1
+      }
+    ],
+    "x86_64": [
+      {
+        "scenario": "automatic",
+        "startingMs": 9981,
+        "explorerMs": 13600,
+        "interruptions": [{"state": "retrying", "lossToHelpMs": 450, "lossToExplorerMs": 5072}],
+        "launches": 2
+      },
+      {
+        "scenario": "stop",
+        "startingMs": 1760,
+        "explorerMs": 4442,
+        "interruptions": [{"state": "unavailable", "lossToHelpMs": 1096}],
+        "launches": 1
+      },
+      {
+        "scenario": "exhaust",
+        "startingMs": 1577,
+        "explorerMs": 4089,
+        "interruptions": [
+          {"state": "retrying", "lossToHelpMs": 254, "lossToExplorerMs": 4160},
+          {"state": "retrying", "lossToHelpMs": 488, "lossToExplorerMs": 6179},
+          {"state": "retrying", "lossToHelpMs": 391, "lossToExplorerMs": 10470},
+          {"state": "exhausted", "lossToHelpMs": 380}
+        ],
+        "launches": 4
+      },
+      {
+        "scenario": "handoff",
+        "startingMs": 1497,
+        "explorerMs": 4003,
+        "interruptions": [{"state": "retrying", "lossToHelpMs": 336, "lossToExplorerMs": 2301}],
+        "launches": 1
+      },
+      {
+        "scenario": "coordinated",
+        "startingMs": 1228,
+        "explorerMs": 3381,
+        "settingsReturnedMs": 4470,
+        "interruptions": [{"state": "retrying", "lossToHelpMs": 296, "lossToExplorerMs": 3986}],
+        "launches": 2
+      },
+      {
+        "scenario": "dock-first",
+        "explorerMs": 2452,
+        "interruptions": [{"state": "unavailable", "lossToHelpMs": 691, "startToExplorerMs": 2474}],
+        "dockLaunches": 2,
+        "launches": 0
+      },
+      {
+        "scenario": "shell-first",
+        "startingMs": 1359,
+        "explorerMs": 3970,
+        "interruptions": [],
+        "dockLaunches": 0,
+        "launches": 1
+      },
+      {
+        "scenario": "stale-control",
+        "startingMs": 1249,
+        "explorerMs": 3347,
+        "interruptions": [],
+        "launches": 1
+      },
+      {
+        "scenario": "interrupted-startup",
+        "startingMs": 1935,
+        "interruptions": [{"state": "failed", "lossToHelpMs": 70}],
+        "launches": 1
+      },
+      {
+        "scenario": "version-skew",
+        "interruptions": [{"state": "version-mismatch", "startToMismatchMs": 1213}],
+        "launches": 0
+      },
+      {
+        "scenario": "incompatible",
+        "interruptions": [{"state": "incompatible", "startToHelpMs": 1126}],
+        "launches": 0
+      },
+      {
+        "scenario": "locked",
+        "interruptions": [{"state": "locked", "startToHelpMs": 1178}],
+        "launches": 0
+      },
+      {
+        "scenario": "draining",
+        "interruptions": [{"state": "draining", "startToHelpMs": 1016}],
+        "launches": 0
+      },
+      {
+        "scenario": "dashboard-delayed",
+        "interruptions": [{"state": "dashboard-delayed", "startToHelpMs": 10915}],
+        "launches": 0
+      },
+      {
+        "scenario": "real-locked",
+        "startingMs": 1326,
+        "readyMs": 1641,
+        "lockedScreenMs": 2928,
+        "interruptions": [],
+        "launches": 1
+      },
+      {
+        "scenario": "disk-full",
+        "interruptions": [{"state": "failed", "startToHelpMs": 2864}],
+        "launches": 1
+      }
+    ]
+  },
+  "harness_fixes": [
+    {
+      "commit": "02af4888c2ba62e913e053b9f188bc191e32d291",
+      "reason": "Expanded native CI from the two ownership-order scenarios to the complete sixteen-scenario recovery matrix."
+    },
+    {
+      "commit": "f3440a778229bdcc4d38cc674d36e51e2ba8fd48",
+      "reason": "A fast native launch may move from the connecting screen to Explorer before the transient starting view is visibly reportable."
+    },
+    {
+      "commit": "a5f931888beefcb36a8524b7d899b951700fcc22",
+      "reason": "The disk-full fixture now falls back to a valid writable UDIF image when older runner diskutil lacks --fs; the image fill to ENOSPC was verified locally."
+    }
+  ],
+  "limits": "These are disposable unsigned apps on GitHub-hosted macOS runners, not installed signed candidates, physical Dock icons, VoiceOver, the owner's Mac pair, or production hosts. Passing does not reproduce or explain the earlier intermittent Dock-first timeout."
+}

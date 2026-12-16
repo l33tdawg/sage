@@ -373,6 +373,18 @@ This adds permanent two-architecture regression coverage for both launch
 orders. The historical intermittent timeout remains unexplained, and the
 installed signed pair plus VoiceOver acceptance remain open.
 
+**Full recovery matrix in native CI (December 16, 2026).** The disposable-app
+workflow now runs all sixteen scenarios. Run
+[`49860556599`](https://github.com/l33tdawg/sage/actions/runs/49860556599)
+on `a5f93188` passed every scenario on arm64 and native Intel. Its first Intel
+attempt passed the recovery matrix and then hit a hosted-runner `ps` gap in the
+separate sustained performance smoke; the strict threshold was unchanged, and
+the failed-only second attempt passed all five jobs with 87 sustained samples
+and 0.80% shell idle CPU p95. Raw scenario values:
+[`mac-recovery-matrix-ci-a5f93188.json`](mac-recovery-matrix-ci-a5f93188.json).
+The run uses disposable unsigned apps, so the installed signed pair,
+VoiceOver and production-host rollout remain open.
+
 **Before the dashboard opens.** On December 13, 2026, a disposable
 arm64 debug build with the same observer and a fresh data directory
 reported `starting → slow-start → failed` in order. For this case only,
