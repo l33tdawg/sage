@@ -1313,6 +1313,29 @@ traffic is observed periodically rather than kernel-confined, the exact signed
 installed candidate and native Intel hardware still require a pass, and the
 human menu-picker/VoiceOver checks remain open.
 
+**WKWebView loopback-proxy confinement on macOS 14+ (December 16, 2026).**
+The native shell now constructs its main WKWebView with a failover-disabled
+HTTP CONNECT proxy at `127.0.0.1:9` in
+`WKWebsiteDataStore.proxyConfigurations`, then reads the property back and
+verifies the retained proxy still disallows failover before creating the
+window. The offline harness records `webkit_proxy_confinement: true`, fails if
+the shell does not report the policy active on macOS 14+, and the qualifier
+requires that flag on those hosts.
+
+The unsigned production-layout arm64 rehearsal at `213a3643` on macOS 27.2.1
+(26B131) completed onboarding, hash embedding, task commit and supervised
+daemon restart with 146 loopback-only socket observations, three attributed
+WebKit XPC processes and zero WebKit socket observations. Shell SHA-256
+`14703044b29e2f68a4607b5f636b5dc2d3c9469cd4eb68b21a01cbcfd85f52d7`;
+daemon SHA-256
+`6d6641e910f23f0584fee1535bf4eeacfee2ad5db44403f64394f372c0cff3b6`.
+Raw evidence:
+[`mac-offline-webkit-confinement-213a3643.json`](../desktop/cerebrum-v12/mac-offline-webkit-confinement-213a3643.json).
+This is unsigned hash-mode rehearsal evidence, not the signed installed
+candidate, native Intel, model-backed offline pack or human acceptance.
+macOS 12 and 13 lack the public proxy-configuration API and remain
+sampling-only, which the verifier records explicitly.
+
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code
 project folder and calls the same-origin `/v1/dashboard/connect/claude-code` writer
