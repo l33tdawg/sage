@@ -210,6 +210,8 @@ def write_offline_fixture(
             "shell_sha256": shell_sha,
             "daemon_sha256": daemon_sha,
             "kernel_egress_block": True,
+            "webkit_proxy_confinement": True,
+            "webkit_proxy_confinement_required": True,
             "sandbox_negative_control": "external TCP + DNS resolver socket denied (EPERM)",
             "enforcement": "sandbox-exec + proxy sinkholes + continuous socket sampling",
             "expected_version": version,
