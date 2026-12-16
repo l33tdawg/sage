@@ -1991,6 +1991,16 @@ critical, serious, moderate, minor or unresolved findings. Raw summary:
 That is harness validation against a worktree build, not signed-candidate or
 spoken VoiceOver qualification.
 
+A fresh disposable-daemon audit on `fd2b1b5a` with the corrected Tauri recovery
+copy again scanned 84 surfaces, including 38 high-contrast surfaces, and
+reported zero critical, serious, moderate, minor or unresolved serious
+incomplete findings. All 500 color-contrast incomplete checks mapped to
+reviewed CSS-surface groups, leaving zero unresolved. The report records the
+current daemon and all three recovery UI asset hashes:
+[`mac-axe-fd2b1b5a.json`](../desktop/cerebrum-v12/mac-axe-fd2b1b5a.json).
+This is automated Chromium and shell-HTML evidence, not installed spoken
+VoiceOver or signed-candidate qualification.
+
 The fixes from this audit are part of `d6714161`: theme-aware primary, accent,
 warning and danger-text tokens; accessible status pills; dark-theme muted text
 and MRI labels; correct foregrounds on filled controls; SVG/CSS icon glyphs
