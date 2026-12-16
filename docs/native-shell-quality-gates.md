@@ -105,6 +105,13 @@ updates. Native-shell run
 passed all five jobs on `e4a28a54`, including both native architectures'
 updater/rollback gates.
 
+After the Tauri recovery-copy correction (`792987ff`) and owned-child PID guard
+(`377e7d99`), native-shell run
+[`49822677449`](https://github.com/l33tdawg/sage/actions/runs/49822677449)
+passed all five jobs on `33d3839e` across arm64, Intel, Linux and Windows,
+including Rust tests, installed lifecycle, offline, performance, and the
+updater/recovery gates.
+
 ## The native shell is alpha and does not gate releases
 
 **Browser CEREBRUM is the product. The native shell is a background track.**
