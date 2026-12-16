@@ -1968,6 +1968,9 @@ test('recovery timeouts retain visibility, readiness and watchdog diagnostics wi
         'timeout diagnostics must stay metadata-only');
     assert.doesNotMatch(recoveryOutageSource, /Missing initial recovery observation/,
         'a fast startup need not expose the transient starting screen before Explorer');
+    assert.match(recoveryOutageSource, /"-type",\s*"UDIF"/,
+        'the disk-full fallback must use a read/write image type supported by hdiutil');
+    assert.doesNotMatch(recoveryOutageSource, /"-type",\s*"UDRW"/);
     assert.match(nativeShellWorkflowSource, /mktemp -d \/private\/tmp\/sage-outage\.XXXXXX/);
     assert.match(nativeShellWorkflowSource, /recovery-profile\.mjs/,
         'native CI must build a disposable instrumented recovery profile');

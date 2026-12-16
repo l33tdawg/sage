@@ -222,7 +222,7 @@ try {
         "-volname",
         "SAGEDF",
         "-type",
-        "UDRW",
+        "UDIF",
         "-ov",
         image,
       ]);
