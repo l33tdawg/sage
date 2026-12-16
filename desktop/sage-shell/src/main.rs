@@ -27,10 +27,12 @@ const INSTALL_OFFLINE_PACK_MENU_ID: &str = "install-offline-model-pack";
 #[cfg(target_os = "macos")]
 const SAVE_FULL_BACKUP_MENU_ID: &str = "save-full-backup";
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 enum ShellMenuRequest {
     SaveFullBackup(PathBuf),
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct ShellMenuState {
     sender: Mutex<mpsc::Sender<ShellMenuRequest>>,
 }
@@ -979,6 +981,7 @@ fn offline_pack_marker_fingerprint(pack_dir: &Path, daemon: &Path) -> Result<Str
     ))
 }
 
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn save_offline_pack_source(sage_home: &Path, source: &Path) -> Result<(), String> {
     let canonical = std::fs::canonicalize(source)
         .map_err(|error| format!("resolve selected offline model pack folder: {error}"))?;
