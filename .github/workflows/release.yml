@@ -707,16 +707,26 @@ jobs:
           jq -e --arg repo "${GH_REPO}" '
             .status == "completed" and
             .conclusion == "success" and
+            .event == "workflow_dispatch" and
+            .head_branch == "main" and
             .path == ".github/workflows/native-shell-promotion.yml" and
             .head_repository.full_name == $repo
           ' promotion-run.json > /dev/null
+          promotion_sha=$(jq -er '.head_sha' promotion-run.json)
+          git merge-base --is-ancestor "${promotion_sha}" HEAD
+          echo "PROMOTION_HEAD_SHA=${promotion_sha}" >> "${GITHUB_ENV}"
           gh api "repos/${GH_REPO}/actions/runs/${ROLLOUT_RUN_ID}" > rollout-run.json
           jq -e --arg repo "${GH_REPO}" '
             .status == "completed" and
             .conclusion == "success" and
+            .event == "workflow_dispatch" and
+            .head_branch == "main" and
             .path == ".github/workflows/native-shell-production-rollout.yml" and
             .head_repository.full_name == $repo
           ' rollout-run.json > /dev/null
+          rollout_sha=$(jq -er '.head_sha' rollout-run.json)
+          git merge-base --is-ancestor "${rollout_sha}" HEAD
+          echo "ROLLOUT_HEAD_SHA=${rollout_sha}" >> "${GITHUB_ENV}"
 
       - name: Download exact promotion verification artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -752,6 +762,8 @@ jobs:
           candidate_run_id=$(jq -er '.candidate_run_id' "${receipts[0]}")
           [[ "${candidate_run_id}" =~ ^[1-9][0-9]*$ ]]
           tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          git merge-base --is-ancestor "${tag_commit}" "${PROMOTION_HEAD_SHA}"
+          git merge-base --is-ancestor "${tag_commit}" "${ROLLOUT_HEAD_SHA}"
           gh api "repos/${GH_REPO}/actions/runs/${candidate_run_id}" > candidate-run.json
           jq -e --arg repo "${GH_REPO}" --arg sha "${tag_commit}" '
             .status == "completed" and

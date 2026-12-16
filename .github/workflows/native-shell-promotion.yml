@@ -67,6 +67,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
       - name: Fail closed unless the production environment is protected
@@ -100,7 +102,12 @@ jobs:
           ACCESSIBILITY_ARTIFACT: ${{ inputs.accessibility_artifact }}
         run: |
           set -euo pipefail
+          test "${GITHUB_REF}" = refs/heads/main
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "${GITHUB_SHA}" = "$(git rev-parse refs/remotes/origin/main)"
           [[ "${RELEASE_TAG}" =~ ^v12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
+          tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          git merge-base --is-ancestor "${tag_commit}" refs/remotes/origin/main
           [[ "${CANDIDATE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
           [[ "${RUNTIME_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
           [[ "${PERFORMANCE_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
@@ -108,6 +115,51 @@ jobs:
           [[ "${ACCESSIBILITY_RUN_ID}" =~ ^[1-9][0-9]*$ ]]
           for artifact in "${RUNTIME_ARM64_ARTIFACT}" "${RUNTIME_X86_64_ARTIFACT}" "${PERFORMANCE_ARTIFACT}" "${OFFLINE_ARTIFACT}" "${ACCESSIBILITY_ARTIFACT}"; do
             [[ "${artifact}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]
+          done
+
+      - name: Verify candidate and evidence source runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+          RUNTIME_RUN_ID: ${{ inputs.runtime_run_id }}
+          PERFORMANCE_RUN_ID: ${{ inputs.performance_run_id }}
+          OFFLINE_RUN_ID: ${{ inputs.offline_run_id }}
+          ACCESSIBILITY_RUN_ID: ${{ inputs.accessibility_run_id }}
+        run: |
+          set -euo pipefail
+          tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          for run in "candidate:${CANDIDATE_RUN_ID}" "runtime:${RUNTIME_RUN_ID}"; do
+            name=${run%%:*}
+            run_id=${run##*:}
+            gh api "repos/${GH_REPO}/actions/runs/${run_id}" > "${name}-run.json"
+            jq -e --arg repo "${GH_REPO}" --arg sha "${tag_commit}" '
+              .status == "completed" and
+              .conclusion == "success" and
+              .event == "workflow_dispatch" and
+              .path == ".github/workflows/native-shell-production.yml" and
+              .head_repository.full_name == $repo and
+              .head_sha == $sha
+            ' "${name}-run.json" > /dev/null
+          done
+          for run in \
+            "performance:${PERFORMANCE_RUN_ID}" \
+            "offline:${OFFLINE_RUN_ID}" \
+            "accessibility:${ACCESSIBILITY_RUN_ID}"; do
+            name=${run%%:*}
+            run_id=${run##*:}
+            gh api "repos/${GH_REPO}/actions/runs/${run_id}" > "${name}-run.json"
+            jq -e --arg repo "${GH_REPO}" '
+              .status == "completed" and
+              .conclusion == "success" and
+              .event == "workflow_dispatch" and
+              .head_branch == "main" and
+              .head_repository.full_name == $repo
+            ' "${name}-run.json" > /dev/null
+            head_sha=$(jq -er '.head_sha' "${name}-run.json")
+            git merge-base --is-ancestor "${head_sha}" refs/remotes/origin/main
           done
 
       - name: Download signed arm64 candidate

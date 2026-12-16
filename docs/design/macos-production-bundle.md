@@ -142,11 +142,13 @@ evidence.
 [`.github/workflows/native-shell-production.yml`](../../.github/workflows/native-shell-production.yml)
 is the manual, protected-environment workflow that runs that packager on
 native Apple Silicon and Intel GitHub runners. It validates an exact v12.0.x
-tag, imports the Developer ID certificate into an ephemeral keychain, builds
-and verifies both signed DMGs, generates an SBOM, runs the installed lifecycle
-smoke against each exact signed DMG on its native runner, uploads the private
-candidate and `native-shell-runtime-<arch>-<release-tag>` evidence artifacts,
-and never publishes or promotes a release.
+tag and refuses unless the workflow dispatch ref, `GITHUB_SHA`, and checked-out
+commit all identify that exact tag commit. It imports the Developer ID
+certificate into an ephemeral keychain, builds and verifies both signed DMGs,
+generates an SBOM, runs the installed lifecycle smoke against each exact signed
+DMG on its native runner, uploads the private candidate and
+`native-shell-runtime-<arch>-<release-tag>` evidence artifacts, and never
+publishes or promotes a release.
 
 The runtime smoke writes `runtime-result.json` only after its full install,
 relaunch, uninstall, reinstall, and rollback sequence passes.
@@ -161,7 +163,12 @@ verification, failed nine-budget performance qualification, or failed offline
 pack or accessibility qualification fails closed.
 
 [`.github/workflows/native-shell-promotion.yml`](../../.github/workflows/native-shell-promotion.yml)
-is the manual, protected-environment verification gate. It downloads the two
+is the manual, protected-environment verification gate. It refuses to run
+unless dispatched from the current protected `main` commit with the candidate
+tag reachable from `main`, and checks that the candidate and runtime runs are
+successful production-workflow dispatches at the exact tag commit. It also
+requires the performance, offline, and accessibility run IDs to identify
+successful manual runs from protected `main`. It downloads the two
 private signed candidates from the candidate run and the installed-runtime
 evidence artifacts for arm64 and x86_64 from the qualification run, plus the
 nine-budget performance qualification artifact from the named real-GPU Mac and
@@ -207,14 +214,16 @@ creates the immutable tag needed by the private production-candidate workflow.
 After promotion and `stage-3` complete, a reviewer dispatches Release from
 protected `main` with `release_tag`, `native_shell_promotion_run_id`, and
 `native_shell_rollout_run_id`. The protected
-`native-shell-production-release` job checks that both runs succeeded, binds the
-signed-candidate run to the exact tag commit, verifies the promotion receipt,
-release signatures and ordered rollout hashes, and stages the exact production
-DMGs under the normal public macOS asset names. The legacy Swift-tray DMG job
-is skipped for v12, so an unsigned or tray-based macOS DMG cannot replace the
-production shell. The final GitHub-draft verifier repeats signature, Team ID,
-Gatekeeper, stapling, Tauri layout, and byte-parity checks against the exact
-staged DMGs before immutable channel publication begins.
+`native-shell-production-release` job checks that both runs succeeded from
+protected `main` at commits reachable from the release workflow commit, verifies
+that both commits contain the candidate tag, binds the signed-candidate run to
+the exact tag commit, verifies the promotion receipt, release signatures and
+ordered rollout hashes, and stages the exact production DMGs under the normal
+public macOS asset names. The legacy Swift-tray DMG job is skipped for v12, so
+an unsigned or tray-based macOS DMG cannot replace the production shell. The
+final GitHub-draft verifier repeats signature, Team ID, Gatekeeper, stapling,
+Tauri layout, and byte-parity checks against the exact staged DMGs before
+immutable channel publication begins.
 
 Every protected v12 production job fails closed unless the
 `native-shell-production` GitHub environment exists and has at least one

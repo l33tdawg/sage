@@ -306,8 +306,11 @@ match that inventory, so stale UI evidence from another build cannot pass.
 three production stages in order. `stage-1`, `stage-2`, and `stage-3` map in
 private operations records to the owner's primary Mac, the secondary Mac mini,
 and the third production Mac. Each manual, protected run requires the successful
-promotion run ID and exact tag, records the host OS/build/hardware, operator,
-summary, and all seven checks (`install_verified`, `launch_single_daemon`,
+promotion run ID and exact tag from protected `main`, verifies that the
+promotion and previous rollout runs were protected-main dispatches and that the
+promotion commit still contains the candidate tag, records the host
+OS/build/hardware, operator, summary, and all seven checks (`install_verified`,
+`launch_single_daemon`,
 `data_preserved`, `health_and_pairing`, `restart_recovery`,
 `core_workflow_smoke`, `rollback_ready`), and binds the stage to the promotion
 receipt SHA-256 and exact candidate hashes. Stage 2 requires the successful
@@ -320,13 +323,19 @@ For v12, the Release workflow refuses a public tag push at the metadata gate.
 After signed promotion and `stage-3` complete, a protected dispatch from
 protected `main` supplies `release_tag`, `native_shell_promotion_run_id`, and
 `native_shell_rollout_run_id`. The
-`native-shell-production-release` job verifies both successful runs, the exact
-tag commit, the promotion receipt, signed candidates, and all three ordered
-rollout stages before staging the exact signed production DMGs. The legacy
-Swift-tray DMG job is skipped for v12. The GitHub draft verifier then repeats
-signature, Team ID, Gatekeeper, stapling, Tauri layout, and byte-parity checks
-on both the versioned and stable-alias DMGs before any immutable channel
-publishes.
+`native-shell-production-release` job verifies both successful protected-main
+runs, that their commits are in the release workflow history and contain the
+candidate tag, the exact tag commit bound to the candidate run, the promotion
+receipt, signed candidates, and all three ordered rollout stages before staging
+the exact signed production DMGs. The production-candidate workflow itself
+refuses any dispatch ref or `GITHUB_SHA` that is not the exact candidate tag
+commit. The promotion workflow refuses any dispatch other than current
+protected `main`, checks the candidate and runtime runs against that exact tag
+commit, and requires the performance, offline and accessibility run IDs to be
+successful manual `main` runs. The legacy Swift-tray DMG job is skipped for v12.
+The GitHub draft verifier then repeats signature, Team ID, Gatekeeper,
+stapling, Tauri layout, and byte-parity checks on both the versioned and
+stable-alias DMGs before any immutable channel publishes.
 
 The production candidate, promotion, rollout, and release-handoff jobs fail
 closed unless the `native-shell-production` environment exists with at least

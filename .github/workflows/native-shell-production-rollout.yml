@@ -103,6 +103,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
       - name: Fail closed unless the production environment is protected
@@ -187,23 +188,34 @@ jobs:
           PROMOTION_RUN_ID: ${{ inputs.promotion_run_id }}
           PREVIOUS_STAGE_RUN_ID: ${{ inputs.previous_stage_run_id }}
           STAGE: ${{ inputs.stage }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           gh api "repos/${GH_REPO}/actions/runs/${PROMOTION_RUN_ID}" > promotion-run.json
           jq -e --arg repo "${GH_REPO}" '
             .status == "completed" and
             .conclusion == "success" and
+            .event == "workflow_dispatch" and
+            .head_branch == "main" and
             .path == ".github/workflows/native-shell-promotion.yml" and
             .head_repository.full_name == $repo
           ' promotion-run.json > /dev/null
+          promotion_sha=$(jq -er '.head_sha' promotion-run.json)
+          git merge-base --is-ancestor "${promotion_sha}" refs/remotes/origin/main
+          tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          git merge-base --is-ancestor "${tag_commit}" "${promotion_sha}"
           if [ "${STAGE}" != stage-1 ]; then
             gh api "repos/${GH_REPO}/actions/runs/${PREVIOUS_STAGE_RUN_ID}" > previous-rollout-run.json
             jq -e --arg repo "${GH_REPO}" '
               .status == "completed" and
               .conclusion == "success" and
+              .event == "workflow_dispatch" and
+              .head_branch == "main" and
               .path == ".github/workflows/native-shell-production-rollout.yml" and
               .head_repository.full_name == $repo
             ' previous-rollout-run.json > /dev/null
+            previous_sha=$(jq -er '.head_sha' previous-rollout-run.json)
+            git merge-base --is-ancestor "${previous_sha}" refs/remotes/origin/main
           fi
 
       - name: Download exact promotion verification artifact

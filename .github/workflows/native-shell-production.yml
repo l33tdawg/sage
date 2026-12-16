@@ -39,6 +39,7 @@ jobs:
         with:
           ref: ${{ inputs.release_tag }}
           fetch-depth: 0
+          fetch-tags: true
       - name: Fail closed unless the production environment is protected
         shell: bash
         env:
@@ -64,6 +65,10 @@ jobs:
             echo "::error::Production candidate must be an exact v12.0.x SemVer tag"
             exit 1
           fi
+          test "${GITHUB_REF}" = "refs/tags/${RELEASE_TAG}"
+          tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          test "${GITHUB_SHA}" = "${tag_commit}"
+          test "$(git rev-parse HEAD)" = "${tag_commit}"
           test "$(git describe --exact-match --tags HEAD)" = "${RELEASE_TAG}"
           test "$(uname -m)" = "${HOST_ARCH}"
           node --test scripts/version-alignment.test.mjs

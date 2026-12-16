@@ -466,6 +466,14 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(productionRelease, /select\(\.type == "required_reviewers"\)/);
   assert.match(productionRelease, /\.path == "\.github\/workflows\/native-shell-promotion\.yml"/);
   assert.match(productionRelease, /\.path == "\.github\/workflows\/native-shell-production-rollout\.yml"/);
+  assert.match(productionRelease, /\.event == "workflow_dispatch"/);
+  assert.match(productionRelease, /\.head_branch == "main"/);
+  assert.match(productionRelease, /promotion_sha=\$\(jq -er '\.head_sha' promotion-run\.json\)/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{promotion_sha\}" HEAD/);
+  assert.match(productionRelease, /rollout_sha=\$\(jq -er '\.head_sha' rollout-run\.json\)/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{rollout_sha\}" HEAD/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{tag_commit\}" "\$\{PROMOTION_HEAD_SHA\}"/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{tag_commit\}" "\$\{ROLLOUT_HEAD_SHA\}"/);
   assert.match(productionRelease, /name: native-shell-macos-promotion-verification-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
   assert.match(productionRelease, /name: native-shell-macos-production-rollout-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
   assert.match(productionRelease, /name: native-shell-production-arm64-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
