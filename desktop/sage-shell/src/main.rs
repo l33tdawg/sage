@@ -4,6 +4,8 @@
 mod backup;
 mod control;
 mod restart;
+#[cfg(target_os = "macos")]
+mod webview_network;
 mod window;
 
 use std::collections::VecDeque;
@@ -196,32 +198,38 @@ fn main() {
 
                 let nav_session = Arc::clone(&session);
                 let load_session = Arc::clone(&session);
-                let window = window::dashboard(WebviewWindowBuilder::new(
-                    app,
-                    "main",
-                    WebviewUrl::App("index.html".into()),
-                ))
-                .title("SAGE")
-                .on_navigation(move |url| navigation_allowed(url, &nav_session))
-                .on_page_load(move |_, page| {
-                    let mut state = load_session.lock().expect("shell session lock");
-                    if state
-                        .pin
-                        .as_ref()
-                        .is_some_and(|pin| url_matches_pin(page.url(), pin))
-                    {
-                        state.dashboard = DashboardLoad::Idle;
+                let webview_builder =
+                    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+                #[cfg(target_os = "macos")]
+                let webview_builder = match webview_network::configuration()? {
+                    Some(configuration) => {
+                        eprintln!("{}", webview_network::ACTIVE_LOG_MARKER);
+                        webview_builder.with_webview_configuration(configuration)
                     }
-                })
-                .on_new_window({
-                    let external_session = Arc::clone(&session);
-                    move |url, _| {
-                        if external_url_allowed(&url, &external_session) {
-                            open_external(url.as_str());
+                    None => webview_builder,
+                };
+                let window = window::dashboard(webview_builder)
+                    .title("SAGE")
+                    .on_navigation(move |url| navigation_allowed(url, &nav_session))
+                    .on_page_load(move |_, page| {
+                        let mut state = load_session.lock().expect("shell session lock");
+                        if state
+                            .pin
+                            .as_ref()
+                            .is_some_and(|pin| url_matches_pin(page.url(), pin))
+                        {
+                            state.dashboard = DashboardLoad::Idle;
                         }
-                        tauri::webview::NewWindowResponse::Deny
-                    }
-                });
+                    })
+                    .on_new_window({
+                        let external_session = Arc::clone(&session);
+                        move |url, _| {
+                            if external_url_allowed(&url, &external_session) {
+                                open_external(url.as_str());
+                            }
+                            tauri::webview::NewWindowResponse::Deny
+                        }
+                    });
                 #[cfg(target_os = "macos")]
                 let window = window.on_download({
                     let download_session = Arc::clone(&session);

@@ -912,11 +912,20 @@ harness wraps the shell and its daemon in a Seatbelt profile that denies
 socket. It records a negative control showing external TCP and the
 `/private/var/run/mDNSResponder` socket both return `EPERM`, so outbound DNS and
 external connections are kernel-blocked for the shell, daemon and model
-processes. WKWebView's network XPC processes do not inherit the shell profile;
-they are attributed through LaunchServices and included in the 200 ms `lsof`
-socket sampler, which makes their traffic observable but not kernel-blocked.
-Because sampling is periodic rather than a syscall trace, a connection opened
-and closed entirely between samples can still escape the observer. If
+processes. On macOS 14+, the shell also builds its WKWebView with a
+`WKWebsiteDataStore.proxyConfigurations` entry for a dead loopback HTTP CONNECT
+proxy and explicitly disables failover. Local loopback UI origins remain
+reachable; non-loopback WebKit Networking traffic cannot fall back to a direct
+connection. This is a Network.framework policy for the WebKit data store, not
+a kernel sandbox on the separate WebKit XPC processes, so the harness still
+attributes those processes through LaunchServices and samples their sockets
+every 200 ms as an independent check. Because sampling is periodic rather than
+a syscall trace, a connection opened and closed entirely between samples could
+escape the observer if the data-store policy were bypassed. macOS 12 and 13
+lack the public proxy-configuration API; those versions can run only with
+sampling and record `webkit_proxy_confinement: false`. On macOS 14+, the
+harness fails closed unless the shell reports proxy confinement active and the
+qualification verifier requires `webkit_proxy_confinement: true`. If
 `sandbox-exec` is unavailable, the preflight records
 `kernel_egress_block: false` and falls back to the proxy sinkhole and sampling.
 

@@ -502,6 +502,19 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     require(preflight.get("shell_sha256") == shell_sha, "preflight shell hash mismatch")
     require(preflight.get("daemon_sha256") == daemon_sha, "preflight daemon hash mismatch")
     require(preflight.get("kernel_egress_block") is True, "kernel egress block was not active")
+    version_match = re.match(r"^(\d+)(?:\.|$)", os_version)
+    require(version_match is not None, "preflight OS version is malformed")
+    os_major = int(version_match.group(1))
+    webkit_proxy_confinement = preflight.get("webkit_proxy_confinement")
+    require(
+        isinstance(webkit_proxy_confinement, bool),
+        "preflight.webkit_proxy_confinement must be boolean",
+    )
+    if os_major >= 14:
+        require(
+            webkit_proxy_confinement is True,
+            "WebKit proxy confinement was not active",
+        )
     require(preflight.get("model_backed") is True, "offline run was not model-backed")
     require(preflight.get("offline_pack") is True, "offline run did not use a complete pack")
     require(preflight.get("model_mode") == "offline-pack", "preflight model mode mismatch")
@@ -557,6 +570,19 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     socket_summary = validate_socket_samples(
         paths["socket_samples"], paths["webkit_processes"]
     )
+    if webkit_proxy_confinement:
+        webkit_limit = (
+            "The kernel egress block covers the shell, daemon and managed model "
+            "processes. LaunchServices-managed WebKit XPC services also use "
+            "failover-disabled WKWebsiteDataStore loopback proxy confinement; "
+            "200 ms socket sampling remains an independent observation."
+        )
+    else:
+        webkit_limit = (
+            "The kernel egress block covers the shell, daemon and managed model "
+            "processes. LaunchServices-managed WebKit XPC services are sampled "
+            "every 200 ms rather than kernel-confined."
+        )
 
     return {
         "schema": VERIFICATION_SCHEMA,
@@ -580,6 +606,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         },
         "checks": {
             "kernel_egress_block": True,
+            "webkit_proxy_confinement": webkit_proxy_confinement,
             "negative_control_denied": True,
             "model_backed": True,
             "offline_pack": True,
@@ -590,9 +617,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         },
         "evidence_files": evidence_files,
         "measurement_limits": [
-            "The kernel egress block covers the shell, daemon and managed model "
-            "processes. LaunchServices-managed WebKit XPC services are sampled "
-            "every 200 ms rather than kernel-confined.",
+            webkit_limit,
             "This verifies an isolated clean-profile run with exact candidate "
             "binary hashes, not Gatekeeper installation, physical VoiceOver, or "
             "human onboarding acceptance.",

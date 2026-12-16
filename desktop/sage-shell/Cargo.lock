@@ -2774,8 +2774,10 @@ version = "11.26.5"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
+ "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-web-kit",
  "serde",
  "serde_json",
  "sha2",

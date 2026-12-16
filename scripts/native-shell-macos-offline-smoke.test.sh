@@ -26,6 +26,9 @@ for required in \
   'offline sampler attributed no WebKit Networking XPC process' \
   'sandbox-exec' \
   'kernel_egress_block' \
+  'webkit_proxy_confinement' \
+  'WKWebsiteDataStore proxy confinement' \
+  'native shell did not activate required WKWebView non-loopback proxy confinement' \
   'shell-control.sock' \
   'deny network-outbound' \
   'sandbox-negative-control.txt' \

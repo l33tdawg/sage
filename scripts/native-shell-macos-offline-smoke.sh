@@ -8,12 +8,15 @@
 # except loopback and the exact shell-control Unix socket, which blocks DNS
 # and external TCP/UDP at the kernel. It also points every proxy variable at a
 # dead loopback port and continuously samples the shell's and daemon's own
-# internet sockets from launch through settle. WebKit XPC processes do not
-# inherit the shell profile; the harness attributes them to the exact app
-# display name reported by LaunchServices and continuously samples their
-# internet sockets as well. Sampling is periodic, not a syscall trace, so
-# sub-interval WebKit connections remain a stated limit. If sandbox-exec is
-# unavailable, the run records that it used sampling only.
+# internet sockets from launch through settle. The shell also configures its
+# WKWebsiteDataStore on macOS 14+ with a failover-disabled dead loopback proxy
+# for non-loopback WebKit traffic. WebKit XPC processes do not inherit the
+# shell profile; the harness attributes them to the exact app display name
+# reported by LaunchServices and continuously samples their internet sockets
+# as an independent check. Sampling is periodic, not a syscall trace. macOS
+# 12/13 lack the public data-store proxy API, so those versions remain
+# sampling-only. If sandbox-exec is unavailable, the run records that it used
+# sampling only.
 #
 # Optional real model-backed verification (both paths required together):
 #   SAGE_OFFLINE_EMBED_GGUF=/path/nomic-embed-text.gguf
@@ -115,6 +118,14 @@ fi
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "native-shell offline smoke requires macOS" >&2
   exit 1
+fi
+
+OS_VERSION=$(sw_vers -productVersion)
+OS_BUILD=$(sw_vers -buildVersion)
+OS_MAJOR=${OS_VERSION%%.*}
+WEBKIT_PROXY_CONFINEMENT_REQUIRED=false
+if [ "${OS_MAJOR}" -ge 14 ]; then
+  WEBKIT_PROXY_CONFINEMENT_REQUIRED=true
 fi
 
 list_matches() {
@@ -1313,8 +1324,8 @@ launch_shell() {
   fi
   printf '{\n'
   printf '  "schema": "dev.sage.native-shell.macos-offline/v1",\n'
-  printf '  "os_version": "%s",\n' "$(sw_vers -productVersion)"
-  printf '  "os_build": "%s",\n' "$(sw_vers -buildVersion)"
+  printf '  "os_version": "%s",\n' "${OS_VERSION}"
+  printf '  "os_build": "%s",\n' "${OS_BUILD}"
   printf '  "arch": "%s",\n' "$(uname -m)"
   printf '  "pair_arch": "%s",\n' "${PAIR_ARCH}"
   printf '  "shell_sha256": "%s",\n' "${SHELL_SHA256}"
@@ -1332,10 +1343,12 @@ launch_shell() {
       printf '  "llama_server_sha256": "%s",\n' "${LLAMA_SERVER_SHA256}"
     fi
     printf '  "embedding_model_sha256": "%s",\n' "${EMBED_MODEL_SHA256}"
-    printf '  "reranker_model_sha256": "%s"\n' "${RERANK_MODEL_SHA256}"
+    printf '  "reranker_model_sha256": "%s",\n' "${RERANK_MODEL_SHA256}"
   else
-    printf '  "model_backed": false\n'
+    printf '  "model_backed": false,\n'
   fi
+  printf '  "webkit_proxy_confinement": false,\n'
+  printf '  "webkit_proxy_confinement_required": %s\n' "${WEBKIT_PROXY_CONFINEMENT_REQUIRED}"
   printf '}\n'
 } > "${DIAGNOSTICS}/preflight.json"
 
@@ -1448,6 +1461,34 @@ DAEMON_PID=$(printf '%s\n' "${STATUS}" | python3 -c 'import json,sys; print(json
 INSTANCE_GENERATION=$(printf '%s\n' "${STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"]["instance_generation"])')
 track_pid "${DAEMON_PID}"
 require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after daemon readiness'
+WEBKIT_PROXY_CONFINEMENT=false
+if grep -Fq 'native-shell: WebKit non-loopback network confinement active' "${SHELL_LOG}" 2>/dev/null; then
+  WEBKIT_PROXY_CONFINEMENT=true
+fi
+if [ "${WEBKIT_PROXY_CONFINEMENT_REQUIRED}" = true ] && [ "${WEBKIT_PROXY_CONFINEMENT}" != true ]; then
+  echo "native shell did not activate required WKWebView non-loopback proxy confinement" >&2
+  exit 1
+fi
+python3 - "${DIAGNOSTICS}/preflight.json" "${WEBKIT_PROXY_CONFINEMENT}" <<'PY'
+import json
+import os
+import sys
+
+path, active = sys.argv[1], sys.argv[2] == "true"
+with open(path) as handle:
+    document = json.load(handle)
+document["webkit_proxy_confinement"] = active
+if active:
+    document["enforcement"] += (
+        " + failover-disabled WKWebsiteDataStore proxy confinement for "
+        "LaunchServices-managed WebKit XPC non-loopback traffic"
+    )
+temporary = path + ".tmp"
+with open(temporary, "w") as handle:
+    json.dump(document, handle, indent=2)
+    handle.write("\n")
+os.replace(temporary, path)
+PY
 if [ "${OFFLINE_PACK_MODE}" = true ] && [ ! -s "${SAGE_SMOKE_HOME}/offline-pack.installed" ]; then
   echo "native shell reached readiness without writing the offline pack install marker" >&2
   exit 1
