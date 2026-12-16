@@ -113,13 +113,122 @@ assert ready < sampler, "sampling must start after the daemon reports a renderab
 PY
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-perf-fixture.XXXXXX")
-trap 'rm -rf "${fixture}"' EXIT INT TERM
+dynamic=""
+DYNAMIC_PIDS=""
+cleanup() {
+  local pid
+  for pid in ${DYNAMIC_PIDS}; do
+    kill -TERM "${pid}" 2>/dev/null || true
+  done
+  for pid in ${DYNAMIC_PIDS}; do
+    wait "${pid}" 2>/dev/null || true
+  done
+  if [ -n "${dynamic}" ]; then
+    rm -rf -- "${dynamic}"
+  fi
+  rm -rf -- "${fixture}"
+}
+trap cleanup EXIT INT TERM
 if "${HARNESS}" "${fixture}" 11.11.0-contract >"${fixture}/stdout" 2>"${fixture}/stderr"; then
   echo "performance harness unexpectedly accepted an empty bundle" >&2
   exit 1
 fi
 if [ "$(uname -s)" = "Darwin" ]; then
   grep -Fq 'expected exactly one staged macOS app' "${fixture}/stderr"
+
+  # Exercise the extracted sampler against real processes: two exact-path
+  # shell processes (one busy, one sleeping), a same-name binary at another
+  # path, and a separate daemon path. This catches path-filter, duplicate-sum,
+  # CPU-delta, and catch-up bursts without launching SAGE or touching a profile.
+  dynamic=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/sage-perf-dynamic.XXXXXX")" && pwd -P)
+  cc -O1 "${ROOT}/scripts/testdata/native-shell-perf-fixture.c" -o "${dynamic}/fixture"
+  mkdir -p "${dynamic}/exact" "${dynamic}/foreign" "${dynamic}/daemon"
+  cp "${dynamic}/fixture" "${dynamic}/exact/sage-shell"
+  cp "${dynamic}/fixture" "${dynamic}/foreign/sage-shell"
+  cp "${dynamic}/fixture" "${dynamic}/daemon/sage-gui"
+  chmod 755 \
+    "${dynamic}/exact/sage-shell" \
+    "${dynamic}/foreign/sage-shell" \
+    "${dynamic}/daemon/sage-gui"
+  sed -n '/^sample_processes() {/,/^}/p' "${HARNESS}" |
+    sed '1,/<<.PY./d; /^PY$/,$d' > "${dynamic}/sampler.py"
+
+  "${dynamic}/exact/sage-shell" spin &
+  spinner=$!
+  DYNAMIC_PIDS="${DYNAMIC_PIDS} ${spinner}"
+  "${dynamic}/exact/sage-shell" sleep &
+  sleeper=$!
+  DYNAMIC_PIDS="${DYNAMIC_PIDS} ${sleeper}"
+  "${dynamic}/foreign/sage-shell" sleep &
+  foreign=$!
+  DYNAMIC_PIDS="${DYNAMIC_PIDS} ${foreign}"
+  "${dynamic}/daemon/sage-gui" sleep &
+  daemon=$!
+  DYNAMIC_PIDS="${DYNAMIC_PIDS} ${daemon}"
+  sleep 0.25
+
+  python3 "${dynamic}/sampler.py" \
+    "${dynamic}/exact/sage-shell" "${dynamic}/daemon/sage-gui" \
+    >"${dynamic}/samples.txt" 2>"${dynamic}/sampler.stderr" &
+  sampler_pid=$!
+  deadline=$((SECONDS + 5))
+  while [ ! -s "${dynamic}/samples.txt" ] &&
+    kill -0 "${sampler_pid}" 2>/dev/null &&
+    [ "${SECONDS}" -lt "${deadline}" ]; do
+    sleep 0.05
+  done
+  if [ ! -s "${dynamic}/samples.txt" ]; then
+    cat "${dynamic}/sampler.stderr" >&2
+    echo "in-process sampler did not produce an initial sample" >&2
+    exit 1
+  fi
+  sleep 1.5
+  kill -TERM "${sampler_pid}" 2>/dev/null || true
+  wait "${sampler_pid}" 2>/dev/null || true
+
+  python3 - "${dynamic}/samples.txt" "${spinner}" "${sleeper}" "${daemon}" "${foreign}" <<'PY'
+from collections import defaultdict
+import math
+import sys
+
+path, spinner, sleeper, daemon, foreign = sys.argv[1:]
+spinner, sleeper, daemon, foreign = map(int, (spinner, sleeper, daemon, foreign))
+by_stamp = defaultdict(list)
+for line in open(path).read().splitlines():
+    parts = line.split("\t")
+    assert len(parts) == 6, f"incomplete process sample: {line!r}"
+    stamp, role, pid, _ppid, rss, cpu = parts
+    stamp, pid, rss, cpu = float(stamp), int(pid), int(rss), float(cpu)
+    assert math.isfinite(stamp) and math.isfinite(cpu) and cpu >= 0 and rss > 0
+    assert role in ("shell", "daemon")
+    by_stamp[stamp].append((role, pid, cpu))
+
+assert len(by_stamp) >= 5, f"sampler produced only {len(by_stamp)} observations"
+stamps = sorted(by_stamp)
+gaps = [later - earlier for earlier, later in zip(stamps, stamps[1:])]
+assert stamps[-1] - stamps[0] >= 1.0, "sampler did not cover the sampled interval"
+assert min(gaps) >= 0.04, f"sampler emitted catch-up burst samples: {gaps!r}"
+for stamp, rows in by_stamp.items():
+    assert len(rows) == 3, f"unexpected process rows at {stamp}: {rows!r}"
+    assert sorted(pid for role, pid, _ in rows if role == "shell") == sorted(
+        [spinner, sleeper]
+    )
+    assert [pid for role, pid, _ in rows if role == "daemon"] == [daemon]
+    assert foreign not in [pid for _, pid, _ in rows]
+
+rows = [row for group in by_stamp.values() for row in group]
+def cpu_max(pid):
+    return max(cpu for _, observed, cpu in rows if observed == pid)
+
+assert cpu_max(spinner) >= 20.0, "spinner CPU was not attributed to the exact path"
+assert cpu_max(sleeper) < 10.0, "sleeping exact-path shell reported busy CPU"
+assert cpu_max(daemon) < 10.0, "sleeping daemon reported busy CPU"
+print(
+    f"dynamic in-process sampler check passed: {len(stamps)} samples over "
+    f"{stamps[-1] - stamps[0]:.3f}s, min gap {min(gaps):.3f}s, "
+    f"spinner CPU max {cpu_max(spinner):.1f}%"
+)
+PY
 else
   grep -Fq 'requires macOS' "${fixture}/stderr"
 fi
