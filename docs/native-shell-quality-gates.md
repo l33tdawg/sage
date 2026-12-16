@@ -80,7 +80,9 @@ The shim routes only `attach` through the retry helper and executes
 packager already used the retry helper directly. Tests cover attach retries and
 non-attach passthrough. Native-shell run `49802933924` verified the wrapper in
 both arm64 and Intel package builds; the later Intel performance failure was
-separate sustained-sampler cold-start jitter noted below.
+separate sustained-sampler cold-start jitter noted below. Final matrix
+[native-shell run 49806925574](https://github.com/l33tdawg/sage/actions/runs/49806925574)
+passed all five jobs on `306132d1` across arm64, Intel, Linux and Windows.
 
 The Go in-app updater's signed-DMG mount now applies the same exact
 five-attempt, one-second retry to `/usr/bin/hdiutil attach` in
@@ -1731,6 +1733,12 @@ first timestamped interval alone was 1.333 seconds while every later interval
 was at most 0.729 seconds (77 samples over 30.082 seconds). The evaluator's
 strict coverage, sample-count and <=1 second gap assertions are unchanged;
 the warmup keeps the cold-start scan outside the measured cadence.
+On the warm Intel rerun `49806925574`, the sustained window recorded 73 samples
+over 30.016 seconds with a **0.828-second** maximum gap, shell RSS p95
+46,284 KiB and diagnostic idle CPU p95 1.00%; all five jobs in the matrix
+passed. Hosted-runner CPU remains diagnostic-only; the named baseline Mac still
+owns the enforced 1% idle budget and the signed-candidate nine-budget
+qualification.
 
 **Continuous-sampler floor (December 16, 2026).** On the GitHub
 `macos-15-intel` runner after the `09f887e1` cadence fix, the 12-second
@@ -1858,7 +1866,10 @@ context; per-step assertions and waits are unchanged. Raw details:
 Native-shell run `49796204793` then passed the arm64 job in full (WebKit,
 Tauri, Rust, unsigned offline smoke and performance) and passed Intel's WebKit,
 Rust and Tauri checks; Intel's later failure was confined to the separate
-bundled DMG script covered above.
+bundled DMG script covered above. Final run `49806925574` passed both native
+architectures' complete matrices, including Intel WebKit/Tauri Explorer, the
+Go updater/rollback tests, the `hdiutil`-wrapped package build, offline smoke
+and warmed sustained performance.
 
 With Playwright Chromium installed, run the same fixture journey headlessly with
 `go test ./web -tags=explorerchromium -run '^TestExplorerChromium$' -count=1 -v`.
