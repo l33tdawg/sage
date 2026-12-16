@@ -1,6 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 
 import { fixture, graph, denseScene } from "../web/testdata/explorer-scene.mjs";
+const AXE_PATH =
+  process.env.SAGE_AXE_PATH || path.resolve("node_modules/axe-core/axe.min.js");
 
 async function open(page, snapshot = graph, { missingSurface = false } = {}) {
   page.setDefaultTimeout(8000);
@@ -413,6 +417,35 @@ test("live audit trail joins verified lineage, local task history and message ch
   await expect(dialog).toContainText("Lin Tao · Lin → Mira Chen · Mira");
   await expect(dialog).toContainText("Local task change");
   await expect(dialog).toContainText("outside consensus");
+  await page.addScriptTag({ content: readFileSync(AXE_PATH, "utf8") });
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((nextTheme) => {
+      if (nextTheme === "light")
+        document.documentElement.setAttribute("data-theme", "light");
+      else document.documentElement.removeAttribute("data-theme");
+    }, theme);
+    const violations = await page.evaluate(async () => {
+      const result = await window.axe.run(document.querySelector("dialog.mx-audit"), {
+        runOnly: {
+          type: "tag",
+          values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"],
+        },
+      });
+      return result.violations
+        .filter((item) => item.impact === "critical" || item.impact === "serious")
+        .map((item) => ({
+          id: item.id,
+          impact: item.impact,
+          help: item.help,
+          nodes: item.nodes.slice(0, 4).map((node) => ({
+            target: node.target,
+            html: node.html,
+            summary: node.failureSummary,
+          })),
+        }));
+    });
+    expect(violations, `audit trail axe ${theme} violations`).toEqual([]);
+  }
   await page.setViewportSize({ width: 350, height: 800 });
   expect(
     await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
