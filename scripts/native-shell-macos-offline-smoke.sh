@@ -35,10 +35,6 @@
 # Written for bash 3.2 so it runs against the system bash on an Apple runner.
 set -euo pipefail
 
-if [ "$(uname -s)" != "Darwin" ]; then
-  echo "native-shell offline smoke requires macOS" >&2
-  exit 1
-fi
 if [ "$#" -ne 2 ]; then
   echo "usage: $0 <tauri-bundle-root> <expected-version>" >&2
   exit 1
@@ -114,6 +110,11 @@ elif [ -n "${SAGE_OFFLINE_EMBED_GGUF:-}" ] || [ -n "${SAGE_OFFLINE_RERANK_GGUF:-
   fi
   MODEL_BACKED=true
   MODEL_MODE=llama-server
+fi
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "native-shell offline smoke requires macOS" >&2
+  exit 1
 fi
 
 list_matches() {
