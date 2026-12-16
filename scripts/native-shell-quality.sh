@@ -37,7 +37,7 @@ env GOCACHE="${SHELL_GOCACHE}" go test ./cmd/sage-gui \
   -run 'Test(LocalAgentKeyResolver|ShellStartupProof)' -count=1
 if [ "$(uname -s)" = "Darwin" ]; then
   env GOCACHE="${SHELL_GOCACHE}" go test ./web -count=1 \
-    -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
+    -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestExternalUpdateHelperCleanup|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
 fi
 env GOCACHE="${SHELL_GOCACHE}" go test -c ./cmd/sage-gui -o "${SAGE_GUI_TEST_BIN}"
 scripts/acceptance-endpoint-guard.sh "${SAGE_GUI_TEST_BIN}" \

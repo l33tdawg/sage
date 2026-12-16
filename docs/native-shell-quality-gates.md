@@ -92,6 +92,12 @@ diagnostics, and stops waiting when the update context is cancelled. Focused
 Darwin updater tests cover both transient errors, immediate deterministic
 failure, retry exhaustion and context cancellation.
 
+Failure cleanup now preserves the external signed recovery helper whenever a
+pending-update marker exists or cannot be inspected, instead of removing it on
+every installation error. The helper is removed only when no pending marker
+remains. Tests cover readable, malformed and absent marker states so a partial
+activation or rollback failure cannot strand recovery ownership.
+
 ## The native shell is alpha and does not gate releases
 
 **Browser CEREBRUM is the product. The native shell is a background track.**

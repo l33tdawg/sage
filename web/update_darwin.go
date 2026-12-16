@@ -520,9 +520,19 @@ func installPendingAppBundle(ctx context.Context, execPath, stagedBundle, versio
 		func(appPath string) error { return verifyVersion(appPath, rollbackVersion) },
 	)
 	if err != nil {
-		_ = removeFileDurable(helperDestination)
+		cleanupExternalUpdateHelperAfterFailure(execPath, helperDestination)
 	}
 	return err
+}
+
+// Once pending state exists, the external helper is part of recovery ownership
+// even if activation verification or cleanup failed. Remove it only when no
+// pending marker remains and its absence is unambiguous.
+func cleanupExternalUpdateHelperAfterFailure(execPath, helperPath string) {
+	if _, exists, err := existingPendingUpdateMarker(execPath); err != nil || exists {
+		return
+	}
+	_ = removeFileDurable(helperPath)
 }
 
 // installPendingAppBundleWithVerifier atomically activates a bundle that was

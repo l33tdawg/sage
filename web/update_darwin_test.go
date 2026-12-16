@@ -396,6 +396,28 @@ func TestPendingAppInstallRejectsExistingLinkedMarkerBeforeMutation(t *testing.T
 	require.NoDirExists(t, destination+".update-old")
 }
 
+func TestExternalUpdateHelperCleanupPreservesRecoveryOwnership(t *testing.T) {
+	root := t.TempDir()
+	destination := filepath.Join(root, "SAGE.app")
+	execPath := writeFakeNativeShellAppBundle(t, destination, "12.0.0")
+	helperPath := pendingAppExternalHelper(execPath)
+	require.NoError(t, os.WriteFile(helperPath, []byte("signed helper placeholder"), 0755))
+
+	// A readable or malformed marker still represents possible recovery state.
+	markerPath := platformPendingUpdateMarker(execPath)
+	require.NoError(t, writeFileAtomicDurable(markerPath, []byte(`{"version":"12.0.1"}`+"\n"), 0600))
+	cleanupExternalUpdateHelperAfterFailure(execPath, helperPath)
+	require.FileExists(t, helperPath)
+
+	require.NoError(t, os.WriteFile(markerPath, nil, 0600))
+	cleanupExternalUpdateHelperAfterFailure(execPath, helperPath)
+	require.FileExists(t, helperPath, "an unreadable pending marker must also retain the helper")
+
+	require.NoError(t, os.Remove(markerPath))
+	cleanupExternalUpdateHelperAfterFailure(execPath, helperPath)
+	require.NoFileExists(t, helperPath)
+}
+
 func TestLegacyExecutableSiblingMarkerUsesBinaryRecoveryPath(t *testing.T) {
 	root := t.TempDir()
 	destination := filepath.Join(root, "SAGE.app")

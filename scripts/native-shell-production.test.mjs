@@ -102,10 +102,10 @@ test('release stripping keeps host procedural macros loadable', () => {
 test('macOS native CI gates updater mount retries and rollback mutations', () => {
   assert.match(nativeShellWorkflow, /name: Go updater and rollback tests/);
   assert.match(nativeShellWorkflow, /if: runner\.os == 'macOS'/);
-  assert.match(nativeShellWorkflow, /TestDarwinUpdateDMGAttach\|TestPending\|TestConfirmPending/);
+  assert.match(nativeShellWorkflow, /TestDarwinUpdateDMGAttach\|TestExternalUpdateHelperCleanup\|TestPending/);
   assert.match(nativeShellWorkflow, /TestPreparedPending\|TestActivationFailure/);
   assert.match(nativeShellQuality, /if \[ "\$\(uname -s\)" = "Darwin" \]; then/);
-  assert.match(nativeShellQuality, /TestDarwinUpdateDMGAttach\|TestPending\|TestConfirmPending/);
+  assert.match(nativeShellQuality, /TestDarwinUpdateDMGAttach\|TestExternalUpdateHelperCleanup\|TestPending/);
   assert.match(nativeShellQuality, /TestPreparedPending\|TestActivationFailure/);
 });
 
