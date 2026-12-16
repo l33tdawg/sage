@@ -418,6 +418,37 @@ func TestExternalUpdateHelperCleanupPreservesRecoveryOwnership(t *testing.T) {
 	require.NoFileExists(t, helperPath)
 }
 
+func TestExternalUpdateHelperRefusesToOverwritePendingRecovery(t *testing.T) {
+	root := t.TempDir()
+	destination := filepath.Join(root, "SAGE.app")
+	execPath := writeFakeNativeShellAppBundle(t, destination, "12.0.0")
+	helperPath := pendingAppExternalHelper(execPath)
+	require.NoError(t, os.WriteFile(helperPath, []byte("existing recovery helper"), 0755))
+	require.NoError(t, writeFileAtomicDurable(
+		platformPendingUpdateMarker(execPath),
+		[]byte(`{"version":"12.0.1","rollback_version":"12.0.0"}`+"\n"),
+		0600,
+	))
+	stagedBundle := filepath.Join(root, "stage", "SAGE.app")
+	stagedMacOS := filepath.Join(stagedBundle, "Contents", "MacOS")
+	require.NoError(t, os.MkdirAll(stagedMacOS, 0755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(stagedMacOS, sageUpdateHelperName),
+		[]byte("new recovery helper"),
+		0755,
+	))
+
+	_, err := installExternalUpdateHelper(execPath, stagedBundle)
+	require.ErrorContains(t, err, "still pending boot confirmation")
+	require.Equal(t, "existing recovery helper", string(mustReadFile(t, helperPath)))
+
+	require.NoError(t, os.Remove(platformPendingUpdateMarker(execPath)))
+	installed, err := installExternalUpdateHelper(execPath, stagedBundle)
+	require.NoError(t, err)
+	require.Equal(t, helperPath, installed)
+	require.Equal(t, "new recovery helper", string(mustReadFile(t, helperPath)))
+}
+
 func TestLegacyExecutableSiblingMarkerUsesBinaryRecoveryPath(t *testing.T) {
 	root := t.TempDir()
 	destination := filepath.Join(root, "SAGE.app")

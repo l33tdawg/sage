@@ -238,7 +238,7 @@ jobs:
         shell: bash
         run: |
           go test ./web -count=1 \
-            -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestExternalUpdateHelperCleanup|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
+            -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestExternalUpdateHelper|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
       - name: Rust format
         run: cargo fmt --manifest-path desktop/sage-shell/Cargo.toml -- --check
       - name: Stage bundled daemon resource

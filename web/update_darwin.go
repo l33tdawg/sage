@@ -506,12 +506,11 @@ func installPendingAppBundle(ctx context.Context, execPath, stagedBundle, versio
 		}
 		return nil
 	}
-	helperSource := filepath.Join(stagedBundle, "Contents", "MacOS", sageUpdateHelperName)
-	helperDestination := pendingAppExternalHelper(execPath)
-	if err := copyFileDurable(helperSource, helperDestination, 0755); err != nil {
-		return fmt.Errorf("install external update recovery helper: %w", err)
+	helperDestination, err := installExternalUpdateHelper(execPath, stagedBundle)
+	if err != nil {
+		return err
 	}
-	err := installPendingAppBundleWithVerifier(
+	err = installPendingAppBundleWithVerifier(
 		execPath,
 		stagedBundle,
 		version,
@@ -523,6 +522,39 @@ func installPendingAppBundle(ctx context.Context, execPath, stagedBundle, versio
 		cleanupExternalUpdateHelperAfterFailure(execPath, helperDestination)
 	}
 	return err
+}
+
+func ensureNoPendingAppUpdate(execPath string) error {
+	markerPath, exists, err := existingPendingUpdateMarker(execPath)
+	if err != nil {
+		return fmt.Errorf("inspect pending app update state: %w", err)
+	}
+	if !exists {
+		return nil
+	}
+	pending := PendingUpdateVersion(execPath)
+	if pending == "" {
+		pending = "with an unreadable marker at " + markerPath
+	}
+	return fmt.Errorf("update %s is still pending boot confirmation", pending)
+}
+
+func installExternalUpdateHelper(execPath, stagedBundle string) (string, error) {
+	if err := ensureNoPendingAppUpdate(execPath); err != nil {
+		return "", err
+	}
+	helperSource := filepath.Join(stagedBundle, "Contents", "MacOS", sageUpdateHelperName)
+	helperDestination := pendingAppExternalHelper(execPath)
+	// With no pending marker, an existing external helper is an orphan from a
+	// crash before marker creation or an older cleanup gap. Replace it only
+	// after the pending-state check above proves no live recovery owns it.
+	if err := removeFileDurable(helperDestination); err != nil {
+		return "", fmt.Errorf("clear previous external update recovery helper: %w", err)
+	}
+	if err := copyFileDurable(helperSource, helperDestination, 0755); err != nil {
+		return "", fmt.Errorf("install external update recovery helper: %w", err)
+	}
+	return helperDestination, nil
 }
 
 // Once pending state exists, the external helper is part of recovery ownership
@@ -545,14 +577,8 @@ func installPendingAppBundleWithVerifier(execPath, stagedBundle, version, rollba
 	if destination == "" {
 		return fmt.Errorf("cannot locate installed SAGE.app")
 	}
-	if markerPath, exists, err := existingPendingUpdateMarker(execPath); err != nil {
-		return fmt.Errorf("inspect pending app update state: %w", err)
-	} else if exists {
-		pending := PendingUpdateVersion(execPath)
-		if pending == "" {
-			pending = "with an unreadable marker at " + markerPath
-		}
-		return fmt.Errorf("update %s is still pending boot confirmation", pending)
+	if err := ensureNoPendingAppUpdate(execPath); err != nil {
+		return err
 	}
 	version = strings.TrimSpace(version)
 	rollbackVersion = strings.TrimSpace(rollbackVersion)

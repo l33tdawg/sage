@@ -96,7 +96,11 @@ Failure cleanup now preserves the external signed recovery helper whenever a
 pending-update marker exists or cannot be inspected, instead of removing it on
 every installation error. The helper is removed only when no pending marker
 remains. Tests cover readable, malformed and absent marker states so a partial
-activation or rollback failure cannot strand recovery ownership.
+activation or rollback failure cannot strand recovery ownership. The pending
+state check now runs before copying a new helper; only when no pending marker
+exists may an orphan helper from a crash before marker creation be replaced,
+so recovery state is never overwritten and a stale helper cannot block future
+updates.
 
 ## The native shell is alpha and does not gate releases
 
