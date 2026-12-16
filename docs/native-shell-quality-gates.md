@@ -1842,11 +1842,15 @@ the end. This is a bounded observation window, not a WebKit readiness signal;
 it cannot prove that the dashboard is interactive.
 
 The sampler enumerates PIDs in-process with macOS `libproc`
-(`proc_listallpids`, `proc_pidpath`, and `proc_pidinfo`), then filters on exact
-absolute executable paths so every duplicate shell process is counted and
-same-name binaries elsewhere are excluded. RSS comes from `pti_resident_size`;
-CPU is each PID's interval task-time delta converted through
-`mach_timebase_info`. No `pgrep` or `ps` subprocess is spawned per sample.
+(`proc_listallpids`, `proc_pidpath`, and `proc_pidinfo`). The kernel's fixed
+`pbi_comm` name is only a cheap candidate prefilter; every candidate then has
+to match the exact absolute executable path, so duplicate shell processes are
+counted and same-name binaries elsewhere are excluded. RSS comes from
+`pti_resident_size`; CPU is each PID's interval task-time delta, with process
+start time in the identity, converted through `mach_timebase_info`. No `pgrep`
+or `ps` subprocess is spawned per sample. The 10 Hz loop keeps an absolute
+phase and discards missed whole slots instead of resetting its deadline to now
+after a host-induced wake delay.
 Before starting each timed window, the harness waits for the sampler's first
 row so cold Python/libproc startup cannot shrink the measured coverage. macOS
 offers no stable event subscription for this process set, so this remains a
@@ -1884,6 +1888,32 @@ p95 **0.60%**. The smoke passed, and all five jobs in
 [native-shell run 49753847195](https://github.com/l33tdawg/sage/actions/runs/49753847195)
 passed across Intel, arm64, Linux and Windows. This is hosted-runner evidence,
 not the named baseline Mac or the signed-candidate nine-budget qualification.
+
+**Arm64-only in-process sampler CI evidence (December 17, 2026).**
+Commit `4ba52d99` removed x86_64/Intel from v12 and made macOS 26.0 the
+production floor. Native-shell run
+[`49929202593`](https://github.com/l33tdawg/sage/actions/runs/49929202593)
+now contains four jobs with one native arm64 macOS runner and no Intel runner.
+Attempt 1 hit two hosted-runner test flakes—a Linux script test returned
+transient `ETXTBSY`, and the arm64 `dock-first` recovery scenario left the
+prior draining view after its control socket vanished. A failed-only attempt 2
+passed Linux, all sixteen arm64 recovery scenarios, offline, performance, and
+the real production-overlay build, completing **4/4 jobs**.
+
+On hosted arm64 macOS 15.8.3, the 12-second `after_ready` window recorded
+**87 samples over 12.002 seconds** with a **0.242-second** maximum gap,
+**72,432 KiB** shell RSS p95 and **6.6%** diagnostic CPU p95. The sustained
+window recorded **187 samples over 29.935 seconds** with a **0.246-second**
+maximum gap, **72,320 KiB** shell RSS p95 and **1.0%** diagnostic idle CPU p95.
+Every sample contained exactly one shell and one separately recorded daemon.
+Re-running the strict evaluator directly on the downloaded raw
+`sustained-samples.txt` reproduced `sustained.json` byte-for-byte. The local
+dynamic sampler regression also passed three runs with duplicate exact-path
+shells counted, a foreign same-name binary excluded, and spinner CPU attributed
+at 104–106%. Hosted-runner CPU remains diagnostic-only; this does not replace
+the named baseline Mac or signed-candidate nine-budget qualification. Raw
+values and artifact hashes:
+[`mac-performance-sampler-ci-4ba52d99.json`](../desktop/cerebrum-v12/mac-performance-sampler-ci-4ba52d99.json).
 
 **Incremental shell RSS is enforced from v11.11** in both windows. On the
 named Mac used for v12 qualification, run the following three consecutive
@@ -2165,8 +2195,21 @@ and typed brain controls (2/2), and offline recovery (2/2).
 `scripts/cerebrum-shell.test.mjs` passes all 77 tests, and the five connectome
 suites pass all 115 tests.
 
-This is automated Chromium and shell-HTML coverage. The high-contrast emulation
-is not the physical macOS System Settings switch. It does not replace
+**Current-worktree automated axe recheck (December 17, 2026).** A fresh
+disposable daemon built from `aa510931` plus the current shell recovery assets
+was scanned across 84 surfaces, including 38 increased-contrast surfaces, with
+axe 4.14.1. Totals were zero critical, serious, moderate, minor, or unresolved
+serious incomplete findings; all 498 serious incomplete color-contrast checks
+mapped to reviewed CSS-surface groups. The three recovery UI hashes match the
+current checkout; the report accurately records the worktree build stamp
+`v11.26.5-437-gaa510931`. Raw report:
+[`mac-axe-aa510931.json`](../desktop/cerebrum-v12/mac-axe-aa510931.json).
+This is automated Chromium and shell-HTML evidence, not installed WebKit,
+spoken VoiceOver, the signed candidate, or user acceptance.
+
+The earlier audit also recorded automated Chromium and shell-HTML coverage.
+The high-contrast emulation is not the physical macOS System Settings switch.
+It does not replace
 WebKit/Tauri, spoken VoiceOver, real macOS Increase Contrast, OS Reduce Motion,
 camera denial or the signed installed candidate, so v12/11 remains open.
 

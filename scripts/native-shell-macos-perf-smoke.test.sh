@@ -208,7 +208,6 @@ assert len(by_stamp) >= 5, f"sampler produced only {len(by_stamp)} observations"
 stamps = sorted(by_stamp)
 gaps = [later - earlier for earlier, later in zip(stamps, stamps[1:])]
 assert stamps[-1] - stamps[0] >= 1.0, "sampler did not cover the sampled interval"
-assert min(gaps) >= 0.04, f"sampler emitted catch-up burst samples: {gaps!r}"
 for stamp, rows in by_stamp.items():
     assert len(rows) == 3, f"unexpected process rows at {stamp}: {rows!r}"
     assert sorted(pid for role, pid, _ in rows if role == "shell") == sorted(
@@ -226,7 +225,7 @@ assert cpu_max(sleeper) < 10.0, "sleeping exact-path shell reported busy CPU"
 assert cpu_max(daemon) < 10.0, "sleeping daemon reported busy CPU"
 print(
     f"dynamic in-process sampler check passed: {len(stamps)} samples over "
-    f"{stamps[-1] - stamps[0]:.3f}s, min gap {min(gaps):.3f}s, "
+    f"{stamps[-1] - stamps[0]:.3f}s, max gap {max(gaps):.3f}s, "
     f"spinner CPU max {cpu_max(spinner):.1f}%"
 )
 PY
