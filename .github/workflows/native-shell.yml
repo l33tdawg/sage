@@ -256,6 +256,31 @@ jobs:
         run: go test ./web -tags=webkit -run '^TestExplorerMacTauri$' -count=1 -v
       - name: Install pinned Tauri packager
         run: cargo install tauri-cli --version 2.11.4 --locked --debug
+      - name: Check Dock-first and Shell-first recovery in disposable macOS builds
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          outage_root=$(mktemp -d /private/tmp/sage-outage.XXXXXX)
+          trap 'rm -rf -- "${outage_root}"' EXIT
+          git clone --quiet --depth 1 "file://${GITHUB_WORKSPACE}" "${outage_root}"
+          node web/testdata/recovery-profile.mjs "${outage_root}/desktop/sage-shell"
+          (
+            cd "${outage_root}"
+            SAGE_DAEMON_VERSION="${NATIVE_SHELL_VERSION}" \
+              scripts/stage-native-shell-daemon.sh ${{ matrix.rust-target }}
+            cd desktop/sage-shell
+            cargo tauri build --ci \
+              --target ${{ matrix.rust-target }} \
+              --bundles app \
+              --config '{"identifier":"com.sage.recovery.profile","plugins":{"deep-link":{"desktop":{"schemes":["sage-recovery-profile"]}}}}'
+          )
+          app="${outage_root}/desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle/macos/SAGE Native Preview.app"
+          for scenario in dock-first shell-first; do
+            echo "::group::Recovery scenario ${scenario}"
+            node web/testdata/recovery-outage.mjs "${app}" "${scenario}"
+            echo "::endgroup::"
+          done
       - name: Prepare verified AppImage helper cache
         if: runner.os == 'Linux'
         shell: bash

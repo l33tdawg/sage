@@ -1966,6 +1966,15 @@ test('recovery timeouts retain visibility, readiness and watchdog diagnostics wi
     }
     assert.doesNotMatch(snapshot, /stderrTail|payload|message text|content/,
         'timeout diagnostics must stay metadata-only');
+    assert.match(nativeShellWorkflowSource, /mktemp -d \/private\/tmp\/sage-outage\.XXXXXX/);
+    assert.match(nativeShellWorkflowSource, /recovery-profile\.mjs/,
+        'native CI must build a disposable instrumented recovery profile');
+    assert.match(nativeShellWorkflowSource, /for scenario in dock-first shell-first/,
+        'native CI must exercise both Dock launch orders');
+    assert.match(nativeShellWorkflowSource, /node web\/testdata\/recovery-outage\.mjs/,
+        'native CI must run the recovery outage harness against the disposable app');
+    assert.match(nativeShellWorkflowSource, /trap 'rm -rf -- "\$\{outage_root\}"' EXIT/,
+        'the disposable recovery checkout must be cleaned up');
 });
 
 test('CEREBRUM waits beyond the daemon signing-drain budget before reporting restart failure', () => {
