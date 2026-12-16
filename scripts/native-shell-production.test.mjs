@@ -18,6 +18,7 @@ const rolloutRecorder = read('scripts/record-native-shell-macos-production-rollo
 const releaseHandoffVerifier = read('scripts/verify-native-shell-macos-release-handoff.py');
 const productionEvidence = read('scripts/native_shell_macos_production_evidence.py');
 const performanceEvaluator = read('scripts/evaluate-native-shell-macos-performance.py');
+const performanceRecorder = read('scripts/record-native-shell-macos-performance-qualification.py');
 const offlineVerifier = read('scripts/verify-native-shell-macos-offline.py');
 const offlineRecorder = read('scripts/record-native-shell-macos-offline-qualification.py');
 const accessibilityVerifier = read('scripts/verify-native-shell-macos-accessibility.py');
@@ -198,6 +199,9 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.match(promotionVerifier, /performance shell hash does not match the signed candidate/);
   assert.match(promotionVerifier, /performance qualification failed/);
   assert.match(performanceEvaluator, /frame_pacing_median_fps_min/);
+  assert.match(performanceRecorder, /evaluate-native-shell-macos-performance\.py/);
+  assert.match(performanceRecorder, /status.*!=.*"passed"/);
+  assert.match(performanceRecorder, /os\.replace\(staging, output\)/);
   assert.match(promotionVerifier, /verify-native-shell-macos-offline\.py/);
   assert.match(promotionVerifier, /def validate_offline/);
   assert.match(promotionVerifier, /offline shell hash does not match the signed candidate/);

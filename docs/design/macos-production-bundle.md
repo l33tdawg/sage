@@ -224,6 +224,14 @@ version, rejects missing or symlinked evidence, re-runs the complete
 accessibility verifier, and publishes the qualification directory atomically
 only after it passes.
 
+`scripts/record-native-shell-macos-performance-qualification.py` packages at
+least three complete raw performance run directories with declared host,
+workload, baseline and optional disposition metadata. It binds the exact signed
+candidate's shell and daemon hashes, copies only the seven evidence files per
+run, and re-runs the nine-budget evaluator, publishing the qualification
+directory only when every budget and regression rule passes. A failed budget
+or missing host/baseline detail leaves no qualification artifact.
+
 [`.github/workflows/native-shell-production-rollout.yml`](../../.github/workflows/native-shell-production-rollout.yml)
 records the three ordered production rollout stages for a v12 candidate. The
 exact promoted candidate must run in production first on the owner's primary

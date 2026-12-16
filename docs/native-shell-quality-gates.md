@@ -1457,6 +1457,23 @@ budget pending product disposition. The existing
 records that limit and does not treat its timings as proof of physical native
 input or display presentation.
 
+**Performance qualification recorder (December 16, 2026).**
+`scripts/record-native-shell-macos-performance-qualification.py` accepts the
+exact signed candidate's `production-evidence.json`, a runs directory with at
+least three regular run directories, and a metadata JSON declaring the named
+host, GPU/display, workload, baseline and optional regression dispositions.
+Each run directory must contain exactly the seven raw evidence files the
+evaluator consumes. The recorder rejects missing or symlinked inputs, binds the
+candidate shell and daemon hashes, copies only those files, writes
+`qualification.json`, and publishes the output directory atomically only when
+the evaluator reports `passed` for all nine budgets and all required regression
+dispositions. Six contract tests cover the passing bundle, invalid candidate
+metadata, fewer than three runs, host-architecture mismatch, missing/symlinked
+evidence, a warm-focus budget breach that preserves no partial output, and
+existing-output refusal. Packaging a pass does not close the open minimized
+warm-focus product disposition or turn scripted input into physical-native
+input evidence.
+
 ### Warm window focus
 
 On an unlocked Mac with Accessibility already enabled for the runner, use
