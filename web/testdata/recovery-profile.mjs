@@ -17,11 +17,36 @@ function observe() {
       el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
     );
   };
+  let reported = "";
+  let heartbeatTimer;
+  let heartbeatDelay;
+  const beat = () => {
+    document.title =
+      "PROFILE:heartbeat " +
+      JSON.stringify({
+        state: reported || "unreported",
+        hidden: document.hidden,
+        visibility: document.visibilityState,
+      });
+  };
+  const scheduleHeartbeat = () => {
+    clearTimeout(heartbeatDelay);
+    clearInterval(heartbeatTimer);
+    heartbeatDelay = setTimeout(() => {
+      beat();
+      heartbeatTimer = setInterval(beat, 2000);
+    }, 2000);
+  };
   const report = (name) => {
+    reported = name;
+    scheduleHeartbeat();
     document.title = "PROFILE:" + name;
   };
+  document.addEventListener("visibilitychange", () => {
+    scheduleHeartbeat();
+    beat();
+  });
   if (location.protocol === "tauri:") {
-    let reported = "";
     async function check() {
       const state = document.querySelector(".state:target")?.id || "starting";
       const heading = "#" + state + "-title";
@@ -180,6 +205,7 @@ await writeFile(
           }
       }
       if title.starts_with("PROFILE:failed ") { println!("{}", title); }
+      if title.starts_with("PROFILE:heartbeat ") { println!("{}", title); }
       match title.as_str() {
           "PROFILE:settings" |
           "PROFILE:starting" | "PROFILE:slow-start" | "PROFILE:dashboard-delayed" |

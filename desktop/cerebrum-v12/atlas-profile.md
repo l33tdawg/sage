@@ -351,6 +351,20 @@ despite the second service reaching ready in its log. Four diagnostic runs
 and the three standard repeats did not reproduce it. The cause remains open;
 repeat with the installed pair before relying on this handoff.
 
+**Dock-first timeout diagnostics (December 16, 2026).** The disposable recovery
+profile now reports a metadata-only `PROFILE:heartbeat` two seconds after each
+fixed milestone and immediately on `visibilitychange`: route state, hidden flag
+and visibility word. The runner keeps heartbeats separate from route milestones.
+If a scenario times out, it reports watchdog phase, elapsed time, the profile
+state sequence and heartbeat age, Dock liveness and last menu, shell/child
+process liveness, a bounded SSCP control snapshot, initial and restarted ready
+timings, generation change and Dock/shell launch counts. It includes no page
+text, message data or filesystem paths. Node syntax, the patched observer's
+`PROFILE:restored` plus heartbeat in headless Chromium, a bounded Unix-socket
+round trip for the shared control-status reader, and all 485 JavaScript/static
+tests passed. The full native Dock-first replay remains open until an unlocked
+desktop run; these diagnostics do not assign a root cause.
+
 **Before the dashboard opens.** On December 13, 2026, a disposable
 arm64 debug build with the same observer and a fresh data directory
 reported `starting → slow-start → failed` in order. For this case only,

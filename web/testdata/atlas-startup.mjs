@@ -14,9 +14,9 @@ const frame = Buffer.alloc(4 + request.length);
 frame.writeUInt32BE(request.length);
 request.copy(frame, 4);
 
-async function status(path) {
+export async function controlStatus(path, timeoutMs = 1000) {
   const socket = createConnection(path);
-  socket.setTimeout(1000, () => socket.destroy(Error("SSCP timeout")));
+  socket.setTimeout(timeoutMs, () => socket.destroy(Error("SSCP timeout")));
   socket.once("connect", () => socket.write(frame));
   let data = Buffer.alloc(0);
   try {
@@ -40,7 +40,7 @@ export async function observeReady(home, origin, start, signal) {
     const sent = performance.now();
     let reply;
     try {
-      reply = await status(home + "/run/shell-control.sock");
+      reply = await controlStatus(home + "/run/shell-control.sock");
     } catch (e) {
       if (!["ENOENT", "ECONNREFUSED"].includes(e.code)) throw e;
     }

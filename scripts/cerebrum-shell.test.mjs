@@ -16,6 +16,9 @@ const bulkSequenceSource = await readFile(new URL('../web/static/js/bulk-sequenc
 const traySource = await readFile(new URL('../cmd/sage-tray/main.swift', import.meta.url), 'utf8');
 const snapshotSource = await readFile(new URL('../internal/snapshot/snapshot.go', import.meta.url), 'utf8');
 const nativeShellWorkflowSource = await readFile(new URL('../.github/workflows/native-shell.yml', import.meta.url), 'utf8');
+const recoveryOutageSource = await readFile(new URL('../web/testdata/recovery-outage.mjs', import.meta.url), 'utf8');
+const recoveryProfileSource = await readFile(new URL('../web/testdata/recovery-profile.mjs', import.meta.url), 'utf8');
+const atlasStartupSource = await readFile(new URL('../web/testdata/atlas-startup.mjs', import.meta.url), 'utf8');
 const { MRI_LAYOUT, mriBrainstemBias, mriDepthForAge, mriVerticalPosition } = await import('../web/static/js/mri-layout.js');
 
 function inlineScriptBodies(source) {
@@ -1932,6 +1935,37 @@ test('macOS tray recovers an unresponsive daemon that owns the instance lock', (
     assert.match(traySource, /instance lock released; starting a fresh SAGE daemon/);
     assert.doesNotMatch(traySource, /leaving its process untouched/,
         'the tray must not require Activity Monitor to clear an unresponsive installed daemon');
+});
+
+test('recovery timeouts retain visibility, readiness and watchdog diagnostics without message data', () => {
+    assert.match(atlasStartupSource, /export async function controlStatus\(path, timeoutMs = 1000\)/,
+        'native recovery and atlas observers must share the same bounded SSCP status reader');
+    assert.match(recoveryProfileSource, /PROFILE:heartbeat /);
+    assert.match(recoveryProfileSource, /document\.addEventListener\("visibilitychange"/,
+        'a hidden profiling window must report itself before animation frames stop');
+    assert.match(recoveryProfileSource, /title\.starts_with\("PROFILE:heartbeat "\)/,
+        'the instrumented shell must forward sanitized visibility heartbeats');
+    assert.match(recoveryOutageSource, /Timed out after " \+ last \+ ": " \+ JSON\.stringify\(snapshot\)/);
+    const snapshot = recoveryOutageSource.slice(
+        recoveryOutageSource.indexOf('diagnosticSnapshot = async'),
+        recoveryOutageSource.indexOf('measurements.scenario = scenario'),
+    );
+    for (const field of [
+        'phase',
+        'profileStates',
+        'heartbeat',
+        'lastMenu',
+        'childPids',
+        'initialReadyMs',
+        'restartReadyMs',
+        'restartedGenerationChanged',
+        'control',
+        'launches',
+    ]) {
+        assert.ok(snapshot.includes(field), `Dock-first timeout snapshot must include ${field}`);
+    }
+    assert.doesNotMatch(snapshot, /stderrTail|payload|message text|content/,
+        'timeout diagnostics must stay metadata-only');
 });
 
 test('CEREBRUM waits beyond the daemon signing-drain budget before reporting restart failure', () => {

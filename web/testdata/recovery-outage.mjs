@@ -17,7 +17,7 @@ import { createServer as createNetServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { observeReady } from "./atlas-startup.mjs";
+import { controlStatus, observeReady } from "./atlas-startup.mjs";
 
 const scenario = process.argv[3] || "automatic";
 const dockFirst = scenario === "dock-first";
@@ -88,6 +88,16 @@ stopped.promise.catch(() => {});
 const cancel = () => stopped.reject(Error("Interrupted"));
 let last = "launch",
   timer;
+const runStarted = performance.now();
+let lastProfileAt = runStarted,
+  phase = "setup",
+  dockMenuState = "",
+  heartbeat = null,
+  heartbeatAt = null,
+  initialService = null,
+  restartedService = null,
+  diagnosticSnapshot;
+const profileStates = [];
 const quitting = new Set();
 const stderrTails = new WeakMap();
 function launch(path, args, env, stdin = "ignore") {
@@ -385,11 +395,14 @@ sock.close()`,
   let dock, menuLines;
   const select = async (action, expected) => {
     const result = once(menuLines, "line");
+    phase = "dock:" + action;
     dock.stdin.write(action + "\n");
     const [line] = await Promise.race([result, stopped.promise]);
+    dockMenuState = line;
     if (line !== "MENU:" + expected) throw Error("Unexpected Dock response");
   };
   const openDock = async () => {
+    phase = "dock-launch";
     dock = launch(dockPath, [daemon, scenario], env, "pipe");
     dock.stdin.on("error", stopped.reject);
     menuLines = createInterface({ input: dock.stdout });
@@ -417,23 +430,71 @@ sock.close()`,
   );
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
-  timer = setTimeout(
-    () => stopped.reject(Error("Timed out after " + last)),
-    50000,
-  );
+  const timeout = async () => {
+    let snapshot = { scenario, phase, lastProfile: last };
+    try {
+      if (diagnosticSnapshot) snapshot = await diagnosticSnapshot();
+    } catch (error) {
+      snapshot.diagnosticError = String(
+        error?.code || error?.message || error,
+      ).slice(0, 160);
+    }
+    stopped.reject(
+      Error("Timed out after " + last + ": " + JSON.stringify(snapshot)),
+    );
+  };
+  const armTimer = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void timeout(), ms);
+  };
+  armTimer(50000);
   if (dockFirst) {
+    phase = "dock-start";
     await openDock();
-    await Promise.race([ready(performance.now()), stopped.promise]);
+    phase = "awaiting-dock-service";
+    const dockService = await Promise.race([
+      ready(performance.now()),
+      stopped.promise,
+    ]);
+    initialService = {
+      observedMs: Math.ceil(dockService.observed - runStarted),
+      generation: dockService.generation,
+    };
   }
   const start = performance.now();
+  phase = "launch-shell";
   const shell = launch(contents + "/MacOS/sage-shell", [], env);
   createInterface({ input: shell.stdout }).on("line", (line) => {
+    if (line.startsWith("PROFILE:heartbeat ")) {
+      heartbeatAt = performance.now();
+      try {
+        const beat = JSON.parse(line.slice("PROFILE:heartbeat ".length));
+        if (
+          beat &&
+          typeof beat === "object" &&
+          typeof beat.state === "string" &&
+          typeof beat.hidden === "boolean" &&
+          ["visible", "hidden", "prerender"].includes(beat.visibility)
+        )
+          heartbeat = {
+            state: beat.state.slice(0, 40),
+            hidden: beat.hidden,
+            visibility: beat.visibility,
+          };
+      } catch {}
+      return;
+    }
     if (!line.startsWith("PROFILE:")) return;
     last = line.slice(8);
+    const time = performance.now();
+    lastProfileAt = time;
+    profileStates.push({
+      state: last,
+      atMs: Math.ceil(time - start),
+    });
     if (scenario === "coordinated" || dockFirst || shellFirst)
       console.error("Window:", last);
     if (last.startsWith("failed ")) stopped.reject(Error(last));
-    const time = performance.now();
     if (
       last === "starting" &&
       !measurements.explorerMs &&
@@ -475,8 +536,96 @@ sock.close()`,
     if (children().length || last === "restored" || last === "starting")
       throw Error("Unexpected relaunch");
   };
+  const countMarkers = async (path, marker) => {
+    try {
+      return (await readFile(path, "utf8")).split(marker).length - 1;
+    } catch (error) {
+      return error.code || "unreadable";
+    }
+  };
+  const alive = (child) =>
+    !!child && child.exitCode === null && child.signalCode === null;
+  diagnosticSnapshot = async () => {
+    let control = null,
+      controlError = null,
+      childPids = [];
+    try {
+      const status = await controlStatus(
+        home + "/run/shell-control.sock",
+        500,
+      );
+      control = {
+        state:
+          typeof status.state === "string"
+            ? status.state.slice(0, 32)
+            : null,
+        version:
+          typeof status.daemon_version === "string"
+            ? status.daemon_version.slice(0, 40)
+            : null,
+        generationChanged: !!(
+          initialService?.generation &&
+          status.instance_generation !== initialService.generation
+        ),
+      };
+    } catch (error) {
+      controlError = String(error?.code || error?.message || error).slice(
+        0,
+        120,
+      );
+    }
+    try {
+      childPids = children().map((match) => Number(match[1]));
+    } catch {}
+    return {
+      scenario,
+      phase,
+      elapsedMs: Math.ceil(performance.now() - runStarted),
+      lastProfile: last,
+      profileAgeMs: Math.ceil(performance.now() - lastProfileAt),
+      profileStates,
+      heartbeat:
+        heartbeatAt === null
+          ? null
+          : {
+              ...heartbeat,
+              ageMs: Math.ceil(performance.now() - heartbeatAt),
+            },
+      dock:
+        dockFirst || shellFirst
+          ? {
+              alive: alive(dock),
+              lastMenu: dockMenuState || null,
+            }
+          : null,
+      processes: {
+        shellAlive: alive(shell),
+        childPids,
+      },
+      service: {
+        initialReadyMs: initialService?.observedMs ?? null,
+        initialGenerationRecorded: !!initialService?.generation,
+        restartReadyMs: restartedService?.observedMs ?? null,
+        restartedGenerationChanged:
+          restartedService?.generationChanged ?? null,
+        control,
+        controlError,
+      },
+      launches: {
+        dock: await countMarkers(
+          home + "/sage.log",
+          "[sage-tray] starting daemon ",
+        ),
+        shell: await countMarkers(
+          home + "/logs/sage.log",
+          "--- SAGE native shell daemon launch ---",
+        ),
+      },
+    };
+  };
   measurements.scenario = scenario;
   if (fakeView) {
+    phase = "awaiting-" + fakeView;
     const shown = await wait(fakeView);
     if (children().length)
       throw Error("Shell launched a daemon despite a staged live service");
@@ -495,14 +644,17 @@ sock.close()`,
           },
     ];
   } else if (interruptedStartup) {
+    phase = "waiting-for-child";
     const pid = await waitForChild();
     // Hold the exact bundled child before it can become renderable, then kill
     // it. The shell must explain the failed startup without starting another
     // daemon.
     process.kill(pid, "SIGSTOP");
+    phase = "awaiting-starting";
     await wait("starting");
     const lost = performance.now();
     process.kill(pid, "SIGKILL");
+    phase = "awaiting-failed";
     const shown = await wait("failed");
     measurements.interruptions = [
       { state: "failed", lossToHelpMs: Math.ceil(shown - lost) },
@@ -514,7 +666,9 @@ sock.close()`,
     )
       throw Error("Interrupted startup changed the data directory");
   } else if (realLocked) {
+    phase = "awaiting-initial-ready";
     const initial = await Promise.race([ready(start), stopped.promise]);
+    phase = "awaiting-locked-vault";
     const shown = await wait("locked-vault");
     const pid = onlyChild();
     const auth = await fetch("http://" + rest + "/v1/dashboard/auth/check", {
@@ -530,6 +684,7 @@ sock.close()`,
     measurements.lockedScreenMs = Math.ceil(shown - start);
     measurements.interruptions = [];
   } else if (diskFull) {
+    phase = "awaiting-disk-full-failure";
     const shown = await wait("failed");
     await Promise.race([delay(3000), stopped.promise]);
     if (children().length)
@@ -543,11 +698,21 @@ sock.close()`,
       { state: "failed", startToHelpMs: Math.ceil(shown - start) },
     ];
   } else {
+    phase = "awaiting-initial-ready";
     const initial = await Promise.race([ready(start), stopped.promise]);
+    if (!initialService)
+      initialService = {
+        observedMs: Math.ceil(initial.observed - start),
+        generation: initial.generation,
+      };
+    phase = "awaiting-explorer";
     measurements.explorerMs = Math.ceil((await wait("explorer")) - start);
+    phase = "explorer-ready";
     if (scenario === "coordinated") {
       const before = onlyChild();
+      phase = "awaiting-settings";
       const settings = await wait("settings");
+      phase = "awaiting-coordinated-restore";
       const after = await wait("restored");
       const current = await Promise.race([ready(settings), stopped.promise]);
       if (
@@ -561,9 +726,11 @@ sock.close()`,
       measurements.settingsReturnedMs =
         Math.ceil(settings - start) - measurements.explorerMs;
       console.error("Verified in-place restart");
+      phase = "explorer-ready";
     }
     measurements.interruptions = [];
     if (dockFirst) {
+      phase = "confirming-no-shell-daemon";
       if (children().length)
         throw Error("Shell launched against a ready Dock service");
       for (const key of ["unavailable", "restored"])
@@ -571,13 +738,25 @@ sock.close()`,
       const lost = performance.now();
       await select("Stop SAGE", "Start SAGE");
       console.error("Dock stopped");
+      phase = "awaiting-unavailable";
       const shown = await wait("unavailable");
+      phase = "confirming-stopped";
       await stoppedCheck(3000);
       const restart = performance.now();
+      phase = "starting-dock-service";
       await select("Start SAGE", "Stop SAGE");
+      phase = "awaiting-restarted-service";
       const current = await Promise.race([ready(restart), stopped.promise]);
+      restartedService = {
+        observedMs: Math.ceil(current.observed - restart),
+        generationChanged: !!(
+          initial.generation && current.generation !== initial.generation
+        ),
+      };
       console.error("Dock ready again");
+      phase = "awaiting-restored-explorer";
       const restored = await wait("restored");
+      phase = "ready";
       if (
         !initial.generation ||
         !current.generation ||
@@ -594,13 +773,17 @@ sock.close()`,
     }
     if (shellFirst) {
       const pid = onlyChild();
+      phase = "opening-attached-dock";
       await openDock();
       quitting.add(dock);
       const exit = once(dock, "exit");
+      phase = "awaiting-dock-exit";
       dock.stdin.write("Quit Dock App Only\n");
       await Promise.race([exit, stopped.promise]);
       await Promise.race([delay(3000), stopped.promise]);
+      phase = "confirming-shell-service";
       const current = await Promise.race([ready(start), stopped.promise]);
+      phase = "ready";
       if (
         onlyChild() !== pid ||
         !initial.generation ||
@@ -628,9 +811,11 @@ sock.close()`,
       for (const key of ["retrying", "unavailable", "restored", "exhausted"])
         signals.set(key, Promise.withResolvers());
       const lost = performance.now();
+      phase = "interrupting-service";
       process.kill(pid, scenario === "stop" ? "SIGTERM" : "SIGKILL");
       const state =
         scenario === "stop" ? "unavailable" : i === 3 ? "exhausted" : "retrying";
+      phase = "awaiting-" + state;
       const shown = await wait(state);
       const row = { state, lossToHelpMs: Math.ceil(shown - lost) };
       measurements.interruptions.push(row);
@@ -639,8 +824,11 @@ sock.close()`,
         break;
       }
       if (scenario === "handoff") launch(daemon, ["serve"], env).stdout.resume();
+      phase = "awaiting-replacement-service";
       await Promise.race([ready(shown), stopped.promise]);
+      phase = "awaiting-restored-explorer";
       const restored = await wait("restored");
+      phase = "explorer-ready";
       row.lossToExplorerMs = Math.ceil(restored - lost);
       if (scenario === "handoff") {
         await delay(3000);
