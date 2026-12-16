@@ -940,6 +940,20 @@ results:
 The signed helper's failed-start automatic relaunch, Gatekeeper-accepted
 installed update, native Intel and human acceptance remain open.
 
+**Translated x86_64 signed update rehearsal (December 17, 2026).** The same
+three opt-in tests were run with a freshly compiled `x86_64` Go test binary
+under Rosetta against Developer ID-signed-only `x86_64` `12.0.0-rc.1` and
+`12.0.0-rc.2` production-layout apps built from `d8509a5c`. All three passed:
+pending install, cryptographic verification, rollback and cleanup (14.51 s);
+post-activation failure restoration (11.87 s); and the real signed x86_64
+helper observing updater identity, confirming startup and exiting before
+cleanup (6.83 s). The apps were not launched, installed into `/Applications`,
+or connected to the live node, and `spctl` rejects both as `Unnotarized
+Developer ID`. Raw hashes, CDHashes, versions, and results:
+[`mac-signed-update-x86_64-rosetta-d8509a5c.json`](../desktop/cerebrum-v12/mac-signed-update-x86_64-rosetta-d8509a5c.json).
+This is translated compatibility evidence, not native Intel hardware, the
+signed failed-start relaunch, Gatekeeper-installed update or human acceptance.
+
 **Stopped-backup transition rehearsals (December 15, 2026).** A freshly built
 immutable `v11.26.1` baseline (`3994b201`, `sage-gui 11.26.1`, SHA-256
 `693c49eb157f7ef809bdb9af764918448ee7f7163df62e0df6508687bab020d0`)

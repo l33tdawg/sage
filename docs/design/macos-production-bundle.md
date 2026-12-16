@@ -343,4 +343,5 @@ Gatekeeper-accepted installed updater path remain open.
 The three signed filesystem and helper-startup tests were rerun successfully on
 current-head `d8509a5c` with fresh rc.1/rc.2 signed-only apps; that refreshes
 the same scope without changing the notarization, automatic failed-start
-relaunch, native Intel, or installed-updater limits.
+relaunch, native Intel, or installed-updater limits. The same three tests also
+passed with `x86_64` signed apps and an x86_64 test binary under Rosetta.
