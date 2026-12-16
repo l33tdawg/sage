@@ -425,7 +425,7 @@ The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the
 receipt contains both architectures' exact candidate and runtime hashes plus
-the performance, offline and accessibility qualification bindings. All 23
+the performance, offline and accessibility qualification bindings. All 24
 Python promotion tests, five release-handoff tests, four rollout-stage tests,
 11 performance-evaluator tests, four offline-verifier tests, four
 accessibility-verifier tests, and the production/release workflow contract
@@ -447,9 +447,15 @@ bind canonical install, staged and reinstall generations that are all distinct;
 and requires `first-install.json` to report the same install generation. The
 promotion suite now covers each runtime-result hash mismatch, missing,
 duplicate and malformed generations, and a mismatched first-install generation.
-All 23 Python promotion/recorder tests pass. This closes the mixed-runtime
+All 24 Python promotion/recorder tests pass. This closes the mixed-runtime
 evidence gap in the executable gate; real signed-candidate evidence and the
 external production, hardware and human gates remain open.
+
+Commit `7f2f2d3a` extends the same fail-closed boundary to symlinked candidate
+and runtime roots and signed-DMG evidence, and corrects the diagnostic for an
+invalid requested version to name the actual input. Negative tests now cover
+symlinked roots, runtime receipts and signed DMGs as well as every runtime hash
+and generation mismatch.
 
 On the same date, Tauri 2.11.4 with `--no-sign` and the checked-in production
 overlay produced an unsigned `SAGE.app` containing `com.sage.brain`,
