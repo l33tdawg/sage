@@ -29,6 +29,11 @@ for required in \
   'PROC_PIDTASKINFO = 4' \
   'libsystem.mach_timebase_info' \
   'full_path == shell_path' \
+  'shell_comm = os.path.basename(shell_path).encode("utf-8", "surrogateescape")[:16]' \
+  'if bsd.comm != shell_comm and bsd.comm != daemon_comm:' \
+  'key = (pid, full_path, bsd.start_sec, bsd.start_usec)' \
+  'if next_sample <= now:' \
+  'missed = int((now - next_sample) / 0.1) + 1' \
   'process-samples.txt'; do
   if ! grep -Fq "${required}" "${HARNESS}"; then
     # A bare `grep -Fq` under `set -e` aborts with no output, which makes a
@@ -61,6 +66,18 @@ assert "subprocess" not in sampler and "pgrep" not in sampler, (
 assert "|| true" not in sampler, (
     "sampler must be exec'd so the saved PID terminates the Python process directly"
 )
+loop = sampler[sampler.index("while True:"):]
+bsd_probe = loop.index("PROC_PIDTBSDINFO")
+comm_filter = loop.index("bsd.comm != shell_comm")
+path_probe = loop.index("libproc.proc_pidpath(pid")
+assert bsd_probe < path_probe and comm_filter < path_probe, (
+    "proc_pidpath must run only after the cheap kernel comm prefilter"
+)
+assert "else:\n        next_sample = time.monotonic()" not in sampler, (
+    "an overslept absolute deadline must skip to the next slot instead of sampling twice"
+)
+python_code = sampler.split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+compile(python_code, "native-shell-macos-perf-sampler", "exec")
 PY
 
 # Same containment rule as the other harnesses: exact executable paths only.

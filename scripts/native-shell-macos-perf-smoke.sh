@@ -229,8 +229,10 @@ PY
 # Sample RSS and CPU for every process running the exact shell executable, and
 # separately for the exact bundled daemon so the daemon can be excluded from the
 # shell budget while still being recorded for context. Enumerate processes
-# in-process with libproc and filter on the exact absolute executable path, never
-# a process name. Interval CPU comes from per-PID task-time deltas.
+# in-process with libproc. The kernel's short executable name is only a cheap
+# candidate prefilter; every candidate is then matched on the exact absolute
+# executable path, never accepted by process name. Interval CPU comes from
+# per-PID task-time deltas.
 sample_processes() {
   local samples_file=$1
   exec python3 -u - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY'
@@ -312,6 +314,12 @@ if libsystem.mach_timebase_info(ctypes.byref(timebase)) != 0 or timebase.denom =
     raise SystemExit("mach_timebase_info failed")
 tick_nanoseconds = timebase.numer / timebase.denom
 
+# These staged names (`sage-shell` and `sage-gui`) fit well inside the kernel's
+# 16-byte pbi_comm field. Comm is used solely to avoid a proc_pidpath call for
+# every unrelated process; exact absolute paths still decide membership.
+shell_comm = os.path.basename(shell_path).encode("utf-8", "surrogateescape")[:16]
+daemon_comm = os.path.basename(daemon_path).encode("utf-8", "surrogateescape")[:16]
+
 capacity = max(libproc.proc_listallpids(None, 0) + 256, 1024)
 pid_buffer = (ctypes.c_int32 * capacity)()
 path_buffer = ctypes.create_string_buffer(PATH_CAPACITY)
@@ -326,9 +334,17 @@ while True:
         pid_buffer = (ctypes.c_int32 * capacity)()
         count = libproc.proc_listallpids(pid_buffer, ctypes.sizeof(pid_buffer))
     rows = []
+    active_keys = set()
     for index in range(max(0, min(count, capacity))):
         pid = int(pid_buffer[index])
         if pid <= 0:
+            continue
+        bsd = BsdInfo()
+        if libproc.proc_pidinfo(
+            pid, PROC_PIDTBSDINFO, 0, ctypes.byref(bsd), ctypes.sizeof(bsd)
+        ) != ctypes.sizeof(bsd):
+            continue
+        if bsd.comm != shell_comm and bsd.comm != daemon_comm:
             continue
         length = libproc.proc_pidpath(pid, path_buffer, PATH_CAPACITY)
         if length <= 0:
@@ -340,18 +356,14 @@ while True:
             role = "daemon"
         else:
             continue
-        bsd = BsdInfo()
-        if libproc.proc_pidinfo(
-            pid, PROC_PIDTBSDINFO, 0, ctypes.byref(bsd), ctypes.sizeof(bsd)
-        ) != ctypes.sizeof(bsd):
-            continue
         task = TaskInfo()
         if libproc.proc_pidinfo(
             pid, PROC_PIDTASKINFO, 0, ctypes.byref(task), ctypes.sizeof(task)
         ) != ctypes.sizeof(task):
             continue
         ticks = task.total_user + task.total_system
-        key = (pid, full_path)
+        key = (pid, full_path, bsd.start_sec, bsd.start_usec)
+        active_keys.add(key)
         last = previous.get(key)
         cpu = 0.0
         if last is not None and stamp > last[0] and ticks >= last[1]:
@@ -366,14 +378,17 @@ while True:
             f"{stamp:.3f}\t{role}\t{pid}\t{int(bsd.ppid)}\t"
             f"{task.resident_size // 1024}\t{cpu:.1f}"
         )
+    previous = {key: previous[key] for key in active_keys if key in previous}
     if rows:
         print("\n".join(rows), flush=True)
     next_sample += 0.1
+    now = time.monotonic()
+    if next_sample <= now:
+        missed = int((now - next_sample) / 0.1) + 1
+        next_sample += missed * 0.1
     delay = next_sample - time.monotonic()
     if delay > 0:
         time.sleep(delay)
-    else:
-        next_sample = time.monotonic()
 PY
 }
 
