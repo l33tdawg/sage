@@ -425,7 +425,7 @@ The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the
 receipt contains both architectures' exact candidate and runtime hashes plus
-the performance, offline and accessibility qualification bindings. All 21
+the performance, offline and accessibility qualification bindings. All 23
 Python promotion tests, five release-handoff tests, four rollout-stage tests,
 11 performance-evaluator tests, four offline-verifier tests, four
 accessibility-verifier tests, and the production/release workflow contract
@@ -438,6 +438,18 @@ the signed candidate's three-asset production evidence. This is the executable
 evidence gate for the future signed/notarized candidate; the real candidate,
 native Intel hardware, Gatekeeper-installed acceptance, and human checks remain
 open.
+
+**Runtime receipt binding hardening (December 16, 2026).** Commit `ecec56d0`
+makes the promotion verifier read `runtime-result.json`, not only
+`runtime-pair.json`. It requires the runtime result and pair to carry the exact
+signed candidate DMG, shell and daemon SHA-256 values; requires the receipt to
+bind canonical install, staged and reinstall generations that are all distinct;
+and requires `first-install.json` to report the same install generation. The
+promotion suite now covers each runtime-result hash mismatch, missing,
+duplicate and malformed generations, and a mismatched first-install generation.
+All 23 Python promotion/recorder tests pass. This closes the mixed-runtime
+evidence gap in the executable gate; real signed-candidate evidence and the
+external production, hardware and human gates remain open.
 
 On the same date, Tauri 2.11.4 with `--no-sign` and the checked-in production
 overlay produced an unsigned `SAGE.app` containing `com.sage.brain`,
