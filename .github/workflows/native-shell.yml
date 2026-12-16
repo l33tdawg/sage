@@ -19,6 +19,7 @@ on:
       - "scripts/package-native-shell-macos-production.sh"
       - "scripts/package-native-shell-macos-production.test.sh"
       - "scripts/macos-hdiutil.sh"
+      - "scripts/macos-hdiutil-wrapper.sh"
       - "scripts/macos-hdiutil.test.sh"
       - "scripts/package-macos-offline-pack.sh"
       - "scripts/package-macos-offline-pack.test.sh"
@@ -96,6 +97,7 @@ on:
       - "scripts/package-native-shell-macos-production.sh"
       - "scripts/package-native-shell-macos-production.test.sh"
       - "scripts/macos-hdiutil.sh"
+      - "scripts/macos-hdiutil-wrapper.sh"
       - "scripts/macos-hdiutil.test.sh"
       - "scripts/package-macos-offline-pack.sh"
       - "scripts/package-macos-offline-pack.test.sh"
@@ -258,10 +260,20 @@ jobs:
         shell: bash
         working-directory: desktop/sage-shell
         run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            hdiutil_shim=$(mktemp -d "${RUNNER_TEMP}/sage-hdiutil-shim.XXXXXX")
+            cp "${GITHUB_WORKSPACE}/scripts/macos-hdiutil-wrapper.sh" "${hdiutil_shim}/hdiutil"
+            chmod +x "${hdiutil_shim}/hdiutil"
+            export PATH="${hdiutil_shim}:${PATH}"
+            export SAGE_HDIUTIL_HELPER="${GITHUB_WORKSPACE}/scripts/macos-hdiutil.sh"
+          fi
           cargo tauri build --ci \
             --target ${{ matrix.rust-target }} \
             --bundles ${{ matrix.bundle }} \
             --config "{\"version\":\"${NATIVE_SHELL_VERSION}\"}"
+          if [ -n "${hdiutil_shim:-}" ]; then
+            rm -rf -- "${hdiutil_shim}"
+          fi
       - name: Verify bundled daemon release pair
         if: runner.os == 'Windows'
         shell: bash

@@ -8,6 +8,7 @@
 sage_hdiutil_attach() {
   local max_attempts=${SAGE_HDIUTIL_ATTACH_ATTEMPTS:-5}
   local retry_delay=${SAGE_HDIUTIL_ATTACH_RETRY_SECONDS:-1}
+  local hdiutil_bin=${SAGE_HDIUTIL_BIN:-hdiutil}
   local attempt=1
   local stdout_file stderr_file status diagnostics
 
@@ -25,7 +26,7 @@ sage_hdiutil_attach() {
       return 1
     }
 
-    if hdiutil attach "$@" >"${stdout_file}" 2>"${stderr_file}"; then
+    if "${hdiutil_bin}" attach "$@" >"${stdout_file}" 2>"${stderr_file}"; then
       cat "${stdout_file}"
       cat "${stderr_file}" >&2
       rm -f -- "${stdout_file}" "${stderr_file}"

@@ -9,6 +9,7 @@ const production = JSON.parse(read('desktop/sage-shell/tauri.production.conf.jso
 const contract = read('docs/design/macos-production-bundle.md');
 const packager = read('scripts/package-native-shell-macos-production.sh');
 const hdiutilHelper = read('scripts/macos-hdiutil.sh');
+const hdiutilWrapper = read('scripts/macos-hdiutil-wrapper.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
 const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
 const rolloutWorkflow = read('.github/workflows/native-shell-production-rollout.yml');
@@ -82,8 +83,13 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /expected_ui = \("index\.html", "recovery\.css", "recovery\.js"\)/);
   assert.match(packager, /"shell_ui_sha256": shell_ui_sha256/);
   assert.match(hdiutilHelper, /SAGE_HDIUTIL_ATTACH_ATTEMPTS/);
+  assert.match(hdiutilHelper, /local hdiutil_bin=\$\{SAGE_HDIUTIL_BIN:-hdiutil\}/);
   assert.match(hdiutilHelper, /Resource temporarily unavailable/);
   assert.match(hdiutilHelper, /Resource busy/);
+  assert.match(hdiutilWrapper, /SAGE_HDIUTIL_REAL_BIN:-\/usr\/bin\/hdiutil/);
+  assert.match(hdiutilWrapper, /if \[ "\$\{1:-\}" = "attach" \]/);
+  assert.match(hdiutilWrapper, /export SAGE_HDIUTIL_BIN="\$\{REAL_HDIUTIL\}"/);
+  assert.match(hdiutilWrapper, /exec "\$\{REAL_HDIUTIL\}" "\$@"/);
 });
 
 test('release stripping keeps host procedural macros loadable', () => {

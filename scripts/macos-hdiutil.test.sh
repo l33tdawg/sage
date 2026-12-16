@@ -3,6 +3,7 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 HELPER="${REPO_ROOT}/scripts/macos-hdiutil.sh"
+WRAPPER="${REPO_ROOT}/scripts/macos-hdiutil-wrapper.sh"
 FIXTURE=$(mktemp -d "${TMPDIR:-/tmp}/sage-macos-hdiutil-test.XXXXXX")
 trap 'rm -rf -- "${FIXTURE}"' EXIT INT TERM
 
@@ -12,6 +13,7 @@ LOG="${FIXTURE}/commands.log"
 mkdir -p "${MOCK_BIN}"
 
 bash -n "${HELPER}"
+bash -n "${WRAPPER}"
 
 cat > "${MOCK_BIN}/hdiutil" <<'SH'
 #!/usr/bin/env bash
@@ -44,6 +46,13 @@ export SAGE_TEST_HDIUTIL_LOG="${LOG}"
 invoke_attach() {
   env PATH="${MOCK_BIN}:${PATH}" \
     bash -c '. "$1"; shift; sage_hdiutil_attach "$@"' _ "${HELPER}" "$@"
+}
+
+invoke_wrapper() {
+  env PATH="${MOCK_BIN}:${PATH}" \
+    SAGE_HDIUTIL_REAL_BIN="${MOCK_BIN}/hdiutil" \
+    SAGE_HDIUTIL_HELPER="${HELPER}" \
+    "${WRAPPER}" "$@"
 }
 
 reset_case() {
@@ -110,5 +119,20 @@ test "$(grep -Fc 'hit transient macOS resource contention' "${FIXTURE}/stderr")"
 grep -Fq 'hdiutil: attach failed - Resource temporarily unavailable' "${FIXTURE}/stderr"
 grep -Fq 'stdout from failed attempt 3' "${FIXTURE}/stdout"
 test "$(grep -Ec '^sleep 1$' "${LOG}")" = 2
+
+reset_case
+export SAGE_TEST_HDIUTIL_FAILURES=1
+invoke_wrapper attach -readonly -nobrowse "${FIXTURE}/wrapper.dmg" \
+  >"${FIXTURE}/stdout" 2>"${FIXTURE}/stderr"
+test "$(cat "${COUNTER}")" = 2
+grep -Fq 'attached attempt 2 args=attach -readonly -nobrowse ' "${FIXTURE}/stdout"
+test "$(grep -Fc 'hit transient macOS resource contention' "${FIXTURE}/stderr")" = 1
+
+reset_case
+invoke_wrapper info >"${FIXTURE}/stdout" 2>"${FIXTURE}/stderr"
+test "$(cat "${COUNTER}")" = 1
+grep -Fq 'attached attempt 1 args=info' "${FIXTURE}/stdout"
+grep -Fxq 'hdiutil info' "${LOG}"
+test ! -s "${FIXTURE}/stderr"
 
 echo "macOS hdiutil retry helper tests passed"

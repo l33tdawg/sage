@@ -26,6 +26,10 @@ const faultWorkflow = readFileSync(
 const dependabot = readFileSync(new URL('../.github/dependabot.yml', import.meta.url), 'utf8');
 const macosBuild = readFileSync(new URL('../installer/macos/build-dmg.sh', import.meta.url), 'utf8');
 const hdiutilHelper = readFileSync(new URL('../scripts/macos-hdiutil.sh', import.meta.url), 'utf8');
+const hdiutilWrapper = readFileSync(
+  new URL('../scripts/macos-hdiutil-wrapper.sh', import.meta.url),
+  'utf8',
+);
 const windowsBuild = readFileSync(new URL('../installer/windows/build-exe.sh', import.meta.url), 'utf8');
 const windowsInstaller = readFileSync(
   new URL('../installer/windows/sage-installer.nsi', import.meta.url),
@@ -1094,6 +1098,34 @@ test('macOS release artifacts must be signed, notarized, stapled, and assessed',
   assert.match(stagedBody, /Print :CFBundleShortVersionString/);
   assert.match(body, /stapler validate/);
   assert.match(body, /spctl --assess --type execute/);
+});
+
+test('Tauri DMG packaging routes hdiutil attach through the retry wrapper', () => {
+  assert.match(hdiutilWrapper, /SAGE_HDIUTIL_REAL_BIN:-\/usr\/bin\/hdiutil/);
+  assert.match(hdiutilWrapper, /if \[ "\$\{1:-\}" = "attach" \]/);
+  assert.match(hdiutilWrapper, /exec "\$\{REAL_HDIUTIL\}" "\$@"/);
+  for (const [label, yaml, marker] of [
+    ['native-shell', nativeShellWorkflow, 'Build unsigned installable package smoke'],
+    ['release', workflow, 'Build unsigned preview package evidence'],
+  ]) {
+    const start = yaml.indexOf(marker);
+    assert.ok(start >= 0, `${label} workflow is missing ${marker}`);
+    const next = yaml.indexOf('\n      - name:', start + 1);
+    const step = yaml.slice(start, next === -1 ? yaml.length : next);
+    assert.match(step, /if \[ "\$\{\{ runner\.os \}\}" = "macOS" \]/);
+    assert.match(step, /hdiutil_shim=\$\(mktemp -d "\$\{RUNNER_TEMP\}\/sage-hdiutil-shim\.XXXXXX"\)/);
+    assert.match(
+      step,
+      /cp "\$\{GITHUB_WORKSPACE\}\/scripts\/macos-hdiutil-wrapper\.sh" "\$\{hdiutil_shim\}\/hdiutil"/,
+    );
+    assert.match(step, /export PATH="\$\{hdiutil_shim\}:\$\{PATH\}"/);
+    assert.match(
+      step,
+      /export SAGE_HDIUTIL_HELPER="\$\{GITHUB_WORKSPACE\}\/scripts\/macos-hdiutil\.sh"/,
+    );
+    assert.match(step, /cargo tauri build --ci/);
+    assert.match(step, /rm -rf -- "\$\{hdiutil_shim\}"/);
+  }
 });
 
 test('the exact GoReleaser Linux archive crosses extraction and atomic updater swap', () => {
