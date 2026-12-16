@@ -89,7 +89,7 @@ fn main() {
                             handle.exit(0);
                             return;
                         }
-                        _ if step.starts_with("Checking: ") => {}
+                        _ if step.starts_with("Checking: ") || step.starts_with("Retention: ") => {}
                         _ => break,
                     }
                 }

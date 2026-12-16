@@ -22,27 +22,42 @@
   // Diagnostics are limited to the retention step. Resource timing is
   // optional in WebKit; never report a request URL, cursor or message text.
   let retention;
-  function retentionTrace() {
+  function retentionSnapshot() {
     if (!retention) return "";
-    const timings = performance.getEntriesByType("resource")
+    const sent = performance.getEntriesByType("resource")
       .filter(entry => {
         const url = new URL(entry.name);
         return entry.startTime >= retention.start &&
           url.pathname === "/v1/dashboard/pipeline" &&
           url.searchParams.get("direction") === "sent";
       })
-      .map(entry => ({
-        phase: entry.startTime < retention.retry ? "check" : "retry",
-        ms: Math.round(entry.duration),
-        finished: entry.responseEnd > 0,
-      }));
-    return JSON.stringify({
+      .map(entry => {
+        const url = new URL(entry.name);
+        return {
+          phase: entry.startTime < retention.retry ? "check" : "retry",
+          ms: Math.round(entry.duration),
+          finished: entry.responseEnd > 0,
+          hasCursor: url.searchParams.has("cursor"),
+          limit: Number(url.searchParams.get("limit")) || 0,
+          cursor: url.searchParams.get("cursor") || "",
+        };
+      });
+    const check = sent.find(entry => entry.phase === "check");
+    const retry = sent.find(entry => entry.phase === "retry");
+    return {
       hidden: retention.hidden,
+      startedHidden: retention.startedHidden,
+      visibilityChanges: retention.visibilityChanges,
       offline: retention.offline,
-      retry: Number.isFinite(retention.retry),
+      retryClicked: Number.isFinite(retention.retry),
       elapsedMs: Math.round(performance.now() - retention.start),
-      timings,
-    });
+      sameCursor: check && retry ? check.cursor === retry.cursor : null,
+      timings: sent.map(({ cursor, ...timing }) => timing),
+    };
+  }
+  function retentionTrace() {
+    const snapshot = retentionSnapshot();
+    return snapshot ? JSON.stringify(snapshot) : "";
   }
   async function until(label, condition, timeout = 8000) {
     report("Checking: " + label);
@@ -2039,8 +2054,18 @@
     if (!retained.open || !retained.textContent.includes("fixture-000"))
       throw Error("Missing original completion");
     performance.clearResourceTimings();
-    retention = { start: performance.now(), retry: Infinity, hidden: document.hidden, offline: false };
-    const observeVisibility = () => { retention.hidden ||= document.hidden; };
+    retention = {
+      start: performance.now(),
+      retry: Infinity,
+      startedHidden: document.hidden,
+      hidden: document.hidden,
+      offline: navigator.onLine === false,
+      visibilityChanges: [],
+    };
+    const observeVisibility = () => {
+      retention.hidden ||= document.hidden;
+      retention.visibilityChanges.push(document.hidden ? "hidden" : "visible");
+    };
     const observeOffline = () => { retention.offline = true; };
     document.addEventListener("visibilitychange", observeVisibility);
     window.addEventListener("offline", observeOffline);
@@ -2070,10 +2095,12 @@
     document.removeEventListener("visibilitychange", observeVisibility);
     window.removeEventListener("offline", observeOffline);
     const timing = retentionTrace();
+    report("Retention: " + timing);
+    await new Promise(resolve => setTimeout(resolve, 50));
     retention = null;
     historyDialog().close();
     await until(
-      "return to sender · " + timing,
+      "return to sender",
       () => document.activeElement === sent && picker.value === "Aster",
     );
     picker.value = "Birch";
