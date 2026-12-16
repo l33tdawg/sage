@@ -1971,8 +1971,29 @@ test('recovery timeouts retain visibility, readiness and watchdog diagnostics wi
     assert.match(nativeShellWorkflowSource, /mktemp -d \/private\/tmp\/sage-outage\.XXXXXX/);
     assert.match(nativeShellWorkflowSource, /recovery-profile\.mjs/,
         'native CI must build a disposable instrumented recovery profile');
-    assert.match(nativeShellWorkflowSource, /for scenario in dock-first shell-first/,
-        'native CI must exercise both Dock launch orders');
+    const scenarioBlock = nativeShellWorkflowSource.match(/scenarios=\(([\s\S]*?)\n\s*\)/)?.[1] || '';
+    assert.deepEqual(
+        scenarioBlock.trim().split(/\s+/).filter(Boolean),
+        [
+            'automatic',
+            'stop',
+            'exhaust',
+            'handoff',
+            'coordinated',
+            'dock-first',
+            'shell-first',
+            'stale-control',
+            'interrupted-startup',
+            'version-skew',
+            'incompatible',
+            'locked',
+            'draining',
+            'dashboard-delayed',
+            'real-locked',
+            'disk-full',
+        ],
+        'native CI must exercise the complete sixteen-scenario recovery matrix',
+    );
     assert.match(nativeShellWorkflowSource, /node web\/testdata\/recovery-outage\.mjs/,
         'native CI must run the recovery outage harness against the disposable app');
     assert.match(nativeShellWorkflowSource, /trap 'rm -rf -- "\$\{outage_root\}"' EXIT/,

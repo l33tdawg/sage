@@ -256,7 +256,7 @@ jobs:
         run: go test ./web -tags=webkit -run '^TestExplorerMacTauri$' -count=1 -v
       - name: Install pinned Tauri packager
         run: cargo install tauri-cli --version 2.11.4 --locked --debug
-      - name: Check Dock-first and Shell-first recovery in disposable macOS builds
+      - name: Check the full native recovery matrix in disposable macOS builds
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -276,7 +276,25 @@ jobs:
               --config '{"identifier":"com.sage.recovery.profile","plugins":{"deep-link":{"desktop":{"schemes":["sage-recovery-profile"]}}}}'
           )
           app="${outage_root}/desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle/macos/SAGE Native Preview.app"
-          for scenario in dock-first shell-first; do
+          scenarios=(
+            automatic
+            stop
+            exhaust
+            handoff
+            coordinated
+            dock-first
+            shell-first
+            stale-control
+            interrupted-startup
+            version-skew
+            incompatible
+            locked
+            draining
+            dashboard-delayed
+            real-locked
+            disk-full
+          )
+          for scenario in "${scenarios[@]}"; do
             echo "::group::Recovery scenario ${scenario}"
             node web/testdata/recovery-outage.mjs "${app}" "${scenario}"
             echo "::endgroup::"
