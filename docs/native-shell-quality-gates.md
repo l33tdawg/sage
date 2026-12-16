@@ -2033,8 +2033,10 @@ passphrase on the real `SAGE is Encrypted` screen. The support panel names
 action. The static production contract test, three offline Chromium recovery
 cases (including keyboard/focus and high contrast), and
 `swift testdata/explorer.swift --recovery` across all eleven 200% WebKit states
-passed; `npm test` passed 484/484. These are local automated checks, not
-installed spoken VoiceOver acceptance, so v12/05 and v12/11 remain open.
+passed; `npm test` passed 484/484. The recovery spec is now part of
+`npm run test:e2e:fixtures`, and that expanded 370-test fixture suite passed.
+These are local automated checks, not installed spoken VoiceOver acceptance,
+so v12/05 and v12/11 remain open.
 
 As of December 15, 2026, the unsigned disposable sixteen-scenario matrix in
 [`atlas-profile.md`](../desktop/cerebrum-v12/atlas-profile.md#recovery-after-a-daemon-loss)
