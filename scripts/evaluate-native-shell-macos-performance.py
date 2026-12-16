@@ -37,7 +37,7 @@ from collections import defaultdict
 QUALIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-qualification/v1"
 VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-verification/v1"
 PRESENTED_SCHEMA = "dev.sage.native-shell.presented-frames/v1"
-ARCHES = {"arm64", "x86_64"}
+ARCHES = {"arm64"}
 MIN_RUNS = 3
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"

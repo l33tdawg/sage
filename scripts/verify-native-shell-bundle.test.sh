@@ -25,7 +25,7 @@ cat > "${CONFIG}" <<'CONFIG'
 {"version":"12.0.0-rc.1","productName":"SAGE","identifier":"com.sage.fixture","bundle":{"macOS":{}},"plugins":{"deep-link":{"desktop":{"schemes":["fixture"]}}}}
 CONFIG
 cat > "${PRODUCTION_OVERLAY}" <<'CONFIG'
-{"productName":"SAGE","identifier":"com.sage.brain","bundle":{"macOS":{"minimumSystemVersion":"12.0"}},"plugins":{"deep-link":{"desktop":{"schemes":["sage"]}}}}
+{"productName":"SAGE","identifier":"com.sage.brain","bundle":{"macOS":{"minimumSystemVersion":"26.0"}},"plugins":{"deep-link":{"desktop":{"schemes":["sage"]}}}}
 CONFIG
 plist() {
   python3 - "${APP_PATH}/Contents/Info.plist" "${1:-com.sage.fixture}" "${2:-12.0.0-rc.1}" "${3:-fixture}" "${4:-}" <<'PYMAC'
@@ -50,21 +50,27 @@ verify() {
 verify_production() {
   SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${PRODUCTION_OVERLAY}" \
     SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1 \
-    "${VERIFY}" "$1-apple-darwin" "${FIXTURE_ROOT}/bundle" 12.0.0-rc.1 "${EVIDENCE_PATH}"
+    "${VERIFY}" "${1:-aarch64}-apple-darwin" "${FIXTURE_ROOT}/bundle" 12.0.0-rc.1 "${EVIDENCE_PATH}"
 }
 reject() {
   if verify aarch64 > "${FIXTURE_ROOT}/error" 2>&1; then
     echo "accepted mismatch: $1" >&2
     exit 1
   fi
-  grep -F "$1" "${FIXTURE_ROOT}/error" >/dev/null
+  if ! grep -F "$1" "${FIXTURE_ROOT}/error" >/dev/null; then
+    cat "${FIXTURE_ROOT}/error" >&2
+    exit 1
+  fi
 }
 reject_production() {
   if verify_production aarch64 > "${FIXTURE_ROOT}/error" 2>&1; then
     echo "accepted production mismatch: $1" >&2
     exit 1
   fi
-  grep -F "$1" "${FIXTURE_ROOT}/error" >/dev/null
+  if ! grep -F "$1" "${FIXTURE_ROOT}/error" >/dev/null; then
+    cat "${FIXTURE_ROOT}/error" >&2
+    exit 1
+  fi
 }
 
 plist
@@ -96,7 +102,7 @@ grep -F '"target": "x86_64-apple-darwin"' "${EVIDENCE_PATH}" >/dev/null
 
 build arm64 12.0.0-rc.1 "${DAEMON_PATH}"
 cp "${DAEMON_PATH}" "${SHELL_PATH}"
-plist com.sage.brain 12.0.0-rc.1 sage 12.0
+plist com.sage.brain 12.0.0-rc.1 sage 26.0
 if [ -e "${HELPER_PATH}" ]; then
   echo "production fixture unexpectedly retained an update helper" >&2
   exit 1
@@ -115,10 +121,39 @@ rm "${APP_PATH}/Contents/MacOS/sage-gui"
 
 plist com.sage.brain 12.0.0-rc.1 sage 11.0
 reject_production 'LSMinimumSystemVersion'
-plist com.sage.brain 12.0.0-rc.1 sage 12.0
+plist com.sage.brain 12.0.0-rc.1 sage 25.0
+python3 - "${PRODUCTION_OVERLAY}" <<'PYCONFIG'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+document = json.loads(path.read_text())
+document["bundle"]["macOS"]["minimumSystemVersion"] = "25.0"
+path.write_text(json.dumps(document) + "\n")
+PYCONFIG
+if verify_production aarch64 >"${FIXTURE_ROOT}/error" 2>&1; then
+  echo "accepted production bundle below macOS 26" >&2
+  exit 1
+fi
+grep -F 'v12 minimum macOS' "${FIXTURE_ROOT}/error" >/dev/null
+python3 - "${PRODUCTION_OVERLAY}" <<'PYCONFIG'
+import json, pathlib, sys
+document = {
+    "productName": "SAGE",
+    "identifier": "com.sage.brain",
+    "bundle": {"macOS": {"minimumSystemVersion": "26.0"}},
+    "plugins": {"deep-link": {"desktop": {"schemes": ["sage"]}}},
+}
+pathlib.Path(sys.argv[1]).write_text(json.dumps(document) + "\n")
+PYCONFIG
+plist com.sage.brain 12.0.0-rc.1 sage 26.0
 
 build amd64 12.0.0-rc.1 "${HELPER_PATH}"
 reject_production 'sage-update-helper executable architecture'
+build arm64 12.0.0-rc.1 "${HELPER_PATH}"
+if verify_production x86_64 >"${FIXTURE_ROOT}/error" 2>&1; then
+  echo "accepted Intel x86_64 v12 production bundle" >&2
+  exit 1
+fi
+grep -F 'v12 production architecture' "${FIXTURE_ROOT}/error" >/dev/null
 
 APPIMAGE_PATH=${FIXTURE_ROOT}/bundle/appimage/SAGE_11.11.0-test.1_amd64.AppImage
 APPIMAGE_EVIDENCE_PATH=${FIXTURE_ROOT}/bundle/native-shell-pair-appimage.json

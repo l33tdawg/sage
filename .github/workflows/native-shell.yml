@@ -177,10 +177,6 @@ jobs:
             host-arch: arm64
             rust-target: aarch64-apple-darwin
             bundle: app,dmg
-          - os: macos-15-intel
-            host-arch: x86_64
-            rust-target: x86_64-apple-darwin
-            bundle: app,dmg
           - os: windows-2025
             rust-target: x86_64-pc-windows-msvc
             bundle: nsis

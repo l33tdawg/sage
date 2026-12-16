@@ -157,6 +157,9 @@ minimum_system_version = config.get("bundle", {}).get("macOS", {}).get("minimumS
 if minimum_system_version:
     require(info.get("LSMinimumSystemVersion") == minimum_system_version,
             "LSMinimumSystemVersion")
+if config.get("identifier") == "com.sage.brain" and version.startswith("12."):
+    require(arch == "arm64", "v12 production architecture")
+    require(minimum_system_version == "26.0", "v12 minimum macOS")
 
 # These are single-architecture packages. MH_MAGIC_64, cputype, cpusubtype,
 # MH_EXECUTE. Inspect both files without launching either on the build host.

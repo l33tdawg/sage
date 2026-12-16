@@ -19,10 +19,9 @@ VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-ARCHES = ("arm64", "x86_64")
+ARCHES = ("arm64",)
 TARGETS = {
     "arm64": "aarch64-apple-darwin",
-    "x86_64": "x86_64-apple-darwin",
 }
 SHELL_UI_ASSETS = ("index.html", "recovery.css", "recovery.js")
 STAGE_IDS = ("stage-1", "stage-2", "stage-3")
@@ -38,7 +37,7 @@ STAGE_CHECKS = (
 PLACEHOLDERS = {"", "tbd", "pending", "unknown", "unverified", "todo"}
 
 EXPECTED_BUNDLE_ID = "com.sage.brain"
-EXPECTED_MINIMUM_MACOS = "12.0"
+EXPECTED_MINIMUM_MACOS = "26.0"
 EXPECTED_TEAM_ID = "2N7GKZ8D8Z"
 EXPECTED_PRODUCT = "SAGE.app"
 
@@ -158,7 +157,7 @@ def validate_shell_ui(value: object, label: str) -> dict:
 def validate_architectures(value: object) -> dict:
     require(
         isinstance(value, dict) and set(value) == set(ARCHES),
-        "promotion receipt must bind exactly arm64 and x86_64",
+        "promotion receipt must bind exactly arm64",
     )
     architectures = {}
     for arch in ARCHES:
@@ -203,7 +202,7 @@ def validate_promotion_receipt(receipt: dict, expected_tag: str) -> dict:
     runtime_artifacts = receipt.get("runtime_artifacts")
     require(
         isinstance(runtime_artifacts, dict) and set(runtime_artifacts) == set(ARCHES),
-        "promotion receipt runtime artifact map must bind exactly arm64 and x86_64",
+        "promotion receipt runtime artifact map must bind exactly arm64",
     )
     for arch in ARCHES:
         single_line_text(

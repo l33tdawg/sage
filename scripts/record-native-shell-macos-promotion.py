@@ -4,7 +4,7 @@
 usage:
   record-native-shell-macos-promotion.py \
     <incoming-dir> <output-dir> <release-tag> <candidate-run-id> <runtime-run-id> \
-    <runtime-arm64-artifact> <runtime-x86_64-artifact> <performance-run-id> \
+    <runtime-arm64-artifact> <performance-run-id> \
     <performance-artifact> <offline-run-id> <offline-artifact> \
     <accessibility-run-id> <accessibility-artifact>
 
@@ -38,7 +38,7 @@ VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
 ARTIFACT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-ARCHES = ("arm64", "x86_64")
+ARCHES = ("arm64",)
 
 
 def fail(message: str) -> None:
@@ -225,11 +225,11 @@ def write_receipt(
 
 
 def main() -> int:
-    if len(sys.argv) != 14:
+    if len(sys.argv) != 13:
         raise SystemExit(
             "usage: record-native-shell-macos-promotion.py "
             "<incoming-dir> <output-dir> <release-tag> <candidate-run-id> "
-            "<runtime-run-id> <runtime-arm64-artifact> <runtime-x86_64-artifact> "
+            "<runtime-run-id> <runtime-arm64-artifact> "
             "<performance-run-id> <performance-artifact> "
             "<offline-run-id> <offline-artifact> "
             "<accessibility-run-id> <accessibility-artifact>"
@@ -240,13 +240,12 @@ def main() -> int:
     candidate_run_id_text = sys.argv[4]
     runtime_run_id_text = sys.argv[5]
     runtime_arm64_artifact = sys.argv[6]
-    runtime_x86_64_artifact = sys.argv[7]
-    performance_run_id_text = sys.argv[8]
-    performance_artifact = sys.argv[9]
-    offline_run_id_text = sys.argv[10]
-    offline_artifact = sys.argv[11]
-    accessibility_run_id_text = sys.argv[12]
-    accessibility_artifact = sys.argv[13]
+    performance_run_id_text = sys.argv[7]
+    performance_artifact = sys.argv[8]
+    offline_run_id_text = sys.argv[9]
+    offline_artifact = sys.argv[10]
+    accessibility_run_id_text = sys.argv[11]
+    accessibility_artifact = sys.argv[12]
 
     if not release_tag.startswith("v") or VERSION_RE.fullmatch(release_tag[1:]) is None:
         fail(f"release tag is not an exact v12.0.x tag: {release_tag}")
@@ -261,7 +260,6 @@ def main() -> int:
             fail(f"{label} is not a positive integer: {value}")
     for label, value in (
         ("runtime arm64 artifact", runtime_arm64_artifact),
-        ("runtime x86_64 artifact", runtime_x86_64_artifact),
         ("performance artifact", performance_artifact),
         ("offline artifact", offline_artifact),
         ("accessibility artifact", accessibility_artifact),
@@ -345,7 +343,7 @@ def main() -> int:
         version,
         int(candidate_run_id_text),
         int(runtime_run_id_text),
-        {"arm64": runtime_arm64_artifact, "x86_64": runtime_x86_64_artifact},
+        {"arm64": runtime_arm64_artifact},
         int(performance_run_id_text),
         performance_artifact,
         performance,

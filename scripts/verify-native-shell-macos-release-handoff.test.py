@@ -14,10 +14,9 @@ import unittest
 SCRIPT = pathlib.Path(__file__).with_name("verify-native-shell-macos-release-handoff.py")
 VERSION = "12.0.0"
 TAG = f"v{VERSION}"
-ARCHES = ("arm64", "x86_64")
+ARCHES = ("arm64",)
 TARGETS = {
     "arm64": "aarch64-apple-darwin",
-    "x86_64": "x86_64-apple-darwin",
 }
 SHELL_UI_ASSETS = ("index.html", "recovery.css", "recovery.js")
 STAGE_CHECKS = (
@@ -75,7 +74,7 @@ def build_handoff_fixture(root: pathlib.Path) -> dict:
             "architecture": arch,
             "version": VERSION,
             "bundle_identifier": "com.sage.brain",
-            "minimum_macos": "12.0",
+            "minimum_macos": "26.0",
             "team_id": "2N7GKZ8D8Z",
             "shell_ui_sha256": shell_ui,
             "shell_artifact": {
@@ -171,7 +170,6 @@ def build_handoff_fixture(root: pathlib.Path) -> dict:
         "runtime_run_id": 23456,
         "runtime_artifacts": {
             "arm64": f"native-shell-runtime-arm64-{TAG}",
-            "x86_64": f"native-shell-runtime-x86_64-{TAG}",
         },
         "performance_run_id": 34567,
         "performance_artifact": f"native-shell-performance-{TAG}",
@@ -188,9 +186,9 @@ def build_handoff_fixture(root: pathlib.Path) -> dict:
         "offline_run_id": 45678,
         "offline_artifact": f"native-shell-offline-{TAG}",
         "offline": {
-            "arch": "x86_64",
-            "shell_sha256": architectures["x86_64"]["shell_sha256"],
-            "daemon_sha256": architectures["x86_64"]["daemon_sha256"],
+            "arch": "arm64",
+            "shell_sha256": architectures["arm64"]["shell_sha256"],
+            "daemon_sha256": architectures["arm64"]["daemon_sha256"],
             "pins_sha256": sha256(b"pins"),
             "socket_observations": 100,
             "webkit_xpc_processes": 3,
@@ -232,7 +230,7 @@ def build_handoff_fixture(root: pathlib.Path) -> dict:
     stage_data = (
         ("stage-1", 1, "arm64", "2026-12-28T10:00:00Z"),
         ("stage-2", 2, "arm64", "2026-12-28T11:00:00Z"),
-        ("stage-3", 3, "x86_64", "2026-12-28T12:00:00Z"),
+        ("stage-3", 3, "arm64", "2026-12-28T12:00:00Z"),
     )
     for stage, order, arch, recorded_at in stage_data:
         write(
@@ -348,6 +346,8 @@ class ReleaseHandoffTest(unittest.TestCase):
         ])
         self.assertTrue(handoff["verified"]["ordered_production_rollout_passed"])
         self.assertFalse(handoff["publishes_release"])
+        self.assertEqual(sorted(handoff["architectures"]), ["arm64"])
+        self.assertFalse((destination / "release-assets-macos-x86_64").exists())
 
     def test_promotion_verification_failure_is_rejected(self) -> None:
         receipt = json.loads(self.fixture["receipt_path"].read_text())
@@ -391,6 +391,11 @@ class ReleaseHandoffTest(unittest.TestCase):
                 "stage-1.json",
                 lambda doc: doc["candidate"].update(dmg_sha256="0" * 64),
                 "candidate dmg_sha256 does not match promotion receipt",
+            ),
+            "Intel rollout architecture": (
+                "stage-3.json",
+                lambda doc: doc.update(architecture="x86_64"),
+                "unsupported architecture",
             ),
         }
         for label, (filename, mutate, marker) in mutations.items():

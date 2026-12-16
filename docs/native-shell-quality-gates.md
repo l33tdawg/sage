@@ -55,13 +55,14 @@ that built the package. For both the app and the mounted DMG it checks the
 app name, bundle identifier, version strings, executable name and URL schemes
 against the shell configuration. It checks both single-architecture Mach-O
 executable headers and requires Go build metadata without running the daemon.
-The stager and verifier accept `aarch64-apple-darwin` and
-`x86_64-apple-darwin` for separate builds. Use separate checkouts: staging
-replaces the shared binaries directory. CI and distribution targets have
-not expanded. Matching a preview configuration does not approve an upgrade
+The bundle verifier retains `x86_64-apple-darwin` parsing for historical v11
+preview evidence. The daemon stager rejects x86_64 for v12, and v12 production
+CI and distribution accept only `aarch64-apple-darwin` with a macOS 26.0
+minimum. Use separate checkouts: staging replaces the shared binaries
+directory. Matching a preview configuration does not approve an upgrade
 identity, signing team, minimum OS or production URL handler. The frozen
-production identity, per-architecture bundle layout, and v11-to-v12 migration
-path are recorded in
+production identity, arm64 bundle layout, and v11-to-v12 migration path are
+recorded in
 [`design/macos-production-bundle.md`](design/macos-production-bundle.md).
 
 On December 16, 2026, every macOS DMG attach in legacy packaging, production
@@ -316,7 +317,17 @@ the resolved control socket path must fit in 103 bytes before the terminator.
 - Intel test DMG: `076e1b1d5f8ceb43f75769951fcc1faca26f9139cf0334ad298aa9e45433bb04`
 - Intel shell: `5ea83d50a9a6f2f3eea60d554e3bf9d257c4e3757c119818c2ef5e194ac2896f`
 
-**Production bundle contract (December 15, 2026).** The production identity,
+**Apple Silicon-only v12 support cutoff (December 17, 2026).** macOS is
+retiring Intel/Rosetta application support with macOS 28. v12 therefore
+supports **Apple Silicon (`arm64`) only, minimum macOS 26.0**, on hardware that
+can upgrade to macOS 28. Intel Macs and Apple Silicon Macs below macOS 26 stay
+on v11 with bug fixes and security updates. The production overlay, packager,
+bundle verifier, promotion/release gates, rollout recorder, offline pack tools,
+and macOS qualification evaluators now reject `x86_64` and any lower macOS
+floor. Historical Intel and Rosetta rehearsals remain recorded below as
+history; they do not qualify v12.
+
+**Production bundle contract (December 15, 2026; architecture and OS floor superseded December 17).** The production identity,
 minimum OS, architecture split, and signed-DMG migration path are frozen in
 [`design/macos-production-bundle.md`](design/macos-production-bundle.md). The
 macOS updater and external recovery helper now recognize both the legacy
@@ -324,20 +335,19 @@ macOS updater and external recovery helper now recognize both the legacy
 `Contents/Resources/binaries/sage-gui` layout, select layout-specific signed
 leaves, and refuse mixed or cross-layout in-app swaps before mutation. Focused
 updater tests pass as arm64 and as an `x86_64` test binary under Rosetta. This
-is updater-logic evidence only: the signed candidate, real current-updater
-acceptance on both CPUs, tray retirement, and native Intel hardware remain
-open.
+is updater-logic evidence only: the signed arm64 macOS 26+ candidate, real
+current-updater acceptance on Apple Silicon, and tray retirement remain open.
 
 **Signed-candidate promotion evidence gate (December 16, 2026).** A new manual,
 protected-environment workflow
 ([`.github/workflows/native-shell-promotion.yml`](../.github/workflows/native-shell-promotion.yml))
-requires the private signed arm64 and x86_64 candidate artifacts from the
-production build run, their installed-runtime evidence artifacts from the
+requires the private signed arm64 candidate artifact from the
+production build run, its installed-runtime evidence artifact from the
 qualification run, the nine-budget performance qualification artifact from
 the named baseline Mac, the offline-pack qualification artifact from the
 isolated clean-profile run, and the accessibility qualification artifact from
 the AX/human accessibility run. The workflow has only `actions: read` and
-`contents: read`; it downloads the seven artifacts, rejects malformed
+`contents: read`; it downloads the five artifacts, rejects malformed
 tags/run IDs/artifact names, rejects missing, duplicate, or symlinked
 evidence, and invokes
 `scripts/record-native-shell-macos-promotion.py`. That recorder runs
@@ -430,7 +440,7 @@ exact signed candidate; they are the inputs the promotion workflow downloads.
 The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the
-receipt contains both architectures' exact candidate and runtime hashes plus
+receipt contains the arm64 candidate and runtime hashes plus
 the performance, offline and accessibility qualification bindings. All 24
 Python promotion tests, five release-handoff tests, four rollout-stage tests,
 11 performance-evaluator tests, four offline-verifier tests, four
@@ -441,8 +451,8 @@ leaf to have mode
 writable installed copy; the promotion verifier requires the resulting
 `writable_copy` receipt bit and binds both accessibility axe UI inventories to
 the signed candidate's three-asset production evidence. This is the executable
-evidence gate for the future signed/notarized candidate; the real candidate,
-native Intel hardware, Gatekeeper-installed acceptance, and human checks remain
+evidence gate for the future signed/notarized candidate; the real arm64
+candidate, Gatekeeper-installed acceptance, and human checks remain
 open.
 
 **Runtime receipt binding hardening (December 16, 2026).** Commit `ecec56d0`
@@ -755,7 +765,7 @@ notarization or promotion evidence. Local notary credentials were
 unavailable, so no ticket was stapled. `spctl` rejects both the app and DMG
 as `Unnotarized Developer ID`, and `stapler` finds no ticket. The Swift v11
 tray UI, Gatekeeper-launched installation, LaunchServices and deep links,
-native Intel hardware, the installed updater, VoiceOver, and human
+the installed updater, VoiceOver, and human
 acceptance remain open.
 
 **Signed-only x86_64 candidate rehearsal (December 16, 2026).** A disposable
@@ -816,9 +826,9 @@ Exact sizes, SHA-256 values, CDHashes, UI asset hashes, and signature metadata:
 
 No local notary credentials were available, so neither DMG was submitted or
 stapled; `spctl` rejects both apps and DMGs as `Unnotarized Developer ID`, and
-`stapler` finds no ticket. The temporary bundle identifier and `x86_64` build
-executed on the arm64 host mean this is signed staging evidence, not the
-protected production candidate or native Intel runtime acceptance. The desktop
+`stapler` finds no ticket. The temporary bundle identifier and historical
+`x86_64` build executed on the arm64 host predate the Apple Silicon-only
+cutoff and are not the protected production candidate. The desktop
 remained locked, so launch, LaunchServices, runtime recovery, VoiceOver, human
 acceptance, and the ordered three-host rollout remain open.
 
@@ -1050,11 +1060,11 @@ harness still attributes those processes through LaunchServices and samples
 their sockets every 200 ms as an independent check. Because sampling is
 periodic rather than a syscall trace, a connection opened and closed entirely
 between samples could escape the observer if the data-store policy were
-bypassed. macOS 12 and 13 lack the public proxy-configuration API; those
-versions record `webkit_proxy_confinement: false` and enforce the WebKit
-content rule instead. The shell resolves the three macOS 14+ Network proxy
-functions only after the runtime availability check, so the macOS 12+ bundle
-has no load-time dependency on symbols absent from macOS 12/13. The harness
+bypassed. The shell retains its runtime-availability fallback for the
+historical macOS 12/13 preview paths: those hosts record
+`webkit_proxy_confinement: false` and enforce the WebKit content rule instead.
+They are not v12 support targets, which start at macOS 26.0 where the proxy API
+is present. The harness
 fails closed unless the shell reports content-rule confinement
 active on every supported OS and proxy confinement active on macOS 14+. The
 qualification verifier requires `webkit_content_rule_confinement: true`
@@ -1169,7 +1179,7 @@ and persistence with the runtime and weights supplied from local storage. It
 does **not** close v12/09: the model files and `llama-server` are not bundled
 in `SAGE.app`, the run did not render the native UI, WKWebView XPC processes
 remain outside the sandbox and sampler, no retrieval-quality improvement is
-claimed, and the signed installed candidate on both CPUs remains required.
+claimed, and the signed installed arm64 candidate on macOS 26+ remains required.
 
 **Local offline-pack provisioning primitives (December 16, 2026).** The managed
 embedding and reranker runtimes now accept content-pinned local files without a
@@ -1219,7 +1229,7 @@ The native menu click and alert flow on an installed signed app still require
 human/keyboard acceptance.
 
 This is managed-provisioning evidence, not v12/09 sign-off: the pack is not yet
-bundled, the signed installed candidate and native Intel path remain required,
+bundled, and the signed installed arm64 candidate remains required,
 installed menu-picker acceptance is outstanding, and that rehearsal did not
 sample WKWebView XPC traffic; the later December 16 sampler adds periodic
 observation, while kernel confinement remains open.
@@ -1443,7 +1453,7 @@ details:
 [`mac-offline-webkit-sampling-630aff24.json`](../desktop/cerebrum-v12/mac-offline-webkit-sampling-630aff24.json).
 This closes the harness visibility gap, not the full v12/09 gate: WebKit XPC
 traffic is observed periodically rather than kernel-confined, the exact signed
-installed candidate and native Intel hardware still require a pass, and the
+installed arm64 candidate on macOS 26+ still requires a pass, and the
 human menu-picker/VoiceOver checks remain open.
 
 **WKWebView loopback-proxy confinement on macOS 14+ (December 16, 2026).**
@@ -1482,8 +1492,8 @@ same rule list with `WKContentRuleListStore`. Against a temporary loopback
 server, the allowed image and WebSocket requests reached the server while
 matching requests to a non-whitelisted loopback alias were stopped before the
 server received a request. This is engine-policy evidence only: it does not
-replace a signed installed candidate, actual macOS 12 or 13 hardware
-qualification, native Intel execution, or human acceptance. The content rule
+replace a signed installed candidate or human acceptance. macOS 12/13 hardware
+and native Intel execution are outside v12 support. The content rule
 is WebKit engine enforcement, not a kernel policy for WebKit's separate XPC
 processes, so 200 ms socket sampling and the kernel sandbox for the shell,
 daemon and managed models remain independent checks. Raw details:
@@ -1576,7 +1586,7 @@ keyboard/VoiceOver acceptance remain part of v12/06 and v12/08. Raw details:
 
 | Platform | Build/install floor | Required package evidence |
 |---|---|---|
-| macOS | oldest Apple-supported macOS that SAGE declares for the release; Intel and Apple Silicon where distributed | signed `.app`, notarized/stapled DMG, clean install, Gatekeeper launch, rollback |
+| macOS | Apple Silicon `arm64` only; macOS 26.0 or later on hardware eligible for macOS 28. Intel and older macOS remain on v11 | signed `.app`, notarized/stapled arm64 DMG, clean install, Gatekeeper launch, rollback |
 | Windows | Windows 11 x64 and arm64 where distributed | signed NSIS installer, clean install/uninstall, SmartScreen/signature check, rollback |
 | Linux | **not distributed in v11.11** | none — build and installed-runtime smoke run in CI for regression coverage only, and are never release evidence |
 
@@ -2194,8 +2204,8 @@ skew, incompatible protocol, staged and real locked vaults, draining,
 dashboard delay, and disk-full failure. The unsigned runtime harness covers
 clean install, bridge seed/upgrade/rollback, reinstall, and uninstall
 preservation; the offline smoke covers blocked network startup with hash
-embedding. These do not close the installed rows: the exact signed candidate
-on both CPUs still needs production-identity Gatekeeper-installed
+embedding. These do not close the installed rows: the exact signed arm64
+candidate on macOS 26+ still needs production-identity Gatekeeper-installed
 LaunchServices/deep links, installed disk-full, failed/interrupted update, safe
 rollback, signed uninstall/reinstall preservation, a real browser-fallback
 click, and keyboard/VoiceOver evidence.
@@ -2289,7 +2299,7 @@ in-place `exec` that preserves the PID still hands off when the replacement
 writes its startup marker. Focused helper and update/rollback tests pass on
 arm64 and for the `x86_64` test binary under Rosetta. This closes the
 recovery-owner PID-reuse defect; it does not substitute for signed installed
-Gatekeeper update/rollback acceptance on both CPUs.
+Gatekeeper update/rollback acceptance on arm64/macOS 26+.
 
 **Native owned-child PID reuse guard (December 16, 2026).** Commit `377e7d99`
 changes shell supervision to retain the `Child` handle and cache its exit

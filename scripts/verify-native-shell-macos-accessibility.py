@@ -26,7 +26,7 @@ VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-accessibility-verification/v1
 AXE_SCHEMA = "dev.sage.cerebrum.axe/v1"
 RUNTIME_RESULT_SCHEMA = "dev.sage.native-shell.macos-runtime-result/v1"
 HUMAN_SCHEMA = "dev.sage.native-shell.macos-accessibility-human-attestation/v1"
-ARCHES = {"arm64", "x86_64"}
+ARCHES = {"arm64"}
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )

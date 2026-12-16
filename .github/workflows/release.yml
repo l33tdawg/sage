@@ -794,15 +794,6 @@ jobs:
           run-id: ${{ steps.promotion.outputs.candidate_run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download signed x86_64 production candidate
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: native-shell-production-x86_64-${{ needs.release-metadata.outputs.tag }}
-          path: incoming/candidate/x86_64
-          repository: ${{ github.repository }}
-          run-id: ${{ steps.promotion.outputs.candidate_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Verify promotion receipt, signed candidates, and ordered rollout
         shell: bash
         run: |
@@ -821,14 +812,6 @@ jobs:
         with:
           name: release-assets-macos-arm64
           path: release-handoff-output/release-assets-macos-arm64/*
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload x86_64 promoted macOS release assets
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-assets-macos-x86_64
-          path: release-handoff-output/release-assets-macos-x86_64/*
           if-no-files-found: error
           retention-days: 7
 
@@ -1413,7 +1396,11 @@ jobs:
           test -f "staged/release-assets-goreleaser/sage-gui-linux-amd64.tar.gz"
           test -f "staged/release-assets-linux-desktop/sage-desktop_${RELEASE_VERSION}_linux_amd64.tar.gz"
           test -f "staged/release-assets-macos-arm64/SAGE-${RELEASE_TAG}-macOS-arm64.dmg"
-          test -f "staged/release-assets-macos-x86_64/SAGE-${RELEASE_TAG}-macOS-x86_64.dmg"
+          if [ "${NATIVE_SHELL_RELEASE_CLASS}" = "production-promoted" ]; then
+            test ! -e staged/release-assets-macos-x86_64
+          else
+            test -f "staged/release-assets-macos-x86_64/SAGE-${RELEASE_TAG}-macOS-x86_64.dmg"
+          fi
           test -f "staged/release-assets-windows/SAGE-${RELEASE_TAG}-Windows-Setup.exe"
           test "$(find staged/release-package-python -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 1
           test "$(find staged/release-package-python -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
@@ -1515,9 +1502,9 @@ jobs:
               ([.rollout_stages[].stage] == ["stage-1", "stage-2", "stage-3"]) and
               ([.rollout_stages[].order] == [1, 2, 3]) and
               all(.rollout_stages[]; (.checks | all(.[]; . == true))) and
-              ((.architectures | keys | sort) == ["arm64", "x86_64"])
+              ((.architectures | keys | sort) == ["arm64"])
             ' "${handoff}" > /dev/null
-            for arch in arm64 x86_64; do
+            for arch in arm64; do
               expected_sha256=$(jq -er --arg arch "${arch}" \
                 '.architectures[$arch].dmg_sha256' "${handoff}")
               versioned="staged/release-assets-macos-${arch}/SAGE-${RELEASE_TAG}-macOS-${arch}.dmg"
@@ -1678,6 +1665,7 @@ jobs:
           if [ "${NATIVE_SHELL_RELEASE_CLASS}" = "production-promoted" ]; then
             production_shell=true
             expected_executable=sage-shell
+            macos_arches=(arm64)
             handoff=staged-native-production/handoff-verification.json
             test -f "${handoff}" && test ! -L "${handoff}" && test -s "${handoff}"
             jq -e --arg tag "${RELEASE_TAG}" --arg version "${RELEASE_TAG#v}" '
@@ -1691,6 +1679,8 @@ jobs:
               .publishes_release == false and
               ([.rollout_stages[].stage] == ["stage-1", "stage-2", "stage-3"])
             ' "${handoff}" > /dev/null
+          else
+            macos_arches=(arm64 x86_64)
           fi
 
           # GitHub's release-by-tag endpoint intentionally hides drafts. The
@@ -1730,7 +1720,7 @@ jobs:
               "repos/${GH_REPO}/releases/assets/${asset_id}" \
               > "staged-macos/${name}"
           }
-          for arch in arm64 x86_64; do
+          for arch in "${macos_arches[@]}"; do
             for dmg_name in \
               "SAGE-${RELEASE_TAG}-macOS-${arch}.dmg" \
               "SAGE-macOS-${arch}.dmg"; do
@@ -1744,7 +1734,7 @@ jobs:
           # when the verifier runs its local `version` smoke check.
           unset GH_TOKEN
 
-          for arch in arm64 x86_64; do
+          for arch in "${macos_arches[@]}"; do
             for dmg_name in \
               "SAGE-${RELEASE_TAG}-macOS-${arch}.dmg" \
               "SAGE-macOS-${arch}.dmg"; do

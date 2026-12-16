@@ -40,7 +40,7 @@ VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-ARCHES = ("arm64", "x86_64")
+ARCHES = ("arm64",)
 VERIFIED_FLAGS = (
     "codesign",
     "gatekeeper",

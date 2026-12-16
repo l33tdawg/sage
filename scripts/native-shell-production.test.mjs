@@ -57,7 +57,7 @@ test('preview identity stays isolated from the production macOS overlay', () => 
 
   assert.equal(production.productName, 'SAGE');
   assert.equal(production.identifier, 'com.sage.brain');
-  assert.equal(production.bundle.macOS.minimumSystemVersion, '12.0');
+  assert.equal(production.bundle.macOS.minimumSystemVersion, '26.0');
   assert.equal('version' in production, false,
     'release version remains owned by the checked-in base Tauri config');
   assert.doesNotMatch(JSON.stringify(production), /native-preview|Native Preview/);
@@ -79,12 +79,14 @@ test('native recovery guidance describes the Tauri shell, not the retired Dock a
 test('production overlay matches the frozen macOS bundle contract', () => {
   assert.match(contract, /\| Mounted application \| `SAGE\.app` \|/);
   assert.match(contract, /\| Bundle identifier \| `com\.sage\.brain` \|/);
-  assert.match(contract, /\| Minimum macOS \| `12\.0` \|/);
-  assert.match(contract, /\| Architectures \| separate thin `arm64` and `x86_64` DMGs \|/);
+  assert.match(contract, /\| Minimum macOS \| `26\.0` \|/);
+  assert.match(contract, /\| Architecture \| thin `arm64` DMG for Apple Silicon only \|/);
+  assert.match(contract, /v12 does not build, package, distribute, or qualify an `x86_64` candidate/);
+  assert.match(contract, /Intel Macs and Apple Silicon Macs that cannot upgrade to macOS 26 remain on\s+v11/);
   assert.match(contract, /`Contents\/MacOS\/sage-shell`/);
   assert.match(contract, /`Contents\/Resources\/binaries\/sage-gui`/);
   assert.match(contract, /`Contents\/MacOS\/sage-update-helper`/);
-  assert.match(contract, /supported entry path for existing v11 users/i);
+  assert.match(contract, /supported v12 entry path is for existing v11 users/i);
   assert.match(contract, /v11-to-v12 in-app bridge is a separate release deliverable/i);
 });
 
@@ -157,14 +159,14 @@ test('macOS native CI gates updater mount retries and rollback mutations', () =>
   assert.match(nativeShellQuality, /TestPreparedPending\|TestActivationFailure/);
 });
 
-test('signed production workflow is manual, private, per-CPU, and publish-free', () => {
+test('signed production workflow is manual, private, Apple-Silicon-only, and publish-free', () => {
   assert.match(productionWorkflow, /^on:\n  workflow_dispatch:/m);
   assert.doesNotMatch(productionWorkflow, /^  (push|pull_request):/m);
   assert.match(productionWorkflow, /environment: native-shell-production/);
   assert.match(productionWorkflow, /deployments: read/);
   assert.match(productionWorkflow, /select\(\.type == "required_reviewers"\)/);
   assert.match(productionWorkflow, /os: macos-15\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/);
-  assert.match(productionWorkflow, /os: macos-15-intel\n\s+host-arch: x86_64\n\s+rust-target: x86_64-apple-darwin/);
+  assert.doesNotMatch(productionWorkflow, /macos-15-intel|x86_64-apple-darwin|label: x86_64/);
   assert.match(productionWorkflow, /uname -m.*HOST_ARCH/);
   assert.match(productionWorkflow, /test "\$\{GITHUB_REF\}" = "refs\/tags\/\$\{RELEASE_TAG\}"/);
   assert.match(productionWorkflow, /tag_commit=\$\(git rev-parse "refs\/tags\/\$\{RELEASE_TAG\}\^\{commit\}"\)/);
@@ -210,10 +212,9 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.match(promotionWorkflow, /\.head_branch == "main"/);
   assert.match(promotionWorkflow, /git merge-base --is-ancestor "\$\{head_sha\}" refs\/remotes\/origin\/main/);
   assert.match(promotionWorkflow, /native-shell-production-arm64-\$\{\{ inputs\.release_tag \}\}/);
-  assert.match(promotionWorkflow, /native-shell-production-x86_64-\$\{\{ inputs\.release_tag \}\}/);
+  assert.doesNotMatch(promotionWorkflow, /x86_64/i);
   assert.match(promotionWorkflow, /run-id: \$\{\{ inputs\.candidate_run_id \}\}/);
   assert.match(promotionWorkflow, /name: \$\{\{ inputs\.runtime_arm64_artifact \}\}/);
-  assert.match(promotionWorkflow, /name: \$\{\{ inputs\.runtime_x86_64_artifact \}\}/);
   assert.match(promotionWorkflow, /performance_run_id:/);
   assert.match(promotionWorkflow, /performance_artifact:/);
   assert.match(promotionWorkflow, /offline_run_id:/);
@@ -233,7 +234,7 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   );
   assert.match(
     promotionWorkflow,
-    /"\$\{RUNTIME_X86_64_ARTIFACT\}" \\\n\s+"\$\{PERFORMANCE_RUN_ID\}" \\\n\s+"\$\{PERFORMANCE_ARTIFACT\}"/,
+    /"\$\{RUNTIME_ARM64_ARTIFACT\}" \\\n\s+"\$\{PERFORMANCE_RUN_ID\}" \\\n\s+"\$\{PERFORMANCE_ARTIFACT\}"/,
   );
   assert.match(
     promotionWorkflow,

@@ -29,7 +29,6 @@ A11Y_SPEC.loader.exec_module(A11Y_TEST)
 VERSION = "12.0.0-rc.1"
 ARCHES = {
     "arm64": "aarch64-apple-darwin",
-    "x86_64": "x86_64-apple-darwin",
 }
 PHASES = ("flow", "focus", "spin", "drag", "zoom", "playback")
 PINS = json.loads(
@@ -540,7 +539,7 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "architecture": arch,
                 "version": VERSION,
                 "bundle_identifier": "com.sage.brain",
-                "minimum_macos": "12.0",
+                "minimum_macos": "26.0",
                 "team_id": "2N7GKZ8D8Z",
                 "shell_ui_sha256": dict(A11Y_TEST.SHELL_UI),
                 "shell_artifact": {
@@ -704,7 +703,7 @@ class PromotionEvidenceTest(unittest.TestCase):
     def test_complete_matching_evidence_passes(self) -> None:
         code, output = self.invoke("v" + VERSION)
         self.assertEqual(code, 0, output)
-        self.assertIn("arm64 and native x86_64", output)
+        self.assertIn("Apple Silicon arm64", output)
 
     def test_requested_release_version_must_match_candidates(self) -> None:
         self.reject(
@@ -750,13 +749,13 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.reject("signed DMG must not be a symlink")
 
     def test_missing_runtime_receipt_is_rejected(self) -> None:
-        (self.runtime / "x86_64" / "runtime-result.json").unlink()
+        (self.runtime / "arm64" / "runtime-result.json").unlink()
         self.reject("missing required evidence")
 
     def test_translated_or_wrong_arch_runtime_is_rejected(self) -> None:
-        self.runtime_result["x86_64"]["host_arch"] = "arm64"
-        write(self.runtime / "x86_64" / "runtime-result.json", self.runtime_result["x86_64"])
-        self.reject("runtime host was not native x86_64")
+        self.runtime_result["arm64"]["host_arch"] = "x86_64"
+        write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
+        self.reject("runtime host was not native arm64")
 
     def test_changed_signed_dmg_is_rejected(self) -> None:
         dmg = self.candidate / "arm64" / f"SAGE-v{VERSION}-macOS-arm64.dmg"
@@ -804,8 +803,8 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.reject("first-install generation does not match the runtime result")
 
     def test_runtime_version_must_match_candidate(self) -> None:
-        self.runtime_result["x86_64"]["version"] = "12.0.0"
-        write(self.runtime / "x86_64" / "runtime-result.json", self.runtime_result["x86_64"])
+        self.runtime_result["arm64"]["version"] = "12.0.0"
+        write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
         self.reject("installed runtime version mismatch")
 
     def test_missing_or_failing_performance_evidence_is_rejected(self) -> None:
@@ -1005,7 +1004,6 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "12345",
                 "67890",
                 "native-shell-runtime-arm64-v12",
-                "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
                 "54321",
@@ -1033,7 +1031,6 @@ class PromotionEvidenceTest(unittest.TestCase):
             receipt["runtime_artifacts"],
             {
                 "arm64": "native-shell-runtime-arm64-v12",
-                "x86_64": "native-shell-runtime-x86_64-v12",
             },
         )
         self.assertEqual(receipt["performance_artifact"], "native-shell-performance-v12")
@@ -1121,7 +1118,6 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "12345",
                 "67890",
                 "native-shell-runtime-arm64-v12",
-                "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
                 "54321",
@@ -1153,7 +1149,6 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "12345",
                 "67890",
                 "native-shell-runtime-arm64-v12",
-                "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
                 "54321",
@@ -1184,7 +1179,6 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "12345",
                 "67890",
                 "native-shell-runtime-arm64-v12",
-                "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
                 "54321",
@@ -1214,7 +1208,6 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "12345",
                 "67890",
                 "native-shell-runtime-arm64-v12",
-                "native-shell-runtime-x86_64-v12",
                 "98765",
                 "native-shell-performance-v12",
                 "54321",

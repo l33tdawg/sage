@@ -194,7 +194,7 @@ wrong_manifest="${fixture}/wrong-manifest.tar.gz"
 build_archive "${wrong_manifest}" arm64 12.0.0-rc.1 wrong_manifest
 expect_reject wrong-manifest "${wrong_manifest}" 12.0.0-rc.1 arm64 'manifest version mismatch'
 
-expect_reject wrong-arch "${valid}" 12.0.0-rc.1 x86_64 'unexpected archive directory'
+expect_reject wrong-arch "${valid}" 12.0.0-rc.1 x86_64 'Apple Silicon arm64 only, got: x86_64'
 expect_reject wrong-version "${valid}" 12.0.0 arm64 'unexpected archive directory'
 
 no_sidecar_dir="${fixture}/no-sidecar"

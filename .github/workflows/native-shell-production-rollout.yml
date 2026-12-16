@@ -24,12 +24,11 @@ on:
         required: false
         type: string
       architecture:
-        description: Architecture of the candidate validated on this production host
+        description: Architecture of the candidate validated on this production host (Apple Silicon only)
         required: true
         type: choice
         options:
           - arm64
-          - x86_64
       operator:
         description: Person who validated this production stage
         required: true
@@ -160,7 +159,7 @@ jobs:
           esac
           test "${CONFIRMATION}" = "validated-${STAGE}"
           case "${ARCHITECTURE}" in
-            arm64|x86_64) ;;
+            arm64) ;;
             *)
               echo "::error::Unsupported architecture: ${ARCHITECTURE}"
               exit 1

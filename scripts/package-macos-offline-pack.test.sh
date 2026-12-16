@@ -11,20 +11,12 @@ SCRIPT="${ROOT}/scripts/package-macos-offline-pack.sh"
 VERIFY="${ROOT}/scripts/verify-macos-offline-pack.sh"
 bash -n "${SCRIPT}" "${VERIFY}"
 
-case "$(uname -m)" in
-  arm64)
-    ARCH=arm64
-    LLAMA_RUNTIME=llama-b9870-bin-macos-arm64.tar.gz
-    ;;
-  x86_64)
-    ARCH=x86_64
-    LLAMA_RUNTIME=llama-b9870-bin-macos-x64.tar.gz
-    ;;
-  *)
-    echo "unsupported macOS test architecture: $(uname -m)" >&2
-    exit 1
-    ;;
-esac
+if [ "$(uname -m)" != arm64 ]; then
+  echo "v12 offline pack packaging tests require Apple Silicon arm64"
+  exit 0
+fi
+ARCH=arm64
+LLAMA_RUNTIME=llama-b9870-bin-macos-arm64.tar.gz
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-offline-pack-package-test.XXXXXX")
 trap 'rm -rf -- "${fixture}"' EXIT INT TERM
@@ -159,46 +151,18 @@ if SAGE_OFFLINE_PACK_ARCH=ppc SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${fix
   echo "packaging unexpectedly accepted an unsupported architecture" >&2
   exit 1
 fi
-grep -Fq 'unsupported offline pack architecture: ppc' "${fixture}/bad-arch.stderr"
+grep -Fq 'Apple Silicon arm64 only, got: ppc' "${fixture}/bad-arch.stderr"
 
-if [ "${ARCH}" = arm64 ]; then
-  cross_dir="${fixture}/cross-source"
-  mkdir -p "${cross_dir}"
-  for name in ollama-darwin.tgz llama-b9870-bin-macos-x64.tar.gz nomic-embed-text.gguf bge-reranker-v2-m3-Q8_0.gguf; do
-    printf 'fixture bytes for %s\n' "${name}" > "${cross_dir}/${name}"
-  done
-  cross_marker="${fixture}/cross-verifier-ran"
-  cross_output="${fixture}/cross-out"
-  SAGE_OFFLINE_PACK_ARCH=x86_64 SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${cross_marker}" \
-    "${SCRIPT}" v12.0.0-rc.1 "${cross_dir}" "${cross_output}" \
-    >"${fixture}/cross.stdout" 2>"${fixture}/cross.stderr"
-  test ! -e "${cross_marker}"
-  cross_archive="${cross_output}/SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-x86_64.tar.gz"
-  test -s "${cross_archive}"
-  "${VERIFY}" v12.0.0-rc.1 x86_64 "${cross_archive}"
-
-  corrupt_cross_dir="${fixture}/cross-corrupt"
-  mkdir -p "${corrupt_cross_dir}"
-  for name in ollama-darwin.tgz llama-b9870-bin-macos-x64.tar.gz nomic-embed-text.gguf bge-reranker-v2-m3-Q8_0.gguf; do
-    cp -p "${cross_dir}/${name}" "${corrupt_cross_dir}/${name}"
-  done
-  printf 'x' >> "${corrupt_cross_dir}/llama-b9870-bin-macos-x64.tar.gz"
-  if SAGE_OFFLINE_PACK_ARCH=x86_64 SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${fixture}/unused" \
-    "${SCRIPT}" 12.0.0 "${corrupt_cross_dir}" "${fixture}/cross-corrupt-out" \
-    >"${fixture}/cross.stdout" 2>"${fixture}/cross.stderr"; then
-    echo "cross-architecture packaging unexpectedly accepted changed bytes" >&2
-    exit 1
-  fi
-  grep -Fq 'size mismatch' "${fixture}/cross.stderr"
-else
-  if SAGE_OFFLINE_PACK_ARCH=arm64 SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${fixture}/unused" \
-    "${SCRIPT}" 12.0.0 "${source_dir}" "${fixture}/cross-out" \
-    >"${fixture}/cross.stdout" 2>"${fixture}/cross.stderr"; then
-    echo "packaging unexpectedly accepted arm64 from an x86_64 host" >&2
-    exit 1
-  fi
-  grep -Fq 'cannot package arm64 from an x86_64 host' "${fixture}/cross.stderr"
+cross_marker="${fixture}/cross-verifier-ran"
+if SAGE_OFFLINE_PACK_ARCH=x86_64 SAGE_GUI_BIN="${fake_gui}" PACK_TEST_MARKER="${cross_marker}" \
+  "${SCRIPT}" v12.0.0-rc.1 "${source_dir}" "${fixture}/cross-out" \
+  >"${fixture}/cross.stdout" 2>"${fixture}/cross.stderr"; then
+  echo "v12 offline packaging unexpectedly accepted Intel x86_64" >&2
+  exit 1
 fi
+test ! -e "${cross_marker}"
+grep -Fq 'v12 offline pack supports Apple Silicon arm64 only, got: x86_64' "${fixture}/cross.stderr"
+test ! -e "${fixture}/cross-out"
 
 if "${SCRIPT}" 12.1.0 "${source_dir}" "${fixture}/bad-version" \
   >"${fixture}/bad-version.stdout" 2>"${fixture}/bad-version.stderr"; then

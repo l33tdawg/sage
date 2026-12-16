@@ -5,12 +5,12 @@ usage:
   verify-native-shell-macos-promotion.py <signed-candidate-root> <runtime-evidence-root> <performance-evidence-root> <offline-evidence-root> <accessibility-evidence-root> [expected-version]
 
 Layout:
-  <signed-candidate-root>/<arm64|x86_64>/production-evidence.json
-  <signed-candidate-root>/<arm64|x86_64>/release-pair-{app,dmg}.json
-  <signed-candidate-root>/<arm64|x86_64>/<dmg file>
-  <runtime-evidence-root>/<arm64|x86_64>/runtime-result.json
-  <runtime-evidence-root>/<arm64|x86_64>/runtime-pair.json
-  <runtime-evidence-root>/<arm64|x86_64>/first-install.json
+  <signed-candidate-root>/arm64/production-evidence.json
+  <signed-candidate-root>/arm64/release-pair-{app,dmg}.json
+  <signed-candidate-root>/arm64/<dmg file>
+  <runtime-evidence-root>/arm64/runtime-result.json
+  <runtime-evidence-root>/arm64/runtime-pair.json
+  <runtime-evidence-root>/arm64/first-install.json
   <performance-evidence-root>/qualification.json
   <performance-evidence-root>/**  (raw evidence referenced by qualification.json)
   <offline-evidence-root>/qualification.json
@@ -31,10 +31,9 @@ import sys
 EXPECTED_TEAM_ID = "2N7GKZ8D8Z"
 EXPECTED_BUNDLE_ID = "com.sage.brain"
 EXPECTED_PRODUCT = "SAGE.app"
-EXPECTED_MINIMUM_MACOS = "12.0"
+EXPECTED_MINIMUM_MACOS = "26.0"
 ARCHES = {
     "arm64": "aarch64-apple-darwin",
-    "x86_64": "x86_64-apple-darwin",
 }
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
@@ -413,7 +412,7 @@ def main() -> int:
     offline = validate_offline(offline_root, candidates, version)
     accessibility = validate_accessibility(accessibility_root, candidates, version)
     print(
-        f"macOS promotion evidence verified for SAGE {version}: arm64 and native x86_64 "
+        f"macOS promotion evidence verified for SAGE {version}: Apple Silicon arm64 "
         f"runtime; nine-budget performance on native {performance['arch']}; "
         f"offline pack qualification on native {offline['arch']}; "
         f"accessibility qualification on native {accessibility['arch']}"

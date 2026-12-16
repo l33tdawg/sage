@@ -51,6 +51,10 @@ if [[ ! "${VERSION_CORE}" =~ ${SEMVER_PATTERN} ]]; then
   exit 2
 fi
 if [[ "${VERSION_CORE}" == 12.* ]]; then
+  if [ "${TARGET_TRIPLE}" != aarch64-apple-darwin ]; then
+    echo "v12 macOS native shell supports Apple Silicon (aarch64-apple-darwin) only" >&2
+    exit 2
+  fi
   SHELL_VERSION=$(sed -nE 's/^version = "([^"]+)"$/\1/p' "${REPO_ROOT}/desktop/sage-shell/Cargo.toml" | head -1)
   if [ "${VERSION_CORE}" != "${SHELL_VERSION}" ]; then
     echo "v12.0.x daemon must match the shell version: ${SHELL_VERSION}" >&2

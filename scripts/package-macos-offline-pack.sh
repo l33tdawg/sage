@@ -4,8 +4,7 @@
 # The source directory must contain exactly the four runtime/model artifacts
 # expected for the target architecture. For a native package, the built SAGE
 # daemon also runs the same offline provisioning path the native app uses.
-# Cross-packaging x86_64 from an arm64 host verifies every pinned byte and
-# records that native execution remains an Intel hardware gate. The resulting
+# v12 native distribution supports Apple Silicon arm64 only. The resulting
 # archive contains a manifest and inner SHA256SUMS; an outer .sha256 file pins
 # the archive itself for transfer.
 #
@@ -13,7 +12,7 @@
 #   scripts/package-macos-offline-pack.sh [v]12.0.x <source-dir> <output-dir>
 #
 # Optional environment:
-#   SAGE_OFFLINE_PACK_ARCH  arm64 or x86_64 (default: this host)
+#   SAGE_OFFLINE_PACK_ARCH  arm64 only (default: this host)
 #   SAGE_OFFLINE_PACK_PINS_FILE  Override the pinned artifact manifest (tests)
 #   SAGE_GUI_BIN            Prebuilt native sage-gui verifier binary. When
 #                           omitted, native packaging builds this checkout.
@@ -50,27 +49,14 @@ if [[ ! "${VERSION}" =~ ^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?
 fi
 
 HOST_ARCH=$(uname -m)
-case "${HOST_ARCH}" in
-  arm64|x86_64) ;;
-  *)
-    die "unsupported macOS architecture: ${HOST_ARCH}"
-    ;;
-esac
-ARCH=${SAGE_OFFLINE_PACK_ARCH:-${HOST_ARCH}}
-case "${ARCH}" in
-  arm64)
-    LLAMA_RUNTIME=llama-b9870-bin-macos-arm64.tar.gz
-    ;;
-  x86_64)
-    LLAMA_RUNTIME=llama-b9870-bin-macos-x64.tar.gz
-    ;;
-  *)
-    die "unsupported offline pack architecture: ${ARCH}"
-    ;;
-esac
-if [ "${ARCH}" = arm64 ] && [ "${HOST_ARCH}" = x86_64 ]; then
-  die "cannot package arm64 from an x86_64 host"
+if [ "${HOST_ARCH}" != arm64 ]; then
+  die "v12 offline pack packaging requires Apple Silicon arm64, got: ${HOST_ARCH}"
 fi
+ARCH=${SAGE_OFFLINE_PACK_ARCH:-${HOST_ARCH}}
+if [ "${ARCH}" != arm64 ]; then
+  die "v12 offline pack supports Apple Silicon arm64 only, got: ${ARCH}"
+fi
+LLAMA_RUNTIME=llama-b9870-bin-macos-arm64.tar.gz
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 PINS_FILE=${SAGE_OFFLINE_PACK_PINS_FILE:-${REPO_ROOT}/scripts/macos-offline-pack-pins.json}
@@ -152,73 +138,35 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if [ "${ARCH}" = "${HOST_ARCH}" ]; then
-  VERIFY_HOME="${WORK_ROOT}/verify-home"
-  mkdir -p "${VERIFY_HOME}"
-  if [ -n "${SAGE_GUI_BIN:-}" ]; then
-    case "${SAGE_GUI_BIN}" in
-      /*) ;;
-      *) die "SAGE_GUI_BIN must be an absolute path" ;;
-    esac
-    [ -x "${SAGE_GUI_BIN}" ] || die "SAGE_GUI_BIN is not executable: ${SAGE_GUI_BIN}"
-    SAGE_GUI=${SAGE_GUI_BIN}
-  else
-    command -v go >/dev/null 2>&1 || die "Go is required to build the pack verifier"
-    SAGE_GUI="${WORK_ROOT}/sage-gui"
-    echo "==> Building sage-gui pack verifier"
-    (
-      cd "${REPO_ROOT}"
-      env CGO_ENABLED=0 GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-offline-pack-gocache}" \
-        go build -o "${SAGE_GUI}" ./cmd/sage-gui
-    ) || die "build sage-gui pack verifier"
-  fi
-
-  echo "==> Verifying ${ARCH} pack with the production offline provisioning path"
-  if ! env \
-    SAGE_HOME="${VERIFY_HOME}" \
-    HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1" \
-    ALL_PROXY="socks5://127.0.0.1:1" NO_PROXY="" \
-    "${SAGE_GUI}" models provision-offline --dir "${SOURCE_DIR}" \
-    >"${WORK_ROOT}/verify.log" 2>&1; then
-    tail -80 "${WORK_ROOT}/verify.log" >&2 || true
-    die "sage-gui rejected the source pack"
-  fi
+VERIFY_HOME="${WORK_ROOT}/verify-home"
+mkdir -p "${VERIFY_HOME}"
+if [ -n "${SAGE_GUI_BIN:-}" ]; then
+  case "${SAGE_GUI_BIN}" in
+    /*) ;;
+    *) die "SAGE_GUI_BIN must be an absolute path" ;;
+  esac
+  [ -x "${SAGE_GUI_BIN}" ] || die "SAGE_GUI_BIN is not executable: ${SAGE_GUI_BIN}"
+  SAGE_GUI=${SAGE_GUI_BIN}
 else
-  echo "==> Verifying cross-arch ${ARCH} artifact sizes and pinned SHA-256"
-  if ! python3 - "${SOURCE_DIR}" "${ARCH}" "${PINS_FILE}" <<'PY'
-import hashlib
-import json
-import os
-import sys
+  command -v go >/dev/null 2>&1 || die "Go is required to build the pack verifier"
+  SAGE_GUI="${WORK_ROOT}/sage-gui"
+  echo "==> Building sage-gui pack verifier"
+  (
+    cd "${REPO_ROOT}"
+    env CGO_ENABLED=0 GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-offline-pack-gocache}" \
+      go build -o "${SAGE_GUI}" ./cmd/sage-gui
+  ) || die "build sage-gui pack verifier"
+fi
 
-source_dir, arch, pins_file = sys.argv[1:4]
-with open(pins_file) as handle:
-    document = json.load(handle)
-if document.get("schema") != "dev.sage.native-shell.macos-offline-pack-pins/v1":
-    raise SystemExit("unsupported offline pack pins schema")
-pins = document.get("architectures", {}).get(arch)
-if not isinstance(pins, list) or not pins:
-    raise SystemExit(f"no pinned artifacts for {arch}")
-for pin in pins:
-    name = pin["name"]
-    want_size = pin["size_bytes"]
-    want_sha = pin["sha256"]
-    path = os.path.join(source_dir, name)
-    actual_size = os.path.getsize(path)
-    if actual_size != want_size:
-        raise SystemExit(f"{name}: size mismatch (got {actual_size}, expected {want_size})")
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    actual_sha = digest.hexdigest()
-    if actual_sha != want_sha:
-        raise SystemExit(f"{name}: checksum mismatch (got {actual_sha}, expected {want_sha})")
-PY
-  then
-    die "pinned artifact verification failed"
-  fi
-  echo "==> Cross-arch ${ARCH} pack: pinned bytes verified; native execution remains an Intel hardware gate"
+echo "==> Verifying ${ARCH} pack with the production offline provisioning path"
+if ! env \
+  SAGE_HOME="${VERIFY_HOME}" \
+  HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1" \
+  ALL_PROXY="socks5://127.0.0.1:1" NO_PROXY="" \
+  "${SAGE_GUI}" models provision-offline --dir "${SOURCE_DIR}" \
+  >"${WORK_ROOT}/verify.log" 2>&1; then
+  tail -80 "${WORK_ROOT}/verify.log" >&2 || true
+  die "sage-gui rejected the source pack"
 fi
 
 mkdir -p "${OUTPUT_DIR}" || die "create output directory: ${OUTPUT_DIR}"

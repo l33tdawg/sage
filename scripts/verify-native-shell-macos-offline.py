@@ -27,7 +27,7 @@ VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-offline-verification/v1"
 PREFLIGHT_SCHEMA = "dev.sage.native-shell.macos-offline/v1"
 PACK_RUNTIME_SCHEMA = "dev.sage.native-shell.macos-offline-pack-installed/v1"
 PINS_SCHEMA = "dev.sage.native-shell.macos-offline-pack-pins/v1"
-ARCHES = {"arm64", "x86_64"}
+ARCHES = {"arm64"}
 DEFAULT_MODEL_PORTS = {11434, 8082}
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"

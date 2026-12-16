@@ -119,7 +119,7 @@ class RolloutStageRecorderTest(unittest.TestCase):
             "stage-3",
             "stage-three",
             previous=stage_two,
-            architecture="x86_64",
+            architecture="arm64",
             recorded_at="2026-12-28T12:00:00Z",
         )
         self.assertEqual(code, 0, output)
@@ -132,9 +132,14 @@ class RolloutStageRecorderTest(unittest.TestCase):
         )
         self.assertEqual(
             [(stage["stage"], stage["architecture"]) for stage in stages],
-            [("stage-1", "arm64"), ("stage-2", "arm64"), ("stage-3", "x86_64")],
+            [("stage-1", "arm64"), ("stage-2", "arm64"), ("stage-3", "arm64")],
         )
         self.assertEqual(stages[2]["checks"], {check: True for check in STAGE_CHECKS})
+
+    def test_intel_architecture_is_rejected(self) -> None:
+        code, output, _ = self.invoke("stage-1", "intel", architecture="x86_64")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("invalid choice: 'x86_64'", output)
 
     def test_every_check_must_be_explicitly_recorded(self) -> None:
         code, output, _ = self.invoke(

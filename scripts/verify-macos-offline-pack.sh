@@ -2,7 +2,7 @@
 # Verify a packaged macOS offline model archive against pinned artifact bytes.
 #
 # Usage:
-#   scripts/verify-macos-offline-pack.sh [v]12.0.x <arm64|x86_64> <archive.tar.gz>
+#   scripts/verify-macos-offline-pack.sh [v]12.0.x arm64 <archive.tar.gz>
 #
 # The archive's adjacent .sha256 sidecar is verified first, then the archive is
 # read as a tar stream without extracting to disk. The script requires the exact
@@ -12,7 +12,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [v]12.0.x <arm64|x86_64> <archive.tar.gz>" >&2
+  echo "usage: $0 [v]12.0.x arm64 <archive.tar.gz>" >&2
 }
 
 die() {
@@ -37,12 +37,9 @@ if [[ ! "${VERSION}" =~ ^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?
 fi
 
 ARCH=$2
-case "${ARCH}" in
-  arm64|x86_64) ;;
-  *)
-    die "unsupported offline pack architecture: ${ARCH}"
-    ;;
-esac
+if [ "${ARCH}" != arm64 ]; then
+  die "v12 offline pack verification supports Apple Silicon arm64 only, got: ${ARCH}"
+fi
 
 ARCHIVE=$3
 [ -f "${ARCHIVE}" ] && [ ! -L "${ARCHIVE}" ] ||
@@ -74,9 +71,7 @@ pins_path = pathlib.Path(sys.argv[5])
 top = f"SAGE-Offline-Model-Pack-v{version}-macOS-{arch}"
 expected_names = [
     "ollama-darwin.tgz",
-    "llama-b9870-bin-macos-arm64.tar.gz"
-    if arch == "arm64"
-    else "llama-b9870-bin-macos-x64.tar.gz",
+    "llama-b9870-bin-macos-arm64.tar.gz",
     "nomic-embed-text.gguf",
     "bge-reranker-v2-m3-Q8_0.gguf",
 ]

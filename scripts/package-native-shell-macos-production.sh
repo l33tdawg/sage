@@ -14,7 +14,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <aarch64-apple-darwin|x86_64-apple-darwin>" >&2
+  echo "usage: $0 <aarch64-apple-darwin>" >&2
 }
 
 die() {
@@ -38,10 +38,6 @@ case "${TARGET_TRIPLE}" in
     GO_ARCH=arm64
     ARCH_LABEL=arm64
     ;;
-  x86_64-apple-darwin)
-    GO_ARCH=amd64
-    ARCH_LABEL=x86_64
-    ;;
   *)
     usage
     exit 2
@@ -51,7 +47,7 @@ esac
 EXPECTED_TEAM_ID=2N7GKZ8D8Z
 EXPECTED_IDENTIFIER=com.sage.brain
 EXPECTED_PRODUCT_NAME=SAGE
-EXPECTED_MINIMUM_MACOS=12.0
+EXPECTED_MINIMUM_MACOS=26.0
 CONFIG="${REPO_ROOT}/desktop/sage-shell/tauri.conf.json"
 OVERLAY="${REPO_ROOT}/desktop/sage-shell/tauri.production.conf.json"
 ENTITLEMENTS="${REPO_ROOT}/desktop/sage-shell/Entitlements.plist"
@@ -108,8 +104,8 @@ if base.get("productName") != "SAGE":
     raise SystemExit("production productName must be SAGE")
 if base.get("identifier") != "com.sage.brain":
     raise SystemExit("production bundle identifier must be com.sage.brain")
-if base.get("bundle", {}).get("macOS", {}).get("minimumSystemVersion") != "12.0":
-    raise SystemExit("production minimumSystemVersion must be 12.0")
+if base.get("bundle", {}).get("macOS", {}).get("minimumSystemVersion") != "26.0":
+    raise SystemExit("production minimumSystemVersion must be 26.0")
 schemes = base.get("plugins", {}).get("deep-link", {}).get("desktop", {}).get("schemes", [])
 if schemes != ["sage"]:
     raise SystemExit("production deep-link scheme must be sage")
@@ -352,7 +348,7 @@ evidence = {
     "architecture": arch,
     "version": version,
     "bundle_identifier": "com.sage.brain",
-    "minimum_macos": "12.0",
+    "minimum_macos": "26.0",
     "team_id": team,
     "shell_ui_sha256": shell_ui_sha256,
     "shell_artifact": record(dmg, dmg.name, "com.sage.brain"),

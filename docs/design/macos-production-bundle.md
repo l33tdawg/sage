@@ -2,7 +2,7 @@
 
 **Status:** Frozen for v12 qualification; distribution remains gated by the
 evidence in [`native-shell-quality-gates.md`](../native-shell-quality-gates.md)
-**Date:** 2026-12-15
+**Date:** 2026-12-17
 **Scope:** the first distributed macOS native shell and its update path
 
 ## Decision
@@ -17,9 +17,9 @@ users already have:
 | Display name | `SAGE` |
 | Main executable | `Contents/MacOS/sage-shell` |
 | Deep-link scheme | `sage` |
-| Minimum macOS | `12.0` |
-| Architectures | separate thin `arm64` and `x86_64` DMGs |
-| DMG names | `SAGE-v<version>-macOS-arm64.dmg`, `SAGE-v<version>-macOS-x86_64.dmg` |
+| Minimum macOS | `26.0` |
+| Architecture | thin `arm64` DMG for Apple Silicon only |
+| DMG name | `SAGE-v<version>-macOS-arm64.dmg` |
 | User data | `${SAGE_HOME}`, normally `~/.sage`; unchanged |
 
 Keeping `SAGE.app` and `com.sage.brain` preserves the installed path,
@@ -27,12 +27,12 @@ LaunchServices identity, login-item target, and user data location. The Tauri
 shell replaces the Swift tray as the application executable; it does not run
 alongside it.
 
-macOS 12.0 is the supported floor. It matches the existing macOS installer's
-Swift deployment target and the WebKit behavior the shell relies on. Intel
-remains a supported v12 architecture because existing Intel users must not be
-stranded by the transition. Native Intel hardware qualification is still
-required: an `x86_64` build executed under Rosetta is rehearsal evidence, not a
-native Intel pass.
+macOS 26.0 is the supported floor for v12, on Apple Silicon (`arm64`) hardware
+that can upgrade to macOS 28. Apple's Intel/Rosetta support ends with macOS 28,
+so v12 does not build, package, distribute, or qualify an `x86_64` candidate.
+Intel Macs and Apple Silicon Macs that cannot upgrade to macOS 26 remain on
+v11, which continues to receive bug fixes and security updates. A Rosetta
+rehearsal is never v12 release evidence.
 
 The preview build retains `SAGE Native Preview` and
 `com.sage.native-preview` until the signed-candidate promotion is approved.
@@ -105,11 +105,12 @@ bundle while the legacy tray is still running. That combination would leave
 the old tray supervising a removed executable path and could prevent
 LaunchServices from opening the new application.
 
-The supported entry path for existing v11 users, on both Apple Silicon and
-Intel, is:
+The supported v12 entry path is for existing v11 users on Apple Silicon
+hardware that can upgrade to macOS 28, after upgrading to macOS 26 or later.
+Intel Macs and older macOS releases stay on the supported v11 bug-fix path:
 
 1. Fully quit the running v11 SAGE app so both its tray and owned daemon exit.
-2. Download the signed, notarized v12 DMG for the Mac's CPU architecture.
+2. Download the signed, notarized Apple Silicon `arm64` v12 DMG.
 3. Verify its signature and notarization ticket, then drag `SAGE.app` to
    Applications and replace the v11 copy.
 4. Open `SAGE.app`; it launches the bundled v12 daemon against the unchanged
@@ -122,35 +123,36 @@ absent; the operator uses the signed-DMG path above.
 
 An automatic v11-to-v12 in-app bridge is a separate release deliverable. It
 must carry the layout-aware updater, a handoff that retires the legacy tray,
-failure/rollback tests, and a signed qualification on both architectures. This
+failure/rollback tests, and a signed qualification on Apple Silicon. This
 contract does not treat a bridge as delivered.
 
 [`scripts/package-native-shell-macos-production.sh`](../../scripts/package-native-shell-macos-production.sh)
-is the production candidate packager. It requires a Developer ID Application
-identity for team `2N7GKZ8D8Z`, builds the shell with the production Tauri
+is the production candidate packager. It accepts only `aarch64-apple-darwin`
+and requires a Developer ID Application identity for team `2N7GKZ8D8Z`, builds
+the shell with the production Tauri
 overlay, embeds the separately signed update helper, signs the bundle and both
 nested executables, notarizes and staples the DMG, assesses the installed copy
 with Gatekeeper, compares byte manifests and file modes across the built app,
-mounted DMG app, and writable installed copy, and writes per-architecture
+mounted DMG app, and writable installed copy, and writes arm64
 evidence and checksums. The evidence records SHA-256 values for the exact three
 shell recovery UI assets embedded in `sage-shell`; the promotion verifier binds
 both accessibility axe reports to that build inventory as well as the signed
-shell, daemon, and DMG hashes. Its mock contract test exercises both `arm64`
-and `x86_64` packaging paths without claiming real signing or notarization
+shell, daemon, and DMG hashes. Its mock contract test exercises the `arm64`
+packaging path and rejects `x86_64` without claiming real signing or notarization
 evidence.
 The packager invokes Tauri with Cargo `--locked`; ordinary, production-overlay,
 and release evidence package builds enforce the same flag, so a stale Cargo
 lockfile fails instead of being rewritten during a build.
 Ordinary macOS native CI also builds and verifies the real production Tauri
-overlay for both architectures, then restores the preview bundle before upload;
+overlay for arm64, then restores the preview bundle before upload;
 this is compile/layout coverage, not signing or candidate acceptance.
 
 [`.github/workflows/native-shell-production.yml`](../../.github/workflows/native-shell-production.yml)
-is the manual, protected-environment workflow that runs that packager on
-native Apple Silicon and Intel GitHub runners. It validates an exact v12.0.x
+is the manual, protected-environment workflow that runs that packager on a
+native Apple Silicon GitHub runner. It validates an exact v12.0.x
 tag and refuses unless the workflow dispatch ref, `GITHUB_SHA`, and checked-out
 commit all identify that exact tag commit. It imports the Developer ID
-certificate into an ephemeral keychain, builds and verifies both signed DMGs,
+certificate into an ephemeral keychain, builds and verifies the signed arm64 DMG,
 generates an SBOM, runs the installed lifecycle smoke against each exact signed
 DMG on its native runner, uploads the private candidate and
 `native-shell-runtime-<arch>-<release-tag>` evidence artifacts, and never
@@ -159,10 +161,10 @@ publishes or promotes a release.
 The runtime smoke writes `runtime-result.json` only after its full install,
 relaunch, uninstall, reinstall, and rollback sequence passes.
 [`scripts/verify-native-shell-macos-promotion.py`](../../scripts/verify-native-shell-macos-promotion.py)
-cross-checks both architectures' signed candidate evidence against those
+cross-checks the arm64 signed candidate evidence against those
 runtime receipts, including exact DMG, shell, daemon, and embedded recovery UI
-asset SHA-256 values and native host architecture, and requires each
-architecture's CycloneDX SBOM to identify `sage-shell` at the same version. A
+asset SHA-256 values and native host architecture, and requires the arm64
+CycloneDX SBOM to identify `sage-shell` at the same version. A
 missing receipt or SBOM,
 Rosetta-translated runtime, mismatched hash/version, wrong team, incomplete
 verification, failed nine-budget performance qualification, or failed offline
@@ -175,9 +177,8 @@ tag reachable from `main`, and checks that the candidate and runtime runs are
 successful production-workflow dispatches at the exact tag commit. It also
 requires the performance, offline, and accessibility run IDs to identify
 successful manual runs of the qualification packaging workflow from protected
-`main`. It downloads the two
-private signed candidates from the candidate run and the installed-runtime
-evidence artifacts for arm64 and x86_64 from the qualification run, plus the
+`main`. It downloads the arm64 private signed candidate from the candidate run
+and its installed-runtime evidence artifact from the qualification run, plus the
 nine-budget performance qualification artifact from the named real-GPU Mac and
 the offline qualification artifact from the isolated clean-profile run, plus
 the accessibility qualification artifact, then calls
@@ -282,12 +283,9 @@ and deployment restrictions for the `main` branch and `v12.0.*` tags.
 
 ## Required acceptance
 
-The contract is qualified only when the exact signed candidates have evidence
-for both supported architectures, the nine-budget performance qualification
-passes against one declared native architecture's exact candidate, and the
-offline-pack qualification passes against one declared native architecture's
-exact candidate, and the accessibility qualification passes against one
-declared native architecture's exact candidate:
+The contract is qualified only when the exact signed Apple Silicon `arm64`
+candidate has complete evidence, and the nine-budget performance, offline-pack,
+and accessibility qualifications all bind to that exact candidate:
 
 - fresh install, Gatekeeper launch, and first-run data creation;
 - existing v11 data opened by v12 with the same chain, agents, tasks, memories,
@@ -296,42 +294,41 @@ declared native architecture's exact candidate:
 - refusal before mutation for mixed layouts and for an unbridged
   v11-to-v12 in-app swap;
 - one daemon only, with the exact daemon and helper signatures recorded;
-- native Intel execution, not Rosetta-translated rehearsal.
+- native Apple Silicon execution, with no `x86_64`, Rosetta-translated, or
+  Intel candidate in the v12 release.
 - three complete passing performance runs on a named real-GPU Mac covering all
   nine budgets, with raw samples, a recorded baseline or explicit
   missing-baseline reason, and explicit dispositions for any >10% regression.
 - isolated clean-profile onboarding, local-pack provisioning, embedding,
   reranking, recall, supervised restart and artifact-loss repair with kernel
   egress denial, zero external/default-port sockets, WebKit content-rule
-  confinement on macOS 12+, proxy confinement on macOS 14+, attributed WebKit
+  confinement on macOS 26+, proxy confinement on macOS 14+, attributed WebKit
   XPC observation and exact pinned pack artifacts.
 - zero critical/serious/unresolved automated axe findings across standard and
   high-contrast shell/browser surfaces, native AX install and reinstall
   transcripts, and a named human VoiceOver/keyboard attestation covering all
   required surfaces, checks and retests.
 
-Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals, a
-production-layout `x86_64` rehearsal under Rosetta, and one Developer
-ID-signed-only arm64 `12.0.0-rc.1` layout/helper/lifecycle rehearsal plus a
-clean production-profile signed-only `x86_64` rehearsal under Rosetta from
-`789bec4d`. A disposable Developer ID-signed-only arm64 `12.0.0-rc.1` candidate
+Current evidence records unsigned arm64 12.0.0 lifecycle rehearsals and
+Developer ID-signed-only arm64 `12.0.0-rc.1` layout/helper/lifecycle
+rehearsals. Historical `x86_64` rehearsals under Rosetta and the pre-cutoff
+macOS 12 minimum no longer count toward v12 qualification. A disposable
+Developer ID-signed-only arm64 `12.0.0-rc.1` candidate
 from `96a79e6d` with a temporary bundle identifier also passed a direct
 LaunchServices rehearsal covering cold-start and warm deep links, agent-scoped
 Search including replacement of an active filter, invalid-route refusal,
 repeated-launch focus, and route restoration after supervised daemon restart;
 see
 [`native-shell-quality-gates.md`](../native-shell-quality-gates.md).
-The matching signed-only `x86_64` candidate from the same source passed that
-LaunchServices matrix under Rosetta; native Intel remains open.
-Current-head `ce6d9424` was subsequently rebuilt with the production overlay
-and Developer ID-signed for both `arm64` and `x86_64` in a disposable clone;
-strict app, leaf, DMG, and mounted-copy verification plus byte parity passed on
-both, while the temporary identifier remains unnotarized and unreleased.
+Current-head `ce6d9424` was also rebuilt with the production overlay and
+Developer ID-signed for `arm64` in a disposable clone; strict app, leaf, DMG,
+and mounted-copy verification plus byte parity passed, while the temporary
+identifier remains unnotarized and unreleased.
 None of these signed-only rehearsals is notarized or stapled, and all are
 rejected by Gatekeeper as `Unnotarized Developer ID`, so they do not satisfy
 installed Gatekeeper acceptance. The fully signed and notarized
-per-architecture candidate, production-identity gatekeeper launch,
-current-updater acceptance on both CPUs, native Intel hardware, and
+arm64 candidate built against the macOS 26 floor, production-identity
+Gatekeeper launch, current-updater acceptance on Apple Silicon, and
 tray-to-shell migration remain open.
 
 A signed-only arm64 rehearsal also exercised the production pending-update and
@@ -345,6 +342,6 @@ signed helper's failed-start automatic rollback-and-relaunch branch and the
 Gatekeeper-accepted installed updater path remain open.
 The three signed filesystem and helper-startup tests were rerun successfully on
 current-head `d8509a5c` with fresh rc.1/rc.2 signed-only apps; that refreshes
-the same scope without changing the notarization, automatic failed-start
-relaunch, native Intel, or installed-updater limits. The same three tests also
-passed with `x86_64` signed apps and an x86_64 test binary under Rosetta.
+the same scope without changing the arm64 notarization, automatic failed-start
+relaunch, or installed-updater limits. Historical translated `x86_64`
+rehearsals do not qualify v12 under the Apple Silicon-only policy.

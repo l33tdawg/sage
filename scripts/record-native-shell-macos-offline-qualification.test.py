@@ -48,7 +48,7 @@ def candidate_evidence(
         "architecture": arch,
         "target": "aarch64-apple-darwin" if arch == "arm64" else "x86_64-apple-darwin",
         "bundle_identifier": "com.sage.brain",
-        "minimum_macos": "12.0",
+        "minimum_macos": "26.0",
         "team_id": "2N7GKZ8D8Z",
         "shell_executable": {"sha256": shell_sha},
         "bundled_daemon": {"sha256": daemon_sha},

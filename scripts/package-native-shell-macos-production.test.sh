@@ -22,8 +22,6 @@ ATTACH_COUNT="${FIXTURE}/attach-attempts.count"
 OUTPUT_ROOT="${FIXTURE}/output"
 TEMPLATE_DAEMON="${FIXTURE}/template-daemon"
 TEMPLATE_SHELL="${FIXTURE}/template-shell"
-TEMPLATE_DAEMON_X86="${FIXTURE}/template-daemon-amd64"
-TEMPLATE_SHELL_X86="${FIXTURE}/template-shell-amd64"
 mkdir -p \
   "${FIXTURE}/scripts" \
   "${FIXTURE}/desktop/sage-shell/ui" \
@@ -77,14 +75,6 @@ env CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
   GOCACHE="${FIXTURE}/gocache" \
   GOPATH="${FIXTURE}/gopath" \
   go build -o "${TEMPLATE_SHELL}" "${FIXTURE}/shell.go"
-env CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 \
-  GOCACHE="${FIXTURE}/gocache" \
-  GOPATH="${FIXTURE}/gopath" \
-  go build -ldflags "-X main.version=12.0.0-rc.1" -o "${TEMPLATE_DAEMON_X86}" "${FIXTURE}/daemon.go"
-env CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 \
-  GOCACHE="${FIXTURE}/gocache" \
-  GOPATH="${FIXTURE}/gopath" \
-  go build -o "${TEMPLATE_SHELL_X86}" "${FIXTURE}/shell.go"
 
 cat > "${STAGER}" <<'SH'
 #!/usr/bin/env bash
@@ -317,7 +307,7 @@ assert evidence["target"] == "aarch64-apple-darwin"
 assert evidence["architecture"] == "arm64"
 assert evidence["version"] == "12.0.0-rc.1"
 assert evidence["bundle_identifier"] == "com.sage.brain"
-assert evidence["minimum_macos"] == "12.0"
+assert evidence["minimum_macos"] == "26.0"
 assert evidence["team_id"] == "2N7GKZ8D8Z"
 assert evidence["shell_artifact"]["package_path"] == dmg_name
 assert evidence["bundled_daemon"]["identifier"] == "sage-gui"
@@ -354,27 +344,12 @@ if SAGE_TEST_CORRUPT_ATTACH=1 run_package aarch64-apple-darwin "${TEMPLATE_DAEMO
 fi
 grep -Fq 'DMG contents differ from the signed app' "${FIXTURE}/corrupt-dmg.stderr"
 
-run_package x86_64-apple-darwin "${TEMPLATE_DAEMON_X86}" "${TEMPLATE_SHELL_X86}"
-X86_OUTPUT="${OUTPUT_ROOT}/v12.0.0-rc.1/x86_64"
-X86_DMG="SAGE-v12.0.0-rc.1-macOS-x86_64.dmg"
-test -s "${X86_OUTPUT}/${X86_DMG}"
-test -s "${X86_OUTPUT}/production-evidence.json"
-test -s "${X86_OUTPUT}/release-pair-dmg.json"
-python3 - "${X86_OUTPUT}" "${X86_DMG}" "${FIXTURE}/desktop/sage-shell/ui" <<'PY'
-import hashlib, json, pathlib, sys
-out = pathlib.Path(sys.argv[1])
-ui = pathlib.Path(sys.argv[3])
-evidence = json.loads((out / "production-evidence.json").read_text())
-assert evidence["target"] == "x86_64-apple-darwin"
-assert evidence["architecture"] == "x86_64"
-assert evidence["shell_artifact"]["package_path"] == sys.argv[2]
-assert evidence["shell_ui_sha256"] == {
-    path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-    for path in sorted(ui.iterdir())
-}
-pair = json.loads((out / "release-pair-dmg.json").read_text())
-assert pair["target"] == "x86_64-apple-darwin"
-assert pair["bundled_daemon"]["sha256"] == evidence["bundled_daemon"]["sha256"]
-PY
+if run_package x86_64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
+  >"${FIXTURE}/x86.stdout" 2>"${FIXTURE}/x86.stderr"; then
+  echo "v12 production packager accepted Intel x86_64" >&2
+  exit 1
+fi
+grep -Fq 'usage: ' "${FIXTURE}/x86.stderr"
+test ! -e "${OUTPUT_ROOT}/v12.0.0-rc.1/x86_64"
 
 echo "native-shell production macOS packaging tests passed"

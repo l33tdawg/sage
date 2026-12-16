@@ -337,8 +337,12 @@ test('native daemon staging rejects unsupported pairs before replacing resources
     assert.equal(readFileSync(resource, 'utf8').trim(), version);
   }
   assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
-  stage('v12.0.0-rc.1', 0, 'x86_64-apple-darwin');
+  stage('v12.0.0-rc.1', 2, 'x86_64-apple-darwin');
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
+  stage('v11.26.1', 0, 'x86_64-apple-darwin');
   assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/amd64');
+  stage('v12.0.0-rc.1', 0);
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
   for (const version of ['11.27.0', '12.0.0-rc.2', '12.0.0', '12.1.0', '12.0.01']) {
     stage(version, 2);
     assert.equal(readFileSync(resource, 'utf8').trim(), 'v12.0.0-rc.1');
@@ -387,10 +391,7 @@ test('native shell evidence is version-locked, private, and cannot promote an un
     nativeShellWorkflow,
     /- os: macos-15\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/,
   );
-  assert.match(
-    nativeShellWorkflow,
-    /- os: macos-15-intel\n\s+host-arch: x86_64\n\s+rust-target: x86_64-apple-darwin/,
-  );
+  assert.doesNotMatch(nativeShellWorkflow, /macos-15-intel|x86_64-apple-darwin/);
   assert.match(nativeShellWorkflow, /uname -m.*matrix\.host-arch/);
   assert.doesNotMatch(workflow, /macos-14/);
   assert.doesNotMatch(nativeShellWorkflow, /macos-14/);
@@ -482,13 +483,13 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(productionRelease, /name: native-shell-macos-promotion-verification-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
   assert.match(productionRelease, /name: native-shell-macos-production-rollout-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
   assert.match(productionRelease, /name: native-shell-production-arm64-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
-  assert.match(productionRelease, /name: native-shell-production-x86_64-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
+  assert.doesNotMatch(productionRelease, /x86_64/i);
   assert.match(productionRelease, /\.head_sha == \$sha/);
   assert.match(productionRelease, /verify-native-shell-macos-release-handoff\.py/);
   assert.match(productionRelease, /--promotion-run-id "\$\{PROMOTION_RUN_ID\}"/);
   assert.match(productionRelease, /--rollout-run-id "\$\{ROLLOUT_RUN_ID\}"/);
   assert.match(productionRelease, /name: release-assets-macos-arm64/);
-  assert.match(productionRelease, /name: release-assets-macos-x86_64/);
+  assert.doesNotMatch(productionRelease, /release-assets-macos-x86_64/);
   assert.match(productionRelease, /name: release-evidence-native-shell-production/);
 
   assertNeeds('publication-gate', [
@@ -506,6 +507,8 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(publication, /staged\/release-evidence-native-shell-production\/handoff-verification\.json/);
   assert.match(publication, /ordered_production_rollout_passed == true/);
   assert.match(publication, /cmp -s "\$\{versioned\}" "\$\{stable\}"/);
+  assert.match(publication, /test ! -e staged\/release-assets-macos-x86_64/);
+  assert.match(publication, /\(\(\.architectures \| keys \| sort\) == \["arm64"\]\)/);
   // The publication gate must not verify Linux evidence that is never produced:
   // a missing linux-x64 artifact would fail the gate on a missing file.
   assert.doesNotMatch(publication, /native-shell-release-pair-deb\.json/);

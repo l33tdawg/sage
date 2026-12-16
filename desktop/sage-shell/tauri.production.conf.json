@@ -4,7 +4,7 @@
   "identifier": "com.sage.brain",
   "bundle": {
     "macOS": {
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "26.0"
     }
   }
 }

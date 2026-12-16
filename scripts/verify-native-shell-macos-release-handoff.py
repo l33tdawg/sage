@@ -122,7 +122,7 @@ def main() -> int:
         evidence.write_json(handoff_path, handoff)
         print(
             f"macOS production release handoff verified for SAGE {receipt_info['version']}: "
-            f"arm64 and x86_64 signed candidates, promotion run {promotion_run_id}, "
+            f"arm64 Apple Silicon signed candidate, promotion run {promotion_run_id}, "
             f"ordered rollout run {rollout_run_id}"
         )
         return 0
