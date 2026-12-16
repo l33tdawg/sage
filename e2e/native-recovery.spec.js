@@ -44,14 +44,24 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
     await expect(page).toHaveTitle(title + " · SAGE");
     if (state === "slow-start" || state === "unavailable")
       await expect(page.locator("#" + state)).toContainText("Don’t start a second copy.");
+    if (state === "unavailable")
+      await expect(page.locator("#" + state)).toContainText(
+        "quit this app and open it again once",
+      );
+    if (state === "exhausted")
+      await expect(page.locator("#" + state)).toContainText(
+        "quit and reopen it once to try again",
+      );
     if (state === "version-mismatch") {
       await expect(page.locator("#version-mismatch")).toContainText("Don’t start a second copy");
       await expect(page.locator("#version-mismatch")).toContainText("ask them for the matching app");
       await expect(page.locator("#support")).toBeHidden();
     }
-    if (state === "unavailable") {
-      await expect(page.getByText(/SAGE is running outside this app/)).toBeVisible();
-    }
+    // The v12 native shell has no custom Dock menu. Recovery copy must describe
+    // the Tauri app's actual lifecycle rather than the retired Swift Dock app.
+    await expect(page.locator("main")).not.toContainText(
+      /right-click the SAGE icon|Start SAGE|Stop SAGE|Show Log|Quit Dock App Only|SAGE is running outside this app/,
+    );
     await expect(page.locator("details[open], input, a:visible")).toHaveCount(
       0,
     );
@@ -107,7 +117,12 @@ test("a supplied browser option is visible only on the compatibility page", asyn
     location.hash = "locked";
   });
   await expect(link).toHaveCount(0);
-  await expect(page.getByText(/On a Mac with SAGE in the Dock/)).toBeVisible();
+  await expect(page.locator("#locked")).toContainText(
+    "enter your vault passphrase on the SAGE is Encrypted screen",
+  );
+  await expect(page.locator("#locked")).toContainText(
+    "quit and reopen the SAGE app once",
+  );
 });
 
 test("increased contrast uses explicit light and dark recovery palettes", async ({

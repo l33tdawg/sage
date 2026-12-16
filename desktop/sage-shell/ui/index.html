@@ -31,8 +31,7 @@
       <section class="state" id="unavailable" aria-labelledby="unavailable-title">
         <h1 id="unavailable-title" tabindex="-1">Waiting for SAGE to reconnect</h1>
         <p>This window can’t reach your SAGE. Leave it open to reconnect automatically.</p>
-        <p>On a Mac, right-click the SAGE icon in the Dock. Choose <strong>Start SAGE</strong> once if available. If you see <strong>Stop SAGE</strong> or <strong>Restarting SAGE…</strong>, wait for this window to reconnect.</p>
-        <p>If the menu says <strong>SAGE is running outside this app</strong>, check the app that started SAGE. Don’t start a second copy.</p>
+        <p>If you opened SAGE to start it, quit this app and open it again once. If another app or service manages SAGE, check that app instead. Don’t start a second copy.</p>
       </section>
 
       <section class="state" id="retrying" aria-labelledby="retrying-title">
@@ -46,15 +45,16 @@
 
       <section class="state" id="exhausted" aria-labelledby="exhausted-title">
         <h1 id="exhausted-title" tabindex="-1">SAGE keeps stopping</h1>
-        <p>We’ve stopped trying to restart SAGE after three retries. Check the startup messages below or ask your administrator for help. This window can still reconnect if SAGE comes back online.</p>
+        <p>We’ve stopped trying to restart SAGE after three retries. Check the startup messages below or ask your administrator for help. If this app starts SAGE, quit and reopen it once to try again.</p>
+        <p>This window will still reconnect automatically if SAGE comes back online.</p>
       </section>
 
       <section class="state" id="locked" aria-labelledby="locked-title">
         <h1 id="locked-title" tabindex="-1">Your memory vault is locked</h1>
-        <p>Your memories stay encrypted. Unlock them in your usual CEREBRUM dashboard. This recovery window never asks for a passphrase.</p>
+        <p>Your memories stay encrypted. Open CEREBRUM and enter your vault passphrase on the <strong>SAGE is Encrypted</strong> screen. This recovery window never asks for a passphrase.</p>
         <ol>
-          <li>On a Mac with SAGE in the Dock, right-click the SAGE icon and choose <strong>Open CEREBRUM</strong>. Otherwise, use your usual dashboard bookmark.</li>
-          <li>On the <strong>SAGE is Encrypted</strong> screen, enter your vault passphrase and choose <strong>Unlock</strong>.</li>
+          <li>If SAGE is running and the encrypted screen isn’t visible, quit and reopen the SAGE app once.</li>
+          <li>If another app or service manages SAGE, open its CEREBRUM dashboard instead.</li>
         </ol>
         <details>
           <summary>What if I forgot my passphrase?</summary>
@@ -96,7 +96,7 @@
           <p>If this app normally starts SAGE, close and reopen it once. If you use a managed SAGE, contact your administrator instead.</p>
           <p>Tell support which heading you see above and when it appeared. Don’t send passwords, recovery keys or unedited logs.</p>
           <p>On a Mac, choose <strong>Go → Go to Folder…</strong> in Finder and enter <code>~/.sage/logs</code>. Open <code>sage.log</code> to review recent startup messages.</p>
-          <p>For a custom data folder, this app’s log is at <code>$SAGE_HOME/logs/sage.log</code>. If the Dock app starts SAGE, use its <strong>Show Log</strong> menu instead.</p>
+          <p>For a custom data folder, this app’s log is at <code>$SAGE_HOME/logs/sage.log</code>.</p>
         </details>
       </aside>
     </main>

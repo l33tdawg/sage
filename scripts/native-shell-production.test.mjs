@@ -50,6 +50,17 @@ test('preview identity stays isolated from the production macOS overlay', () => 
   assert.doesNotMatch(recoveryHtml, /SAGE Native Preview|this preview|the preview’s/);
 });
 
+test('native recovery guidance describes the Tauri shell, not the retired Dock app', () => {
+  assert.match(recoveryHtml, /If you opened SAGE to start it, quit this app and open it again once/);
+  assert.match(recoveryHtml, /enter your vault passphrase on the <strong>SAGE is Encrypted<\/strong> screen/);
+  assert.match(recoveryHtml, /If this app starts SAGE, quit and reopen it once to try again/);
+  assert.match(recoveryHtml, /For a custom data folder, this app’s log is at/);
+  assert.doesNotMatch(
+    recoveryHtml,
+    /right-click the SAGE icon|Start SAGE|Stop SAGE|Show Log|Quit Dock App Only|SAGE is running outside this app/,
+  );
+});
+
 test('production overlay matches the frozen macOS bundle contract', () => {
   assert.match(contract, /\| Mounted application \| `SAGE\.app` \|/);
   assert.match(contract, /\| Bundle identifier \| `com\.sage\.brain` \|/);
