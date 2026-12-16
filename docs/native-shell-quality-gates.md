@@ -1765,18 +1765,32 @@ gap over one second. The same daemon PID and generation must be renderable at
 the end. This is a bounded observation window, not a WebKit readiness signal;
 it cannot prove that the dashboard is interactive.
 
-Before starting that timed sustained window, the harness runs one untimed `ps`
-scan to warm the process lister. On Intel native-shell run `49802933924`, the
-first timestamped interval alone was 1.333 seconds while every later interval
-was at most 0.729 seconds (77 samples over 30.082 seconds). The evaluator's
-strict coverage, sample-count and <=1 second gap assertions are unchanged;
-the warmup keeps the cold-start scan outside the measured cadence.
-On the warm Intel rerun `49806925574`, the sustained window recorded 73 samples
-over 30.016 seconds with a **0.828-second** maximum gap, shell RSS p95
-46,284 KiB and diagnostic idle CPU p95 1.00%; all five jobs in the matrix
-passed. Hosted-runner CPU remains diagnostic-only; the named baseline Mac still
-owns the enforced 1% idle budget and the signed-candidate nine-budget
-qualification.
+Before starting that timed sustained window, the harness warms both `pgrep`
+and targeted `ps` lookups. The sampler discovers candidate PIDs with
+`pgrep -x <shell-basename> <daemon-basename>`, then reads only those PIDs with
+`ps -p <comma-separated-pids> -o pid=,ppid=,rss=,%cpu=,comm=`. It still filters
+to exact absolute executable paths, so duplicate shell processes are all
+counted and same-name binaries at another path are excluded. This replaced a
+full `ps -Ao` scan every iteration, which on Intel run `49860556599` produced 69
+samples over 29.852 seconds with a 1.234-second maximum gap while the shell
+metrics were healthy. The evaluator's strict coverage, sample-count and <=1
+second gap assertions are unchanged.
+
+On native-shell run
+[`49875641299`](https://github.com/l33tdawg/sage/actions/runs/49875641299) at
+`e4c2c4db`, all five jobs passed. On arm64, the 12-second `after_ready` window
+recorded 48 samples over 11.599 seconds (0.407-second maximum gap, 72,320 KiB
+shell RSS p95, 4.2% diagnostic CPU p95); the sustained window recorded **123
+samples over 30.066 seconds** with a **0.375-second** maximum gap, **72,144 KiB**
+shell RSS p95 and **0.5%** diagnostic idle CPU p95. On native Intel,
+`after_ready` recorded 45 samples over 12.041 seconds (0.347-second maximum gap,
+46,628 KiB shell RSS p95, 9.8% diagnostic CPU p95); the sustained window
+recorded **101 samples over 30.137 seconds** with a **0.731-second** maximum
+gap, **46,540 KiB** shell RSS p95 and **0.6%** diagnostic idle CPU p95. Every
+sample had one shell process. Hosted-runner CPU remains diagnostic-only; the
+named baseline Mac still owns the enforced 1% idle budget and the
+signed-candidate nine-budget qualification. Raw values:
+[`mac-performance-sampler-ci-e4c2c4db.json`](../desktop/cerebrum-v12/mac-performance-sampler-ci-e4c2c4db.json).
 
 **Continuous-sampler floor (December 16, 2026).** On the GitHub
 `macos-15-intel` runner after the `09f887e1` cadence fix, the 12-second
