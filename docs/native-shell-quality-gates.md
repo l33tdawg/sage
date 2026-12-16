@@ -2059,6 +2059,19 @@ arm64 and for the `x86_64` test binary under Rosetta. This closes the
 recovery-owner PID-reuse defect; it does not substitute for signed installed
 Gatekeeper update/rollback acceptance on both CPUs.
 
+**Native owned-child PID reuse guard (December 16, 2026).** Commit `377e7d99`
+changes shell supervision to retain the `Child` handle and cache its exit
+status until observed instead of reaping it asynchronously while a raw PID
+remains available for a later signal. The macOS full-backup stop path now
+checks that retained child before sending `SIGTERM` or `SIGKILL`, and a
+relinquished owner is detached with a reaper thread without any further
+signaling. A regression test represents an already-observed exit whose PID now
+belongs to an unrelated live process; `stop_owned_for_backup` reports the clean
+exit and leaves the unrelated process running. `cargo fmt --check`, Clippy with
+warnings denied, and all 44 Rust shell tests pass. This closes the backup-path
+PID-reuse hazard in local unit evidence; installed signed backup acceptance
+and the full v12/05 lifecycle gate remain open.
+
 The initial macOS candidate POC selected Tauri at 142,544 KiB settled RSS with
 a 14,586,400-byte executable. The promoted attach/recovery foundation then
 built to 3,847,408 bytes and measured 128,448 KiB RSS. These are selection and
