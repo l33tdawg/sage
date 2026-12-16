@@ -138,6 +138,9 @@ both accessibility axe reports to that build inventory as well as the signed
 shell, daemon, and DMG hashes. Its mock contract test exercises both `arm64`
 and `x86_64` packaging paths without claiming real signing or notarization
 evidence.
+Ordinary macOS native CI also builds and verifies the real production Tauri
+overlay for both architectures, then restores the preview bundle before upload;
+this is compile/layout coverage, not signing or candidate acceptance.
 
 [`.github/workflows/native-shell-production.yml`](../../.github/workflows/native-shell-production.yml)
 is the manual, protected-environment workflow that runs that packager on

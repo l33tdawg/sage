@@ -43,6 +43,9 @@ build. Those checks emit a machine-readable release-pair record beside
 the package with the target, build version, packaged shell artifact size/hash,
 and bundled daemon path/size/hash. They establish the foundation; unsigned CI
 artifacts and their records are not release evidence.
+Each macOS job also builds the real `tauri.production.conf.json` overlay as
+`SAGE.app`, verifies its production identity, minimum OS and single bundled
+daemon, then restores the preview bundle before artifact upload.
 
 For macOS, run `scripts/verify-native-shell-bundle.sh` from the checkout
 that built the package. For both the app and the mounted DMG it checks the
@@ -2214,6 +2217,29 @@ values:
 [`mac-recovery-matrix-ci-a5f93188.json`](../desktop/cerebrum-v12/mac-recovery-matrix-ci-a5f93188.json).
 This is permanent disposable-app regression coverage, not installed signed
 pair, physical Dock icon, VoiceOver or production-host rollout.
+
+**Production-overlay build in native CI (December 16, 2026).** Commit
+`b29e614f` adds a macOS-only step after the preview runtime checks in
+`native-shell.yml`. It moves the verified preview bundle aside, runs
+`cargo tauri build --ci --no-sign --bundles app` with
+`desktop/sage-shell/tauri.production.conf.json` for the job's native
+architecture, copies the resulting `SAGE.app` to an isolated verification root,
+runs `verify-native-shell-bundle.sh` with that overlay, and restores the preview
+bundle only after asserting that no production `SAGE.app` remains for upload.
+
+Native-shell run
+[`49884853740`](https://github.com/l33tdawg/sage/actions/runs/49884853740) on
+`b29e614f` completed **5/5 jobs** on attempt 2. Attempt 1 passed Linux, Windows,
+the contract gate, the full Intel job including this new step, but arm64's
+`handoff` recovery showed help at 2,362 ms against the unchanged 2,000 ms gate
+during a 3–4× hosted-runner slowdown. With no shell or threshold change, a
+failed-only arm64 rerun passed all sixteen scenarios—`handoff` at 556 ms and a
+maximum non-stop `lossToHelpMs` of 885 ms—then built and verified the arm64
+production overlay. Intel built and verified the production overlay independently
+in the original run. Raw timings, daemon hashes, and attempt history:
+[`mac-production-overlay-ci-b29e614f.json`](../desktop/cerebrum-v12/mac-production-overlay-ci-b29e614f.json).
+This is continuous unsigned compile/layout coverage, not signing, notarization,
+Gatekeeper install, installed runtime acceptance or a v12 release candidate.
 
 On December 16, the detached macOS update helper was hardened to bind its
 watch to the updater's kernel start identity as well as its numeric PID.
