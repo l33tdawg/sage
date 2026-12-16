@@ -10,6 +10,14 @@ on:
         description: Existing immutable release tag to resume
         required: true
         type: string
+      native_shell_promotion_run_id:
+        description: Successful native-shell-promotion run ID for v12 production distribution
+        required: false
+        type: string
+      native_shell_rollout_run_id:
+        description: Successful stage-3 ordered production-rollout run ID for v12 distribution
+        required: false
+        type: string
 
 # The newest tag may be re-run to finish a failed publication step, but release
 # writers for different tags must never race each other for the mutable
@@ -30,6 +38,10 @@ concurrency:
 #      including writable-copy, launch, Team ID, and stapling checks;
 #   3. publish immutable package versions, promote mutable latest pointers, and
 #      publish the already-verified GitHub draft without a human approval gate.
+#      For v12 production native distribution, tag pushes are held at metadata;
+#      a protected workflow_dispatch from main must supply verified promotion
+#      and ordered rollout run IDs so native-shell-production-release can stage
+#      the exact signed SAGE.app DMGs before draft verification and publication.
 # A failed public step can therefore be resumed without rebuilding or racing a
 # second publisher, and the GitHub release plus mutable Docker `latest` pointer
 # remain hidden until the immutable versioned channels have succeeded.
@@ -50,6 +62,10 @@ jobs:
       native_shell_version: ${{ steps.metadata.outputs.native_shell_version }}
       native_shell_release_class: ${{ steps.metadata.outputs.native_shell_release_class }}
       native_shell_required: ${{ steps.metadata.outputs.native_shell_required }}
+      native_shell_preview_evidence: ${{ steps.metadata.outputs.native_shell_preview_evidence }}
+      native_shell_production_required: ${{ steps.metadata.outputs.native_shell_production_required }}
+      native_shell_promotion_run_id: ${{ steps.metadata.outputs.native_shell_promotion_run_id }}
+      native_shell_rollout_run_id: ${{ steps.metadata.outputs.native_shell_rollout_run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,6 +87,9 @@ jobs:
       - name: Validate tag and lockstep package metadata
         id: metadata
         shell: bash
+        env:
+          NATIVE_SHELL_PROMOTION_RUN_ID_INPUT: ${{ inputs.native_shell_promotion_run_id }}
+          NATIVE_SHELL_ROLLOUT_RUN_ID_INPUT: ${{ inputs.native_shell_rollout_run_id }}
         run: |
           set -euo pipefail
 
@@ -123,6 +142,18 @@ jobs:
              { [ "${VERSION_MAJOR}" -eq 11 ] && [ "${VERSION_MINOR}" -ge 11 ]; }; then
             NATIVE_SHELL_REQUIRED=true
           fi
+          NATIVE_SHELL_PRODUCTION_REQUIRED=false
+          if [ "${VERSION_MAJOR}" -ge 12 ]; then
+            NATIVE_SHELL_PRODUCTION_REQUIRED=true
+          fi
+          NATIVE_SHELL_PREVIEW_EVIDENCE=false
+          NATIVE_SHELL_PROMOTION_RUN_ID=
+          NATIVE_SHELL_ROLLOUT_RUN_ID=
+          NATIVE_SHELL_RELEASE_CLASS=not-required
+          if [ "${NATIVE_SHELL_REQUIRED}" = true ] &&
+             [ "${NATIVE_SHELL_PRODUCTION_REQUIRED}" != true ]; then
+            NATIVE_SHELL_PREVIEW_EVIDENCE=true
+          fi
           NATIVE_SHELL_VERSION=not-required
           NATIVE_SHELL_CRATE_VERSION=not-required
           NATIVE_SHELL_PRODUCT_NAME=not-required
@@ -148,14 +179,40 @@ jobs:
             echo "::error::Native shell metadata drift — bump desktop/sage-shell/tauri.conf.json and Cargo.toml to ${VERSION} before tagging"
             exit 1
           fi
-          # The native shell has not passed signing, installed-runtime, update,
-          # rollback, or accessibility promotion. Its package evidence must keep
-          # the explicit preview identity until that separate promotion lands.
+          # The tagged source keeps the preview identity for every release.
+          # Production SAGE.app/com.sage.brain identity is applied only by the
+          # signed-candidate packager overlay and then bound through the
+          # promotion and ordered-rollout handoff gate.
           if [ "${NATIVE_SHELL_REQUIRED}" = true ] &&
              { [ "${NATIVE_SHELL_PRODUCT_NAME}" != "SAGE Native Preview" ] ||
                [ "${NATIVE_SHELL_IDENTIFIER}" != "com.sage.native-preview" ]; }; then
-            echo "::error::Unsigned native shell evidence must retain the SAGE Native Preview identity; production identity requires signed/runtime promotion evidence"
+            echo "::error::Tagged native shell source must retain the SAGE Native Preview identity; production identity is applied only through signed promotion packaging"
             exit 1
+          fi
+          if [ "${NATIVE_SHELL_PRODUCTION_REQUIRED}" = true ]; then
+            if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
+              echo "::error::v12 native distribution is held until signing/promotion and the ordered three-host production rollout pass. Push the tag for private candidate builds, then dispatch Release from protected main with native_shell_promotion_run_id and native_shell_rollout_run_id."
+              exit 1
+            fi
+            NATIVE_SHELL_PROMOTION_RUN_ID="${NATIVE_SHELL_PROMOTION_RUN_ID_INPUT:-}"
+            NATIVE_SHELL_ROLLOUT_RUN_ID="${NATIVE_SHELL_ROLLOUT_RUN_ID_INPUT:-}"
+            if [[ ! "${NATIVE_SHELL_PROMOTION_RUN_ID}" =~ ^[1-9][0-9]*$ ]] ||
+               [[ ! "${NATIVE_SHELL_ROLLOUT_RUN_ID}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::v12 native release requires numeric native_shell_promotion_run_id and native_shell_rollout_run_id inputs from protected main"
+              exit 1
+            fi
+            if [ "${NATIVE_SHELL_PROMOTION_RUN_ID}" = "${NATIVE_SHELL_ROLLOUT_RUN_ID}" ]; then
+              echo "::error::native_shell_promotion_run_id and native_shell_rollout_run_id must identify distinct successful runs"
+              exit 1
+            fi
+            NATIVE_SHELL_RELEASE_CLASS=production-promoted
+          elif [ "${NATIVE_SHELL_REQUIRED}" = true ]; then
+            if [ -n "${NATIVE_SHELL_PROMOTION_RUN_ID_INPUT:-}" ] ||
+               [ -n "${NATIVE_SHELL_ROLLOUT_RUN_ID_INPUT:-}" ]; then
+              echo "::error::Promotion and rollout run IDs are only valid for v12 production native releases"
+              exit 1
+            fi
+            NATIVE_SHELL_RELEASE_CLASS=unsigned-preview-evidence
           fi
           if [ "${SERVER_IMAGE_COUNT}" -ne 1 ] ||
              [ "${SERVER_IMAGE}" != "ghcr.io/l33tdawg/sage:${VERSION}" ]; then
@@ -184,12 +241,12 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "native_shell_version=${NATIVE_SHELL_VERSION}" >> "${GITHUB_OUTPUT}"
-          if [ "${NATIVE_SHELL_REQUIRED}" = true ]; then
-            echo "native_shell_release_class=unsigned-preview-evidence" >> "${GITHUB_OUTPUT}"
-          else
-            echo "native_shell_release_class=not-required" >> "${GITHUB_OUTPUT}"
-          fi
+          echo "native_shell_release_class=${NATIVE_SHELL_RELEASE_CLASS}" >> "${GITHUB_OUTPUT}"
           echo "native_shell_required=${NATIVE_SHELL_REQUIRED}" >> "${GITHUB_OUTPUT}"
+          echo "native_shell_preview_evidence=${NATIVE_SHELL_PREVIEW_EVIDENCE}" >> "${GITHUB_OUTPUT}"
+          echo "native_shell_production_required=${NATIVE_SHELL_PRODUCTION_REQUIRED}" >> "${GITHUB_OUTPUT}"
+          echo "native_shell_promotion_run_id=${NATIVE_SHELL_PROMOTION_RUN_ID}" >> "${GITHUB_OUTPUT}"
+          echo "native_shell_rollout_run_id=${NATIVE_SHELL_ROLLOUT_RUN_ID}" >> "${GITHUB_OUTPUT}"
 
   lint:
     name: Lint
@@ -386,7 +443,7 @@ jobs:
 
   native-shell-release-evidence:
     name: Build Unsigned Native Shell Release Evidence (${{ matrix.id }})
-    if: needs.release-metadata.outputs.native_shell_required == 'true'
+    if: needs.release-metadata.outputs.native_shell_preview_evidence == 'true'
     runs-on: ${{ matrix.os }}
     needs: [quality-gate, release-metadata]
     timeout-minutes: 45
@@ -557,7 +614,7 @@ jobs:
     if: >-
       ${{ always() &&
           needs.release-metadata.result == 'success' &&
-          (needs.release-metadata.outputs.native_shell_required != 'true' ||
+          (needs.release-metadata.outputs.native_shell_preview_evidence != 'true' ||
            needs.native-shell-release-evidence.result == 'success') }}
     steps:
       # The native shell is ALPHA through the v11.11-v11.15 bridge. It is built
@@ -579,17 +636,186 @@ jobs:
         env:
           NATIVE_SHELL_VERSION: ${{ needs.release-metadata.outputs.native_shell_version }}
           NATIVE_SHELL_RELEASE_CLASS: ${{ needs.release-metadata.outputs.native_shell_release_class }}
+          NATIVE_SHELL_PREVIEW_EVIDENCE: ${{ needs.release-metadata.outputs.native_shell_preview_evidence }}
         run: |
           set -euo pipefail
-          if [ "${NATIVE_SHELL_RELEASE_CLASS}" = "not-required" ]; then
-            echo "Native standalone promotion does not apply before v11.11.0."
-            exit 0
-          fi
-          if [ "${NATIVE_SHELL_RELEASE_CLASS}" != "unsigned-preview-evidence" ]; then
-            echo "::error::Native shell release class is '${NATIVE_SHELL_RELEASE_CLASS}', which means this release intends to distribute the native shell. Distribution requires signed/notarized packages, installed-runtime acceptance, update/rollback, and recovery evidence first; see docs/native-shell-quality-gates.md."
+          case "${NATIVE_SHELL_RELEASE_CLASS}" in
+            not-required)
+              test "${NATIVE_SHELL_PREVIEW_EVIDENCE}" = false
+              echo "Native standalone promotion does not apply before v11.11.0."
+              ;;
+            unsigned-preview-evidence)
+              test "${NATIVE_SHELL_PREVIEW_EVIDENCE}" = true
+              echo "Native shell ${NATIVE_SHELL_VERSION} is alpha CI evidence and is not distributed in this release; the rest of the publication graph proceeds."
+              ;;
+            production-promoted)
+              test "${NATIVE_SHELL_PREVIEW_EVIDENCE}" = false
+              echo "Native shell ${NATIVE_SHELL_VERSION} is production-promoted; exact signed candidates and ordered production rollout are verified by native-shell-production-release."
+              ;;
+            *)
+              echo "::error::Native shell release class is '${NATIVE_SHELL_RELEASE_CLASS}'. Distribution requires signed/notarized packages, installed-runtime acceptance, update/rollback, recovery, and ordered production rollout evidence; see docs/native-shell-quality-gates.md."
+              exit 1
+              ;;
+          esac
+
+  native-shell-production-release:
+    name: Verify Promoted macOS Candidate and Ordered Rollout
+    if: needs.release-metadata.outputs.native_shell_production_required == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [quality-gate, release-metadata]
+    environment: native-shell-production
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+    env:
+      RELEASE_TAG: ${{ needs.release-metadata.outputs.tag }}
+      PROMOTION_RUN_ID: ${{ needs.release-metadata.outputs.native_shell_promotion_run_id }}
+      ROLLOUT_RUN_ID: ${{ needs.release-metadata.outputs.native_shell_rollout_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Fail closed unless the production environment is protected
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GH_REPO}/environments/native-shell-production" > environment.json
+          jq -e '
+            [.protection_rules[]?
+              | select(.type == "required_reviewers")
+              | .reviewers[]?]
+            | length >= 1
+          ' environment.json > /dev/null
+
+      - name: Verify promotion and ordered rollout runs succeeded
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GH_REPO}/actions/runs/${PROMOTION_RUN_ID}" > promotion-run.json
+          jq -e --arg repo "${GH_REPO}" '
+            .status == "completed" and
+            .conclusion == "success" and
+            .path == ".github/workflows/native-shell-promotion.yml" and
+            .head_repository.full_name == $repo
+          ' promotion-run.json > /dev/null
+          gh api "repos/${GH_REPO}/actions/runs/${ROLLOUT_RUN_ID}" > rollout-run.json
+          jq -e --arg repo "${GH_REPO}" '
+            .status == "completed" and
+            .conclusion == "success" and
+            .path == ".github/workflows/native-shell-production-rollout.yml" and
+            .head_repository.full_name == $repo
+          ' rollout-run.json > /dev/null
+
+      - name: Download exact promotion verification artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-shell-macos-promotion-verification-${{ needs.release-metadata.outputs.tag }}
+          path: incoming/promotion
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.release-metadata.outputs.native_shell_promotion_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download exact cumulative production rollout artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-shell-macos-production-rollout-${{ needs.release-metadata.outputs.tag }}
+          path: incoming/rollout
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.release-metadata.outputs.native_shell_rollout_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read and verify the exact signed-candidate run
+        id: promotion
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mapfile -t receipts < <(find incoming/promotion -type f -name promotion-verification.json)
+          if [ "${#receipts[@]}" -ne 1 ] || [ -L "${receipts[0]}" ]; then
+            echo "::error::Expected exactly one regular promotion-verification.json artifact"
             exit 1
           fi
-          echo "Native shell ${NATIVE_SHELL_VERSION} is alpha CI evidence and is not distributed in this release; the rest of the publication graph proceeds."
+          candidate_run_id=$(jq -er '.candidate_run_id' "${receipts[0]}")
+          [[ "${candidate_run_id}" =~ ^[1-9][0-9]*$ ]]
+          tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          gh api "repos/${GH_REPO}/actions/runs/${candidate_run_id}" > candidate-run.json
+          jq -e --arg repo "${GH_REPO}" --arg sha "${tag_commit}" '
+            .status == "completed" and
+            .conclusion == "success" and
+            .path == ".github/workflows/native-shell-production.yml" and
+            .head_repository.full_name == $repo and
+            .head_sha == $sha
+          ' candidate-run.json > /dev/null
+          echo "candidate_run_id=${candidate_run_id}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download signed arm64 production candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-shell-production-arm64-${{ needs.release-metadata.outputs.tag }}
+          path: incoming/candidate/arm64
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.promotion.outputs.candidate_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download signed x86_64 production candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-shell-production-x86_64-${{ needs.release-metadata.outputs.tag }}
+          path: incoming/candidate/x86_64
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.promotion.outputs.candidate_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify promotion receipt, signed candidates, and ordered rollout
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/verify-native-shell-macos-release-handoff.py \
+            --promotion-root incoming/promotion \
+            --candidate-root incoming/candidate \
+            --rollout-root incoming/rollout \
+            --output release-handoff-output \
+            --release-tag "${RELEASE_TAG}" \
+            --promotion-run-id "${PROMOTION_RUN_ID}" \
+            --rollout-run-id "${ROLLOUT_RUN_ID}"
+
+      - name: Upload arm64 promoted macOS release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-macos-arm64
+          path: release-handoff-output/release-assets-macos-arm64/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload x86_64 promoted macOS release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-macos-x86_64
+          path: release-handoff-output/release-assets-macos-x86_64/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload private production handoff receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-evidence-native-shell-production
+          path: release-handoff-output/release-evidence-native-shell-production/handoff-verification.json
+          if-no-files-found: error
+          retention-days: 7
 
   goreleaser-prepare:
     name: Prepare GoReleaser Tarballs
@@ -692,6 +918,7 @@ jobs:
 
   macos-dmg:
     name: Prepare macOS DMG (${{ matrix.arch }})
+    if: needs.release-metadata.outputs.native_shell_production_required != 'true'
     runs-on: macos-latest
     needs: [quality-gate, release-metadata]
     strategy:
@@ -1107,6 +1334,22 @@ jobs:
 
   publication-gate:
     name: Artifact and Package Publication Gate
+    if: >-
+      ${{ always() && !cancelled() &&
+          needs.release-metadata.result == 'success' &&
+          needs.goreleaser-prepare.result == 'success' &&
+          needs.linux-desktop.result == 'success' &&
+          needs.windows-exe.result == 'success' &&
+          needs.docker-image.result == 'success' &&
+          needs.python-package.result == 'success' &&
+          needs.mcp-package.result == 'success' &&
+          needs.native-shell-production-promotion.result == 'success' &&
+          ((needs.release-metadata.outputs.native_shell_production_required == 'true' &&
+            needs.macos-dmg.result == 'skipped' &&
+            needs.native-shell-production-release.result == 'success') ||
+           (needs.release-metadata.outputs.native_shell_production_required != 'true' &&
+            needs.macos-dmg.result == 'success' &&
+            needs.native-shell-production-release.result == 'skipped')) }}
     runs-on: ubuntu-latest
     needs:
       - release-metadata
@@ -1118,6 +1361,7 @@ jobs:
       - python-package
       - mcp-package
       - native-shell-production-promotion
+      - native-shell-production-release
     steps:
       - name: Download every private release input
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1129,6 +1373,9 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
           NATIVE_SHELL_REQUIRED: ${{ needs.release-metadata.outputs.native_shell_required }}
+          NATIVE_SHELL_RELEASE_CLASS: ${{ needs.release-metadata.outputs.native_shell_release_class }}
+          NATIVE_SHELL_PROMOTION_RUN_ID: ${{ needs.release-metadata.outputs.native_shell_promotion_run_id }}
+          NATIVE_SHELL_ROLLOUT_RUN_ID: ${{ needs.release-metadata.outputs.native_shell_rollout_run_id }}
         run: |
           set -euo pipefail
 
@@ -1186,7 +1433,7 @@ jobs:
             test "${actual_sha256}" = "${expected_sha256}"
           }
 
-          if [ "${NATIVE_SHELL_REQUIRED}" = true ]; then
+          if [ "${NATIVE_SHELL_RELEASE_CLASS}" = "unsigned-preview-evidence" ]; then
             for evidence_id in macos-arm64 windows-x64; do
               evidence_root="staged/release-evidence-native-shell-${evidence_id}"
               test -f "${evidence_root}/SHA256SUMS"
@@ -1221,6 +1468,41 @@ jobs:
             # shell, so no linux-x64 evidence artifact is produced. Verifying it
             # here would fail the publication gate on a missing file. See
             # docs/native-shell-quality-gates.md.
+          fi
+
+          if [ "${NATIVE_SHELL_RELEASE_CLASS}" = "production-promoted" ]; then
+            handoff=staged/release-evidence-native-shell-production/handoff-verification.json
+            test -s "${handoff}"
+            jq -e \
+              --arg tag "${RELEASE_TAG}" \
+              --arg version "${RELEASE_VERSION}" \
+              --argjson promotion_run_id "${NATIVE_SHELL_PROMOTION_RUN_ID}" \
+              --argjson rollout_run_id "${NATIVE_SHELL_ROLLOUT_RUN_ID}" '
+              .schema == "dev.sage.native-shell.macos-release-handoff/v1" and
+              .release_tag == $tag and
+              .version == $version and
+              .promotion_run_id == $promotion_run_id and
+              .rollout_run_id == $rollout_run_id and
+              .verified.promotion_receipt_valid == true and
+              .verified.candidate_artifacts_match == true and
+              .verified.ordered_production_rollout_passed == true and
+              .verified.public_assets_prepared == true and
+              .publishes_release == false and
+              ([.rollout_stages[].stage] == ["stage-1", "stage-2", "stage-3"]) and
+              ([.rollout_stages[].order] == [1, 2, 3]) and
+              all(.rollout_stages[]; (.checks | all(.[]; . == true))) and
+              ((.architectures | keys | sort) == ["arm64", "x86_64"])
+            ' "${handoff}" > /dev/null
+            for arch in arm64 x86_64; do
+              expected_sha256=$(jq -er --arg arch "${arch}" \
+                '.architectures[$arch].dmg_sha256' "${handoff}")
+              versioned="staged/release-assets-macos-${arch}/SAGE-${RELEASE_TAG}-macOS-${arch}.dmg"
+              stable="staged/release-assets-macos-${arch}/SAGE-macOS-${arch}.dmg"
+              test -f "${versioned}" && test -f "${stable}"
+              test "$(sha256sum "${versioned}" | awk '{print $1}')" = "${expected_sha256}"
+              test "$(sha256sum "${stable}" | awk '{print $1}')" = "${expected_sha256}"
+              cmp -s "${versioned}" "${stable}"
+            done
           fi
 
           # PyPI is immutable. If this is a recovery run and the version is
@@ -1346,8 +1628,16 @@ jobs:
       # Draft releases are visible only to callers with push access. Keep the
       # broader workflow read-only and elevate only this verifier so it can
       # resolve and download the exact private assets staged by the prior job.
+      actions: read
       contents: write
     steps:
+      - name: Download private production handoff receipt
+        if: needs.release-metadata.outputs.native_shell_release_class == 'production-promoted'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-evidence-native-shell-production
+          path: staged-native-production
+
       # Artifact checks during packaging are necessary but not sufficient: this
       # repeats the verification against the exact DMGs uploaded to the private
       # GitHub draft, before that draft can be made public.
@@ -1355,9 +1645,29 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          NATIVE_SHELL_RELEASE_CLASS: ${{ needs.release-metadata.outputs.native_shell_release_class }}
         run: |
           set -euo pipefail
           mkdir staged-macos
+          production_shell=false
+          expected_executable=sage-tray
+          if [ "${NATIVE_SHELL_RELEASE_CLASS}" = "production-promoted" ]; then
+            production_shell=true
+            expected_executable=sage-shell
+            handoff=staged-native-production/handoff-verification.json
+            test -f "${handoff}" && test ! -L "${handoff}" && test -s "${handoff}"
+            jq -e --arg tag "${RELEASE_TAG}" --arg version "${RELEASE_TAG#v}" '
+              .schema == "dev.sage.native-shell.macos-release-handoff/v1" and
+              .release_tag == $tag and
+              .version == $version and
+              .verified.promotion_receipt_valid == true and
+              .verified.candidate_artifacts_match == true and
+              .verified.ordered_production_rollout_passed == true and
+              .verified.public_assets_prepared == true and
+              .publishes_release == false and
+              ([.rollout_stages[].stage] == ["stage-1", "stage-2", "stage-3"])
+            ' "${handoff}" > /dev/null
+          fi
 
           # GitHub's release-by-tag endpoint intentionally hides drafts. The
           # staging job can resolve a draft in-process, but a later tag-based
@@ -1422,6 +1732,11 @@ jobs:
             test -z "${checksum_extra:-}"
             test "${published_name}" = "$(basename "${dmg}")"
             test "${published_hash}" = "$(shasum -a 256 "${dmg}" | awk '{print $1}')"
+            if [ "${production_shell}" = true ]; then
+              expected_hash=$(jq -er --arg arch "${arch}" \
+                '.architectures[$arch].dmg_sha256' "${handoff}")
+              test "${published_hash}" = "${expected_hash}"
+            fi
 
             mount_point=$(mktemp -d)
             cleanup_mount() {
@@ -1434,10 +1749,24 @@ jobs:
             app_identity=$(codesign -dv --verbose=4 "${mount_point}/SAGE.app" 2>&1)
             printf '%s\n' "${app_identity}" | grep -Fx "Identifier=com.sage.brain"
             printf '%s\n' "${app_identity}" | grep -Fx "TeamIdentifier=2N7GKZ8D8Z"
-            for leaf_spec in \
-              "${mount_point}/SAGE.app/Contents/MacOS/sage-gui:sage-gui" \
-              "${mount_point}/SAGE.app/Contents/MacOS/sage-update-helper:sage-update-helper" \
-              "${mount_point}/SAGE.app/Contents/MacOS/sage-tray:com.sage.brain"; do
+            if [ "${production_shell}" = true ]; then
+              test -d "${mount_point}/SAGE.app/Contents/Resources/binaries"
+              test ! -L "${mount_point}/SAGE.app/Contents/Resources/binaries"
+              test ! -e "${mount_point}/SAGE.app/Contents/MacOS/sage-tray"
+              test ! -e "${mount_point}/SAGE.app/Contents/MacOS/sage-gui"
+              leaf_specs=(
+                "${mount_point}/SAGE.app/Contents/MacOS/sage-shell:com.sage.brain"
+                "${mount_point}/SAGE.app/Contents/MacOS/sage-update-helper:sage-update-helper"
+                "${mount_point}/SAGE.app/Contents/Resources/binaries/sage-gui:sage-gui"
+              )
+            else
+              leaf_specs=(
+                "${mount_point}/SAGE.app/Contents/MacOS/sage-gui:sage-gui"
+                "${mount_point}/SAGE.app/Contents/MacOS/sage-update-helper:sage-update-helper"
+                "${mount_point}/SAGE.app/Contents/MacOS/sage-tray:com.sage.brain"
+              )
+            fi
+            for leaf_spec in "${leaf_specs[@]}"; do
               leaf=${leaf_spec%:*}
               expected_identifier=${leaf_spec##*:}
               test -f "${leaf}" && test ! -L "${leaf}" && test -x "${leaf}"
@@ -1448,7 +1777,7 @@ jobs:
               printf '%s\n' "${leaf_identity}" | grep -Fx "TeamIdentifier=2N7GKZ8D8Z"
             done
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${mount_point}/SAGE.app/Contents/Info.plist")" = com.sage.brain
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${mount_point}/SAGE.app/Contents/Info.plist")" = sage-tray
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${mount_point}/SAGE.app/Contents/Info.plist")" = "${expected_executable}"
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${mount_point}/SAGE.app/Contents/Info.plist")" = "${RELEASE_TAG#v}"
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${mount_point}/SAGE.app/Contents/Info.plist")" = "${RELEASE_TAG#v}"
             spctl --assess --type execute --verbose=4 "${mount_point}/SAGE.app"
@@ -1483,10 +1812,24 @@ jobs:
             app_identity=$(codesign -dv --verbose=4 "${copy_verify_app}" 2>&1)
             printf '%s\n' "${app_identity}" | grep -Fx "Identifier=com.sage.brain"
             printf '%s\n' "${app_identity}" | grep -Fx "TeamIdentifier=2N7GKZ8D8Z"
-            for leaf_spec in \
-              "${copy_verify_app}/Contents/MacOS/sage-gui:sage-gui" \
-              "${copy_verify_app}/Contents/MacOS/sage-update-helper:sage-update-helper" \
-              "${copy_verify_app}/Contents/MacOS/sage-tray:com.sage.brain"; do
+            if [ "${production_shell}" = true ]; then
+              test -d "${copy_verify_app}/Contents/Resources/binaries"
+              test ! -L "${copy_verify_app}/Contents/Resources/binaries"
+              test ! -e "${copy_verify_app}/Contents/MacOS/sage-tray"
+              test ! -e "${copy_verify_app}/Contents/MacOS/sage-gui"
+              leaf_specs=(
+                "${copy_verify_app}/Contents/MacOS/sage-shell:com.sage.brain"
+                "${copy_verify_app}/Contents/MacOS/sage-update-helper:sage-update-helper"
+                "${copy_verify_app}/Contents/Resources/binaries/sage-gui:sage-gui"
+              )
+            else
+              leaf_specs=(
+                "${copy_verify_app}/Contents/MacOS/sage-gui:sage-gui"
+                "${copy_verify_app}/Contents/MacOS/sage-update-helper:sage-update-helper"
+                "${copy_verify_app}/Contents/MacOS/sage-tray:com.sage.brain"
+              )
+            fi
+            for leaf_spec in "${leaf_specs[@]}"; do
               leaf=${leaf_spec%:*}
               expected_identifier=${leaf_spec##*:}
               test -f "${leaf}" && test ! -L "${leaf}" && test -x "${leaf}"
@@ -1497,17 +1840,27 @@ jobs:
               printf '%s\n' "${leaf_identity}" | grep -Fx "TeamIdentifier=2N7GKZ8D8Z"
             done
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${copy_verify_app}/Contents/Info.plist")" = com.sage.brain
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${copy_verify_app}/Contents/Info.plist")" = sage-tray
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${copy_verify_app}/Contents/Info.plist")" = "${expected_executable}"
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${copy_verify_app}/Contents/Info.plist")" = "${RELEASE_TAG#v}"
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${copy_verify_app}/Contents/Info.plist")" = "${RELEASE_TAG#v}"
-            version_output=$("${copy_verify_app}/Contents/MacOS/sage-gui" version)
+            if [ "${production_shell}" = true ]; then
+              version_output=$("${copy_verify_app}/Contents/Resources/binaries/sage-gui" version)
+            else
+              version_output=$("${copy_verify_app}/Contents/MacOS/sage-gui" version)
+            fi
             test "$(printf '%s\n' "${version_output}" | awk 'NR == 1 { print $1 }')" = sage-gui
             test "$(printf '%s\n' "${version_output}" | awk 'NR == 1 { print $2 }')" = "${RELEASE_TAG#v}"
             spctl --assess --type execute --verbose=4 "${copy_verify_app}"
             codesign --verify --deep --strict --verbose=2 "${copy_verify_app}"
-            codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-gui"
-            codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-update-helper"
-            codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-tray"
+            if [ "${production_shell}" = true ]; then
+              codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-shell"
+              codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-update-helper"
+              codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/Resources/binaries/sage-gui"
+            else
+              codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-gui"
+              codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-update-helper"
+              codesign --verify --strict --verbose=2 "${copy_verify_app}/Contents/MacOS/sage-tray"
+            fi
             rm -rf "${copy_verify_root}"
             xcrun stapler validate "${dmg}"
             cleanup_mount

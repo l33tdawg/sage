@@ -82,6 +82,8 @@ test('signed production workflow is manual, private, per-CPU, and publish-free',
   assert.match(productionWorkflow, /^on:\n  workflow_dispatch:/m);
   assert.doesNotMatch(productionWorkflow, /^  (push|pull_request):/m);
   assert.match(productionWorkflow, /environment: native-shell-production/);
+  assert.match(productionWorkflow, /deployments: read/);
+  assert.match(productionWorkflow, /select\(\.type == "required_reviewers"\)/);
   assert.match(productionWorkflow, /os: macos-15\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/);
   assert.match(productionWorkflow, /os: macos-15-intel\n\s+host-arch: x86_64\n\s+rust-target: x86_64-apple-darwin/);
   assert.match(productionWorkflow, /uname -m.*HOST_ARCH/);
@@ -109,6 +111,8 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.doesNotMatch(promotionWorkflow, /^  (push|pull_request):/m);
   assert.match(promotionWorkflow, /permissions:\n  actions: read\n  contents: read/);
   assert.match(promotionWorkflow, /environment: native-shell-production/);
+  assert.match(promotionWorkflow, /deployments: read/);
+  assert.match(promotionWorkflow, /select\(\.type == "required_reviewers"\)/);
   assert.match(promotionWorkflow, /\[\[ "\$\{RELEASE_TAG\}" =~ \^v12/);
   assert.match(promotionWorkflow, /native-shell-production-arm64-\$\{\{ inputs\.release_tag \}\}/);
   assert.match(promotionWorkflow, /native-shell-production-x86_64-\$\{\{ inputs\.release_tag \}\}/);
@@ -201,6 +205,8 @@ test('production rollout evidence is manual, protected, ordered, and private', (
   assert.doesNotMatch(rolloutWorkflow, /^  (push|pull_request):/m);
   assert.match(rolloutWorkflow, /permissions:\n  actions: read\n  contents: read/);
   assert.match(rolloutWorkflow, /environment: native-shell-production/);
+  assert.match(rolloutWorkflow, /deployments: read/);
+  assert.match(rolloutWorkflow, /select\(\.type == "required_reviewers"\)/);
   assert.match(rolloutWorkflow, /release_tag:/);
   assert.match(rolloutWorkflow, /promotion_run_id:/);
   assert.match(rolloutWorkflow, /previous_stage_run_id:/);

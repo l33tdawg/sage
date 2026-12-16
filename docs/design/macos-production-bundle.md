@@ -200,6 +200,28 @@ the previous stage, and uploads the cumulative private
 `actions: read` and `contents: read`, never publishes a release, and refuses to
 skip or reorder stages.
 
+The normal [Release workflow](../../.github/workflows/release.yml) holds every
+v12 public cut until the signed promotion and ordered production rollout have
+passed. A `v12.0.x` tag push intentionally stops at the metadata gate but still
+creates the immutable tag needed by the private production-candidate workflow.
+After promotion and `stage-3` complete, a reviewer dispatches Release from
+protected `main` with `release_tag`, `native_shell_promotion_run_id`, and
+`native_shell_rollout_run_id`. The protected
+`native-shell-production-release` job checks that both runs succeeded, binds the
+signed-candidate run to the exact tag commit, verifies the promotion receipt,
+release signatures and ordered rollout hashes, and stages the exact production
+DMGs under the normal public macOS asset names. The legacy Swift-tray DMG job
+is skipped for v12, so an unsigned or tray-based macOS DMG cannot replace the
+production shell. The final GitHub-draft verifier repeats signature, Team ID,
+Gatekeeper, stapling, Tauri layout, and byte-parity checks against the exact
+staged DMGs before immutable channel publication begins.
+
+Every protected v12 production job fails closed unless the
+`native-shell-production` GitHub environment exists and has at least one
+required reviewer. The reviewer is the repository owner for the single-operator
+release; explicit approval is required before signing, promotion recording,
+each rollout stage, and the final production handoff.
+
 ## Required acceptance
 
 The contract is qualified only when the exact signed candidates have evidence

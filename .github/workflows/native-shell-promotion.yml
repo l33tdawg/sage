@@ -51,6 +51,7 @@ on:
 permissions:
   actions: read
   contents: read
+  deployments: read
 
 concurrency:
   group: native-shell-macos-promotion-${{ inputs.release_tag }}
@@ -67,6 +68,21 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Fail closed unless the production environment is protected
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GH_REPO}/environments/native-shell-production" > environment.json
+          jq -e '
+            [.protection_rules[]?
+              | select(.type == "required_reviewers")
+              | .reviewers[]?]
+            | length >= 1
+          ' environment.json > /dev/null
 
       - name: Validate promotion request inputs
         shell: bash

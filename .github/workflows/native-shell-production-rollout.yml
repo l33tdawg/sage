@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       stage:
-        description: Ordered production stage; do not skip or reorder
+        description: "stage-1 primary Mac, stage-2 secondary Mac mini, stage-3 third production Mac; never skip or reorder"
         required: true
         type: choice
         options:
@@ -86,6 +86,7 @@ on:
 permissions:
   actions: read
   contents: read
+  deployments: read
 
 concurrency:
   group: native-shell-production-rollout-${{ inputs.release_tag }}
@@ -103,6 +104,21 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Fail closed unless the production environment is protected
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GH_REPO}/environments/native-shell-production" > environment.json
+          jq -e '
+            [.protection_rules[]?
+              | select(.type == "required_reviewers")
+              | .reviewers[]?]
+            | length >= 1
+          ' environment.json > /dev/null
 
       - name: Validate protected main, exact tag, stage order, and inputs
         shell: bash

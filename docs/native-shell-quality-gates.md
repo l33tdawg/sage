@@ -301,6 +301,38 @@ The packager also records the three embedded shell recovery UI asset hashes in
 production evidence; both axe reports and the accessibility qualification must
 match that inventory, so stale UI evidence from another build cannot pass.
 
+**Ordered production rollout gate (December 16, 2026).**
+`native-shell-production-rollout.yml` records the exact promoted candidate's
+three production stages in order. `stage-1`, `stage-2`, and `stage-3` map in
+private operations records to the owner's primary Mac, the secondary Mac mini,
+and the third production Mac. Each manual, protected run requires the successful
+promotion run ID and exact tag, records the host OS/build/hardware, operator,
+summary, and all seven checks (`install_verified`, `launch_single_daemon`,
+`data_preserved`, `health_and_pairing`, `restart_recovery`,
+`core_workflow_smoke`, `rollback_ready`), and binds the stage to the promotion
+receipt SHA-256 and exact candidate hashes. Stage 2 requires the successful
+stage-1 run and its artifact; stage 3 requires stage 2, with strictly
+increasing stage timestamps. The workflow uploads only a private cumulative
+artifact, never publishes, and cannot skip stages. A v12 public cut is not
+authorized until all three stages pass.
+
+For v12, the Release workflow refuses a public tag push at the metadata gate.
+After signed promotion and `stage-3` complete, a protected dispatch from
+protected `main` supplies `release_tag`, `native_shell_promotion_run_id`, and
+`native_shell_rollout_run_id`. The
+`native-shell-production-release` job verifies both successful runs, the exact
+tag commit, the promotion receipt, signed candidates, and all three ordered
+rollout stages before staging the exact signed production DMGs. The legacy
+Swift-tray DMG job is skipped for v12. The GitHub draft verifier then repeats
+signature, Team ID, Gatekeeper, stapling, Tauri layout, and byte-parity checks
+on both the versioned and stable-alias DMGs before any immutable channel
+publishes.
+
+The production candidate, promotion, rollout, and release-handoff jobs fail
+closed unless the `native-shell-production` environment exists with at least
+one required reviewer. For this single-operator repository, the reviewer is the
+owner; self-review configuration must not bypass the explicit approval step.
+
 The preceding protected candidate workflow now also runs
 `scripts/native-shell-macos-runtime-smoke.sh` against each exact signed DMG on
 its matching native runner and uploads the resulting diagnostics as
@@ -314,9 +346,10 @@ version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
 evidence; recorder tests exercise real nested artifact layouts and confirm the
 receipt contains both architectures' exact candidate and runtime hashes plus
 the performance, offline and accessibility qualification bindings. All 21
-Python promotion tests, 11 performance-evaluator tests, four offline-verifier
-tests, four accessibility-verifier tests, and the production/release workflow
-contract tests pass. The production packager now also requires every signed
+Python promotion tests, five release-handoff tests, four rollout-stage tests,
+11 performance-evaluator tests, four offline-verifier tests, four
+accessibility-verifier tests, and the production/release workflow contract
+tests pass. The production packager now also requires every signed
 leaf to have mode
 `0755` and compares byte manifests across the built app, mounted DMG app, and
 writable installed copy; the promotion verifier requires the resulting
@@ -1710,21 +1743,6 @@ The accessibility qualification and both axe reports must carry the exact
 three shell recovery UI asset hashes recorded in the signed candidate's
 production evidence, and the promotion verifier fails closed on any missing,
 extra, malformed, or mismatched asset hash.
-
-**Ordered production rollout gate (December 16, 2026).**
-`native-shell-production-rollout.yml` records the exact promoted candidate's
-three production stages in order. `stage-1`, `stage-2`, and `stage-3` map in
-private operations records to the owner's primary Mac, the secondary Mac mini,
-and the third production Mac. Each manual, protected run requires the successful
-promotion run ID and exact tag, records the host OS/build/hardware, operator,
-summary, and all seven checks (`install_verified`, `launch_single_daemon`,
-`data_preserved`, `health_and_pairing`, `restart_recovery`,
-`core_workflow_smoke`, `rollback_ready`), and binds the stage to the promotion
-receipt SHA-256 and exact candidate hashes. Stage 2 requires the successful
-stage-1 run and its artifact; stage 3 requires stage 2, with strictly
-increasing stage timestamps. The workflow uploads only a private cumulative
-artifact, never publishes, and cannot skip stages. A v12 public cut is not
-authorized until all three stages pass.
 
 A live worktree-daemon run on `0b616b1f` plus this slice confirmed the new
 metadata fields and scanned 84 surfaces (38 `prefers-contrast: more`) with zero
