@@ -539,7 +539,7 @@ jobs:
           cargo audit --file desktop/sage-shell/Cargo.lock
       - name: Install pinned Tauri packager
         shell: bash
-        run: cargo install tauri-cli --version 2.11.4 --locked
+        run: cargo install tauri-cli --version 2.11.4 --locked --debug
       - name: Build unsigned preview package evidence
         shell: bash
         working-directory: desktop/sage-shell

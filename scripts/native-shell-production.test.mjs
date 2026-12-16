@@ -103,6 +103,7 @@ test('signed production workflow is manual, private, per-CPU, and publish-free',
   assert.match(productionWorkflow, /security find-identity -v -p codesigning/);
   assert.match(productionWorkflow, /security delete-keychain/);
   assert.match(productionWorkflow, /cargo cyclonedx/);
+  assert.match(productionWorkflow, /cargo install tauri-cli --version 2\.11\.4 --locked --debug/);
   assert.match(productionWorkflow, /scripts\/native-shell-macos-runtime-smoke\.sh "\$\{bundle_root\}" "\$\{version\}"/);
   assert.match(productionWorkflow, /native-shell-runtime-bundle\.XXXXXX/);
   assert.match(productionWorkflow, /name: native-shell-production-\$\{\{ matrix\.label \}\}-\$\{\{ inputs\.release_tag \}\}/);

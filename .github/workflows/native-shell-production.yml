@@ -85,7 +85,7 @@ jobs:
           workspaces: desktop/sage-shell
       - name: Install pinned Tauri packager
         shell: bash
-        run: cargo install tauri-cli --version 2.11.4 --locked
+        run: cargo install tauri-cli --version 2.11.4 --locked --debug
       - name: Import the Developer ID certificate into an ephemeral keychain
         shell: bash
         env:
