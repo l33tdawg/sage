@@ -554,7 +554,8 @@ jobs:
           cargo tauri build --ci \
             --target ${{ matrix.rust-target }} \
             --bundles ${{ matrix.bundles }} \
-            --config "{\"version\":\"${NATIVE_SHELL_VERSION}\"}"
+            --config "{\"version\":\"${NATIVE_SHELL_VERSION}\"}" \
+            -- --locked
           if [ -n "${hdiutil_shim:-}" ]; then
             rm -rf -- "${hdiutil_shim}"
           fi

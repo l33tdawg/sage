@@ -273,7 +273,8 @@ jobs:
             cargo tauri build --ci \
               --target ${{ matrix.rust-target }} \
               --bundles app \
-              --config '{"identifier":"com.sage.recovery.profile","plugins":{"deep-link":{"desktop":{"schemes":["sage-recovery-profile"]}}}}'
+              --config '{"identifier":"com.sage.recovery.profile","plugins":{"deep-link":{"desktop":{"schemes":["sage-recovery-profile"]}}}}' \
+              -- --locked
           )
           app="${outage_root}/desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle/macos/SAGE Native Preview.app"
           scenarios=(
@@ -319,7 +320,8 @@ jobs:
           cargo tauri build --ci \
             --target ${{ matrix.rust-target }} \
             --bundles ${{ matrix.bundle }} \
-            --config "{\"version\":\"${NATIVE_SHELL_VERSION}\"}"
+            --config "{\"version\":\"${NATIVE_SHELL_VERSION}\"}" \
+            -- --locked
           if [ -n "${hdiutil_shim:-}" ]; then
             rm -rf -- "${hdiutil_shim}"
           fi
@@ -456,7 +458,8 @@ jobs:
             cargo tauri build --ci --no-sign \
               --target "${target}" \
               --bundles app \
-              --config "${PWD}/tauri.production.conf.json"
+              --config "${PWD}/tauri.production.conf.json" \
+              -- --locked
           )
 
           production_app="${bundle_root}/macos/SAGE.app"

@@ -156,7 +156,8 @@ rm -rf -- "${BUNDLE_ROOT}/macos"
     cargo tauri build --ci --no-sign \
       --target "${TARGET_TRIPLE}" \
       --bundles app \
-      --config "${OVERLAY}"
+      --config "${OVERLAY}" \
+      -- --locked
 )
 
 APP_PATH="${BUNDLE_ROOT}/macos/${EXPECTED_PRODUCT_NAME}.app"

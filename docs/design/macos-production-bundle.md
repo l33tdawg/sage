@@ -138,6 +138,9 @@ both accessibility axe reports to that build inventory as well as the signed
 shell, daemon, and DMG hashes. Its mock contract test exercises both `arm64`
 and `x86_64` packaging paths without claiming real signing or notarization
 evidence.
+The packager invokes Tauri with Cargo `--locked`; ordinary, production-overlay,
+and release evidence package builds enforce the same flag, so a stale Cargo
+lockfile fails instead of being rewritten during a build.
 Ordinary macOS native CI also builds and verifies the real production Tauri
 overlay for both architectures, then restores the preview bundle before upload;
 this is compile/layout coverage, not signing or candidate acceptance.

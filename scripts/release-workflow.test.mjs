@@ -1124,6 +1124,7 @@ test('Tauri DMG packaging routes hdiutil attach through the retry wrapper', () =
       /export SAGE_HDIUTIL_HELPER="\$\{GITHUB_WORKSPACE\}\/scripts\/macos-hdiutil\.sh"/,
     );
     assert.match(step, /cargo tauri build --ci/);
+    assert.match(step, /-- --locked/);
     assert.match(step, /rm -rf -- "\$\{hdiutil_shim\}"/);
   }
 });

@@ -34,6 +34,21 @@ const server = JSON.parse(read('server.json'));
 const cargoToml = read('desktop/sage-shell/Cargo.toml');
 const nativeShellQuality = read('scripts/native-shell-quality.sh');
 
+function tauriBuildCommands(source) {
+  const lines = source.split('\n');
+  const commands = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    let command = lines[index].trim();
+    if (!command.startsWith('cargo tauri build --ci')) continue;
+    while (command.endsWith('\\')) {
+      index += 1;
+      command = command.slice(0, -1).trimEnd() + ' ' + lines[index].trim();
+    }
+    commands.push(command);
+  }
+  return commands;
+}
+
 test('preview identity stays isolated from the production macOS overlay', () => {
   assert.equal(base.productName, 'SAGE Native Preview');
   assert.equal(base.identifier, 'com.sage.native-preview');
@@ -77,6 +92,7 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /APPLE_TEAM_ID.*2N7GKZ8D8Z/);
   assert.match(packager, /SIGN_IDENTITY must name a Developer ID Application certificate/);
   assert.match(packager, /cargo tauri build --ci --no-sign/);
+  assert.match(packager, /-- --locked/);
   assert.match(packager, /--identifier sage-gui --sign/);
   assert.match(packager, /--identifier sage-update-helper --sign/);
   assert.match(packager, /--identifier "\$\{EXPECTED_IDENTIFIER\}" \\\n\s+--entitlements/);
@@ -114,6 +130,7 @@ test('macOS native CI builds and verifies the real production Tauri overlay', ()
   assert.match(nativeShellWorkflow, /name: Exercise production Tauri overlay build/);
   assert.match(nativeShellWorkflow, /target='\$\{\{ matrix\.rust-target \}\}'/);
   assert.match(nativeShellWorkflow, /cargo tauri build --ci --no-sign/);
+  assert.match(nativeShellWorkflow, /-- --locked/);
   assert.match(nativeShellWorkflow, /--config "\$\{PWD\}\/tauri\.production\.conf\.json"/);
   assert.match(
     nativeShellWorkflow,
@@ -122,6 +139,12 @@ test('macOS native CI builds and verifies the real production Tauri overlay', ()
   assert.match(nativeShellWorkflow, /scripts\/verify-native-shell-bundle\.sh/);
   assert.match(nativeShellWorkflow, /mv "\$\{bundle_root\}" "\$\{probe_root\}\/preview-bundle"/);
   assert.match(nativeShellWorkflow, /test ! -e "\$\{bundle_root\}\/macos\/SAGE\.app"/);
+
+  const commands = tauriBuildCommands(nativeShellWorkflow);
+  assert.equal(commands.length, 3);
+  for (const command of commands) {
+    assert.match(command, / -- --locked$/, `native-shell build must enforce Cargo.lock: ${command}`);
+  }
 });
 
 test('macOS native CI gates updater mount retries and rollback mutations', () => {

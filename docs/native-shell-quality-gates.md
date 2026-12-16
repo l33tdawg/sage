@@ -46,6 +46,9 @@ artifacts and their records are not release evidence.
 Each macOS job also builds the real `tauri.production.conf.json` overlay as
 `SAGE.app`, verifies its production identity, minimum OS and single bundled
 daemon, then restores the preview bundle before artifact upload.
+All native Tauri package commands pass `-- --locked` to Cargo, including the
+signed macOS packager and the release preview-evidence build; a stale lockfile
+fails before compiling rather than being rewritten.
 
 For macOS, run `scripts/verify-native-shell-bundle.sh` from the checkout
 that built the package. For both the app and the mounted DMG it checks the

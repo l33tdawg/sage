@@ -337,6 +337,7 @@ for name in ("release-pair-app.json", "release-pair-dmg.json"):
 PY
 
 grep -F 'cargo tauri build --ci --no-sign' "${COMMAND_LOG}" >/dev/null
+grep -F -- '-- --locked' "${COMMAND_LOG}" >/dev/null
 grep -F -- "--config ${OVERLAY}" "${COMMAND_LOG}" >/dev/null
 grep -F -- '--identifier sage-gui --sign Developer ID Application: SAGE Test (2N7GKZ8D8Z)' "${COMMAND_LOG}" >/dev/null
 grep -F -- '--identifier sage-update-helper --sign Developer ID Application: SAGE Test (2N7GKZ8D8Z)' "${COMMAND_LOG}" >/dev/null
