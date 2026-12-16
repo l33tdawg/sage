@@ -152,6 +152,67 @@ func TestPipelineQuotaPerAgent(t *testing.T) {
 	require.NoError(t, insert("agent-alice", "pipe-alice-refill"))
 }
 
+// TestDurableMessageQuotaPerAgentSeparateFromTransientPipes verifies that the
+// legacy 256-pipe ceiling cannot permanently wedge a sender's durable canonical
+// Messages. A 100-year Message uses the separate 1024-message allowance, while
+// TTL-bound rows keep the original cap and terminal rows still free capacity.
+func TestDurableMessageQuotaPerAgentSeparateFromTransientPipes(t *testing.T) {
+	ctx := context.Background()
+	s, err := NewSQLiteStore(ctx, ":memory:")
+	require.NoError(t, err)
+	defer s.Close()
+
+	now := time.Now().UTC()
+	insert := func(agent, id string, lifetime time.Duration) error {
+		return s.InsertPipeline(ctx, &PipelineMessage{
+			PipeID:    id,
+			FromAgent: agent,
+			ToAgent:   "agent-bob",
+			Intent:    "task",
+			Payload:   "work",
+			Status:    "pending",
+			CreatedAt: now,
+			ExpiresAt: now.Add(lifetime),
+		})
+	}
+
+	// TTL-bound pipes keep the original per-agent cap.
+	for i := 0; i < MaxOpenPipesPerAgent; i++ {
+		require.NoError(t, insert("agent-alice", "pipe-alice-"+strconv.Itoa(i), time.Hour))
+	}
+	require.ErrorIs(t,
+		insert("agent-alice", "pipe-alice-over", time.Hour),
+		ErrPipeQuotaPerAgent)
+
+	// Durable Messages have their own allowance and pass the old 256 boundary.
+	for i := 0; i < MaxOpenPipesPerAgent; i++ {
+		require.NoError(t, insert("agent-alice", "msg-alice-"+strconv.Itoa(i), CanonicalMessageLifetime))
+	}
+	for i := MaxOpenPipesPerAgent; i < MaxOpenDurableMessagesPerAgent; i++ {
+		require.NoError(t, insert("agent-alice", "msg-alice-"+strconv.Itoa(i), CanonicalMessageLifetime))
+	}
+	require.ErrorIs(t,
+		insert("agent-alice", "msg-alice-over", CanonicalMessageLifetime),
+		ErrMessageQuotaPerAgent)
+
+	// Completing a transient pipe frees only the transient allowance.
+	require.NoError(t, s.ClaimPipeline(ctx, "pipe-alice-0", "agent-bob"))
+	require.NoError(t, s.CompletePipeline(ctx, "pipe-alice-0", "agent-bob", "done", "journal-pipe"))
+	require.ErrorIs(t,
+		insert("agent-alice", "msg-alice-still-full", CanonicalMessageLifetime),
+		ErrMessageQuotaPerAgent)
+	require.NoError(t, insert("agent-alice", "pipe-alice-refill", time.Hour))
+
+	// Completing a durable Message frees one durable slot.
+	require.NoError(t, s.ClaimPipeline(ctx, "msg-alice-0", "agent-bob"))
+	require.NoError(t, s.CompletePipeline(ctx, "msg-alice-0", "agent-bob", "done", "journal-message"))
+	require.NoError(t, insert("agent-alice", "msg-alice-refill", CanonicalMessageLifetime))
+
+	// Another sender remains isolated from both caps.
+	require.NoError(t, insert("agent-carol", "msg-carol-0", CanonicalMessageLifetime))
+	require.NoError(t, insert("agent-carol", "pipe-carol-0", time.Hour))
+}
+
 // TestPipelineQuotaPerAgentConcurrent proves the quota check and INSERT are one
 // serialized operation. Without that critical section, a parallel burst can
 // have every request observe a below-cap count and all enqueue successfully.

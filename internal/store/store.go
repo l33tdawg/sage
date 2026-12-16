@@ -850,9 +850,19 @@ const (
 	MaxPipeContentBytes = 256 << 10 // 256 KiB
 	// MaxPipeIntentBytes caps the short intent descriptor.
 	MaxPipeIntentBytes = 8 << 10 // 8 KiB
-	// MaxOpenPipesPerAgent caps the non-terminal (pending or claimed) pipes a
-	// single requester identity may hold open at once.
+	// MaxOpenPipesPerAgent caps the non-terminal (pending or claimed) transient
+	// pipelines a single requester identity may hold open at once. Rows with a
+	// lifetime beyond durableMessageQuotaHorizon use the separate durable-message
+	// ceiling below so canonical Messages cannot be wedged at the transient cap.
 	MaxOpenPipesPerAgent = 256
+	// MaxOpenDurableMessagesPerAgent caps non-terminal durable messages per
+	// verified requester identity. Durable canonical Messages default to the
+	// 100-year CanonicalMessageLifetime and are deliberately excluded from stale
+	// pipeline expiry, so they need their own bounded outbox allowance.
+	MaxOpenDurableMessagesPerAgent = 1024
+	// durableMessageQuotaHorizon separates auto-expiring pipeline work (maximum
+	// caller TTL of 24h, legacy stale backstop of 48h) from durable Messages.
+	durableMessageQuotaHorizon = 48 * time.Hour
 	// MaxOpenPipesPerPeer bounds one authenticated federation chain even when
 	// it has many legitimate local agent identities.
 	MaxOpenPipesPerPeer = 1024
@@ -868,6 +878,7 @@ var (
 	ErrPipeResultTooLarge     = errors.New("pipeline result exceeds maximum size")
 	ErrPipeIntentTooLarge     = errors.New("pipeline intent exceeds maximum size")
 	ErrPipeQuotaPerAgent      = errors.New("too many open pipelines for this requester")
+	ErrMessageQuotaPerAgent   = errors.New("too many open durable messages for this requester")
 	ErrPipeQuotaPerPeer       = errors.New("too many open pipelines from this federation peer")
 	ErrPipeQuotaGlobal        = errors.New("too many open pipelines on this node")
 	ErrPipeContentUnavailable = errors.New("pipeline content is unavailable while the vault is locked")

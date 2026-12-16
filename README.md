@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.4`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.5`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,20 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.4 and earlier)</summary>
+<summary>Recent release notes (v11.26.5 and earlier)</summary>
+
+## What's New in v11.26.5
+
+Durable canonical Messages now have a separate per-sender storage quota of
+1,024 open (`pending` or `claimed`) messages, so the legacy 256-row anti-DoS
+ceiling can no longer permanently wedge a long-lived agent whose unanswered
+durable messages do not age out. TTL-bound pipeline rows keep the original
+256-row ceiling, and the node-wide 10,000-row cap still covers both. Exhausting
+the durable allowance returns HTTP 429 without a misleading short
+`Retry-After`, because a recipient must reply or close open work before the
+sender can send more. Existing senders blocked at 256 durable rows resume after
+upgrade with no database migration. App-v30 and the consensus state machine
+are unchanged. Container: `ghcr.io/l33tdawg/sage:11.26.5`. SDK 11.26.5.
 
 ## What's New in v11.26.4
 

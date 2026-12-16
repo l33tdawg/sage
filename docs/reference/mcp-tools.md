@@ -1,4 +1,4 @@
-Reconciled against internal/mcp for SAGE v11.26.4, with the unified agent lookup contract verified against current source.
+Reconciled against internal/mcp for SAGE v11.26.5, with the unified agent lookup contract verified against current source.
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -1098,6 +1098,11 @@ read.
 | `intent` | string | no | Short purpose. |
 | `ttl_minutes` | integer | no | 0–1440; omitted/0 is durable until handled. |
 | `idempotency_key` | string | yes | Stable 1–256-byte caller token reused only to retry this exact send. |
+
+Per-sender storage quota is 1,024 open durable Messages (`pending` or
+`claimed`), separate from the 256-row ceiling for TTL-bound pipeline work.
+Exhausting the durable allowance returns `429` without `Retry-After`: a
+recipient must reply or close open work before the sender can send more.
 
 Federated sends retain the mature pipeline wire protocol internally, but the
 public workflow remains Messages/Inbox. Both peers independently negotiate

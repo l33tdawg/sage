@@ -82,7 +82,7 @@ func (h *DashboardHandler) handlePipelineSend(w http.ResponseWriter, r *http.Req
 		switch {
 		case errors.Is(err, store.ErrPipePayloadTooLarge), errors.Is(err, store.ErrPipeIntentTooLarge):
 			writeError(w, http.StatusRequestEntityTooLarge, err.Error())
-		case errors.Is(err, store.ErrPipeQuotaPerAgent), errors.Is(err, store.ErrPipeQuotaGlobal):
+		case errors.Is(err, store.ErrPipeQuotaPerAgent), errors.Is(err, store.ErrMessageQuotaPerAgent), errors.Is(err, store.ErrPipeQuotaGlobal):
 			writeError(w, http.StatusTooManyRequests, err.Error())
 		default:
 			writeError(w, http.StatusInternalServerError, err.Error())

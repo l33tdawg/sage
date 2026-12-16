@@ -6787,17 +6787,32 @@ func (s *SQLiteStore) InsertPipeline(ctx context.Context, msg *PipelineMessage) 
 	}
 
 	// Quotas (E8c) — cap non-terminal pipes per requester and globally so a
-	// flood of never-claimed work items cannot exhaust disk. Both counts are
-	// index-backed (idx_pipe_from_agent, idx_pipe_expires) and, with the critical
-	// section above, the check + insert is atomic with respect to every writer in
-	// this process.
+	// flood of never-claimed work items cannot exhaust disk. Transient pipes
+	// keep the 256 E8c ceiling; durable canonical Messages get their own larger
+	// ceiling because their 100-year lifetime is deliberately excluded from the
+	// stale-pipe sweeper and the legacy cap would wedge a long-lived sender.
+	// All counts are index-backed and, with the critical section above, the
+	// check + insert is atomic with respect to every writer in this process.
+	durableMessage := msg.ExpiresAt.Sub(msg.CreatedAt) > durableMessageQuotaHorizon
+	perAgentLimit := MaxOpenPipesPerAgent
+	perAgentQuery := `SELECT COUNT(*) FROM pipeline_messages
+		WHERE from_agent = ? AND source_chain_id = ? AND status IN ('pending','claimed')
+		  AND COALESCE(strftime('%s', expires_at), 0) - COALESCE(strftime('%s', created_at), 0) <= ?`
+	if durableMessage {
+		perAgentLimit = MaxOpenDurableMessagesPerAgent
+		perAgentQuery = `SELECT COUNT(*) FROM pipeline_messages
+			WHERE from_agent = ? AND source_chain_id = ? AND status IN ('pending','claimed')
+			  AND COALESCE(strftime('%s', expires_at), 0) - COALESCE(strftime('%s', created_at), 0) > ?`
+	}
 	var perAgent int
-	if quotaErr := s.conn.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM pipeline_messages WHERE from_agent = ? AND source_chain_id = ? AND status IN ('pending','claimed')`,
-		msg.FromAgent, msg.SourceChainID).Scan(&perAgent); quotaErr != nil {
+	if quotaErr := s.conn.QueryRowContext(ctx, perAgentQuery,
+		msg.FromAgent, msg.SourceChainID, int64(durableMessageQuotaHorizon/time.Second)).Scan(&perAgent); quotaErr != nil {
 		return quotaErr
 	}
-	if perAgent >= MaxOpenPipesPerAgent {
+	if perAgent >= perAgentLimit {
+		if durableMessage {
+			return ErrMessageQuotaPerAgent
+		}
 		return ErrPipeQuotaPerAgent
 	}
 	if msg.SourceChainID != "" {
