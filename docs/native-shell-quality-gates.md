@@ -538,6 +538,30 @@ This closes the v12/12 downstream SDK distribution follow-up for the released
 Python client; it still does not qualify the installed signed app or
 mixed-network federation.
 
+**Published v11.26.5 client matrix (December 16, 2026).** The exact published
+`v11.26.5` arm64 daemon was extracted read-only from the notarized release DMG
+(daemon SHA-256 `00f3248a…`, DMG SHA-256 `50a7c373…`) and tested against a
+disposable `12.0.0-rc.1` daemon built from merged v12 head `96a93e7f` (which
+includes `v11.26.5` merged at `3c636310`). The v12-to-v12 canonical messaging
+and legacy pipe REST journeys passed, including passive inbox inspection, exact
+claim/read confirmation, attributed reply, restart, reconnect and fresh
+Explorer readback. With the exact published `v11.26.5` MCP client, both clients
+shared one queue: same-key replay kept the original ID, the v11.26.5
+`sage_pipe` request was completed through `sage_pipe_result`, bounded
+`sage_turn` stayed payload-free, and `sage_message_replies` plus one dashboard
+history showed both attributed replies.
+
+With the exact published `sage-agent-sdk 11.26.5` sdist (SHA-256 `0cf3797f…`)
+and wheel (SHA-256 `5b65fbd7…`), the released Python client accepted the
+durable receipt, the current v12 SDK recovered the same ID and key, replied
+after restart, verified attribution, and kept timed and durable sends
+separate. The exact `v11.26.5` tag (release workflow 49752501043, 39/39 jobs
+success on attempt 2 after one transient arm64 `hdiutil` rerun) also passed the
+new durable-message quota regression tests. Raw details:
+[`mac-messaging-v11.26.5-to-12.0.0-rc.1-96a93e7f.json`](../desktop/cerebrum-v12/mac-messaging-v11.26.5-to-12.0.0-rc.1-96a93e7f.json).
+This is loopback daemon compatibility and released-test evidence, not an
+installed signed app or mixed-network federation.
+
 **Legacy pipe REST on the shared messaging queue (December 16, 2026).** The
 messaging harness now signs fresh Ed25519 REST requests and exercises
 `POST /v1/pipe/send`, its identical idempotency-key retry,

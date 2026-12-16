@@ -1,0 +1,115 @@
+{
+  "schema": "dev.sage.v12.messaging-compatibility/v1",
+  "recorded_on": "2026-12-16",
+  "host": {
+    "model": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "v12_artifact": {
+    "version": "12.0.0-rc.1",
+    "build_commit": "96a93e7f6e2beab88eca426a9cac0b6744ec37c4",
+    "sha256": "a277768a5ef4c73217a39345e4bcf8e00c217f1e2e6a6488c3355096f88c1798",
+    "source": "disposable arm64 sage-gui built from the merged v12 branch head 96a93e7f, which includes v11.26.5 merged at 3c636310"
+  },
+  "v11_artifact": {
+    "version": "11.26.5",
+    "release_url": "https://github.com/l33tdawg/sage/releases/tag/v11.26.5",
+    "release_commit": "3c63631061b8f9bfe5c2ae2e0586b0a9a2fa0ab0",
+    "release_dmg_sha256": "50a7c373f5b529e03b1e502d75e903641d2240f952d24205ec417e4c0a22b624",
+    "daemon_sha256": "00f3248a7663ea86130c117bdf37c02d5a166c38c26c29e2673da02ca2f9eb62",
+    "source": "SAGE.app/Contents/MacOS/sage-gui extracted read-only from the published notarized arm64 release DMG",
+    "python_sdk": {
+      "package": "sage-agent-sdk",
+      "version": "11.26.5",
+      "sdist_sha256": "0cf3797f3b0fec429e23a5bb65b4dcd5e2634ca44296cc9c6c04e59d69212f63",
+      "wheel_sha256": "5b65fbd7422e99bfb6880b00c59ba3b7888cb79165800ad89cb9f6586d37f960"
+    }
+  },
+  "release_verification": {
+    "pull_request": "https://github.com/l33tdawg/sage/pull/605",
+    "release_run": "https://github.com/l33tdawg/sage/actions/runs/49752501043",
+    "release_attempt": 2,
+    "release_final_result": "success",
+    "release_jobs_successful": 39,
+    "quota_regression_tests": [
+      "TestDurableMessageQuotaPerAgentSeparateFromTransientPipes",
+      "TestCanonicalMessageSendDurableQuotaSeparateFromLegacyPipes",
+      "TestHandlePipeSend_DurableMessageQuotaExceeded"
+    ],
+    "notes": "The exact v11.26.5 tag passed CI, race, consensus, packaging, and publication jobs. Only the arm64 DMG job was rerun after a transient runner hdiutil attach failure; publication then completed 39/39 success."
+  },
+  "runs": [
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-sage-gui> --messages",
+      "server": "v12.0.0-rc.1",
+      "clients": [
+        "v12.0.0-rc.1 MCP"
+      ],
+      "surfaces": [
+        "operator note to exact local recipient and close without reply",
+        "canonical sage_message_send idempotency",
+        "passive sage_inbox inspection without claim",
+        "sage_message_claim and signed read confirmation before reply",
+        "sage_message_reply completion and status",
+        "same-tab disconnect, withdrawn evidence and reconnect",
+        "daemon restart with retained completion",
+        "fresh Explorer history readback",
+        "legacy pipe REST send, idempotent retry, claim, result and results on the shared canonical queue"
+      ],
+      "result": "PASS: distinct reply and no-reply evidence survived restart; PASS: legacy pipe REST send, idempotent retry, claim, result and results share the canonical queue",
+      "paused_evidence_withdrawn_ms": 33,
+      "passed": true
+    },
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-sage-gui> --messages <published-v11.26.5-sage-gui>",
+      "server": "v12.0.0-rc.1",
+      "clients": [
+        "v11.26.5 MCP",
+        "v12.0.0-rc.1 MCP",
+        "v12.0.0-rc.1 SDK"
+      ],
+      "surfaces": [
+        "same-key canonical replay returns the original message ID",
+        "retained legacy sage_pipe send against the v12 daemon",
+        "both v11.26.5 and v12 clients observe one pending inbox item without claiming",
+        "v11.26.5 client completes the request through legacy sage_pipe_result",
+        "bounded sage_turn returns only unread pointer/count, never pipe bodies",
+        "both clients read attributed replies through sage_message_replies",
+        "one combined dashboard completion history",
+        "legacy pipe REST send, idempotent retry, claim, result and results on the shared canonical queue"
+      ],
+      "result": "PASS: cross-version replay, legacy reply, passive turns and one dashboard history; PASS: legacy pipe REST send, idempotent retry, claim, result and results share the canonical queue",
+      "paused_evidence_withdrawn_ms": 30,
+      "passed": true
+    },
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-sage-gui> --message-sdk <published-v11.26.5-sdist>/src",
+      "server": "v12.0.0-rc.1",
+      "clients": [
+        "v11.26.5 Python SDK",
+        "v12 Python SDK"
+      ],
+      "surfaces": [
+        "v11.26.5 accepts the durable receipt with retention durable_until_handled and no expires_at",
+        "v12 SDK replays the same idempotency key and recovers the original message ID",
+        "daemon restart preserves the pending original",
+        "v12 SDK replies with the same ID and attributed result",
+        "v11.26.5 client verifies the reply and status",
+        "timed send from v11.26.5 and fresh durable send from v12 produce three retained entries"
+      ],
+      "result": "PASS: Python SDK recovery, reply attribution and one entry per durable or timed send",
+      "v11_receipt_outcome": "accepted",
+      "passed": true
+    }
+  ],
+  "limits": {
+    "local_signed_mcp_clients_only": true,
+    "installed_signed_mac_app": false,
+    "mixed_network_federation_delivery": false,
+    "evidence_scope": "This qualifies local v12-to-v12 and exact published v11.26.5-to-v12 client/daemon messaging compatibility, plus the v11.26.5 release CI verification of the durable-message quota fix. It does not qualify an installed signed app or mixed-network federation."
+  }
+}
