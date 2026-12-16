@@ -245,7 +245,7 @@ while True:
             capture_output=True, text=True, timeout=5
         ).stdout
     except Exception:
-        time.sleep(0.35)
+        time.sleep(0.1)
         continue
     stamp = time.monotonic()
     rows = []
@@ -263,7 +263,7 @@ while True:
         rows.append(f"{stamp:.3f}\t{role}\t{pid}\t{ppid}\t{rss}\t{cpu}")
     if rows:
         print("\n".join(rows), flush=True)
-    time.sleep(0.35)
+    time.sleep(0.1)
 PY
 }
 
@@ -300,11 +300,26 @@ kill -0 "${SHELL_PID}"
 # by pooling samples from the two runs.
 measure_window() {
   local duration=$1 samples_file=$2 report=$3
+  local min_samples=0 collected
   shift 3
+  if [ "${1:-}" = "--sustained" ]; then
+    min_samples=60
+  fi
   kill -0 "${SHELL_PID}"
+  : > "${samples_file}"
   sample_processes "${samples_file}" &
   SAMPLER_PID=$!
   sleep "${duration}"
+  if [ "${min_samples}" -gt 0 ]; then
+    local deadline=$((SECONDS + 15))
+    while :; do
+      collected=$(awk 'NF && !seen[$1]++ { n++ } END { print n+0 }' "${samples_file}")
+      if [ "${collected}" -ge "${min_samples}" ] || [ "${SECONDS}" -ge "${deadline}" ]; then
+        break
+      fi
+      sleep 1
+    done
+  fi
   kill -TERM "${SAMPLER_PID}" 2>/dev/null || true
   wait "${SAMPLER_PID}" 2>/dev/null || true
   SAMPLER_PID=""

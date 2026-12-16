@@ -10,7 +10,9 @@ for required in \
   'native-shell-perf-evaluate.py' \
   'sample_processes' \
   'while True:' \
-  'time.sleep(0.35)' \
+  'time.sleep(0.1)' \
+  'min_samples=60' \
+  "awk 'NF && !seen[\$1]++ { n++ } END { print n+0 }'" \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'SAGE_CMT_RPC_ADDR=' \
@@ -54,6 +56,11 @@ fi
 
 if ! grep -Eq 'SMOKE_ROOT=\$\(cd "\$\(mktemp -d.*\)" && pwd -P\)' "${HARNESS}"; then
   echo 'performance harness does not canonicalize its smoke root' >&2
+  exit 1
+fi
+
+if grep -Fq 'time.sleep(0.35)' "${HARNESS}"; then
+  echo 'performance harness still uses the slow sample cadence that starved Intel runners' >&2
   exit 1
 fi
 
