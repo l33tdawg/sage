@@ -496,7 +496,7 @@ expected_top = facts[0]
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def request(method, path, body=None, expected=(200,)):
+def request(method, path, body=None, expected=(200,), retry_statuses=(), retry_seconds=10):
     data = None if body is None else json.dumps(body).encode()
     headers = {
         "Accept": "application/json",
@@ -506,13 +506,19 @@ def request(method, path, body=None, expected=(200,)):
     if data is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(base + path, data=data, headers=headers, method=method)
-    try:
-        with opener.open(req, timeout=15) as response:
-            status = response.status
-            raw = response.read()
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")[:200]
-        raise SystemExit(f"{method} {path} failed: HTTP {error.code}: {detail}")
+    deadline = time.monotonic() + retry_seconds
+    while True:
+        try:
+            with opener.open(req, timeout=15) as response:
+                status = response.status
+                raw = response.read()
+            break
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")[:200]
+            if error.code in retry_statuses and time.monotonic() < deadline:
+                time.sleep(0.25)
+                continue
+            raise SystemExit(f"{method} {path} failed: HTTP {error.code}: {detail}")
     if status not in expected:
         raise SystemExit(f"{method} {path}: expected HTTP {expected}, got {status}")
     try:
@@ -914,7 +920,11 @@ def restore_offline_pack_reranker():
 
 
 if stage == "seed":
-    _, before = request("GET", "/v1/dashboard/settings/onboarding")
+    _, before = request(
+        "GET",
+        "/v1/dashboard/settings/onboarding",
+        retry_statuses=(503,),
+    )
     if before != {"done": False}:
         raise SystemExit(f"fresh node onboarding state was {before!r}")
     _, saved = request(

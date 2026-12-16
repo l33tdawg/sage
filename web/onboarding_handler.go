@@ -15,12 +15,16 @@ import (
 func (h *DashboardHandler) handleGetOnboarding(w http.ResponseWriter, r *http.Request) {
 	// Without a preference store there is nowhere to remember a dismissal,
 	// so report done rather than nag on every load.
-	done := true
-	if h.prefStore != nil {
-		if prefs, err := h.prefStore.GetAllPreferences(r.Context()); err == nil {
-			done = prefs["onboarding_done"] == "1"
-		}
+	if h.prefStore == nil {
+		writeJSONResp(w, http.StatusOK, map[string]any{"done": true})
+		return
 	}
+	prefs, err := h.prefStore.GetAllPreferences(r.Context())
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "could not read onboarding state")
+		return
+	}
+	done := prefs["onboarding_done"] == "1"
 	writeJSONResp(w, http.StatusOK, map[string]any{"done": done})
 }
 

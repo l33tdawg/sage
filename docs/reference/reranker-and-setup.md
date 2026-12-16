@@ -43,23 +43,26 @@ Routes are registered at `web/handler.go:417-418`.
 Reports whether onboarding has been completed or dismissed (`handleGetOnboarding`,
 `web/onboarding_handler.go:15`).
 
-**Response** (HTTP 200): `{"done": true}`
+**Response** (HTTP 200): `{"done": false}` on a fresh node or `{"done": true}`
+after the wizard is completed or dismissed.
 
 When the node has no preference store there is nowhere to remember a dismissal, so
 the handler reports `done: true` rather than nag on every load
-(`web/onboarding_handler.go:16-24`).
+(`web/onboarding_handler.go:16-21`). When a preference store exists but its state
+cannot be read, the handler returns HTTP 503 instead of falsely reporting that
+first-run onboarding is complete.
 
 ### `POST /v1/dashboard/settings/onboarding`
 
 Marks onboarding done (any close of the wizard) or un-done. Idempotent
-(`handleSaveOnboarding`, `web/onboarding_handler.go:29`).
+(`handleSaveOnboarding`, `web/onboarding_handler.go:33`).
 
 **Request:** `{"done": true}`
 **Response** (HTTP 200): `{"done": true}`
 
-Persists `onboarding_done` as `"1"` / `"0"` (`web/onboarding_handler.go:42-48`).
+Persists `onboarding_done` as `"1"` / `"0"` (`web/onboarding_handler.go:46-52`).
 Returns HTTP 501 when the node has no preference store
-(`web/onboarding_handler.go:38-40`).
+(`web/onboarding_handler.go:42-44`).
 
 ### Browser wizard flow
 

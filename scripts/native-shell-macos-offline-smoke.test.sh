@@ -54,6 +54,7 @@ for required in \
   'offline-pack-repair.json' \
   'embedding_blob_removed' \
   'complete offline pack auto-provisioning' \
+  'retry_statuses=(503,)' \
   'reranker ablation returned the same order'; do
   grep -Fq -- "${required}" "${HARNESS}"
 done
