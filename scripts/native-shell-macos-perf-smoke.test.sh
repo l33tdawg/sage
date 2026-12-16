@@ -9,6 +9,7 @@ for required in \
   'RSS_CEILING_KIB=204800' \
   'native-shell-perf-evaluate.py' \
   'sample_processes' \
+  'exec python3 -u - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}"' \
   'while True:' \
   'next_sample += 0.1' \
   'time.sleep(delay)' \
@@ -56,6 +57,9 @@ end = src.index("\n}\n", start)
 sampler = src[start:end]
 assert "subprocess" not in sampler and "pgrep" not in sampler, (
     "in-process sampler must not spawn per-sample lookup subprocesses"
+)
+assert "|| true" not in sampler, (
+    "sampler must be exec'd so the saved PID terminates the Python process directly"
 )
 PY
 

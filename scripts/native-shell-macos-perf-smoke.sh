@@ -233,7 +233,7 @@ PY
 # a process name. Interval CPU comes from per-PID task-time deltas.
 sample_processes() {
   local samples_file=$1
-  python3 -u - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY' || true
+  exec python3 -u - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY'
 import ctypes
 import os
 import sys
