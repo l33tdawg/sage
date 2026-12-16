@@ -1219,6 +1219,19 @@ This proves distribution integrity, not native Intel execution, a signed
 installed candidate, human picker/VoiceOver use, or WebKit kernel containment;
 those v12/09 gates remain open.
 
+**Recording an offline qualification bundle (December 16, 2026).**
+`scripts/record-native-shell-macos-offline-qualification.py` accepts the exact
+signed candidate's `production-evidence.json` and the diagnostics directory
+emitted by `native-shell-macos-offline-smoke.sh`, verifies that preflight
+version, architecture, shell and daemon hashes match that signed receipt, copies
+only the ten declared evidence files, writes `qualification.json`, and re-runs
+`verify-native-shell-macos-offline.py` before atomically publishing the output
+directory. Missing or symlinked files, unsigned or mismatched candidates, and
+failed containment checks leave no qualification output. Its five contract
+tests cover a passing bundle and each refusal path. The recorder packages
+evidence; it does not qualify a candidate without a genuine exact-candidate
+offline run and does not close the WebKit XPC kernel-confinement gate.
+
 **LaunchServices-attributed WebKit XPC socket sampling (December 16, 2026).**
 The offline harness previously excluded WKWebView's out-of-process networking
 from its socket observer. It now maps the staged app's `CFBundleName` to the

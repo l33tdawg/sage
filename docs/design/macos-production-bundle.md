@@ -208,6 +208,14 @@ re-verifies the packaged evidence against the exact signed candidates and
 refuses qualification runs that were not successful manual dispatches from
 `main`.
 
+`scripts/record-native-shell-macos-offline-qualification.py` turns a signed
+candidate's `production-evidence.json` plus the exact
+`native-shell-macos-offline-smoke.sh` diagnostics into that offline
+qualification directory. It refuses mismatched candidate hashes or versions,
+missing or symlinked diagnostics, copies only the ten evidence files named by
+the verifier, re-runs the complete offline verifier, and publishes the output
+directory atomically only after it passes.
+
 [`.github/workflows/native-shell-production-rollout.yml`](../../.github/workflows/native-shell-production-rollout.yml)
 records the three ordered production rollout stages for a v12 candidate. The
 exact promoted candidate must run in production first on the owner's primary

@@ -19,6 +19,7 @@ const releaseHandoffVerifier = read('scripts/verify-native-shell-macos-release-h
 const productionEvidence = read('scripts/native_shell_macos_production_evidence.py');
 const performanceEvaluator = read('scripts/evaluate-native-shell-macos-performance.py');
 const offlineVerifier = read('scripts/verify-native-shell-macos-offline.py');
+const offlineRecorder = read('scripts/record-native-shell-macos-offline-qualification.py');
 const accessibilityVerifier = read('scripts/verify-native-shell-macos-accessibility.py');
 const recoveryHtml = read('desktop/sage-shell/ui/index.html');
 const server = JSON.parse(read('server.json'));
@@ -201,6 +202,9 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.match(promotionVerifier, /offline shell hash does not match the signed candidate/);
   assert.match(promotionVerifier, /offline qualification did not pass/);
   assert.match(offlineVerifier, /disallowed non-loopback or default-port socket/);
+  assert.match(offlineRecorder, /verify-native-shell-macos-offline\.py/);
+  assert.match(offlineRecorder, /signed production evidence/);
+  assert.match(offlineRecorder, /os\.replace\(staging, output\)/);
   assert.match(promotionVerifier, /verify-native-shell-macos-accessibility\.py/);
   assert.match(promotionVerifier, /def validate_accessibility/);
   assert.match(promotionVerifier, /accessibility \{label\} hash does not match the signed candidate/);
