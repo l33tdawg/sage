@@ -28,6 +28,7 @@ for required in \
   'kernel_egress_block' \
   'webkit_content_rule_confinement' \
   'webkit_content_rule_confinement_required' \
+  'WEBKIT_CONTENT_RULE_CONFINEMENT_REQUIRED=true' \
   'WKContentRuleList' \
   'native-shell: WebKit non-loopback content rule active' \
   'native shell did not activate required WKWebView non-loopback content-rule confinement' \

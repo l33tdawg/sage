@@ -1,0 +1,39 @@
+{
+  "schema": "dev.sage.native-shell.macos-webkit-journey/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "ba8e57020b11bc6947fc99fdfe9da3d8681d547e",
+  "includes_focus_commit": "05d93b368f1b39bc38045ddb81d0738962a1e935",
+  "status": "passed",
+  "artifact_kind": "local unsigned macOS arm64 WKWebView fixture journey",
+  "host": {
+    "model": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory_gib": 128,
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "journey": {
+    "test": "TestExplorerMacWebKit",
+    "elapsed_seconds": 52.34,
+    "passed": true,
+    "required_focus_step_passed": true,
+    "retention_retry": {
+      "hidden": false,
+      "offline": false,
+      "retry": true,
+      "elapsed_ms": 15023,
+      "timings": [
+        {"phase": "check", "ms": 3, "finished": true},
+        {"phase": "retry", "ms": 3, "finished": true}
+      ]
+    }
+  },
+  "helper_execution": {
+    "precompiled_with_swiftc": true,
+    "ui_watchdog_seconds": 90,
+    "go_runtime_context_seconds": 120,
+    "reason": "Native-shell CI run 49793576332 spent about 51 seconds in Swift frontend compilation inside a 90-second command context and was SIGKILLed before the helper's UI watchdog could report. Compilation now has its own three-minute bound; runtime keeps the same per-step assertions."
+  },
+  "limits": "This is a local unsigned arm64 fixture pass, not a signed installed candidate, VoiceOver, or human acceptance. In native-shell CI run 49796204793, arm64 passed the full job and Intel passed the WebKit, Rust and Tauri checks; Intel failed later in Tauri's bundled DMG script, addressed separately by the hdiutil wrapper."
+}

@@ -70,6 +70,17 @@ the retried release run passed 39/39 jobs. The behavior is covered by
 [`scripts/macos-hdiutil.test.sh`](../scripts/macos-hdiutil.test.sh) and the
 production packager test's injected first-attach failure.
 
+The embedded Tauri `bundle_dmg.sh` still invoked bare `hdiutil attach` directly.
+After Intel native-shell job `153416216561` passed WebKit, Rust and Tauri
+checks but failed inside that upstream bundler, the workflow now prepends
+[`scripts/macos-hdiutil-wrapper.sh`](../scripts/macos-hdiutil-wrapper.sh) as an
+`hdiutil` PATH shim for unsigned macOS native-shell and preview DMG builds.
+The shim routes only `attach` through the retry helper and executes
+`/usr/bin/hdiutil` unchanged for every other subcommand. The signed production
+packager already used the retry helper directly. Tests cover attach retries and
+non-attach passthrough; native-shell run `49801343739` is pending as the final
+matrix verification.
+
 ## The native shell is alpha and does not gate releases
 
 **Browser CEREBRUM is the product. The native shell is a background track.**
@@ -1354,13 +1365,14 @@ offline qualification host and retains the proxy requirement on macOS 14+.
 A standalone unsigned WKWebView probe on macOS 27.2.1 (26B131) compiled the
 same rule list with `WKContentRuleListStore`. Against a temporary loopback
 server, the allowed image and WebSocket requests reached the server while
-matching requests to a non-whitelisted loopback alias were stopped before any
-socket reached it. This is engine-policy evidence only: it does not replace a
-signed installed candidate, actual macOS 12 or 13 hardware qualification,
-native Intel execution, or human acceptance. The content rule is WebKit
-engine enforcement, not a kernel policy for WebKit's separate XPC processes,
-so 200 ms socket sampling and the kernel sandbox for the shell, daemon and
-managed models remain independent checks.
+matching requests to a non-whitelisted loopback alias were stopped before the
+server received a request. This is engine-policy evidence only: it does not
+replace a signed installed candidate, actual macOS 12 or 13 hardware
+qualification, native Intel execution, or human acceptance. The content rule
+is WebKit engine enforcement, not a kernel policy for WebKit's separate XPC
+processes, so 200 ms socket sampling and the kernel sandbox for the shell,
+daemon and managed models remain independent checks. Raw details:
+[`mac-webkit-content-rule-4c8d676a.json`](../desktop/cerebrum-v12/mac-webkit-content-rule-4c8d676a.json).
 
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code
@@ -1815,6 +1827,22 @@ focus, source trails, map and federation controls, both `status=200 rows=0`
 sent-retention requests, off-map task recovery and return-focus checks. This
 is a native-engine regression pass, not the installed signed candidate,
 VoiceOver or real-user gates.
+
+On December 16, after the federation review-focus recovery in `05d93b36`, the
+local arm64 `TestExplorerMacWebKit` journey passed in 52.34 seconds, including
+the exact-agent map review and the retention retry (`rows=0` on both the check
+and retry; report diagnostics were `hidden: false`, `offline: false`,
+`elapsedMs: 15023`). Native-shell CI run `49793576332` failed on Intel because
+Swift frontend compilation consumed about 51 seconds of the same 90-second
+command context and the helper was killed before its UI watchdog could report.
+The helper now compiles separately under a three-minute bound, flushes each
+progress line, and keeps a 90-second UI watchdog inside a 120-second runtime
+context; per-step assertions and waits are unchanged. Raw details:
+[`mac-webkit-journey-ba8e5702.json`](../desktop/cerebrum-v12/mac-webkit-journey-ba8e5702.json).
+Native-shell run `49796204793` then passed the arm64 job in full (WebKit,
+Tauri, Rust, unsigned offline smoke and performance) and passed Intel's WebKit,
+Rust and Tauri checks; Intel's later failure was confined to the separate
+bundled DMG script covered above.
 
 With Playwright Chromium installed, run the same fixture journey headlessly with
 `go test ./web -tags=explorerchromium -run '^TestExplorerChromium$' -count=1 -v`.
