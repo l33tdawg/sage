@@ -228,22 +228,36 @@ PY
 
 # Sample RSS and CPU for every process running the exact shell executable, and
 # separately for the exact bundled daemon so the daemon can be excluded from the
-# shell budget while still being recorded for context. Exact absolute executable
-# path only; never a process name.
+# shell budget while still being recorded for context. Discover candidate names
+# with pgrep, then read only those PIDs with ps to keep the cadence below one
+# second on hosted Intel runners. Exact absolute executable path only; never a
+# process name.
 sample_processes() {
   local samples_file=$1
   python3 -u - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY' || true
+import os
 import subprocess
 import sys
 import time
 
 shell_path, daemon_path = sys.argv[1], sys.argv[2]
+names = [os.path.basename(shell_path), os.path.basename(daemon_path)]
 while True:
     try:
-        listing = subprocess.run(
-            ["ps", "-Ao", "pid=,ppid=,rss=,%cpu=,comm="],
+        candidates = subprocess.run(
+            ["pgrep", "-x", *names],
             capture_output=True, text=True, timeout=5
         ).stdout
+        pids = sorted(
+            {line.strip() for line in candidates.splitlines() if line.strip().isdigit()},
+            key=int,
+        )
+        listing = ""
+        if pids:
+            listing = subprocess.run(
+                ["ps", "-p", ",".join(pids), "-o", "pid=,ppid=,rss=,%cpu=,comm="],
+                capture_output=True, text=True, timeout=5
+            ).stdout
     except Exception:
         time.sleep(0.1)
         continue
@@ -307,10 +321,11 @@ measure_window() {
   fi
   kill -0 "${SHELL_PID}"
   if [ "${min_samples}" -gt 0 ]; then
-    # Warm the process lister before the timed window. The first ps scan on a
+    # Warm the process lookup before the timed window. The first lookup on a
     # loaded hosted runner can exceed one second; that cold start must not
     # create a gap between the timestamped sustained samples.
-    ps -Ao pid=,ppid=,rss=,%cpu=,comm= >/dev/null 2>&1 || true
+    pgrep -x "$(basename "${SHELL_EXECUTABLE}")" "$(basename "${BUNDLED_DAEMON}")" >/dev/null 2>&1 || true
+    ps -p "${SHELL_PID},${DAEMON_PID}" -o pid=,ppid=,rss=,%cpu=,comm= >/dev/null 2>&1 || true
   fi
   : > "${samples_file}"
   sample_processes "${samples_file}" &
