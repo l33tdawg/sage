@@ -1909,6 +1909,32 @@ architectures' complete matrices, including Intel WebKit/Tauri Explorer, the
 Go updater/rollback tests, the `hdiutil`-wrapped package build, offline smoke
 and warmed sustained performance.
 
+**Always-on Explorer retention diagnostics (December 16, 2026).**
+Commits `55320513` and `a0a68083` make every Explorer run print a sanitized
+`Retention:` JSON line after the older-page retention retry and update the Swift
+and Tauri runners to treat it as progress. The line records whether the window
+started or became hidden, visibility transitions during retention, offline and
+retry state, elapsed time, whether both sent-history requests used the same
+cursor, and each request's duration, completion, cursor presence and page limit.
+It never reports cursor values, request URLs or message text.
+
+Native-shell run
+[`49833866084`](https://github.com/l33tdawg/sage/actions/runs/49833866084)
+passed all five jobs on `a0a68083`. On both arm64 and native Intel runners, the
+WebKit and Tauri journeys recorded `hidden:false`, no visibility changes,
+`offline:false`, `retryClicked:true`, `sameCursor:true`, and two completed
+`limit:25` reads with cursor present. The local headless Chromium journey on the
+same commit recorded the same shape. Raw values:
+[`mac-explorer-retention-a0a68083.json`](../desktop/cerebrum-v12/mac-explorer-retention-a0a68083.json).
+A concurrent Tauri/WebKit/Chromium recheck on `67ed26e0` also passed. A separate
+local Tauri run failed with `Visibility: hidden` after macOS auto-locked the
+console at 23:22:20 (WebKit observed window occlusion; `CGSession` reported the
+screen locked and `loginwindow` became frontmost). That explains that hidden
+failure, not the earlier December 13 timeout. The earlier timeout remains
+unexplained, but every pass now carries the visibility, retry-page and
+same-cursor evidence needed to distinguish those causes. These remain temporary
+fixture journeys, not installed signed-app or human acceptance.
+
 With Playwright Chromium installed, run the same fixture journey headlessly with
 `go test ./web -tags=explorerchromium -run '^TestExplorerChromium$' -count=1 -v`.
 This checks the embedded app and handlers without a GUI; it does not satisfy the
