@@ -17,8 +17,10 @@ EVIDENCE_PATH=${FIXTURE_ROOT}/bundle/native-shell-pair.json
 CONFIG=${FIXTURE_ROOT}/desktop/sage-shell/tauri.conf.json
 PRODUCTION_OVERLAY=${FIXTURE_ROOT}/desktop/sage-shell/tauri.production.conf.json
 VERIFY=${FIXTURE_ROOT}/scripts/verify-native-shell-bundle.sh
+HDIUTIL_HELPER=${FIXTURE_ROOT}/scripts/macos-hdiutil.sh
 mkdir -p "$(dirname "${DAEMON_PATH}")" "$(dirname "${SHELL_PATH}")" "$(dirname "${CONFIG}")" "$(dirname "${VERIFY}")"
 cp "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" "${VERIFY}"
+cp "${REPO_ROOT}/scripts/macos-hdiutil.sh" "${HDIUTIL_HELPER}"
 cat > "${CONFIG}" <<'CONFIG'
 {"version":"12.0.0-rc.1","productName":"SAGE","identifier":"com.sage.fixture","bundle":{"macOS":{}},"plugins":{"deep-link":{"desktop":{"schemes":["fixture"]}}}}
 CONFIG

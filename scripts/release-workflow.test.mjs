@@ -25,6 +25,7 @@ const faultWorkflow = readFileSync(
 );
 const dependabot = readFileSync(new URL('../.github/dependabot.yml', import.meta.url), 'utf8');
 const macosBuild = readFileSync(new URL('../installer/macos/build-dmg.sh', import.meta.url), 'utf8');
+const hdiutilHelper = readFileSync(new URL('../scripts/macos-hdiutil.sh', import.meta.url), 'utf8');
 const windowsBuild = readFileSync(new URL('../installer/windows/build-exe.sh', import.meta.url), 'utf8');
 const windowsInstaller = readFileSync(
   new URL('../installer/windows/sage-installer.nsi', import.meta.url),
@@ -1047,7 +1048,14 @@ test('macOS release artifacts must be signed, notarized, stapled, and assessed',
     /codesign --force[^\n]*--deep/,
     'nested executables must be signed leaf-first; signing-time --deep can invalidate the outer seal',
   );
-  assert.match(macosBuild, /hdiutil attach -readonly -nobrowse -mountpoint/);
+  assert.match(macosBuild, /\. "\$\{PROJECT_ROOT\}\/scripts\/macos-hdiutil\.sh"/);
+  assert.match(macosBuild, /sage_hdiutil_attach -readonly -nobrowse -mountpoint/);
+  assert.match(body, /\. scripts\/macos-hdiutil\.sh/);
+  assert.match(body, /sage_hdiutil_attach -readonly -nobrowse -mountpoint/);
+  assert.match(stagedBody, /\. scripts\/macos-hdiutil\.sh/);
+  assert.match(stagedBody, /sage_hdiutil_attach -readonly -nobrowse -mountpoint/);
+  assert.match(hdiutilHelper, /Resource temporarily unavailable/);
+  assert.match(hdiutilHelper, /Resource busy/);
   assert.match(macosBuild, /codesign --verify --deep --strict --verbose=2 "\$VERIFY_MOUNT\/SAGE\.app"/);
   assert.match(macosBuild, /Contents\/MacOS\/sage-gui:sage-gui/);
   assert.match(macosBuild, /Contents\/MacOS\/sage-update-helper:sage-update-helper/);

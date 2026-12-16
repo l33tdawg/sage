@@ -14,6 +14,10 @@ if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
   exit 1
 fi
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=macos-hdiutil.sh
+. "${SCRIPT_DIR}/macos-hdiutil.sh"
+
 # The test-only passphrase stays out of arguments, environment and diagnostics.
 unset explorer_fixture
 if [ "${SAGE_CHECK_EXPLORER_LOCK:-0}" = 1 ]; then
@@ -405,7 +409,7 @@ install_from_dmg() {
   detach_dmg
   rm -rf "${MOUNT_POINT}"
   mkdir -p "${MOUNT_POINT}"
-  hdiutil attach "${DMG_PACKAGE}" -nobrowse -readonly -noautoopen -mountpoint "${MOUNT_POINT}" >/dev/null
+  sage_hdiutil_attach "${DMG_PACKAGE}" -nobrowse -readonly -noautoopen -mountpoint "${MOUNT_POINT}" >/dev/null
   MOUNTED=1
   mounted_app=$(exactly_one 'app inside the DMG' \
     "$(list_matches "${MOUNT_POINT}" -maxdepth 1 -type d -name '*.app')")

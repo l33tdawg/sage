@@ -58,6 +58,18 @@ production identity, per-architecture bundle layout, and v11-to-v12 migration
 path are recorded in
 [`design/macos-production-bundle.md`](design/macos-production-bundle.md).
 
+On December 16, 2026, every macOS DMG attach in legacy packaging, production
+packaging, bundle verification, installed runtime smoke, and release
+verification moved behind
+[`scripts/macos-hdiutil.sh`](../scripts/macos-hdiutil.sh). The helper retries
+only host-reported `Resource temporarily unavailable` and `Resource busy`
+failures, up to five attempts with a one-second delay, while preserving normal
+stdout/stderr and failing immediately on deterministic errors. This addresses
+the transient arm64 `hdiutil attach` failure in the first v11.26.5 release run;
+the retried release run passed 39/39 jobs. The behavior is covered by
+[`scripts/macos-hdiutil.test.sh`](../scripts/macos-hdiutil.test.sh) and the
+production packager test's injected first-attach failure.
+
 ## The native shell is alpha and does not gate releases
 
 **Browser CEREBRUM is the product. The native shell is a background track.**

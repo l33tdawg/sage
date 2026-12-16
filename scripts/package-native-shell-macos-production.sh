@@ -57,6 +57,7 @@ OVERLAY="${REPO_ROOT}/desktop/sage-shell/tauri.production.conf.json"
 ENTITLEMENTS="${REPO_ROOT}/desktop/sage-shell/Entitlements.plist"
 VERIFY="${REPO_ROOT}/scripts/verify-native-shell-bundle.sh"
 STAGER="${REPO_ROOT}/scripts/stage-native-shell-daemon.sh"
+HDIUTIL_HELPER="${REPO_ROOT}/scripts/macos-hdiutil.sh"
 
 for required in SIGN_IDENTITY APPLE_TEAM_ID APPLE_ID APPLE_PASSWORD; do
   if [ -z "$(printenv "${required}" 2>/dev/null || true)" ]; then
@@ -75,9 +76,11 @@ for required in cargo codesign go hdiutil python3 shasum spctl xcrun; do
   command -v "${required}" >/dev/null 2>&1 || die "required command is unavailable: ${required}"
 done
 for required in "${CONFIG}" "${OVERLAY}" "${ENTITLEMENTS}" "${VERIFY}" "${STAGER}" \
-  "${REPO_ROOT}/cmd/sage-update-helper/main.go"; do
+  "${HDIUTIL_HELPER}" "${REPO_ROOT}/cmd/sage-update-helper/main.go"; do
   test -f "${required}" || die "required packaging input is unavailable: ${required}"
 done
+# shellcheck source=macos-hdiutil.sh
+. "${HDIUTIL_HELPER}"
 
 VERSION=$(python3 - "${CONFIG}" "${OVERLAY}" <<'PYCONFIG'
 import json
@@ -245,7 +248,7 @@ xcrun stapler validate "${DMG_PATH}"
 echo "==> Verifying the signed, stapled DMG and installed copy"
 DMG_MOUNT="${WORK_ROOT}/verify-mount"
 mkdir -p "${DMG_MOUNT}"
-hdiutil attach "${DMG_PATH}" -nobrowse -readonly -noautoopen \
+sage_hdiutil_attach "${DMG_PATH}" -nobrowse -readonly -noautoopen \
   -mountpoint "${DMG_MOUNT}" >/dev/null
 MOUNTED_APP="${DMG_MOUNT}/${EXPECTED_PRODUCT_NAME}.app"
 test -d "${MOUNTED_APP}" || die "signed DMG does not contain ${EXPECTED_PRODUCT_NAME}.app"

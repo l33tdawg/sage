@@ -8,6 +8,7 @@ const base = JSON.parse(read('desktop/sage-shell/tauri.conf.json'));
 const production = JSON.parse(read('desktop/sage-shell/tauri.production.conf.json'));
 const contract = read('docs/design/macos-production-bundle.md');
 const packager = read('scripts/package-native-shell-macos-production.sh');
+const hdiutilHelper = read('scripts/macos-hdiutil.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
 const promotionWorkflow = read('.github/workflows/native-shell-promotion.yml');
 const rolloutWorkflow = read('.github/workflows/native-shell-production-rollout.yml');
@@ -68,6 +69,8 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /spctl --assess --type execute/);
   assert.match(packager, /SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1/);
   assert.match(packager, /bundle_byte_manifest/);
+  assert.match(packager, /\. "\$\{HDIUTIL_HELPER\}"/);
+  assert.match(packager, /sage_hdiutil_attach "\$\{DMG_PATH\}"/);
   assert.match(packager, /DMG contents differ from the signed app/);
   assert.match(packager, /writable app copy differs from the mounted signed app/);
   assert.match(packager, /signed leaf must have mode 0755/);
@@ -75,6 +78,9 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /dev\.sage\.native-shell\.macos-production\/v1/);
   assert.match(packager, /expected_ui = \("index\.html", "recovery\.css", "recovery\.js"\)/);
   assert.match(packager, /"shell_ui_sha256": shell_ui_sha256/);
+  assert.match(hdiutilHelper, /SAGE_HDIUTIL_ATTACH_ATTEMPTS/);
+  assert.match(hdiutilHelper, /Resource temporarily unavailable/);
+  assert.match(hdiutilHelper, /Resource busy/);
 });
 
 test('release stripping keeps host procedural macros loadable', () => {

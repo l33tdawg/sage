@@ -6,7 +6,8 @@ HARNESS="${ROOT}/scripts/native-shell-macos-runtime-smoke.sh"
 bash -n "${HARNESS}"
 
 for required in \
-  'hdiutil attach' \
+  'macos-hdiutil.sh' \
+  'sage_hdiutil_attach' \
   'hdiutil detach' \
   'LOCAL_PEERPID' \
   'ditto' \

@@ -16,6 +16,10 @@ if [ "$#" -lt 3 ] || [ "$#" -gt 5 ]; then
   exit 2
 fi
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=macos-hdiutil.sh
+. "${SCRIPT_DIR}/macos-hdiutil.sh"
+
 TARGET_TRIPLE=$1
 BUNDLE_ROOT=$2
 EXPECTED_VERSION=$3
@@ -64,7 +68,7 @@ case "${TARGET_TRIPLE}" in
         EXTRACT_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-dmg.XXXXXX")
         DMG_MOUNT=${EXTRACT_ROOT}/mnt
         mkdir -p "${DMG_MOUNT}"
-        hdiutil attach "${PACKAGE}" -nobrowse -readonly -noautoopen -mountpoint "${DMG_MOUNT}" >/dev/null
+        sage_hdiutil_attach "${PACKAGE}" -nobrowse -readonly -noautoopen -mountpoint "${DMG_MOUNT}" >/dev/null
         SEARCH_ROOT=${DMG_MOUNT}
         ;;
       *)

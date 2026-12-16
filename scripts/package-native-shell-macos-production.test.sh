@@ -12,11 +12,13 @@ trap cleanup EXIT INT TERM
 PACKAGE="${FIXTURE}/scripts/package-native-shell-macos-production.sh"
 VERIFY="${FIXTURE}/scripts/verify-native-shell-bundle.sh"
 STAGER="${FIXTURE}/scripts/stage-native-shell-daemon.sh"
+HDIUTIL_HELPER="${FIXTURE}/scripts/macos-hdiutil.sh"
 BASE_CONFIG="${FIXTURE}/desktop/sage-shell/tauri.conf.json"
 OVERLAY="${FIXTURE}/desktop/sage-shell/tauri.production.conf.json"
 ENTITLEMENTS="${FIXTURE}/desktop/sage-shell/Entitlements.plist"
 MOCK_BIN="${FIXTURE}/mock-bin"
 COMMAND_LOG="${FIXTURE}/commands.log"
+ATTACH_COUNT="${FIXTURE}/attach-attempts.count"
 OUTPUT_ROOT="${FIXTURE}/output"
 TEMPLATE_DAEMON="${FIXTURE}/template-daemon"
 TEMPLATE_SHELL="${FIXTURE}/template-shell"
@@ -31,6 +33,7 @@ printf 'module fixture\n\ngo 1.26\n' > "${FIXTURE}/go.mod"
 
 cp "${REPO_ROOT}/scripts/package-native-shell-macos-production.sh" "${PACKAGE}"
 cp "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" "${VERIFY}"
+cp "${REPO_ROOT}/scripts/macos-hdiutil.sh" "${HDIUTIL_HELPER}"
 cp "${REPO_ROOT}/desktop/sage-shell/tauri.production.conf.json" "${OVERLAY}"
 cp "${REPO_ROOT}/desktop/sage-shell/Entitlements.plist" "${ENTITLEMENTS}"
 chmod +x "${PACKAGE}" "${VERIFY}"
@@ -209,6 +212,18 @@ case "${operation}" in
     printf 'fixture dmg\n' > "${output}"
     ;;
   attach)
+    attach_attempt=0
+    if [ -f "${SAGE_TEST_ATTACH_COUNT_FILE:-}" ]; then
+      read -r attach_attempt < "${SAGE_TEST_ATTACH_COUNT_FILE}"
+    fi
+    attach_attempt=$((attach_attempt + 1))
+    if [ -n "${SAGE_TEST_ATTACH_COUNT_FILE:-}" ]; then
+      printf '%s\n' "${attach_attempt}" > "${SAGE_TEST_ATTACH_COUNT_FILE}"
+    fi
+    if [ "${attach_attempt}" -le "${SAGE_TEST_TRANSIENT_ATTACH_FAILURES:-0}" ]; then
+      printf 'hdiutil: attach failed - Resource temporarily unavailable\n' >&2
+      exit 1
+    fi
     mount=
     dmg=
     previous=
@@ -247,6 +262,9 @@ run_package() {
     SAGE_TEST_SHELL_BIN="${shell}" \
     SAGE_TEST_BASE_CONFIG="${BASE_CONFIG}" \
     SAGE_TEST_COMMAND_LOG="${COMMAND_LOG}" \
+    SAGE_TEST_ATTACH_COUNT_FILE="${ATTACH_COUNT}" \
+    SAGE_TEST_TRANSIENT_ATTACH_FAILURES="${SAGE_TEST_TRANSIENT_ATTACH_FAILURES:-0}" \
+    SAGE_HDIUTIL_ATTACH_RETRY_SECONDS="${SAGE_HDIUTIL_ATTACH_RETRY_SECONDS:-0}" \
     SAGE_TEST_CORRUPT_ATTACH="${SAGE_TEST_CORRUPT_ATTACH:-0}" \
     "${PACKAGE}" "${target}"
 }
@@ -269,7 +287,12 @@ fi
 grep -Fq 'shell recovery UI inventory mismatch' "${FIXTURE}/unexpected-ui.stderr"
 rm -f -- "${FIXTURE}/desktop/sage-shell/ui/extra.txt"
 
-run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}"
+rm -f -- "${ATTACH_COUNT}" "${COMMAND_LOG}"
+SAGE_TEST_TRANSIENT_ATTACH_FAILURES=1 \
+  run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
+  >"${FIXTURE}/retry.stdout" 2>"${FIXTURE}/retry.stderr"
+test "$(grep -Ec '^hdiutil attach ' "${COMMAND_LOG}")" = 3
+grep -Fq 'hit transient macOS resource contention; retrying in 0s' "${FIXTURE}/retry.stderr"
 
 OUTPUT="${OUTPUT_ROOT}/v12.0.0-rc.1/arm64"
 DMG_NAME=SAGE-v12.0.0-rc.1-macOS-arm64.dmg
