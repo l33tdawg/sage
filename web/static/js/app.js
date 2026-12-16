@@ -17297,6 +17297,26 @@ function FedEndpointPicker({ candidates, endpoint, onPick }) {
 }
 
 // GuestJoinWizard - "Join a network". Maps to guest STEP 1-4.
+function focusJoinStepHeading(root) {
+    if (!root) return;
+    const active = document.activeElement;
+    if (
+        active &&
+        active !== root &&
+        root.contains(active) &&
+        active.matches('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')
+    ) {
+        // A delayed animation frame must not steal focus from a control the
+        // user already reached after the step rendered.
+        return;
+    }
+    const heading = root.querySelector('.fed-step h2, .fed-step h3, .fed-compare h3');
+    if (heading) {
+        heading.setAttribute('tabindex', '-1');
+        heading.focus();
+    }
+}
+
 function GuestJoinWizard({ onExit, recoveryPeer }) {
     const wizardRef = useRef(null);
     const [step, setStep] = useState('scan');
@@ -17321,10 +17341,8 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     useEffect(() => () => scanLifecycle.current?.abort(), []);
 
     useEffect(() => {
-        requestAnimationFrame(() => {
-            const heading = wizardRef.current && wizardRef.current.querySelector('.fed-step h2, .fed-step h3, .fed-compare h3');
-            if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
-        });
+        const frame = requestAnimationFrame(() => focusJoinStepHeading(wizardRef.current));
+        return () => cancelAnimationFrame(frame);
     }, [step]);
 
     const fail = (e, fallback = 'route_failure') => {
@@ -17567,10 +17585,8 @@ function HostJoinWizard({ onExit }) {
     };
 
     useEffect(() => {
-        requestAnimationFrame(() => {
-            const heading = wizardRef.current && wizardRef.current.querySelector('.fed-step h2, .fed-step h3, .fed-compare h3');
-            if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
-        });
+        const frame = requestAnimationFrame(() => focusJoinStepHeading(wizardRef.current));
+        return () => cancelAnimationFrame(frame);
     }, [step]);
 
     useEffect(() => {
