@@ -228,56 +228,152 @@ PY
 
 # Sample RSS and CPU for every process running the exact shell executable, and
 # separately for the exact bundled daemon so the daemon can be excluded from the
-# shell budget while still being recorded for context. Discover candidate names
-# with pgrep, then read only those PIDs with ps to keep the cadence below one
-# second on hosted Intel runners. Exact absolute executable path only; never a
-# process name.
+# shell budget while still being recorded for context. Enumerate processes
+# in-process with libproc and filter on the exact absolute executable path, never
+# a process name. Interval CPU comes from per-PID task-time deltas.
 sample_processes() {
   local samples_file=$1
   python3 -u - "${SHELL_EXECUTABLE}" "${BUNDLED_DAEMON}" >> "${samples_file}" 2>/dev/null <<'PY' || true
+import ctypes
 import os
-import subprocess
 import sys
 import time
 
 shell_path, daemon_path = sys.argv[1], sys.argv[2]
-names = [os.path.basename(shell_path), os.path.basename(daemon_path)]
+
+
+class TaskInfo(ctypes.Structure):
+    _fields_ = [
+        ("virtual_size", ctypes.c_uint64),
+        ("resident_size", ctypes.c_uint64),
+        ("total_user", ctypes.c_uint64),
+        ("total_system", ctypes.c_uint64),
+        ("threads_user", ctypes.c_uint64),
+        ("threads_system", ctypes.c_uint64),
+    ] + [(f"reserved_{index}", ctypes.c_int32) for index in range(12)]
+
+
+class BsdInfo(ctypes.Structure):
+    _fields_ = [
+        ("flags", ctypes.c_uint32),
+        ("status", ctypes.c_uint32),
+        ("exit_status", ctypes.c_uint32),
+        ("pid", ctypes.c_uint32),
+        ("ppid", ctypes.c_uint32),
+        ("uid", ctypes.c_uint32),
+        ("gid", ctypes.c_uint32),
+        ("ruid", ctypes.c_uint32),
+        ("rgid", ctypes.c_uint32),
+        ("svuid", ctypes.c_uint32),
+        ("svgid", ctypes.c_uint32),
+        ("reserved", ctypes.c_uint32),
+        ("comm", ctypes.c_char * 16),
+        ("name", ctypes.c_char * 32),
+        ("nfiles", ctypes.c_uint32),
+        ("pgid", ctypes.c_uint32),
+        ("pjobc", ctypes.c_uint32),
+        ("tdev", ctypes.c_uint32),
+        ("tpgid", ctypes.c_uint32),
+        ("nice", ctypes.c_int32),
+        ("start_sec", ctypes.c_uint64),
+        ("start_usec", ctypes.c_uint64),
+    ]
+
+
+class MachTimebase(ctypes.Structure):
+    _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+
+
+if ctypes.sizeof(TaskInfo) != 96 or ctypes.sizeof(BsdInfo) != 136:
+    raise SystemExit("unexpected macOS libproc structure size")
+
+libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+libproc.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+libproc.proc_listallpids.restype = ctypes.c_int
+libproc.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+libproc.proc_pidpath.restype = ctypes.c_int
+libproc.proc_pidinfo.argtypes = [
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_uint64,
+    ctypes.c_void_p,
+    ctypes.c_int,
+]
+libproc.proc_pidinfo.restype = ctypes.c_int
+libsystem.mach_timebase_info.argtypes = [ctypes.POINTER(MachTimebase)]
+libsystem.mach_timebase_info.restype = ctypes.c_int
+
+PROC_PIDTBSDINFO = 3
+PROC_PIDTASKINFO = 4
+PATH_CAPACITY = 4096
+timebase = MachTimebase()
+if libsystem.mach_timebase_info(ctypes.byref(timebase)) != 0 or timebase.denom == 0:
+    raise SystemExit("mach_timebase_info failed")
+tick_nanoseconds = timebase.numer / timebase.denom
+
+capacity = max(libproc.proc_listallpids(None, 0) + 256, 1024)
+pid_buffer = (ctypes.c_int32 * capacity)()
+path_buffer = ctypes.create_string_buffer(PATH_CAPACITY)
+previous = {}
+next_sample = time.monotonic()
+
 while True:
-    try:
-        candidates = subprocess.run(
-            ["pgrep", "-x", *names],
-            capture_output=True, text=True, timeout=5
-        ).stdout
-        pids = sorted(
-            {line.strip() for line in candidates.splitlines() if line.strip().isdigit()},
-            key=int,
-        )
-        listing = ""
-        if pids:
-            listing = subprocess.run(
-                ["ps", "-p", ",".join(pids), "-o", "pid=,ppid=,rss=,%cpu=,comm="],
-                capture_output=True, text=True, timeout=5
-            ).stdout
-    except Exception:
-        time.sleep(0.1)
-        continue
     stamp = time.monotonic()
+    count = libproc.proc_listallpids(pid_buffer, ctypes.sizeof(pid_buffer))
+    if count > capacity:
+        capacity = count + 256
+        pid_buffer = (ctypes.c_int32 * capacity)()
+        count = libproc.proc_listallpids(pid_buffer, ctypes.sizeof(pid_buffer))
     rows = []
-    for line in listing.splitlines():
-        parts = line.strip().split(None, 4)
-        if len(parts) < 5:
+    for index in range(max(0, min(count, capacity))):
+        pid = int(pid_buffer[index])
+        if pid <= 0:
             continue
-        pid, ppid, rss, cpu, path = parts
-        if path == shell_path:
+        length = libproc.proc_pidpath(pid, path_buffer, PATH_CAPACITY)
+        if length <= 0:
+            continue
+        full_path = os.fsdecode(path_buffer.raw[:length])
+        if full_path == shell_path:
             role = "shell"
-        elif path == daemon_path:
+        elif full_path == daemon_path:
             role = "daemon"
         else:
             continue
-        rows.append(f"{stamp:.3f}\t{role}\t{pid}\t{ppid}\t{rss}\t{cpu}")
+        bsd = BsdInfo()
+        if libproc.proc_pidinfo(
+            pid, PROC_PIDTBSDINFO, 0, ctypes.byref(bsd), ctypes.sizeof(bsd)
+        ) != ctypes.sizeof(bsd):
+            continue
+        task = TaskInfo()
+        if libproc.proc_pidinfo(
+            pid, PROC_PIDTASKINFO, 0, ctypes.byref(task), ctypes.sizeof(task)
+        ) != ctypes.sizeof(task):
+            continue
+        ticks = task.total_user + task.total_system
+        key = (pid, full_path)
+        last = previous.get(key)
+        cpu = 0.0
+        if last is not None and stamp > last[0] and ticks >= last[1]:
+            cpu = (
+                (ticks - last[1])
+                * tick_nanoseconds
+                / ((stamp - last[0]) * 1e9)
+                * 100.0
+            )
+        previous[key] = (stamp, ticks)
+        rows.append(
+            f"{stamp:.3f}\t{role}\t{pid}\t{int(bsd.ppid)}\t"
+            f"{task.resident_size // 1024}\t{cpu:.1f}"
+        )
     if rows:
         print("\n".join(rows), flush=True)
-    time.sleep(0.1)
+    next_sample += 0.1
+    delay = next_sample - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+    else:
+        next_sample = time.monotonic()
 PY
 }
 
@@ -320,16 +416,17 @@ measure_window() {
     min_samples=60
   fi
   kill -0 "${SHELL_PID}"
-  if [ "${min_samples}" -gt 0 ]; then
-    # Warm the process lookup before the timed window. The first lookup on a
-    # loaded hosted runner can exceed one second; that cold start must not
-    # create a gap between the timestamped sustained samples.
-    pgrep -x "$(basename "${SHELL_EXECUTABLE}")" "$(basename "${BUNDLED_DAEMON}")" >/dev/null 2>&1 || true
-    ps -p "${SHELL_PID},${DAEMON_PID}" -o pid=,ppid=,rss=,%cpu=,comm= >/dev/null 2>&1 || true
-  fi
   : > "${samples_file}"
   sample_processes "${samples_file}" &
   SAMPLER_PID=$!
+  # Wait for the first in-process sample before starting the timed observation.
+  # Cold Python/libproc startup must not shrink the measured coverage window.
+  ready_deadline=$((SECONDS + 5))
+  while [ ! -s "${samples_file}" ] &&
+    kill -0 "${SAMPLER_PID}" 2>/dev/null &&
+    [ "${SECONDS}" -lt "${ready_deadline}" ]; do
+    sleep 0.05
+  done
   sleep "${duration}"
   if [ "${min_samples}" -gt 0 ]; then
     local deadline=$((SECONDS + 15))

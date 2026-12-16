@@ -1821,7 +1821,7 @@ starts when the daemon reports ready. WebKit can still be loading then.
 intervals from the first observation to distinguish startup from ongoing work.
 The original 12-second report (`performance.json`) keeps every sample. An
 independent sustained follow-up (`sustained.json`) measures continued idle use
-with the same `ps` accounting and RSS ceiling. The raw files are
+with the same `libproc` accounting and RSS ceiling. The raw files are
 `process-samples.txt` and `sustained-samples.txt`. Never pool the windows:
 later idle time could mask a launch regression. A daemon-only sample fails
 either window. The sustained observation starts with a nominal 30-second
@@ -1831,18 +1831,25 @@ gap over one second. The same daemon PID and generation must be renderable at
 the end. This is a bounded observation window, not a WebKit readiness signal;
 it cannot prove that the dashboard is interactive.
 
-Before starting that timed sustained window, the harness warms both `pgrep`
-and targeted `ps` lookups. The sampler discovers candidate PIDs with
-`pgrep -x <shell-basename> <daemon-basename>`, then reads only those PIDs with
-`ps -p <comma-separated-pids> -o pid=,ppid=,rss=,%cpu=,comm=`. It still filters
-to exact absolute executable paths, so duplicate shell processes are all
-counted and same-name binaries at another path are excluded. This replaced a
-full `ps -Ao` scan every iteration, which on Intel run `49860556599` produced 69
-samples over 29.852 seconds with a 1.234-second maximum gap while the shell
-metrics were healthy. The evaluator's strict coverage, sample-count and <=1
+The sampler enumerates PIDs in-process with macOS `libproc`
+(`proc_listallpids`, `proc_pidpath`, and `proc_pidinfo`), then filters on exact
+absolute executable paths so every duplicate shell process is counted and
+same-name binaries elsewhere are excluded. RSS comes from `pti_resident_size`;
+CPU is each PID's interval task-time delta converted through
+`mach_timebase_info`. No `pgrep` or `ps` subprocess is spawned per sample.
+Before starting each timed window, the harness waits for the sampler's first
+row so cold Python/libproc startup cannot shrink the measured coverage. macOS
+offers no stable event subscription for this process set, so this remains a
+bounded 10 Hz poll. The evaluator's strict coverage, sample-count and <=1
 second gap assertions are unchanged.
 
-On native-shell run
+Earlier subprocess samplers failed that strict gate on Intel runs
+`49860556599` (full `ps -Ao`, 1.234-second gap) and `49901813408` (targeted
+`pgrep`/`ps`, 1.518-second gap during the first ten seconds) while shell RSS
+and CPU stayed healthy. Those gaps measured runner scheduling and subprocess
+startup, not a shell resource regression.
+
+On the earlier targeted-subprocess native-shell run
 [`49875641299`](https://github.com/l33tdawg/sage/actions/runs/49875641299) at
 `e4c2c4db`, all five jobs passed. On arm64, the 12-second `after_ready` window
 recorded 48 samples over 11.599 seconds (0.407-second maximum gap, 72,320 KiB

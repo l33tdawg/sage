@@ -10,7 +10,8 @@ for required in \
   'native-shell-perf-evaluate.py' \
   'sample_processes' \
   'while True:' \
-  'time.sleep(0.1)' \
+  'next_sample += 0.1' \
+  'time.sleep(delay)' \
   'min_samples=60' \
   "awk 'NF && !seen[\$1]++ { n++ } END { print n+0 }'" \
   'stop_exact_pid' \
@@ -18,11 +19,15 @@ for required in \
   'SAGE_CMT_RPC_ADDR=' \
   'SAGE_PERF_ROUTE' \
   'Contents/MacOS/sage-shell' \
-  'Warm the process lookup before the timed window' \
-  '["pgrep", "-x", *names]' \
-  '"-p", ",".join(pids), "-o", "pid=,ppid=,rss=,%cpu=,comm="' \
-  'pgrep -x "$(basename "${SHELL_EXECUTABLE}")" "$(basename "${BUNDLED_DAEMON}")" >/dev/null 2>&1 || true' \
-  'ps -p "${SHELL_PID},${DAEMON_PID}" -o pid=,ppid=,rss=,%cpu=,comm= >/dev/null 2>&1 || true' \
+  'Wait for the first in-process sample before starting the timed observation' \
+  'ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)' \
+  'libproc.proc_listallpids' \
+  'libproc.proc_pidpath' \
+  'libproc.proc_pidinfo' \
+  'PROC_PIDTBSDINFO = 3' \
+  'PROC_PIDTASKINFO = 4' \
+  'libsystem.mach_timebase_info' \
+  'full_path == shell_path' \
   'process-samples.txt'; do
   if ! grep -Fq "${required}" "${HARNESS}"; then
     # A bare `grep -Fq` under `set -e` aborts with no output, which makes a
@@ -46,6 +51,12 @@ src = open(sys.argv[1]).read()
 m = re.search(r'^RSS_CEILING_KIB=(\d+)', src, re.M)
 assert m, "the RSS ceiling is not declared as a literal"
 assert int(m.group(1)) == 200 * 1024, f"ceiling is {m.group(1)} KiB, expected 204800 (200 MiB)"
+start = src.index("sample_processes() {")
+end = src.index("\n}\n", start)
+sampler = src[start:end]
+assert "subprocess" not in sampler and "pgrep" not in sampler, (
+    "in-process sampler must not spawn per-sample lookup subprocesses"
+)
 PY
 
 # Same containment rule as the other harnesses: exact executable paths only.
