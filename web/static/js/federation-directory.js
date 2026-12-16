@@ -45,6 +45,17 @@ export function federationVisibilityEqual(left, right) {
         JSON.stringify([...(left.agent_ids || [])].sort()) === JSON.stringify([...(right.agent_ids || [])].sort());
 }
 
+// A late frame from the map's expand handler or the clicked review shortcut
+// may land after the review heading takes focus. Recover only from those
+// known focus origins; remain out of the way if the operator has moved on.
+export function shouldRefocusReviewHeading(active, target) {
+    if (!active || active === target) return false;
+    if (active.closest?.("dialog[open], [role='alertdialog']")) return false;
+    if (active.tagName === "BODY") return true;
+    if (active.classList?.contains?.("fed-conn-expand")) return true;
+    return !!active.closest?.(".fed-connectome");
+}
+
 export function stageFederationDomains(draft, catalog, domains, permission) {
     if (!draft || !['read', 'copy', 'remove'].includes(permission)) return draft;
     const next = { ...draft };
@@ -63,7 +74,15 @@ export function FederationDirectory({ networkID, agentReview, peerName, localNam
     const heading = preactHooks.useRef(null);
     preactHooks.useLayoutEffect(() => {
         if (review) setSide('local');
-        if (agentReview) heading.current?.focus();
+        if (!agentReview) return undefined;
+        const target = heading.current;
+        target?.focus();
+        if (!review) return undefined;
+        const frame = requestAnimationFrame(() => {
+            if (target?.isConnected && shouldRefocusReviewHeading(document.activeElement, target))
+                target.focus();
+        });
+        return () => cancelAnimationFrame(frame);
     }, [review, agentReview]);
     const [query, setQuery] = useState('');
     const [side, setSide] = useState('local');

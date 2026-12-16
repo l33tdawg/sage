@@ -61,6 +61,11 @@
     const focusState = active ? {
       tag: active.tagName,
       inDialog: !!active.closest('[role="dialog"]'),
+      class: typeof active.className === "string" ? active.className.slice(0, 120) : "",
+      label: String(active.getAttribute?.("aria-label") || active.textContent || "")
+        .trim().replace(/\s+/g, " ").slice(0, 80),
+      connectome: !!active.closest?.(".fed-connectome"),
+      connectionToggle: !!active.classList?.contains?.("fed-conn-expand"),
       reviewHeading: active.tagName === "H3" &&
         active.textContent.includes("Review sharing"),
     } : null;
@@ -69,6 +74,9 @@
       alert: !!permissions.querySelector('[role="alert"]'),
       overview: !!overview,
       review: !!overview?.textContent.includes("review"),
+      directory: !!permissions.querySelector(".fed-directory"),
+      reviewHeading: !!permissions.querySelector(".fed-agent-review"),
+      reviewIdentity: !!permissions.querySelector(".fed-review-identity"),
     } : null;
     const context = "Visibility: " + document.visibilityState +
       "; visibility changes: " + JSON.stringify(visibility.changes) + "; evidence: " +
