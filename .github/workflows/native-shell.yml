@@ -430,6 +430,48 @@ jobs:
           path: ${{ runner.temp }}/sage-native-shell-macos-perf.*/diagnostics
           if-no-files-found: warn
           retention-days: 7
+      - name: Exercise production Tauri overlay build
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target='${{ matrix.rust-target }}'
+          bundle_root="${PWD}/desktop/sage-shell/target/${target}/release/bundle"
+          preview_app="${bundle_root}/macos/SAGE Native Preview.app"
+          test -d "${preview_app}"
+
+          probe_root=$(mktemp -d "${RUNNER_TEMP}/sage-production-overlay.XXXXXX")
+          restore_preview() {
+            if [ -d "${probe_root}/preview-bundle" ]; then
+              rm -rf -- "${bundle_root}"
+              mv "${probe_root}/preview-bundle" "${bundle_root}"
+            fi
+            rm -rf -- "${probe_root}"
+          }
+          trap restore_preview EXIT
+
+          mv "${bundle_root}" "${probe_root}/preview-bundle"
+          (
+            cd desktop/sage-shell
+            cargo tauri build --ci --no-sign \
+              --target "${target}" \
+              --bundles app \
+              --config "${PWD}/tauri.production.conf.json"
+          )
+
+          production_app="${bundle_root}/macos/SAGE.app"
+          test -d "${production_app}"
+          mkdir -p "${probe_root}/production/macos"
+          /usr/bin/ditto "${production_app}" "${probe_root}/production/macos/SAGE.app"
+          SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${PWD}/desktop/sage-shell/tauri.production.conf.json" \
+            scripts/verify-native-shell-bundle.sh \
+              "${target}" "${probe_root}/production" "${NATIVE_SHELL_VERSION}" \
+              "${probe_root}/production/release-pair.json" app
+
+          restore_preview
+          trap - EXIT
+          test -d "${preview_app}"
+          test ! -e "${bundle_root}/macos/SAGE.app"
       - name: Run installed Windows package lifecycle smoke
         if: runner.os == 'Windows'
         shell: pwsh

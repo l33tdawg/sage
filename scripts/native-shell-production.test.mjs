@@ -110,6 +110,20 @@ test('release stripping keeps host procedural macros loadable', () => {
   assert.match(cargoToml, /\[profile\.release\.build-override\]\nstrip = false/);
 });
 
+test('macOS native CI builds and verifies the real production Tauri overlay', () => {
+  assert.match(nativeShellWorkflow, /name: Exercise production Tauri overlay build/);
+  assert.match(nativeShellWorkflow, /target='\$\{\{ matrix\.rust-target \}\}'/);
+  assert.match(nativeShellWorkflow, /cargo tauri build --ci --no-sign/);
+  assert.match(nativeShellWorkflow, /--config "\$\{PWD\}\/tauri\.production\.conf\.json"/);
+  assert.match(
+    nativeShellWorkflow,
+    /SAGE_NATIVE_SHELL_CONFIG_OVERLAY="\$\{PWD\}\/desktop\/sage-shell\/tauri\.production\.conf\.json"/,
+  );
+  assert.match(nativeShellWorkflow, /scripts\/verify-native-shell-bundle\.sh/);
+  assert.match(nativeShellWorkflow, /mv "\$\{bundle_root\}" "\$\{probe_root\}\/preview-bundle"/);
+  assert.match(nativeShellWorkflow, /test ! -e "\$\{bundle_root\}\/macos\/SAGE\.app"/);
+});
+
 test('macOS native CI gates updater mount retries and rollback mutations', () => {
   assert.match(nativeShellWorkflow, /name: Go updater and rollback tests/);
   assert.match(nativeShellWorkflow, /if: runner\.os == 'macOS'/);
