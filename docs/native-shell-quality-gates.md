@@ -346,7 +346,8 @@ refuses any dispatch ref or `GITHUB_SHA` that is not the exact candidate tag
 commit. The promotion workflow refuses any dispatch other than current
 protected `main`, checks the candidate and runtime runs against that exact tag
 commit, and requires the performance, offline and accessibility run IDs to be
-successful manual `main` runs. The legacy Swift-tray DMG job is skipped for v12.
+successful manual runs of the qualification packaging workflow from `main`. The
+legacy Swift-tray DMG job is skipped for v12.
 The GitHub draft verifier then repeats signature, Team ID, Gatekeeper,
 stapling, Tauri layout, and byte-parity checks on both the versioned and
 stable-alias DMGs before any immutable channel publishes.

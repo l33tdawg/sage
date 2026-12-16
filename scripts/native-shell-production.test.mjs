@@ -129,6 +129,7 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.match(promotionWorkflow, /git merge-base --is-ancestor "\$\{tag_commit\}" refs\/remotes\/origin\/main/);
   assert.match(promotionWorkflow, /gh api "repos\/\$\{GH_REPO\}\/actions\/runs\/\$\{run_id\}" > "\$\{name\}-run\.json"/);
   assert.match(promotionWorkflow, /\.path == "\.github\/workflows\/native-shell-production\.yml"/);
+  assert.match(promotionWorkflow, /\.path == "\.github\/workflows\/native-shell-qualification\.yml"/);
   assert.match(promotionWorkflow, /\.head_sha == \$sha/);
   assert.match(promotionWorkflow, /\.head_branch == "main"/);
   assert.match(promotionWorkflow, /git merge-base --is-ancestor "\$\{head_sha\}" refs\/remotes\/origin\/main/);

@@ -168,7 +168,8 @@ unless dispatched from the current protected `main` commit with the candidate
 tag reachable from `main`, and checks that the candidate and runtime runs are
 successful production-workflow dispatches at the exact tag commit. It also
 requires the performance, offline, and accessibility run IDs to identify
-successful manual runs from protected `main`. It downloads the two
+successful manual runs of the qualification packaging workflow from protected
+`main`. It downloads the two
 private signed candidates from the candidate run and the installed-runtime
 evidence artifacts for arm64 and x86_64 from the qualification run, plus the
 nine-budget performance qualification artifact from the named real-GPU Mac and

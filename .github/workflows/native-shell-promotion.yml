@@ -156,6 +156,7 @@ jobs:
               .conclusion == "success" and
               .event == "workflow_dispatch" and
               .head_branch == "main" and
+              .path == ".github/workflows/native-shell-qualification.yml" and
               .head_repository.full_name == $repo
             ' "${name}-run.json" > /dev/null
             head_sha=$(jq -er '.head_sha' "${name}-run.json")
