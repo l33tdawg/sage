@@ -2087,6 +2087,26 @@ LaunchServices/deep links, installed disk-full, failed/interrupted update, safe
 rollback, signed uninstall/reinstall preservation, a real browser-fallback
 click, and keyboard/VoiceOver evidence.
 
+**Current-checkout recovery matrix rerun (December 16, 2026).** A fresh
+disposable, unsigned, instrumented Tauri build from `6ee25ec6` (bundle
+`11.26.5`; shell SHA-256 `95eb2b86…`, daemon SHA-256 `5c7ae6c1…`) passed all
+sixteen recovery scenarios: automatic crash recovery, stop, retry exhaustion,
+external handoff, coordinated restart, Dock-first and shell-first ownership,
+stale control socket, interrupted startup, version skew, incompatible
+protocol, locked, draining, delayed dashboard, real encrypted-vault unlock,
+and disk-full. Daemon-loss and disk-full help appeared within 454 ms;
+version-mismatch, incompatible, locked and draining views appeared within
+563 ms, and delayed-dashboard help appeared at 10,464 ms after its deliberate
+10-second pause. Every launched replacement matched the expected
+single-daemon and launch-count assertions, and route restoration/retry
+behavior passed. The first cold invocations after
+the rebuild recorded slower initial displays (`automatic` 1576 ms start /
+1962 ms Explorer; `stop` 578 / 1034 ms), while immediate warm repeats returned
+to 465 / 875 ms and 403 / 822 ms. Raw results:
+[`mac-recovery-6ee25ec6.json`](../desktop/cerebrum-v12/mac-recovery-6ee25ec6.json).
+This is current-checkout disposable evidence, not signed installed,
+Gatekeeper, native Intel, spoken VoiceOver or human acceptance.
+
 On December 16, the detached macOS update helper was hardened to bind its
 watch to the updater's kernel start identity as well as its numeric PID.
 Zombies and reused PIDs are treated as the old updater being gone, while an
