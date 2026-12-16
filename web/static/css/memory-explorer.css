@@ -961,7 +961,7 @@
 .mx-audit-limit {
   margin: 0;
   padding: 8px 12px;
-  border-inline-start: 3px solid #d69e2e;
+  border-inline-start: 3px solid var(--warning);
   color: var(--muted);
   white-space: normal;
 }
@@ -992,7 +992,7 @@
   color: var(--accent);
 }
 .mx-audit-category.offchain {
-  color: #d69e2e;
+  color: var(--warning);
 }
 .mx-audit-event time {
   font-size: 12px;
