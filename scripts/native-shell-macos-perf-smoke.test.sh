@@ -18,6 +18,8 @@ for required in \
   'SAGE_CMT_RPC_ADDR=' \
   'SAGE_PERF_ROUTE' \
   'Contents/MacOS/sage-shell' \
+  'Warm the process lister before the timed window' \
+  'ps -Ao pid=,ppid=,rss=,%cpu=,comm= >/dev/null 2>&1 || true' \
   'process-samples.txt'; do
   if ! grep -Fq "${required}" "${HARNESS}"; then
     # A bare `grep -Fq` under `set -e` aborts with no output, which makes a

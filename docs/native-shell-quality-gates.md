@@ -78,8 +78,9 @@ checks but failed inside that upstream bundler, the workflow now prepends
 The shim routes only `attach` through the retry helper and executes
 `/usr/bin/hdiutil` unchanged for every other subcommand. The signed production
 packager already used the retry helper directly. Tests cover attach retries and
-non-attach passthrough; native-shell run `49801343739` is pending as the final
-matrix verification.
+non-attach passthrough. Native-shell run `49802933924` verified the wrapper in
+both arm64 and Intel package builds; the later Intel performance failure was
+separate sustained-sampler cold-start jitter noted below.
 
 The Go in-app updater's signed-DMG mount now applies the same exact
 five-attempt, one-second retry to `/usr/bin/hdiutil attach` in
@@ -1723,6 +1724,13 @@ samples are present; it still requires at least 29 seconds of coverage with no
 gap over one second. The same daemon PID and generation must be renderable at
 the end. This is a bounded observation window, not a WebKit readiness signal;
 it cannot prove that the dashboard is interactive.
+
+Before starting that timed sustained window, the harness runs one untimed `ps`
+scan to warm the process lister. On Intel native-shell run `49802933924`, the
+first timestamped interval alone was 1.333 seconds while every later interval
+was at most 0.729 seconds (77 samples over 30.082 seconds). The evaluator's
+strict coverage, sample-count and <=1 second gap assertions are unchanged;
+the warmup keeps the cold-start scan outside the measured cadence.
 
 **Continuous-sampler floor (December 16, 2026).** On the GitHub
 `macos-15-intel` runner after the `09f887e1` cadence fix, the 12-second

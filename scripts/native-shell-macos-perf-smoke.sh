@@ -306,6 +306,12 @@ measure_window() {
     min_samples=60
   fi
   kill -0 "${SHELL_PID}"
+  if [ "${min_samples}" -gt 0 ]; then
+    # Warm the process lister before the timed window. The first ps scan on a
+    # loaded hosted runner can exceed one second; that cold start must not
+    # create a gap between the timestamped sustained samples.
+    ps -Ao pid=,ppid=,rss=,%cpu=,comm= >/dev/null 2>&1 || true
+  fi
   : > "${samples_file}"
   sample_processes "${samples_file}" &
   SAMPLER_PID=$!
