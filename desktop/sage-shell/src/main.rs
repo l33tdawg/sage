@@ -201,12 +201,13 @@ fn main() {
                 let webview_builder =
                     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
                 #[cfg(target_os = "macos")]
-                let webview_builder = match webview_network::configuration()? {
-                    Some(configuration) => {
+                let webview_builder = {
+                    let confinement = webview_network::configuration()?;
+                    if confinement.proxy_active {
                         eprintln!("{}", webview_network::ACTIVE_LOG_MARKER);
-                        webview_builder.with_webview_configuration(configuration)
                     }
-                    None => webview_builder,
+                    eprintln!("{}", webview_network::CONTENT_RULE_ACTIVE_LOG_MARKER);
+                    webview_builder.with_webview_configuration(confinement.configuration)
                 };
                 let window = window::dashboard(webview_builder)
                     .title("SAGE")

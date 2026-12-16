@@ -1,30 +1,174 @@
+use block2::RcBlock;
 use objc2::available;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
-use objc2_foundation::{MainThreadMarker, NSArray, NSObjectNSKeyValueCoding, ns_string};
-use objc2_web_kit::WKWebViewConfiguration;
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSDate, NSError, NSObjectNSKeyValueCoding, NSRunLoop, NSString,
+    ns_string,
+};
+use objc2_web_kit::{
+    WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebViewConfiguration,
+};
+use std::cell::RefCell;
 use std::ffi::CString;
 use std::io;
 use std::os::raw::c_char;
+use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 const BLOCKED_PROXY_HOST: &str = "127.0.0.1";
 const BLOCKED_PROXY_PORT: &str = "9";
+const CONTENT_RULE_IDENTIFIER: &str = "dev.sage.native-shell.egress-v1";
+const CONTENT_RULE_TIMEOUT: Duration = Duration::from_secs(5);
+const CONTENT_RULE_POLL_INTERVAL: f64 = 0.05;
 
 pub(super) const ACTIVE_LOG_MARKER: &str =
     "native-shell: WebKit non-loopback network confinement active";
+pub(super) const CONTENT_RULE_ACTIVE_LOG_MARKER: &str =
+    "native-shell: WebKit non-loopback content rule active";
+
+// WKContentRuleList is available on every supported macOS version (12+) while
+// WKWebsiteDataStore.proxyConfigurations starts at 14.0. Block remote web
+// resource loads before evaluation and then whitelist only the loopback origins
+// the dashboard can use. The bundled tauri://localhost recovery UI is not an
+// HTTP(S) URL, and the explicit tauri.localhost allowance keeps that boundary
+// valid if a future Tauri build uses its HTTP equivalent.
+const CONTENT_RULE_LIST: &str = r#"[
+  {
+    "trigger": {
+      "url-filter": "^https?://",
+      "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
+    },
+    "action": {"type": "block"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^wss?://",
+      "resource-type": ["websocket", "raw", "fetch"]
+    },
+    "action": {"type": "block"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://127\\.0\\.0\\.1(:[0-9]+)?/",
+      "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
+    },
+    "action": {"type": "ignore-previous-rules"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://localhost(:[0-9]+)?/",
+      "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
+    },
+    "action": {"type": "ignore-previous-rules"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://\\[::1\\](:[0-9]+)?/",
+      "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
+    },
+    "action": {"type": "ignore-previous-rules"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^https?://tauri\\.localhost/",
+      "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
+    },
+    "action": {"type": "ignore-previous-rules"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^wss?://127\\.0\\.0\\.1(:[0-9]+)?/",
+      "resource-type": ["websocket", "raw", "fetch"]
+    },
+    "action": {"type": "ignore-previous-rules"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^wss?://localhost(:[0-9]+)?/",
+      "resource-type": ["websocket", "raw", "fetch"]
+    },
+    "action": {"type": "ignore-previous-rules"}
+  },
+  {
+    "trigger": {
+      "url-filter": "^wss?://\\[::1\\](:[0-9]+)?/",
+      "resource-type": ["websocket", "raw", "fetch"]
+    },
+    "action": {"type": "ignore-previous-rules"}
+  }
+]"#;
+
+pub(super) struct ConfinedWebView {
+    pub(super) configuration: Retained<WKWebViewConfiguration>,
+    pub(super) proxy_active: bool,
+}
 
 #[link(name = "Network", kind = "framework")]
 unsafe extern "C" {
     fn nw_endpoint_create_host(hostname: *const c_char, port: *const c_char) -> *mut NSObject;
-    fn nw_proxy_config_create_http_connect(
-        proxy_endpoint: *const NSObject,
-        proxy_tls_options: *mut NSObject,
-    ) -> *mut NSObject;
-    fn nw_proxy_config_set_failover_allowed(proxy_config: *const NSObject, allowed: bool);
-    fn nw_proxy_config_get_failover_allowed(proxy_config: *const NSObject) -> bool;
+}
+
+type CreateHttpConnect = unsafe extern "C" fn(*const NSObject, *mut NSObject) -> *mut NSObject;
+type SetFailoverAllowed = unsafe extern "C" fn(*const NSObject, bool);
+type GetFailoverAllowed = unsafe extern "C" fn(*const NSObject) -> bool;
+
+struct ProxyApi {
+    create_http_connect: CreateHttpConnect,
+    set_failover_allowed: SetFailoverAllowed,
+    get_failover_allowed: GetFailoverAllowed,
+}
+
+// The production bundle supports macOS 12, while these three Network.framework
+// functions are API_AVAILABLE(macos(14.0)). Resolve them only after the
+// runtime availability check so macOS 12/13 can still launch the shell.
+static PROXY_API: OnceLock<Result<ProxyApi, String>> = OnceLock::new();
+
+fn proxy_api() -> io::Result<&'static ProxyApi> {
+    PROXY_API
+        .get_or_init(|| {
+            let resolve = |name: &str| -> Result<*mut libc::c_void, String> {
+                let symbol =
+                    CString::new(name).map_err(|_| format!("invalid proxy symbol name: {name}"))?;
+                // SAFETY: RTLD_DEFAULT searches the already-linked
+                // Network.framework for the exact requested C symbol.
+                let pointer = unsafe { libc::dlsym(libc::RTLD_DEFAULT, symbol.as_ptr()) };
+                if pointer.is_null() {
+                    return Err(format!(
+                        "required Network.framework proxy symbol is unavailable: {name}"
+                    ));
+                }
+                Ok(pointer)
+            };
+            let create = resolve("nw_proxy_config_create_http_connect")?;
+            let set_failover = resolve("nw_proxy_config_set_failover_allowed")?;
+            let get_failover = resolve("nw_proxy_config_get_failover_allowed")?;
+            // SAFETY: Each non-null address was resolved from the exact named
+            // Network.framework C function and is stored with its matching ABI.
+            Ok(unsafe {
+                ProxyApi {
+                    create_http_connect: std::mem::transmute::<
+                        *mut libc::c_void,
+                        CreateHttpConnect,
+                    >(create),
+                    set_failover_allowed: std::mem::transmute::<
+                        *mut libc::c_void,
+                        SetFailoverAllowed,
+                    >(set_failover),
+                    get_failover_allowed: std::mem::transmute::<
+                        *mut libc::c_void,
+                        GetFailoverAllowed,
+                    >(get_failover),
+                }
+            })
+        })
+        .as_ref()
+        .map_err(|message| io::Error::other(message.clone()))
 }
 
 fn blocked_proxy() -> io::Result<Retained<NSObject>> {
+    let api = proxy_api()?;
     let host = CString::new(BLOCKED_PROXY_HOST)
         .map_err(|_| io::Error::other("invalid blocked WebKit proxy host"))?;
     let port = CString::new(BLOCKED_PROXY_PORT)
@@ -36,54 +180,139 @@ fn blocked_proxy() -> io::Result<Retained<NSObject>> {
         let endpoint = Retained::from_raw(endpoint_raw)
             .ok_or_else(|| io::Error::other("failed to create blocked WebKit proxy endpoint"))?;
         let proxy_raw =
-            nw_proxy_config_create_http_connect(Retained::as_ptr(&endpoint), std::ptr::null_mut());
+            (api.create_http_connect)(Retained::as_ptr(&endpoint), std::ptr::null_mut());
         let proxy = Retained::from_raw(proxy_raw)
             .ok_or_else(|| io::Error::other("failed to create blocked WebKit proxy config"))?;
         // Never fall back to a direct connection when the loopback proxy is
         // unavailable; that would defeat the native shell's egress boundary.
-        nw_proxy_config_set_failover_allowed(Retained::as_ptr(&proxy), false);
+        (api.set_failover_allowed)(Retained::as_ptr(&proxy), false);
         Ok(proxy)
     }
 }
 
-/// Build a WKWebView configuration whose Networking XPC cannot reach
-/// non-loopback hosts. The native shell renders only loopback CEREBRUM and
-/// bundled resources, so external WebView traffic is never required.
-pub(super) fn configuration() -> io::Result<Option<Retained<WKWebViewConfiguration>>> {
-    if !available!(macos = 14.0) {
-        return Ok(None);
+fn proxy_failover_allowed(proxy: *const NSObject) -> io::Result<bool> {
+    let api = proxy_api()?;
+    // SAFETY: proxy is a live Network.framework proxy configuration object.
+    Ok(unsafe { (api.get_failover_allowed)(proxy) })
+}
+
+fn content_rule_list(mtm: MainThreadMarker) -> io::Result<Retained<WKContentRuleList>> {
+    let store = unsafe { WKContentRuleListStore::defaultStore(mtm) }
+        .ok_or_else(|| io::Error::other("WKContentRuleListStore is unavailable"))?;
+    let identifier = NSString::from_str(CONTENT_RULE_IDENTIFIER);
+    let encoded = NSString::from_str(CONTENT_RULE_LIST);
+    let compiled = Rc::new(RefCell::new(None));
+    let result_slot = Rc::clone(&compiled);
+    let completion = RcBlock::new(
+        move |rule_list: *mut WKContentRuleList, error: *mut NSError| {
+            let result = if rule_list.is_null() {
+                let detail = if error.is_null() {
+                    "content rule compilation returned no rule list".to_string()
+                } else {
+                    // SAFETY: WebKit supplied a non-null NSError valid for this callback.
+                    let error = unsafe { &*error };
+                    format!(
+                        "content rule compilation failed: {} (code {})",
+                        error.localizedDescription(),
+                        error.code()
+                    )
+                };
+                Err(io::Error::other(detail))
+            } else {
+                // SAFETY: Retain the callback-owned object before WebKit
+                // releases it when this completion handler returns.
+                unsafe { Retained::retain(rule_list) }
+                    .ok_or_else(|| io::Error::other("failed to retain WebKit content rule list"))
+            };
+            *result_slot.borrow_mut() = Some(result);
+        },
+    );
+    // SAFETY: The store and completion block run on the main thread.
+    unsafe {
+        store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+            Some(&identifier),
+            Some(&encoded),
+            Some(&completion),
+        );
     }
+    let run_loop = NSRunLoop::currentRunLoop();
+    let deadline = Instant::now() + CONTENT_RULE_TIMEOUT;
+    loop {
+        if let Some(result) = compiled.borrow_mut().take() {
+            return result;
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out compiling WebKit egress content rule",
+            ));
+        }
+        run_loop.runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(
+            CONTENT_RULE_POLL_INTERVAL,
+        ));
+    }
+}
+
+fn install_content_rule(
+    configuration: &WKWebViewConfiguration,
+    mtm: MainThreadMarker,
+) -> io::Result<()> {
+    let rule = content_rule_list(mtm)?;
+    // SAFETY: Both the configuration and its user content controller are
+    // main-thread WKWebView objects and the rule is retained through install.
+    let controller: Retained<WKUserContentController> =
+        unsafe { configuration.userContentController() };
+    unsafe {
+        controller.addContentRuleList(&rule);
+    }
+    Ok(())
+}
+
+/// Build a WKWebView configuration whose web content cannot reach non-loopback
+/// hosts. All supported macOS versions receive the engine-enforced content
+/// rule; macOS 14+ also receives the failover-disabled loopback proxy policy.
+pub(super) fn configuration() -> io::Result<ConfinedWebView> {
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| io::Error::other("WebKit configuration must be built on the main thread"))?;
-    let proxy = blocked_proxy()?;
     // SAFETY: WKWebViewConfiguration::new and websiteDataStore must run on the
     // main thread, which MainThreadMarker enforces. KVC uses the public
     // macOS 14+ WKWebsiteDataStore.proxyConfigurations property.
-    unsafe {
-        let configuration = WKWebViewConfiguration::new(mtm);
-        let data_store = configuration.websiteDataStore();
-        let proxies: Retained<NSArray<NSObject>> = NSArray::arrayWithObject(&proxy);
-        data_store.setValue_forKey(Some(&proxies), ns_string!("proxyConfigurations"));
-        let configured = data_store
-            .valueForKey(ns_string!("proxyConfigurations"))
-            .ok_or_else(|| io::Error::other("WKWebsiteDataStore rejected proxy confinement"))?;
-        let configured = configured
-            .downcast_ref::<NSArray>()
-            .ok_or_else(|| io::Error::other("WKWebsiteDataStore returned an invalid proxy list"))?;
-        if configured.count() != 1 {
-            return Err(io::Error::other(
-                "WKWebsiteDataStore retained an unexpected proxy configuration",
-            ));
+    let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+    install_content_rule(&configuration, mtm)?;
+    let mut proxy_active = false;
+    if available!(macos = 14.0) {
+        let proxy = blocked_proxy()?;
+        // SAFETY: Main-thread configuration and proxy objects are obtained
+        // above. Reading the property back verifies WebKit retained the policy.
+        unsafe {
+            let data_store = configuration.websiteDataStore();
+            let proxies: Retained<NSArray<NSObject>> = NSArray::arrayWithObject(&proxy);
+            data_store.setValue_forKey(Some(&proxies), ns_string!("proxyConfigurations"));
+            let configured = data_store
+                .valueForKey(ns_string!("proxyConfigurations"))
+                .ok_or_else(|| io::Error::other("WKWebsiteDataStore rejected proxy confinement"))?;
+            let configured = configured.downcast_ref::<NSArray>().ok_or_else(|| {
+                io::Error::other("WKWebsiteDataStore returned an invalid proxy list")
+            })?;
+            if configured.count() != 1 {
+                return Err(io::Error::other(
+                    "WKWebsiteDataStore retained an unexpected proxy configuration",
+                ));
+            }
+            let configured_proxy = configured.objectAtIndex(0);
+            let pointer = Retained::as_ptr(&configured_proxy).cast::<NSObject>();
+            if proxy_failover_allowed(pointer)? {
+                return Err(io::Error::other(
+                    "WKWebsiteDataStore proxy allowed direct failover",
+                ));
+            }
+            proxy_active = true;
         }
-        let configured_proxy = configured.objectAtIndex(0);
-        let pointer = Retained::as_ptr(&configured_proxy).cast::<NSObject>();
-        if nw_proxy_config_get_failover_allowed(pointer) {
-            return Err(io::Error::other(
-                "WKWebsiteDataStore proxy allowed direct failover",
-            ));
-        }
-        Ok(Some(configuration))
     }
+    Ok(ConfinedWebView {
+        configuration,
+        proxy_active,
+    })
 }
 
 #[cfg(test)]
@@ -96,7 +325,35 @@ mod tests {
             return;
         }
         let proxy = blocked_proxy().expect("blocked proxy");
-        let failover = unsafe { nw_proxy_config_get_failover_allowed(Retained::as_ptr(&proxy)) };
-        assert!(!failover);
+        assert!(!proxy_failover_allowed(Retained::as_ptr(&proxy)).expect("proxy failover state"));
+    }
+
+    #[test]
+    fn content_rule_blocks_remote_web_and_websocket_loads_but_allows_loopback() {
+        let rules: serde_json::Value =
+            serde_json::from_str(CONTENT_RULE_LIST).expect("valid content rule JSON");
+        let rules = rules.as_array().expect("rule array");
+        assert_eq!(rules.len(), 9);
+        assert_eq!(rules[0]["action"]["type"], "block");
+        assert_eq!(rules[0]["trigger"]["url-filter"], "^https?://");
+        assert_eq!(rules[1]["action"]["type"], "block");
+        assert_eq!(rules[1]["trigger"]["url-filter"], "^wss?://");
+        let ignored: Vec<&str> = rules
+            .iter()
+            .filter(|rule| rule["action"]["type"] == "ignore-previous-rules")
+            .filter_map(|rule| rule["trigger"]["url-filter"].as_str())
+            .collect();
+        assert!(
+            ignored
+                .iter()
+                .any(|filter| filter.contains("127\\.0\\.0\\.1"))
+        );
+        assert!(ignored.iter().any(|filter| filter.contains("localhost")));
+        assert!(ignored.iter().any(|filter| filter.contains("\\[::1\\]")));
+        assert!(
+            ignored
+                .iter()
+                .any(|filter| filter.contains("tauri\\.localhost"))
+        );
     }
 }

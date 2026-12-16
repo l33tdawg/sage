@@ -59,6 +59,8 @@ class OfflineQualificationTest(unittest.TestCase):
                 "shell_sha256": SHELL_SHA,
                 "daemon_sha256": DAEMON_SHA,
                 "kernel_egress_block": True,
+                "webkit_content_rule_confinement": True,
+                "webkit_content_rule_confinement_required": True,
                 "webkit_proxy_confinement": True,
                 "webkit_proxy_confinement_required": True,
                 "sandbox_negative_control": "external TCP + DNS resolver socket denied (EPERM)",
@@ -278,6 +280,7 @@ class OfflineQualificationTest(unittest.TestCase):
         self.assertEqual(receipt["checks"]["webkit_xpc_processes"], 3)
         self.assertEqual(receipt["checks"]["webkit_socket_observations"], 1)
         self.assertEqual(receipt["checks"]["socket_offenders"], 0)
+        self.assertTrue(receipt["checks"]["webkit_content_rule_confinement"])
         self.assertTrue(receipt["checks"]["webkit_proxy_confinement"])
         self.assertTrue(receipt["checks"]["artifact_loss_repair_passed"])
         self.assertEqual(len(receipt["evidence_files"]), 11)
@@ -296,6 +299,12 @@ class OfflineQualificationTest(unittest.TestCase):
             path = self.root / "preflight.json"
             document = read_json(path)
             document["webkit_proxy_confinement"] = False
+            write_json(path, document)
+
+        def webkit_content_rule_missing() -> None:
+            path = self.root / "preflight.json"
+            document = read_json(path)
+            document["webkit_content_rule_confinement"] = False
             write_json(path, document)
 
         def negative_control_missing() -> None:
@@ -347,6 +356,10 @@ class OfflineQualificationTest(unittest.TestCase):
         cases = [
             ("kernel egress block was not active", kernel_block_missing),
             ("WebKit proxy confinement was not active", webkit_proxy_missing),
+            (
+                "WebKit content-rule confinement was not active",
+                webkit_content_rule_missing,
+            ),
             ("negative control is missing", negative_control_missing),
             ("disallowed non-loopback or default-port socket", non_loopback_socket),
             ("disallowed non-loopback or default-port socket", default_model_port),
@@ -380,8 +393,10 @@ class OfflineQualificationTest(unittest.TestCase):
         code, output, receipt = self.invoke("v" + VERSION)
         self.assertEqual(code, 0, output)
         self.assertIsInstance(receipt, dict)
+        self.assertTrue(receipt["checks"]["webkit_content_rule_confinement"])
         self.assertFalse(receipt["checks"]["webkit_proxy_confinement"])
-        self.assertIn("sampled every 200 ms rather than kernel-confined", receipt["measurement_limits"][0])
+        self.assertIn("WKContentRuleList", receipt["measurement_limits"][0])
+        self.assertIn("rather than a kernel guarantee", receipt["measurement_limits"][0])
 
     def test_candidate_version_and_pack_bindings_are_enforced(self) -> None:
         path = self.root / "preflight.json"

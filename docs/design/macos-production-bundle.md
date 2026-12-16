@@ -296,8 +296,9 @@ declared native architecture's exact candidate:
   missing-baseline reason, and explicit dispositions for any >10% regression.
 - isolated clean-profile onboarding, local-pack provisioning, embedding,
   reranking, recall, supervised restart and artifact-loss repair with kernel
-  egress denial, zero external/default-port sockets, attributed WebKit XPC
-  observation and exact pinned pack artifacts.
+  egress denial, zero external/default-port sockets, WebKit content-rule
+  confinement on macOS 12+, proxy confinement on macOS 14+, attributed WebKit
+  XPC observation and exact pinned pack artifacts.
 - zero critical/serious/unresolved automated axe findings across standard and
   high-contrast shell/browser surfaces, native AX install and reinstall
   transcripts, and a named human VoiceOver/keyboard attestation covering all

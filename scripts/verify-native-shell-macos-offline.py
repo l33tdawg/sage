@@ -510,11 +510,35 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         isinstance(webkit_proxy_confinement, bool),
         "preflight.webkit_proxy_confinement must be boolean",
     )
+    webkit_proxy_required = preflight.get("webkit_proxy_confinement_required")
+    require(
+        isinstance(webkit_proxy_required, bool),
+        "preflight.webkit_proxy_confinement_required must be boolean",
+    )
+    require(
+        webkit_proxy_required is (os_major >= 14),
+        "preflight WebKit proxy confinement requirement mismatched the host OS",
+    )
     if os_major >= 14:
         require(
             webkit_proxy_confinement is True,
             "WebKit proxy confinement was not active",
         )
+    webkit_content_rule_confinement = preflight.get(
+        "webkit_content_rule_confinement"
+    )
+    require(
+        isinstance(webkit_content_rule_confinement, bool),
+        "preflight.webkit_content_rule_confinement must be boolean",
+    )
+    require(
+        preflight.get("webkit_content_rule_confinement_required") is True,
+        "preflight omitted required WebKit content-rule confinement",
+    )
+    require(
+        webkit_content_rule_confinement is True,
+        "WebKit content-rule confinement was not active",
+    )
     require(preflight.get("model_backed") is True, "offline run was not model-backed")
     require(preflight.get("offline_pack") is True, "offline run did not use a complete pack")
     require(preflight.get("model_mode") == "offline-pack", "preflight model mode mismatch")
@@ -574,14 +598,19 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         webkit_limit = (
             "The kernel egress block covers the shell, daemon and managed model "
             "processes. LaunchServices-managed WebKit XPC services also use "
-            "failover-disabled WKWebsiteDataStore loopback proxy confinement; "
-            "200 ms socket sampling remains an independent observation."
+            "failover-disabled WKWebsiteDataStore loopback proxy confinement "
+            "and a WKContentRuleList that blocks non-loopback HTTP(S) and WS(S) "
+            "resource loads; 200 ms socket sampling remains an independent "
+            "observation."
         )
     else:
         webkit_limit = (
             "The kernel egress block covers the shell, daemon and managed model "
-            "processes. LaunchServices-managed WebKit XPC services are sampled "
-            "every 200 ms rather than kernel-confined."
+            "processes. LaunchServices-managed WebKit XPC services use a "
+            "WKContentRuleList that blocks non-loopback HTTP(S) and WS(S) "
+            "resource loads; macOS 12 and 13 lack public data-store proxy "
+            "configuration, so 200 ms socket sampling remains an independent "
+            "observation rather than a kernel guarantee."
         )
 
     return {
@@ -607,6 +636,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "checks": {
             "kernel_egress_block": True,
             "webkit_proxy_confinement": webkit_proxy_confinement,
+            "webkit_content_rule_confinement": webkit_content_rule_confinement,
             "negative_control_denied": True,
             "model_backed": True,
             "offline_pack": True,

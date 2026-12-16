@@ -912,20 +912,27 @@ harness wraps the shell and its daemon in a Seatbelt profile that denies
 socket. It records a negative control showing external TCP and the
 `/private/var/run/mDNSResponder` socket both return `EPERM`, so outbound DNS and
 external connections are kernel-blocked for the shell, daemon and model
-processes. On macOS 14+, the shell also builds its WKWebView with a
-`WKWebsiteDataStore.proxyConfigurations` entry for a dead loopback HTTP CONNECT
-proxy and explicitly disables failover. Local loopback UI origins remain
-reachable; non-loopback WebKit Networking traffic cannot fall back to a direct
-connection. This is a Network.framework policy for the WebKit data store, not
-a kernel sandbox on the separate WebKit XPC processes, so the harness still
-attributes those processes through LaunchServices and samples their sockets
-every 200 ms as an independent check. Because sampling is periodic rather than
-a syscall trace, a connection opened and closed entirely between samples could
-escape the observer if the data-store policy were bypassed. macOS 12 and 13
-lack the public proxy-configuration API; those versions can run only with
-sampling and record `webkit_proxy_confinement: false`. On macOS 14+, the
-harness fails closed unless the shell reports proxy confinement active and the
-qualification verifier requires `webkit_proxy_confinement: true`. If
+processes. Every supported macOS version also installs a WKContentRuleList
+that blocks HTTP(S) and WS(S) web resource loads outside the loopback and
+bundled application origins. On macOS 14+, the shell also builds its WKWebView
+with a `WKWebsiteDataStore.proxyConfigurations` entry for a dead loopback HTTP
+CONNECT proxy and explicitly disables failover. Local loopback UI origins
+remain reachable; non-loopback WebKit Networking traffic cannot fall back to a
+direct connection. This is a Network.framework policy for the WebKit data
+store, not a kernel sandbox on the separate WebKit XPC processes, so the
+harness still attributes those processes through LaunchServices and samples
+their sockets every 200 ms as an independent check. Because sampling is
+periodic rather than a syscall trace, a connection opened and closed entirely
+between samples could escape the observer if the data-store policy were
+bypassed. macOS 12 and 13 lack the public proxy-configuration API; those
+versions record `webkit_proxy_confinement: false` and enforce the WebKit
+content rule instead. The shell resolves the three macOS 14+ Network proxy
+functions only after the runtime availability check, so the macOS 12+ bundle
+has no load-time dependency on symbols absent from macOS 12/13. The harness
+fails closed unless the shell reports content-rule confinement
+active on every supported OS and proxy confinement active on macOS 14+. The
+qualification verifier requires `webkit_content_rule_confinement: true`
+everywhere and `webkit_proxy_confinement: true` on macOS 14 and later. If
 `sandbox-exec` is unavailable, the preflight records
 `kernel_egress_block: false` and falls back to the proxy sinkhole and sampling.
 
@@ -1333,8 +1340,27 @@ Raw evidence:
 [`mac-offline-webkit-confinement-213a3643.json`](../desktop/cerebrum-v12/mac-offline-webkit-confinement-213a3643.json).
 This is unsigned hash-mode rehearsal evidence, not the signed installed
 candidate, native Intel, model-backed offline pack or human acceptance.
-macOS 12 and 13 lack the public proxy-configuration API and remain
-sampling-only, which the verifier records explicitly.
+
+**WKWebView content-rule confinement on all supported macOS (December 16,
+2026).** The native shell now installs a `WKContentRuleList` before creating
+its main window on every supported macOS version (12 and later), in addition
+to the macOS 14+ proxy. Ordered block rules deny HTTP(S) and WS(S) resource
+types, then narrow allow rules preserve `127.0.0.1`, `localhost`, `[::1]` and
+Tauri's local HTTP-compatible origin. The list compiles on the main thread
+during window configuration and startup fails closed if compilation fails.
+The verifier now requires `webkit_content_rule_confinement: true` on every
+offline qualification host and retains the proxy requirement on macOS 14+.
+
+A standalone unsigned WKWebView probe on macOS 27.2.1 (26B131) compiled the
+same rule list with `WKContentRuleListStore`. Against a temporary loopback
+server, the allowed image and WebSocket requests reached the server while
+matching requests to a non-whitelisted loopback alias were stopped before any
+socket reached it. This is engine-policy evidence only: it does not replace a
+signed installed candidate, actual macOS 12 or 13 hardware qualification,
+native Intel execution, or human acceptance. The content rule is WebKit
+engine enforcement, not a kernel policy for WebKit's separate XPC processes,
+so 200 ms socket sampling and the kernel sandbox for the shell, daemon and
+managed models remain independent checks.
 
 **Named-agent local setup without a terminal (December 16, 2026).** The
 **Register a named agent → Local project** step now accepts an absolute Claude Code

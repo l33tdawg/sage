@@ -8,15 +8,15 @@
 # except loopback and the exact shell-control Unix socket, which blocks DNS
 # and external TCP/UDP at the kernel. It also points every proxy variable at a
 # dead loopback port and continuously samples the shell's and daemon's own
-# internet sockets from launch through settle. The shell also configures its
-# WKWebsiteDataStore on macOS 14+ with a failover-disabled dead loopback proxy
-# for non-loopback WebKit traffic. WebKit XPC processes do not inherit the
-# shell profile; the harness attributes them to the exact app display name
+# internet sockets from launch through settle. The shell also installs a
+# WKContentRuleList on every supported macOS version (12+) that blocks remote
+# HTTP(S) and WS(S) web resource loads while allowing loopback and bundled
+# origins. On macOS 14+, it additionally configures WKWebsiteDataStore with a
+# failover-disabled dead loopback proxy. WebKit XPC processes do not inherit
+# the shell profile; the harness attributes them to the exact app display name
 # reported by LaunchServices and continuously samples their internet sockets
-# as an independent check. Sampling is periodic, not a syscall trace. macOS
-# 12/13 lack the public data-store proxy API, so those versions remain
-# sampling-only. If sandbox-exec is unavailable, the run records that it used
-# sampling only.
+# as an independent check. Sampling is periodic, not a syscall trace. If
+# sandbox-exec is unavailable, the run records that it used sampling only.
 #
 # Optional real model-backed verification (both paths required together):
 #   SAGE_OFFLINE_EMBED_GGUF=/path/nomic-embed-text.gguf
@@ -127,6 +127,7 @@ WEBKIT_PROXY_CONFINEMENT_REQUIRED=false
 if [ "${OS_MAJOR}" -ge 14 ]; then
   WEBKIT_PROXY_CONFINEMENT_REQUIRED=true
 fi
+WEBKIT_CONTENT_RULE_CONFINEMENT_REQUIRED=true
 
 list_matches() {
   local dir=$1
@@ -1347,6 +1348,8 @@ launch_shell() {
   else
     printf '  "model_backed": false,\n'
   fi
+  printf '  "webkit_content_rule_confinement": false,\n'
+  printf '  "webkit_content_rule_confinement_required": %s,\n' "${WEBKIT_CONTENT_RULE_CONFINEMENT_REQUIRED}"
   printf '  "webkit_proxy_confinement": false,\n'
   printf '  "webkit_proxy_confinement_required": %s\n' "${WEBKIT_PROXY_CONFINEMENT_REQUIRED}"
   printf '}\n'
@@ -1465,23 +1468,39 @@ WEBKIT_PROXY_CONFINEMENT=false
 if grep -Fq 'native-shell: WebKit non-loopback network confinement active' "${SHELL_LOG}" 2>/dev/null; then
   WEBKIT_PROXY_CONFINEMENT=true
 fi
+WEBKIT_CONTENT_RULE_CONFINEMENT=false
+if grep -Fq 'native-shell: WebKit non-loopback content rule active' "${SHELL_LOG}" 2>/dev/null; then
+  WEBKIT_CONTENT_RULE_CONFINEMENT=true
+fi
 if [ "${WEBKIT_PROXY_CONFINEMENT_REQUIRED}" = true ] && [ "${WEBKIT_PROXY_CONFINEMENT}" != true ]; then
   echo "native shell did not activate required WKWebView non-loopback proxy confinement" >&2
   exit 1
 fi
-python3 - "${DIAGNOSTICS}/preflight.json" "${WEBKIT_PROXY_CONFINEMENT}" <<'PY'
+if [ "${WEBKIT_CONTENT_RULE_CONFINEMENT_REQUIRED}" = true ] && [ "${WEBKIT_CONTENT_RULE_CONFINEMENT}" != true ]; then
+  echo "native shell did not activate required WKWebView non-loopback content-rule confinement" >&2
+  exit 1
+fi
+python3 - "${DIAGNOSTICS}/preflight.json" "${WEBKIT_PROXY_CONFINEMENT}" "${WEBKIT_CONTENT_RULE_CONFINEMENT}" <<'PY'
 import json
 import os
 import sys
 
-path, active = sys.argv[1], sys.argv[2] == "true"
+path = sys.argv[1]
+proxy_active = sys.argv[2] == "true"
+content_rule_active = sys.argv[3] == "true"
 with open(path) as handle:
     document = json.load(handle)
-document["webkit_proxy_confinement"] = active
-if active:
+document["webkit_proxy_confinement"] = proxy_active
+document["webkit_content_rule_confinement"] = content_rule_active
+if proxy_active:
     document["enforcement"] += (
         " + failover-disabled WKWebsiteDataStore proxy confinement for "
         "LaunchServices-managed WebKit XPC non-loopback traffic"
+    )
+if content_rule_active:
+    document["enforcement"] += (
+        " + WKContentRuleList denial of non-loopback HTTP(S) and WS(S) web "
+        "resource loads, with loopback and bundled origins allowed"
     )
 temporary = path + ".tmp"
 with open(temporary, "w") as handle:

@@ -218,20 +218,38 @@ test('manual macOS promotion gate binds exact signed candidates to runtime, perf
   assert.match(promotionVerifier, /offline shell hash does not match the signed candidate/);
   assert.match(promotionVerifier, /offline qualification did not pass/);
   assert.match(offlineVerifier, /disallowed non-loopback or default-port socket/);
+  assert.match(offlineVerifier, /WebKit content-rule confinement was not active/);
   assert.match(offlineVerifier, /WebKit proxy confinement was not active/);
+  assert.match(offlineSmoke, /WKContentRuleList/);
   assert.match(offlineSmoke, /WKWebsiteDataStore proxy confinement/);
+  assert.match(offlineSmoke, /webkit_content_rule_confinement_required/);
   assert.match(offlineSmoke, /webkit_proxy_confinement_required/);
+  assert.match(
+    offlineSmoke,
+    /native-shell: WebKit non-loopback content rule active/,
+  );
   assert.match(
     offlineSmoke,
     /native-shell: WebKit non-loopback network confinement active/,
   );
   assert.match(
     webviewNetwork,
+    /native-shell: WebKit non-loopback content rule active/,
+  );
+  assert.match(
+    webviewNetwork,
     /native-shell: WebKit non-loopback network confinement active/,
   );
-  assert.match(webviewNetwork, /nw_proxy_config_set_failover_allowed\([^;]+false\)/);
+  assert.match(webviewNetwork, /WKContentRuleListStore/);
+  assert.match(webviewNetwork, /addContentRuleList/);
+  assert.match(webviewNetwork, /libc::dlsym\(libc::RTLD_DEFAULT/);
+  assert.doesNotMatch(webviewNetwork, /fn nw_proxy_config_create_http_connect/);
+  assert.doesNotMatch(webviewNetwork, /fn nw_proxy_config_set_failover_allowed/);
+  assert.doesNotMatch(webviewNetwork, /fn nw_proxy_config_get_failover_allowed/);
+  assert.match(webviewNetwork, /resolve\("nw_proxy_config_set_failover_allowed"\)/);
+  assert.match(webviewNetwork, /\(api\.set_failover_allowed\)\([^;]+false\)/);
   assert.match(webviewNetwork, /WKWebsiteDataStore rejected proxy confinement/);
-  assert.match(shellMain, /with_webview_configuration\(configuration\)/);
+  assert.match(shellMain, /with_webview_configuration\(confinement\.configuration\)/);
   assert.match(offlineRecorder, /verify-native-shell-macos-offline\.py/);
   assert.match(offlineRecorder, /signed production evidence/);
   assert.match(offlineRecorder, /os\.replace\(staging, output\)/);

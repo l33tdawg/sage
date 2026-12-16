@@ -26,6 +26,11 @@ for required in \
   'offline sampler attributed no WebKit Networking XPC process' \
   'sandbox-exec' \
   'kernel_egress_block' \
+  'webkit_content_rule_confinement' \
+  'webkit_content_rule_confinement_required' \
+  'WKContentRuleList' \
+  'native-shell: WebKit non-loopback content rule active' \
+  'native shell did not activate required WKWebView non-loopback content-rule confinement' \
   'webkit_proxy_confinement' \
   'WKWebsiteDataStore proxy confinement' \
   'native shell did not activate required WKWebView non-loopback proxy confinement' \
