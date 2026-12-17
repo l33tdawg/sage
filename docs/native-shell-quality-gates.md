@@ -2357,6 +2357,29 @@ warnings denied, and all 44 Rust shell tests pass. This closes the backup-path
 PID-reuse hazard in local unit evidence; installed signed backup acceptance
 and the full v12/05 lifecycle gate remain open.
 
+**Recovery-to-recovery WebView getter hardening (December 17, 2026).**
+Native-shell run `49929202593` attempt 1 exposed a hosted arm64 `dock-first`
+timeout: the daemon exited and the control socket disappeared, while the shell
+stayed alive on its prior draining view and did not launch a duplicate daemon.
+The shell previously queried `window.url()` synchronously on every recovery
+presentation, including transitions between two recovery views where no
+dashboard route exists to preserve. Commit `65e68e9f` now consults the WebView
+URL only while a dashboard is still attached; recovery-to-recovery updates no
+longer wait on that main-thread getter. The new Rust regression test
+`recovery_only_queries_the_webview_url_while_dashboard_attached` passes, along
+with all 45 shell unit tests, Clippy with warnings denied, and the full local
+native-shell quality gate.
+
+Native-shell run
+[`49936012982`](https://github.com/l33tdawg/sage/actions/runs/49936012982) at
+`65e68e9f` completed **4/4 jobs green on attempt 1**, including all sixteen
+arm64 recovery scenarios, offline startup, performance budgets, and the
+production-overlay build. Raw metadata:
+[`mac-recovery-ci-65e68e9f.json`](../desktop/cerebrum-v12/mac-recovery-ci-65e68e9f.json).
+This hardens the observed path; it is not proof of a deterministic root cause,
+and signed installed, human VoiceOver/keyboard, named-baseline and ordered
+three-host production gates remain open.
+
 The initial macOS candidate POC selected Tauri at 142,544 KiB settled RSS with
 a 14,586,400-byte executable. The promoted attach/recovery foundation then
 built to 3,847,408 bytes and measured 128,448 KiB RSS. These are selection and
