@@ -1937,6 +1937,31 @@ prior draining view after its control socket vanished. A failed-only attempt 2
 passed Linux, all sixteen arm64 recovery scenarios, offline, performance, and
 the real production-overlay build, completing **4/4 jobs**.
 
+**Fixture-lock and Mach-O floor hardening (December 17, 2026).** The Linux
+`ETXTBSY` failure was a test-only fork race: one Rust test thread wrote an
+executable fake daemon while a sibling test thread forked and briefly
+inherited its write descriptor. Commit `eca87ebb` serializes executable
+fixture writes and process launches across the shell test modules; 20 repeated
+parallel local runs passed. Commit `6501b498` closes the matching verifier gap
+found during signed staging: `verify-native-shell-bundle.sh` now parses each
+v12 Mach-O leaf's `LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX` load command
+and requires the shell, daemon, and helper to declare exactly `26.0`, alongside
+`LSMinimumSystemVersion=26.0`; the packager runs that verifier before signing.
+Regression tests reject `25.0` and `27.0` on each leaf and reject a pre-26
+shell in the packaging contract before signing. The tightened verifier also
+accepted the actual signed-only arm64 staging app and DMG from `53318dab`.
+
+Native-shell run
+[`49943670479`](https://github.com/l33tdawg/sage/actions/runs/49943670479)
+passed **4/4 jobs on attempt 1** at `6501b498`, covering gate-definition,
+Ubuntu, Windows, and arm64 macOS with all sixteen recovery scenarios, installed
+package lifecycle, offline startup, in-process performance, and the production
+overlay build. Raw details:
+[`mac-shell-hardening-ci-6501b498.json`](../desktop/cerebrum-v12/mac-shell-hardening-ci-6501b498.json).
+This closes the residual CI flake and verifier gap; the signed/notarized
+candidate, human VoiceOver/keyboard acceptance, exact macOS 26.0 installation,
+and ordered three-host production rollout remain open.
+
 On hosted arm64 macOS 15.8.3, the 12-second `after_ready` window recorded
 **87 samples over 12.002 seconds** with a **0.242-second** maximum gap,
 **72,432 KiB** shell RSS p95 and **6.6%** diagnostic CPU p95. The sustained
