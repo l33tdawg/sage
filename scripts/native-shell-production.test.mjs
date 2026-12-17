@@ -101,6 +101,8 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(packager, /CGO_CFLAGS=-mmacosx-version-min=26\.0/);
   assert.match(packager, /CGO_LDFLAGS=-mmacosx-version-min=26\.0/);
   assert.match(packager, /-linkmode=external -extldflags=-mmacosx-version-min=26\.0/);
+  assert.match(packager, /v12 production macOS packaging requires macOS 26 or later/);
+  assert.match(packager, /command -v "\$\{required\}"/);
   assert.match(daemonStager, /MACOSX_DEPLOYMENT_TARGET=26\.0/);
   assert.match(daemonStager, /CGO_CFLAGS=-mmacosx-version-min=26\.0/);
   assert.match(daemonStager, /CGO_LDFLAGS=-mmacosx-version-min=26\.0/);

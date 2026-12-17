@@ -184,6 +184,16 @@ printf 'spctl %s\n' "$*" >> "${SAGE_TEST_COMMAND_LOG}"
 test "${1:-}" = --assess
 SH
 
+cat > "${MOCK_BIN}/sw_vers" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  -productVersion) printf '%s\n' "${SAGE_TEST_HOST_MACOS_VERSION:-27.2.1}" ;;
+  -buildVersion) printf '%s\n' "${SAGE_TEST_HOST_MACOS_BUILD:-26B131}" ;;
+  *) exit 2 ;;
+esac
+SH
+
 cat > "${MOCK_BIN}/hdiutil" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -256,6 +266,8 @@ run_package() {
     SAGE_TEST_SHELL_BIN="${shell}" \
     SAGE_TEST_BASE_CONFIG="${BASE_CONFIG}" \
     SAGE_TEST_COMMAND_LOG="${COMMAND_LOG}" \
+    SAGE_TEST_HOST_MACOS_VERSION="${SAGE_TEST_HOST_MACOS_VERSION:-27.2.1}" \
+    SAGE_TEST_HOST_MACOS_BUILD="${SAGE_TEST_HOST_MACOS_BUILD:-26B131}" \
     SAGE_TEST_ATTACH_COUNT_FILE="${ATTACH_COUNT}" \
     SAGE_TEST_TRANSIENT_ATTACH_FAILURES="${SAGE_TEST_TRANSIENT_ATTACH_FAILURES:-0}" \
     SAGE_HDIUTIL_ATTACH_RETRY_SECONDS="${SAGE_HDIUTIL_ATTACH_RETRY_SECONDS:-0}" \
@@ -271,6 +283,15 @@ if env PATH="${MOCK_BIN}:${PATH}" APPLE_TEAM_ID=WRONG \
   exit 1
 fi
 grep -Fq 'APPLE_TEAM_ID must be 2N7GKZ8D8Z' "${FIXTURE}/rejected.out"
+
+if SAGE_TEST_HOST_MACOS_VERSION=15.8.3 \
+  run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
+  >"${FIXTURE}/old-host.stdout" 2>"${FIXTURE}/old-host.stderr"; then
+  echo "production packager accepted a host below macOS 26" >&2
+  exit 1
+fi
+grep -Fq 'v12 production macOS packaging requires macOS 26 or later' \
+  "${FIXTURE}/old-host.stderr"
 
 printf 'unexpected\n' > "${FIXTURE}/desktop/sage-shell/ui/extra.txt"
 if run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \

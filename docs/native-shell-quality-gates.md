@@ -450,6 +450,9 @@ older hosts while v11 preview checks retain their historical behavior. The
 performance, offline, and accessibility verifiers, the promotion runtime
 receipt check, and the ordered production-rollout recorder all reject host OS
 versions below 26. Runtime receipts now bind `os_version` and `os_build`.
+The production packager itself also reads `sw_vers` and fails closed below
+macOS 26 before building or signing, rather than relying only on the workflow
+runner label.
 Contract tests cover the host-floor helper, each smoke harness, all three
 qualification verifiers, promotion, and rollout rejection.
 Native-shell run

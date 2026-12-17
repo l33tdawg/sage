@@ -68,9 +68,17 @@ case "${SIGN_IDENTITY}" in
   *) die "SIGN_IDENTITY must name a Developer ID Application certificate" ;;
 esac
 
-for required in cargo codesign go hdiutil python3 shasum spctl xcrun; do
+for required in cargo codesign go hdiutil python3 shasum spctl sw_vers xcrun; do
   command -v "${required}" >/dev/null 2>&1 || die "required command is unavailable: ${required}"
 done
+HOST_MACOS_VERSION=$(sw_vers -productVersion)
+HOST_MACOS_MAJOR=${HOST_MACOS_VERSION%%.*}
+case "${HOST_MACOS_MAJOR}" in
+  ''|*[!0-9]*) die "cannot determine host macOS version: ${HOST_MACOS_VERSION}" ;;
+esac
+if [ "${HOST_MACOS_MAJOR}" -lt 26 ]; then
+  die "v12 production macOS packaging requires macOS 26 or later (host ${HOST_MACOS_VERSION})"
+fi
 for required in "${CONFIG}" "${OVERLAY}" "${ENTITLEMENTS}" "${VERIFY}" "${STAGER}" \
   "${HDIUTIL_HELPER}" "${REPO_ROOT}/cmd/sage-update-helper/main.go"; do
   test -f "${required}" || die "required packaging input is unavailable: ${required}"

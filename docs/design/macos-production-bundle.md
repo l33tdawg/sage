@@ -128,9 +128,9 @@ contract does not treat a bridge as delivered.
 
 [`scripts/package-native-shell-macos-production.sh`](../../scripts/package-native-shell-macos-production.sh)
 is the production candidate packager. It accepts only `aarch64-apple-darwin`
-and requires a Developer ID Application identity for team `2N7GKZ8D8Z`, builds
-the shell with the production Tauri
-overlay, embeds the separately signed update helper, signs the bundle and both
+and requires a Developer ID Application identity for team `2N7GKZ8D8Z`,
+refuses a pre-26 build host before compiling or signing, builds the shell with
+the production Tauri overlay, embeds the separately signed update helper, signs the bundle and both
 nested executables, notarizes and staples the DMG, assesses the installed copy
 with Gatekeeper, compares byte manifests and file modes across the built app,
 mounted DMG app, and writable installed copy, and writes arm64
