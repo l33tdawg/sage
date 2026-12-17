@@ -1016,6 +1016,22 @@ results:
 The signed helper's failed-start automatic relaunch, Gatekeeper-accepted
 installed update, native Intel and human acceptance remain open.
 
+**macOS 26 current-HEAD signed update rehearsal (December 17, 2026).** The
+`d8509a5c` rehearsal above predates the macOS 26 external-link change. Fresh
+Developer ID-signed-only arm64 `12.0.0-rc.1` and `12.0.0-rc.2`
+production-layout apps were rebuilt from current source `7d99214c` with the
+v12 cgo/external-link build and macOS 26.0 compiler/linker target. The shell,
+daemon, update helper, and `LSMinimumSystemVersion` all report `26.0`; strict
+`codesign` passes and `spctl` still rejects both as `Unnotarized Developer ID`.
+The three opt-in signed tests passed in 3.49 s, 3.05 s, and 2.31 s: pending
+install and rollback, post-activation verification-failure restoration, and
+real signed-helper startup confirmation and cleanup. Neither app was launched
+or installed into `/Applications`, and the live node was untouched. Exact
+sizes, SHA-256 values, full CDHashes, timestamps, and version outputs:
+[`mac-signed-update-current-7d99214c.json`](../desktop/cerebrum-v12/mac-signed-update-current-7d99214c.json).
+The signed helper's failed-start automatic relaunch, notarization/Gatekeeper
+acceptance, and human update acceptance remain open.
+
 **Translated x86_64 signed update rehearsal (December 17, 2026).** The same
 three opt-in tests were run with a freshly compiled `x86_64` Go test binary
 under Rosetta against Developer ID-signed-only `x86_64` `12.0.0-rc.1` and
