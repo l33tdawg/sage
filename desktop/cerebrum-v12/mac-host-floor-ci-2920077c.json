@@ -1,0 +1,65 @@
+{
+  "schema": "dev.sage.v12.macos-host-floor-ci/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "2920077cfeb62055b2e2b400510d0d463e8a4b38",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49948584661,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49948584661",
+    "event": "workflow_dispatch",
+    "head_sha": "2920077cfeb62055b2e2b400510d0d463e8a4b38",
+    "attempt": 1,
+    "created_at": "2026-12-17T01:13:03Z",
+    "completed_at": "2026-12-17T01:34:41Z",
+    "final_status": "success",
+    "final_jobs_successful": 4,
+    "final_jobs_total": 4
+  },
+  "host_floor_hardening": {
+    "runner_correction": {
+      "previous": "macos-15",
+      "current": "macos-26",
+      "reason": "GitHub's macos-15 arm64 runner cannot launch v12 executables linked at macOS 26.0. The documented macOS 26 Arm64 GitHub runner label is macos-26.",
+      "workflow_guard": "The production candidate workflow now fails closed unless sw_vers reports a macOS major version at or above 26 before building, signing, or notarizing."
+    },
+    "smoke_harness_floor": "A shared native-shell-macos-host.sh helper makes the runtime, performance, offline, and LaunchServices harnesses reject v12 runs on hosts below macOS 26 while preserving v11 preview behavior.",
+    "qualification_verifiers": [
+      "evaluate-native-shell-macos-performance.py rejects host candidates below macOS 26",
+      "verify-native-shell-macos-offline.py rejects pre-macOS-26 hosts",
+      "verify-native-shell-macos-accessibility.py binds runtime and human evidence to hosts at macOS 26 or later"
+    ],
+    "runtime_receipt": "native-shell-macos-runtime-smoke.sh now records os_version and os_build in runtime-result.json; macOS promotion verification requires that host version to be macOS 26 or later.",
+    "production_rollout": "The production rollout stage recorder and loader reject host os_version values below macOS 26.",
+    "native_ci_gates": "The Gate records CI step now runs scripts/native-shell-macos-host.test.sh, the rollout-stage test suite, and the release-handoff test suite in addition to the existing suite."
+  },
+  "local_verification": {
+    "native_shell_quality": "scripts/native-shell-quality.sh passed, including the new host-floor contract test, 25 promotion tests, six rollout-stage tests, five release-handoff tests, and all existing Rust, Go, Python, Node, packaging, and smoke suites.",
+    "targeted_cases": [
+      "v11 expected version on macOS 15.8.3 remains accepted for preview coverage",
+      "v12 expected version on macOS 15.8.3 and malformed host versions are rejected",
+      "performance, offline, accessibility, promotion, and rollout tests reject pre-macOS-26 hosts"
+    ]
+  },
+  "protected_environment_readback": {
+    "environment": "native-shell-production",
+    "required_reviewer_configured": true,
+    "deployment_branch_policies": [
+      "main",
+      "v12.0.*"
+    ],
+    "required_signing_secret_names_present": true,
+    "values_read": false
+  },
+  "native_ci": {
+    "gate_definition": "passed",
+    "macos_arm64": {
+      "runner": "macos-15",
+      "result": "passed",
+      "completed_at": "2026-12-17T01:34:40Z",
+      "scope": "preview-version compile, recovery matrix, installed lifecycle, offline, performance, and production-overlay verification"
+    },
+    "linux": "passed",
+    "windows": "passed"
+  },
+  "limits": "This verifies the host-floor contract and CI on 2920077c. The ordinary native CI matrix still runs the checked-in v11.26.5 preview on macos-15; the protected production workflow has not been dispatched because no v12.0.x candidate tag exists and no v12 cut was authorized. No signed/notarized candidate, Gatekeeper-installed acceptance, human VoiceOver/keyboard acceptance, or ordered three-host production rollout is claimed, and the live node was untouched."
+}

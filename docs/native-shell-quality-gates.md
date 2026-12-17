@@ -452,6 +452,16 @@ receipt check, and the ordered production-rollout recorder all reject host OS
 versions below 26. Runtime receipts now bind `os_version` and `os_build`.
 Contract tests cover the host-floor helper, each smoke harness, all three
 qualification verifiers, promotion, and rollout rejection.
+Native-shell run
+[`49948584661`](https://github.com/l33tdawg/sage/actions/runs/49948584661)
+passed **4/4 jobs on attempt 1** at `2920077c`, including the new CI gate
+step for the host-floor, rollout, and release-handoff tests. Raw evidence:
+[`mac-host-floor-ci-2920077c.json`](../desktop/cerebrum-v12/mac-host-floor-ci-2920077c.json).
+The `native-shell-production` environment readback confirms the required
+reviewer, `main` and `v12.0.*` deployment policies, and required signing
+secret names are configured; no secret values were read. No candidate tag was
+created, so the protected `macos-26` production workflow itself has not yet
+run.
 
 The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate
