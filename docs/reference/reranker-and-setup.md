@@ -299,9 +299,9 @@ requests:
 sage-gui models provision-offline --dir /Volumes/SAGE-Offline-Pack
 ```
 
-The default directory layout uses the host-specific pinned Ollama runtime archive,
-the host-specific pinned llama.cpp archive, `nomic-embed-text.gguf` (274,290,656
-bytes, SHA-256 `970aa74c…`), and `bge-reranker-v2-m3-Q8_0.gguf` (635,676,416 bytes,
+The v12 macOS pack uses the Apple Silicon `arm64` pinned Ollama runtime archive,
+the `arm64` pinned llama.cpp archive, `nomic-embed-text.gguf` (274,290,656 bytes,
+SHA-256 `970aa74c…`), and `bge-reranker-v2-m3-Q8_0.gguf` (635,676,416 bytes,
 SHA-256 `a43c7c9b…`). Explicit `--ollama-runtime`, `--embedding-model`,
 `--reranker-runtime`, and `--reranker-model` flags are available instead.
 
@@ -342,21 +342,17 @@ run:
 scripts/package-macos-offline-pack.sh v12.0.0-rc.1 /path/to/four-artifacts /path/to/output
 ```
 
-The builder rejects missing or extra source files, builds `sage-gui` from the
-current checkout unless `SAGE_GUI_BIN` is supplied, and runs the production
+The v12 builder supports Apple Silicon `arm64` only and rejects `x86_64` or a
+non-arm64 host. It rejects missing or extra source files, builds `sage-gui` from
+the current checkout unless `SAGE_GUI_BIN` is supplied, and runs the production
 offline provisioning path with network sinkholes before writing anything. The
-output is `SAGE-Offline-Model-Pack-v<version>-macOS-<arch>.tar.gz` plus an outer
+output is `SAGE-Offline-Model-Pack-v<version>-macOS-arm64.tar.gz` plus an outer
 `.sha256`. The archive contains one top-level folder with the four pinned files,
 `MANIFEST.json`, and inner `SHA256SUMS`; extracting that folder and selecting it
 from **Install Offline Model Pack…** uses the same normal provisioning path.
-Packaging never downloads artifacts. Native packaging verifies the host
-architecture through `models provision-offline`; setting
-`SAGE_OFFLINE_PACK_ARCH=x86_64` on an Apple Silicon host cross-packages the
-native-Intel payload after verifying every pinned size and SHA-256 without
-claiming native execution. On Apple Silicon, a translated x86_64 app
-intentionally runs the native arm64 `llama-server`, so the arm64 archive is
-also the sidecar payload for Rosetta. Native Intel Macs use the separate
-x86_64 archive built with `llama-b9870-bin-macos-x64.tar.gz`.
+Packaging never downloads artifacts and verifies the host architecture through
+`models provision-offline`. Intel Macs and Apple Silicon Macs below macOS 26
+remain on v11; v12 does not build or accept the retired `x86_64` pack.
 
 The builder and distribution verifier share
 `scripts/macos-offline-pack-pins.json`, which records the exact four artifact
@@ -370,12 +366,13 @@ scripts/verify-macos-offline-pack.sh v12.0.0-rc.1 arm64 \
   /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz
 ```
 
-The verifier checks the adjacent outer `.sha256` first, then reads the `.tar.gz`
+The v12 verifier accepts `arm64` only and rejects `x86_64`. It checks the
+adjacent outer `.sha256` first, then reads the `.tar.gz`
 as a stream. It rejects unsafe paths, AppleDouble metadata, links, and duplicate,
 nested, missing, or unexpected members; verifies the inner `SHA256SUMS`; checks
 the manifest version, architecture, and exact file list; and compares all four
-artifacts with the shared pins. The same verifier accepts an `x86_64` archive on
-any host because verification does not execute the archived binaries.
+artifacts with the shared pins. Verification does not execute the archived
+binaries.
 
 After provisioning, Smart memory and Reranker setup in the app see the installed
 engine and model, start the managed loopback runtimes, and skip both downloads.
@@ -388,7 +385,7 @@ services. `scripts/native-shell-macos-offline-smoke.sh` accepts
 offline profile.
 The offline pack is not embedded in the DMG yet, and the menu picker has not
 been qualified on an installed signed app, so v12/09 still requires packaging
-and installed UI acceptance, native Intel, signed installed acceptance, and
+and installed UI acceptance, signed installed arm64 acceptance, and
 kernel-level WebKit egress containment. The harness attributes WebKit XPC
 services through LaunchServices and periodically samples their internet
 sockets alongside the shell, daemon and managed models.
@@ -740,7 +737,7 @@ runs locally; nothing leaves the machine.
   (sidestepping path traversal) and materializes only intra-archive symlinks whose
   target is a regular file from the same archive, needed for the dylib soname chain
   (`install.go:210-300`).
-- **Rosetta correctness:** an amd64 SAGE binary translated by Rosetta on Apple Silicon
+- **Rosetta correctness (v11 bridge/preview only):** an amd64 SAGE binary translated by Rosetta on Apple Silicon
   fetches the **native arm64** engine (the child process is separate and the arm64
   build is the one with Metal), via `effectiveArch()`
   (`internal/rerankd/install_arch_darwin.go:14`).

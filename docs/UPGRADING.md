@@ -355,6 +355,10 @@ notes:
 - CEREBRUM's in-app update banner replaces the binary and restarts the node for
   you. That is fine for ordinary patch releases; for the v10 → v11 jump, take
   the backup and run preflight yourself first.
+- **v12 macOS requires Apple Silicon and macOS 26 or later.** Intel Macs and
+  Apple Silicon Macs below macOS 26 remain supported on v11, which continues to
+  receive bug fixes and security updates. Do not install the v12 production
+  shell on an Intel Mac or attempt to run it under Rosetta.
 
 ---
 

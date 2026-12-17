@@ -120,9 +120,10 @@ struct ProxyApi {
     get_failover_allowed: GetFailoverAllowed,
 }
 
-// The production bundle supports macOS 12, while these three Network.framework
-// functions are API_AVAILABLE(macos(14.0)). Resolve them only after the
-// runtime availability check so macOS 12/13 can still launch the shell.
+// The v12 production bundle starts at macOS 26, where these three
+// Network.framework functions are available. Keep resolving them after the
+// runtime availability check so the same shell source also launches for v11
+// bridge/preview builds on macOS 12/13, which v12 no longer supports.
 static PROXY_API: OnceLock<Result<ProxyApi, String>> = OnceLock::new();
 
 fn proxy_api() -> io::Result<&'static ProxyApi> {
