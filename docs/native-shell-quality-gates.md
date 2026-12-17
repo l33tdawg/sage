@@ -832,6 +832,38 @@ cutoff and are not the protected production candidate. The desktop
 remained locked, so launch, LaunchServices, runtime recovery, VoiceOver, human
 acceptance, and the ordered three-host rollout remain open.
 
+**Arm64 signed staging and linked macOS 26 floor (December 17, 2026).**
+The `ce6d9424` rehearsal above exposed a gap in the Go-built leaves: the Tauri
+shell and `Info.plist` declared macOS 26.0, but the internally linked
+`sage-gui` daemon and `sage-update-helper` still carried Mach-O `minos 12.0`.
+Commit `53318dab` makes v12 Go builds use `CGO_ENABLED=1`,
+`MACOSX_DEPLOYMENT_TARGET=26.0`, matching `CGO_CFLAGS` and `CGO_LDFLAGS`, and
+external linking with `-mmacosx-version-min=26.0`; the v11 stager path remains
+cgo-free and unchanged.
+
+A fresh disposable clone of `53318dab` with rehearsal version
+`12.0.0-rc.1`, the production overlay, and temporary identifier
+`com.sage.stageprobe.20261217` was built and Developer ID-signed for `arm64`.
+Strict `codesign` verification passed for the app, all three Mach-O leaves, and
+the DMG; the app mounted from the DMG and a copy made from that mount verified
+again, and their byte-and-mode manifests matched. The production bundle
+verifier and both release-pair records passed. `LSMinimumSystemVersion` is
+`26.0`, and the shell, bundled `sage-gui` daemon, and `sage-update-helper` are
+all thin `arm64` executables with Mach-O `minos 26.0`; the embedded daemon
+reports `sage-gui 12.0.0-rc.1 (commit 53318da, ... max-app-v31,
+auto-vote-v30)`. The full local native-shell quality gate also passed,
+including 45 Rust tests, Clippy with warnings denied, release build, Go,
+Python and Node suites, offline-pack checks, and packaging/assembly
+diagnostics. Exact sizes, SHA-256 values, full CDHashes, and metadata:
+[`mac-signed-staging-v12.0.0-rc.1-53318dab.json`](../desktop/cerebrum-v12/mac-signed-staging-v12.0.0-rc.1-53318dab.json).
+
+No local notary credentials were available, so the DMG was not submitted or
+stapled; `spctl` rejects the app and DMG as `Unnotarized Developer ID` and
+`stapler` finds no ticket. This is signed-only staging evidence, not the
+protected production candidate, Gatekeeper-installed acceptance, an exact
+macOS 26.0 installation run, installed update/rollback, VoiceOver or human
+acceptance. The ordered three-host production rollout remains open.
+
 **Cold-start and agent-scoped Search deep-link repair (December 16, 2026).**
 Commits `64970bdb` and `96a79e6d` fix three routing defects found while
 exercising LaunchServices directly. A cold `open -a ... -u "sage://..."` launch

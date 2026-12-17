@@ -324,6 +324,13 @@ Current-head `ce6d9424` was also rebuilt with the production overlay and
 Developer ID-signed for `arm64` in a disposable clone; strict app, leaf, DMG,
 and mounted-copy verification plus byte parity passed, while the temporary
 identifier remains unnotarized and unreleased.
+That rehearsal found the Tauri shell and `Info.plist` at macOS 26.0 while the
+Go-built daemon and helper remained internally linked at `minos 12.0`. Commit
+`53318dab` makes the v12 Go builds use cgo plus external linking with an
+explicit macOS 26.0 target for both compiler and linker, and a fresh signed
+`arm64` staging rehearsal confirmed the shell, daemon, helper, and
+`LSMinimumSystemVersion` all declare `26.0`. The v11 stager path and published
+v11 artifacts remain unchanged.
 None of these signed-only rehearsals is notarized or stapled, and all are
 rejected by Gatekeeper as `Unnotarized Developer ID`, so they do not satisfy
 installed Gatekeeper acceptance. The fully signed and notarized
