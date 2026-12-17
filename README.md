@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.5`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.6`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,19 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.5 and earlier)</summary>
+<summary>Recent release notes (v11.26.6 and earlier)</summary>
+
+## What's New in v11.26.6
+
+This maintenance patch refreshes the Go dependency set:
+`golang.org/x/crypto` 0.61.0, `golang.org/x/text` 0.45.0 (including the IDNA
+`CheckJoiners` infinite-loop fix), and `golang.org/x/tools` 0.54.0. It also
+upgrades the CodeQL Action to 4.39.7 for
+[GHSA-r4rr-x8p7-qv2x](https://github.com/github/codeql-action/security/advisories/GHSA-r4rr-x8p7-qv2x)
+while keeping the audited CodeQL CLI bundle pinned at 2.26.1 for the inherited
+CometBFT baseline, and updates the Playwright test dependency to 1.66.0. No
+server protocol, consensus, app-version, database, or configuration behavior
+changes. Container: `ghcr.io/l33tdawg/sage:11.26.6`. SDK 11.26.6.
 
 ## What's New in v11.26.5
 

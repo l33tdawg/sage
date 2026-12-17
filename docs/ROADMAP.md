@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.5 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.6 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,16 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.6 release
+
+- Upgrade the CodeQL Action to 4.39.7 for GHSA-r4rr-x8p7-qv2x while leaving the
+  audited CodeQL CLI 2.26.1 bundle pinned for the inherited CometBFT baseline.
+- Refresh Go dependencies to x/crypto 0.61.0, x/text 0.45.0 (including the
+  IDNA CheckJoiners infinite-loop fix), and x/tools 0.54.0.
+- Update the Playwright test dependency to 1.66.0.
+- No server protocol, consensus, app-version, database, or configuration
+  behavior changes.
 
 ## v11.26.5 release
 
