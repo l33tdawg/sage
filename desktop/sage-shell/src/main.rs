@@ -29,6 +29,19 @@ const INSTALL_OFFLINE_PACK_MENU_ID: &str = "install-offline-model-pack";
 #[cfg(target_os = "macos")]
 const SAVE_FULL_BACKUP_MENU_ID: &str = "save-full-backup";
 
+#[cfg(all(test, unix))]
+static TEST_EXEC_FIXTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(all(test, unix))]
+fn lock_test_exec_fixture() -> std::sync::MutexGuard<'static, ()> {
+    // A sibling test thread that forks while this thread is writing an
+    // executable fixture can inherit the write descriptor until it execs.
+    // Serialize fixture writes and test process launches to avoid ETXTBSY.
+    TEST_EXEC_FIXTURE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 enum ShellMenuRequest {
     SaveFullBackup(PathBuf),
@@ -1955,6 +1968,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn full_backup_coordination_stops_backs_up_then_relaunches() {
+        let _fixture_guard = lock_test_exec_fixture();
         let child = std::process::Command::new("/bin/sleep")
             .arg("30")
             .spawn()
@@ -2058,6 +2072,7 @@ mod tests {
     #[test]
     fn selected_offline_pack_folder_is_passed_to_bundled_daemon() {
         use std::os::unix::fs::PermissionsExt;
+        let _fixture_guard = lock_test_exec_fixture();
 
         let root = std::env::temp_dir().join(format!(
             "sage-shell-offline-pack-selected-run-{}",
@@ -2100,6 +2115,7 @@ mod tests {
     #[test]
     fn offline_pack_provisioning_is_idempotent_and_retries_after_pack_change() {
         use std::os::unix::fs::PermissionsExt;
+        let _fixture_guard = lock_test_exec_fixture();
 
         let home = std::env::temp_dir().join(format!(
             "sage-shell-offline-pack-run-{}",
@@ -2168,6 +2184,7 @@ mod tests {
     #[test]
     fn offline_pack_provisioning_repairs_missing_or_truncated_artifacts() {
         use std::os::unix::fs::PermissionsExt;
+        let _fixture_guard = lock_test_exec_fixture();
 
         let home = std::env::temp_dir().join(format!(
             "sage-shell-offline-pack-repair-{}",
@@ -2240,6 +2257,7 @@ mod tests {
     #[test]
     fn offline_pack_provisioning_failure_does_not_mark_complete() {
         use std::os::unix::fs::PermissionsExt;
+        let _fixture_guard = lock_test_exec_fixture();
 
         let home = std::env::temp_dir().join(format!(
             "sage-shell-offline-pack-fail-{}",

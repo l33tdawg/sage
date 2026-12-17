@@ -431,6 +431,7 @@ mod tests {
 
     #[test]
     fn full_backup_stop_terminates_an_owned_daemon_and_waits() {
+        let _fixture_guard = crate::lock_test_exec_fixture();
         let child = std::process::Command::new("/bin/sleep")
             .arg("30")
             .spawn()
@@ -447,6 +448,7 @@ mod tests {
 
     #[test]
     fn full_backup_never_signals_a_reused_pid_after_observed_exit() {
+        let _fixture_guard = crate::lock_test_exec_fixture();
         let mut unrelated = std::process::Command::new("/bin/sleep")
             .arg("30")
             .spawn()
