@@ -17,18 +17,20 @@ EVIDENCE_PATH=${FIXTURE_ROOT}/bundle/native-shell-pair.json
 CONFIG=${FIXTURE_ROOT}/desktop/sage-shell/tauri.conf.json
 PRODUCTION_OVERLAY=${FIXTURE_ROOT}/desktop/sage-shell/tauri.production.conf.json
 VERIFY=${FIXTURE_ROOT}/scripts/verify-native-shell-bundle.sh
+PATCH_MINOS=${FIXTURE_ROOT}/scripts/patch-test-macho-minos.py
 HDIUTIL_HELPER=${FIXTURE_ROOT}/scripts/macos-hdiutil.sh
 mkdir -p "$(dirname "${DAEMON_PATH}")" "$(dirname "${SHELL_PATH}")" "$(dirname "${CONFIG}")" "$(dirname "${VERIFY}")"
 cp "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" "${VERIFY}"
+cp "${REPO_ROOT}/scripts/patch-test-macho-minos.py" "${PATCH_MINOS}"
 cp "${REPO_ROOT}/scripts/macos-hdiutil.sh" "${HDIUTIL_HELPER}"
 cat > "${CONFIG}" <<'CONFIG'
-{"version":"12.0.0-rc.1","productName":"SAGE","identifier":"com.sage.fixture","bundle":{"macOS":{}},"plugins":{"deep-link":{"desktop":{"schemes":["fixture"]}}}}
+{"version":"12.0.0-rc.1","productName":"SAGE","identifier":"com.sage.fixture","bundle":{"macOS":{"minimumSystemVersion":"26.0"}},"plugins":{"deep-link":{"desktop":{"schemes":["fixture"]}}}}
 CONFIG
 cat > "${PRODUCTION_OVERLAY}" <<'CONFIG'
 {"productName":"SAGE","identifier":"com.sage.brain","bundle":{"macOS":{"minimumSystemVersion":"26.0"}},"plugins":{"deep-link":{"desktop":{"schemes":["sage"]}}}}
 CONFIG
 plist() {
-  python3 - "${APP_PATH}/Contents/Info.plist" "${1:-com.sage.fixture}" "${2:-12.0.0-rc.1}" "${3:-fixture}" "${4:-}" <<'PYMAC'
+  python3 - "${APP_PATH}/Contents/Info.plist" "${1:-com.sage.fixture}" "${2:-12.0.0-rc.1}" "${3:-fixture}" "${4:-26.0}" <<'PYMAC'
 import plistlib, sys
 identifier, version, scheme, minimum = sys.argv[2:]
 with open(sys.argv[1], 'wb') as output:
@@ -43,6 +45,7 @@ PYMAC
 printf '%s\n' 'package main' 'var version string' 'func main(){println(version)}' > "${FIXTURE_ROOT}/fixture.go"
 build() {
   env CGO_ENABLED=0 GOOS=darwin GOARCH="$1" go build -ldflags "-X main.version=$2" -o "$3" "${FIXTURE_ROOT}/fixture.go"
+  python3 "${PATCH_MINOS}" "$3" "${4:-26.0}"
 }
 verify() {
   "${VERIFY}" "$1-apple-darwin" "${FIXTURE_ROOT}/bundle" 12.0.0-rc.1 "${EVIDENCE_PATH}"
@@ -71,6 +74,21 @@ reject_production() {
     cat "${FIXTURE_ROOT}/error" >&2
     exit 1
   fi
+}
+reject_production_leaf_floor() {
+  local fixture=$1 name=$2
+  for version in 25.0 27.0; do
+    python3 "${PATCH_MINOS}" "${fixture}" "${version}"
+    if verify_production aarch64 > "${FIXTURE_ROOT}/error" 2>&1; then
+      echo "accepted ${name} minos ${version} for v12" >&2
+      exit 1
+    fi
+    if ! grep -F "${name} executable minimum macOS" "${FIXTURE_ROOT}/error" >/dev/null; then
+      cat "${FIXTURE_ROOT}/error" >&2
+      exit 1
+    fi
+  done
+  python3 "${PATCH_MINOS}" "${fixture}" 26.0
 }
 
 plist
@@ -113,6 +131,9 @@ build arm64 12.0.0-rc.1 "${HELPER_PATH}"
 verify_production aarch64
 grep -F '"package_path": "SAGE.app/Contents/MacOS/sage-update-helper"' "${EVIDENCE_PATH}" >/dev/null
 grep -F '"name": "sage-update-helper"' "${EVIDENCE_PATH}" >/dev/null
+reject_production_leaf_floor "${DAEMON_PATH}" sage-gui
+reject_production_leaf_floor "${SHELL_PATH}" sage-shell
+reject_production_leaf_floor "${HELPER_PATH}" sage-update-helper
 
 printf '#!/bin/sh\nexit 0\n' > "${APP_PATH}/Contents/MacOS/sage-gui"
 chmod +x "${APP_PATH}/Contents/MacOS/sage-gui"

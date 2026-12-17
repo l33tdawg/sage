@@ -140,6 +140,13 @@ both accessibility axe reports to that build inventory as well as the signed
 shell, daemon, and DMG hashes. Its mock contract test exercises the `arm64`
 packaging path and rejects `x86_64` without claiming real signing or notarization
 evidence.
+[`scripts/verify-native-shell-bundle.sh`](../../scripts/verify-native-shell-bundle.sh)
+also enforces the v12 floor at the binary level: for a `12.x` package it
+requires `LSMinimumSystemVersion` to be `26.0` and parses each thin executable's
+Mach-O `LC_BUILD_VERSION` or `LC_VERSION_MIN_MACOSX` load command, rejecting
+the shell, daemon, or helper unless its declared minimum is exactly `26.0`.
+The packager runs that verifier before signing, so a mismatched or missing
+floor fails closed before notarization.
 The packager invokes Tauri with Cargo `--locked`; ordinary, production-overlay,
 and release evidence package builds enforce the same flag, so a stale Cargo
 lockfile fails instead of being rewritten during a build.

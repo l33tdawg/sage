@@ -9,6 +9,7 @@ const production = JSON.parse(read('desktop/sage-shell/tauri.production.conf.jso
 const contract = read('docs/design/macos-production-bundle.md');
 const packager = read('scripts/package-native-shell-macos-production.sh');
 const daemonStager = read('scripts/stage-native-shell-daemon.sh');
+const bundleVerifier = read('scripts/verify-native-shell-bundle.sh');
 const hdiutilHelper = read('scripts/macos-hdiutil.sh');
 const hdiutilWrapper = read('scripts/macos-hdiutil-wrapper.sh');
 const productionWorkflow = read('.github/workflows/native-shell-production.yml');
@@ -104,6 +105,8 @@ test('production macOS packager fails closed on identity, signature, and notariz
   assert.match(daemonStager, /CGO_CFLAGS=-mmacosx-version-min=26\.0/);
   assert.match(daemonStager, /CGO_LDFLAGS=-mmacosx-version-min=26\.0/);
   assert.match(daemonStager, /-linkmode=external -extldflags=-mmacosx-version-min=26\.0/);
+  assert.match(bundleVerifier, /required_executable_macos = 26 << 16/);
+  assert.match(bundleVerifier, /executable minimum macOS must be 26\.0/);
   assert.match(packager, /-- --locked/);
   assert.match(packager, /--identifier sage-gui --sign/);
   assert.match(packager, /--identifier sage-update-helper --sign/);

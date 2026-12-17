@@ -157,9 +157,12 @@ minimum_system_version = config.get("bundle", {}).get("macOS", {}).get("minimumS
 if minimum_system_version:
     require(info.get("LSMinimumSystemVersion") == minimum_system_version,
             "LSMinimumSystemVersion")
-if config.get("identifier") == "com.sage.brain" and version.startswith("12."):
-    require(arch == "arm64", "v12 production architecture")
+required_executable_macos = None
+if version.startswith("12."):
     require(minimum_system_version == "26.0", "v12 minimum macOS")
+    required_executable_macos = 26 << 16
+    if config.get("identifier") == "com.sage.brain":
+        require(arch == "arm64", "v12 production architecture")
 
 # These are single-architecture packages. MH_MAGIC_64, cputype, cpusubtype,
 # MH_EXECUTE. Inspect both files without launching either on the build host.
@@ -172,8 +175,33 @@ for path in executables:
     require(path.resolve() == path and path.is_file() and os.access(path, os.X_OK), str(path))
     with path.open("rb") as binary:
         header = binary.read(32)
-    require(len(header) == 32 and struct.unpack_from("<II4xI", header) == (0xfeedfacf, cpu, 2),
-            path.name + " executable architecture")
+        require(len(header) == 32, path.name + " executable architecture")
+        magic, binary_cpu, _, filetype, command_count, command_bytes, _, _ = struct.unpack(
+            "<IIIIIIII", header)
+        require((magic, binary_cpu, filetype) == (0xFEEDFACF, cpu, 2),
+                path.name + " executable architecture")
+        if required_executable_macos is not None:
+            commands = binary.read(command_bytes)
+            require(len(commands) == command_bytes, path.name + " load commands")
+            offset = 0
+            minimums = []
+            for _ in range(command_count):
+                require(offset + 8 <= len(commands), path.name + " load commands")
+                command, size = struct.unpack_from("<II", commands, offset)
+                require(size >= 8 and offset + size <= len(commands),
+                        path.name + " load commands")
+                if command == 0x32:
+                    require(size >= 24, path.name + " load commands")
+                    platform, minimum = struct.unpack_from("<II", commands, offset + 8)
+                    if platform == 1:
+                        minimums.append(minimum)
+                elif command == 0x24:
+                    require(size >= 16, path.name + " load commands")
+                    minimums.append(struct.unpack_from("<I", commands, offset + 8)[0])
+                offset += size
+            require(bool(minimums), path.name + " executable minimum macOS")
+            require(all(value == required_executable_macos for value in minimums),
+                    path.name + " executable minimum macOS must be 26.0")
 PYMAC
     if [ "${PACKAGE_KIND:-app}" = dmg ]; then
       SHELL_ARTIFACT=${PACKAGE}

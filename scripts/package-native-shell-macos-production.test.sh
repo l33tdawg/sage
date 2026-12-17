@@ -11,6 +11,7 @@ trap cleanup EXIT INT TERM
 
 PACKAGE="${FIXTURE}/scripts/package-native-shell-macos-production.sh"
 VERIFY="${FIXTURE}/scripts/verify-native-shell-bundle.sh"
+PATCH_MINOS="${FIXTURE}/scripts/patch-test-macho-minos.py"
 STAGER="${FIXTURE}/scripts/stage-native-shell-daemon.sh"
 HDIUTIL_HELPER="${FIXTURE}/scripts/macos-hdiutil.sh"
 BASE_CONFIG="${FIXTURE}/desktop/sage-shell/tauri.conf.json"
@@ -31,6 +32,7 @@ printf 'module fixture\n\ngo 1.26\n' > "${FIXTURE}/go.mod"
 
 cp "${REPO_ROOT}/scripts/package-native-shell-macos-production.sh" "${PACKAGE}"
 cp "${REPO_ROOT}/scripts/verify-native-shell-bundle.sh" "${VERIFY}"
+cp "${REPO_ROOT}/scripts/patch-test-macho-minos.py" "${PATCH_MINOS}"
 cp "${REPO_ROOT}/scripts/macos-hdiutil.sh" "${HDIUTIL_HELPER}"
 cp "${REPO_ROOT}/desktop/sage-shell/tauri.production.conf.json" "${OVERLAY}"
 cp "${REPO_ROOT}/desktop/sage-shell/Entitlements.plist" "${ENTITLEMENTS}"
@@ -75,6 +77,8 @@ env CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 \
   GOCACHE="${FIXTURE}/gocache" \
   GOPATH="${FIXTURE}/gopath" \
   go build -o "${TEMPLATE_SHELL}" "${FIXTURE}/shell.go"
+python3 "${PATCH_MINOS}" "${TEMPLATE_DAEMON}" 26.0
+python3 "${PATCH_MINOS}" "${TEMPLATE_SHELL}" 26.0
 
 cat > "${STAGER}" <<'SH'
 #!/usr/bin/env bash
@@ -336,6 +340,16 @@ grep -F 'xcrun notarytool submit' "${COMMAND_LOG}" >/dev/null
 grep -F 'xcrun stapler staple' "${COMMAND_LOG}" >/dev/null
 grep -F 'xcrun stapler validate' "${COMMAND_LOG}" >/dev/null
 grep -F 'spctl --assess --type execute' "${COMMAND_LOG}" >/dev/null
+
+OLD_FLOOR_SHELL="${FIXTURE}/template-shell-old-macos"
+cp "${TEMPLATE_SHELL}" "${OLD_FLOOR_SHELL}"
+python3 "${PATCH_MINOS}" "${OLD_FLOOR_SHELL}" 25.0
+if run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${OLD_FLOOR_SHELL}" \
+  >"${FIXTURE}/old-floor.stdout" 2>"${FIXTURE}/old-floor.stderr"; then
+  echo "production packager accepted an executable below the macOS 26 floor" >&2
+  exit 1
+fi
+grep -Fq 'sage-shell executable minimum macOS' "${FIXTURE}/old-floor.stderr"
 
 if SAGE_TEST_CORRUPT_ATTACH=1 run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
   >"${FIXTURE}/corrupt-dmg.stdout" 2>"${FIXTURE}/corrupt-dmg.stderr"; then

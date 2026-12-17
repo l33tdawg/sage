@@ -854,7 +854,12 @@ reports `sage-gui 12.0.0-rc.1 (commit 53318da, ... max-app-v31,
 auto-vote-v30)`. The full local native-shell quality gate also passed,
 including 45 Rust tests, Clippy with warnings denied, release build, Go,
 Python and Node suites, offline-pack checks, and packaging/assembly
-diagnostics. Exact sizes, SHA-256 values, full CDHashes, and metadata:
+diagnostics. The bundle verifier now enforces that same floor on every v12
+executable leaf: it parses Mach-O `LC_BUILD_VERSION` and
+`LC_VERSION_MIN_MACOSX` load commands and rejects any missing, pre-26.0, or
+post-26.0 declaration before signing; the contract tests cover `25.0` and
+`27.0` mismatches for the shell, daemon, and helper. Exact sizes, SHA-256
+values, full CDHashes, and metadata:
 [`mac-signed-staging-v12.0.0-rc.1-53318dab.json`](../desktop/cerebrum-v12/mac-signed-staging-v12.0.0-rc.1-53318dab.json).
 
 No local notary credentials were available, so the DMG was not submitted or
