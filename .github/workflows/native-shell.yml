@@ -530,8 +530,11 @@ jobs:
         run: |
           node --test scripts/offline-pack-pins.test.mjs
           node --test scripts/native-shell-production.test.mjs
+          scripts/native-shell-macos-host.test.sh
           scripts/macos-hdiutil.test.sh
           python3 scripts/verify-native-shell-macos-promotion.test.py
+          python3 scripts/record-native-shell-macos-production-rollout-stage.test.py
+          python3 scripts/verify-native-shell-macos-release-handoff.test.py
           python3 scripts/evaluate-native-shell-macos-performance.test.py
           python3 scripts/record-native-shell-macos-performance-qualification.test.py
           python3 scripts/verify-native-shell-macos-offline.test.py
