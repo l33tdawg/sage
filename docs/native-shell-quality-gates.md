@@ -453,6 +453,11 @@ versions below 26. Runtime receipts now bind `os_version` and `os_build`.
 The production packager itself also reads `sw_vers` and fails closed below
 macOS 26 before building or signing, rather than relying only on the workflow
 runner label.
+Native-shell run
+[`49953215039`](https://github.com/l33tdawg/sage/actions/runs/49953215039)
+passed **4/4 jobs on attempt 1** at `44bb0f3e`, including the packager host
+guard contract:
+[`mac-packager-host-guard-ci-44bb0f3e.json`](../desktop/cerebrum-v12/mac-packager-host-guard-ci-44bb0f3e.json).
 Contract tests cover the host-floor helper, each smoke harness, all three
 qualification verifiers, promotion, and rollout rejection.
 Native-shell run
