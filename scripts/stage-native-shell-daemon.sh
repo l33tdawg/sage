@@ -68,10 +68,21 @@ fi
 
 rm -rf -- "${OUTPUT_DIR}"
 mkdir -p "${OUTPUT_DIR}"
-env CGO_ENABLED=0 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
-  GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-native-shell-gocache}" go build \
-  -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
-  -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
-  ./cmd/sage-gui
+if [[ "${VERSION_CORE}" == 12.* ]]; then
+  env CGO_ENABLED=1 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
+    MACOSX_DEPLOYMENT_TARGET=26.0 \
+    CGO_CFLAGS=-mmacosx-version-min=26.0 \
+    CGO_LDFLAGS=-mmacosx-version-min=26.0 \
+    GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-native-shell-gocache}" go build \
+    -ldflags "-s -w -linkmode=external -extldflags=-mmacosx-version-min=26.0 -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
+    -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
+    ./cmd/sage-gui
+else
+  env CGO_ENABLED=0 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
+    GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-native-shell-gocache}" go build \
+    -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
+    -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
+    ./cmd/sage-gui
+fi
 test -f "${OUTPUT_DIR}/${DAEMON_NAME}"
 test "$(find "${OUTPUT_DIR}" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')" = 1

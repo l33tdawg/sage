@@ -133,9 +133,12 @@ SAGE_DAEMON_VERSION="${VERSION}" "${STAGER}" "${TARGET_TRIPLE}"
 mkdir -p "${WORK_ROOT}/bin"
 (
   cd "${REPO_ROOT}"
-  env CGO_ENABLED=0 GOOS=darwin GOARCH="${GO_ARCH}" \
+  env CGO_ENABLED=1 GOOS=darwin GOARCH="${GO_ARCH}" \
+    MACOSX_DEPLOYMENT_TARGET=26.0 \
+    CGO_CFLAGS=-mmacosx-version-min=26.0 \
+    CGO_LDFLAGS=-mmacosx-version-min=26.0 \
     GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-native-shell-gocache}" \
-    go build -trimpath -ldflags "-s -w" \
+    go build -trimpath -ldflags "-s -w -linkmode=external -extldflags=-mmacosx-version-min=26.0" \
     -o "${WORK_ROOT}/bin/sage-update-helper" \
     ./cmd/sage-update-helper
 )

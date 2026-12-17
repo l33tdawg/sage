@@ -324,7 +324,7 @@ test('native daemon staging rejects unsupported pairs before replacing resources
   writeFileSync(join(cwd, 'scripts/stage.sh'), daemonStager);
   writeFileSync(join(cwd, 'desktop/sage-shell/Cargo.toml'), 'version = "12.0.0-rc.1"\n');
   writeFileSync(join(cwd, 'git'), '#!/bin/sh\necho abc123\n', { mode: 0o755 });
-  writeFileSync(join(cwd, 'go'), '#!/bin/sh\nwhile [ "$1" != -o ]; do shift || exit 1; done\necho "$SAGE_DAEMON_VERSION" > "$2"\necho "$GOOS/$GOARCH" > target.txt\n', { mode: 0o755 });
+  writeFileSync(join(cwd, 'go'), '#!/bin/sh\nprintf "%s\\n" "CGO_ENABLED=${CGO_ENABLED:-}" "MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-}" "CGO_CFLAGS=${CGO_CFLAGS:-}" "CGO_LDFLAGS=${CGO_LDFLAGS:-}" "$@" > go-args.txt\nwhile [ "$1" != -o ]; do shift || exit 1; done\necho "$SAGE_DAEMON_VERSION" > "$2"\necho "$GOOS/$GOARCH" > target.txt\n', { mode: 0o755 });
   const resource = join(cwd, 'desktop/sage-shell/binaries/sage-gui');
   function stage(version, status, target = 'aarch64-apple-darwin') {
     const result = spawnSync('bash', ['scripts/stage.sh', target], {
@@ -343,6 +343,13 @@ test('native daemon staging rejects unsupported pairs before replacing resources
   assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/amd64');
   stage('v12.0.0-rc.1', 0);
   assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
+  const v12GoArgs = readFileSync(join(cwd, 'go-args.txt'), 'utf8');
+  assert.match(v12GoArgs, /^CGO_ENABLED=1$/m);
+  assert.match(v12GoArgs, /^MACOSX_DEPLOYMENT_TARGET=26\.0$/m);
+  assert.match(v12GoArgs, /^CGO_CFLAGS=-mmacosx-version-min=26\.0$/m);
+  assert.match(v12GoArgs, /^CGO_LDFLAGS=-mmacosx-version-min=26\.0$/m);
+  assert.match(v12GoArgs, /-linkmode=external/);
+  assert.match(v12GoArgs, /-extldflags=-mmacosx-version-min=26\.0/);
   for (const version of ['11.27.0', '12.0.0-rc.2', '12.0.0', '12.1.0', '12.0.01']) {
     stage(version, 2);
     assert.equal(readFileSync(resource, 'utf8').trim(), 'v12.0.0-rc.1');
