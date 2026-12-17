@@ -17,6 +17,8 @@ fi
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=macos-hdiutil.sh
 . "${SCRIPT_DIR}/macos-hdiutil.sh"
+# shellcheck source=native-shell-macos-host.sh
+. "${SCRIPT_DIR}/native-shell-macos-host.sh"
 
 # The test-only passphrase stays out of arguments, environment and diagnostics.
 unset explorer_fixture
@@ -31,6 +33,9 @@ fi
 
 BUNDLE_ROOT=$1
 EXPECTED_VERSION=$2
+HOST_MACOS_VERSION=$(sw_vers -productVersion)
+HOST_MACOS_BUILD=$(sw_vers -buildVersion)
+native_shell_require_supported_host_macos "${EXPECTED_VERSION}" "${HOST_MACOS_VERSION}"
 BRIDGE_APP=${3:-}
 BRIDGE_VERSION=
 if [ -n "${BRIDGE_APP}" ]; then
@@ -422,8 +427,8 @@ install_from_dmg() {
 {
   printf '{\n'
   printf '  "schema": "dev.sage.native-shell.macos-runtime/v1",\n'
-  printf '  "os_version": "%s",\n' "$(sw_vers -productVersion)"
-  printf '  "os_build": "%s",\n' "$(sw_vers -buildVersion)"
+  printf '  "os_version": "%s",\n' "${HOST_MACOS_VERSION}"
+  printf '  "os_build": "%s",\n' "${HOST_MACOS_BUILD}"
   printf '  "arch": "%s",\n' "$(uname -m)"
   printf '  "webkit_system_version": "%s",\n' \
     "$(defaults read /System/Library/Frameworks/WebKit.framework/Resources/Info.plist CFBundleVersion 2>/dev/null || echo unknown)"
@@ -818,13 +823,14 @@ if [ -f "${SHELL_LOG}" ]; then
 fi
 
 python3 - "$DIAGNOSTICS/runtime-result.json" "$EXPECTED_VERSION" "$HOST_ARCH" "$SHELL_ARCH" \
-  "$DMG_HASH" "$SHELL_HASH" "$DAEMON_HASH" \
+  "$HOST_MACOS_VERSION" "$HOST_MACOS_BUILD" "$DMG_HASH" "$SHELL_HASH" "$DAEMON_HASH" \
   "$FIRST_GENERATION" "$STAGED_GENERATION" "$REINSTALLED_GENERATION" <<'PYRESULT'
 import json
 import pathlib
 import sys
 
-(output, version, host_arch, pair_arch, dmg_sha256, shell_sha256, daemon_sha256,
+(output, version, host_arch, pair_arch, os_version, os_build,
+ dmg_sha256, shell_sha256, daemon_sha256,
  install_generation, staged_generation, reinstall_generation) = sys.argv[1:]
 record = {
     "schema": "dev.sage.native-shell.macos-runtime-result/v1",
@@ -832,6 +838,8 @@ record = {
     "version": version,
     "host_arch": host_arch,
     "pair_arch": pair_arch,
+    "os_version": os_version,
+    "os_build": os_build,
     "dmg_sha256": dmg_sha256,
     "shell_sha256": shell_sha256,
     "daemon_sha256": daemon_sha256,

@@ -26,8 +26,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             host-arch: arm64
+            host-macos-major: 26
             rust-target: aarch64-apple-darwin
             label: arm64
     steps:
@@ -55,6 +56,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           HOST_ARCH: ${{ matrix.host-arch }}
+          HOST_MACOS_MAJOR: ${{ matrix.host-macos-major }}
         run: |
           set -euo pipefail
           if [[ ! "${RELEASE_TAG}" =~ ^v12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
@@ -67,6 +69,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "${tag_commit}"
           test "$(git describe --exact-match --tags HEAD)" = "${RELEASE_TAG}"
           test "$(uname -m)" = "${HOST_ARCH}"
+          host_macos_major=$(sw_vers -productVersion | awk -F. '{print $1}')
+          test "${host_macos_major}" -ge "${HOST_MACOS_MAJOR}"
           node --test scripts/version-alignment.test.mjs
           node --test scripts/native-shell-production.test.mjs
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

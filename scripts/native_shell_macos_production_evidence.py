@@ -19,6 +19,7 @@ VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+MACOS_MAJOR_RE = re.compile(r"^(\d+)(?:\.|$)")
 ARCHES = ("arm64",)
 TARGETS = {
     "arm64": "aarch64-apple-darwin",
@@ -100,6 +101,16 @@ def validate_release_tag(value: object) -> str:
         f"release tag must be an exact v12.0.x tag: {value!r}",
     )
     return value
+
+
+def require_macos_26(value: object, label: str) -> str:
+    text = single_line_text(value, label, max_length=80)
+    match = MACOS_MAJOR_RE.match(text)
+    require(
+        match is not None and int(match.group(1)) >= 26,
+        f"{label} must be macOS 26 or later",
+    )
+    return text
 
 
 def read_json(path: pathlib.Path, label: str) -> dict:
@@ -566,8 +577,9 @@ def load_rollout_stages(
         host = document.get("host")
         require(isinstance(host, dict), f"{name}: host details are missing")
         host_details = {
-            key: single_line_text(host.get(key), f"{name} host.{key}", max_length=160)
-            for key in ("os_version", "os_build", "hardware")
+            "os_version": require_macos_26(host.get("os_version"), f"{name} host.os_version"),
+            "os_build": single_line_text(host.get("os_build"), f"{name} host.os_build", max_length=160),
+            "hardware": single_line_text(host.get("hardware"), f"{name} host.hardware", max_length=160),
         }
         checks = document.get("checks")
         require(

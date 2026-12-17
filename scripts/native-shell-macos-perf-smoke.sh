@@ -21,8 +21,15 @@ if [ "$#" -ne 2 ] && ! { [ "$#" -eq 4 ] && [ "$3" = --baseline ] && [[ "$4" =~ [
   exit 1
 fi
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=native-shell-macos-host.sh
+. "${SCRIPT_DIR}/native-shell-macos-host.sh"
+
 BUNDLE_ROOT=$1
 EXPECTED_VERSION=$2
+HOST_MACOS_VERSION=$(sw_vers -productVersion)
+HOST_MACOS_BUILD=$(sw_vers -buildVersion)
+native_shell_require_supported_host_macos "${EXPECTED_VERSION}" "${HOST_MACOS_VERSION}"
 shift 2
 if [ ! -d "${BUNDLE_ROOT}" ]; then
   echo "native-shell bundle root does not exist: ${BUNDLE_ROOT}" >&2
@@ -463,7 +470,7 @@ measure_window() {
   kill -0 "${DAEMON_PID}"
   python3 scripts/native-shell-perf-evaluate.py \
     "${samples_file}" "${RSS_CEILING_KIB}" "${report}" \
-    "$(sw_vers -productVersion)" "$(sw_vers -buildVersion)" "$(uname -m)" "${EXPECTED_VERSION}" "$@"
+    "${HOST_MACOS_VERSION}" "${HOST_MACOS_BUILD}" "$(uname -m)" "${EXPECTED_VERSION}" "$@"
 }
 
 measure_window 12 "${SAMPLES}" "${DIAGNOSTICS}/performance.json"

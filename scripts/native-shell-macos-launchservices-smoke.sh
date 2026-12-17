@@ -16,8 +16,15 @@ if [ "$#" -ne 2 ]; then
   exit 1
 fi
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=native-shell-macos-host.sh
+. "${SCRIPT_DIR}/native-shell-macos-host.sh"
+
 SOURCE_APP=$1
 EXPECTED_VERSION=$2
+HOST_MACOS_VERSION=$(sw_vers -productVersion)
+HOST_MACOS_BUILD=$(sw_vers -buildVersion)
+native_shell_require_supported_host_macos "${EXPECTED_VERSION}" "${HOST_MACOS_VERSION}"
 if [ ! -d "${SOURCE_APP}/Contents" ]; then
   echo "disposable app does not exist: ${SOURCE_APP}" >&2
   exit 1
@@ -297,8 +304,8 @@ wait_for_one_shell() {
 {
   printf '{\n'
   printf '  "schema": "dev.sage.native-shell.macos-launchservices/v1",\n'
-  printf '  "os_version": "%s",\n' "$(sw_vers -productVersion)"
-  printf '  "os_build": "%s",\n' "$(sw_vers -buildVersion)"
+  printf '  "os_version": "%s",\n' "${HOST_MACOS_VERSION}"
+  printf '  "os_build": "%s",\n' "${HOST_MACOS_BUILD}"
   printf '  "arch": "%s",\n' "$(uname -m)"
   printf '  "webkit_system_version": "%s",\n' \
     "$(defaults read /System/Library/Frameworks/WebKit.framework/Resources/Info.plist CFBundleVersion 2>/dev/null || echo unknown)"

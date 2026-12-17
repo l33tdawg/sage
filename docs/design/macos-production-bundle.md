@@ -156,7 +156,8 @@ this is compile/layout coverage, not signing or candidate acceptance.
 
 [`.github/workflows/native-shell-production.yml`](../../.github/workflows/native-shell-production.yml)
 is the manual, protected-environment workflow that runs that packager on a
-native Apple Silicon GitHub runner. It validates an exact v12.0.x
+GitHub-hosted `macos-26` Apple Silicon runner and fails closed unless the host
+reports macOS 26 or later. It validates an exact v12.0.x
 tag and refuses unless the workflow dispatch ref, `GITHUB_SHA`, and checked-out
 commit all identify that exact tag commit. It imports the Developer ID
 certificate into an ephemeral keychain, builds and verifies the signed arm64 DMG,
@@ -166,7 +167,11 @@ DMG on its native runner, uploads the private candidate and
 publishes or promotes a release.
 
 The runtime smoke writes `runtime-result.json` only after its full install,
-relaunch, uninstall, reinstall, and rollback sequence passes.
+relaunch, uninstall, reinstall, and rollback sequence passes, and records the
+host `os_version` and `os_build`. The v12 smoke harnesses and qualification
+verifiers reject hosts below macOS 26, so performance, offline, accessibility,
+promotion, and production-rollout evidence cannot be collected on an
+unsupported OS.
 [`scripts/verify-native-shell-macos-promotion.py`](../../scripts/verify-native-shell-macos-promotion.py)
 cross-checks the arm64 signed candidate evidence against those
 runtime receipts, including exact DMG, shell, daemon, and embedded recovery UI

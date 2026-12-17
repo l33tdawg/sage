@@ -505,6 +505,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     version_match = re.match(r"^(\d+)(?:\.|$)", os_version)
     require(version_match is not None, "preflight OS version is malformed")
     os_major = int(version_match.group(1))
+    require(os_major >= 26, "host OS must be macOS 26 or later")
     webkit_proxy_confinement = preflight.get("webkit_proxy_confinement")
     require(
         isinstance(webkit_proxy_confinement, bool),

@@ -7,6 +7,10 @@ bash -n "${HARNESS}"
 
 for required in \
   'macos-hdiutil.sh' \
+  'native-shell-macos-host.sh' \
+  'native_shell_require_supported_host_macos' \
+  'HOST_MACOS_VERSION=$(sw_vers -productVersion)' \
+  'HOST_MACOS_BUILD=$(sw_vers -buildVersion)' \
   'sage_hdiutil_attach' \
   'hdiutil detach' \
   'LOCAL_PEERPID' \
@@ -33,6 +37,8 @@ for required in \
   'explorer-ax-reinstall.log' \
   'runtime-result.json' \
   'dev.sage.native-shell.macos-runtime-result/v1' \
+  '"os_version": os_version' \
+  '"os_build": os_build' \
   'served SSCP from an unexpected daemon' \
   'STAGED_GENERATION' \
   'REINSTALLED_GENERATION' \

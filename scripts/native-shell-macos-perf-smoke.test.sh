@@ -6,6 +6,8 @@ HARNESS="${ROOT}/scripts/native-shell-macos-perf-smoke.sh"
 bash -n "${HARNESS}"
 
 for required in \
+  'native-shell-macos-host.sh' \
+  'native_shell_require_supported_host_macos' \
   'RSS_CEILING_KIB=204800' \
   'native-shell-perf-evaluate.py' \
   'sample_processes' \

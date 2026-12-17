@@ -42,6 +42,7 @@ MIN_RUNS = 3
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
+MACOS_MAJOR_RE = re.compile(r"^(\d+)(?:\.|$)")
 
 PRESENTED_PHASES = ("flow", "focus", "spin", "drag", "zoom", "playback")
 BUDGETS = {
@@ -100,6 +101,16 @@ def resolve_reference(root: pathlib.Path, value: object, label: str) -> pathlib.
 def nonempty_text(value: object, label: str) -> str:
     require(isinstance(value, str) and value.strip(), f"{label} must be non-empty text")
     return value.strip()
+
+
+def require_macos_26(value: object, label: str) -> str:
+    text = nonempty_text(value, label)
+    match = MACOS_MAJOR_RE.match(text)
+    require(
+        match is not None and int(match.group(1)) >= 26,
+        f"{label} must be macOS 26 or later",
+    )
+    return text
 
 
 def finite_number(value: object, label: str, minimum: float = 0.0) -> float:
@@ -521,7 +532,8 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     require(isinstance(host, dict), "host must be an object")
     host_name = nonempty_text(host.get("name"), "host.name")
     require(host.get("arch") == arch, "host.arch must match qualification arch")
-    for field in ("os_version", "os_build", "chip", "gpu"):
+    require_macos_26(host.get("os_version"), "host.os_version")
+    for field in ("os_build", "chip", "gpu"):
         nonempty_text(host.get(field), f"host.{field}")
     finite_number(host.get("display_hz"), "host.display_hz", minimum=1.0)
 

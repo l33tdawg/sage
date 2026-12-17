@@ -51,6 +51,7 @@ class RolloutStageRecorderTest(unittest.TestCase):
         *,
         previous: pathlib.Path | None = None,
         architecture: str = "arm64",
+        os_version: str = "27.2.1",
         recorded_at: str = "2026-12-28T10:00:00Z",
         omit_check: str | None = None,
         promotion_root: pathlib.Path | None = None,
@@ -74,7 +75,7 @@ class RolloutStageRecorderTest(unittest.TestCase):
             "--operator",
             "Owner",
             "--os-version",
-            "27.2.1",
+            os_version,
             "--os-build",
             "26B131",
             "--hardware",
@@ -135,6 +136,16 @@ class RolloutStageRecorderTest(unittest.TestCase):
             [("stage-1", "arm64"), ("stage-2", "arm64"), ("stage-3", "arm64")],
         )
         self.assertEqual(stages[2]["checks"], {check: True for check in STAGE_CHECKS})
+
+    def test_stage_rejects_host_below_macos_26_floor(self) -> None:
+        code, output, stage = self.invoke(
+            "stage-1",
+            "old-host",
+            os_version="15.8.3",
+        )
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("os-version must be macOS 26 or later", output)
+        self.assertFalse(stage.exists())
 
     def test_intel_architecture_is_rejected(self) -> None:
         code, output, _ = self.invoke("stage-1", "intel", architecture="x86_64")

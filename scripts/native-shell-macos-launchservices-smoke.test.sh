@@ -7,6 +7,8 @@ HELPER="${ROOT}/scripts/native-shell-macos-launchservices.swift"
 bash -n "${HARNESS}"
 
 for required in \
+  'native-shell-macos-host.sh' \
+  'native_shell_require_supported_host_macos' \
   'requires a disposable bundle identifier, not com.sage.brain' \
   'native-shell macOS LaunchServices smoke requires macOS' \
   'LaunchServices smoke refuses to use an app installed in /Applications' \

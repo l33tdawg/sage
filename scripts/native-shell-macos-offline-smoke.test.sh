@@ -6,6 +6,8 @@ HARNESS="${ROOT}/scripts/native-shell-macos-offline-smoke.sh"
 bash -n "${HARNESS}"
 
 for required in \
+  'native-shell-macos-host.sh' \
+  'native_shell_require_supported_host_macos' \
   'sample_sockets' \
   'lsof' \
   'HTTPS_PROXY' \

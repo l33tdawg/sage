@@ -30,6 +30,7 @@ ARCHES = {"arm64"}
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
+MACOS_MAJOR_RE = re.compile(r"^(\d+)(?:\.|$)")
 AXE_STANDARD_MIN_SURFACES = 46
 AXE_HIGH_CONTRAST_MIN_SURFACES = 84
 AXE_HIGH_CONTRAST_MIN_MORE = 38
@@ -144,6 +145,16 @@ def nonempty_text(value: object, label: str) -> str:
     return value.strip()
 
 
+def require_macos_26(value: object, label: str) -> str:
+    text = nonempty_text(value, label)
+    match = MACOS_MAJOR_RE.match(text)
+    require(
+        match is not None and int(match.group(1)) >= 26,
+        f"{label} must be macOS 26 or later",
+    )
+    return text
+
+
 def sha256_text(value: object, label: str) -> str:
     require(
         isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None,
@@ -185,6 +196,8 @@ def validate_runtime(
     require(result.get("version") == version, f"{result_path}: runtime version mismatch")
     require(result.get("host_arch") == arch, f"{result_path}: runtime host was not native {arch}")
     require(result.get("pair_arch") == arch, f"{result_path}: runtime pair architecture mismatch")
+    require_macos_26(result.get("os_version"), f"{result_path}: os_version")
+    nonempty_text(result.get("os_build"), f"{result_path}: os_build")
     for key in ("dmg_sha256", "shell_sha256", "daemon_sha256"):
         sha256_text(result.get(key), f"{result_path}: {key}")
         require(pair.get(key) == result[key], f"{pair_path}: {key} does not match runtime result")
@@ -332,7 +345,7 @@ def validate_human(
     except ValueError:
         fail(f"{path}: tested_on is not an ISO date")
     nonempty_text(document.get("hardware"), f"{path}: hardware")
-    nonempty_text(document.get("os_version"), f"{path}: os_version")
+    require_macos_26(document.get("os_version"), f"{path}: os_version")
     for field in ("voiceover_passed", "keyboard_passed"):
         require(document.get(field) is True, f"{path}: {field} must be true")
     surfaces = document.get("surfaces")
@@ -386,7 +399,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     require(isinstance(host, dict), "host is missing")
     require(host.get("arch") == arch, "host.arch must match qualification arch")
     host_name = nonempty_text(host.get("name"), "host.name")
-    os_version = nonempty_text(host.get("os_version"), "host.os_version")
+    os_version = require_macos_26(host.get("os_version"), "host.os_version")
     os_build = nonempty_text(host.get("os_build"), "host.os_build")
     candidate = manifest.get("candidate")
     require(isinstance(candidate, dict), "candidate binding is missing")

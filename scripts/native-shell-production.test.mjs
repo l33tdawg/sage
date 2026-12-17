@@ -178,9 +178,13 @@ test('signed production workflow is manual, private, Apple-Silicon-only, and pub
   assert.match(productionWorkflow, /environment: native-shell-production/);
   assert.match(productionWorkflow, /deployments: read/);
   assert.match(productionWorkflow, /select\(\.type == "required_reviewers"\)/);
-  assert.match(productionWorkflow, /os: macos-15\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/);
+  assert.match(productionWorkflow, /os: macos-26\n\s+host-arch: arm64\n\s+host-macos-major: 26\n\s+rust-target: aarch64-apple-darwin/);
   assert.doesNotMatch(productionWorkflow, /macos-15-intel|x86_64-apple-darwin|label: x86_64/);
+  assert.doesNotMatch(productionWorkflow, /os: macos-15\n/);
   assert.match(productionWorkflow, /uname -m.*HOST_ARCH/);
+  assert.match(productionWorkflow, /HOST_MACOS_MAJOR:.*matrix\.host-macos-major/);
+  assert.match(productionWorkflow, /host_macos_major=\$\(sw_vers -productVersion/);
+  assert.match(productionWorkflow, /test "\$\{host_macos_major\}" -ge "\$\{HOST_MACOS_MAJOR\}"/);
   assert.match(productionWorkflow, /test "\$\{GITHUB_REF\}" = "refs\/tags\/\$\{RELEASE_TAG\}"/);
   assert.match(productionWorkflow, /tag_commit=\$\(git rev-parse "refs\/tags\/\$\{RELEASE_TAG\}\^\{commit\}"\)/);
   assert.match(productionWorkflow, /test "\$\{GITHUB_SHA\}" = "\$\{tag_commit\}"/);

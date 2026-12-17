@@ -78,7 +78,7 @@ def main() -> int:
 
         operator = evidence.single_line_text(args.operator, "operator", max_length=120)
         host = {
-            "os_version": evidence.single_line_text(args.os_version, "os-version", max_length=80),
+            "os_version": evidence.require_macos_26(args.os_version, "os-version"),
             "os_build": evidence.single_line_text(args.os_build, "os-build", max_length=80),
             "hardware": evidence.single_line_text(args.hardware, "hardware", max_length=160),
         }

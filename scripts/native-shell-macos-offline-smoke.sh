@@ -12,7 +12,8 @@
 # WKContentRuleList on every supported macOS version (12+) that blocks remote
 # HTTP(S) and WS(S) web resource loads while allowing loopback and bundled
 # origins. On macOS 14+, it additionally configures WKWebsiteDataStore with a
-# failover-disabled dead loopback proxy. WebKit XPC processes do not inherit
+# failover-disabled dead loopback proxy. For SAGE v12 the harness enforces the
+# macOS 26 host floor before doing any work. WebKit XPC processes do not inherit
 # the shell profile; the harness attributes them to the exact app display name
 # reported by LaunchServices and continuously samples their internet sockets
 # as an independent check. Sampling is periodic, not a syscall trace. If
@@ -45,6 +46,9 @@ fi
 
 BUNDLE_ROOT=$1
 EXPECTED_VERSION=$2
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+# shellcheck source=native-shell-macos-host.sh
+. "${SCRIPT_DIR}/native-shell-macos-host.sh"
 if [ ! -d "${BUNDLE_ROOT}" ]; then
   echo "native-shell bundle root does not exist: ${BUNDLE_ROOT}" >&2
   exit 1
@@ -123,6 +127,7 @@ fi
 OS_VERSION=$(sw_vers -productVersion)
 OS_BUILD=$(sw_vers -buildVersion)
 OS_MAJOR=${OS_VERSION%%.*}
+native_shell_require_supported_host_macos "${EXPECTED_VERSION}" "${OS_VERSION}"
 WEBKIT_PROXY_CONFINEMENT_REQUIRED=false
 if [ "${OS_MAJOR}" -ge 14 ]; then
   WEBKIT_PROXY_CONFINEMENT_REQUIRED=true

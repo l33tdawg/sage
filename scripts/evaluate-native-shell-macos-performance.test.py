@@ -389,6 +389,13 @@ class PerformanceQualificationTest(unittest.TestCase):
         self.assertIn("host.arch must match qualification arch", output)
 
         self.qualification["host"]["arch"] = ARCH
+        self.qualification["host"]["os_version"] = "15.8.3"
+        self.rewrite_qualification()
+        code, output, _ = self.invoke()
+        self.assertNotEqual(code, 0)
+        self.assertIn("host.os_version must be macOS 26 or later", output)
+
+        self.qualification["host"]["os_version"] = "27.2.1"
         self.qualification["baseline"]["name"] = "different-mac"
         self.rewrite_qualification()
         code, output, _ = self.invoke()

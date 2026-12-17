@@ -379,24 +379,19 @@ class OfflineQualificationTest(unittest.TestCase):
                 self.assertIn(marker, output)
                 self.assertIsNone(receipt)
 
-    def test_pre_macos_14_may_record_unavailable_webkit_proxy_confinement(self) -> None:
+    def test_pre_macos_26_is_rejected(self) -> None:
         preflight_path = self.root / "preflight.json"
         preflight = read_json(preflight_path)
-        preflight["os_version"] = "13.7.1"
-        preflight["os_build"] = "22H123"
-        preflight["webkit_proxy_confinement"] = False
-        preflight["webkit_proxy_confinement_required"] = False
+        preflight["os_version"] = "25.6.1"
+        preflight["os_build"] = "24G123"
         write_json(preflight_path, preflight)
-        self.manifest["host"]["os_version"] = "13.7.1"
-        self.manifest["host"]["os_build"] = "22H123"
+        self.manifest["host"]["os_version"] = "25.6.1"
+        self.manifest["host"]["os_build"] = "24G123"
         self.rewrite_manifest()
         code, output, receipt = self.invoke("v" + VERSION)
-        self.assertEqual(code, 0, output)
-        self.assertIsInstance(receipt, dict)
-        self.assertTrue(receipt["checks"]["webkit_content_rule_confinement"])
-        self.assertFalse(receipt["checks"]["webkit_proxy_confinement"])
-        self.assertIn("WKContentRuleList", receipt["measurement_limits"][0])
-        self.assertIn("rather than a kernel guarantee", receipt["measurement_limits"][0])
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("host OS must be macOS 26 or later", output)
+        self.assertIsNone(receipt)
 
     def test_candidate_version_and_pack_bindings_are_enforced(self) -> None:
         path = self.root / "preflight.json"

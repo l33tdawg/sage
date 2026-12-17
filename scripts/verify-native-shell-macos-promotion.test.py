@@ -411,6 +411,8 @@ def write_accessibility_fixture(
             "version": version,
             "host_arch": "arm64",
             "pair_arch": "arm64",
+            "os_version": "27.2.1",
+            "os_build": "26B131",
             "dmg_sha256": dmg_sha,
             "shell_sha256": shell_sha,
             "daemon_sha256": daemon_sha,
@@ -625,6 +627,8 @@ class PromotionEvidenceTest(unittest.TestCase):
                 "version": VERSION,
                 "host_arch": arch,
                 "pair_arch": arch,
+                "os_version": "27.2.1",
+                "os_build": "26B131",
                 "dmg_sha256": dmg_sha,
                 "shell_sha256": shell_sha,
                 "daemon_sha256": daemon_sha,
@@ -756,6 +760,20 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.runtime_result["arm64"]["host_arch"] = "x86_64"
         write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
         self.reject("runtime host was not native arm64")
+
+    def test_runtime_host_must_meet_macos_26_floor(self) -> None:
+        for value in ("15.8.3", "unknown"):
+            self.tearDown()
+            self.setUp()
+            self.runtime_result["arm64"]["os_version"] = value
+            write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
+            self.reject("runtime result os_version must be macOS 26 or later")
+
+        self.tearDown()
+        self.setUp()
+        del self.runtime_result["arm64"]["os_build"]
+        write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
+        self.reject("runtime result os_build is missing")
 
     def test_changed_signed_dmg_is_rejected(self) -> None:
         dmg = self.candidate / "arm64" / f"SAGE-v{VERSION}-macOS-arm64.dmg"

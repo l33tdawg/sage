@@ -431,11 +431,27 @@ deployment restrictions for the `main` branch and `v12.0.*` tags.
 
 The preceding protected candidate workflow now also runs
 `scripts/native-shell-macos-runtime-smoke.sh` against each exact signed DMG on
-its matching native runner and uploads the resulting diagnostics as
+its matching native `macos-26` arm64 runner and uploads the resulting diagnostics as
 `native-shell-runtime-<arch>-<release-tag>`. Those receipts cover the
 temporary-app install, relaunch handoff, daemon survival after shell exit,
 uninstall preservation, reinstall, and distinct instance generations for the
 exact signed candidate; they are the inputs the promotion workflow downloads.
+The workflow validates the runner's macOS major version before signing, and
+the runtime smoke records `os_version` and `os_build` in `runtime-result.json`.
+Promotion verifies that host OS is macOS 26 or later.
+
+**macOS 26 host floor enforcement (December 17, 2026).** The protected
+signed-candidate workflow previously used `macos-15`, which cannot launch
+binaries linked with the v12 macOS 26.0 minimum. That job now uses GitHub's
+documented `macos-26` arm64 image and fails closed below major version 26.
+The shared `native-shell-macos-host.sh` helper is sourced by the runtime,
+performance, offline, and LaunchServices harnesses so v12 runs fail early on
+older hosts while v11 preview checks retain their historical behavior. The
+performance, offline, and accessibility verifiers, the promotion runtime
+receipt check, and the ordered production-rollout recorder all reject host OS
+versions below 26. Runtime receipts now bind `os_version` and `os_build`.
+Contract tests cover the host-floor helper, each smoke harness, all three
+qualification verifiers, promotion, and rollout rejection.
 
 The verifier tests now cover a matching requested version, a malformed requested
 version, and a requested `12.0.0` that disagrees with `12.0.0-rc.1` candidate

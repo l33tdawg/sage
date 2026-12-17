@@ -38,6 +38,7 @@ ARCHES = {
 VERSION_RE = re.compile(
     r"^12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$"
 )
+MACOS_MAJOR_RE = re.compile(r"^(\d+)(?:\.|$)")
 GENERATION_RE = re.compile(r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
 EXPECTED_SHELL_UI_ASSETS = ("index.html", "recovery.css", "recovery.js")
 
@@ -62,6 +63,16 @@ def read_json(path: pathlib.Path) -> dict:
 def require(condition: bool, message: str) -> None:
     if not condition:
         fail(message)
+
+
+def require_macos_26(value: object, label: str) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    match = MACOS_MAJOR_RE.match(text)
+    require(
+        bool(text) and match is not None and int(match.group(1)) >= 26,
+        f"{label} must be macOS 26 or later",
+    )
+    return text
 
 
 def sha256_file(path: pathlib.Path) -> str:
@@ -183,6 +194,12 @@ def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dic
     require(result.get("version") == version, f"{arch}: installed runtime version mismatch")
     require(result.get("host_arch") == arch, f"{arch}: runtime host was not native {arch}")
     require(result.get("pair_arch") == arch, f"{arch}: installed pair architecture mismatch")
+    require_macos_26(result.get("os_version"), f"{arch}: runtime result os_version")
+    os_build = result.get("os_build")
+    require(
+        isinstance(os_build, str) and bool(os_build.strip()),
+        f"{arch}: runtime result os_build is missing",
+    )
 
     generations = result.get("generations")
     require(

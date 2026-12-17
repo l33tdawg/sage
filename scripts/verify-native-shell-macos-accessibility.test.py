@@ -149,6 +149,8 @@ class AccessibilityQualificationTest(unittest.TestCase):
                 "version": VERSION,
                 "host_arch": ARCH,
                 "pair_arch": ARCH,
+                "os_version": "27.2.1",
+                "os_build": "26B131",
                 "dmg_sha256": DMG_SHA,
                 "shell_sha256": SHELL_SHA,
                 "daemon_sha256": DAEMON_SHA,
@@ -349,6 +351,22 @@ class AccessibilityQualificationTest(unittest.TestCase):
             pair["shell_sha256"] = "0" * 64
             write_json(pair_path, pair)
 
+        def runtime_os_too_old() -> None:
+            path = self.root / "runtime-result.json"
+            document = read_json(path)
+            document["os_version"] = "15.8.3"
+            write_json(path, document)
+
+        def host_os_too_old() -> None:
+            self.manifest["host"]["os_version"] = "15.8.3"
+            self.rewrite_manifest()
+
+        def human_os_too_old() -> None:
+            path = self.root / "human-voiceover.json"
+            document = read_json(path)
+            document["os_version"] = "15.8.3"
+            write_json(path, document)
+
         def human_placeholder() -> None:
             path = self.root / "human-voiceover.json"
             document = read_json(path)
@@ -380,6 +398,9 @@ class AccessibilityQualificationTest(unittest.TestCase):
             ("shell UI hashes do not match candidate", candidate_wrong_shell_ui),
             ("AX transcript is missing", missing_ax_control),
             ("shell_sha256 does not match candidate", runtime_wrong_shell),
+            ("os_version must be macOS 26 or later", runtime_os_too_old),
+            ("host.os_version must be macOS 26 or later", host_os_too_old),
+            ("os_version must be macOS 26 or later", human_os_too_old),
             ("tester is a placeholder", human_placeholder),
             ("voiceover_passed must be true", human_voiceover_not_passed),
             ("human attestation shell_sha256 mismatch", human_wrong_candidate),
