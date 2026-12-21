@@ -2220,7 +2220,7 @@ func (s *Server) prepareAutoJournalPipeline(ctx context.Context, summary string)
 	// than through handleSubmitMemory. Generate and stamp their vector here so
 	// semantic nodes do not accumulate false "needs fixing" counts over time.
 	if s.embedder != nil {
-		if emb, err := s.embedder.Embed(ctx, embedding.BoundInput(summary)); err == nil {
+		if emb, err := embedding.EmbedForWrite(ctx, s.embedder, summary); err == nil {
 			record.Embedding = emb
 			record.EmbeddingProvider = s.embedderStampFor(emb)
 		}

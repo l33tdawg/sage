@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.6 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.7 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,15 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.7 release
+
+- Limit simultaneous Ollama requests per client and keep capacity available
+  for search and repair. A late success can no longer cancel a newer outage.
+- Let writes proceed to consensus after a bounded wait for an optional vector.
+  Start metadata retention after signing so the signing queue cannot exhaust it.
+- Keep records eligible for indexing if a repair pass finds the client busy.
+  App-v30 stays active. No model, schema or consensus migration is needed.
 
 ## v11.26.6 release
 

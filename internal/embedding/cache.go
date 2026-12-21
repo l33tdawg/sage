@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"sync"
 	"time"
 )
@@ -25,9 +26,15 @@ type cacheEntry struct {
 }
 
 type embedFlight struct {
-	done   chan struct{}
-	vector []float32
-	err    error
+	done     chan struct{}
+	vector   []float32
+	err      error
+	optional bool
+	retry    *embedFlight // guarded by flightMu; shared by required followers
+}
+
+func (f *embedFlight) refusedOptionalWrite(optional bool, err error) bool {
+	return !optional && f.optional && errors.Is(err, ErrProviderBusy)
 }
 
 // CachedProvider adds a bounded in-memory LRU and concurrent-request
@@ -70,18 +77,27 @@ func NewCachedProvider(p Provider, maxEntries int, ttl time.Duration) *CachedPro
 // acquireFlight joins an in-flight request for key or reserves a new one for
 // the caller to execute. The cache is checked while flightMu is held so a
 // completed flight cannot disappear between the cache check and reservation.
-func (p *CachedProvider) acquireFlight(key [sha256.Size]byte) (*embedFlight, bool, []float32, bool) {
+func (p *CachedProvider) acquireFlight(key [sha256.Size]byte, optional bool, refused *embedFlight) (*embedFlight, bool, []float32, bool) {
 	p.flightMu.Lock()
 	defer p.flightMu.Unlock()
-	if flight, ok := p.flights[key]; ok {
-		return flight, false, nil, false
+	// A required caller can use the reserved slot after an optional leader
+	// was refused locally. Share that one retry even if it already finished
+	// before all of the original followers woke up.
+	if refused != nil && refused.retry != nil {
+		return refused.retry, false, nil, false
 	}
-	if vector, ok := p.get(key); ok {
-		return nil, false, vector, true
+	flight, exists := p.flights[key]
+	if !exists {
+		if vector, ok := p.get(key); ok {
+			return nil, false, vector, true
+		}
+		flight = &embedFlight{done: make(chan struct{}), optional: optional}
+		p.flights[key] = flight
 	}
-	flight := &embedFlight{done: make(chan struct{})}
-	p.flights[key] = flight
-	return flight, true, nil, false
+	if refused != nil {
+		refused.retry = flight
+	}
+	return flight, !exists, nil, false
 }
 
 func (p *CachedProvider) finishFlight(key [sha256.Size]byte, flight *embedFlight, vector []float32, err error) {
@@ -165,27 +181,33 @@ func (p *CachedProvider) put(key [sha256.Size]byte, vector []float32) {
 
 // Embed returns a cached vector or coalesces identical concurrent work.
 func (p *CachedProvider) Embed(ctx context.Context, text string) ([]float32, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	text = BoundInput(text)
 	key := sha256.Sum256([]byte(text))
-	flight, leader, vector, cached := p.acquireFlight(key)
-	if cached {
-		return vector, nil
+	optional := ctx.Value(optionalWriteKey{}) != nil
+	var refused *embedFlight
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		flight, leader, vector, cached := p.acquireFlight(key, optional, refused)
+		if cached {
+			return vector, nil
+		}
+		if leader {
+			// Shared provider work must not inherit one waiter's cancellation.
+			sharedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resolveHTTPTimeout())
+			go func() {
+				defer cancel()
+				result, err := p.Provider.Embed(sharedCtx, text)
+				p.finishFlight(key, flight, result, err)
+			}()
+		}
+		vector, err := waitForFlight(ctx, flight)
+		if refused != nil || !flight.refusedOptionalWrite(optional, err) {
+			return vector, err
+		}
+		refused = flight
 	}
-	if leader {
-		// Shared provider work must not inherit one waiter's cancellation. Concrete
-		// remote providers retain their own HTTP timeout, while each caller below
-		// can still stop waiting independently.
-		sharedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resolveHTTPTimeout())
-		go func() {
-			defer cancel()
-			result, err := p.Provider.Embed(sharedCtx, text)
-			p.finishFlight(key, flight, result, err)
-		}()
-	}
-	return waitForFlight(ctx, flight)
 }
 
 // EmbedBatch serves cached values first, sends only misses to a native batch
@@ -198,22 +220,58 @@ func (p *CachedProvider) EmbedBatch(ctx context.Context, texts []string) ([][]fl
 	if len(texts) == 0 {
 		return results, nil
 	}
+	optional := ctx.Value(optionalWriteKey{}) != nil
+	flights := make([]*embedFlight, len(texts))
+	for attempt := 0; attempt < 2; attempt++ {
+		p.startBatch(ctx, texts, results, flights, attempt > 0)
+		retry := false
+		for i, flight := range flights {
+			if flight == nil {
+				continue
+			}
+			vector, err := waitForFlight(ctx, flight)
+			if attempt == 0 && flight.refusedOptionalWrite(optional, err) {
+				retry = true
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			results[i] = vector
+			flights[i] = nil
+		}
+		if !retry {
+			break
+		}
+		// Let the first batch finish and release its slot before retrying
+		// only the locally refused inputs together as one native batch.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+func (p *CachedProvider) startBatch(ctx context.Context, texts []string, results [][]float32, flights []*embedFlight, retry bool) {
 	type batchLeader struct {
 		key    [sha256.Size]byte
 		text   string
 		flight *embedFlight
 	}
 	leaders := make([]batchLeader, 0, len(texts))
-	flights := make([]*embedFlight, len(texts))
+	optional := ctx.Value(optionalWriteKey{}) != nil
 	for i, input := range texts {
+		if retry && flights[i] == nil {
+			continue
+		}
 		input = BoundInput(input)
 		key := sha256.Sum256([]byte(input))
-		flight, leader, vector, cached := p.acquireFlight(key)
+		flight, leader, vector, cached := p.acquireFlight(key, optional, flights[i])
+		flights[i] = flight
 		if cached {
 			results[i] = vector
 			continue
 		}
-		flights[i] = flight
 		if leader {
 			leaders = append(leaders, batchLeader{key: key, text: input, flight: flight})
 		}
@@ -236,17 +294,6 @@ func (p *CachedProvider) EmbedBatch(ctx context.Context, texts []string) ([][]fl
 			}
 		}()
 	}
-	for i, flight := range flights {
-		if flight == nil {
-			continue
-		}
-		vector, err := waitForFlight(ctx, flight)
-		if err != nil {
-			return nil, err
-		}
-		results[i] = vector
-	}
-	return results, nil
 }
 
 // Optional provider metadata must survive decoration so vector-space IDs and

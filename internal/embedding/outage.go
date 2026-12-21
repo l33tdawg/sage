@@ -8,10 +8,14 @@ import (
 	"time"
 )
 
-// ErrProviderUnavailable identifies a transport, timeout, throttling or
+// ErrProviderUnavailable identifies a transport, timeout, throttling, capacity or
 // upstream 5xx failure. Callers must not fan a failed batch out into per-item
-// retries when this appears: the provider is unhealthy, not one input.
+// retries when this appears: the failure isn't specific to one input.
 var ErrProviderUnavailable = errors.New("embedding provider unavailable")
+
+// ErrProviderBusy means local capacity was exhausted before an HTTP attempt.
+// It must not trip the circuit or mark unattempted rows as failed.
+var ErrProviderBusy = fmt.Errorf("%w: local concurrency limit reached", ErrProviderUnavailable)
 
 func IsProviderUnavailable(err error) bool {
 	return errors.Is(err, ErrProviderUnavailable)
@@ -36,11 +40,13 @@ var providerFailureCooldown = 15 * time.Second
 // hammering a provider after an operation has exhausted its own retry budget.
 // While open it fails fast; after the cooldown it admits one half-open probe.
 type providerCircuit struct {
-	mu        sync.Mutex
-	openUntil time.Time
-	probing   bool
-	now       func() time.Time
-	cooldown  time.Duration
+	mu         sync.Mutex
+	inFlight   int
+	generation uint64
+	openUntil  time.Time
+	probing    bool
+	now        func() time.Time
+	cooldown   time.Duration
 }
 
 func newProviderCircuit() *providerCircuit {
@@ -48,21 +54,24 @@ func newProviderCircuit() *providerCircuit {
 }
 
 // before gates an embed operation. While the circuit is open every caller fails
-// fast. After the cooldown, exactly one recovery probe is admitted.
-func (c *providerCircuit) before() error {
+// fast. After the cooldown, exactly one recovery probe is admitted. Each
+// admitted operation must pass its generation back to settle. A positive
+// limit also bounds concurrent operations admitted for this caller.
+func (c *providerCircuit) before(limit int) (uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.openUntil.IsZero() {
-		return nil
-	}
-	if c.now().Before(c.openUntil) {
-		return fmt.Errorf("%w: cooling down after provider failures", ErrProviderUnavailable)
+	if !c.openUntil.IsZero() && c.now().Before(c.openUntil) {
+		return 0, fmt.Errorf("%w: cooling down after provider failures", ErrProviderUnavailable)
 	}
 	if c.probing {
-		return fmt.Errorf("%w: recovery probe in progress", ErrProviderUnavailable)
+		return 0, fmt.Errorf("%w: recovery probe in progress", ErrProviderUnavailable)
 	}
-	c.probing = true
-	return nil
+	if limit > 0 && c.inFlight >= limit {
+		return 0, ErrProviderBusy
+	}
+	c.probing = !c.openUntil.IsZero()
+	c.inFlight++
+	return c.generation, nil
 }
 
 // blocked is a read-only health check. It reports an open circuit without
@@ -76,14 +85,21 @@ func (c *providerCircuit) blocked() error {
 	return nil
 }
 
-func (c *providerCircuit) settle(err error) {
+func (c *providerCircuit) settle(generation uint64, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.inFlight--
+	// A call admitted before the outage cannot cancel the cooldown, release
+	// another call's recovery probe, or reopen the circuit after recovery.
+	if generation != c.generation {
+		return
+	}
 	switch {
 	case err == nil:
 		c.openUntil = time.Time{}
 		c.probing = false
 	case errors.Is(err, ErrProviderUnavailable), errors.Is(err, context.DeadlineExceeded):
+		c.generation++
 		c.openUntil = c.now().Add(c.cooldown)
 		c.probing = false
 	case errors.Is(err, context.Canceled):

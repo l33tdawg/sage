@@ -143,6 +143,20 @@ func TestOllamaEmbed_PersistentTransientExhaustsRetries(t *testing.T) {
 	assert.Equal(t, int32(3), atomic.LoadInt32(&calls), "1 initial + 2 retries, then give up")
 }
 
+func TestOllamaEmbedDoesNotForwardContentAcrossOrigins(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("unexpected request at a second origin")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer other.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+	_, err := NewClient(origin.URL, "").Embed(context.Background(), "private fixture")
+	require.ErrorContains(t, err, "status 307")
+}
+
 func TestOllamaEmbed_ConfigurableDimensionAndBatch(t *testing.T) {
 	const dimension = 3
 	var input []string

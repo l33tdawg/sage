@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.6. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.7. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -216,10 +216,15 @@ canonical payload is a stable `409`; keyed task creation rejects
 `knowledge_triples` and `linked_memories`, so links must be submitted after
 creation.
 
-If the selected provider is temporarily unavailable, the memory still commits
-without accepting the caller's possibly mismatched vector and the response adds
-`"embedding_queued": true`. The node repairs it automatically once that same
-provider is healthy and the vault is unlocked.
+If the provider is unavailable, the Ollama client is at capacity, or the
+optional Ollama embedding exceeds `SAGE_EMBEDDING_SUBMIT_TIMEOUT` (default 5 seconds),
+the node submits the memory without a vector. It still discards any vector
+supplied by the caller. A committed response with `"embedding_queued": true`
+means the memory is eligible for later indexing. Semantic search may miss it
+until repair runs with a healthy provider and unlocked vault. On `amid`,
+automatic repair can be disabled. The embedding timeout does not bound the
+separate signing and consensus waits (`internal/embedding/http_config.go`, `EmbedForWrite`;
+`api/rest/memory_handler.go`, `handleSubmitMemory`).
 
 Top-level body fields this route does not know are dropped, as before, but the
 response now names them in `"ignored_fields"` (sorted, at most 16 names) and the
@@ -2300,7 +2305,9 @@ and authorization. It is not a separate unsigned browser endpoint.
 {"embedding": [...], "model": "nomic-embed-text", "dimension": 768}
 ```
 
-Returns 503 if embedder not ready.
+Returns 503 if the provider is unavailable or the Ollama client has no free
+slot for a new request. This route needs a vector, so it does not use the
+optional submit timeout or queue work for repair.
 
 ---
 
