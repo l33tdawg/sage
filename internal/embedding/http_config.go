@@ -1,12 +1,35 @@
 package embedding
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"time"
 )
 
 const defaultHTTPTimeout = 30 * time.Second
+
+// Only the submit waiter inherits the short deadline. The priority marker
+// survives CachedProvider's context.WithoutCancel so actual shared work still
+// respects the Ollama write limit after a submit stops waiting.
+type optionalWriteKey struct{}
+
+// EmbedForWrite generates a best-effort vector for a record that can be
+// repaired later. Explicit embed requests and repair use the full budget.
+func EmbedForWrite(ctx context.Context, provider Provider, content string) ([]float32, error) {
+	if !provider.Semantic() {
+		return provider.Embed(ctx, BoundInput(content))
+	}
+	timeout := 5 * time.Second
+	if raw := os.Getenv("SAGE_EMBEDDING_SUBMIT_TIMEOUT"); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			timeout = d
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.WithValue(ctx, optionalWriteKey{}, true), timeout)
+	defer cancel()
+	return provider.Embed(ctx, BoundInput(content))
+}
 
 // HTTPCallBudget is the maximum duration of an Ollama embedding call, including
 // transient retries. Other HTTP providers use at most one attempt, so this is

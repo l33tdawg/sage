@@ -293,6 +293,23 @@ func (s *Server) SetSuppCache(cache SuppCacheWriter) {
 	s.suppCache = cache
 }
 
+// stageSupplementary runs inside the signed submit callback, just before
+// broadcast. Waiting for the signer can outlast the cache's default minute.
+// Start retention here so FinalizeBlock can still consume the vector, triples,
+// task assignee or co-commit content even on a slow commit.
+func (s *Server) stageSupplementary(id string, data *memory.SupplementaryData) {
+	if data == nil || s.suppCache == nil {
+		return
+	}
+	if cache, ok := s.suppCache.(SuppCacheLifetimeWriter); ok {
+		const maxDuration = time.Duration(1<<63 - 1)
+		budget := min(broadcastTxCommitTimeout(), maxDuration-restWriteTimeoutHeadroom)
+		cache.PutFor(id, data, max(time.Minute, budget+restWriteTimeoutHeadroom))
+		return
+	}
+	s.suppCache.Put(id, data)
+}
+
 // SetMempoolCap wires the node's REAL runtime CometBFT mempool size
 // (cometCfg.Mempool.Size in cmd/sage-gui/node.go) so mempool_pct in the
 // backpressure signals is computed against the actual cap rather than the

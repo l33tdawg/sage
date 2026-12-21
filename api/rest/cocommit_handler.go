@@ -218,7 +218,7 @@ func (s *Server) handleCoCommitSubmit(w http.ResponseWriter, r *http.Request) {
 	// regenerate from raw content with the node's active provider. Hash-only
 	// envelopes cannot be embedded locally and remain queued for content repair.
 	if req.Content != "" && s.embedder != nil {
-		if emb, embedErr := s.embedder.Embed(r.Context(), embedding.BoundInput(req.Content)); embedErr != nil {
+		if emb, embedErr := embedding.EmbedForWrite(r.Context(), s.embedder, req.Content); embedErr != nil {
 			s.logger.Warn().Err(embedErr).Msg("active embedding provider unavailable for co-commit; queued for repair")
 			req.Embedding = nil
 		} else {
@@ -228,20 +228,19 @@ func (s *Server) handleCoCommitSubmit(w http.ResponseWriter, r *http.Request) {
 		req.Embedding = nil
 	}
 
-	// Stage the raw content + embedding off-chain, keyed by SharedID, for the
-	// ABCI app to fold into the local record at commit (consensus-first write).
+	var supplementary *memory.SupplementaryData
 	if s.suppCache != nil && (req.Content != "" || len(req.Embedding) > 0) {
 		var embeddingHash []byte
 		if len(req.Embedding) > 0 {
 			embeddingHash = hashEmbedding(req.Embedding)
 		}
-		s.suppCache.Put(env.SharedID, &memory.SupplementaryData{
+		supplementary = &memory.SupplementaryData{
 			Content:           req.Content,
 			Embedding:         req.Embedding,
 			EmbeddingHash:     embeddingHash,
 			Provider:          req.Provider,
 			EmbeddingProvider: s.embedderStampFor(req.Embedding),
-		})
+		}
 	}
 
 	submitTx := &tx.ParsedTx{
@@ -252,6 +251,7 @@ func (s *Server) handleCoCommitSubmit(w http.ResponseWriter, r *http.Request) {
 	var hash string
 	var height int64
 	stage, err := s.submitConsensusTx(r.Context(), submitTx, func(encoded []byte) error {
+		s.stageSupplementary(env.SharedID, supplementary)
 		var submitErr error
 		hash, height, submitErr = s.broadcastTxCommitWithHeight(encoded)
 		return submitErr

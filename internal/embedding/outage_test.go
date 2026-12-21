@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,16 +22,55 @@ func TestProviderCircuitAllowsOneRecoveryProbe(t *testing.T) {
 		cooldown: time.Minute,
 	}
 
-	require.NoError(t, circuit.before())
-	circuit.settle(fmt.Errorf("%w: upstream down", ErrProviderUnavailable))
-	require.ErrorIs(t, circuit.before(), ErrProviderUnavailable)
+	first, err := circuit.before(0)
+	require.NoError(t, err)
+	circuit.settle(first, fmt.Errorf("%w: upstream down", ErrProviderUnavailable))
+	_, err = circuit.before(0)
+	require.ErrorIs(t, err, ErrProviderUnavailable)
 
 	now = now.Add(time.Minute + time.Second)
-	require.NoError(t, circuit.before(), "cooldown should admit one half-open probe")
-	require.ErrorIs(t, circuit.before(), ErrProviderUnavailable,
+	probe, err := circuit.before(0)
+	require.NoError(t, err, "cooldown should admit one half-open probe")
+	_, err = circuit.before(0)
+	require.ErrorIs(t, err, ErrProviderUnavailable,
 		"a second caller must not pile onto the in-flight probe")
-	circuit.settle(nil)
-	require.NoError(t, circuit.before(), "a successful probe should close the circuit")
+	circuit.settle(probe, context.Canceled)
+	retry, err := circuit.before(0)
+	require.NoError(t, err, "a canceled probe must release the recovery slot")
+	circuit.settle(retry, nil)
+	_, err = circuit.before(0)
+	require.NoError(t, err, "a successful probe should close the circuit")
+}
+
+func TestProviderCircuitIgnoresCompletionsFromBeforeOutage(t *testing.T) {
+	now := time.Unix(100, 0)
+	circuit := &providerCircuit{
+		now:      func() time.Time { return now },
+		cooldown: time.Minute,
+	}
+	// Admit overlapping calls and settle them in a fixed order without sleeps.
+	admit := func() uint64 {
+		t.Helper()
+		generation, err := circuit.before(0)
+		require.NoError(t, err)
+		return generation
+	}
+	lateSuccess, lateCancel, lateFailure, outage := admit(), admit(), admit(), admit()
+	circuit.settle(outage, ErrProviderUnavailable)
+	circuit.settle(lateSuccess, nil)
+	_, err := circuit.before(0)
+	require.ErrorIs(t, err, ErrProviderUnavailable, "late success must not cancel cooldown")
+
+	now = now.Add(time.Minute)
+	probe := admit()
+	circuit.settle(lateCancel, context.Canceled)
+	_, err = circuit.before(0)
+	require.ErrorIs(t, err, ErrProviderUnavailable, "late cancellation must not release the probe")
+
+	circuit.settle(probe, nil)
+	circuit.settle(lateFailure, context.DeadlineExceeded)
+	_, err = circuit.before(0)
+	require.NoError(t, err, "late failure must not undo recovery")
 }
 
 func TestOllamaEmbed_CircuitOpensAndRecoversAfterCooldown(t *testing.T) {
@@ -134,6 +174,91 @@ func TestOllamaEmbed_TimeoutThroughCachedProviderOpensCircuit(t *testing.T) {
 	require.ErrorIs(t, err, ErrProviderUnavailable)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&calls),
 		"the cached wrapper's internal timeout must still open the provider circuit")
+}
+
+func TestOllamaLimitHoldsUntilSharedWorkFinishes(t *testing.T) {
+	t.Setenv("SAGE_OLLAMA_MAX_IN_FLIGHT", "1")
+	t.Setenv("SAGE_EMBEDDING_TIMEOUT", "15s")
+	started, unblock := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(unblock) })
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) == 1 {
+			close(started)
+			<-unblock
+		}
+		_ = encodeTestEmbedding(w, 3)
+	}))
+	defer srv.Close()
+	defer release()
+
+	provider := NewDefaultCachedProvider(NewClientWithDimension(srv.URL, "fixture", 3))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	waiter, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() {
+		_, err := provider.Embed(waiter, "still running")
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first request did not reach the fixture")
+	}
+	stop()
+	require.ErrorIs(t, <-done, context.Canceled)
+
+	// Both scalar and batch traffic must respect the same capacity, even
+	// though the caller that started the shared work has already left.
+	_, err := EmbedMany(ctx, provider, []string{"one", "two"})
+	require.ErrorIs(t, err, ErrProviderBusy)
+	require.ErrorIs(t, err, ErrProviderUnavailable)
+	_, err = provider.Embed(ctx, "another")
+	require.ErrorIs(t, err, ErrProviderBusy)
+	require.EqualValues(t, 1, requests.Load())
+
+	release()
+	require.Eventually(t, func() bool {
+		_, err := provider.Embed(ctx, "another")
+		return err == nil
+	}, 2*time.Second, 10*time.Millisecond, "local saturation must not trigger the outage cooldown")
+	require.EqualValues(t, 2, requests.Load())
+}
+
+func TestOllamaOptionalWriteLeavesCapacityForRequiredEmbedding(t *testing.T) {
+	t.Setenv("SAGE_OLLAMA_MAX_IN_FLIGHT", "2")
+	t.Setenv("SAGE_EMBEDDING_SUBMIT_TIMEOUT", "100ms")
+	t.Setenv("SAGE_EMBEDDING_TIMEOUT", "15s")
+	release := make(chan struct{})
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		var req embedRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		if req.Input == "slow write" {
+			<-release
+		}
+		_ = encodeTestEmbedding(w, 3)
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	provider := NewDefaultCachedProvider(NewClientWithDimension(srv.URL, "fixture", 3))
+	_, err := EmbedForWrite(ctx, provider, "slow write")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	_, err = EmbedForWrite(ctx, provider, "next write")
+	require.ErrorIs(t, err, ErrProviderBusy)
+	v, err := provider.Embed(ctx, "explicit lookup")
+	require.NoError(t, err)
+	require.Len(t, v, 3)
+	require.EqualValues(t, 2, requests.Load())
 }
 
 func TestOllamaEmbed_ClientErrorDoesNotOpenCircuit(t *testing.T) {

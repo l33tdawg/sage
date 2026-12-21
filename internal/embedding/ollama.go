@@ -36,11 +36,12 @@ type Client struct {
 	dimension int
 	// keepAlive is a duration STRING ("30m") or an int64 (seconds; -1 pins in memory,
 	// 0 unloads) — the two forms Ollama's /api/embed keep_alive field accepts.
-	keepAlive  any
-	httpClient *http.Client
-	mu         sync.RWMutex
-	ready      bool
-	circuit    *providerCircuit
+	keepAlive   any
+	httpClient  *http.Client
+	mu          sync.RWMutex
+	ready       bool
+	circuit     *providerCircuit
+	maxInFlight int
 }
 
 // NewClient creates an Ollama embedding client.
@@ -74,8 +75,23 @@ func NewClientWithDimension(baseURL, model string, dimension int) *Client {
 		httpClient: &http.Client{
 			Timeout: resolveHTTPTimeout(),
 		},
-		circuit: newProviderCircuit(),
+		circuit:     newProviderCircuit(),
+		maxInFlight: ollamaMaxInFlight(),
 	}
+}
+
+func ollamaMaxInFlight() int {
+	const defaultLimit = 4
+	raw := os.Getenv("SAGE_OLLAMA_MAX_IN_FLIGHT")
+	if raw == "" {
+		return defaultLimit
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit <= 0 {
+		fmt.Fprintf(os.Stderr, "SAGE: ignoring invalid SAGE_OLLAMA_MAX_IN_FLIGHT=%q (want a positive integer); using %d\n", raw, defaultLimit)
+		return defaultLimit
+	}
+	return limit
 }
 
 // resolveKeepAlive picks the Ollama keep_alive value from OLLAMA_KEEP_ALIVE, defaulting
@@ -144,11 +160,22 @@ func (c *Client) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 }
 
 func (c *Client) embedTexts(ctx context.Context, texts []string) (result [][]float32, err error) {
-	texts = BoundInputs(texts)
-	if circuitErr := c.circuit.before(); circuitErr != nil {
+	// Gate the actual operation, below cache coalescing. A caller may stop
+	// waiting while the shared request (including retries) still owns a slot.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	limit := c.maxInFlight
+	if limit > 1 && ctx.Value(optionalWriteKey{}) != nil {
+		// Keep the last slot available for explicit embeds and repair.
+		limit--
+	}
+	generation, circuitErr := c.circuit.before(limit)
+	if circuitErr != nil {
 		return nil, circuitErr
 	}
-	defer func() { c.circuit.settle(err) }()
+	defer func() { c.circuit.settle(generation, err) }()
+	texts = BoundInputs(texts)
 	var lastErr error
 	for attempt := 0; ; attempt++ {
 		vectors, retryable, embedErr := c.embedOnce(ctx, texts)

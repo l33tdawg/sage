@@ -71,7 +71,14 @@ consensus checks or historical replay rules.
 
 ### 1. Submit (REST → BadgerDB pending)
 
-`POST /v1/memory/submit` → `handleSubmitMemory` (`api/rest/memory_handler.go`) builds a `TxTypeMemorySubmit` transaction, embeds the agent proof, signs with the node's Ed25519 key, and broadcasts via CometBFT RPC. After app-v17 activation, a delegated request also embeds the exact canonical HTTP request so consensus can reconstruct and compare the action; before activation that optional wire tail is absent for byte-identical compatibility. Before broadcast the REST handler stores embedding + provider + knowledge triples in the process-local `SupplementaryCache` (keyed by memoryID, 60 s TTL).
+`POST /v1/memory/submit` → `handleSubmitMemory` (`api/rest/memory_handler.go`) builds a `TxTypeMemorySubmit` transaction, embeds the agent proof, signs with the node's Ed25519 key, and broadcasts via CometBFT RPC. After app-v17 activation, a delegated request also embeds the exact canonical HTTP request so consensus can reconstruct and compare the action; before activation that optional wire tail is absent for byte-identical compatibility.
+
+After signing, just before broadcast, REST stages the embedding, provider,
+knowledge triples and any task assignee in the process-local `SupplementaryCache`
+keyed by memory ID. Co-commits stage their content and vector under the shared ID.
+The wait for a signing slot does not consume the cache lifetime. The production
+cache retains unconsumed entries for the configured commit timeout plus 30 seconds
+(at least one minute; `api/rest/server.go`, `stageSupplementary`).
 
 ### 2. CheckTx
 
