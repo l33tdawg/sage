@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.6 plus unreleased embedding backpressure. Every variable below was located at the cited file:line via `os.Getenv` or the local env helper. When the code changes, re-verify and bump this header. -->
+<!-- Reconciled through SAGE v11.26.7. Every variable below was located at the cited file:line via `os.Getenv` or the local env helper. When the code changes, re-verify and bump this header. -->
 
 # SAGE Reference — Environment Variables
 
@@ -150,13 +150,13 @@ These override `config.yaml`'s embedding block. Provider values: `hash` (built-i
 | `SAGE_EMBEDDING_MODEL` | Embedding model name. | (provider-specific) | `cmd/sage-gui/config.go:173` |
 | `SAGE_EMBEDDING_API_KEY` | API key for the embedding endpoint. | (none) | `cmd/sage-gui/config.go:176` |
 | `SAGE_EMBEDDING_DIMENSION` | Embedding vector dimension (int > 0). | `768` | `cmd/sage-gui/config.go:179` |
-| `SAGE_OLLAMA_MAX_IN_FLIGHT` | Maximum simultaneous embedding operations per Ollama client. Positive integer; invalid values use the default. Each scalar request or native batch holds one slot through retries, even if a caller stops waiting. At limits above one, optional REST writes leave the final slot for explicit embedding requests or repair. Separate clients and processes have independent limits. | `4` | `internal/embedding/ollama.go` (`ollamaMaxInFlight`, `embedTexts`) |
-| `SAGE_EMBEDDING_SUBMIT_TIMEOUT` | Maximum wait for an optional semantic vector on REST memory submits, co-commits and pipeline auto-journals. Positive Go duration; invalid values use the default. Does not shorten explicit embed, shared provider work, repair, signing or consensus deadlines. | `5s` | `internal/embedding/http_config.go` (`EmbedForWrite`) |
+| `SAGE_OLLAMA_MAX_IN_FLIGHT` | Maximum simultaneous embedding operations per Ollama client. Positive integer; invalid values use the default. Each scalar request or native batch holds one slot through retries, even if a caller stops waiting. At limits above one, optional REST writes and dashboard task creation leave the final slot for other work, including explicit embeddings, imports and repair. Separate clients and processes have independent limits. | `4` | `internal/embedding/ollama.go` (`ollamaMaxInFlight`, `embedTexts`) |
+| `SAGE_EMBEDDING_SUBMIT_TIMEOUT` | Maximum wait for an optional Ollama vector on REST memory submits, co-commits, pipeline auto-journals and dashboard task creation. Positive Go duration; invalid values use the default. Does not shorten explicit embed, shared provider work, repair, signing or consensus deadlines. Other providers keep their existing timeouts. | `5s` | `internal/embedding/http_config.go` (`EmbedForWrite`) |
 | `SAGE_EMBEDDING_TIMEOUT` | HTTP deadline for each Ollama or OpenAI-compatible embedding attempt. Accepts a positive Go duration such as `60s` or `2m`; invalid, zero, and negative values fall back to 30 seconds. The REST response deadline budgets three attempts plus 750 ms retry backoff, 15 seconds for request reading, 90 seconds for the signing slot, the configured consensus wait, and 30 seconds for bookkeeping/response delivery: **285.75 seconds by default**, capped at 10 minutes. Settings whose combined budget exceeds that cap can still outlive the response deadline. | `30s` | `internal/embedding/http_config.go` (`resolveHTTPTimeout`, `HTTPCallBudget`); `api/rest/server.go` (`restWriteTimeout`) |
 | `SAGE_EMBED_TIMEOUT` | Legacy alias for `SAGE_EMBEDDING_TIMEOUT`. The canonical variable wins when both are set, including when its value is invalid (which falls back safely rather than consulting the alias). | (none) | `internal/embedding/http_config.go` (`resolveHTTPTimeout`) |
 | `OLLAMA_URL` | **Legacy** alias for the base URL. `SAGE_EMBEDDING_BASE_URL` wins when both are set. | (none) | `cmd/sage-gui/config.go:166` |
 | `OLLAMA_MODEL` | **Legacy** alias for the model. `SAGE_EMBEDDING_MODEL` wins when both are set. | (none) | `cmd/sage-gui/config.go:169` |
-| `OLLAMA_KEEP_ALIVE` | How long Ollama keeps the embed model resident, sent as `keep_alive` on every embed request so it isn't unloaded between turns (the fix for intermittent embed failures). Accepts a duration (`24h`) or integer seconds (`-1` pins in memory, `0` unloads); an integer is sent to Ollama as a JSON number, an unparseable value falls back to the default. | `30m` | `internal/embedding/ollama.go:110` |
+| `OLLAMA_KEEP_ALIVE` | How long Ollama keeps the embed model resident, sent as `keep_alive` on every embed request so it isn't unloaded between turns (the fix for intermittent embed failures). Accepts a duration (`24h`) or integer seconds (`-1` pins in memory, `0` unloads); an integer is sent to Ollama as a JSON number, an unparseable value falls back to the default. | `30m` | `internal/embedding/ollama.go:119` |
 | `SAGE_EMBEDDING_REPAIR_ENABLED` | Enables the background embedding-repair loop in `amid`. Accepts `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`; invalid values warn and use the default. Set `0` on every replica to pause repair without editing the database. | `1` | `cmd/amid/main.go` (`embeddingRepairEnabledFromEnv`) |
 | `SAGE_PROVIDER` | Provider label the MCP server reports for itself. | (empty) | `internal/mcp/server.go:95` |
 
@@ -175,6 +175,10 @@ input is bounded so a large audit or transcript record cannot monopolize a CPU
 embedding model for tens of seconds. `amid` uses bounded batches when its
 embedding provider supports native batching and coordinates repair with a
 PostgreSQL advisory lock, so one replica repairs at a time.
+
+Set the Ollama base URL to its final origin. The client does not follow a
+redirect that changes the scheme, host or port (`internal/embedding/ollama.go`,
+`NewClientWithDimension`).
 
 ---
 

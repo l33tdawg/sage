@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.6 plus unreleased embedding backpressure. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.7. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -217,7 +217,7 @@ canonical payload is a stable `409`; keyed task creation rejects
 creation.
 
 If the provider is unavailable, the Ollama client is at capacity, or the
-optional embedding exceeds `SAGE_EMBEDDING_SUBMIT_TIMEOUT` (default 5 seconds),
+optional Ollama embedding exceeds `SAGE_EMBEDDING_SUBMIT_TIMEOUT` (default 5 seconds),
 the node submits the memory without a vector. It still discards any vector
 supplied by the caller. A committed response with `"embedding_queued": true`
 means the memory is eligible for later indexing. Semantic search may miss it

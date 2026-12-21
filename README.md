@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.6`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.7`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,21 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.6 and earlier)</summary>
+<summary>Recent release notes (v11.26.7 and earlier)</summary>
+
+## What's New in v11.26.7
+
+When Ollama is busy, SAGE can commit a memory before its search vector is
+ready. REST writes and dashboard task creation wait up to five seconds for
+the vector by default. Signing and consensus still have their own deadlines.
+A memory with `embedding_queued: true` may be missing from semantic search
+until repair runs.
+
+Each Ollama client allows four embedding operations at once by default.
+Optional writes leave the last slot available for searches and repair.
+See [embedding settings](docs/reference/environment-variables.md#embeddings)
+for the limits. No model change, chain reset or database migration is needed.
+Container: `ghcr.io/l33tdawg/sage:11.26.7`. SDK 11.26.7.
 
 ## What's New in v11.26.6
 
