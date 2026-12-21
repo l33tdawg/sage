@@ -74,6 +74,15 @@ func NewClientWithDimension(baseURL, model string, dimension int) *Client {
 		keepAlive: resolveKeepAlive(),
 		httpClient: &http.Client{
 			Timeout: resolveHTTPTimeout(),
+			// The operator chose the endpoint. Never replay memory text to a
+			// different origin on a redirect, including a scheme downgrade.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				origin := via[0].URL
+				if len(via) >= 10 || req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host {
+					return http.ErrUseLastResponse
+				}
+				return nil
+			},
 		},
 		circuit:     newProviderCircuit(),
 		maxInFlight: ollamaMaxInFlight(),
@@ -162,8 +171,8 @@ func (c *Client) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 func (c *Client) embedTexts(ctx context.Context, texts []string) (result [][]float32, err error) {
 	// Gate the actual operation, below cache coalescing. A caller may stop
 	// waiting while the shared request (including retries) still owns a slot.
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 	limit := c.maxInFlight
 	if limit > 1 && ctx.Value(optionalWriteKey{}) != nil {
@@ -217,12 +226,15 @@ func (c *Client) embedOnce(ctx context.Context, texts []string) (result [][]floa
 		return nil, false, fmt.Errorf("marshal embed request: %w", err)
 	}
 
+	// #nosec G704 -- only the configured Ollama endpoint determines the URL.
+	// The memory input is in the JSON body and the request path is fixed.
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/api/embed", bytes.NewReader(body))
 	if err != nil {
 		return nil, false, fmt.Errorf("create embed request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
+	// #nosec G704 -- operator-selected endpoint above; cross-origin redirects are refused.
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {

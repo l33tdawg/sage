@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -268,6 +269,136 @@ func TestCachedProvider_BatchCoalescesConcurrentScalarMiss(t *testing.T) {
 	assert.Equal(t, []float32{6, 1}, <-scalarResult)
 	assert.Equal(t, int32(1), base.batchCalls.Load())
 	assert.Equal(t, int32(1), base.scalarCalls.Load())
+}
+
+// Hold a write just before admission so required callers can join its flight.
+// A local refusal normally completes too quickly to race reliably.
+type priorityProvider struct {
+	controlledProvider
+	writes      atomic.Int32
+	admit       chan struct{}
+	writeErr    error
+	requiredErr error
+}
+
+func (*priorityProvider) Name() string { return "ollama" }
+
+func (p *priorityProvider) Embed(ctx context.Context, text string) ([]float32, error) {
+	if ctx.Value(optionalWriteKey{}) != nil {
+		p.writes.Add(1)
+		<-p.admit
+		if p.writeErr != nil {
+			return nil, p.writeErr
+		}
+		return []float32{float32(len(text)), 1}, nil
+	}
+	if p.requiredErr != nil {
+		p.scalarCalls.Add(1)
+		return nil, p.requiredErr
+	}
+	return p.controlledProvider.Embed(ctx, text)
+}
+
+func TestCachedProvider_RequiredFollowersShareOneAdmissionRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		writeErr, requiredErr error
+		wantErr               error
+		wantRetries           int32
+	}{
+		{"reserved slot", fmt.Errorf("local: %w", ErrProviderBusy), nil, nil, 1},
+		{"all slots full", ErrProviderBusy, ErrProviderBusy, ErrProviderBusy, 1},
+		{"upstream outage", ErrProviderUnavailable, nil, ErrProviderUnavailable, 0},
+		{"healthy write", nil, nil, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				base := &priorityProvider{admit: make(chan struct{}), writeErr: tc.writeErr, requiredErr: tc.requiredErr}
+				cached := NewDefaultCachedProvider(base)
+				ctx := context.Background()
+				write := make(chan error, 1)
+				go func() {
+					_, err := EmbedForWrite(ctx, cached, "same")
+					write <- err
+				}()
+				synctest.Wait()
+				const readers = 8
+				results := make(chan error, readers)
+				for range readers {
+					go func() {
+						vector, err := cached.Embed(ctx, "same")
+						if err == nil {
+							assert.Equal(t, []float32{4, 1}, vector)
+						}
+						results <- err
+					}()
+				}
+				synctest.Wait()
+				close(base.admit)
+				require.ErrorIs(t, <-write, tc.writeErr)
+				for range readers {
+					require.ErrorIs(t, <-results, tc.wantErr)
+				}
+				require.EqualValues(t, 1, base.writes.Load())
+				require.Equal(t, tc.wantRetries, base.scalarCalls.Load())
+			})
+		})
+	}
+}
+
+func TestCachedProvider_BatchRetriesOnlyRefusedOptionalInputs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := &priorityProvider{admit: make(chan struct{}), writeErr: ErrProviderBusy}
+		base.batchInputs = make(chan []string, 2)
+		cached := NewDefaultCachedProvider(base)
+		ctx := context.Background()
+		writes := make(chan error, 2)
+		for _, text := range []string{"one", "four"} {
+			go func() {
+				_, err := EmbedForWrite(ctx, cached, text)
+				writes <- err
+			}()
+		}
+		synctest.Wait()
+		go func() {
+			assert.Equal(t, []string{"other"}, <-base.batchInputs)
+			close(base.admit)
+		}()
+		vectors, err := EmbedMany(ctx, cached, []string{"one", "other", "four", "one"})
+		require.NoError(t, err)
+		require.Equal(t, [][]float32{{3, 1}, {5, 1}, {4, 1}, {3, 1}}, vectors)
+		require.EqualValues(t, 2, base.batchCalls.Load())
+		require.Equal(t, []string{"one", "four"}, <-base.batchInputs)
+		require.Zero(t, base.scalarCalls.Load())
+		for range 2 {
+			require.ErrorIs(t, <-writes, ErrProviderBusy)
+		}
+	})
+}
+
+func TestCachedProvider_CanceledFollowerDoesNotReadmitOptionalWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		base := &priorityProvider{admit: make(chan struct{}), writeErr: ErrProviderBusy}
+		cached := NewDefaultCachedProvider(base)
+		ctx, cancel := context.WithCancel(context.Background())
+		write := make(chan error, 1)
+		go func() {
+			_, err := EmbedForWrite(context.Background(), cached, "same")
+			write <- err
+		}()
+		synctest.Wait()
+		read := make(chan error, 1)
+		go func() {
+			_, err := cached.Embed(ctx, "same")
+			read <- err
+		}()
+		synctest.Wait()
+		cancel()
+		require.ErrorIs(t, <-read, context.Canceled)
+		close(base.admit)
+		require.ErrorIs(t, <-write, ErrProviderBusy)
+		require.Zero(t, base.scalarCalls.Load())
+	})
 }
 
 func TestCachedProvider_BatchCardinalityMismatchReturnsError(t *testing.T) {

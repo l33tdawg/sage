@@ -14,10 +14,11 @@ const defaultHTTPTimeout = 30 * time.Second
 // respects the Ollama write limit after a submit stops waiting.
 type optionalWriteKey struct{}
 
-// EmbedForWrite generates a best-effort vector for a record that can be
-// repaired later. Explicit embed requests and repair use the full budget.
-func EmbedForWrite(ctx context.Context, provider Provider, content string) ([]float32, error) {
-	if !provider.Semantic() {
+// EmbedForWrite limits optional Ollama work on a write. Other providers
+// retain their normal deadline: they may not have a separate lightweight
+// health probe to start repair if a healthy, slow response is discarded.
+func EmbedForWrite(ctx context.Context, provider Embedder, content string) ([]float32, error) {
+	if named, ok := provider.(Named); !ok || named.Name() != "ollama" {
 		return provider.Embed(ctx, BoundInput(content))
 	}
 	timeout := 5 * time.Second
