@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.7. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.8. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
