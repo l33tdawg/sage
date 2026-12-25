@@ -1153,15 +1153,15 @@ footer a:hover { text-decoration: underline; }
       </div>
 
       <!-- What's New -->
-      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.26.7">
-        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.26.7</span></summary>
+      <details class="whats-new reveal brand-release-notes" data-release-notes-version="v11.26.8">
+        <summary>Release notes: changes introduced in <span id="whats-new-version" data-sage-version>v11.26.8</span></summary>
         <div class="release-notes-body">
-        <p style="opacity:0.85;margin:0 0 24px 0;">v11.26.7 shortens the wait to save a memory when Ollama is slow or busy. SAGE can submit the text for consensus and add the search vector later. You can keep your current embedding model. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.7" style="color:var(--accent);">Read the v11.26.7 release notes &rarr;</a></p>
+        <p style="opacity:0.85;margin:0 0 24px 0;">v11.26.8 refreshes SAGE's Go networking and crypto dependencies, CI actions, and Playwright test tooling, and publishes the open-access edition of <em>Between Sessions</em>. SAGE protocol and consensus behavior are unchanged. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.8" style="color:var(--accent);">Read the v11.26.8 release notes &rarr;</a></p>
         <div class="new-features">
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Five seconds by default</h4><p>REST writes wait up to five seconds for an optional Ollama embedding. Signing and consensus can take longer.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Four operations per client</h4><p>Each Ollama client runs up to four embedding operations at once by default. A batch counts as one operation.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>Room for search and repair</h4><p>When the limit is above one, optional writes leave the last slot free for explicit embedding requests or repair.</p></div></div>
-          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>Deferred indexing</h4><p>If a memory receipt says <code>embedding_queued: true</code>, semantic search may miss it until repair adds the vector.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--accent);"></div><div><h4>Fresh Go networking</h4><p><code>go-libp2p</code> 0.54.0 lands in both the root SAGE module and <code>natter</code>.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:var(--ember);"></div><div><h4>Refreshed dependencies</h4><p><code>x/crypto</code> 0.62.0, <code>klauspost/compress</code> 1.21.0, <code>quic-go</code> 0.66.0, and <code>webtransport-go</code> 0.14.0.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#f87171;"></div><div><h4>CI tooling updates</h4><p><code>golangci-lint-action</code> moves to 10.0.0, <code>rust-cache</code> is refreshed, and Playwright moves to 1.66.1.</p></div></div>
+          <div class="new-feature"><div class="new-feature-dot" style="background:#2dd4bf;"></div><div><h4>Open-access book</h4><p><em>Between Sessions</em> is now available as PDF and EPUB in the repository's <code>book/</code> directory.</p></div></div>
           <div class="new-feature"><div class="new-feature-dot" style="background:#fbbf24;"></div><div><h4>Stable consensus baseline</h4><p>App-v30 and the consensus state machine are unchanged. No chain reset or data migration is needed.</p></div></div>
         </div>
         </div>
@@ -1239,7 +1239,7 @@ footer a:hover { text-decoration: underline; }
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-tag"></use></svg><span>What changed in v11?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-          <div class="faq-a"><p data-release-notes-version="v11.26.7">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. In v11.26.7, REST memory submissions can proceed to consensus when Ollama is busy or slow. If the receipt says <code>embedding_queued: true</code>, semantic search may miss the memory until the repair worker adds its vector. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.7">Read the v11.26.7 release notes</a> for details.</p></div>
+          <div class="faq-a"><p data-release-notes-version="v11.26.8">v11 adds CEREBRUM, guided setup, semantic recall, controlled federation, and in-place upgrades. In v11.26.8, SAGE and <code>natter</code> refresh go-libp2p and supporting Go dependencies, CI actions and Playwright are updated, and the open-access edition of <em>Between Sessions</em> is published in <code>book/</code>. SAGE protocol, consensus behavior, storage, and configuration are unchanged. <a href="https://github.com/l33tdawg/sage/releases/tag/v11.26.8">Read the v11.26.8 release notes</a> for details.</p></div>
         </div>
           <div class="faq-item">
           <button class="faq-q" type="button" aria-expanded="false"><span class="faq-q-main"><svg class="ico faq-ico" aria-hidden="true"><use href="#i-federation"></use></svg><span>What does federation mean?</span></span><svg class="faq-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
