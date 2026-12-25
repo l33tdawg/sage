@@ -3736,6 +3736,14 @@ The v10.x line (MRI 3D brain, the app-v12/v13/v14 idle-block + AppHash fork ladd
 
 </details>
 
+## Book
+
+***Between Sessions: On Memory, Consciousness, and Where Thoughts Come From*** by Dhillon Andrew Kannabhiran — a hacker memoir about building SAGE and following the continuity question into neuroscience, AI safety, and philosophy of mind. Released free under CC BY-NC-ND 4.0 alongside the codebase and papers:
+
+- **[Read & Download (`book/`)](book/)** · **[PDF](https://github.com/l33tdawg/sage/releases/download/book-v1.0/Between_Sessions.pdf)** · **[EPUB](https://github.com/l33tdawg/sage/releases/download/book-v1.0/Between_Sessions.epub)** · **[Book page & retail stores](https://l33tdawg.github.io/book/)**
+
+---
+
 ## Research
 
 | Paper | Key Result |
