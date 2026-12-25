@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.7`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.8`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,21 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.7 and earlier)</summary>
+<summary>Recent release notes (v11.26.8 and earlier)</summary>
+
+## What's New in v11.26.8
+
+This maintenance patch refreshes dependencies and CI actions. The root Go
+module updates `github.com/libp2p/go-libp2p` to 0.54.0 (also in `natter`),
+`github.com/klauspost/compress` to 1.21.0, `golang.org/x/crypto` to 0.62.0,
+and the indirect QUIC and WebTransport libraries to `quic-go` 0.66.0 and
+`webtransport-go` 0.14.0. CI updates `golangci-lint-action` to 10.0.0 and
+refreshes the pinned `rust-cache` action; the Playwright test dependency moves
+to 1.66.1. This release also includes the open-access edition of
+*Between Sessions* in [`book/`](book/).
+
+No SAGE protocol, consensus, app-version, database, or configuration behavior
+changes. Container: `ghcr.io/l33tdawg/sage:11.26.8`. SDK 11.26.8.
 
 ## What's New in v11.26.7
 
