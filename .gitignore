@@ -127,6 +127,7 @@ docs/*
 !docs/HOOKS.md
 !docs/ISSUE_52_RECOVERY.md
 !docs/UPGRADING.md
+!docs/mac-beta.md
 # v11 user guides (Dhillon-approved for publication 2026-07-04; docs/README.md links them)
 !docs/BRAIN.md
 !docs/FEDERATION.md

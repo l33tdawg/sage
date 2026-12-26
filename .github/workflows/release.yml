@@ -42,6 +42,9 @@ concurrency:
 #      a protected workflow_dispatch from main must supply verified promotion
 #      and ordered rollout run IDs so native-shell-production-release can stage
 #      the exact signed SAGE.app DMGs before draft verification and publication.
+# For v12.0 Mac betas, use the same protected build and handoff. Publish
+# only the versioned Apple Silicon DMG and its checksum on GitHub, with
+# no registry writes, no alias assets and no changes to latest.
 # A failed public step can therefore be resumed without rebuilding or racing a
 # second publisher, and the GitHub release plus mutable Docker `latest` pointer
 # remain hidden until the immutable versioned channels have succeeded.
@@ -57,8 +60,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.metadata.outputs.tag }}
+      tag_commit: ${{ steps.metadata.outputs.tag_commit }}
       version: ${{ steps.metadata.outputs.version }}
       prerelease: ${{ steps.metadata.outputs.prerelease }}
+      mac_beta_only: ${{ steps.metadata.outputs.mac_beta_only }}
       native_shell_version: ${{ steps.metadata.outputs.native_shell_version }}
       native_shell_release_class: ${{ steps.metadata.outputs.native_shell_release_class }}
       native_shell_required: ${{ steps.metadata.outputs.native_shell_required }}
@@ -224,7 +229,15 @@ jobs:
           if [[ "${VERSION}" == *-* ]]; then
             PRERELEASE=true
           fi
-          if [ "${PRERELEASE}" = false ]; then
+          MAC_BETA_ONLY=false
+          if [[ "$RELEASE_TAG" == v12.0.*-[bB][eE][tT][aA]* ]]; then
+            [[ "$RELEASE_TAG" =~ ^v12\.0\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]] || exit 1
+            test "$NATIVE_SHELL_RELEASE_CLASS" = production-promoted
+            test "$PRERELEASE" = true
+            MAC_BETA_ONLY=true
+          fi
+          echo "mac_beta_only=$MAC_BETA_ONLY" >> "$GITHUB_OUTPUT"
+          if [ "$PRERELEASE" = false ]; then
             NEWEST_STABLE_TAG=$(
               git tag --merged refs/remotes/origin/main |
                 grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' |
@@ -238,6 +251,7 @@ jobs:
             fi
           fi
           echo "tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "tag_commit=$TAG_COMMIT" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "native_shell_version=${NATIVE_SHELL_VERSION}" >> "${GITHUB_OUTPUT}"
@@ -761,6 +775,7 @@ jobs:
         id: promotion
         shell: bash
         env:
+          TAG_COMMIT: ${{ needs.release-metadata.outputs.tag_commit }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -773,6 +788,7 @@ jobs:
           candidate_run_id=$(jq -er '.candidate_run_id' "${receipts[0]}")
           [[ "${candidate_run_id}" =~ ^[1-9][0-9]*$ ]]
           tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          test "$tag_commit" = "$TAG_COMMIT"
           git merge-base --is-ancestor "${tag_commit}" "${PROMOTION_HEAD_SHA}"
           git merge-base --is-ancestor "${tag_commit}" "${ROLLOUT_HEAD_SHA}"
           gh api "repos/${GH_REPO}/actions/runs/${candidate_run_id}" > candidate-run.json
@@ -1292,7 +1308,7 @@ jobs:
           test "$(find dist -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 1
           test "$(find dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
           python -m venv "${RUNNER_TEMP}/sage-wheel-smoke"
-          "${RUNNER_TEMP}/sage-wheel-smoke/bin/pip" install dist/*.whl
+          "${RUNNER_TEMP}/sage-wheel-smoke/bin/pip" install dist/*.whl packaging
           "${RUNNER_TEMP}/sage-wheel-smoke/bin/python" \
             "${GITHUB_WORKSPACE}/scripts/verify-python-sdk-wheel.py" "${RELEASE_VERSION}"
 
@@ -1581,6 +1597,9 @@ jobs:
 
   stage-github-release:
     name: Stage Private GitHub Draft
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
+      beta_notes_sha256: ${{ steps.draft.outputs.beta_notes_sha256 }}
     runs-on: ubuntu-latest
     needs: [publication-gate, release-metadata]
     permissions:
@@ -1589,50 +1608,76 @@ jobs:
       - name: Download public release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: release-assets-*
+          pattern: ${{ needs.release-metadata.outputs.mac_beta_only == 'true' && 'release-assets-macos-arm64' || 'release-assets-*' }}
           path: release-assets
           merge-multiple: true
 
       - name: Create or resume private draft and upload assets
+        id: draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ needs.release-metadata.outputs.version }}
           RELEASE_PRERELEASE: ${{ needs.release-metadata.outputs.prerelease }}
+          MAC_BETA_ONLY: ${{ needs.release-metadata.outputs.mac_beta_only }}
         run: |
           set -euo pipefail
+          [[ "$MAC_BETA_ONLY" = true || "$MAC_BETA_ONLY" = false ]] || exit 1
+          assets=(release-assets/*)
+          if [ "$MAC_BETA_ONLY" = true ]; then
+            test "$RELEASE_PRERELEASE" = true
+            dmg="release-assets/SAGE-$RELEASE_TAG-macOS-arm64.dmg"
+            assets=("$dmg" "$dmg.sha256")
+            for file in "${assets[@]}"; do
+              test -s "$file" && test ! -L "$file" || exit 1
+            done
+          fi
 
-          if RELEASE_JSON=$(gh release view "${RELEASE_TAG}" --json isDraft,isPrerelease 2>/dev/null); then
-            if [ "$(jq -r '.isDraft' <<< "${RELEASE_JSON}")" != "true" ]; then
-              echo "::error::A public GitHub release already exists for ${RELEASE_TAG}"
-              exit 1
+          beta_title="SAGE $RELEASE_TAG for Mac (Apple Silicon)"
+          beta_notes="Test Macs only. Requires Apple Silicon and macOS 26 or later. This replaces SAGE.app. Read the [install, backup and rollback guide](https://github.com/$GH_REPO/blob/$RELEASE_TAG/docs/mac-beta.md) first. [Stable downloads](https://github.com/$GH_REPO/releases/latest)."
+          fields=databaseId,tagName,isDraft,isPrerelease,name,body,assets
+          if ! RELEASE_JSON=$(gh release view "$RELEASE_TAG" --json "$fields" 2>/dev/null); then
+            CREATE_ARGS=("$RELEASE_TAG" --draft --verify-tag)
+            if [ "$MAC_BETA_ONLY" = true ]; then
+              CREATE_ARGS+=(--title "$beta_title" --notes "$beta_notes")
+            else
+              CREATE_ARGS+=(
+                --generate-notes
+                --title "SAGE v${RELEASE_VERSION}"
+                --notes "Sovereign Agent Governed Experience — persistent, governed memory for AI agents."
+              )
             fi
-            if [ "$(jq -r '.isPrerelease' <<< "${RELEASE_JSON}")" != "${RELEASE_PRERELEASE}" ]; then
-              echo "::error::Existing draft prerelease state does not match the tag"
-              exit 1
-            fi
-          else
-            CREATE_ARGS=(
-              "${RELEASE_TAG}"
-              --draft
-              --verify-tag
-              --generate-notes
-              --title "SAGE v${RELEASE_VERSION}"
-              --notes "Sovereign Agent Governed Experience — persistent, governed memory for AI agents."
-            )
             if [ "${RELEASE_PRERELEASE}" = "true" ]; then
               CREATE_ARGS+=(--prerelease --latest=false)
             fi
             gh release create "${CREATE_ARGS[@]}"
+            RELEASE_JSON=$(gh release view "$RELEASE_TAG" --json "$fields")
+          fi
+          jq -e --arg tag "$RELEASE_TAG" --argjson pre "$RELEASE_PRERELEASE" '
+            .tagName == $tag and .isDraft == true and .isPrerelease == $pre
+          ' <<< "$RELEASE_JSON" > /dev/null
+          release_id=$(jq -er '.databaseId' <<< "$RELEASE_JSON")
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]] || exit 1
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+          if [ "$MAC_BETA_ONLY" = true ]; then
+            # Refuse stale instructions and unrelated draft uploads before clobbering anything.
+            jq -e --arg title "$beta_title" --arg body "$beta_notes" --arg dmg "${dmg##*/}" '
+              .name == $title and .body == $body and
+              all(.assets[]; .name == $dmg or .name == ($dmg + ".sha256"))
+            ' <<< "$RELEASE_JSON" > /dev/null
+            meta=$(jq -cS '{name,body}' <<< "$RELEASE_JSON")
+            echo "beta_notes_sha256=$(printf '%s' "$meta" | sha256sum | awk '{print $1}')" >> "$GITHUB_OUTPUT"
           fi
 
-          gh release upload "${RELEASE_TAG}" release-assets/* --clobber
-          find release-assets -maxdepth 1 -type f -exec basename {} \; | sort > /tmp/local-assets.txt
-          gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name' | sort > /tmp/remote-assets.txt
-          diff -u /tmp/local-assets.txt /tmp/remote-assets.txt
+          gh release upload "${RELEASE_TAG}" "${assets[@]}" --clobber
+          printf '%s\n' "${assets[@]##*/}" | sort > "$RUNNER_TEMP/local-assets.txt"
+          gh release view "${RELEASE_TAG}" --json assets --jq '.assets[].name' | sort > "$RUNNER_TEMP/remote-assets.txt"
+          diff -u "$RUNNER_TEMP/local-assets.txt" "$RUNNER_TEMP/remote-assets.txt"
 
   verify-staged-macos-release:
     name: Verify Staged macOS Release Assets
+    outputs:
+      beta_assets_sha256: ${{ steps.staged.outputs.beta_assets_sha256 }}
     # The smoke check executes the downloaded daemon, linked for macOS 26.
     runs-on: macos-26
     needs: [stage-github-release, release-metadata]
@@ -1660,12 +1705,17 @@ jobs:
       # repeats the verification against the exact DMGs uploaded to the private
       # GitHub draft, before that draft can be made public.
       - name: Download and verify the staged signed applications
+        id: staged
         env:
+          DRAFT_ID: ${{ needs.stage-github-release.outputs.release_id }}
+          TAG_COMMIT: ${{ needs.release-metadata.outputs.tag_commit }}
+          MAC_BETA_ONLY: ${{ needs.release-metadata.outputs.mac_beta_only }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           NATIVE_SHELL_RELEASE_CLASS: ${{ needs.release-metadata.outputs.native_shell_release_class }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TAG_COMMIT"
           mkdir staged-macos
           production_shell=false
           expected_executable=sage-tray
@@ -1690,24 +1740,25 @@ jobs:
             macos_arches=(arm64 x86_64)
           fi
 
-          # GitHub's release-by-tag endpoint intentionally hides drafts. The
-          # staging job can resolve a draft in-process, but a later tag-based
-          # release download receives a false "release not found".
-          # Resolve the authenticated draft from the release collection, then
-          # download each exact asset by its immutable database ID.
-          gh api "repos/${GH_REPO}/releases?per_page=100" > staged-macos/releases.json
-          release_count=$(jq --arg tag "${RELEASE_TAG}" \
-            '[.[] | select(.tag_name == $tag and .draft == true)] | length' \
-            staged-macos/releases.json)
-          if [ "${release_count}" -ne 1 ]; then
-            echo "::error::Expected exactly one private draft for ${RELEASE_TAG}; found ${release_count}"
-            exit 1
-          fi
-          release_id=$(jq -r --arg tag "${RELEASE_TAG}" \
-            '.[] | select(.tag_name == $tag and .draft == true) | .id' \
-            staged-macos/releases.json)
+          # Resolve the exact draft staged in this run, even when it no longer
+          # appears in the first page of releases. Download by immutable asset ID.
+          release_id="$DRAFT_ID"
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]] || exit 1
+          gh api "repos/${GH_REPO}/releases/${release_id}" > staged-macos/draft.json
+          jq -e --argjson id "$release_id" --arg tag "$RELEASE_TAG" '
+            .id == $id and .tag_name == $tag and .draft == true
+          ' staged-macos/draft.json > /dev/null
           gh api "repos/${GH_REPO}/releases/${release_id}/assets?per_page=100" \
             > staged-macos/assets.json
+
+          if [ "$MAC_BETA_ONLY" = true ]; then
+            test "$production_shell" = true
+            jq -e '.prerelease == true' staged-macos/draft.json > /dev/null
+            jq -e --arg dmg "SAGE-$RELEASE_TAG-macOS-arm64.dmg" '
+              (map(.name) | sort) == [$dmg, ($dmg + ".sha256")] and
+              all(.[]; .state == "uploaded" and .size > 0)
+            ' staged-macos/assets.json > /dev/null
+          fi
 
           download_draft_asset() {
             local name="$1"
@@ -1727,14 +1778,32 @@ jobs:
               "repos/${GH_REPO}/releases/assets/${asset_id}" \
               > "staged-macos/${name}"
           }
+          staged_names() {
+            local arch="$1"
+            dmg_names=("SAGE-$RELEASE_TAG-macOS-$arch.dmg")
+            if [ "$MAC_BETA_ONLY" = false ]; then
+              dmg_names+=("SAGE-macOS-${arch}.dmg")
+            fi
+          }
           for arch in "${macos_arches[@]}"; do
-            for dmg_name in \
-              "SAGE-${RELEASE_TAG}-macOS-${arch}.dmg" \
-              "SAGE-macOS-${arch}.dmg"; do
+            staged_names "$arch"
+            for dmg_name in "${dmg_names[@]}"; do
               download_draft_asset "${dmg_name}"
               download_draft_asset "${dmg_name}.sha256"
             done
           done
+
+          if [ "$MAC_BETA_ONLY" = true ]; then
+            beta_dmg="staged-macos/SAGE-$RELEASE_TAG-macOS-arm64.dmg"
+            for file in "$beta_dmg" "$beta_dmg.sha256"; do
+              digest=$(shasum -a 256 "$file" | awk '{print $1}')
+              jq -e --arg name "${file##*/}" --arg sha "sha256:$digest" '
+                any(.[]; .name == $name and .digest == $sha)
+              ' staged-macos/assets.json > /dev/null
+            done
+            inventory=$(jq -cS 'sort_by(.name) | map({id,name,size,state,digest})' staged-macos/assets.json)
+            echo "beta_assets_sha256=$(printf '%s' "$inventory" | shasum -a 256 | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          fi
 
           # No GitHub API call is needed below this point. In particular, do
           # not let a staged executable inherit repository write authority
@@ -1742,9 +1811,8 @@ jobs:
           unset GH_TOKEN
 
           for arch in "${macos_arches[@]}"; do
-            for dmg_name in \
-              "SAGE-${RELEASE_TAG}-macOS-${arch}.dmg" \
-              "SAGE-macOS-${arch}.dmg"; do
+            staged_names "$arch"
+            for dmg_name in "${dmg_names[@]}"; do
             dmg="staged-macos/${dmg_name}"
             checksum="${dmg}.sha256"
             test -f "${dmg}" && test ! -L "${dmg}" && test -s "${dmg}"
@@ -1890,7 +1958,61 @@ jobs:
             done
           done
 
+  publish-mac-beta:
+    name: Publish verified Mac beta on GitHub only
+    if: >-
+      needs.release-metadata.outputs.mac_beta_only == 'true' &&
+      needs.release-metadata.outputs.prerelease == 'true' &&
+      needs.release-metadata.outputs.native_shell_release_class == 'production-promoted'
+    runs-on: ubuntu-latest
+    needs: [verify-staged-macos-release, release-metadata, stage-github-release]
+    permissions:
+      contents: write
+    steps:
+      - name: Recheck the verified draft and preserve stable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_COMMIT: ${{ needs.release-metadata.outputs.tag_commit }}
+          RELEASE_ID: ${{ needs.stage-github-release.outputs.release_id }}
+          NOTES_SHA256: ${{ needs.stage-github-release.outputs.beta_notes_sha256 }}
+          ASSETS_SHA256: ${{ needs.verify-staged-macos-release.outputs.beta_assets_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$ASSETS_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          [[ "$TAG_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          repo="repos/$GH_REPO"
+          release="$repo/releases/$RELEASE_ID"
+          stable=$(gh api "$repo/releases/latest" --jq '.tag_name')
+          [[ "$stable" =~ ^v11\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$NOTES_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          check_release() {
+            local info meta inventory
+            test "$(gh api "$repo/commits/refs/tags/$RELEASE_TAG" --jq '.sha')" = "$TAG_COMMIT"
+            info=$(gh api "$release")
+            jq -e --arg tag "$RELEASE_TAG" --argjson id "$RELEASE_ID" '
+              .id == $id and .tag_name == $tag and .prerelease == true and
+              ((.draft == true and .published_at == null) or
+               (.draft == false and .published_at != null))
+            ' <<< "$info" > /dev/null
+            meta=$(jq -cS '{name,body}' <<< "$info")
+            test "$(printf '%s' "$meta" | sha256sum | awk '{print $1}')" = "$NOTES_SHA256"
+            inventory=$(gh api "$release/assets?per_page=100" | jq -cS 'sort_by(.name) | map({id,name,size,state,digest})')
+            test "$(printf '%s' "$inventory" | sha256sum | awk '{print $1}')" = "$ASSETS_SHA256"
+            draft=$(jq -r '.draft' <<< "$info")
+          }
+          check_release
+          if [ "$draft" = true ]; then
+            gh api --method PATCH "$release" --input - \
+              <<<'{"draft":false,"prerelease":true,"make_latest":"false"}' > /dev/null
+          fi
+          check_release
+          test "$draft" = false
+          test "$(gh api "$repo/releases/latest" --jq '.tag_name')" = "$stable"
+
   publish-docker-version:
+    if: needs.release-metadata.outputs.mac_beta_only == 'false'
     name: Publish Immutable Docker Version
     runs-on: ubuntu-latest
     # PyPI and MCP versions are immutable. Do not begin any public publication
@@ -2135,6 +2257,7 @@ jobs:
                "$(sha256sum /tmp/latest-index.json | cut -d' ' -f1)"
 
   publish-github-release:
+    if: needs.release-metadata.outputs.mac_beta_only == 'false'
     name: Publish GitHub Release Last
     runs-on: ubuntu-latest
     needs: [publish-docker-latest, verify-staged-macos-release, release-metadata]

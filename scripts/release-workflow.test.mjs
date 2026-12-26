@@ -550,7 +550,7 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(stagedVerifier, /\.architectures\[\$arch\]\.dmg_sha256/);
 
   const publicStaging = job('stage-github-release');
-  assert.match(publicStaging, /pattern: release-assets-\*/);
+  assert.match(publicStaging, /pattern: .*mac_beta_only == 'true' && 'release-assets-macos-arm64' \|\| 'release-assets-\*'/);
   assert.doesNotMatch(publicStaging, /release-evidence-native-shell/);
 });
 
@@ -603,6 +603,44 @@ test('manual release recovery checks out the immutable tag in every source job',
     (faultWorkflow.match(/ref: \$\{\{ inputs\.release_ref \|\| github\.ref \}\}/g) || []).length,
     (faultWorkflow.match(/actions\/checkout@/g) || []).length,
   );
+});
+
+test('v12.0 Mac betas use only the verified GitHub path, never the registry chain', (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'sage-channel-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const metadata = job('release-metadata');
+  const start = metadata.indexOf('PRERELEASE=false');
+  const end = metadata.indexOf('if [ "$PRERELEASE" = false ]; then', start);
+  assert.ok(start > 0 && end > start);
+  for (const [release, kind, want] of [
+    ['v12.0.0-beta.4', 'production-promoted', 'true'],
+    ['v12.0.1-beta.12', 'production-promoted', 'true'],
+    ['v12.0.0-beta.4', 'unsigned-preview-evidence', null],
+    ['v12.0.0-beta.04', 'production-promoted', null],
+    ['v12.0.0-Beta.4', 'production-promoted', null],
+    ['v12.0.0-beta', 'production-promoted', null],
+    ['v11.26.8', 'unsigned-preview-evidence', 'false'],
+    ['v12.0.0', 'production-promoted', 'false'],
+  ]) {
+    const result = spawnSync('bash', ['-euc', metadata.slice(start, end)], {
+      encoding: 'utf8',
+      env: { RELEASE_TAG: release, VERSION: release.slice(1), NATIVE_SHELL_RELEASE_CLASS: kind, GITHUB_OUTPUT: join(work,release) },
+    });
+    if (want === null) {
+      assert.notEqual(result.status, 0, release);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(join(work,release), 'utf8').trim(), 'mac_beta_only=' + want, release);
+    }
+  }
+  for (const id of ['publish-docker-version', 'publish-github-release']) {
+    assert.match(job(id), /if: needs\.release-metadata\.outputs\.mac_beta_only == 'false'/);
+  }
+  assertNeeds('publish-mac-beta', ['verify-staged-macos-release', 'release-metadata']);
+  assert.match(job('publish-mac-beta'), /mac_beta_only == 'true'/);
+  assert.match(job('publish-mac-beta'), /prerelease == 'true'/);
+  assert.match(job('publish-mac-beta'), /native_shell_release_class == 'production-promoted'/);
+  assert.doesNotMatch(job('publish-mac-beta'), /always\(|packages: write|id-token: write/);
 });
 
 test('wheel smoke installs declared runtime dependencies and verifies durable message receipts', () => {
@@ -1611,7 +1649,7 @@ test('public mutations are serial, resumable, and downstream of the gate', () =>
   assert.match(job('stage-github-release'), /GH_REPO:.*github\.repository/);
   assert.match(
     job('verify-staged-macos-release'),
-    /repos\/\$\{GH_REPO\}\/releases\?per_page=100/,
+    /repos\/\$\{GH_REPO\}\/releases\/\$\{release_id\}"/,
   );
   assert.match(
     job('verify-staged-macos-release'),
