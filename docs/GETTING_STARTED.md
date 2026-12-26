@@ -104,7 +104,7 @@ The first time you open a fresh node's dashboard (empty brain, setup not yet don
 1. **Choose how to start** - create a private SAGE on this computer, or join an existing SAGE network with a pairing code.
 2. **Smart search** - optionally turn on recall by meaning. It runs privately on this computer, and SAGE handles setup.
 3. **Connect an AI tool** - connect Claude Code, Codex, Cursor, ChatGPT, or another client so it gets persistent memory.
-4. **Choose private or shared** - private is the default; pairing alone shares nothing, and you choose people and topics separately.
+4. **Review sharing?** - skip this step or add a shortcut to Federation at the end of setup. Neither choice changes existing access. Use Federation to check or remove access.
 5. **Protect and recover** - turn on encryption and save the recovery key needed if you forget the passphrase.
 6. **Finish** - import existing conversations, open the guide, or continue into sharing setup.
 

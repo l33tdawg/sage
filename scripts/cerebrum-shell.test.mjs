@@ -690,21 +690,17 @@ test('first-run onboarding offers a real create-or-join decision', () => {
         'creating a SAGE must default to private in plain language');
     assert.match(onboarding, /Joining here means this computer becomes part of the same SAGE network/,
         'same-chain join must not be confused with file-sharing-style federation');
-    assert.match(onboarding, /useState\('private'\)/,
-        'the first-run sharing decision must fail closed to private');
-    assert.match(onboarding, /Keep this SAGE private/);
-    assert.match(onboarding, /Share with another SAGE/);
+    assert.match(onboarding, /Existing sharing stays in place/,
+        'rerunning setup must not suggest that it resets access');
+    assert.doesNotMatch(onboarding, /No other SAGE can see anything|nothing will be shared|Keep private & continue/i);
     assert.match(onboarding, /Pairing alone shares nothing/,
         'trust must remain visibly separate from access');
     assert.match(onboarding, /Sharing works like a shared folder/,
         'the RBAC choice should use a familiar file-sharing mental model');
     assert.match(onboarding, /remove access later without deleting the trusted connection/,
         'onboarding must preserve the trust-versus-sharing lifecycle boundary');
-    assert.match(onboarding, /role="group" aria-label="Choose whether to share with another SAGE"/);
-    assert.match(onboarding, /aria-pressed=\$\{privacyChoice === 'private'\}/);
     assert.match(onboarding, /finish\(\); if \(onNavigate\) onNavigate\('federation'\)/,
         'sharing setup must reuse Federation rather than create a second permission path');
-    assert.match(onboarding, /Keep private & continue/);
     assert.match(onboarding, /fetchLedgerStatus\(\)/,
         'onboarding recovery status must come from the node, not local browser state');
     assert.match(onboarding, /return html`<\$\{SynapticLedgerModal\}/,
@@ -809,8 +805,8 @@ test('onboarding setup dialogs own and restore keyboard focus', () => {
     assert.match(modalHook, /event\.key === 'Escape'/);
     assert.match(modalHook, /dialog\.contains\(document\.activeElement\)/,
         'a setup modal must not steal keyboard events from an alertdialog above it');
-    assert.match(modalHook, /child\.inert = true/,
-        'non-modal app branches must leave the accessibility tree');
+    assert.match(modalHook, /lockModalBackground\(targets\)/,
+        'replacement dialogs must share ownership of the obscured page branches');
     assert.match(modalHook, /while \(branch && branch !== app\)/);
     assert.match(modalHook, /for \(const child of parent\.children\)/,
         'nested modals must inert underlying controls in their own page branch too');

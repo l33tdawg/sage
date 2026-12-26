@@ -1499,6 +1499,15 @@
 .mx-coach .mx-primary {
   min-width: 84px;
 }
+.mx-coach {
+  scroll-padding-bottom: 52px;
+}
+.mx-coach > .mx-row:last-child {
+  position: sticky;
+  bottom: 0;
+  padding-top: 5px;
+  background: var(--bg-elevated);
+}
 .memory-explorer .mx-coach p {
   margin: 8px 0 15px;
   color: var(--muted);
@@ -1531,6 +1540,10 @@
   }
   .mx-coach .mx-track {
     margin: 6px 0 10px;
+  }
+  .mx-coach button.mx-try {
+    font-size: 12px;
+    margin-bottom: 6px;
   }
 }
 .mx-thread {

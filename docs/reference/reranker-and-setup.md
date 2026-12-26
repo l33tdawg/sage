@@ -72,8 +72,8 @@ surfaces, not a second implementation of their security logic:
 1. choose **Start my own SAGE** or **Join an existing SAGE network**;
 2. configure semantic memory;
 3. connect an AI tool;
-4. keep the SAGE private (the default) or continue to the existing Federation
-   page for file-sharing-style trust and RBAC;
+4. skip sharing setup (the default) or show a shortcut to the existing
+   Federation page on the final step. Neither choice changes existing access;
 5. inspect real encryption/recovery status and open `SynapticLedger` when setup or
    backup is needed.
 

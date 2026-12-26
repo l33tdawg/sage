@@ -165,7 +165,8 @@ const STYLE = `
 .mrib .legend .seg{margin:11px 0 3px;color:#9fb6d8;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
 .mrib .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
 .mrib .bar{width:16px;height:3px;border-radius:2px;display:inline-block}
-.mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:16px;align-items:center}
+.mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:16px;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;overflow-x:auto}
+.mrib .hud > *{flex:none;white-space:nowrap}
 .mrib .hud .n{color:#eaf4ff;font-size:17px;font-weight:700}
 .mrib .hud .l{color:#5d7395;font-size:10px;letter-spacing:1px;text-transform:uppercase}
 .mrib .hud .btn{cursor:pointer;color:#39d0ff;background:transparent;font:inherit;border:1px solid #15233b;border-radius:8px;padding:6px 11px;user-select:none}
@@ -202,6 +203,12 @@ const STYLE = `
 .mrib .ai-selected[hidden]{display:none}
 .mrib .agent-inspector :is(button,select):focus-visible{outline:2px solid #39d0ff;outline-offset:2px}
 .mrib .flag{position:absolute;bottom:16px;right:16px;color:#3a4a66;font-size:10px;letter-spacing:1px}
+@media(max-width:1100px){
+  .mrib .hud{gap:8px;padding:8px;flex-wrap:wrap;max-height:32%;overflow-y:auto}
+  .mrib .hud .btn{padding:6px 8px}
+  .mrib .flag{bottom:2px;max-width:55%;background:inherit;text-align:right}
+  .mri-with-notice .mrib .hud > div:has(.n),.mri-with-notice .mrib .flag{display:none}
+}
 .mrib .sr-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .mrib .boot{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#5d7395;letter-spacing:2px;font-size:12px}
 .mrib .explore{--ex-font:12px;display:none;left:16px;right:306px;bottom:14px;height:47%;min-height:210px;max-height:72%;flex-direction:column;padding:0;overflow:hidden}
