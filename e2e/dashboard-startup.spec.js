@@ -1278,3 +1278,21 @@ test("stalled startup times out and retry respects the locked node", async ({
   await expect(page.locator(".memory-explorer")).toHaveCount(0);
   expect(attempts).toBe(2);
 });
+
+test("Home brain controls follow document order in both directions", async ({ page }) => {
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  const controls = page.locator(".mrib .hud");
+  const rotation = controls.locator(".b-rot");
+  const flow = controls.locator(".b-flow");
+  const links = controls.locator(".b-typed");
+  await rotation.press("Tab");
+  await expect(flow).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(links).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(links).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Shift+Tab");
+  await expect(flow).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(rotation).toBeFocused();
+});

@@ -224,7 +224,8 @@ const STYLE = `
 .mrib .explore .ex-font button{cursor:pointer;border:0;background:transparent;color:#9fb6d8;font:700 11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:4px 7px;border-radius:6px}
 .mrib .explore .ex-font button:hover:not(:disabled){background:#0e1b30;color:#eaf4ff}
 .mrib .explore .ex-font button:disabled{cursor:not-allowed;color:#33445f}
-.mrib .explore .ex-back{flex:none;color:#39d0ff;font-size:11px;cursor:pointer;border:1px solid #15233b;border-radius:8px;padding:6px 11px;user-select:none;white-space:nowrap}
+.mrib .explore .ex-back:focus-visible,.mrib .explore .ex-card:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.mrib .explore .ex-back{background:transparent;font:inherit;flex:none;color:#39d0ff;font-size:11px;cursor:pointer;border:1px solid #15233b;border-radius:8px;padding:6px 11px;user-select:none;white-space:nowrap}
 .mrib .explore .ex-back:hover{background:#0e1b30}
 .mrib .explore .ex-board{flex:1;min-height:0;display:flex;gap:10px;padding:12px}
 .mrib .explore .ex-col{flex:1;min-width:0;display:flex;flex-direction:column;background:rgba(6,11,20,.45);border:1px solid #12203a;border-radius:10px;overflow:hidden}
@@ -236,9 +237,9 @@ const STYLE = `
 .mrib .explore .k-observation .ex-col-head{color:#5ab0ff} .mrib .explore .k-observation{border-color:rgba(90,176,255,.28)}
 .mrib .explore .k-note .ex-col-head{color:#aecbf0}
 .mrib .explore .ex-col-list{flex:1;min-height:0;overflow:auto;padding:7px}
-.mrib .explore .ex-card{padding:8px 9px;border-radius:8px;cursor:pointer;margin-bottom:6px;background:rgba(14,27,48,.5);border:1px solid transparent}
+.mrib .explore .ex-card{display:block;width:100%;box-sizing:border-box;text-align:left;font:inherit;color:inherit;padding:8px 9px;border-radius:8px;cursor:pointer;margin-bottom:6px;background:rgba(14,27,48,.5);border:1px solid transparent}
 .mrib .explore .ex-card:hover{background:#12213a;border-color:#1e3252}
-.mrib .explore .ex-c{color:#dceaff;font-size:var(--ex-font);line-height:1.38;max-height:calc(var(--ex-font) * 5.2);overflow:hidden}
+.mrib .explore .ex-c{display:block;color:#dceaff;font-size:var(--ex-font);line-height:1.38;max-height:calc(var(--ex-font) * 5.2);overflow:hidden}
 .mrib .explore .ex-m{margin-top:5px;font-size:10px;color:#5d7395;display:flex;gap:6px;align-items:center}
 .mrib .explore .ex-m .dot{width:8px;height:8px;flex:none}
 .mrib .explore .ex-cc{color:#7f93b5;margin-left:auto}
@@ -462,6 +463,9 @@ export function mountMriBrain(container, opts = {}) {
     <div class="flag"></div>
     <div class="sr-status" role="status" aria-live="polite"></div>`;
   container.appendChild(root);
+  // The canvas overlay renders outside the dashboard's template binding.
+  // Keep native Tab traversal available in macOS WebKit here as well.
+  for (const control of root.querySelectorAll('button, input, select, summary')) control.tabIndex = 0;
   // Reflect the active view's skull opacity on the slider from the start.
   { const _op = root.querySelector('.b-op'); if (_op) _op.value = sliderUnits(hullState.valueFor(mode)); }
   const $ = s => root.querySelector(s);
@@ -897,7 +901,7 @@ export function mountMriBrain(container, opts = {}) {
     if (!state || state.status === 'loading') { el.textContent = 'Loading visible committed memories…'; return; }
     if (state.status === 'error') {
       el.classList.add('error'); el.textContent = 'Couldn’t load visible memories. ';
-      const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'ai-retry'; retry.textContent = 'Retry';
+      const retry = document.createElement('button'); retry.tabIndex = 0; retry.type = 'button'; retry.className = 'ai-retry'; retry.textContent = 'Retry';
       retry.onclick = () => { if (selectedAgentNode) { selectedMemoryState = { status:'loading' }; renderMemoryState(); bloomEngrams(selectedAgentNode); } };
       el.appendChild(retry); return;
     }
@@ -905,7 +909,7 @@ export function mountMriBrain(container, opts = {}) {
       const notice=document.createElement('div');
       if(state.status==='stale') {
         el.classList.add('error'); notice.textContent='Live memory update unavailable — showing last verified result. ';
-        const retry=document.createElement('button'); retry.type='button'; retry.className='ai-retry'; retry.textContent='Retry';
+        const retry=document.createElement('button'); retry.tabIndex=0; retry.type='button'; retry.className='ai-retry'; retry.textContent='Retry';
         retry.onclick=()=>{ if(selectedAgentNode) bloomEngrams(selectedAgentNode,{preserve:true}); };
         notice.appendChild(retry);
       } else notice.textContent='Updating visible memories…';
@@ -929,7 +933,7 @@ export function mountMriBrain(container, opts = {}) {
     const rows=agentConnections(rendered,n&&n.agent_id);
     if(!rows.length){ const empty=document.createElement('div'); empty.className='ai-connections-empty'; empty.textContent='No visible retained connections'; el.appendChild(empty); return; }
     rows.forEach(row=>{
-      const button=document.createElement('button'); button.type='button'; button.className='ai-connection';
+      const button=document.createElement('button'); button.tabIndex=0; button.type='button'; button.className='ai-connection';
       if(row.peer_id===selectedConnectionPeerID) button.classList.add('selected');
       button.setAttribute('aria-pressed',row.peer_id===selectedConnectionPeerID?'true':'false');
       const peer=document.createElement('span'); peer.className='peer'; peer.textContent=row.peer_name;
@@ -1444,11 +1448,11 @@ export function mountMriBrain(container, opts = {}) {
     const groups = { do: [], dont: [], observation: [], note: [] };
     related.forEach(rr => (groups[rr.kind] || groups.note).push(rr));
     const card = rr => `
-      <div class="ex-card" data-id="${escapeHtml(rr.id)}">
-        <div class="ex-c">${escapeHtml(cleanContent(rr.content) || rr.id)}</div>
-        <div class="ex-m"><span class="dot" style="background:${domainColor(rr.domain)}"></span>
-          <span class="ex-dom">${escapeHtml(rr.domain||'')}</span>${rr.corroboration_count?` <span class="ex-cc">◍${rr.corroboration_count}</span>`:''}</div>
-      </div>`;
+      <button type="button" tabindex="0" class="ex-card" data-id="${escapeHtml(rr.id)}">
+        <span class="ex-c">${escapeHtml(cleanContent(rr.content) || rr.id)}</span>
+        <span class="ex-m"><span class="dot" style="background:${domainColor(rr.domain)}"></span>
+          <span class="ex-dom">${escapeHtml(rr.domain||'')}</span>${rr.corroboration_count?` <span class="ex-cc">◍${rr.corroboration_count}</span>`:''}</span>
+      </button>`;
     const columns = KINDS.map(k => {
       const items = groups[k.key] || [];
       return `<div class="ex-col k-${k.key}">
@@ -1456,6 +1460,7 @@ export function mountMriBrain(container, opts = {}) {
         <div class="ex-col-list">${items.map(card).join('') || '<div class="ex-empty">None yet</div>'}</div>
       </div>`;
     }).join('');
+    const restoreFocus = p.contains(document.activeElement);
     p.innerHTML = `
       <div class="ex-resize" title="Resize panel"></div>
       <div class="ex-head">
@@ -1465,16 +1470,20 @@ export function mountMriBrain(container, opts = {}) {
         </div>
         <div class="ex-actions">
           <div class="ex-font" aria-label="Note font size">
-            <button type="button" data-font="down" title="Decrease note font size">A-</button>
-            <button type="button" data-font="up" title="Increase note font size">A+</button>
+            <button type="button" tabindex="0" data-font="down" title="Decrease note font size">A-</button>
+            <button type="button" tabindex="0" data-font="up" title="Increase note font size">A+</button>
           </div>
-          <div class="ex-back">← back to full brain</div>
+          <button type="button" tabindex="0" class="ex-back">← back to full brain</button>
         </div>
       </div>
       ${related.length ? `<div class="ex-board">${columns}</div>` : '<div class="ex-empty ex-empty-big">No related memories in this lobe or its neighbours.</div>'}`;
     applyExplorePrefs(p);
     wireExploreResize(p);
-    p.querySelector('.ex-back').onclick = exitFocus;
+    const back = p.querySelector('.ex-back');
+    back.onclick = () => {
+      exitFocus();
+      $('.b-rot').focus({ preventScroll: true });
+    };
     p.querySelector('[data-font="down"]').onclick = () => changeExploreFont(-1);
     p.querySelector('[data-font="up"]').onclick = () => changeExploreFont(1);
     p.querySelectorAll('.ex-card').forEach(el => {
@@ -1485,6 +1494,7 @@ export function mountMriBrain(container, opts = {}) {
       };
     });
     p.style.display = 'flex';
+    if (restoreFocus) back.focus({ preventScroll: true });
   }
   // cleanContent strips the leading [DO]/[DON'T]/[TAG] bracket (shown by the
   // column) so cards read cleanly.

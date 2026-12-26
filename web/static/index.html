@@ -192,7 +192,8 @@
     <script src="/ui/js/vendor/htm.umd.js"></script>
     <script src="/ui/js/vendor/qrcode.min.js"></script>
     <script src="/ui/js/vendor/jsQR.min.js"></script>
-    <script>window.html = htm.bind(preact.h);</script>
+    <script src="/ui/js/keyboard-controls.js"></script>
+    <script>window.html = htm.bind(sageElement);</script>
 </head>
 <body>
     <div id="app" data-sage-bootstrap-state="pending" aria-busy="true">
@@ -202,7 +203,7 @@
                 <h1 id="sage-bootstrap-title">Opening your SAGE brain</h1>
                 <p id="sage-bootstrap-message">Loading local controls…</p>
                 <p id="sage-bootstrap-diagnostic" hidden></p>
-                <button id="sage-bootstrap-reload" type="button" hidden>Reload CEREBRUM</button>
+                <button id="sage-bootstrap-reload" type="button" tabindex="0" hidden>Reload CEREBRUM</button>
                 <div id="sage-bootstrap-pulse" aria-hidden="true"></div>
                 <noscript><p>JavaScript is required to open CEREBRUM.</p></noscript>
             </section>

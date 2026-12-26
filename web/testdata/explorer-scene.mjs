@@ -1,7 +1,8 @@
 const fixture = `<!doctype html><html data-theme="light"><head><link rel="stylesheet" href="/ui/css/sage.css"><link rel="stylesheet" href="/ui/css/memory-explorer.css"></head>
 <body><div id="app"></div>
 <script src="/ui/js/vendor/preact.umd.js"></script><script src="/ui/js/vendor/preact.hooks.umd.js"></script><script src="/ui/js/vendor/htm.umd.js"></script>
-<script>window.html=htm.bind(preact.h);window.framesDrawn=0;
+<script src="/ui/js/keyboard-controls.js"></script>
+<script>window.html=htm.bind(sageElement);window.framesDrawn=0;
 const draw=CanvasRenderingContext2D.prototype.drawImage
 CanvasRenderingContext2D.prototype.drawImage=function(...args){window.framesDrawn++;return draw.apply(this,args)}
 </script>

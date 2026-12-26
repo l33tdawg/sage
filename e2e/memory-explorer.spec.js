@@ -8828,7 +8828,15 @@ test("Explorer federation keeps drafts after unconfirmed saves and blocks a with
   const filter = page.getByLabel("Filter existing domains");
   const offer = button(/^Offer copy \(/);
   await expect(page.getByText(/Your originals stay here/)).toBeVisible();
-  await button("Who can read these memories?").focus();
+  // Tab leaves the tablist from the selected tab, skipping its inactive sibling.
+  const sharing = page.getByRole("tab", { name: /What I share/ });
+  const help = button("Who can read these memories?");
+  await sharing.press("Tab");
+  await expect(help).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(sharing).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(help).toBeFocused();
   await expect(page.getByRole("tooltip")).toContainText(
     "chooses which of its agents",
   );
