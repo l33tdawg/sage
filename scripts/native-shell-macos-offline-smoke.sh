@@ -515,6 +515,8 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def request(method, path, body=None, expected=(200,), retry_statuses=(), retry_seconds=10):
+    if offline_pack and method == "POST" and path.partition("?")[0] == "/v1/dashboard/embeddings/reembed":
+        raise SystemExit("offline pack migration must complete without a manual re-embed")
     data = None if body is None else json.dumps(body).encode()
     headers = {
         "Accept": "application/json",
@@ -899,11 +901,8 @@ def configure_offline_pack():
     )
     if enabled.get("ok") is not True or enable_status != 202:
         raise SystemExit(f"smart-memory switch did not request a coordinated restart: HTTP {enable_status} {enabled!r}")
-    switched = wait_semantic_status(1, timeout=90)
-    reembed_called = False
-    if switched.get("need_reembed", 0) > 0:
-        request("POST", "/v1/dashboard/embeddings/reembed")
-        reembed_called = True
+    # Model readiness may precede the watchdog's repair of the seeded task.
+    # Observe both the switch and automatic migration without kicking the worker.
     migrated = wait_model_embeddings(1, timeout=90)
     _, reranker_started = request("POST", "/v1/dashboard/reranker/setup/start")
     if reranker_started.get("ok") is not True or reranker_started.get("url") != rerank_url:
@@ -918,7 +917,7 @@ def configure_offline_pack():
             "provider_after_switch": migrated.get("provider"),
             "vector_space": migrated.get("vector_space"),
             "on_ollama": migrated.get("on_ollama"),
-            "reembed_endpoint_called": reembed_called,
+            "reembed_endpoint_called": False,  # request() rejects manual repair.
         },
         "reranker_setup": {
             "staged_before_start": True,

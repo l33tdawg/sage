@@ -164,6 +164,71 @@ except SystemExit as error:
 else:
     raise AssertionError("a failed post-download embedding check passed")
 assert state.read_bytes() == seed, "a failed restart must not persist a success receipt"
+
+# Ollama can become ready before the automatic repair worker migrates the
+# existing task. Exercise the real pack setup with no manual repair endpoint.
+def pack_setup(stalled):
+    home = state.parent
+    (home / "offline-pack.installed").write_text("fixture")
+    embed_url, rerank_url = "http://127.0.0.1:50001", "http://127.0.0.1:50002"
+    initial = dict(provider="hash", is_semantic=False, ollama_engine_installed=True,
+                   ollama_binary_found=True, ollama_binary_path=str(state), on_hash=1,
+                   ollama_running=False, model_available=False)
+    pending = dict(provider="ollama", is_semantic=True, model_available=True,
+                   model="nomic-embed-text", dimension=768, vector_space="ollama",
+                   total_memories=1, need_reembed=1, on_hash=1, on_ollama=0,
+                   unreadable=0, errored=0)
+    ready = dict(pending, need_reembed=0, on_hash=0, on_ollama=1)
+    statuses = iter([initial, dict(initial, ollama_running=True, model_available=True),
+                     pending, pending])
+    reranker = dict(available=True, engine_installed=True, model_ready=True, url=rerank_url)
+    stages = iter([dict(reranker, running=False, managed=False),
+                   dict(reranker, running=True, managed=True)])
+
+    def respond_pack(req, timeout):
+        path = req.selector.removeprefix("/v1/dashboard/")
+        code = 200
+        if req.get_method() == "GET":
+            if path == "embeddings/status":
+                body = next(statuses, pending if stalled else ready)
+            else:
+                assert path == "reranker/setup/status", path
+                body = next(stages)
+        else:
+            assert req.get_method() == "POST", req.get_method()
+            assert path in ("embeddings/start-ollama", "embeddings/enable", "reranker/setup/start"), path
+            code = 202 if path == "embeddings/enable" else 200
+            body = {"ok": True, "url": rerank_url if path.startswith("reranker/") else embed_url}
+        response = io.BytesIO(json.dumps(body).encode())
+        response.status = code
+        return response
+
+    args = ["-", "http://127.0.0.1:1", "seed", str(state), str(home), "", "offline-pack"]
+    env = {"SAGE_EMBEDDING_BASE_URL": embed_url, "SAGE_OFFLINE_RERANK_URL": rerank_url}
+    with patch("urllib.request.build_opener") as opener, patch.object(sys, "argv", args), patch.dict("os.environ", env):
+        opener.return_value.open.side_effect = respond_pack
+        pack = {}
+        exec(workflow.split('if stage == "seed":', 1)[0], pack)
+        with patch("time.monotonic", side_effect=range(1000)), patch("time.sleep"):
+            result = pack["configure_offline_pack"]()["embedding_setup"]
+        try:
+            pack["request"]("POST", "/v1/dashboard/embeddings/reembed")
+        except SystemExit as error:
+            assert "without a manual re-embed" in str(error), error
+        else:
+            raise AssertionError("manual migration was not blocked")
+        return result
+
+
+setup = pack_setup(False)
+assert setup["reembed_endpoint_called"] is False and setup["on_ollama"] == 1
+try:
+    pack_setup(True)
+except SystemExit as error:
+    assert "offline model embeddings did not settle" in str(error), error
+else:
+    raise AssertionError("a stuck automatic embedding migration passed")
+print("offline pack required automatic migration and rejected manual repair and a stuck task")
 PY
 
 # Run the real post-ready settle/cleanup section with harmless owned children.
