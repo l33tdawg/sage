@@ -112,8 +112,9 @@ impl Supervisor {
     }
 
     // Stop only a daemon this shell launched (or adopted from its own previous
-    // generation). Returns true for a clean stop and false if a forced kill was
-    // required. An externally owned node is never signaled.
+    // generation). The Go daemon handles SIGTERM, drains the node and exits 0
+    // on success. A signal or nonzero exit is not a clean stop, even if we
+    // observed the exit before the menu request. Never signal another owner.
     #[cfg(target_os = "macos")]
     pub fn stop_owned_for_backup(&mut self, timeout: Duration) -> Result<bool, String> {
         if self.owner.is_none() {
@@ -125,12 +126,12 @@ impl Supervisor {
         // The child remains unreaped until poll() observes it, so its PID cannot
         // be reused between this check and either stop signal.
         match self.owner.as_mut().expect("owner was checked above").poll() {
-            Ok(Some(_)) => {
+            Ok(Some(status)) => {
                 self.owner = None;
                 self.ready_since = None;
                 self.retry_at = None;
                 self.retries = 0;
-                return Ok(true);
+                return Ok(status.success());
             }
             Ok(None) => {}
             Err(error) => {
@@ -146,12 +147,12 @@ impl Supervisor {
                 return Err(format!("stop SAGE before full backup: {error}"));
             }
             match self.owner.as_mut().expect("owner was checked above").poll() {
-                Ok(Some(_)) => {
+                Ok(Some(status)) => {
                     self.owner = None;
                     self.ready_since = None;
                     self.retry_at = None;
                     self.retries = 0;
-                    return Ok(true);
+                    return Ok(status.success());
                 }
                 Ok(None) | Err(_) => {
                     self.detach_owner();
@@ -163,11 +164,11 @@ impl Supervisor {
         let deadline = Instant::now() + timeout;
         loop {
             match owner.poll() {
-                Ok(Some(_)) => {
+                Ok(Some(status)) => {
                     self.ready_since = None;
                     self.retry_at = None;
                     self.retries = 0;
-                    return Ok(true);
+                    return Ok(status.success());
                 }
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(50));
@@ -430,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn full_backup_stop_terminates_an_owned_daemon_and_waits() {
+    fn full_backup_rejects_an_unhandled_termination_signal() {
         let _fixture_guard = crate::lock_test_exec_fixture();
         let child = std::process::Command::new("/bin/sleep")
             .arg("30")
@@ -439,7 +440,7 @@ mod tests {
         let mut supervisor = Supervisor::default();
         supervisor.track("fixture".into(), child);
         assert!(
-            supervisor
+            !supervisor
                 .stop_owned_for_backup(Duration::from_secs(5))
                 .expect("stop owned daemon")
         );
@@ -465,9 +466,9 @@ mod tests {
         };
 
         assert!(
-            supervisor
+            !supervisor
                 .stop_owned_for_backup(Duration::from_secs(1))
-                .expect("an already-observed child exits cleanly")
+                .expect("previous crash must prevent backup")
         );
         assert!(
             unrelated

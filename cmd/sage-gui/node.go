@@ -283,6 +283,19 @@ func provisionConfiguredOfflinePack(logger zerolog.Logger) (bool, error) {
 	)
 }
 
+// The login item belongs to the user's primary node. A secondary app must
+// never repoint it to the bundle used by a test or another profile.
+func migratePrimaryAutostart(migrate func() error) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if !sameFilesystemPath(SageHome(), filepath.Join(home, ".sage")) {
+		return nil
+	}
+	return migrate()
+}
+
 func runServe(startupProof string) (rerr error) {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -1496,7 +1509,7 @@ func runServe(startupProof string) (rerr error) {
 	// Create dashboard handler. Restart requests are routed back to this main
 	// lifecycle so every listener/store/consensus component drains before exec.
 	restartRequested = make(chan preparedRestartRequest, 1)
-	if err := web.MigrateLegacyAutostart(); err != nil {
+	if err := migratePrimaryAutostart(web.MigrateLegacyAutostart); err != nil {
 		logger.Warn().Err(err).Msg("legacy open-at-login registration could not be migrated")
 	}
 	dashboard := web.NewDashboardHandler(sqliteStore, version)

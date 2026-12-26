@@ -744,7 +744,7 @@ fn coordinate_full_backup<T>(
     let backup = if clean_stop {
         run_backup(destination)
     } else {
-        Err("SAGE did not stop cleanly within 30 seconds, so no backup was taken.".to_owned())
+        Err("SAGE did not stop cleanly, so no backup was taken.".to_owned())
     };
     let relaunch_result = relaunch();
     Ok((backup, relaunch_result))
@@ -1965,14 +1965,38 @@ mod tests {
         std::fs::remove_dir_all(home).expect("remove installed artifact fixture");
     }
 
+    // Wait for the handler to be installed before signaling. The child blocks
+    // on its open stdin; there is no sleep, detached process or real SAGE home.
+    #[cfg(target_os = "macos")]
+    fn backup_child(on_term: &str) -> Child {
+        use std::io::Read;
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"trap "$1" TERM; echo ready; read -r line; exit 1"#,
+                "fixture",
+                on_term,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn daemon fixture");
+        let mut ready = [0; 6];
+        child
+            .stdout
+            .as_mut()
+            .unwrap()
+            .read_exact(&mut ready)
+            .unwrap();
+        assert_eq!(&ready, b"ready\n");
+        child
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn full_backup_coordination_stops_backs_up_then_relaunches() {
         let _fixture_guard = lock_test_exec_fixture();
-        let child = std::process::Command::new("/bin/sleep")
-            .arg("30")
-            .spawn()
-            .expect("spawn daemon fixture");
+        let child = backup_child("exit 0");
         let mut supervisor = restart::Supervisor::default();
         supervisor.track("fixture".into(), child);
         let destination = std::env::temp_dir().join("sage-shell-full-backup-test.tar.gz");
@@ -1997,6 +2021,26 @@ mod tests {
         assert_eq!(relaunch.expect("relaunch"), "restarted");
         assert!(backup_called);
         assert!(relaunch_called);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_backup_skips_archive_but_relaunches_after_failure_or_forced_stop() {
+        let _fixture_guard = lock_test_exec_fixture();
+        for (on_term, timeout) in [("exit 1", Duration::from_secs(5)), ("", Duration::ZERO)] {
+            let mut supervisor = restart::Supervisor::default();
+            supervisor.track("fixture".into(), backup_child(on_term));
+            let (backup, relaunch) = coordinate_full_backup(
+                &mut supervisor,
+                Path::new("unused.tar.gz"),
+                timeout,
+                |_| panic!("must not archive after unclean shutdown"),
+                || Ok("restarted"),
+            )
+            .expect("stop owned daemon");
+            assert!(backup.unwrap_err().contains("did not stop cleanly"));
+            assert_eq!(relaunch.unwrap(), "restarted");
+        }
     }
 
     #[cfg(target_os = "macos")]
