@@ -28,7 +28,7 @@ async function open(page, hash, onboarding, check) {
           ? onboarding(route)
           : json({});
       case "/v1/dashboard/stats":
-        return json({ total_memories: 0 });
+        return json({ total_memories: 0, by_domain: {} });
       case "/v1/dashboard/memory/graph":
         return json(graph);
       default:
@@ -50,6 +50,105 @@ test("first setup leaves Home dormant until the wizard closes", async ({
   await close.click();
   await expect(page.locator(".mrib")).toBeVisible();
   expect(await page.evaluate(() => window.homeMounts)).toBe(1);
+});
+
+test("compact Home and the first tour step leave their actions in view", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  const card = page.locator(".brain-empty-overlay .empty-state");
+  await expect(card.getByRole("button", { name: "Import memories" })).toBeInViewport({ ratio: 1 });
+  const bounds = (locator) => locator.evaluate(el => {
+    const { left, top, right, bottom } = el.getBoundingClientRect();
+    return { left, top, right, bottom };
+  });
+  const domains = await bounds(page.locator(".brain-domain-inventory"));
+  const notice = await bounds(card);
+  const hud = await bounds(page.locator(".mrib .hud"));
+  expect(domains.right).toBeLessThanOrEqual(notice.left);
+  expect(Math.max(domains.bottom, notice.bottom)).toBeLessThanOrEqual(hud.top);
+  expect(hud.right).toBeLessThanOrEqual(720);
+  await page.getByRole("button", { name: "Try v12" }).click();
+  await page.getByRole("button", { name: "Quick tour" }).click();
+  const next = page.getByRole("dialog").getByRole("button", { name: "Next", exact: true });
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await next.click();
+  await expect(page.locator(".mx-coach")).toContainText("2 of");
+});
+
+test("closing the AI tool chooser preserves setup, then unlocks Home and Explorer", async ({ page }) => {
+  await open(page, "", (r) => r.fulfill({ json: { done: false } }));
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  const main = page.locator("main.main-content");
+  const nav = page.locator("nav[aria-label='Dashboard']");
+  await button(/Start my own SAGE/).click();
+  await button("Skip this step").click();
+  await button("Connect an AI tool").click();
+  await expect(button("Close AI tool setup")).toBeVisible();
+  await expect(main).toHaveJSProperty("inert", true);
+  await expect(nav).toHaveJSProperty("inert", true);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+  await button("Close AI tool setup").click();
+  await expect(button("Next")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await expect(main).toHaveJSProperty("inert", true);
+  await expect(nav).toHaveJSProperty("inert", true);
+  await button("Next").click();
+  await button("Continue").click();
+  await button("Continue").click();
+  await button("Finish").click();
+  await expect(main).toHaveJSProperty("inert", false);
+  await expect(nav).toHaveJSProperty("inert", false);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  await button("Try v12").click();
+  await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
+});
+
+test("fresh setup keeps keyboard focus through a step change and Escape closes it", async ({ page }) => {
+  await open(page, "", (r) => r.fulfill({ json: { done: false } }));
+  await page.getByRole("button", { name: /Start my own SAGE/ }).press("Enter");
+  await expect(page.getByRole("dialog", { name: "Smart search" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".mrib")).toBeVisible();
+});
+
+test("rerunning setup offers a Federation shortcut without changing access", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  const pending = Promise.withResolvers();
+  await open(page, "#/settings", (r) => pending.resolve(r));
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  await button("Maintenance").press("Enter");
+  await button("Run setup").press("Enter");
+  await expect(button(/Review this SAGE/)).toBeVisible();
+  const writes = [];
+  page.on("request", (r) => {
+    if (!["GET", "HEAD"].includes(r.method())) writes.push(new URL(r.url()).pathname);
+  });
+  // A stale automatic check arriving after Run setup must not replace the
+  // review or mark first-run setup complete while we're still choosing.
+  const response = page.waitForResponse("**/dashboard/settings/onboarding");
+  await (await pending.promise).fulfill({ json: { done: false } });
+  await response;
+  const step = async (choice, title) => {
+    await button(choice).press("Enter");
+    const dialog = page.getByRole("dialog", { name: title, exact: true });
+    await expect(dialog).toBeFocused();
+    await expect(dialog.getByRole("heading", { name: title })).toBeInViewport();
+  };
+  await step(/Review this SAGE/, "Smart search");
+  await step("Skip this step", "Connect an AI tool");
+  await step("Next", "Review sharing?");
+  await expect(page.getByRole("dialog")).toContainText("Existing sharing stays in place");
+  await expect(button(/Skip sharing setup/)).toHaveAttribute("aria-pressed", "true");
+  await button(/Review sharing after setup/).press("Space");
+  await step("Continue", "Protect and recover");
+  await step("Back", "Review sharing?");
+  await expect(button(/Review sharing after setup/)).toHaveAttribute("aria-pressed", "true");
+  await step("Continue", "Protect and recover");
+  await step("Continue", "You're set");
+  expect(writes).toEqual([]);
+  await button("Review sharing in Federation").press("Enter");
+  await expect(page).toHaveURL(/#\/federation$/);
 });
 
 test("a direct Explorer link skips the Home renderer", async ({ page }) => {

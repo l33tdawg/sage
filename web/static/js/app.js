@@ -156,6 +156,38 @@ function settleConfirmation(id, accepted) {
     if (confirmationRender) confirmationRender();
 }
 
+// Preact can mount the replacement dialog before cleaning up its predecessor.
+// A per-dialog snapshot would unlock shared branches too early and then leave
+// them permanently inert on close. Restore the original state on last release.
+const modalBranches = new WeakMap();
+let openDialogCount = 0;
+let originalBodyOverflow;
+function lockModalBackground(targets) {
+    if (openDialogCount++ === 0) {
+        originalBodyOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+    }
+    for (const child of targets) {
+        let lock = modalBranches.get(child);
+        if (!lock) {
+            lock = { count: 0, wasInert: child.inert };
+            modalBranches.set(child, lock);
+            child.inert = true;
+        }
+        lock.count++;
+    }
+    return () => {
+        for (const child of targets) {
+            const lock = modalBranches.get(child);
+            if (--lock.count === 0) {
+                child.inert = lock.wasInert;
+                modalBranches.delete(child);
+            }
+        }
+        if (--openDialogCount === 0) document.body.style.overflow = originalBodyOverflow;
+    };
+}
+
 function ConfirmationDialogHost() {
     const [acknowledged, setAcknowledged] = useState(null);
     const [request, setRequest] = useState(null);
@@ -184,17 +216,9 @@ function ConfirmationDialogHost() {
         const dialog = dialogRef.current;
         const overlay = dialog.parentElement;
         const app = document.getElementById('app');
-        const inerted = [];
-        if (app && overlay) {
-            for (const child of app.children) {
-                if (child !== overlay) {
-                    inerted.push([child, child.inert]);
-                    child.inert = true;
-                }
-            }
-        }
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+        const unlock = lockModalBackground(app && overlay
+            ? Array.from(app.children).filter(child => child !== overlay)
+            : []);
 
         const focusCancel = () => {
             if (cancelRef.current) cancelRef.current.focus();
@@ -237,8 +261,7 @@ function ConfirmationDialogHost() {
         return () => {
             document.removeEventListener('keydown', onKeyDown, true);
             document.removeEventListener('focusin', onFocusIn, true);
-            document.body.style.overflow = previousOverflow;
-            inerted.forEach(([child, wasInert]) => { child.inert = wasInert; });
+            unlock();
         };
     }, [request]);
 
@@ -286,7 +309,7 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
         const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         const overlay = dialog.parentElement;
         const app = document.getElementById('app');
-        const inerted = [];
+        const targets = [];
         if (app && overlay) {
             // The overlay may be nested inside Settings/Onboarding rather than
             // portalled directly under #app. Inert every sibling along the full
@@ -295,27 +318,20 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
             const accessTargets = dialogOwnsOverlay
                 ? accessControlModalInertTargets(dialog, app)
                 : null;
-            if (accessTargets) {
-                for (const child of accessTargets) {
-                    inerted.push([child, child.inert]);
-                    child.inert = true;
-                }
-            }
+            if (accessTargets) targets.push(...accessTargets);
             let branch = dialogOwnsOverlay ? app : overlay;
             while (branch && branch !== app) {
                 const parent = branch.parentElement;
                 if (!parent) break;
                 for (const child of parent.children) {
                     if (child === branch) continue;
-                    inerted.push([child, child.inert]);
-                    child.inert = true;
+                    targets.push(child);
                 }
                 branch = parent;
             }
         }
 
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+        const unlock = lockModalBackground(targets);
         const focusable = () => Array.from(dialog.querySelectorAll(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         ));
@@ -356,8 +372,7 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
         return () => {
             cancelAnimationFrame(frame);
             document.removeEventListener('keydown', onKeyDown, true);
-            document.body.style.overflow = previousOverflow;
-            inerted.forEach(([child, wasInert]) => { child.inert = wasInert; });
+            unlock();
             if (origin && origin.isConnected) origin.focus();
         };
     }, [active, dialogOwnsOverlay]);
@@ -764,7 +779,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose, onWithdr
     `;
 }
 
-function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onSelectDomain }) {
+function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onSelectDomain, docked }) {
     const [inventory, setInventory] = useState(null);
     const [localProjectionError, setLocalProjectionError] = useState(false);
     const [projectionNotice, setProjectionNotice] = useState(null);
@@ -903,7 +918,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
     }, []);
 
     useEffect(() => {
-        if (!inventory || !panelRef.current) return;
+        if (!inventory || !panelRef.current || docked) return;
         const panel = panelRef.current;
         const stage = panel.parentElement;
         const storageKey = 'sage-brain-domain-panel-layout';
@@ -1009,7 +1024,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             window.removeEventListener('resize', clamp);
             if (observer) observer.disconnect();
         };
-    }, [!!inventory]);
+    }, [!!inventory, docked]);
 
     const toggle = () => {
         const next = !collapsed;
@@ -1082,7 +1097,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             <div class="brain-domain-head-actions">
                 ${!collapsed && html`<button type="button" onClick=${toggleGuide}
                     aria-expanded=${showGuide}>${showGuide ? 'Less' : 'How to read'}</button>`}
-                <button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>
+                ${!docked && html`<button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>`}
                 <button type="button" onClick=${toggle}
                     aria-expanded=${!collapsed}
                     aria-label=${collapsed ? 'Show domain sources' : 'Hide domain sources'}>
@@ -1268,11 +1283,14 @@ function MriView({ sse }) {
     // that independent stats request drive this overlay can cover a verified,
     // already-rendered graph after a transient sidebar refresh failure.
     const memoryViewUnavailable = graphAvailability === 'unavailable';
+    // Preserve the user's floating panel layout for a populated graph. When
+    // there is a central notice, give the inventory its own space alongside it.
+    const docked = mriMode === 'memory' && (memoryViewUnavailable || noLocalMemories);
     const showingMemoryView = mriMode === 'memory';
-    return html`<div class="mri-wrap">
+    return html`<div class=${docked ? 'mri-wrap mri-with-notice' : 'mri-wrap'}>
         <div class="mri-stage" ref=${ref}></div>
         <${BrainDomainInventory} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
-            selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} />
+            selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} docked=${docked} />
         ${showingMemoryView && memoryViewUnavailable && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"
                 headline="Memory view temporarily unavailable"
@@ -1290,7 +1308,7 @@ function MriView({ sse }) {
                 headline=${hasSharedDomains ? 'No memories stored locally' : 'Your brain is empty'}
                 hint=${hasSharedDomains
                     ? `${inventory.sharedDomains.length} shared ${inventory.sharedDomains.length === 1 ? 'domain is' : 'domains are'} available from other SAGE nodes. They remain remote unless you enable Copy.`
-                    : 'No memories to visualize yet. Import an existing export or connect an agent over MCP, and the MRI will render them in 3D.'}
+                    : 'Import a conversation or ask a connected AI tool to remember something. Your memories will appear here.'}
                 actionLabel=${hasSharedDomains ? 'View federation' : 'Import memories'}
                 onAction=${() => { window.location.hash = hasSharedDomains ? '#/federation' : '#/import'; }} />
         </div>`}
@@ -13978,7 +13996,6 @@ ${runCommand}`;
                         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0;">
                             <div class="settings-row" style="margin:0;"><span class="label">tunnel-client</span><span class="value">${installed ? 'Installed' : 'Missing'}</span></div>
                             <div class="settings-row" style="margin:0;"><span class="label">Daemon</span><span class="value" style="color:${running ? 'var(--accent)' : 'var(--text-muted)'}">${running ? 'Running' : 'Stopped'}</span></div>
-                            <div class="settings-row" style="margin:0;"><span class="label">Admin UI</span><span class="value">${status.ui_url || 'http://127.0.0.1:8081/ui'}</span></div>
                             <div class="settings-row" style="margin:0;"><span class="label">Profile</span><span class="value">${status.profile_path || cleanProfile}</span></div>
                         </div>
                     `}
@@ -13989,8 +14006,11 @@ ${runCommand}`;
                             ${busy === 'setup' ? 'Setting up...' : (running ? 'Tunnel running' : 'Set up and start tunnel')}
                         </button>
                         ${running && html`<button class="btn" onClick=${stopTunnel} disabled=${!!busy}>${busy === 'stop' ? 'Stopping...' : 'Stop'}</button>`}
-                        ${running && html`<a class="btn" href=${status.ui_url || 'http://127.0.0.1:8081/ui'} target="_blank" rel="noopener">Open tunnel status →</a>`}
                     </div>
+                    ${running && html`
+                        <p>To check the tunnel, paste this address into your browser on this computer.</p>
+                        <${ChatGPTCopyField} label="Tunnel status address" value=${status.ui_url || 'http://127.0.0.1:8081/ui'} />
+                    `}
 
 					<h3 style="margin:18px 0 8px;">3. Select the tunnel in ChatGPT Work</h3>
                     <p style="color:var(--text-dim);margin-top:0;">
@@ -14422,13 +14442,18 @@ function RemoteAccessWizard({ agents, onClose, target }) {
 // "paste into ChatGPT" card.
 function ChatGPTCopyField({ label, value, sensitive, multiline }) {
     const [copied, setCopied] = useState(false);
+    const [copyBlocked, setCopyBlocked] = useState(false);
     const [revealed, setRevealed] = useState(!sensitive);
     const onCopy = async () => {
         try {
             await navigator.clipboard.writeText(value);
+            setCopyBlocked(false);
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
-        } catch (e) { /* clipboard blocked */ }
+        } catch {
+            setCopied(false);
+            setCopyBlocked(true);
+        }
     };
     const display = sensitive && !revealed ? '•'.repeat(Math.min(value.length, 24)) : value;
     return html`
@@ -14439,8 +14464,9 @@ function ChatGPTCopyField({ label, value, sensitive, multiline }) {
                 : html`<code style="background:var(--bg-elev);padding:6px 8px;border-radius:3px;font-size:12px;word-break:break-all;">${display}</code>`}
             <div style="display:flex;gap:4px;">
                 ${sensitive && html`<button class="btn" style="padding:4px 8px;font-size:11px;" onClick=${() => setRevealed(!revealed)}>${revealed ? 'Hide' : 'Show'}</button>`}
-                <button class="btn" style="padding:4px 8px;font-size:11px;" onClick=${onCopy}>${copied ? 'Copied!' : 'Copy'}</button>
+                <button class="btn" style="padding:4px 8px;font-size:11px;" aria-label=${(copied ? 'Copied ' : 'Copy ') + label} onClick=${onCopy}>${copied ? 'Copied!' : 'Copy'}</button>
             </div>
+            ${copyBlocked && html`<span role="status" style="grid-column:1/-1">Clipboard unavailable. ${sensitive && !revealed ? 'Choose Show, then select the value and copy it manually.' : 'Select the value and copy it manually.'}</span>`}
         </div>
     `;
 }
@@ -15451,7 +15477,7 @@ function RemoveConfirmModal({ agent, onConfirm, onCancel }) {
 // memory, ConnectToolModal for wiring an AI tool) instead of duplicating them.
 // Closing it at ANY point marks onboarding done so it never nags; the Settings
 // entry is the way back in.
-function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
+function OnboardingWizard({ onClose, onNavigate, onOpenGuide, reviewing }) {
     const [step, setStep] = useState(0); // 0 create-or-join | 1 memory | 2 connect | 3 privacy | 4 recovery | 5 done
     const [emb, setEmb] = useState(null);
     const [ledgerStatus, setLedgerStatus] = useState(null);
@@ -15463,7 +15489,7 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
     const [showChatGPT, setShowChatGPT] = useState(false);
     const [showJoinNetwork, setShowJoinNetwork] = useState(false);
     const [showLedgerSetup, setShowLedgerSetup] = useState(false);
-    const [privacyChoice, setPrivacyChoice] = useState('private');
+    const [offerSharingReview, setOfferSharingReview] = useState(false);
 
     const refreshEmb = () => embeddingsStatus().then(setEmb).catch(() => setEmb(null));
     const refreshAgents = () => fetchAgents().then(d => setAgents(d.agents || [])).catch(() => {});
@@ -15475,9 +15501,17 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
 
     const semantic = !!(emb && emb.is_semantic);
     const ollamaUp = !!(emb && emb.ollama_running);
-    const titles = ['How do you want to start?', 'Smart search', 'Connect an AI tool', 'Private or shared?', 'Protect and recover', "You're set"];
+    const titles = ['How do you want to start?', 'Smart search', 'Connect an AI tool', 'Review sharing?', 'Protect and recover', "You're set"];
     const childOpen = showEmbedSetup || showRerankSetup || showConnect || showChatGPT || showJoinNetwork || showLedgerSetup;
     const dialogRef = useModalDialog(finish, !childOpen);
+    // Changing steps removes the focused button. Keep Escape and Tab in the
+    // dialog, announce its new title and start at the top on short screens.
+    useLayoutEffect(() => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        dialog.scrollTop = 0;
+        dialog.focus({ preventScroll: true });
+    }, [step]);
 
     // Keep exactly one modal in the accessibility tree and tab order. Each
     // child reuses the real setup surface and returns here when it closes.
@@ -15512,12 +15546,16 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${step === 0 && html`
-                        <p style="margin-top:0;color:var(--text-dim);">This computer can keep its own private SAGE, or join a SAGE network that already exists.</p>
+                        <p style="margin-top:0;color:var(--text-dim);">${reviewing
+                            ? 'You can review this SAGE or join another network. Running setup again does not reset sharing.'
+                            : 'This computer can keep its own private SAGE, or join a SAGE network that already exists.'}</p>
                         <div class="onboarding-choices">
                             <button class="connect-card onboarding-choice" onClick=${() => setStep(1)}>
                                 <span class="connect-card-icon" aria-hidden="true">🧠</span>
-                                <span class="onboarding-choice-title">Start my own SAGE</span>
-                                <span class="onboarding-choice-copy">Set up private memory on this computer. Nothing is shared unless you choose who can access it.</span>
+                                <span class="onboarding-choice-title">${reviewing ? 'Review this SAGE' : 'Start my own SAGE'}</span>
+                                <span class="onboarding-choice-copy">${reviewing
+                                    ? 'Check smart search, connected tools, sharing and recovery.'
+                                    : 'A new SAGE starts private. Nothing is shared unless you choose who can access it.'}</span>
                             </button>
                             <button class="connect-card onboarding-choice" onClick=${() => setShowJoinNetwork(true)}>
                                 <span class="connect-card-icon" aria-hidden="true">🔗</span>
@@ -15570,27 +15608,25 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
                         </div>
                     `}
                     ${step === 3 && html`
-                        <p style="margin-top:0;color:var(--text-dim);">SAGE starts private. Connecting an AI tool on this computer does not share your memories with another SAGE.</p>
-                        <div class="onboarding-choices onboarding-privacy-choices" role="group" aria-label="Choose whether to share with another SAGE">
-                            <button class="connect-card onboarding-choice ${privacyChoice === 'private' ? 'selected' : ''}"
-                                aria-pressed=${privacyChoice === 'private'} onClick=${() => setPrivacyChoice('private')}>
-                                <span class="connect-card-icon" aria-hidden="true">🔒</span>
-                                <span class="onboarding-choice-title">Keep this SAGE private</span>
-                                <span class="onboarding-choice-copy">No other SAGE can see anything. You can set up sharing later without redoing this setup.</span>
-                                <span class="onboarding-choice-status">${privacyChoice === 'private' ? 'Selected · nothing will be shared' : 'Choose private'}</span>
+                        <p style="margin-top:0;color:var(--text-dim);">This step does not change anyone’s access. Existing sharing stays in place. To check or remove access, open Federation.</p>
+                        <div class="onboarding-choices" role="group" aria-label="Sharing options after setup">
+                            <button class="connect-card onboarding-choice ${!offerSharingReview ? 'selected' : ''}"
+                                aria-pressed=${!offerSharingReview} onClick=${() => setOfferSharingReview(false)}>
+                                <span class="onboarding-choice-title">Skip sharing setup</span>
+                                <span class="onboarding-choice-copy">Continue without opening Federation. You can review sharing later.</span>
+                                <span class="onboarding-choice-status">${!offerSharingReview ? 'Selected' : 'Skip'}</span>
                             </button>
-                            <button class="connect-card onboarding-choice ${privacyChoice === 'share' ? 'selected' : ''}"
-                                aria-pressed=${privacyChoice === 'share'} onClick=${() => setPrivacyChoice('share')}>
-                                <span class="connect-card-icon" aria-hidden="true">🤝</span>
-                                <span class="onboarding-choice-title">Share with another SAGE</span>
-                                <span class="onboarding-choice-copy">First pair with someone you trust, then choose the existing topics they can access. Pairing alone shares nothing.</span>
-                                <span class="onboarding-choice-status">${privacyChoice === 'share' ? 'Selected · you choose people and topics next' : 'Choose sharing'}</span>
+                            <button class="connect-card onboarding-choice ${offerSharingReview ? 'selected' : ''}"
+                                aria-pressed=${offerSharingReview} onClick=${() => setOfferSharingReview(true)}>
+                                <span class="onboarding-choice-title">Review sharing after setup</span>
+                                <span class="onboarding-choice-copy">Show a shortcut to Federation on the last step. Pairing alone shares nothing.</span>
+                                <span class="onboarding-choice-status">${offerSharingReview ? 'Selected' : 'Show shortcut'}</span>
                             </button>
                         </div>
                         <div class="onboarding-safety-note">Sharing works like a shared folder: the owner chooses who gets access and what they can use. You can remove access later without deleting the trusted connection.</div>
                         <div style="display:flex;gap:8px;justify-content:space-between;margin-top:20px;">
                             <button class="btn" onClick=${() => setStep(2)}>Back</button>
-                            <button class="btn btn-primary" onClick=${() => setStep(4)}>${privacyChoice === 'share' ? 'Continue' : 'Keep private & continue'}</button>
+                            <button class="btn btn-primary" onClick=${() => setStep(4)}>Continue</button>
                         </div>
                     `}
                     ${step === 4 && html`
@@ -15632,10 +15668,10 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
                         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap;">
                             <button class="btn" onClick=${() => { finish(); if (onNavigate) onNavigate('import'); }}>Import conversations</button>
                             <button class="btn" onClick=${() => { finish(); if (onOpenGuide) onOpenGuide('getting-started'); }}>Open the guide</button>
-                            ${privacyChoice === 'share'
+                            ${offerSharingReview
                                 ? html`
                                     <button class="btn" onClick=${finish}>Finish setup</button>
-                                    <button class="btn btn-primary" onClick=${() => { finish(); if (onNavigate) onNavigate('federation'); }}>Set up sharing</button>
+                                    <button class="btn btn-primary" onClick=${() => { finish(); if (onNavigate) onNavigate('federation'); }}>Review sharing in Federation</button>
                                 `
                                 : html`<button class="btn btn-primary" onClick=${finish}>Finish</button>`}
                         </div>
@@ -16399,9 +16435,15 @@ function App() {
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
     const [sseConnected, setSseConnected] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
-    // null while checking first run: don't start a WebGL scene behind setup
-    // or briefly mount Home before a direct Explorer route takes effect.
+    // null while checking, false when dismissed, 'first' or 'review' while open.
+    // Don't start a WebGL scene behind setup or a direct Explorer route.
     const [showOnboarding, setShowOnboarding] = useState(null);
+    const manualSetup = useRef(false);
+    const reviewSetup = () => {
+        // A delayed first-run check must not replace or reopen this review.
+        manualSetup.current = true;
+        setShowOnboarding('review');
+    };
     const [settingsTabRequest, setSettingsTabRequest] = useState({ tab: null, nonce: 0 });
     // Header badge version: prefer the running node's build version (from health)
     // over the hardcoded product constant, trimmed to base semver, so it never
@@ -16565,11 +16607,15 @@ function App() {
         if (authState !== 'ready') return;
         // A slow or unavailable setup endpoint must not block Home. A late
         // response can still open setup; never close an already-open wizard.
-        const releaseHome = () => setShowOnboarding(current => current ?? false);
+        let cancelled = false;
+        const releaseHome = () => {
+            if (!cancelled) setShowOnboarding(current => current ?? false);
+        };
         const deadline = setTimeout(releaseHome, 500);
         (async () => {
             try {
                 const ob = await fetchOnboarding();
+                if (cancelled || manualSetup.current) return;
                 if (!ob.done) {
                     // Tri-state freshness: null = stats unreadable this load.
                     // Only DECIDE (show wizard / mark done) on a positive
@@ -16580,7 +16626,7 @@ function App() {
                         const s = await fetchStats();
                         if (typeof s.total_memories === 'number') fresh = s.total_memories === 0;
                     } catch (e) {}
-                    if (fresh === null) return; // decide on the next load
+                    if (cancelled || manualSetup.current || fresh === null) return;
                     if (fresh) {
                         // The wizard replaces the guide auto-open on fresh nodes
                         // (its last step offers the guide instead). Latch done
@@ -16589,12 +16635,13 @@ function App() {
                         // (review MED). Settings > Run setup ignores the flag.
                         try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
                         saveOnboarding(true).catch(() => {});
-                        setShowOnboarding(true);
+                        setShowOnboarding('first');
                         return;
                     }
                     saveOnboarding(true).catch(() => {}); // lived-in node: never nag
                 }
             } catch (e) { /* endpoint missing (old binary): fall through to the guide */ }
+            if (cancelled || manualSetup.current) return;
             let dismissed = false;
             try { dismissed = localStorage.getItem('sage-help-dismissed') === '1'; } catch (e) {}
             if (dismissed) return;
@@ -16604,7 +16651,10 @@ function App() {
             clearTimeout(deadline);
             releaseHome();
         });
-        return () => clearTimeout(deadline);
+        return () => {
+            cancelled = true;
+            clearTimeout(deadline);
+        };
     }, [authState]);
 
     // Auto-lock after 30 minutes of inactivity when encrypted.
@@ -16786,7 +16836,7 @@ function App() {
         <${SmartTooltipLayer} />
         <${ToastContainer} />
         <${ReembedBanner} />
-        ${showOnboarding && html`<${OnboardingWizard} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
+        ${showOnboarding && html`<${OnboardingWizard} reviewing=${showOnboarding === 'review'} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
         ${compactMenu ? html`
             <dialog ref=${menuRef} class="mx-nav" aria-label="Navigation"
                 onClickCapture=${event => {
@@ -16860,7 +16910,7 @@ function App() {
             ${page === 'network' && html`<${NetworkPage} key=${`network-route-${hashRouteRevision}`} navigateReview=${hash => hashNavigatorRef.current.navigate(hash)} sse=${sseRef.current} />`}
             ${page === 'access' && html`<${NetworkPage} key=${`access-route-${hashRouteRevision}`} sse=${sseRef.current} accessMode=${true} />`}
             ${page === 'federation' && html`<${FederationPage} sse=${sseRef.current} />`}
-            ${page === 'settings' && html`<${SettingsPage} onRunSetup=${() => setShowOnboarding(true)} requestedTab=${settingsTabRequest} />`}
+            ${page === 'settings' && html`<${SettingsPage} onRunSetup=${reviewSetup} requestedTab=${settingsTabRequest} />`}
         </main>
         ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
     </${TooltipsContext.Provider}>`;
