@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/l33tdawg/sage/internal/tx"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -1426,39 +1427,12 @@ func extractBinaryFromTarGz(reader io.Reader, binaryName string) (string, error)
 	return "", fmt.Errorf("binary %q not found in archive", binaryName)
 }
 
-// semverGreater returns true if version a is strictly greater than version b.
-// Handles versions like "3.6.0", "3.10.0", "3.6.0-rc1" (pre-release ignored).
+// A stable release must supersede a beta of the same version. Ignore build
+// metadata and never suggest an update based on an unparseable version.
 func semverGreater(a, b string) bool {
-	aParts := parseSemver(a)
-	bParts := parseSemver(b)
-	for i := 0; i < 3; i++ {
-		if aParts[i] > bParts[i] {
-			return true
-		}
-		if aParts[i] < bParts[i] {
-			return false
-		}
-	}
-	return false // equal
-}
-
-// parseSemver extracts [major, minor, patch] from a version string.
-// Strips any pre-release suffix (e.g., "3.6.0-rc1" -> [3, 6, 0]).
-func parseSemver(v string) [3]int {
-	v = strings.TrimPrefix(v, "v")
-	// Strip pre-release suffix
-	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
-		v = v[:idx]
-	}
-	parts := strings.SplitN(v, ".", 3)
-	var result [3]int
-	for i := 0; i < 3 && i < len(parts); i++ {
-		n, err := strconv.Atoi(parts[i])
-		if err == nil {
-			result[i] = n
-		}
-	}
-	return result
+	a = "v" + strings.TrimPrefix(a, "v")
+	b = "v" + strings.TrimPrefix(b, "v")
+	return semver.IsValid(a) && semver.IsValid(b) && semver.Compare(a, b) > 0
 }
 
 // fetchChecksumForAsset downloads checksums.txt and returns the SHA-256 checksum

@@ -36,8 +36,15 @@ func TestSemverGreater(t *testing.T) {
 		{"1.0.0", "0.99.0", true},
 		{"3.7.0", "3.6.0", true},     // the real scenario: latest > current
 		{"3.5.0", "3.5.0", false},    // same version
-		{"dev", "3.6.0", false},      // dev parses as 0.0.0
-		{"3.6.0-rc1", "3.5.0", true}, // pre-release suffix stripped
+		{"dev", "3.6.0", false},
+		{"3.6.0-rc1", "3.5.0", true},
+		{"v12.0.0", "12.0.0-beta.2", true},
+		{"12.0.0-beta.2", "v12.0.0", false},
+		{"12.0.0-beta.10", "12.0.0-beta.2", true},
+		{"v12.0.0+build.7", "12.0.0+build.2", false},
+		{"12.0.0", "dev", false},
+		{"12.0.0", "", false},
+		{"1.0.0", "1.0", false},
 	}
 
 	for _, tt := range tests {
@@ -674,28 +681,6 @@ func mustReadFile(t *testing.T, path string) []byte {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	return data
-}
-
-func TestParseSemver(t *testing.T) {
-	tests := []struct {
-		input string
-		want  [3]int
-	}{
-		{"3.6.0", [3]int{3, 6, 0}},
-		{"v3.6.0", [3]int{3, 6, 0}},
-		{"3.10.1", [3]int{3, 10, 1}},
-		{"3.6.0-rc1", [3]int{3, 6, 0}},
-		{"3.6.0+build123", [3]int{3, 6, 0}},
-		{"dev", [3]int{0, 0, 0}},
-		{"1.0", [3]int{1, 0, 0}},
-		{"", [3]int{0, 0, 0}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			assert.Equal(t, tt.want, parseSemver(tt.input))
-		})
-	}
 }
 
 func TestFindAssetName(t *testing.T) {
