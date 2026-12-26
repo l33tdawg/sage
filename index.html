@@ -796,7 +796,7 @@ footer a:hover { text-decoration: underline; }
 }
 </style>
 <link rel="preload" as="image" href="assets/sage-neural-hero.jpg">
-<link rel="stylesheet" href="brand.css?v=20261003-trails">
+<link rel="stylesheet" href="brand.css?v=20261226-mac">
 <link rel="canonical" href="https://l33tdawg.github.io/sage/">
 <meta property="og:site_name" content="SAGE">
 <meta property="og:image:type" content="image/jpeg">
@@ -994,7 +994,8 @@ footer a:hover { text-decoration: underline; }
           <span class="cta-count" id="minds-freed"><strong id="download-count" data-count="31950" data-updated-at="2026-12-26T18:20:09.635Z">31,950</strong><span>package downloads</span></span>
         </div>
         <div class="download-badges">
-          <a href="https://github.com/l33tdawg/sage/releases/latest/download/SAGE-macOS-arm64.dmg" class="badge-link">macOS</a>
+          <a href="https://github.com/l33tdawg/sage/releases/latest/download/SAGE-macOS-arm64.dmg" class="badge-link">Mac (Apple Silicon)</a>
+          <a href="https://github.com/l33tdawg/sage/releases/download/v11.26.8/SAGE-v11.26.8-macOS-x86_64.dmg" class="badge-link">Intel Mac (v11)</a>
           <a href="https://github.com/l33tdawg/sage/releases/latest/download/SAGE-Windows-Setup.exe" class="badge-link">Windows</a>
           <a href="https://github.com/l33tdawg/sage/releases/latest/download/sage-gui-linux-amd64.tar.gz" class="badge-link">Linux</a>
         </div>
@@ -1002,6 +1003,17 @@ footer a:hover { text-decoration: underline; }
       </div>
     </div>
   </section>
+
+  <aside class="container mac-preview" aria-labelledby="beta-heading">
+    <div>
+      <h2 id="beta-heading">SAGE v12 for Mac <span>In testing</span></h2>
+      <p>The new CEREBRUM window brings memory sources and task handoffs together on Apple Silicon Macs running macOS 26 or later.</p>
+      <p>Use the stable v11 download above. We’ve paused new beta installs because Beta 2 can freeze after setup.</p>
+    </div>
+    <div class="mac-preview-links">
+      <a href="connect.html?mac=v12#client-guides">Connect an existing v12 installation &rarr;</a>
+    </div>
+  </aside>
 
   <section class="brand-section" aria-labelledby="governance-heading">
     <div class="container brand-benefit-layout">
@@ -1305,7 +1317,7 @@ footer a:hover { text-decoration: underline; }
       </div>
 
       <div style="text-align:center;margin-top:40px;" class="reveal">
-        <a href="connect.html" class="btn-secondary">Interactive Setup Wizard &rarr;</a>
+        <a href="connect.html" class="btn-secondary">Choose a connection guide &rarr;</a>
       </div>
 
       <!-- ChatGPT note -->
@@ -1313,7 +1325,7 @@ footer a:hover { text-decoration: underline; }
         <div class="reveal" style="text-align:center;">
           <div class="section-tag">ChatGPT</div>
           <h2>Connecting ChatGPT</h2>
-          <p class="section-desc" style="margin:0 auto 32px;">MCP-native tools connect locally. ChatGPT uses a separate OAuth connector path, so SAGE includes a guided setup flow for the tunnel, OAuth exchange, and token issuance. A browser-extension path is available for users who prefer not to expose SAGE over a tunnel.</p>
+          <p class="section-desc" style="margin:0 auto 32px;">For Codex in the ChatGPT desktop app, choose the local connection on this computer. For ChatGPT Work, use the SAGE plugin with a Secure MCP Tunnel. Neither path requires a public SAGE address.</p>
         </div>
         <div style="text-align:center;" class="reveal">
           <a href="connect.html#chatgpt" class="btn-secondary">ChatGPT setup instructions &rarr;</a>

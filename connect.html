@@ -178,30 +178,18 @@ body {
   transition: all 0.2s;
 }
 .tab:hover { color: var(--text); }
+.mac-layout { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; margin:24px 0; font-size:.9rem; scroll-margin-top:130px; }
+.mac-layout select { color:#f6f3ff; background:#170f27; border:1px solid #756293; border-radius:7px; padding:9px 12px; font:inherit; }
+.mac-layout p { margin:0; flex-basis:100%; color:#c2b4dc; font-size:.86rem; }
+.mac-layout .entry { color:var(--bright); font-size:.95rem; }
+.mac-layout code { color:var(--teal); font-size:.84rem; user-select:all; }
+.manual { margin:14px 0 0 38px; }
+.manual summary { cursor:pointer; color:#c4b5fd; font-weight:500; }
+.manual p, .manual pre, .manual .info-box { margin-left:0; }
 .tab.active {
   color: var(--accent);
   border-bottom-color: var(--accent);
 }
-.tab-badge {
-  display: inline-block;
-  font-size: 0.65rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  margin-left: 6px;
-  vertical-align: middle;
-}
-.tab-badge.popular {
-  background: rgba(167,139,250,0.2);
-  color: var(--accent);
-}
-.tab-badge.new {
-  background: rgba(34,197,94,0.15);
-  color: var(--green);
-}
-
 .tab-content { display: none; padding: 32px 0; }
 .tab-content.active { display: block; }
 
@@ -245,12 +233,14 @@ pre {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 20px 24px;
+  padding: 46px 16px 16px;
   margin: 12px 0 0 38px;
   overflow-x: auto;
   position: relative;
 }
 pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: 0.85rem;
   color: var(--text);
@@ -356,8 +346,9 @@ p code, li code {
 @media (max-width: 640px) {
   .hero h1 { font-size: 1.6rem; }
   .tab { padding: 10px 14px; font-size: 0.85rem; }
-  pre { margin-left: 0; }
-  .step p, .step ul { margin-left: 0; }
+  pre, .manual { margin-left: 0; }
+  .step p { margin-left: 0; }
+  .step ul { margin-left: 20px; }
   .info-box { margin-left: 0; }
   .overview { gap: 24px; }
   .check-badge { flex-direction: column; text-align: center; }
@@ -374,7 +365,7 @@ p code, li code {
 <body class="brand-document brand-connect">
 
 <a class="skip-link" href="#main">Skip to content</a>
-<header class="brand-site-header"><div class="container brand-header-inner"><a href="./" class="brand-site-logo" aria-label="SAGE home"><img src="assets/sage-wordmark.svg" width="531" height="110" alt="SAGE"></a><nav class="brand-site-nav" aria-label="Site"><a href="./" class="document-home">Home</a><a href="./#get-started">Get started</a><a href="./#developers">Developers</a><a href="privacy.html">Privacy</a><a class="document-download" href="https://github.com/l33tdawg/sage/releases/latest">Download</a></nav></div></header>
+<header class="brand-site-header"><div class="container brand-header-inner"><a href="./" class="brand-site-logo" aria-label="SAGE home"><img src="assets/sage-wordmark.svg" width="531" height="110" alt="SAGE"></a><nav class="brand-site-nav" aria-label="Site"><a href="./" class="document-home">Home</a><a href="./#get-started">Get started</a><a href="./#developers">Developers</a><a href="privacy.html">Privacy</a><a class="document-download" href="https://github.com/l33tdawg/sage/releases/latest">Download stable</a></nav></div></header>
 
 <main class="container" id="main" tabindex="-1">
   <section class="hero document-hero" aria-labelledby="page-heading">
@@ -382,7 +373,7 @@ p code, li code {
     <h1 id="page-heading">One memory.<br>The tools you already use.</h1>
     <p>Connect your MCP-capable AI client to SAGE. Choose your tool, add its configuration, and let your agent record useful project context for later sessions.</p>
     <span class="hero-note"><strong>MCP</strong> is the protocol your AI client uses to call SAGE memory tools.</span>
-    <div class="document-actions"><a class="btn-primary" href="https://github.com/l33tdawg/sage/releases/latest">Download SAGE</a><a href="#client-guides">Choose your client &darr;</a></div>
+    <div class="document-actions"><a class="btn-primary" href="https://github.com/l33tdawg/sage/releases/latest">Download stable SAGE</a><a href="#client-guides">Choose your client &darr;</a></div>
   </section>
 
   <!-- Quick visual overview -->
@@ -398,77 +389,71 @@ p code, li code {
       <div class="overview-icon">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--teal)" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6m-6 3h4m-6 3h6"/></svg>
       </div>
-      <div class="overview-label">Paste Config</div>
-      <div class="overview-desc">One JSON snippet</div>
+      <div class="overview-label">Connect</div>
+      <div class="overview-desc">Choose your AI tool in SAGE</div>
     </div>
     <div class="overview-step">
       <div class="overview-icon">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="2"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"/><line x1="10" y1="22" x2="14" y2="22"/></svg>
       </div>
-      <div class="overview-label">Activate</div>
-      <div class="overview-desc">Record and recall useful context</div>
+      <div class="overview-label">Verify</div>
+      <div class="overview-desc">Check the agent identity</div>
     </div>
   </div>
 
   <!-- Prerequisite check -->
   <div class="check-badge">
     <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
-    <p><strong>Before you start:</strong> Open SAGE and complete setup. Check that CEREBRUM loads at <code>http://localhost:8080/ui/</code>, and keep the node running while you connect your client.</p>
+    <p><strong>Before you start:</strong> Complete setup and keep SAGE running. For a local client, open SAGE on the same computer. No public address or firewall change is needed.</p>
   </div>
 
   <!-- Provider Tabs -->
-  <div class="tabs" id="client-guides" aria-label="Client guides">
-    <button class="tab active" onclick="showTab('claude-desktop', this)">Claude Desktop <span class="tab-badge popular">Popular</span></button>
-    <button class="tab" onclick="showTab('claude-code', this)">Claude Code</button>
-    <button class="tab" onclick="showTab('other', this)">Other MCP Clients <span class="tab-badge new">MCP</span></button>
-    <button class="tab" onclick="showTab('chatgpt', this)">ChatGPT</button>
+  <div class="mac-layout" id="client-guides">
+    <label for="mac-version">Installed Mac app</label>
+    <select id="mac-version" aria-describedby="mac-path-help">
+      <option value="v11">v11 · Tray app</option>
+      <option value="v12">v12 beta · Native window</option>
+    </select>
+    <p class="entry">In CEREBRUM, open <strong data-v11>Agents &rarr; Connect an AI tool</strong><strong data-v12 hidden>Memory explorer &rarr; Connect agent</strong>. Then follow the steps for your client below.</p>
+    <p id="mac-path-help">Upgrading? If your command still points into the old Mac app, change it to <code data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</code>. Keep the arguments, environment and agent identity. Restart your client.</p>
+  </div>
+  <div class="tabs" role="group" aria-label="Client guides">
+    <button class="tab active" aria-controls="claude-desktop" aria-pressed="true">Claude Desktop</button>
+    <button class="tab" aria-controls="claude-code" aria-pressed="false">Claude Code</button>
+    <button class="tab" aria-controls="codex" aria-pressed="false">Codex</button>
+    <button class="tab" aria-controls="chatgpt" aria-pressed="false">ChatGPT</button>
+    <button class="tab" aria-controls="other" aria-pressed="false">Other MCP clients</button>
   </div>
 
   <!-- ========== Claude Desktop ========== -->
   <div id="claude-desktop" class="tab-content active">
     <div class="step">
       <span class="step-num">1</span>
-      <h3>Open MCP settings</h3>
-      <p>In Claude Desktop: <strong>Settings</strong> &rarr; <strong>Developer</strong> &rarr; <strong>Edit Config</strong>.</p>
-      <p>This opens a JSON file called <code>claude_desktop_config.json</code>.</p>
-    </div>
-
-    <div class="step">
-      <span class="step-num">2</span>
-      <h3>Paste the SAGE config</h3>
-      <p>Add this to the file (replace the entire contents if it's empty):</p>
-      <pre><code>{
+      <h3>Connect Claude Desktop</h3>
+      <p>Choose <strong>On this computer &rarr; Claude Desktop</strong>, then <strong>Connect Claude Desktop</strong>. SAGE updates <code>claude_desktop_config.json</code> for this account. Check the list of changed files.</p>
+      <details class="manual">
+        <summary>Manual setup instead: Claude Desktop JSON</summary>
+        <p>For a new connection to the default local node, open <strong>Settings &rarr; Developer &rarr; Edit Config</strong> in Claude Desktop. If you already have other servers, add only the <code>sage</code> entry under <code>mcpServers</code>.</p>
+        <pre><code>{
   "mcpServers": {
     "sage": {
-      "command": "/Applications/SAGE.app/Contents/MacOS/sage-gui",
+      "command": "<span data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</span>",
       "args": ["mcp"],
       "env": {
         "SAGE_HOME": "~/.sage",
-        "SAGE_PROVIDER": "claude-desktop"
+        "SAGE_PROVIDER": "claude-desktop",
+        "SAGE_IDENTITY_PATH": "~/.sage/agents/global-claude-desktop/agent.key"
       }
     }
   }
 }</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-      <div class="info-box warn" style="margin-top:12px;">
-        <strong>Windows?</strong> Change the command to:<br>
-        <code>"command": "C:\\Program Files\\SAGE\\sage-gui.exe"</code>
-      </div>
+        <p>For a default Windows install, use <code>"command": "C:\\Program Files\\SAGE\\sage-gui.exe"</code>.</p>
+      </details>
     </div>
-
     <div class="step">
-      <span class="step-num">3</span>
+      <span class="step-num">2</span>
       <h3>Restart Claude Desktop</h3>
-      <p>Quit and reopen Claude Desktop. You should see a tools icon (hammer) in the chat. Click it to verify SAGE tools are listed.</p>
-    </div>
-
-    <div class="step">
-      <span class="step-num">4</span>
-      <h3>Initialize memory</h3>
-      <p>Start a new conversation and type:</p>
-      <pre><code>Initialize your SAGE memory.</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-      <div class="info-box success" style="margin-top:12px;">
-        <strong>Connected.</strong> Your agent can record useful project context and recall it in later sessions. Follow the memory instructions returned by SAGE and review what it keeps in CEREBRUM.
-      </div>
+      <p>Quit and reopen Claude Desktop. Start a new chat and check for the SAGE tools.</p>
     </div>
   </div>
 
@@ -476,184 +461,104 @@ p code, li code {
   <div id="claude-code" class="tab-content">
     <div class="step">
       <span class="step-num">1</span>
-      <h3>Run the installer in your project</h3>
-      <p>Open a terminal in your project directory and run:</p>
-      <pre><code># macOS (DMG install):
-/Applications/SAGE.app/Contents/MacOS/sage-gui mcp install
-
-# Built from source / Linux:
-sage-gui mcp install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-      <p>This creates a <code>.mcp.json</code> in your project, installs Claude Code hooks for reliable memory persistence, and sets up tool permissions automatically.</p>
-      <div class="info-box">
-        <strong>Tip:</strong> Run this in each project where you want SAGE memory. Each project gets its own agent identity with isolated permissions.
-      </div>
+      <h3>Connect one project</h3>
+      <p>Choose <strong>On this computer &rarr; Claude Code</strong>. Enter the full path to your project folder and select <strong>Connect Claude Code</strong>. SAGE adds its server to <code>.mcp.json</code> and tries to install hooks and update <code>CLAUDE.md</code>.</p>
+      <details class="manual">
+        <summary>Terminal alternative: install in this project</summary>
+        <p>In the project folder, not in your home directory, run this command for the selected Mac app:</p>
+        <pre><code><span data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</span> mcp install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+        <p>If <code>sage-gui</code> is already on your PATH, use:</p>
+        <pre><code>sage-gui mcp install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+      </details>
     </div>
-
     <div class="step">
       <span class="step-num">2</span>
-      <h3>Start a new session</h3>
-      <p>Close and reopen Claude Code (or start a new terminal session). SAGE tools will appear automatically.</p>
+      <h3>Start a new Claude Code session</h3>
+      <p>Open the same project in Claude Code. Review the project configuration before enabling the SAGE server.</p>
     </div>
+  </div>
 
+  <!-- ========== Codex ========== -->
+  <div id="codex" class="tab-content">
     <div class="step">
-      <span class="step-num">4</span>
-      <h3>Initialize memory</h3>
-      <p>Tell Claude:</p>
-      <pre><code>Initialize your SAGE memory.</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-      <div class="info-box success" style="margin-top:12px;">
-        <strong>Done.</strong> Claude Code will now build persistent memory across coding sessions: debugging insights, project context, preferences.
-      </div>
-      <div class="info-box" style="margin-top:12px;">
-        <strong>Tip:</strong> Add a <code>CLAUDE.md</code> instruction to call <code>sage_inception</code> when a new session begins and follow the memory mode it returns. Keep those instructions with your project so later sessions can find them.
-      </div>
+      <span class="step-num">1</span>
+      <h3>Choose where to use Codex</h3>
+      <p>Choose <strong>On this computer</strong>, then pick the setup you need:</p>
+      <ul>
+        <li><strong>Codex project</strong>: enter the full project folder path, then select <strong>Connect Codex project</strong>. SAGE updates the project’s <code>.codex/config.toml</code> and hooks, and tries to update <code>AGENTS.md</code>.</li>
+        <li><strong>ChatGPT desktop — Codex</strong>: select <strong>Connect ChatGPT desktop — Codex</strong> for Codex mode in the desktop app. This updates <code>~/.codex/config.toml</code>, shared with the CLI and IDE extension.</li>
+      </ul>
+      <details class="manual">
+        <summary>Terminal alternative for a Codex project</summary>
+        <p>From the project folder, not your home directory, run:</p>
+        <pre><code><span data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</span> codex install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+        <p>If <code>sage-gui</code> is on your PATH, use <code>sage-gui codex install</code>.</p>
+      </details>
+    </div>
+    <div class="step">
+      <span class="step-num">2</span>
+      <h3>Start a new task</h3>
+      <p>Check the files SAGE updated. Restart Codex in the project, or restart ChatGPT and select Codex. Neither setup needs a tunnel.</p>
     </div>
   </div>
 
   <!-- ========== ChatGPT ========== -->
   <div id="chatgpt" class="tab-content">
-
-    <div class="info-box" style="margin-left:0;margin-bottom:24px;">
-      <strong>ChatGPT works differently from native-MCP clients.</strong> Where Claude, Cursor, and Cline accept a JSON snippet pointing at a local <code>sage-gui mcp</code> binary, ChatGPT&rsquo;s MCP connector requires an HTTPS-reachable endpoint and OAuth 2.0 authentication. SAGE ships built-in support for both, plus a guided setup wizard inside CEREBRUM.
-    </div>
-
-    <hr class="section-divider">
-
-    <h3 style="color:var(--bright);margin-bottom:16px;font-size:1.1rem;">Option A: OAuth Connector via the CEREBRUM Wizard (recommended)</h3>
-
-    <div class="info-box success" style="margin-left:0;margin-bottom:24px;">
-      <strong>Recommended for users with a domain on Cloudflare.</strong> The wizard handles tunnel creation, OAuth wiring, and bearer minting in six clicks. ChatGPT&rsquo;s MCP connector is currently available on ChatGPT Plus, Pro, Team, and Enterprise (an OpenAI subscription requirement; SAGE itself remains free and open source).
-    </div>
-
     <div class="step">
       <span class="step-num">1</span>
-      <h3>Open the wizard</h3>
-      <p>Launch SAGE and open the dashboard at <code>http://localhost:8080/ui/</code>. Go to the <strong>Network</strong> tab and find the <strong>Connect external clients</strong> section. Click <strong>Connect to ChatGPT</strong>.</p>
+      <h3>Choose your ChatGPT mode</h3>
+      <p><strong>Codex in the desktop app:</strong> choose <strong>On this computer &rarr; ChatGPT desktop — Codex</strong>. Select <strong>Connect ChatGPT desktop — Codex</strong>. This updates <code>~/.codex/config.toml</code>, also used by the CLI and IDE extension. Restart ChatGPT, select Codex and start a task. Skip the tunnel steps.</p>
+      <p><strong>ChatGPT Work on the web or desktop:</strong> choose <strong>ChatGPT Work</strong>. This connects through an OpenAI plugin and a Secure MCP Tunnel. You need internet access, but no public SAGE URL or incoming firewall rule.</p>
     </div>
-
     <div class="step">
       <span class="step-num">2</span>
-      <h3>Follow the six steps</h3>
-      <p>The wizard walks through:</p>
-      <ol style="margin-left:20px;line-height:1.9;">
-        <li>Verify <code>cloudflared</code> is installed (one-click install via Homebrew on macOS, static binary on Linux, <code>winget</code> on Windows).</li>
-        <li>Cloudflare login: opens your browser for OAuth, then waits for the cert file.</li>
-        <li>Pick a hostname: subdomain plus a Cloudflare zone selected from a dropdown of your active zones.</li>
-        <li>Tunnel orchestration: creates the tunnel, registers the DNS record, writes the cloudflared config (<code>~/.cloudflared/config.yml</code> on macOS/Linux, <code>%USERPROFILE%\.cloudflared\config.yml</code> on Windows) with a strict path-allowlist ingress, installs autostart (launchd on macOS, systemd on Linux; Windows users add a service in step 3 below), and verifies reachability.</li>
-        <li>Pick the agent identity the connection should run as.</li>
-        <li>Mint a bearer token: shown once, with one-click copy buttons for every field ChatGPT&rsquo;s connector form requires.</li>
-      </ol>
-      <div class="info-box" style="margin-top:12px;">
-        <strong>Local-first.</strong> The wizard is pure local orchestration. No SAGE-hosted relay, no phone-home. The tunnel runs under your Cloudflare account; the SAGE project never sees the traffic.
-      </div>
-      <div class="info-box warn" style="margin-top:12px;">
-        <strong>Windows users.</strong> Step 1 uses <code>winget install --id Cloudflare.cloudflared</code>. If <code>winget</code> isn&rsquo;t available (older Windows 10), grab <code>cloudflared-windows-amd64.exe</code> from <a href="https://github.com/cloudflare/cloudflared/releases" style="color:var(--accent);">the cloudflared releases page</a>, rename to <code>cloudflared.exe</code>, drop it on your PATH (e.g. <code>C:\Windows\System32</code>), then re-run step 1. After the wizard finishes, the tunnel won&rsquo;t auto-respawn on reboot until you register it as a Windows service; see step 3.
-      </div>
+      <h3>For Work, start the tunnel in SAGE</h3>
+      <p>In <strong>Connect ChatGPT Work</strong>, follow the links to create or select an OpenAI tunnel and create a Runtime API key with tunnel read/use permissions.</p>
+      <p>Enter the tunnel ID and key in the SAGE window, never in chat. Select <strong>Set up and start tunnel</strong>. Wait for <strong>Tunnel running</strong>.</p>
     </div>
-
     <div class="step">
       <span class="step-num">3</span>
-      <h3>Windows only: install the autostart service</h3>
-      <p>The wizard installs autostart natively on macOS (launchd) and Linux (systemd user unit), but Windows requires a one-shot manual step. Open an <strong>admin PowerShell</strong> after the wizard completes and run:</p>
-      <pre><code>cloudflared.exe service install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-      <p>This registers cloudflared as a Windows service using the config the wizard already wrote. The tunnel will now survive reboots. macOS / Linux users skip this step entirely.</p>
-    </div>
-
-    <div class="step">
-      <span class="step-num">4</span>
-      <h3>Add the connector in ChatGPT</h3>
-      <p>Open ChatGPT &rarr; <strong>Settings</strong> &rarr; <strong>Connectors</strong> &rarr; <strong>Create New</strong> &rarr; <strong>MCP Server</strong>. Paste the fields from the wizard:</p>
-      <ul style="margin-left:20px;line-height:1.9;">
-        <li><strong>MCP Server URL:</strong> <code>https://&lt;your-host&gt;/v1/mcp/sse</code></li>
-        <li><strong>Authentication:</strong> OAuth (auto-discovered from <code>/.well-known/oauth-authorization-server</code>)</li>
-        <li><strong>OAuth Client ID:</strong> any string (e.g. <code>chatgpt</code>)</li>
-        <li><strong>OAuth Client Secret:</strong> empty</li>
-        <li><strong>Token endpoint auth method:</strong> <code>none</code></li>
-      </ul>
-      <p>Click <strong>Create</strong>. ChatGPT redirects to SAGE&rsquo;s consent screen; pick the agent from the dropdown; the connection goes live.</p>
-      <div class="info-box success" style="margin-top:12px;">
-        <strong>Done.</strong> Bearers are revocable from the dashboard or via <code>sage-gui mcp-token revoke &lt;id&gt;</code>.
-      </div>
-    </div>
-
-    <div class="info-box warn" style="margin-top:24px;">
-      <strong>Cloudflare Bot Fight Mode.</strong> If your zone has the free-tier Bot Fight Mode enabled, it will block ChatGPT&rsquo;s server-to-server OAuth callback with a Managed Challenge. Disable it for the SAGE host before connecting (Cloudflare &rarr; zone &rarr; Security &rarr; Bots).
-    </div>
-
-    <hr class="section-divider">
-
-    <h3 style="color:var(--bright);margin-bottom:16px;font-size:1.1rem;">Option B: Chrome Extension (no domain required)</h3>
-
-    <div class="info-box" style="margin-left:0;margin-bottom:24px;">
-      <strong>For users without a Cloudflare domain</strong> or who prefer not to expose SAGE over the internet at all. Uses a Chrome extension to bridge SAGE into the ChatGPT website locally. Works regardless of ChatGPT subscription tier.
-    </div>
-
-    <div class="step">
-      <span class="step-num">1</span>
-      <h3>Install MCP SuperAssistant</h3>
-      <p>Install the <a href="https://chromewebstore.google.com/detail/mcp-superassistant/kngiafgkdnlkgmefdafaibkibegkcaef" style="color:var(--accent);">MCP SuperAssistant</a> Chrome extension. It bridges MCP tools between your browser and local services.</p>
-    </div>
-
-    <div class="step">
-      <span class="step-num">2</span>
-      <h3>Add SAGE in the extension</h3>
-      <p>Open the extension sidebar and add a new MCP server:</p>
-      <pre><code>Command: /Applications/SAGE.app/Contents/MacOS/sage-gui
-Arguments: mcp
-Environment:
-  SAGE_HOME=~/.sage
-  SAGE_PROVIDER=chatgpt</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-    </div>
-
-    <div class="step">
-      <span class="step-num">3</span>
-      <h3>Open ChatGPT and initialize</h3>
-      <p>Open <a href="https://chat.openai.com" style="color:var(--accent);">chat.openai.com</a> in Chrome. The extension wires SAGE in transparently. In your first message, tell ChatGPT:</p>
-      <pre><code>Call sage_inception to initialize your memory, then follow the memory instructions it returns.</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-      <div class="info-box" style="margin-top:12px;">
-        <strong>Tip:</strong> Add the same instruction under <strong>Settings &rarr; Personalisation &rarr; Custom Instructions</strong> so ChatGPT carries it across new conversations.
-      </div>
+      <h3>Select the tunnel in ChatGPT Work</h3>
+      <p>Open <strong>Work &rarr; Plugins</strong>. Create a developer-mode app, choose <strong>Tunnel</strong> and select the same tunnel. Keep SAGE and the local tunnel client running while you use it.</p>
     </div>
   </div>
 
-  <!-- ========== Other AIs ========== -->
+  <!-- ========== Other MCP clients ========== -->
   <div id="other" class="tab-content">
-    <div class="info-box" style="margin-left:0;margin-bottom:24px;">
-      <strong>SAGE works with any AI that supports MCP</strong> (Model Context Protocol). This includes DeepSeek, Gemini, Mistral, Cursor, Windsurf, Cody, LM Studio, and any tool adopting the standard, cloud or local. The setup is the same pattern: point the MCP config at <code>sage-gui mcp</code>.
-    </div>
-
     <div class="step">
       <span class="step-num">1</span>
-      <h3>Find the MCP config for your AI tool</h3>
-      <p>Most MCP-compatible tools have a JSON config file or settings panel for MCP servers. Check your tool's documentation for where to add MCP server configs.</p>
-    </div>
-
-    <div class="step">
-      <span class="step-num">2</span>
-      <h3>Add SAGE</h3>
-      <p>Use the SAGE MCP command below as a starting point. Your client's configuration format and the binary path depend on your tool and operating system:</p>
-      <pre><code>{
+      <h3>Choose your client</h3>
+      <p>For <strong>Cursor</strong> or <strong>Windsurf</strong>, choose <strong>On this computer</strong> and select the tool. Cursor needs a full project path for <code>.cursor/mcp.json</code>. Windsurf uses one configuration for this account. Select the Connect button and review the files SAGE updated.</p>
+      <details class="manual">
+        <summary>Another local MCP client: example JSON</summary>
+        <p>For clients that support a local command over stdio, adapt this example to your client’s format. Replace <code>your-tool-name</code> in both places with a unique name. Outside macOS, use the full path to your installed <code>sage-gui</code> executable.</p>
+        <pre><code>{
   "mcpServers": {
     "sage": {
-      "command": "/path/to/sage-gui",
+      "command": "<span data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</span>",
       "args": ["mcp"],
       "env": {
         "SAGE_HOME": "~/.sage",
-        "SAGE_PROVIDER": "your-tool-name"
+        "SAGE_PROVIDER": "your-tool-name",
+        "SAGE_IDENTITY_PATH": "~/.sage/agents/global-your-tool-name/agent.key"
       }
     }
   }
 }</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
-      <div class="info-box">
-        <strong>SAGE_PROVIDER</strong> identifies the client, such as <code>cursor</code> or <code>windsurf</code>. Use the agent identity and domain permissions configured in CEREBRUM to control which project memories it can access.
-      </div>
+        <p>This example gives the tool one identity across projects. Use separate identities for projects that need different access.</p>
+      </details>
     </div>
-
     <div class="step">
-      <span class="step-num">3</span>
-      <h3>Restart and initialize</h3>
-      <p>Restart your AI tool, then tell it:</p>
-      <pre><code>Call sage_inception to initialize your memory, then follow the memory instructions it returns.</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+      <span class="step-num">2</span>
+      <h3>Restart your AI tool</h3>
+      <p>Start a new session. For a project configuration, open the same folder you selected in SAGE.</p>
     </div>
+  </div>
+
+  <div class="info-box">
+    <strong>Check the connection.</strong> Ask your AI tool:
+    <pre><code>Call sage_inception and show me your SAGE agent ID.</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+    <p>Saving a configuration doesn’t register the agent. It registers on first connection. If approval is pending, match the full ID in <strong data-v11>Agents</strong><strong data-v12 hidden>Connect agent &rarr; Review pending registrations</strong> before granting access.</p>
   </div>
 
   <!-- Troubleshooting -->
@@ -662,7 +567,7 @@ Environment:
 
     <div class="faq-item">
       <h4>"SAGE tools don't appear"</h4>
-      <p>Make sure SAGE is running. Check <code>http://localhost:8080/ui/</code> in your browser. If the CEREBRUM loads, SAGE is running. Also verify the path to <code>sage-gui</code> in your config is correct.</p>
+      <p>Check that SAGE is running and you opened the right project. Verify the <code>sage-gui</code> command against your installed version, then fully restart the client.</p>
     </div>
 
     <div class="faq-item">
@@ -672,7 +577,7 @@ Environment:
 
     <div class="faq-item">
       <h4>"Initialization fails"</h4>
-      <p>This usually means the embedding provider isn't configured. Open the SAGE app (or run <code>sage-gui setup</code>) to re-run the setup wizard. Pick "Hash" for zero-setup or "Ollama" for semantic search.</p>
+      <p>Check the tool’s error and review pending registrations in SAGE. If setup reported a partial save, check the files it changed before retrying. Keep the existing agent identity and node configuration.</p>
     </div>
 
     <div class="faq-item">
@@ -693,34 +598,68 @@ Environment:
 
 </main>
 
-<footer class="brand-site-footer"><div class="container"><div class="brand-footer-links"><a href="./">Home</a><a href="connect.html">Connection guide</a><a href="privacy.html">Privacy details</a><a href="https://github.com/l33tdawg/sage">GitHub</a><a href="https://sage-foundation.net/">SAGE Foundation</a></div><p>SAGE &middot; Persistent memory for AI agents &middot; Apache 2.0</p></div></footer>
+<footer class="brand-site-footer"><div class="container"><div class="brand-footer-links"><a href="./">Home</a><a href="#client-guides">Connection guide</a><a href="privacy.html">Privacy details</a><a href="https://github.com/l33tdawg/sage">GitHub</a><a href="https://sage-foundation.net/">SAGE Foundation</a></div><p>SAGE &middot; Persistent memory for AI agents &middot; Apache 2.0</p></div></footer>
 
 <script>
-function showTab(id, btn) {
-  document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
-  document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
-  if (btn) btn.classList.add('active');
-  history.replaceState(null, '', '#' + id);
+const macVersion = document.getElementById('mac-version');
+function setMacPaths() {
+  const path = macVersion.value === 'v12'
+    ? '/Applications/SAGE.app/Contents/Resources/binaries/sage-gui'
+    : '/Applications/SAGE.app/Contents/MacOS/sage-gui';
+  document.querySelectorAll('[data-mac-path]').forEach(el => { el.textContent = path; });
+  document.querySelectorAll('[data-v11]').forEach(el => { el.hidden = macVersion.value !== 'v11'; });
+  document.querySelectorAll('[data-v12]').forEach(el => { el.hidden = macVersion.value !== 'v12'; });
+  document.querySelectorAll('.copy-btn').forEach(btn => { btn.textContent = 'Copy'; });
+}
+macVersion.value = new URLSearchParams(location.search).get('mac') === 'v12' ? 'v12' : 'v11';
+setMacPaths();
+macVersion.addEventListener('change', () => {
+  setMacPaths();
+  const url = new URL(location.href);
+  if (macVersion.value === 'v12') url.searchParams.set('mac', 'v12');
+  else url.searchParams.delete('mac');
+  history.replaceState(null, '', url);
+});
+
+const tabs = document.querySelectorAll('.tabs button[aria-controls]');
+function showTab(id) {
+  for (const tab of tabs) {
+    const active = tab.getAttribute('aria-controls') === id;
+    tab.setAttribute('aria-pressed', String(active));
+    tab.classList.toggle('active', active);
+    document.getElementById(tab.getAttribute('aria-controls')).classList.toggle('active', active);
+  }
+}
+for (const tab of tabs) {
+  const id = tab.getAttribute('aria-controls');
+  tab.addEventListener('click', () => {
+    showTab(id);
+    history.replaceState(null, '', '#' + id);
+  });
 }
 
-// Honor URL hash on load (e.g. connect.html#chatgpt from index.html)
-(function activateHashTab() {
-  const id = window.location.hash.slice(1);
-  if (!id) return;
-  const target = document.getElementById(id);
-  if (!target || !target.classList.contains('tab-content')) return;
-  const btn = document.querySelector(`.tab[onclick*="'${id}'"]`);
-  showTab(id, btn);
-})();
+// A bookmarked client still needs the app-specific first step above the tabs.
+function openLinkedGuide() {
+  const id = location.hash.slice(1);
+  if (!document.getElementById(id)?.classList.contains('tab-content')) return;
+  showTab(id);
+  requestAnimationFrame(() => document.getElementById('client-guides').scrollIntoView({ behavior: 'instant' }));
+}
+openLinkedGuide();
+window.addEventListener('hashchange', openLinkedGuide);
 
-function copyCode(btn) {
-  const code = btn.previousElementSibling || btn.parentElement.querySelector('code');
+async function copyCode(btn) {
+  const code = btn.parentElement.querySelector('code');
   const text = code.textContent;
-  navigator.clipboard.writeText(text).then(() => {
-    btn.textContent = 'Copied!';
-    setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
-  });
+  try {
+    await navigator.clipboard.writeText(text);
+    if (code.textContent === text) btn.textContent = 'Copied!';
+  } catch {
+    const selection = window.getSelection();
+    selection.selectAllChildren(code);
+    btn.textContent = 'Copy selection manually';
+  }
+  setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
 }
 </script>
 </body>
