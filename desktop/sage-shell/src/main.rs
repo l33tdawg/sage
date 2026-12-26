@@ -3,6 +3,8 @@
 #[cfg(target_os = "macos")]
 mod backup;
 mod control;
+#[cfg(target_os = "macos")]
+mod reopen;
 mod restart;
 #[cfg(target_os = "macos")]
 mod webview_network;
@@ -156,6 +158,12 @@ fn allows_existing_attachment_exit_code(code: Option<i32>) -> bool {
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if reopen::notify(&context.config().identifier, std::env::args_os()) {
+        return;
+    }
+
     let session = Arc::new(Mutex::new(ShellSession::default()));
     if let Some(route) = route_from_args(std::env::args()) {
         enqueue_route(&session, route);
@@ -169,6 +177,10 @@ fn main() {
         })
         .plugin(tauri_plugin_single_instance::init(
             move |app, args, _cwd| {
+                #[cfg(target_os = "macos")]
+                if reopen::empty_probe(&args, &_cwd) {
+                    return;
+                }
                 if let Some(route) = route_from_args(args) {
                     enqueue_route(&single_session, route);
                 }
@@ -275,7 +287,7 @@ fn main() {
         // Calling AppHandle::exit from CloseRequested races that teardown and
         // can leave the installed Windows shell resident indefinitely. The
         // bundled daemon is a separate process and therefore keeps serving.
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("SAGE native shell runtime failed");
 }
 

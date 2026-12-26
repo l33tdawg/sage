@@ -242,6 +242,11 @@ pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
     Ok(parsed)
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn local_peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    stream.peer_pid()
+}
+
 trait ControlStream: Send {
     fn peer_pid(&self) -> Option<u32> {
         None
