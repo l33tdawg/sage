@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 // Serve only local dashboard assets and synthetic API responses. Never call
 // the installed node, release service, updater or restart endpoint.
-async function updateFixture(page, release = {}) {
+async function updateFixture(page, release = {}, held = {}) {
   const info = release.error ? release : {
     current_version: "12.0.0-beta.17",
     latest_version: "12.0.0",
@@ -16,6 +16,7 @@ async function updateFixture(page, release = {}) {
   };
   const firstPost = Promise.withResolvers();
   const fixture = {
+    info,
     posts: [],
     status: { in_progress: false, state: {} },
     firstPost: firstPost.promise,
@@ -30,15 +31,22 @@ async function updateFixture(page, release = {}) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== "http://update.test") return route.abort();
-    const json = (value) => route.fulfill({ json: value });
+    const json = (value, pending) => {
+      if (!pending) return route.fulfill({ json: value });
+      pending.push(async () => {
+        await route.fulfill({ json: value });
+        const response = await request.response();
+        await response?.finished();
+      });
+    };
     if (url.pathname.startsWith("/ui/"))
       return route.fulfill({ path: "web/static/" + (url.pathname.slice(4) || "index.html") });
     switch (url.pathname) {
       case "/v1/dashboard/auth/check": return json({ auth_required: false, authenticated: true });
       case "/v1/dashboard/settings/onboarding": return json({ done: true });
       case "/v1/dashboard/health": return json({ version: "SAGE v12.0.0-beta.17 (fixture)" });
-      case "/v1/dashboard/settings/update/check": return json(info);
-      case "/v1/dashboard/settings/update/status": return json(fixture.status);
+      case "/v1/dashboard/settings/update/check": return json(fixture.info, held.check);
+      case "/v1/dashboard/settings/update/status": return json(fixture.status, held.status);
       case "/v1/dashboard/settings/update/apply":
         fixture.posts.push(request.postDataJSON());
         if (fixture.posts.length === 1) return firstPost.resolve(route);
@@ -122,10 +130,16 @@ test("update banner tracks the install through progress, failure, retry and rest
 
 // A completed install survives a failed release check. Use the version the
 // local daemon accepted for this restart, even when GitHub is unreachable.
-async function installedOffline(page, { updateVersion, runningVersion, refuseFirst = false }) {
+async function restartInstalled(page, {
+  updateVersion, runningVersion, refuseFirst = false, online = false, diskOnly = false, late = false,
+}) {
   const oldVersion = "12.0.0-beta.17";
-  const fixture = await updateFixture(page, { current_version: oldVersion, error: "could not reach GitHub: offline" });
-  fixture.status = { in_progress: false, state: {
+  const held = late ? { check: [] } : {};
+  const release = online
+    ? { current_version: oldVersion, restart_required: true, disk_version: "12.0.0" }
+    : { current_version: oldVersion, error: "could not reach GitHub: offline" };
+  const fixture = await updateFixture(page, release, held);
+  if (!diskOnly) fixture.status = { in_progress: false, state: {
     step: "complete", status: "done", message: "Update installed — restart SAGE to apply",
   } };
   let restarted = false;
@@ -137,6 +151,7 @@ async function installedOffline(page, { updateVersion, runningVersion, refuseFir
         error: "SAGE could not start the external update recovery helper; restart was not requested",
       } });
     restarted = true;
+    fixture.info = { current_version: runningVersion };
     fixture.status = { in_progress: false, state: {} };
     return route.fulfill({ status: 202, json: {
       ok: true, status: "draining", boot_id: "original", update_version: updateVersion,
@@ -149,19 +164,48 @@ async function installedOffline(page, { updateVersion, runningVersion, refuseFir
   await page.getByRole("button", { name: "Settings - node configuration" }).click();
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   const section = page.locator(".update-section");
-  await expect(section.getByRole("alert")).toContainText("could not reach GitHub");
+  if (!online) await expect(section.getByRole("alert")).toContainText("could not reach GitHub");
+  if (online && !late) await expect(page.locator(".release-update-banner")).toContainText("restart pending");
+  if (!diskOnly) await expect(section.locator(".update-steps")).toContainText("Update installed");
+  const pending = [];
+  if (late) {
+    // Let retained completion enable restart while the release checks and
+    // the next Settings and banner status polls still belong to the old boot.
+    held.status = [];
+    await expect.poll(() => held.check.length).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => held.status.length).toBeGreaterThanOrEqual(2);
+    pending.push(...held.check, ...held.status);
+    delete held.check;
+    delete held.status;
+  }
   const restart = section.getByRole("button", { name: "Restart to Apply" });
   await restart.click();
-  return { restart, requests, alert: section.getByRole("alert"), installs: fixture.posts };
+  return { restart, requests, alert: section.getByRole("alert"), installs: fixture.posts, pending };
 }
 
-for (const [scenario, updateVersion, runningVersion] of [
-  ["a restart with no target version", undefined, "12.0.0"],
-  ["a rollback to the previous version", "12.0.0", "12.0.0-beta.17"],
+for (const [scenario, updateVersion, runningVersion, options] of [
+  ["offline update with no target version", undefined, "12.0.0"],
+  ["offline update rolled back", "12.0.0", "12.0.0-beta.17"],
+  ["online update rolled back", "12.0.0", "12.0.0-beta.17", { online: true }],
+  ["disk-only update with no target version", undefined, "12.0.0", { online: true, diskOnly: true }],
+  ["late release and status replies", "12.0.0", "12.0.1", { online: true, late: true }],
 ]) {
-  test("offline update does not claim success after " + scenario, async ({ page }) => {
-    const { alert, requests, installs } = await installedOffline(page, { updateVersion, runningVersion });
+  test("unverified restart clears stale update advice: " + scenario, async ({ page }) => {
+    const { alert, requests, installs, pending } = await restartInstalled(page, { updateVersion, runningVersion, ...options });
     await expect(alert).toContainText("SAGE restarted, but the update could not be verified.");
+    if (pending.length) {
+      await Promise.all(pending.map(reply => reply()));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(alert).toContainText("could not be verified");
+    }
+    const section = page.locator(".update-section");
+    const current = section.locator(".update-version-row").filter({ hasText: "Current Version" });
+    await expect(current.locator(".value")).toHaveText(runningVersion);
+    await expect(page.locator(".sage-version")).toHaveText("v" + runningVersion);
+    await expect(section.getByRole("button", { name: "Check for Updates" })).toBeEnabled();
+    await expect(section.getByRole("button", { name: "Restart to Apply" })).toHaveCount(0);
+    await expect(section).not.toContainText("Update installed");
+    await expect(page.locator(".release-update-banner")).toHaveCount(0);
     await expect(page.locator(".toast-container").filter({ hasText: "restarted cleanly" })).toHaveCount(0);
     expect(requests).toEqual(["POST"]);
     expect(installs).toEqual([]);
@@ -170,7 +214,7 @@ for (const [scenario, updateVersion, runningVersion] of [
 
 for (const refuseFirst of [false, true]) {
   test("offline update verifies the new boot" + (refuseFirst ? " after explicit retry" : ""), async ({ page }) => {
-    const { restart, alert, requests, installs } = await installedOffline(page, {
+    const { restart, alert, requests, installs } = await restartInstalled(page, {
       updateVersion: "12.0.0", runningVersion: "12.0.0", refuseFirst,
     });
     if (refuseFirst) {

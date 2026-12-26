@@ -5272,7 +5272,7 @@ async function restartAndWaitForNewBoot({ applyUpdate = false, onProgress = null
                     if (expired()) break;
                     if (requestedRestartIsReady(previousBootID, health)) {
                         if (applyUpdate && (!updateVersion || !requestedRestartIsReady(previousBootID, health, updateVersion))) {
-                            return { ok: false, message: 'SAGE restarted, but the update could not be verified. Check the running version in Settings before trying again.' };
+                            return { ok: false, health, message: 'SAGE restarted, but the update could not be verified. Check the running version in Settings before trying again.' };
                         }
                         return { ok: true, health };
                     }
@@ -5294,6 +5294,19 @@ async function restartAndWaitForNewBoot({ applyUpdate = false, onProgress = null
 
 const UPDATE_START_UNCONFIRMED = 'SAGE couldn’t confirm whether the update started. Check progress before trying again.';
 
+// If the boot changed but the expected version didn't come up, we stay
+// on this page to explain the result. No install state, including an older
+// request still in flight, can be carried across that boundary.
+let updateBoot = '';
+const updateBootListeners = new Set();
+
+function useUpdateBootChange(reset) {
+    useEffect(() => {
+        updateBootListeners.add(reset);
+        return () => updateBootListeners.delete(reset);
+    }, []);
+}
+
 function SoftwareUpdate() {
     const [updateInfo, setUpdateInfo] = useState(null);
     const [installError, setInstallError] = useState('');
@@ -5312,14 +5325,31 @@ function SoftwareUpdate() {
     const [steps, setSteps] = useState([]);
     const [currentStep, setCurrentStep] = useState(null);
 
+    useUpdateBootChange(({ health, message }) => {
+        lastAppliedStatus.current = ++statusSequence.current;
+        installObserved.current = false;
+        setUpdateInfo({ current_version: health.version || 'Unknown' });
+        setInstalled(false);
+        setUpdating(false);
+        setChecking(false);
+        setSteps([]);
+        setCurrentStep(null);
+        setUnconfirmed(false);
+        setInstallError('');
+        setError(message);
+    });
+
     const doCheck = async () => {
+        const boot = updateBoot;
         setChecking(true);
         setError(null);
         try {
             const data = await checkForUpdate();
+            if (boot !== updateBoot) return;
             if (data.error) setError(data.error);
             setUpdateInfo(neutralizeCheckedRestartAdvice(data));
         } catch (e) {
+            if (boot !== updateBoot) return;
             setError('Failed to check for updates');
         }
         setChecking(false);
@@ -5370,8 +5400,10 @@ function SoftwareUpdate() {
     // Listen for SSE update events when an update is in progress
     useEffect(() => {
         if (!updating) return;
+        const boot = updateBoot;
         const es = new EventSource('/v1/dashboard/events');
         const handler = (e) => {
+            if (boot !== updateBoot) return;
             try {
                 const outer = JSON.parse(e.data);
                 const data = outer.data || outer;
@@ -5463,7 +5495,12 @@ function SoftwareUpdate() {
 				window.location.reload();
 				return;
 			}
-			setError(result.message);
+			if (result.health) {
+				updateBoot = result.health.boot_id;
+				for (const reset of updateBootListeners) reset(result);
+			} else {
+				setError(result.message);
+			}
 		} catch (e) {
 			setError('SAGE could not restart: ' + (e.message || 'unknown error'));
 		}
@@ -7312,6 +7349,10 @@ function SettingsPage({ onRunSetup, requestedTab }) {
     const refreshEmb = useCallback(() => { embeddingsStatus().then(setEmbStatus).catch(() => {}); }, []);
     useEffect(() => { refreshEmb(); }, [refreshEmb]);
     const [updateAvailable, setUpdateAvailable] = useState(false);
+    useUpdateBootChange(({ health }) => {
+        setHealth(health);
+        setUpdateAvailable(false);
+    });
     const [mcpConfig, setMcpConfig] = useState(null);      // GET /v1/mcp-config - copy-paste block
     const [mcpConfigErr, setMcpConfigErr] = useState(false);
     const [mcpCopied, setMcpCopied] = useState(false);
@@ -7330,7 +7371,9 @@ function SettingsPage({ onRunSetup, requestedTab }) {
         let interval = null;
         const poll = () => {
             if (document.hidden) return;
+            const boot = updateBoot;
             fetchHealth().then(h => {
+                if (boot !== updateBoot) return;
                 setHealth(h);
                 if (h?.memories) setStats(h.memories);
             }).catch(() => {});
@@ -7363,9 +7406,12 @@ function SettingsPage({ onRunSetup, requestedTab }) {
 
     // Background update check on page load + every 12 hours
     useEffect(() => {
-        const doCheck = () => checkForUpdate().then(data => {
-			setUpdateAvailable(!!(data && (data.update_available || data.restart_required)));
-        }).catch(() => {});
+        const doCheck = () => {
+            const boot = updateBoot;
+            checkForUpdate().then(data => {
+                if (boot === updateBoot) setUpdateAvailable(!!(data?.update_available || data?.restart_required));
+            }).catch(() => {});
+        };
         doCheck();
         const iv = setInterval(doCheck, 12 * 60 * 60 * 1000);
         return () => clearInterval(iv);
@@ -16492,17 +16538,24 @@ function UpdateBanner({ onOpenUpdates }) {
     const [startError, setStartError] = useState('');
     const [unconfirmed, setUnconfirmed] = useState(false);
     const [progress, setProgress] = useState('');
+    useUpdateBootChange(() => {
+        setUpdate(null);
+        setStartError('');
+        setUnconfirmed(false);
+        setProgress('');
+    });
 
     useEffect(() => {
         let active = true;
         const check = async () => {
+            const boot = updateBoot;
             try {
                 const data = await checkForUpdate();
                 let dismissed = '';
                 try { dismissed = sessionStorage.getItem(UPDATE_BANNER_DISMISSED_KEY) || ''; } catch (_) {}
-                if (active) setUpdate(buildUpdateBanner(neutralizeCheckedRestartAdvice(data), dismissed));
+                if (active && boot === updateBoot) setUpdate(buildUpdateBanner(neutralizeCheckedRestartAdvice(data), dismissed));
             } catch (_) {
-                if (active) setUpdate(null);
+                if (active && boot === updateBoot) setUpdate(null);
             }
         };
         check();
@@ -16522,10 +16575,11 @@ function UpdateBanner({ onOpenUpdates }) {
         let lastApplied = 0;
         let requested = 0;
         const syncRestartAdvice = async () => {
+            const boot = updateBoot;
             const request = ++requested;
             try {
                 const status = await fetchUpdateStatus();
-                if (!active || request < lastApplied || typeof status?.in_progress !== 'boolean') return;
+                if (!active || boot !== updateBoot || request < lastApplied || typeof status?.in_progress !== 'boolean') return;
                 lastApplied = request;
                 const state = status?.state || {};
                 const failed = state.status === 'error';
@@ -16693,9 +16747,11 @@ function App() {
         ), 100);
         return () => clearTimeout(id);
     }, []);
+    useUpdateBootChange(({ health }) => setSageVersion(health.version ? displaySageVersion(health.version) : 'Unknown'));
     useEffect(() => {
+        const boot = updateBoot;
         fetchHealth().then(h => {
-            setSageVersion(displaySageVersion(h?.version));
+            if (boot === updateBoot) setSageVersion(displaySageVersion(h?.version));
         }).catch(() => {});
     }, []);
     const [helpSection, setHelpSection] = useState(null);
