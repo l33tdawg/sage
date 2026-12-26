@@ -226,7 +226,8 @@ fn valid_semver_identifiers(value: &str) -> bool {
 
 pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(raw).map_err(|error| error.to_string())?;
-    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"));
+    // Url::host_str retains brackets around an IPv6 literal.
+    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     if parsed.scheme() != "http"
         || !loopback
         || parsed.port().is_none()

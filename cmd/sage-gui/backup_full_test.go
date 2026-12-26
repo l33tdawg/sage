@@ -198,7 +198,7 @@ func TestFullBackupExcludesServeUntilWriterReturns(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "full.tar.gz")
 			// Contend at the archive boundary, after all preflight checks.
 			// Use the real serve lock without starting a node or racing a timer.
-			err := runBackupFullWithWriter([]string{"--out", out}, func(path string, roots []string, m backupManifest) (int64, int, error) {
+			err := runBackupFullWithWriter([]string{"--out", out}, func(path string, roots []string, m backupManifest) (os.FileInfo, int, error) {
 				other, lockErr := acquireInstanceLock(home)
 				if other != nil {
 					_ = other.Close()
@@ -207,7 +207,7 @@ func TestFullBackupExcludesServeUntilWriterReturns(t *testing.T) {
 					t.Fatalf("serve could enter during backup, lock error = %v", lockErr)
 				}
 				if tc.err != nil {
-					return 0, 0, tc.err
+					return nil, 0, tc.err
 				}
 				return writeBackupArchive(path, roots, m)
 			})
@@ -220,6 +220,111 @@ func TestFullBackupExcludesServeUntilWriterReturns(t *testing.T) {
 			}
 			_ = lock.Close()
 		})
+	}
+}
+
+func TestFullBackupPreservesCompetingFiles(t *testing.T) {
+	for _, suffix := range []string{"", ".manifest.json"} {
+		t.Run("backup.tar.gz"+suffix, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("SAGE_HOME", home)
+			writeTree(t, home, map[string]string{"data/badger/000.sst": "test-state"})
+			out := filepath.Join(t.TempDir(), "backup.tar.gz")
+			// Another save claims a name after the picker and preflight succeeded.
+			err := runBackupFullWithWriter([]string{"--out", out}, func(path string, roots []string, m backupManifest) (os.FileInfo, int, error) {
+				if err := os.WriteFile(path+suffix, []byte("prior file"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return writeBackupArchive(path, roots, m)
+			})
+			if data, readErr := os.ReadFile(out + suffix); readErr != nil || string(data) != "prior file" {
+				t.Fatal("another save's file was replaced or deleted")
+			}
+			if suffix == "" {
+				if !errors.Is(err, os.ErrExist) {
+					t.Fatalf("expected exclusive creation error, got %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if manifest, err := readArchiveManifest(out); err != nil || manifest.SageHome != home {
+					t.Fatalf("lost embedded manifest: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestFullBackupDoesNotRemoveReplacementDuringVerification(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("SAGE_HOME", home)
+	writeTree(t, home, map[string]string{"data/badger/000.sst": "test-state"})
+	out := filepath.Join(t.TempDir(), "test.tar.gz")
+	err := runBackupFullWithWriter([]string{"--out", out}, func(path string, roots []string, m backupManifest) (os.FileInfo, int, error) {
+		info, torn, err := writeBackupArchive(path, roots, m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path, path+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("another file"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return info, torn, nil
+	})
+	if err == nil {
+		t.Fatal("replacement passed archive verification")
+	}
+	if b, err := os.ReadFile(out); err != nil || string(b) != "another file" {
+		t.Fatal("verification removed the replacement")
+	}
+}
+
+func TestFullBackupSkipsItsOwnOutputInSourceTree(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("SAGE_HOME", home)
+	writeTree(t, home, map[string]string{"data/badger/000.sst": "test-state"})
+	out := filepath.Join(home, "export", "save.tar.gz")
+	if err := runBackupFull([]string{"--out", out}); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	if err := extractBackupArchive(out, []string{dest}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "export", "save.tar.gz")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restored a partial copy of the backup itself: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "data", "badger", "000.sst")); err != nil || string(b) != "test-state" {
+		t.Fatal("missing restored database")
+	}
+}
+
+func TestEmptyBackupDoesNotCountItsOwnOutputOrUnrelatedFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("SAGE_HOME", home)
+	writeTree(t, home, map[string]string{"old/badger/MANIFEST": "other", "data/badger/LOCK": "lock"})
+	for _, dest := range []string{filepath.Join(home, "data", "badger"), t.TempDir()} {
+		out := filepath.Join(dest, "save.tar.gz")
+		if err := runBackupFull([]string{"--out", out}); err == nil {
+			t.Fatal("empty database reported as a complete backup")
+		}
+		if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("invalid output left at %s", out)
+		}
+	}
+}
+
+func TestFailedBackupRemovesItsOwnPartialArchive(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "incomplete.tar.gz")
+	if _, _, err := writeBackupArchive(out, []string{filepath.Join(dir, "missing")}, backupManifest{}); err == nil {
+		t.Fatal("missing source was accepted")
+	}
+	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial archive remained: %v", err)
 	}
 }
 
@@ -506,7 +611,7 @@ func TestVerifyArchiveHasConsensusState(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("writeBackupArchive: %v", err)
 	}
-	if err := verifyArchiveHasConsensusState(empty); err == nil {
+	if err := verifyArchiveHasConsensusState(empty, "root0/data/badger"); err == nil {
 		t.Fatal("archive without a badger tree passed consensus-state verification")
 	}
 
@@ -517,7 +622,7 @@ func TestVerifyArchiveHasConsensusState(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("writeBackupArchive: %v", err)
 	}
-	if err := verifyArchiveHasConsensusState(good); err != nil {
+	if err := verifyArchiveHasConsensusState(good, "root0/data/badger"); err != nil {
 		t.Fatalf("archive with a badger tree was rejected: %v", err)
 	}
 }

@@ -328,7 +328,7 @@ fn handle_install_offline_pack_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>
         panel.setAllowsMultipleSelection(false);
         panel.setPrompt(Some(&NSString::from_str("Select Pack")));
         panel.setMessage(Some(&NSString::from_str(
-            "Choose the folder containing the four pinned SAGE offline model pack files. SAGE verifies them before installing anything.",
+            "Choose the extracted SAGE offline model pack folder. SAGE checks the four files now and verifies their contents at restart.",
         )));
         if panel.runModal() != NSModalResponseOK {
             return;
@@ -339,13 +339,13 @@ fn handle_install_offline_pack_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>
             alert.runModal();
             return;
         };
-        let result = save_offline_pack_source(&sage_home(&app_for_menu), &path);
+        let result = select_offline_pack(&sage_home(&app_for_menu), &path);
         let alert = NSAlert::new(mtm);
         match result {
             Ok(()) => {
                 alert.setMessageText(&NSString::from_str("Offline model pack selected"));
                 alert.setInformativeText(&NSString::from_str(
-                    "Restart SAGE from Settings → Maintenance after selecting this pack. SAGE will verify the four files and install them into its managed runtimes before the node returns. Your memories and current node are unchanged.",
+                    "Keep the folder available, then choose Restart in Settings → Maintenance. SAGE will verify the files and install the models during startup. Your current node is unchanged.",
                 ));
             }
             Err(error) => {
@@ -370,7 +370,7 @@ fn handle_save_full_backup_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let panel = NSSavePanel::savePanel(mtm);
         panel.setNameFieldStringValue(&NSString::from_str("SAGE-full-backup.tar.gz"));
         panel.setMessage(Some(&NSString::from_str(
-            "Choose a private location for this unencrypted full backup. It contains private keys and vault material.",
+            "SAGE will stop the node, save the backup, then restart. Save any edits first. Choose encrypted storage because the archive includes private keys and is not encrypted.",
         )));
         let destination = loop {
             if panel.runModal() != NSModalResponseOK {
@@ -383,7 +383,7 @@ fn handle_save_full_backup_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
                 break path;
             }
             panel.setMessage(Some(&NSString::from_str(
-                "Choose a new backup file. Existing files won’t be replaced.",
+                "Choose a new name for the backup and its .manifest.json file. Existing files won’t be replaced.",
             )));
         };
         let sender = match app_for_menu.state::<ShellMenuState>().sender.lock() {
@@ -411,10 +411,13 @@ fn handle_save_full_backup_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
 
 #[cfg(target_os = "macos")]
 fn new_full_backup_destination(path: &Path) -> bool {
+    let mut manifest = path.as_os_str().to_os_string();
+    manifest.push(".manifest.json");
     path.is_absolute()
-        && path
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        && [path, Path::new(&manifest)].iter().all(|file| {
+            file.symlink_metadata()
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        })
 }
 
 // Presentation only. A missing status during launch is not a disconnect.
@@ -633,6 +636,7 @@ fn launch_bundled_daemon<R: tauri::Runtime>(
     let expected_proof = control::startup_proof(&challenge);
     let mut child = Command::new(daemon)
         .arg("serve")
+        .env("SAGE_HOME", sage_home)
         .env("SAGE_NO_BROWSER", "1")
         .env(SHELL_STARTUP_CHALLENGE_ENV, "1")
         .stdin(Stdio::piped())
@@ -669,6 +673,18 @@ fn handle_full_backup_request<R: tauri::Runtime>(
     launch_attempt: &mut Option<LaunchAttempt>,
     startup: &mut StartupDisplay,
 ) {
+    // The picker sends work to the supervisor asynchronously. Recheck both
+    // names before interrupting a running node for a now-unusable destination.
+    #[cfg(target_os = "macos")]
+    if !new_full_backup_destination(destination) {
+        show_backup_alert(
+            app,
+            sage_home,
+            "Full backup wasn’t started",
+            "The backup name or its .manifest.json file is no longer available. Choose another name.",
+        );
+        return;
+    }
     let (backup_result, relaunch_result) = match coordinate_full_backup(
         supervisor,
         destination,
@@ -704,7 +720,9 @@ fn handle_full_backup_request<R: tauri::Runtime>(
                 app,
                 sage_home,
                 "Full backup didn’t finish",
-                &format!("{backup_error}\n\nSAGE was restarted. No partial backup was kept."),
+                &format!(
+                    "{backup_error}\n\nSAGE is restarting. Wait for the dashboard to reconnect before trying again."
+                ),
             );
         }
         (Ok(()), Err(relaunch_error)) => {
@@ -1003,6 +1021,39 @@ fn offline_pack_marker_fingerprint(pack_dir: &Path, daemon: &Path) -> Result<Str
     ))
 }
 
+// The daemon gives the fixed folder priority over the saved picker path.
+// Check the cheap metadata here; the daemon still verifies content at install.
+#[cfg(target_os = "macos")]
+fn select_offline_pack(sage_home: &Path, source: &Path) -> Result<(), String> {
+    let direct = sage_home.join("offline-pack");
+    if direct.is_dir() && std::fs::canonicalize(&direct).ok() != std::fs::canonicalize(source).ok()
+    {
+        return Err(format!(
+            "SAGE already uses {}. Choose that folder, or move it aside before choosing another pack.",
+            direct.display()
+        ));
+    }
+    let pins: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../scripts/macos-offline-pack-pins.json"
+    ))
+    .map_err(|_| "SAGE couldn’t read its offline pack requirements.")?;
+    let invalid = "SAGE couldn’t identify the required offline pack files.";
+    let files = pins["architectures"]["arm64"]
+        .as_array()
+        .filter(|files| files.len() == 4)
+        .ok_or(invalid)?;
+    for file in files {
+        let name = file["name"].as_str().ok_or(invalid)?;
+        let size = file["size_bytes"].as_u64().ok_or(invalid)?;
+        if !regular_file_with_len(&source.join(name), Some(size)) {
+            return Err(format!(
+                "{name} is missing or has the wrong size. Choose the extracted Apple Silicon pack folder containing all four files."
+            ));
+        }
+    }
+    save_offline_pack_source(sage_home, source)
+}
+
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 fn save_offline_pack_source(sage_home: &Path, source: &Path) -> Result<(), String> {
     let canonical = std::fs::canonicalize(source)
@@ -1246,7 +1297,11 @@ fn dashboard_destination(
         if let Some(route) = state.pending_routes.pop_front() {
             state.last_route = Some(route);
         }
-        state.dashboard = DashboardLoad::Opening(now);
+        // A warm deep link only changes the fragment of an already loaded
+        // dashboard. WebKit won't emit a new page commit to disarm a timer.
+        if changed || !matches!(state.dashboard, DashboardLoad::Idle) {
+            state.dashboard = DashboardLoad::Opening(now);
+        }
         return Some(pinned_ui_url(pin, state.last_route.as_deref()));
     }
     if let DashboardLoad::Opening(start) = state.dashboard
@@ -1315,11 +1370,16 @@ fn remember_current_route(state: &mut ShellSession, current: Option<&Url>) {
     let (Some(pin), Some(url)) = (state.pin.as_ref(), current) else {
         return;
     };
-    if url_matches_pin(url, pin)
-        && let Some(fragment) = url.fragment()
-        && valid_route(fragment)
-    {
-        state.last_route = Some(fragment.to_owned());
+    if url_matches_pin(url, pin) && url.path() == "/ui/" {
+        // A link can open a one-time dialog or name a private access target.
+        // Reopen its page, not that request or an unrelated previous route.
+        state.last_route = url.fragment().and_then(|fragment| {
+            if valid_route(fragment) {
+                return Some(fragment.to_owned());
+            }
+            let (page, _) = fragment.split_once('?')?;
+            matches!(page, "/access" | "/network" | "/search").then(|| page.to_owned())
+        });
     }
 }
 
@@ -1351,14 +1411,21 @@ fn focus_main_window<R: tauri::Runtime, M: Manager<R>>(manager: &M) {
 }
 
 fn sage_home<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> PathBuf {
-    std::env::var_os("SAGE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            app.path()
-                .home_dir()
-                .expect("home directory unavailable")
-                .join(".sage")
-        })
+    resolve_sage_home(std::env::var_os("SAGE_HOME").map(PathBuf::from), || {
+        app.path().home_dir().expect("home directory unavailable")
+    })
+}
+
+// Match SageHome in cmd/sage-gui/config.go so status, logs, backups and the
+// launched daemon all use the same profile, including an empty override.
+fn resolve_sage_home(configured: Option<PathBuf>, user_home: impl FnOnce() -> PathBuf) -> PathBuf {
+    let Some(path) = configured.filter(|path| !path.as_os_str().is_empty()) else {
+        return user_home().join(".sage");
+    };
+    if let Ok(relative) = path.strip_prefix("~") {
+        return user_home().join(relative);
+    }
+    path
 }
 
 fn navigation_allowed(url: &Url, session: &SharedSession) -> bool {
@@ -1394,25 +1461,12 @@ fn url_matches_pin(url: &Url, pin: &OriginPin) -> bool {
 }
 
 fn pinned_ui_url(pin: &OriginPin, route: Option<&str>) -> Url {
-    let mut url = Url::parse(&format!(
-        "{}://{}:{}/ui/",
-        pin.scheme,
-        format_host(&pin.host),
-        pin.port
-    ))
-    .expect("validated pin builds a URL");
+    let mut url = Url::parse(&format!("{}://{}:{}/ui/", pin.scheme, pin.host, pin.port))
+        .expect("validated pin builds a URL");
     if let Some(route) = route {
         url.set_fragment(Some(route));
     }
     url
-}
-
-fn format_host(host: &str) -> String {
-    if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    }
 }
 
 #[cfg(windows)]
@@ -1556,6 +1610,71 @@ fn valid_search_agent(agent: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_and_daemon_use_the_same_profile_for_empty_and_tilde_overrides() {
+        let home = || PathBuf::from("/Users/test");
+        for configured in [None, Some(PathBuf::new())] {
+            assert_eq!(resolve_sage_home(configured, home), home().join(".sage"));
+        }
+        assert_eq!(resolve_sage_home(Some("~".into()), home), home());
+        assert_eq!(
+            resolve_sage_home(Some("~/SAGE Test".into()), home),
+            home().join("SAGE Test"),
+        );
+        for path in ["/profiles/spare", "local-profile", "~someone/other"] {
+            assert_eq!(resolve_sage_home(Some(path.into()), home), Path::new(path));
+        }
+    }
+
+    #[test]
+    fn warm_deep_link_does_not_interrupt_the_dashboard_after_ten_seconds() {
+        let now = Instant::now();
+        let pin = OriginPin::from_url(&Url::parse("http://127.0.0.1:41234").unwrap());
+        let mut state = ShellSession {
+            attached: true,
+            pin: Some(pin.clone()),
+            ..ShellSession::default()
+        };
+        state.pending_routes.push_back("/tasks".into());
+        let tasks = pinned_ui_url(&pin, Some("/tasks"));
+        assert_eq!(
+            dashboard_destination(&mut state, &pin, false, None, now),
+            Some(tasks.clone()),
+        );
+        // WKWebView doesn't report a new page commit for a fragment-only link.
+        let later = now + Duration::from_secs(11);
+        assert!(!dashboard_needs_current_url(&state.dashboard, later));
+        assert!(dashboard_destination(&mut state, &pin, false, Some(&tasks), later).is_none());
+    }
+
+    #[test]
+    fn reconnect_preserves_the_current_page_without_replaying_private_parameters() {
+        let pin = OriginPin::from_url(&Url::parse("http://127.0.0.1:41234").unwrap());
+        for (fragment, expected) in [
+            (Some("/network?connect=1"), Some("/network")),
+            (Some("/access?agent=operator&inbox=1"), Some("/access")),
+            (
+                Some("/search?agent=agent-123"),
+                Some("/search?agent=agent-123"),
+            ),
+            (Some("/search?agent=agent-123&other=value"), Some("/search")),
+            (None, None),
+        ] {
+            let mut state = ShellSession {
+                pin: Some(pin.clone()),
+                last_route: Some("/settings".into()),
+                ..ShellSession::default()
+            };
+            let current = pinned_ui_url(&pin, fragment);
+            remember_current_route(&mut state, Some(&current));
+            assert_eq!(
+                dashboard_destination(&mut state, &pin, true, Some(&current), Instant::now()),
+                Some(pinned_ui_url(&pin, expected)),
+                "recovering {fragment:?}",
+            );
+        }
+    }
 
     #[test]
     fn dashboard_retry_waits_for_user_and_keeps_the_requested_route() {
@@ -1760,6 +1879,22 @@ mod tests {
         assert!(!safe_external_url(
             &Url::parse("https://user@sage.foundation/docs").unwrap()
         ));
+    }
+
+    #[test]
+    fn ipv6_loopback_origin_can_open_a_pinned_dashboard_and_browser_fallback() {
+        let origin = control::validate_origin("http://[::1]:41234").unwrap();
+        let pin = OriginPin::from_url(&origin);
+        let dashboard = pinned_ui_url(&pin, Some("/tasks"));
+        assert_eq!(dashboard.as_str(), "http://[::1]:41234/ui/#/tasks");
+        assert!(url_matches_pin(&dashboard, &pin));
+        let fallback = recovery_url(RecoveryView::VersionMismatch, Some(&pin));
+        assert_eq!(
+            fallback.query_pairs().next().unwrap().1,
+            "http://[::1]:41234/ui/"
+        );
+        assert!(control::validate_origin("http://[::2]:41234").is_err());
+        assert!(control::validate_origin("http://[::1]:41234/ui/").is_err());
     }
 
     #[test]
@@ -2070,10 +2205,57 @@ mod tests {
         std::fs::create_dir_all(&root).expect("create backup destination fixture");
         let destination = root.join("backup.tar.gz");
         assert!(new_full_backup_destination(&destination));
+        let manifest = root.join("backup.tar.gz.manifest.json");
+        std::fs::write(&manifest, b"prior backup").unwrap();
+        assert!(!new_full_backup_destination(&destination));
+        std::fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink(root.join("missing"), &manifest).unwrap();
+        assert!(!new_full_backup_destination(&destination));
+        std::fs::remove_file(manifest).unwrap();
+        assert!(new_full_backup_destination(&destination));
         std::fs::write(&destination, b"existing").expect("write existing backup");
         assert!(!new_full_backup_destination(&destination));
         assert!(!new_full_backup_destination(Path::new("relative.tar.gz")));
         std::fs::remove_dir_all(root).expect("remove backup destination fixture");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn offline_picker_preserves_the_prior_choice_until_the_new_pack_can_be_used() {
+        let root = std::env::temp_dir().join(format!("sage-pack-picker-{}", std::process::id()));
+        let home = root.join("home");
+        let selected = root.join("selected");
+        let pointer = home.join("offline-pack.path");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&selected).unwrap();
+        std::fs::write(&pointer, "prior pack").unwrap();
+        assert!(select_offline_pack(&home, &selected).is_err());
+        assert_eq!(std::fs::read_to_string(&pointer).unwrap(), "prior pack");
+
+        // Sparse fixtures exercise the picker, not the daemon's hash validation.
+        for (file, size) in [
+            ("ollama-darwin.tgz", 129_037_451),
+            ("llama-b9870-bin-macos-arm64.tar.gz", 11_138_009),
+            ("nomic-embed-text.gguf", OFFLINE_PACK_EMBEDDING_BYTES),
+            ("bge-reranker-v2-m3-Q8_0.gguf", OFFLINE_PACK_RERANKER_BYTES),
+        ] {
+            File::create(selected.join(file))
+                .unwrap()
+                .set_len(size)
+                .unwrap();
+        }
+        let direct = home.join("offline-pack");
+        std::fs::create_dir(&direct).unwrap();
+        let error = select_offline_pack(&home, &selected).unwrap_err();
+        assert!(error.contains("already uses"));
+        assert_eq!(std::fs::read_to_string(&pointer).unwrap(), "prior pack");
+        std::fs::remove_dir(direct).unwrap();
+        select_offline_pack(&home, &selected).unwrap();
+        assert_eq!(
+            offline_pack_source_directory(&home).unwrap().unwrap(),
+            selected.canonicalize().unwrap(),
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
