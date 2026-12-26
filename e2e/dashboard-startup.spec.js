@@ -732,8 +732,16 @@ test("narrow unlock and recovery forms keep keyboard focus and discard abandoned
   );
   const field = page.getByLabel("Vault passphrase");
   await expect(field).toBeFocused();
-  await field.fill("example");
   const recover = page.getByRole("button", { name: /Use recovery key/ });
+  await page.keyboard.press("Tab");
+  await expect(recover).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(field).toBeFocused();
+  await field.fill("example");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Unlock", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(recover).toBeFocused();
   await recover.press("Enter");
   const key = page.getByLabel("Recovery key", { exact: true });
   await expect(key).toBeFocused();
@@ -744,6 +752,7 @@ test("narrow unlock and recovery forms keep keyboard focus and discard abandoned
   await expect(page.getByRole("alert")).toContainText("at least 8");
   const back = page.getByRole("button", { name: "Back to login" });
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Reset Passphrase" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(back).toBeFocused();
   await expect(back).toBeInViewport();
@@ -1050,6 +1059,10 @@ test("guide opens on memory evidence and stays usable with keyboard, zoom and re
     dialog.getByRole("region", { name: "Trace a memory" }),
   ).toContainText("Task ownership");
   const topic = dialog.getByRole("button", { name: "Find anything" });
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator(".guide-tab").first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(close).toBeFocused();
   await topic.press("Enter");
   await expect(topic).toHaveAttribute("aria-current", "true");
   await expect(
@@ -1069,6 +1082,8 @@ test("guide opens on memory evidence and stays usable with keyboard, zoom and re
   await expect(close).toBeFocused();
   const select = dialog.getByLabel("Guide topic", { exact: true });
   await expect(select).toHaveValue("explore");
+  await page.keyboard.press("Tab");
+  await expect(select).toBeFocused();
   const region = dialog.getByRole("region");
   await region.evaluate((el) => (el.scrollTop = el.scrollHeight));
   for (const key of await select
@@ -1092,7 +1107,12 @@ test("guide opens on memory evidence and stays usable with keyboard, zoom and re
       title,
     ).toBe(true);
   }
-  await dialog.getByRole("button", { name: "Got it" }).press("Enter");
+  await select.focus();
+  await page.keyboard.press("Tab");
+  await expect(region).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Got it" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(menu).toBeFocused();
 });
 

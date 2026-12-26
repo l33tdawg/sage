@@ -1342,7 +1342,7 @@ function HelpTip({ text, label = "More information" }) {
 }
 
 function CloseButton({ label, onClick, disabled, title, className = "detail-close" }) {
-    return html`<button type="button" class=${className} aria-label=${label}
+    return html`<button type="button" tabindex="0" class=${className} aria-label=${label}
             title=${title} disabled=${disabled} onClick=${onClick}>
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -8988,7 +8988,7 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
                 </select>
                 <nav class="guide-tabs" aria-label="Guide topics">
                     ${sections.map(s => html`
-                        <button key=${s.key} aria-current=${activeSection === s ? 'true' : null}
+                        <button key=${s.key} tabindex="0" aria-current=${activeSection === s ? 'true' : null}
                                 class="guide-tab ${activeSection === s ? 'active' : ''}"
                                 onClick=${() => setOpenSection(s.key)}
                                 title=${s.summary}>
@@ -9004,7 +9004,7 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
                 <div class="help-footer">
                     <span class="guide-reopen">Reopen this guide from Help.</span>
                     <button class="btn" style="background: var(--primary); color: var(--on-accent); border-color: var(--primary); font-weight: 600;"
-                            onClick=${handleDismiss}>Got it</button>
+                            tabindex="0" onClick=${handleDismiss}>Got it</button>
                 </div>
             </div>
         </dialog>
@@ -9112,11 +9112,11 @@ function LoginScreen({ onSuccess, nextHint }) {
                             onInput=${e => setNewPassphrase(e.target.value)}
                         />
                         ${error && html`<div class="login-error" role="alert">${error}</div>`}
-                        <button type="submit" class="login-btn" disabled=${loading || !recoveryKey.trim() || !newPassphrase}>
+                        <button type="submit" class="login-btn" tabindex="0" disabled=${loading || !recoveryKey.trim() || !newPassphrase}>
                             ${loading ? 'Recovering...' : 'Reset Passphrase'}
                         </button>
                     </form>
-                    <button class="login-recover-link" disabled=${loading} onClick=${() => switchForm(false)}>
+                    <button class="login-recover-link" tabindex="0" disabled=${loading} onClick=${() => switchForm(false)}>
                         Back to login
                     </button>
                 </div>
@@ -9145,12 +9145,12 @@ function LoginScreen({ onSuccess, nextHint }) {
                         onInput=${e => setPassphrase(e.target.value)}
                     />
                     ${error && html`<div class="login-error" role="alert">${error}</div>`}
-                    <button type="submit" class="login-btn" disabled=${loading || !passphrase}>
+                    <button type="submit" class="login-btn" tabindex="0" disabled=${loading || !passphrase}>
                         ${loading ? 'Unlocking...' : 'Unlock'}
                     </button>
                 </form>
                 ${recoverySuccess && html`<div class="login-success" role="status">Passphrase reset successfully!</div>`}
-                <button class="login-recover-link" disabled=${loading} onClick=${() => switchForm(true)}>
+                <button class="login-recover-link" tabindex="0" disabled=${loading} onClick=${() => switchForm(true)}>
                     Lost your passphrase? Use recovery key
                 </button>
             </div>
@@ -17041,7 +17041,7 @@ function App() {
                 ${icons.settings}
             </button>
             <div style="flex:1;"></div>
-            <button class="sidebar-btn" onClick=${() => openHelp(page === 'explore' ? 'explore' : null)} title="Help - open the CEREBRUM guide" aria-label="Help - open the CEREBRUM guide"
+            <button class="sidebar-btn" tabindex="0" onClick=${() => openHelp(page === 'explore' ? 'explore' : null)} title="Help - open the CEREBRUM guide" aria-label="Help - open the CEREBRUM guide"
                 data-tooltip-title="Help" data-tooltip="Open the built-in guide for setup, memories, agents, security, federation, and troubleshooting." data-tooltip-placement="right">
                 ${icons.help}
             </button>
@@ -17067,7 +17067,7 @@ function App() {
         </div>
         <main class="main-content zoom-${textSize}">
             <div class="top-bar">
-                ${compactMenu && html`<button class="mx-menu" aria-haspopup="dialog" onClick=${event => {
+                ${compactMenu && html`<button class="mx-menu" tabindex="0" aria-haspopup="dialog" onClick=${event => {
                     event.currentTarget.focus({preventScroll:true});
                     menuRef.current.showModal();
                     menuRef.current.scrollTop = 0;

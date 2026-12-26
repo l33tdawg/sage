@@ -2091,7 +2091,8 @@ body {
 .guide-tab-icon svg { width: 17px; height: 17px; }
 .guide-tab-content {
     padding: 24px;
-    overflow-y: auto;
+    /* Reserve the vertical scrollbar before WebKit sizes a newly selected topic. */
+    overflow-y: scroll;
     overflow-wrap: anywhere;
     overscroll-behavior: contain;
 }

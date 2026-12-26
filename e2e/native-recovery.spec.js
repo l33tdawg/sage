@@ -20,8 +20,13 @@ test("offline recovery follows state changes and keeps help keyboard accessible"
   await page.evaluate(() => { location.hash = "dashboard-delayed"; });
   await expect(heading).toHaveText("The dashboard hasn’t opened");
   await expect(heading).toBeFocused();
+  const retry = page.getByRole("link", { name: "Try opening the dashboard again" });
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "Try opening the dashboard again" })).toBeFocused();
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#support summary")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(retry).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(heading).toHaveText("Connecting to SAGE");
   await expect(heading).toBeFocused();
