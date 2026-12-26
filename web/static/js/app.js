@@ -17088,7 +17088,7 @@ function App() {
 // on every ceremony screen (accent-green, NOT the amber warning banner).
 function FedGreenRail() {
     return html`<div class="fed-green-rail">
-        <span class="fed-green-dot">✓</span>
+        <span class="fed-green-dot" aria-hidden="true">✓</span>
         Connecting does not share or delete memories. You choose memory access after connecting.
     </div>`;
 }
@@ -17103,12 +17103,12 @@ function FedCeremonyProgress({ stage }) {
         ['done', 'Explore agents'],
     ];
     const active = Math.max(0, stages.findIndex(([id]) => id === stage));
-    return html`<div class="fed-ceremony-progress" aria-label="Connection progress">
-        ${stages.map(([id, label], index) => html`<div
+    return html`<div class="fed-ceremony-progress" role="list" aria-label="Connection progress">
+        ${stages.map(([id, label], index) => html`<div role="listitem"
             class="fed-ceremony-progress-item ${index < active ? 'done' : ''} ${index === active ? 'active' : ''}"
             aria-current=${index === active ? 'step' : null} key=${id}>
-            <span class="fed-ceremony-progress-dot">${index < active ? '✓' : index + 1}</span>
-            <span>${label}</span>
+            <span class="fed-ceremony-progress-dot" aria-hidden="true">${index < active ? '✓' : index + 1}</span>
+            <span>${label}${index < active && html`<span class="sr-only"> (completed)</span>`}</span>
         </div>`)}
     </div>`;
 }
@@ -17116,7 +17116,7 @@ function FedCeremonyProgress({ stage }) {
 // BigCode - a large, widely-spaced 6-digit code for reading aloud.
 function BigCode({ code }) {
     const digits = String(code || '').split('');
-    return html`<div class="fed-bigcode" aria-label=${`code ${digits.join(' ')}`}>
+    return html`<div class="fed-bigcode" role="img" aria-label=${`code ${digits.join(' ')}`}>
         ${digits.map((d, i) => html`<span class="fed-bigcode-d" key=${i}>${d}</span>`)}
     </div>`;
 }
@@ -17136,6 +17136,8 @@ function paintQr(el, text, size) {
             colorDark: '#0b1220', colorLight: '#ffffff',
             correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.L : 1,
         });
+        const image = el.querySelector('img');
+        if (image) image.alt = 'SAGE connection QR code';
         return true;
     } catch (e) { return false; }
     finally {
@@ -17795,7 +17797,7 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
         ${step === 'cancelFailed' && html`<${FedCancellationUnconfirmed} onExit=${onExit} />`}
 
         ${step === 'done' && html`<div class="fed-step fed-done">
-            <div class="fed-done-check">✓</div>
+            <div class="fed-done-check" aria-hidden="true">✓</div>
             <h2>You're connected to ${(scan && scan.host_name) || 'the other SAGE'}</h2>
             <p class="muted">Your agents start hidden. Choose which agents to show in Your agents, then save visibility. Each side chooses independently. No memory domains are shared by connecting.</p>
             <button class="btn btn-primary" onClick=${onExit}>Explore federation</button>
@@ -18077,7 +18079,7 @@ function HostJoinWizard({ onExit }) {
         </div>`}
 
         ${step === 'done' && html`<div class="fed-step fed-done">
-            <div class="fed-done-check">✓</div>
+            <div class="fed-done-check" aria-hidden="true">✓</div>
             <h2>Connected to ${(view && view.guest_name) || 'the other SAGE'}</h2>
             <h3>Trust is established</h3>
             <p class="muted">Your agents start hidden. Choose which agents to show in Your agents, then save visibility. Each side chooses independently. No memory domains are shared by connecting.</p>

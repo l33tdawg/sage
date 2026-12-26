@@ -7817,6 +7817,7 @@ test("locking from the enlarged federation code hides it without confirming or c
   // QRCode replaces the visible canvas with a PNG asynchronously.
   const symbol = code.locator(".fed-qr-lightbox-canvas img[src]");
   await symbol.evaluate((image) => image.decode());
+  await expect(symbol).toHaveAccessibleName("SAGE connection QR code");
   await expect(symbol).toBeInViewport({ ratio: 1 });
   const payload = await symbol.evaluate((image) => {
     const canvas = document.createElement("canvas");
@@ -7935,6 +7936,18 @@ for (const outcome of ["pending confirmation", "lost response", "failed cancella
         expect(writes).toEqual(["scan", "request", "confirm"]);
       } else {
         await expect(panel).toContainText("This SAGE has saved the connection");
+        const progress = panel.getByRole("list", { name: "Connection progress" });
+        await expect(progress.getByRole("listitem")).toHaveCount(3);
+        await expect(progress.locator('[aria-current="step"]')).toContainText("Verify together");
+        // The global primary-button color used to override setup's white text on blue.
+        await page.addScriptTag({ content: readFileSync(AXE_PATH, "utf8") });
+        const violations = await panel.locator(".fed-wizard").evaluate(async (wizard) => {
+          const report = await window.axe.run(wizard, {
+            runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+          });
+          return report.violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)]);
+        });
+        expect(violations).toEqual([]);
         await retry.click();
         await expect(panel.getByRole("heading", { name: "You're connected to Research laptop" })).toBeVisible();
         await expect(panel).not.toContainText(/Confirmation pending|has saved the connection|dropped/);

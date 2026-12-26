@@ -3378,7 +3378,7 @@ dialog.mx-import {
 }
 .mx-setup .btn-primary {
   background: #155cb5 !important;
-  color: white;
+  color: white !important;
 }
 .mx-setup .btn-primary:hover:not(:disabled) {
   background: #114987 !important;
