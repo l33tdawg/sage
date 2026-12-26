@@ -1,4 +1,4 @@
-# v12.0.0 federation Docker acceptance
+# v12.0.0-beta.1 federation Docker acceptance
 
 This harness gives two SAGE personal nodes separate persisted homes, separate
 Docker edge networks, and one self-hosted natter relay. A temporary third

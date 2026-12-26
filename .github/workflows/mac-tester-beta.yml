@@ -1,0 +1,25 @@
+name: SAGE Mac tester beta
+
+on:
+  push:
+    tags: ['v12.0.0-beta.1']
+
+# The release owner approves the protected build. This workflow cannot
+# publish releases, promote a build or write to any package registry.
+permissions:
+  contents: read
+  deployments: read
+
+jobs:
+  candidate:
+    if: github.repository == 'l33tdawg/sage' && github.ref == 'refs/tags/v12.0.0-beta.1'
+    uses: ./.github/workflows/native-shell-production.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+    secrets:
+      APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}

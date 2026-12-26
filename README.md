@@ -56,7 +56,8 @@ and [Security FAQ](SECURITY_FAQ.md).
 
 ## Quick Start
 
-**v12.0.0 is in testing.** The public release is [v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8).
+**v12.0.0-beta.1 is a Mac tester build.** The stable release is [v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8).
+Use an isolated test Mac or account with sample data. This beta replaces the v11 app and opens the same SAGE home. Back up the stopped node before changing apps.
 If you're testing the Mac app, follow the [v11 to v12 upgrade steps](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac).
 
 **Desktop:** [Download the latest release](https://github.com/l33tdawg/sage/releases/latest),
@@ -104,7 +105,7 @@ docker run -d --name sage \
 ```
 
 For the published build, use `ghcr.io/l33tdawg/sage:11.26.8`.
-After v12 publication, pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0`.
+This Mac beta does not publish a Docker image. For a locally built image you can pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0-beta.1`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -323,7 +324,7 @@ uses re-enrollment; historical memory authorship is preserved.
 <details>
 <summary>Release notes and the v12 candidate</summary>
 
-## What's New in v12.0.0 (candidate)
+## What's New in v12.0.0-beta.1 (candidate)
 
 SAGE opens CEREBRUM in its own Mac window. Pick a memory and choose
 **View source trail** to see who filed it and follow the sources they cited.
@@ -335,7 +336,7 @@ partial history and how to practice sharing without changing access.
 The native app targets Apple Silicon on macOS 26 or later. The first upgrade
 from the v11 tray app uses the signed DMG. Browser CEREBRUM remains available.
 This candidate keeps app-v30 as the automatic upgrade ceiling.
-Candidate versions: SDK 12.0.0. Container: `ghcr.io/l33tdawg/sage:12.0.0`.
+Source tree: SDK 12.0.0-beta.1. No SDK or container is distributed with this Mac beta.
 
 ## What's New in v11.26.8
 

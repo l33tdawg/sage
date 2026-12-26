@@ -1,4 +1,4 @@
-<!-- Verified against SAGE v12.0.0 lineage implementation. -->
+<!-- Verified against SAGE v12.0.0-beta.1 lineage implementation. -->
 
 # Legacy upgrade-lineage repair (app-v21 → app-v22)
 

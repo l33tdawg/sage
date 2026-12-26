@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+      # This Mac-only test tag runs mac-tester-beta.yml, never the registry pipeline.
+      - '!v12.0.0-beta.1'
   workflow_dispatch:
     inputs:
       release_tag:

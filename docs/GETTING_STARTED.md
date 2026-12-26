@@ -35,7 +35,7 @@ sudo mv sage-gui /usr/local/bin/  # or add to your PATH
 
 ```bash
 sage-gui version
-# sage-gui v12.0.0
+# sage-gui v12.0.0-beta.1
 ```
 
 ---
@@ -219,7 +219,7 @@ sage-gui setup
 
 ### 3. Start using it
 
-Just chat normally. SAGE v12.0.0 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
+Just chat normally. SAGE v12.0.0-beta.1 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
 
 | Tool | What it does |
 |------|-------------|
