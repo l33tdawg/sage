@@ -2673,7 +2673,10 @@ func (h *DashboardHandler) handleExport(w http.ResponseWriter, r *http.Request) 
 	// point the canonical snapshot is sealed and its exact byte length is
 	// known; concurrent SQL publication cannot change the response body.
 	setDashboardExportHeaders(w, contentLength)
-	_, _ = io.Copy(w, snapshot)
+	// On macOS, sendfile can be denied even on an allowed loopback socket,
+	// leaving the client with only net/http's initial 512 bytes. Expose only
+	// Read so the sealed file streams through ordinary bounded reads instead.
+	_, _ = io.Copy(w, struct{ io.Reader }{snapshot})
 }
 
 // handleTimeline returns aggregated counts for the timeline bar.

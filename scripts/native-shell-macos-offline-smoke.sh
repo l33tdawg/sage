@@ -1078,6 +1078,22 @@ elif stage == "verify":
         or task["task_status"] != saved_state["task_status"]
     ):
         raise SystemExit("task fields changed after restart")
+    # A 200 alone can hide a partial download if macOS blocks sendfile.
+    # Read the complete sealed response under the same network restrictions.
+    export = urllib.request.Request(
+        base + "/v1/dashboard/export",
+        headers={"Origin": base, "Sec-Fetch-Site": "same-origin"},
+    )
+    with opener.open(export, timeout=15) as response:
+        payload = response.read()
+        if (response.status != 200 or response.headers.get("X-SAGE-Backup-Format") != "origin-aware-v1"
+                or response.headers.get("Content-Length") != str(len(payload))):
+            raise SystemExit("incomplete offline portable backup")
+    exported = {json.loads(line)["memory_id"] for line in payload.splitlines()}
+    expected_ids = {saved_state["task_memory_id"], *saved_state.get("memory_ids", [])}
+    if not expected_ids.issubset(exported):
+        raise SystemExit("offline portable backup omitted committed records")
+    print(f"verified offline portable backup: {len(payload)} bytes, {len(exported)} records", flush=True)
     if saved_state.get("model_backed") is True:
         if not model_backed:
             raise SystemExit("model-backed offline state cannot be verified in hash mode")
