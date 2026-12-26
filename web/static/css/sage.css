@@ -2691,6 +2691,10 @@ body {
     font-style: italic;
     padding: 4px;
 }
+/* Leave the entire focus outline inside the scroller after zoom or resize. */
+.import-page :is(button, summary, [tabindex="0"]) {
+    scroll-margin-block: 8px;
+}
 .import-preview-actions {
     display: flex;
     flex-wrap: wrap;

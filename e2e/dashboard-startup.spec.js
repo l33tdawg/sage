@@ -243,19 +243,33 @@ test("Home import keeps focused actions visible through reflow until the reader 
   const { scan, button } = await homeImport(page);
   await page.setViewportSize({ width: 720, height: 760 });
   await page.route("**/import/preview", route => route.fulfill({ json: {
-    import_id: "one-use", source: "sage-backup", progress_id: "this-file", total: 1,
-    restore: { facts: 0, inferences: 0, observations: 1, tasks_as_observations: 1 },
-    previews: [{ domain: "work", content: "Check invoices" }],
+    import_id: "one-use", source: "sage-backup", progress_id: "this-file", total: 2,
+    restore: { facts: 1, inferences: 0, observations: 1, tasks_as_observations: 1 },
+    errors: [
+      "Skipped 12 blank backup record(s).",
+      "Synchronized copies stayed in the file. To recover them, sync with that network or restore the full node.",
+      "Skipped one forgotten record. Forgotten memories stay forgotten.",
+    ],
+    previews: [{ domain: "work", content: "Check invoices" }, { domain: "work", content: "Pay by Friday" }],
   } }));
-  await scan("backup.jsonl");
-  await page.keyboard.press("Tab");
-  const confirm = button("Confirm Import (1)");
+  await scan("a".repeat(150) + ".jsonl");
+  const confirm = button("Confirm Import (2)");
+  // Pass the notes disclosure and its scrollable region using the keyboard.
+  for (let i = 0; i < 4 && !await confirm.evaluate(el => el === document.activeElement); i++) {
+    await page.keyboard.press("Tab");
+  }
+  const main = page.getByRole("region", { name: "Import memories" });
+  const ringVisible = el => {
+    const view = el.closest(".import-page").getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    return rect.top >= view.top + 2 && rect.bottom <= view.bottom - 2;
+  };
   await expect(confirm).toBeFocused();
   await expect(confirm).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 720, height: 520 });
   await expect(confirm).toBeInViewport({ ratio: 1 });
   await expect(confirm).toBeFocused();
-  const main = page.getByRole("region", { name: "Import memories" });
+  await expect.poll(() => confirm.evaluate(ringVisible)).toBe(true);
   await main.evaluate(el => el.scrollBy(0, -240));
   await expect(confirm).not.toBeInViewport();
   await page.setViewportSize({ width: 730, height: 520 });
