@@ -1039,13 +1039,17 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 	// 24 days off the sentinel and made every retry invalid — defeating the very
 	// rescue it performed.
 	//
+	// Only rescue the old default and the earlier calendar-year stamp. An
+	// explicit 1440 minutes shares the old default's stamp; the delivery worker
+	// can disambiguate these once the encrypted proof becomes available.
 	// expires_at doubles as the retry deadline, so an over-extended row also loses
 	// its give-up path (ListPendingPipelineTransport, recordPipelineDeliveryError,
 	// PurgeExpiredPipelineTransport): it retries until it happens to reach the peer
 	// and collect the permanent 400.
 	if _, err := s.writeExecContext(ctx, `UPDATE pipeline_transport_outbox
 		SET expires_at=strftime('%Y-%m-%dT%H:%M:%fZ',created_at,'+36500 days')
-		WHERE event_kind='send' AND pipe_id LIKE 'msg-%' AND state='pending'`); err != nil {
+		WHERE event_kind='send' AND pipe_id LIKE 'msg-%' AND state='pending'
+		  AND strftime('%s',expires_at) IN (strftime('%s',created_at,'+24 hours'),strftime('%s',created_at,'+100 years'))`); err != nil {
 		return fmt.Errorf("extend canonical message transport retention: %w", err)
 	}
 	// Repair rows an earlier build already extended through that over-broad

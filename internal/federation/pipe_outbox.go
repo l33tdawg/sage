@@ -591,6 +591,13 @@ func (m *Manager) buildPipelineEvent(ctx context.Context, ss *store.SQLiteStore,
 			msg.FromAgent != outbox.SourceAgentID || msg.ToAgent != outbox.TargetAgentID {
 			return nil, true, fmt.Errorf("outbound pipeline state no longer matches the send event")
 		}
+		if err := m.recoverSignedSendLifetime(ctx, ss, msg, outbox); err != nil {
+			return nil, false, err
+		}
+		event.ExpiresAt = outbox.ExpiresAt
+		if !time.Now().UTC().Before(event.ExpiresAt) {
+			return nil, true, errors.New("signed pipeline send has expired")
+		}
 		var target *RemotePipeTarget
 		var resolveErr error
 		if outbox.AuthorizationMode == LinkedMessageAuthorizationMode {

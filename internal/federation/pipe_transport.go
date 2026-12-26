@@ -193,6 +193,38 @@ func decodeStrictPipeJSON(body []byte, dst any) error {
 	return nil
 }
 
+// Some older stores gave all pending msg-* sends a durable retry deadline.
+// A signed ttl_minutes=1440 is also indistinguishable in SQL from v11.17.8's
+// old default. Once the vault has supplied the proof, use the same exact
+// lifetime as the destination, including for the receipt content digest.
+func (m *Manager) recoverSignedSendLifetime(ctx context.Context, ss *store.SQLiteStore, msg *store.PipelineMessage, row *store.PipelineTransportOutbox) error {
+	if !strings.HasPrefix(row.PipeID, "msg-") || row.ExpiresAt.Sub(row.CreatedAt) < store.CanonicalMessageLifetime {
+		return nil
+	}
+	method, path, body, err := verifyPipelineAgentProof(row.Proof)
+	var signed signedPipeSendRequest
+	if err != nil || method != http.MethodPost || path != "/v1/pipe/send" || decodeStrictPipeJSON(body, &signed) != nil {
+		// Never change stored deadlines on the strength of an invalid proof.
+		return nil
+	}
+	created := time.Unix(row.Proof.Timestamp, 0).UTC()
+	if !created.Equal(row.CreatedAt) || !created.Equal(msg.CreatedAt) ||
+		row.Proof.AgentID != row.SourceAgentID || signed.ToAgent != row.TargetAgentID ||
+		signed.ToProvider != "" || signed.SourceChainID != m.localChainID || signed.DestinationChainID != row.RemoteChainID ||
+		signed.Payload != msg.Payload || signed.Intent != msg.Intent {
+		return nil
+	}
+	expires := created.Add(normalizedPipeTTL(signed.TTLMinutes))
+	if expires.Equal(row.ExpiresAt) && expires.Equal(msg.ExpiresAt) {
+		return nil
+	}
+	if err := ss.RepairPendingSendExpiry(ctx, row.EventID, row.PipeID, expires); err != nil {
+		return err
+	}
+	row.ExpiresAt, msg.ExpiresAt = expires, expires
+	return nil
+}
+
 func normalizedPipeTTL(minutes int) time.Duration {
 	if minutes == 0 {
 		return store.CanonicalMessageLifetime

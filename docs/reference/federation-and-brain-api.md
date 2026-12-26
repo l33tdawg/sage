@@ -243,7 +243,7 @@ Authenticated reachability / identity and permission preflight (`handleStatus`,
 Authenticated transport for the existing agent pipeline. v1 accepts only
 `send` and `result`; other internal outbox labels are reserved and rejected on
 the wire (`internal/federation/server.go:67`,
-`internal/federation/pipe_transport.go:278-364`).
+`internal/federation/pipe_transport.go:404-473`).
 
 The outer `peerAuth` proof binds the exact active chain/operator/CA/epoch and
 agreement. The nested Ed25519 agent proof is the original nonce-bound local
@@ -252,7 +252,7 @@ content, TTL, and—for results—the stable source event. The receiver requires
 those signed values to match the authenticated envelope, so a node cannot
 reroute a friendly alias, relabel another source chain's proof, extend its TTL,
 or substitute the agent (`api/rest/pipe_handler.go:132-321`,
-`internal/federation/pipe_transport.go:72-169`, `:371-463`).
+`internal/federation/pipe_transport.go:72-169`, `:404-473`).
 
 Under app-v23, the named Companion profile derives the app-v22
 `ReadAllDomains` compatibility restriction. It satisfies the sender's local
@@ -316,7 +316,7 @@ switch to be on. Imported work gets a fresh local pipe ID and appears through or
 `sage_turn`/`sage_inbox`; only the stable proof-derived event ID crosses the
 wire. Delivery is at-least-once with durable idempotence and equivocation
 rejection. Replay tombstones survive revoke/re-pair cleanup
-(`internal/store/pipeline_transport.go:191-326`,
+(`internal/store/pipeline_transport.go:251-402`,
 `internal/store/sync_tables.go:496-531`).
 Inbound admission, inbox claim, and imported-result completion rebuild the same
 exact-target projection under the consensus authorization lease, so a
@@ -326,7 +326,7 @@ authorized local action.
 The whole inner proof plus intent/payload/result use the local vault-backed
 storage path. Foreign completion creates no memory journal, and the result is
 atomically paired with its durable return outbox event before the peer is
-acknowledged (`internal/store/pipeline_transport.go:126-189`, `:256-326`;
+acknowledged (`internal/store/pipeline_transport.go:192-230`, `:403-526`;
 `handlePipeResult`, `api/rest/pipe_handler.go:1615-1924`).
 
 ### `POST /fed/v1/query/available`
