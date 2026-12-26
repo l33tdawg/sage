@@ -164,7 +164,12 @@ fn main() {
         return;
     }
 
-    let session = Arc::new(Mutex::new(ShellSession::default()));
+    // index.html already paints and announces Starting without a fragment.
+    // Reloading /index.html#starting on first contact interrupts that paint.
+    let session = Arc::new(Mutex::new(ShellSession {
+        recovery_view: Some(RecoveryView::Starting),
+        ..ShellSession::default()
+    }));
     if let Some(route) = route_from_args(std::env::args()) {
         enqueue_route(&session, route);
     }
@@ -209,7 +214,7 @@ fn main() {
                 let app_handle = app.handle().clone();
                 let supervisor_session = Arc::clone(&session);
                 let (supervisor_started, supervisor_ready) = mpsc::sync_channel(1);
-                thread::spawn(move || {
+                let supervisor = thread::spawn(move || {
                     supervise(
                         app_handle.clone(),
                         sage_home(&app_handle),
@@ -266,8 +271,6 @@ fn main() {
                     let download_session = Arc::clone(&session);
                     move |_, event| backup::handle(&download_session, event)
                 });
-                window.build()?;
-
                 let deep_session = Arc::clone(&session);
                 let deep_handle = app.handle().clone();
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -277,6 +280,11 @@ fn main() {
                     enqueue_open_urls(&deep_session, event.urls());
                     focus_main_window(&deep_handle);
                 });
+
+                window.build()?;
+                // A fast first status may have arrived before a window existed.
+                // Ask for a fresh one now instead of waiting a full poll interval.
+                supervisor.thread().unpark();
 
                 Ok(())
             }
@@ -495,6 +503,11 @@ fn supervise<R: tauri::Runtime>(
     let mut startup = StartupDisplay::Idle;
     let mut supervisor = restart::Supervisor::default();
     let mut offline_pack_checked = false;
+    // On Mac, let WebKit prepare the confined local recovery document while
+    // the supervisor contacts the daemon. This signal only means the worker
+    // started. A dashboard still requires a verified, renderable status.
+    #[cfg(target_os = "macos")]
+    signal_initialized(&mut initialized);
     loop {
         while let Ok(request) = menu_requests.try_recv() {
             match request {
@@ -612,7 +625,7 @@ fn supervise<R: tauri::Runtime>(
             }
         }
         signal_initialized(&mut initialized);
-        thread::sleep(Duration::from_millis(250));
+        thread::park_timeout(Duration::from_millis(250));
     }
 }
 
@@ -1295,10 +1308,13 @@ fn attach_ready<R: tauri::Runtime>(
         let changed = !state.attached
             || state.generation.as_deref() != Some(status.instance_generation.as_str())
             || state.pin.as_ref() != Some(&pin);
-        let inspect_dashboard = dashboard_needs_current_url(&state.dashboard, now);
+        // There is no URL to remember before the first pin. A synchronous
+        // getter here would block on a brand new WebView for no reason.
+        let inspect_dashboard =
+            (changed && state.pin.is_some()) || dashboard_needs_current_url(&state.dashboard, now);
         (changed, inspect_dashboard)
     };
-    let current_url = if changed || inspect_dashboard {
+    let current_url = if inspect_dashboard {
         window.url().ok()
     } else {
         None

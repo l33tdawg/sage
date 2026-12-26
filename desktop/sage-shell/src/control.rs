@@ -244,7 +244,22 @@ pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
 
 #[cfg(target_os = "macos")]
 pub(super) fn local_peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
-    stream.peer_pid()
+    use std::os::fd::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let size = std::mem::size_of_val(&pid) as libc::socklen_t;
+    let mut len = size;
+    // SAFETY: the connected stream owns this fd for the call and both
+    // output pointers have the sizes required by LOCAL_PEERPID.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            std::ptr::addr_of_mut!(pid).cast(),
+            &mut len,
+        )
+    };
+    (result == 0 && len == size && pid > 0).then_some(pid as u32)
 }
 
 trait ControlStream: Send {
@@ -257,34 +272,38 @@ trait ControlStream: Send {
 }
 
 #[cfg(unix)]
-impl ControlStream for std::os::unix::net::UnixStream {
+struct UnixControlStream {
+    socket: std::os::unix::net::UnixStream,
+    deadline: std::time::Instant,
+}
+
+#[cfg(unix)]
+impl Read for UnixControlStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // A socket timeout applies per read. Keep one deadline for the
+        // status response, including a fragmented header and body.
+        self.socket
+            .set_read_timeout(Some(remaining_timeout(self.deadline)?))?;
+        let count = self.socket.read(buf)?;
+        remaining_timeout(self.deadline)?;
+        Ok(count)
+    }
+}
+
+#[cfg(unix)]
+impl ControlStream for UnixControlStream {
     #[cfg(target_os = "macos")]
     fn peer_pid(&self) -> Option<u32> {
-        use std::os::fd::AsRawFd;
-        let mut pid: libc::pid_t = 0;
-        let size = std::mem::size_of_val(&pid) as libc::socklen_t;
-        let mut len = size;
-        // SAFETY: the connected stream owns this fd for the call and both
-        // output pointers have the sizes required by LOCAL_PEERPID.
-        let result = unsafe {
-            libc::getsockopt(
-                self.as_raw_fd(),
-                libc::SOL_LOCAL,
-                libc::LOCAL_PEERPID,
-                std::ptr::addr_of_mut!(pid).cast(),
-                &mut len,
-            )
-        };
-        (result == 0 && len == size && pid > 0).then_some(pid as u32)
+        local_peer_pid(&self.socket)
     }
 
     fn set_timeouts(&mut self, duration: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(duration))?;
-        self.set_write_timeout(Some(duration))
+        self.deadline = std::time::Instant::now() + duration;
+        self.socket.set_write_timeout(Some(duration))
     }
 
     fn write_all(&mut self, payload: &[u8]) -> std::io::Result<()> {
-        Write::write_all(self, payload)
+        self.socket.write_all(payload)
     }
 
     fn read_exact(&mut self, payload: &mut [u8]) -> std::io::Result<()> {
@@ -314,7 +333,12 @@ fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String
         return Err("unsafe SAGE control socket".into());
     }
     std::os::unix::net::UnixStream::connect(endpoint)
-        .map(|stream| Box::new(stream) as Box<dyn ControlStream>)
+        .map(|socket| {
+            Box::new(UnixControlStream {
+                socket,
+                deadline: std::time::Instant::now(),
+            }) as Box<dyn ControlStream>
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -439,7 +463,7 @@ impl WindowsPipe {
                 }
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    "SAGE control pipe operation timed out",
+                    "SAGE control operation timed out",
                 ));
             }
             if wait != WAIT_OBJECT_0 {
@@ -500,13 +524,12 @@ fn timeout_millis(duration: Duration) -> u32 {
     duration.as_millis().min(u128::from(u32::MAX)) as u32
 }
 
-#[cfg(windows)]
 fn remaining_timeout(deadline: std::time::Instant) -> std::io::Result<Duration> {
     let remaining = deadline.saturating_duration_since(std::time::Instant::now());
     if remaining.is_zero() {
         Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
-            "SAGE control pipe operation timed out",
+            "SAGE control operation timed out",
         ))
     } else {
         Ok(remaining)
@@ -650,6 +673,57 @@ fn read_frame(stream: &mut dyn ControlStream) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn partial_status_cannot_extend_the_response_deadline() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        use std::os::unix::net::UnixListener;
+        use std::thread;
+
+        let mut id = [0u8; 8];
+        getrandom::fill(&mut id).unwrap();
+        let home = std::env::temp_dir().join(format!("ss-{:x}", u64::from_ne_bytes(id)));
+        let run = home.join("run");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&run)
+            .unwrap();
+        let socket = run.join("shell-control.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let server = thread::spawn(move || {
+            let reply = format!(
+                r#"{{"control_protocol":1,"daemon_version":"{}","api_schema":1,"min_shell_protocol":1,"max_shell_protocol":1,"instance_generation":"{}","state":"starting"}}"#,
+                env!("CARGO_PKG_VERSION"),
+                "A".repeat(43)
+            );
+            for delay in [600, 5] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut size = [0; 4];
+                Read::read_exact(&mut socket, &mut size).unwrap();
+                let mut request = vec![0; u32::from_be_bytes(size) as usize];
+                Read::read_exact(&mut socket, &mut request).unwrap();
+                let header = (reply.len() as u32).to_be_bytes();
+                Write::write_all(&mut socket, &header[..2]).unwrap();
+                thread::sleep(Duration::from_millis(delay));
+                if Write::write_all(&mut socket, &header[2..]).is_err()
+                    || Write::write_all(&mut socket, &reply.as_bytes()[..1]).is_err()
+                {
+                    continue;
+                }
+                thread::sleep(Duration::from_millis(delay));
+                let _ = Write::write_all(&mut socket, &reply.as_bytes()[1..]);
+            }
+        });
+        let slow = status(&home);
+        let fast = status(&home);
+        server.join().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(matches!(slow, Err(StatusError::Unavailable(_))), "{slow:?}");
+        assert_eq!(fast.unwrap().0.state, DaemonState::Starting);
+    }
 
     #[test]
     fn origin_is_exact_loopback_http() {
