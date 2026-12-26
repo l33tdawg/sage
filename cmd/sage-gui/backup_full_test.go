@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -180,6 +181,46 @@ func TestRequireStoppedNodeAllowsStoppedNodeRepeatedly(t *testing.T) {
 		t.Fatalf("instance lock still held after probe: %v", err)
 	}
 	_ = lock.Close()
+}
+
+func TestFullBackupExcludesServeUntilWriterReturns(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"success", nil},
+		{"write failure", errors.New("backup destination full")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("SAGE_HOME", home)
+			writeTree(t, home, map[string]string{"data/badger/000.sst": "test-state"})
+			out := filepath.Join(t.TempDir(), "full.tar.gz")
+			// Contend at the archive boundary, after all preflight checks.
+			// Use the real serve lock without starting a node or racing a timer.
+			err := runBackupFullWithWriter([]string{"--out", out}, func(path string, roots []string, m backupManifest) (int64, int, error) {
+				other, lockErr := acquireInstanceLock(home)
+				if other != nil {
+					_ = other.Close()
+				}
+				if !errors.Is(lockErr, errInstanceLockHeld) {
+					t.Fatalf("serve could enter during backup, lock error = %v", lockErr)
+				}
+				if tc.err != nil {
+					return 0, 0, tc.err
+				}
+				return writeBackupArchive(path, roots, m)
+			})
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("backup error = %v, want %v", err, tc.err)
+			}
+			lock, err := acquireInstanceLock(home)
+			if err != nil {
+				t.Fatalf("serve cannot restart after backup: %v", err)
+			}
+			_ = lock.Close()
+		})
+	}
 }
 
 func TestBackupRootsDetectsNestedDataDir(t *testing.T) {

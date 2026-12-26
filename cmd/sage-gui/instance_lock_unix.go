@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -31,7 +32,7 @@ func acquireInstanceLock(sageHome string) (*instanceLock, error) {
 			fdStatErr := unix.Fstat(fd, &fdStat)
 			pathStatErr := unix.Stat(path, &pathStat)
 			if fdStatErr == nil && pathStatErr == nil && fdStat.Mode&unix.S_IFMT == unix.S_IFREG && fdStat.Dev == pathStat.Dev && fdStat.Ino == pathStat.Ino {
-				if flockErr := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); flockErr != nil {
+				if flockErr := flockInstance(fd, path); flockErr != nil {
 					return nil, fmt.Errorf("inherited descriptor does not own the SAGE instance lock: %w", flockErr)
 				}
 				if _, flagErr := unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); flagErr != nil {
@@ -45,15 +46,41 @@ func acquireInstanceLock(sageHome string) (*instanceLock, error) {
 		}
 		return nil, fmt.Errorf("invalid inherited SAGE instance lock")
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600) //nolint:gosec // fixed local runtime file
+	flags := os.O_CREATE | os.O_RDWR
+	if runtime.GOOS == "darwin" {
+		flags |= unix.O_NOFOLLOW
+	}
+	f, err := os.OpenFile(path, flags, 0600) //nolint:gosec // fixed local runtime file
 	if err != nil {
 		return nil, fmt.Errorf("open instance lock: %w", err)
 	}
-	if err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err = flockInstance(int(f.Fd()), path); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("%w: another SAGE node already owns %s: %v", errInstanceLockHeld, path, err)
 	}
 	return &instanceLock{file: f}, nil
+}
+
+func flockInstance(fd int, path string) error {
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		// The process may have opened the old lock just before a restore
+		// exchanged homes, then resumed after both locks were released.
+		// Only ownership of the lock at the current path permits startup.
+		var held, live unix.Stat_t
+		if err := unix.Fstat(fd, &held); err != nil {
+			return err
+		}
+		if err := unix.Lstat(path, &live); err != nil {
+			return err
+		}
+		if held.Mode&unix.S_IFMT != unix.S_IFREG || held.Dev != live.Dev || held.Ino != live.Ino {
+			return fmt.Errorf("SAGE instance lock changed while acquiring %s", path)
+		}
+	}
+	return nil
 }
 
 // PrepareExec exposes the lock descriptor only for the immediate coordinated

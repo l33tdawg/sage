@@ -96,6 +96,10 @@ func extractFullBackupFlag(args []string) ([]string, bool, error) {
 // vault key) plus the data directory (badger, cometbft, sqlite) when it lives
 // outside SAGE_HOME.
 func runBackupFull(args []string) error {
+	return runBackupFullWithWriter(args, writeBackupArchive)
+}
+
+func runBackupFullWithWriter(args []string, writeArchive func(string, []string, backupManifest) (int64, int, error)) error {
 	fs := flag.NewFlagSet("backup --full", flag.ContinueOnError)
 	out := fs.String("out", "", "archive path to write (default: <SAGE_HOME>/backups/sage-full-<timestamp>.tar.gz)")
 	force := fs.Bool("force", false, "archive even if the node appears to be running (produces a TORN, unrestorable copy — do not use)")
@@ -106,24 +110,28 @@ func runBackupFull(args []string) error {
 		return err
 	}
 
-	cfg, err := LoadConfig()
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
 	home := SageHome()
-	dataDir := cfg.DataDir
-
-	if probeErr := requireStoppedNode(home); probeErr != nil {
+	// A one-time liveness probe lets a second launcher reopen the stores
+	// mid-copy. Keep serve excluded from config read through verification.
+	lock, lockErr := lockStoppedNode(home)
+	if lockErr != nil {
 		if !*force {
 			return fmt.Errorf("%w\n\n"+
 				"A complete backup requires a stopped node: archiving a live Badger LSM tree\n"+
 				"captures a torn state that will not restore. Stop SAGE and run this again.\n"+
-				"(--force overrides this and produces a backup you should not rely on.)", probeErr)
+				"(--force overrides this and produces a backup you should not rely on.)", lockErr)
 		}
-		fmt.Fprintf(os.Stderr, "WARNING: %v\n", probeErr)
+		fmt.Fprintf(os.Stderr, "WARNING: %v\n", lockErr)
 		fmt.Fprintln(os.Stderr, "WARNING: --force given; this archive may be torn and unrestorable.")
+	} else {
+		defer func() { _ = lock.Close() }()
 	}
 
+	cfg, err := LoadConfig()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	dataDir := cfg.DataDir
 	height, appVersion := readNodeMetadata(filepath.Join(dataDir, "badger"))
 
 	roots, nested, err := backupRoots(home, dataDir)
@@ -185,7 +193,7 @@ func runBackupFull(args []string) error {
 		fmt.Printf("  app version: app-v%d\n", appVersion)
 	}
 
-	written, torn, err := writeBackupArchive(archivePath, roots, manifest)
+	written, torn, err := writeArchive(archivePath, roots, manifest)
 	if err != nil {
 		// Never leave a half-written archive that looks like a good backup.
 		_ = os.Remove(archivePath)
@@ -223,21 +231,27 @@ func runBackupFull(args []string) error {
 	return nil
 }
 
-// requireStoppedNode reports an error when a SAGE node currently owns the
-// instance lock. This is the authoritative, cross-platform liveness signal: the
-// serve process holds it exclusively for its whole lifetime.
-func requireStoppedNode(sageHome string) error {
+// The caller owns the same exclusive lock that serve holds for its lifetime.
+func lockStoppedNode(sageHome string) (*instanceLock, error) {
 	lock, err := acquireInstanceLock(sageHome)
 	if err != nil {
 		if errors.Is(err, errInstanceLockHeld) {
-			return fmt.Errorf("SAGE is running (it owns %s)",
+			return nil, fmt.Errorf("SAGE is running (it owns %s)",
 				filepath.Join(sageHome, "sage.instance.lock"))
 		}
 		// Could not evaluate the lock at all (permissions, unwritable home).
 		// Fail closed rather than assume the node is stopped.
-		return fmt.Errorf("cannot determine whether SAGE is running: %w", err)
+		return nil, fmt.Errorf("cannot determine whether SAGE is running: %w", err)
 	}
-	// Release immediately: this process is not the node.
+	return lock, nil
+}
+
+// requireStoppedNode is a point-in-time probe, not an exclusion guarantee.
+func requireStoppedNode(sageHome string) error {
+	lock, err := lockStoppedNode(sageHome)
+	if err != nil {
+		return err
+	}
 	_ = lock.Close()
 	return nil
 }
@@ -577,8 +591,12 @@ func runRestore(args []string) error {
 	if _, statErr := os.Stat(home); statErr != nil {
 		homeExisted = false
 	}
-	if probeErr := requireStoppedNode(home); probeErr != nil {
-		return fmt.Errorf("%w\n\nStop SAGE before restoring", probeErr)
+	guard, err := lockForRestore(home)
+	if err != nil {
+		return fmt.Errorf("%w\n\nStop SAGE before restoring", err)
+	}
+	if guard != nil {
+		defer func() { _ = guard.Close() }()
 	}
 
 	// The restore layout comes from the MANIFEST, not from the current config.
@@ -644,47 +662,8 @@ func runRestore(args []string) error {
 		}
 	}
 
-	// Extract into staging directories first, then swap. A failure part-way
-	// through must never leave a half-populated tree at the live path.
-	staging := make([]string, len(targets))
-	for i, target := range targets {
-		staging[i] = fmt.Sprintf("%s.restore-%s", target, stamp)
-		if _, statErr := os.Stat(staging[i]); statErr == nil {
-			return fmt.Errorf("staging path %s already exists", staging[i])
-		}
-	}
-	cleanupStaging := func() {
-		for _, s := range staging {
-			_ = os.RemoveAll(s)
-		}
-	}
-	if err := extractBackupArchive(absFrom, staging); err != nil {
-		cleanupStaging()
+	if err := restoreTrees(absFrom, targets, stamp, manifest); err != nil {
 		return err
-	}
-
-	for i, target := range targets {
-		if _, statErr := os.Stat(target); statErr == nil {
-			aside := fmt.Sprintf("%s.pre-restore-%s", target, stamp)
-			if renameErr := os.Rename(target, aside); renameErr != nil {
-				cleanupStaging()
-				return fmt.Errorf("move existing %s aside: %w", target, renameErr)
-			}
-			fmt.Printf("  moved aside: %s -> %s\n", target, aside)
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return fmt.Errorf("create parent of %s: %w", target, err)
-		}
-		if renameErr := os.Rename(staging[i], target); renameErr != nil {
-			return fmt.Errorf("move restored tree into place at %s: %w (the restored data is at %s)",
-				target, renameErr, staging[i])
-		}
-	}
-
-	if err := restoreDataDirLink(manifest, targets); err != nil {
-		// The trees are already in place; a missing link is recoverable by hand,
-		// so report it loudly rather than failing the whole restore.
-		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
 
 	fmt.Printf("\nRestored %d tree(s).\n", len(targets))
