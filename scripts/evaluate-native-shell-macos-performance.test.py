@@ -243,6 +243,31 @@ class PerformanceQualificationTest(unittest.TestCase):
             60.0,
         )
 
+    def test_warm_focus_matches_the_twenty_trial_mac_probe_at_the_limit(self) -> None:
+        path = self.root / "run-1" / "warm-focus.json"
+        document = read_json(path)
+        # The Swift probe reports the 10th and 19th fastest of 20. One slow
+        # restore is allowed when the 19th fastest is exactly at the budget.
+        document["minimized"]["samples_ms"] = [800.0] + [500.0] * 9 + [480.0] * 10
+        write_json(path, document)
+        code, output, receipt = self.invoke()
+        self.assertEqual(code, 0, output)
+        case = receipt["details"]["warm_focus"][0]["minimized"]
+        self.assertEqual(case, {"samples": 20, "p50_ms": 480.0, "p95_ms": 500.0})
+        self.assertEqual(receipt["budgets"]["warm_focus_p95_ms"]["observed"], 500.0)
+
+    def test_warm_focus_cannot_pass_with_two_slow_restores_in_thirty_two(self) -> None:
+        path = self.root / "run-2" / "warm-focus.json"
+        document = read_json(path)
+        # Only 30/32 (93.75%) met the budget. The 31st observation determines
+        # p95, even if the submitted summary and the other runs look healthy.
+        document["minimized"]["samples_ms"] = [600.0, 610.0] + [480.0] * 30
+        write_json(path, document)
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("warm_focus_p95_ms", receipt["failed_budgets"])
+        self.assertEqual(receipt["budgets"]["warm_focus_p95_ms"]["observed"], 600.0)
+
     def test_each_budget_breach_fails_but_preserves_receipt(self) -> None:
         cases = []
 

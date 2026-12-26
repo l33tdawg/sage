@@ -275,10 +275,12 @@ def evaluate_warm_focus(path: pathlib.Path) -> dict:
             finite_number(value, f"{path}: {name} sample")
             for value in samples
         ]
+        # Match the Swift warm-focus probe: the 10th and 19th fastest of
+        # 20, or the same nearest-rank rule for larger sample sets.
         cases[name] = {
             "samples": len(numeric),
-            "p50_ms": percentile_rounded(numeric, 50),
-            "p95_ms": percentile_rounded(numeric, 95),
+            "p50_ms": percentile_nearest_rank(numeric, 50),
+            "p95_ms": percentile_nearest_rank(numeric, 95),
         }
     return {
         "background": cases["background"],
