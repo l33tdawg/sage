@@ -12,7 +12,7 @@ import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { ExplorerTour } from './memory-tour.js?v=4';
-import { MemoryExplorer } from './memory-explorer.js?v=14';
+import { MemoryExplorer } from './memory-explorer.js?v=15';
 import { Evidence, ExplorerLock, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
@@ -16738,9 +16738,10 @@ function App() {
         // A slow or unavailable setup endpoint must not block Home. A late
         // response can still open setup; never close an already-open wizard.
         let cancelled = false;
-        // A late welcome screen must not cover an active chooser, menu or
-        // confirmation. Leave onboarding pending for the next visit.
+        // A late welcome screen must not interrupt an editor or modal.
+        // Recheck after each request; leave setup pending for the next visit.
         const superseded = () => cancelled || manualSetup.current ||
+            document.activeElement?.matches('input, textarea, select') || document.activeElement?.isContentEditable ||
             document.querySelector('dialog[open], [aria-modal="true"]');
         const releaseHome = () => {
             if (!cancelled) setShowOnboarding(current => current ?? false);
@@ -16994,7 +16995,13 @@ function App() {
                 }}>Menu</button>`}
                 <h1 tabindex="-1" aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
-                ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch" onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}
+                ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch"
+                    onBlur=${event => {
+                        // CSS can hide Home before the browser fires resize.
+                        if (!event.relatedTarget && !event.currentTarget.getClientRects().length)
+                            event.currentTarget.parentElement?.querySelector('.mx-menu')?.focus({ preventScroll: true });
+                    }}
+                    onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}
                 ${isEncrypted && html`
                     <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${requestLock}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="16" height="16" aria-hidden="true" focusable="false">

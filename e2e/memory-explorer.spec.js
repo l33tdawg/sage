@@ -98,6 +98,31 @@ test("malformed search metadata clears stale results and allows retry on older r
   expect(errors).toEqual([]);
 });
 
+test("a slow graph retry stays focused and repeated Enter does not restart it", async ({ page }) => {
+  const deny = await open(page);
+  deny();
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await refresh.press("Enter");
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  await expect(retry).toBeVisible();
+  const pending = Promise.withResolvers();
+  let requests = 0;
+  await page.route("**/memory/graph?**", (route) => {
+    if (++requests === 1) pending.resolve(route);
+    else return route.abort();
+  });
+  await retry.press("Enter");
+  const request = await pending.promise;
+  await expect(retry).toBeFocused();
+  await expect(retry).toBeDisabled();
+  await expect(page.getByRole("status")).toContainText("Loading committed memories");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Space");
+  await request.fulfill({ json: graph });
+  await expect(refresh).toBeFocused();
+  expect(requests).toBe(1);
+});
+
 test("keyboard camera settles, reduced motion responds without inertia, and tour fits mobile", async ({
   page,
 }) => {

@@ -425,6 +425,46 @@ test("compact Explorer preserves the reading across navigation, size and theme c
   await expect(record).toHaveText("Independent review");
 });
 
+test("narrowing Explorer moves focus only when Home disappears", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 520 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const home = page.getByRole("button", { name: "Home", exact: true });
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await home.focus();
+  await expect(home).toBeFocused();
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(home).toBeHidden();
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 900, height: 520 });
+  const search = page.getByLabel("Search loaded memories");
+  await search.fill("Atlas");
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(home).toBeHidden();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("Atlas");
+});
+
+test("Explorer recovery leaves focus on Menu when the user has moved on", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  const pending = Promise.withResolvers();
+  // Home may also be loading its own graph when the user opens Explorer.
+  const projection = "**/dashboard/memory/graph?limit=250&status=committed";
+  await page.route(projection, (r) => pending.resolve(r));
+  await page.route(projection, (r) => r.abort(), { times: 1 });
+  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
+  const request = await pending.promise;
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await menu.focus();
+  await request.fulfill({ json: graph });
+  await expect(page.getByRole("button", { name: "Quick tour" })).toBeVisible();
+  await expect(menu).toBeFocused();
+});
+
 test("resizing an active chooser cannot expose the replacement sidebar", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 520 });
   await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
@@ -491,6 +531,35 @@ test("the returning guide and setup chooser give keyboard focus back to Settings
 });
 
 for (const done of [false, true]) {
+  test(`late ${done ? "guide" : "setup"} leaves an active Explorer search alone`, async ({ page }) => {
+    const pending = Promise.withResolvers();
+    const writes = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.url().endsWith("/settings/onboarding")) writes.push(r.url());
+    });
+    await open(page, "#/explore", (r) => pending.resolve(r), undefined, true);
+    const search = page.getByLabel("Search loaded memories");
+    await expect(search).toBeEditable();
+    let last = await pending.promise;
+    if (!done) {
+      // Focus can change between the initial check and the empty-node check.
+      const stats = Promise.withResolvers();
+      await page.route("**/dashboard/stats", (r) => stats.resolve(r), { times: 1 });
+      await last.fulfill({ json: { done: false } });
+      last = await stats.promise;
+    }
+    await search.fill("Atl");
+    const response = page.waitForResponse((r) => r.request() === last.request());
+    await last.fulfill({ json: done ? { done } : { total_memories: 0 } });
+    await (await response).finished();
+    await page.keyboard.type("as");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("Atlas");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(await page.evaluate(() => localStorage.getItem("sage-help-dismissed"))).toBeNull();
+  });
+
   test(`late ${done ? "guide" : "setup"} cannot cover an active Connect agent dialog`, async ({ page }) => {
     const pending = Promise.withResolvers();
     const writes = [];

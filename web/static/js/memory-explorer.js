@@ -1206,6 +1206,14 @@ function ExplorerMap({
     initial,
   );
   const activityInspect = useRef(null);
+  const retryButton = useRef(null);
+  // Capture focus before Preact removes Try again, not when the request
+  // starts: the operator may have moved on while waiting for the graph.
+  const retryFocused = retryButton.current === document.activeElement;
+  useLayoutEffect(() => {
+    if (snapshot && retryFocused && document.activeElement === document.body && !paused && !document.hidden)
+      document.querySelector('.memory-explorer [data-tour="refresh"]')?.focus();
+  }, [snapshot, retryFocused]);
   const setupButton = useRef(null);
   const returnToSetup = useRef(false);
   useLayoutEffect(() => {
@@ -1236,11 +1244,14 @@ function ExplorerMap({
         snapshot === null
           ? html`<p role="status">Loading committed memories…</p>`
           : snapshot === false
-            ? html`<p role="alert">
-                  Couldn’t load memories. Check your connection and dashboard
-                  access.
+            ? html`<p role=${busy ? "status" : "alert"}>
+                  ${busy ? "Loading committed memories…" : "Couldn’t load memories. Check your connection and dashboard access."}
                 </p>
-                <button onClick=${reload}>Try again</button>
+                <button
+                  ref=${retryButton}
+                  aria-disabled=${busy}
+                  onClick=${() => { if (!busy) reload(); }}
+                >Try again</button>
                 ${route.drill && html`<button onClick=${() => navigate("", {})}>Back to overview</button>`}`
             : html`<${Workspace}
                 activityInspect=${activityInspect}
