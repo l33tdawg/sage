@@ -51,6 +51,35 @@ async function updateFixture(page, release = {}) {
   return fixture;
 }
 
+for (const [version, latest, beta] of [
+  ["12.0.0-beta.17", "11.26.8", true],
+  ["v12.0.0-beta.2", "11.26.8", true],
+  ["12.0.0", "12.0.0", false],
+]) {
+  test("Settings explains the update channel for " + version, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 520 });
+    const fixture = await updateFixture(page, {
+      current_version: version, latest_version: latest, update_available: false,
+      platform: "darwin/arm64",
+    });
+    await page.getByRole("button", { name: "Settings - node configuration" }).click();
+    await page.getByRole("button", { name: "Updates", exact: true }).click();
+    const section = page.locator(".update-section");
+    await expect(section.locator(".update-current")).toContainText(
+      beta ? "Install new betas manually" : "You're up to date."
+    );
+    if (beta) {
+      await expect(section).toContainText("Latest stable");
+      await expect(section).not.toContainText("You're up to date.");
+    }
+    await expect(section.getByRole("button", { name: "Update Now" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "How to connect your AI" })).toHaveAttribute(
+      "href", "https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides"
+    );
+    expect(fixture.posts).toEqual([]);
+  });
+}
+
 test("update banner tracks the install through progress, failure, retry and restart advice", async ({ page }) => {
   const fixture = await updateFixture(page);
   await expect(page.locator(".sage-version")).toHaveText("v12.0.0-beta.17");

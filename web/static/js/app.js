@@ -5475,6 +5475,9 @@ function SoftwareUpdate() {
         return labels[step] || step;
     };
     const offer = buildUpdateBanner(updateInfo);
+    // The updater compares against GitHub's stable release, never another beta.
+    const macBeta = updateInfo?.platform?.startsWith('darwin/')
+        && /^v?12\.\d+\.\d+-beta\.\d+(?:\+|$)/.test(updateInfo.current_version);
     const needsInstaller = offer && !offer.restart_required && !offer.banner_can_install && !installed && !updating;
     const installerLink = updateInfo?.release_url || (updateInfo?.in_app_update_supported === false && updateInfo?.download_url);
 
@@ -5496,7 +5499,7 @@ function SoftwareUpdate() {
 
                 ${updateInfo?.latest_version && html`
                     <div class="update-version-row">
-                        <span class="label">Latest Version</span>
+                        <span class="label">Latest stable</span>
                         <span class="value mono ${updateInfo.update_available ? 'update-highlight' : ''}">${updateInfo.latest_version}</span>
                     </div>
                 `}
@@ -5528,7 +5531,9 @@ function SoftwareUpdate() {
             `}
 
             ${!updateInfo?.update_available && updateInfo?.latest_version && !error && !installed && !updateInfo?.restart_required && html`
-                <div class="update-current">You're up to date.</div>
+                <div class="update-current">${macBeta
+                    ? 'This checks stable releases only. Install new betas manually using the Mac disk image from the beta release.'
+                    : "You're up to date."}</div>
             `}
 
             ${updateInfo?.restart_required && !installed && !updating && html`
@@ -7837,7 +7842,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         <div class="settings-row"><span class="label">GitHub</span><span class="value"><a href="https://github.com/l33tdawg/sage" target="_blank" style="color:var(--accent)">l33tdawg/sage</a></span></div>
                         <div class="settings-row"><span class="label">Website</span><span class="value"><a href="https://l33tdawg.github.io/sage/" target="_blank" style="color:var(--accent)">l33tdawg.github.io/sage</a></span></div>
                         <div class="settings-row"><span class="label">Architecture</span><span class="value">CometBFT v0.38 + SQLite + Ed25519</span></div>
-                        <div class="settings-row"><span class="label">Connect Guide</span><span class="value"><a href="https://l33tdawg.github.io/sage/connect.html" target="_blank" style="color:var(--accent)">How to connect your AI</a></span></div>
+                        <div class="settings-row"><span class="label">Connect Guide</span><span class="value"><a href="https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides" target="_blank" rel="noopener" style="color:var(--accent)">How to connect your AI</a></span></div>
                     </div>
                 </div>
             `}
