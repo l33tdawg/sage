@@ -12,15 +12,15 @@ import (
 )
 
 const (
-	pipeDeliveryTimeout  = 20 * time.Second
-	pipeRetryBase        = 5 * time.Second
-	pipeRetryMax         = 2 * time.Minute
+	pipeDeliveryTimeout = 20 * time.Second
+	pipeRetryBase       = 5 * time.Second
+	pipeRetryMax        = 2 * time.Minute
 	// One drain pass now covers a backlog rather than a hand's width of it. The
 	// concurrency below still bounds how many dials are in flight at once, so a
 	// larger limit changes how much of a connectivity window is USED, not how hard
 	// the node hits a peer: a peer that flaps hands out windows of seconds to
 	// minutes, and a four-row limit spent them one hand at a time.
-	pipeDrainLimit = 16
+	pipeDrainLimit       = 16
 	pipeDrainConcurrency = 4
 )
 
@@ -452,7 +452,12 @@ func (m *Manager) recordPipelineDeliveryError(ss *store.SQLiteStore, event *stor
 		terminal = true
 	}
 	var err error
-	if !terminal && retryFloor == 0 && delay > pipelineProbeDelay && pipelinePeerUnavailable(deliveryErr) {
+	// A probe consumes an attempt. Preserve the retry budget of timed sends
+	// and signed replies: an early attempt can otherwise exhaust their TTL.
+	durable := event.EventKind == "send" && event.ExpiresAt.Equal(event.CreatedAt.Add(store.CanonicalMessageLifetime))
+	if !terminal && retryFloor > 0 {
+		err = ss.DeferPipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next)
+	} else if !terminal && durable && delay > pipelineProbeDelay && pipelinePeerUnavailable(deliveryErr) {
 		next, err = ss.RecordOfflinePipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next, pipelineProbeDelay)
 	} else {
 		err = ss.RecordPipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next, terminal)

@@ -62,6 +62,7 @@ func (s *SQLiteStore) migratePipelineTransport(ctx context.Context) {
 		expires_at        TEXT NOT NULL,
 		delivered_at      TEXT,
 		last_error        TEXT NOT NULL DEFAULT '',
+		retry_kind        TEXT NOT NULL DEFAULT '',
 		reported_at       TEXT,
 		UNIQUE (pipe_id, event_kind)
 	)`)
@@ -727,7 +728,7 @@ func (s *SQLiteStore) MarkPipelineTransportDelivered(ctx context.Context, eventI
 }
 
 func (s *SQLiteStore) RecordPipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time, terminal bool) error {
-	_, err := s.recordPipelineTransportFailure(ctx, eventID, detail, nextAttempt, terminal, 0)
+	_, err := s.recordPipelineTransportFailure(ctx, eventID, detail, nextAttempt, terminal, 0, false)
 	return err
 }
 
@@ -736,10 +737,17 @@ func (s *SQLiteStore) RecordPipelineTransportFailure(ctx context.Context, eventI
 // transaction: concurrent failures cannot all become the next probe.
 // It returns the retry time chosen in that transaction.
 func (s *SQLiteStore) RecordOfflinePipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time, probeDelay time.Duration) (time.Time, error) {
-	return s.recordPipelineTransportFailure(ctx, eventID, detail, nextAttempt, false, probeDelay)
+	return s.recordPipelineTransportFailure(ctx, eventID, detail, nextAttempt, false, probeDelay, false)
 }
 
-func (s *SQLiteStore) recordPipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time, terminal bool, probeDelay time.Duration) (time.Time, error) {
+// DeferPipelineTransportFailure respects a local or peer retry floor. Another
+// row reaching the same peer does not resolve this row's refusal.
+func (s *SQLiteStore) DeferPipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time) error {
+	_, err := s.recordPipelineTransportFailure(ctx, eventID, detail, nextAttempt, false, 0, true)
+	return err
+}
+
+func (s *SQLiteStore) recordPipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time, terminal bool, probeDelay time.Duration, hold bool) (time.Time, error) {
 	if len(detail) > 1000 {
 		detail = detail[:1000]
 	}
@@ -749,6 +757,10 @@ func (s *SQLiteStore) recordPipelineTransportFailure(ctx context.Context, eventI
 	}
 	err := s.runPipelineTx(ctx, func(txStore OffchainStore) error {
 		tx := txStore.(*SQLiteStore)
+		kind := ""
+		if hold {
+			kind = "hold"
+		}
 		probeAt := time.Now().UTC().Add(probeDelay)
 		if probeDelay > 0 && probeAt.Before(nextAttempt) {
 			// Already due rows may be in flight in this same batch. Only a
@@ -757,19 +769,19 @@ func (s *SQLiteStore) recordPipelineTransportFailure(ctx context.Context, eventI
 			err := tx.conn.QueryRowContext(ctx, `SELECT EXISTS (
 				SELECT 1 FROM pipeline_transport_outbox
 				WHERE remote_chain_id=(SELECT remote_chain_id FROM pipeline_transport_outbox WHERE event_id=?)
-				  AND state='pending' AND julianday(next_attempt_at)>julianday('now')
+				  AND state='pending' AND retry_kind='probe' AND julianday(next_attempt_at)>julianday('now')
 				  AND julianday(next_attempt_at)<=julianday(?) AND julianday(expires_at)>julianday(?)
 			)`, eventID, formatTime(probeAt), formatTime(probeAt)).Scan(&covered)
 			if err != nil {
 				return err
 			}
 			if !covered {
-				nextAttempt = probeAt
+				nextAttempt, kind = probeAt, "probe"
 			}
 		}
 		res, err := tx.writeExecContext(ctx, `UPDATE pipeline_transport_outbox SET state=?,
-			attempts=attempts+1, next_attempt_at=?, last_error=? WHERE event_id=? AND state='pending'`,
-			state, formatTime(nextAttempt), detail, eventID)
+			attempts=attempts+1, next_attempt_at=?, last_error=?, retry_kind=? WHERE event_id=? AND state='pending'`,
+			state, formatTime(nextAttempt), detail, kind, eventID)
 		if err != nil {
 			return err
 		}
@@ -807,8 +819,8 @@ func (s *SQLiteStore) WakePipelineTransportForPeer(ctx context.Context, remoteCh
 		return 0, errors.New("pipeline transport wake requires a remote chain id")
 	}
 	result, err := s.writeExecContext(ctx, `
-		UPDATE pipeline_transport_outbox SET next_attempt_at=?
-		WHERE state='pending' AND remote_chain_id=?
+		UPDATE pipeline_transport_outbox SET next_attempt_at=?, retry_kind=''
+		WHERE state='pending' AND remote_chain_id=? AND retry_kind!='hold'
 		AND julianday(next_attempt_at) > julianday(?)`,
 		formatTime(now), remoteChainID, formatTime(now))
 	if err != nil {

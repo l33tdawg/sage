@@ -1020,6 +1020,10 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 		return fmt.Errorf("migrate federated agent exposure: %w", err)
 	}
 	s.migratePipelineTransport(ctx)
+	if err := s.addSQLiteColumnIfMissing(ctx, "pipeline_transport_outbox", "retry_kind",
+		`ALTER TABLE pipeline_transport_outbox ADD COLUMN retry_kind TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("migrate pipeline retry policy: %w", err)
+	}
 	// Extend retention for pending canonical SENDS that v11.17.8 stamped with the
 	// old pipeline TTL (ttl_minutes is documented as 0 durable, else 1-1440), so an
 	// upgrade does not drop work the peer never received.

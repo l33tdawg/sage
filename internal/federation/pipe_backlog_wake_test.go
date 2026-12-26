@@ -16,7 +16,7 @@ import (
 	"github.com/l33tdawg/sage/internal/store"
 )
 
-func newBacklogFixture(t *testing.T) (*Manager, *store.SQLiteStore, func(string, byte) string, string) {
+func newBacklogFixture(t *testing.T, lifetime time.Duration) (*Manager, *store.SQLiteStore, func(string, byte) string, string) {
 	t.Helper()
 	ctx := context.Background()
 	m, ss, _ := newDrainTestManager(t)
@@ -38,7 +38,7 @@ func newBacklogFixture(t *testing.T) (*Manager, *store.SQLiteStore, func(string,
 			PipeID: pipeID, FromAgent: sourceAgent, ToAgent: targetAgent, DestinationChainID: "chain-peer",
 			FederationPolicyEpoch: "epoch-1", FederationAgreementID: strings.Repeat("a", 64),
 			FederationContactID: strings.Repeat("b", 64), FederationContactRevision: strings.Repeat("c", 64),
-			Payload: "durable work", Status: "pending", CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour),
+			Payload: "durable work", Status: "pending", CreatedAt: now, ExpiresAt: now.Add(lifetime),
 		}
 		outbox := &store.PipelineTransportOutbox{
 			EventID: eventID, PipeID: pipeID, RemoteChainID: msg.DestinationChainID,
@@ -62,7 +62,7 @@ func newBacklogFixture(t *testing.T) (*Manager, *store.SQLiteStore, func(string,
 // rest of that peer's backlog must be made due rather than left asleep.
 func TestPipelineDrainWakesPeerBacklogOnceDeliveryProvesReachability(t *testing.T) {
 	ctx := context.Background()
-	m, ss, insert, targetAgent := newBacklogFixture(t)
+	m, ss, insert, targetAgent := newBacklogFixture(t, 24*time.Hour)
 	dueEvent := insert("pipe-due", 'a')
 	sleepingEvent := insert("pipe-sleeping", 'b')
 
@@ -112,7 +112,7 @@ func TestPipelineDrainWakesPeerBacklogOnceDeliveryProvesReachability(t *testing.
 
 func TestPipelineDrainProbesOneOfflineRowPerPeer(t *testing.T) {
 	ctx := context.Background()
-	m, ss, insert, targetAgent := newBacklogFixture(t)
+	m, ss, insert, targetAgent := newBacklogFixture(t, store.CanonicalMessageLifetime)
 	m.syncNudge = make(chan struct{}, 1)
 	want := map[string]string{}
 	for i := 0; i < 8; i++ {
@@ -187,4 +187,48 @@ func TestPipelineProbeOnlyForOfflineTransport(t *testing.T) {
 	require.False(t, pipelinePeerUnavailable(diagnostic(RouteRecoveryTimeout, 503)))
 	require.False(t, pipelinePeerUnavailable(errors.Join(ErrPeerOffline, context.Canceled)))
 	require.False(t, pipelinePeerUnavailable(ErrRemotePipeResolutionIncomplete))
+}
+
+func TestPipelineProbeRespectsExplicitDeadline(t *testing.T) {
+	ctx := context.Background()
+	m, ss, insert, _ := newBacklogFixture(t, 105*time.Second)
+	id := insert("pipe-finite", 'a')
+	for i := 0; i < 4; i++ {
+		require.NoError(t, ss.RecordPipelineTransportFailure(ctx, id, "offline", time.Now().Add(-time.Second), false))
+	}
+	row, err := ss.GetPipelineTransport(ctx, id)
+	require.NoError(t, err)
+	// There is still room for the 80-second retry. Moving it to the next
+	// tick consumes an attempt and the 120-second step would then fail early.
+	now := time.Now().UTC()
+	m.recordPipelineDeliveryError(ss, row, ErrPeerOffline, false, 0)
+	retry, err := ss.ListPendingPipelineTransport(ctx, now.Add(syncDrainInterval), 16)
+	require.NoError(t, err)
+	require.Empty(t, retry, "an explicit deadline must keep its original attempt budget")
+	retry, err = ss.ListPendingPipelineTransport(ctx, now.Add(90*time.Second), 16)
+	require.NoError(t, err)
+	require.Len(t, retry, 1)
+	require.Equal(t, id, retry[0].EventID)
+}
+
+func TestPipelineProbeIgnoresLocalDenialAndPreservesRetryFloor(t *testing.T) {
+	ctx := context.Background()
+	m, ss, insert, _ := newBacklogFixture(t, store.CanonicalMessageLifetime)
+	get := func(id string) *store.PipelineTransportOutbox {
+		t.Helper()
+		row, err := ss.GetPipelineTransport(ctx, id)
+		require.NoError(t, err)
+		return row
+	}
+	denied, held, probe := insert("local-denial", 'a'), insert("peer-limit", 'b'), insert("permitted", 'c')
+	m.recordPipelineDeliveryError(ss, get(denied), errFederatedPipeSourceDenied, false, 0)
+	m.recordPipelineDeliveryError(ss, get(held), errors.New("413"), false, time.Hour)
+	for i := 0; i < 6; i++ {
+		require.NoError(t, ss.RecordPipelineTransportFailure(ctx, probe, "offline", time.Now().Add(-time.Second), false))
+	}
+	m.recordPipelineDeliveryError(ss, get(probe), ErrPeerOffline, false, 0)
+	assert.Less(t, time.Until(get(probe).NextAttemptAt), syncDrainInterval, "local policy denial never tries the network")
+	require.NoError(t, ss.MarkPipelineTransportDelivered(ctx, probe))
+	m.wakePeerBacklog(ss, "chain-peer")
+	assert.Greater(t, time.Until(get(held).NextAttemptAt), 59*time.Minute, "another delivery must not cancel the 413 retry floor")
 }
