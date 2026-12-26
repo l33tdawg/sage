@@ -20855,11 +20855,13 @@ function EmptyState({ icon, headline, hint, actionLabel, onAction, compact }) {
     </div>`;
 }
 
-const appRoot = document.getElementById('app');
-try {
-    render(html`<${App} />`, appRoot);
-    window.__sageBootstrap?.ready?.();
-} catch (error) {
-    window.__sageBootstrap?.fail?.('render', error);
-    throw error;
+if ((await window.__sageBootstrap?.stylesReady) !== false) {
+    const appRoot = document.getElementById('app');
+    try {
+        render(html`<${App} />`, appRoot);
+        window.__sageBootstrap?.ready?.();
+    } catch (error) {
+        window.__sageBootstrap?.fail?.('render', error);
+        throw error;
+    }
 }

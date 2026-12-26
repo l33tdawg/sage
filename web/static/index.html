@@ -6,14 +6,15 @@
     <script>try{if(localStorage.getItem('sage-theme')==='light')document.documentElement.setAttribute('data-theme','light');}catch(e){}</script>
     <title>CEREBRUM — Your SAGE Brain</title>
     <link rel="icon" type="image/svg+xml" href="/ui/favicon.svg">
-    <link rel="stylesheet" href="/ui/css/sage.css?v=779">
-    <link rel="stylesheet" href="/ui/css/memory-explorer.css?v=18">
     <style>
         /* This shell must remain readable when every application dependency fails. */
+        body { margin: 0; }
+        #sage-bootstrap-shell, #sage-bootstrap-shell * { box-sizing: border-box; }
         #sage-bootstrap-shell {
-            min-height: 100vh;
-            display: grid;
-            place-items: center;
+            height: 100vh;
+            width: 100%;
+            display: flex;
+            overflow: auto;
             padding: 24px;
             background: #0a0e17;
             color: #e5e7eb;
@@ -21,6 +22,9 @@
         }
         #sage-bootstrap-card {
             width: min(520px, 100%);
+            flex: none;
+            margin: auto;
+            overflow-wrap: anywhere;
             padding: 28px;
             border: 1px solid #334155;
             border-radius: 12px;
@@ -54,11 +58,15 @@
             padding: 9px 14px;
             border: 1px solid #0891b2;
             border-radius: 8px;
-            background: #0891b2;
+            background: #036986;
             color: #fff;
             cursor: pointer;
             font: inherit;
             font-weight: 650;
+        }
+        #sage-bootstrap-reload:focus-visible {
+            outline: 3px solid currentColor;
+            outline-offset: -5px;
         }
         #sage-bootstrap-pulse {
             width: 9px;
@@ -85,7 +93,31 @@
             box-shadow: 0 12px 36px rgba(15, 23, 42, 0.12);
         }
         :root[data-theme="light"] #sage-bootstrap-card p { color: #475569; }
+        :root[data-theme="light"] #sage-bootstrap-diagnostic { color: #92400e !important; }
+        @media (max-height: 380px), (max-width: 360px) {
+            #sage-bootstrap-shell { padding: 8px; }
+            #sage-bootstrap-card { padding: 14px; }
+            #sage-bootstrap-card .eyebrow { display: none; }
+            #sage-bootstrap-card h1 { margin-bottom: 6px; font-size: 17px; }
+            #sage-bootstrap-card p { line-height: 1.35; }
+            #sage-bootstrap-diagnostic, #sage-bootstrap-reload { margin-top: 10px !important; }
+        }
     </style>
+</head>
+<body>
+    <div id="app" data-sage-bootstrap-state="pending" aria-busy="true">
+        <main id="sage-bootstrap-shell" role="status" aria-live="polite">
+            <section id="sage-bootstrap-card" aria-labelledby="sage-bootstrap-title">
+                <p class="eyebrow">CEREBRUM</p>
+                <h1 id="sage-bootstrap-title">Opening your SAGE brain</h1>
+                <p id="sage-bootstrap-message">Loading local controls…</p>
+                <p id="sage-bootstrap-diagnostic" hidden></p>
+                <button id="sage-bootstrap-reload" type="button" tabindex="0" hidden>Reload CEREBRUM</button>
+                <div id="sage-bootstrap-pulse" aria-hidden="true"></div>
+                <noscript><p>JavaScript is required to open CEREBRUM.</p></noscript>
+            </section>
+        </main>
+    </div>
     <script>
     (() => {
         "use strict";
@@ -94,6 +126,7 @@
             timeout: "ui-bootstrap/timeout",
             "module-load": "ui-bootstrap/module-load",
             "script-load": "ui-bootstrap/script-load",
+            "style-load": "ui-bootstrap/style-load",
             runtime: "ui-bootstrap/runtime",
             rejection: "ui-bootstrap/rejection",
             render: "ui-bootstrap/render",
@@ -106,10 +139,7 @@
         function presentFailure() {
             if (isReady || !pendingCode) return;
             const shell = document.getElementById("sage-bootstrap-shell");
-            if (!shell) {
-                document.addEventListener("DOMContentLoaded", presentFailure, { once: true });
-                return;
-            }
+            if (!shell) return;
             const root = document.getElementById("app");
             const title = document.getElementById("sage-bootstrap-title");
             const message = document.getElementById("sage-bootstrap-message");
@@ -123,16 +153,17 @@
             shell.setAttribute("role", "alert");
             if (title) title.textContent = "CEREBRUM could not start";
             if (message) {
-                message.textContent = "Your SAGE node is still running and your memories were not changed. Reload once; if this repeats, install the latest SAGE update and include the diagnostic code below.";
+                message.textContent = "Try reloading. If it still won’t open, share this code when asking for help.";
             }
             if (diagnostic) {
                 diagnostic.textContent = "Diagnostic code: " + pendingCode;
                 diagnostic.hidden = false;
             }
             if (pulse) pulse.hidden = true;
-            if (reload) {
+            if (reload && reload.hidden) {
                 reload.hidden = false;
                 reload.onclick = () => window.location.reload();
+                reload.focus();
             }
         }
 
@@ -148,7 +179,32 @@
             presentFailure();
         }
 
+        // WebKit can suspend even animation frames while it waits for a
+        // render-blocking stylesheet. Let the recovery card paint immediately,
+        // but never mount the dashboard before its two local styles are ready.
+        function loadStyle(href) {
+            return new Promise(resolve => {
+                const link = document.createElement("link");
+                link.rel = "stylesheet";
+                link.media = "print";
+                link.href = href;
+                link.onload = () => {
+                    link.media = "all";
+                    resolve(true);
+                };
+                link.onerror = () => {
+                    fail("style-load");
+                    resolve(false);
+                };
+                document.head.append(link);
+            });
+        }
+
         window.__sageBootstrap = Object.freeze({
+            stylesReady: Promise.all([
+                loadStyle("/ui/css/sage.css?v=779"),
+                loadStyle("/ui/css/memory-explorer.css?v=18"),
+            ]).then(results => results.every(Boolean)),
             ready() {
                 isReady = true;
                 if (timeoutID) window.clearTimeout(timeoutID);
@@ -194,21 +250,6 @@
     <script src="/ui/js/vendor/jsQR.min.js"></script>
     <script src="/ui/js/keyboard-controls.js"></script>
     <script>window.html = htm.bind(sageElement);</script>
-</head>
-<body>
-    <div id="app" data-sage-bootstrap-state="pending" aria-busy="true">
-        <main id="sage-bootstrap-shell" role="status" aria-live="polite">
-            <section id="sage-bootstrap-card" aria-labelledby="sage-bootstrap-title">
-                <p class="eyebrow">CEREBRUM</p>
-                <h1 id="sage-bootstrap-title">Opening your SAGE brain</h1>
-                <p id="sage-bootstrap-message">Loading local controls…</p>
-                <p id="sage-bootstrap-diagnostic" hidden></p>
-                <button id="sage-bootstrap-reload" type="button" tabindex="0" hidden>Reload CEREBRUM</button>
-                <div id="sage-bootstrap-pulse" aria-hidden="true"></div>
-                <noscript><p>JavaScript is required to open CEREBRUM.</p></noscript>
-            </section>
-        </main>
-    </div>
-    <script type="module" src="/ui/js/app.js?v=800"></script>
+    <script type="module" src="/ui/js/app.js?v=801"></script>
 </body>
 </html>

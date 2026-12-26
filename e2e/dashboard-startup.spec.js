@@ -1337,3 +1337,69 @@ test("Home drops the old domain and pending graph when access changes", async ({
   await expect(page.locator(".mri-wrap")).not.toContainText(/old\.team|injected\.team/);
   await expect(page.locator(".brain-empty-overlay")).toContainText("Memory view temporarily unavailable");
 });
+
+for (const asset of ["/ui/css/sage.css", "/ui/js/vendor/preact.umd.js"]) {
+  test("dashboard can reload while a dependency hangs: " + asset, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 256 });
+    await page.clock.install();
+    const stalled = Promise.withResolvers();
+    let documents = 0;
+    await page.route("**/*", route => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === "/ui/") documents++;
+      if (pathname === asset && documents === 1) return stalled.resolve();
+      if (pathname.startsWith("/ui/"))
+        return route.fulfill({ path: "web/static/" + (pathname.slice(4) || "index.html") });
+      if (pathname === "/v1/dashboard/auth/check")
+        return route.fulfill({ json: { auth_required: true, authenticated: false } });
+      return route.abort();
+    });
+    await page.goto("http://startup.test/ui/#/explore", { waitUntil: "commit" });
+    await stalled.promise;
+    const shell = page.locator("#sage-bootstrap-shell");
+    await expect(shell).toBeVisible();
+    await page.clock.fastForward(10001);
+    await expect(shell).toContainText("ui-bootstrap/timeout");
+    const reload = page.getByRole("button", { name: "Reload CEREBRUM" });
+    await expect(reload).toBeFocused();
+    await expect(shell.getByRole("heading")).toBeInViewport({ ratio: 1 });
+    await expect(reload).toBeInViewport({ ratio: 1 });
+    expect(await reload.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el === document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        && document.documentElement.scrollWidth <= innerWidth;
+    })).toBe(true);
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "SAGE is Encrypted" })).toBeVisible();
+    await expect(shell).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/explore$/);
+    expect(documents).toBe(2);
+  });
+}
+
+test("opening screen paints while a stylesheet is pending and a failed style keeps Reload usable", async ({ page }) => {
+  const pending = Promise.withResolvers();
+  let authCalls = 0;
+  await page.route("**/*", route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === "/ui/css/memory-explorer.css") return pending.resolve(route);
+    if (pathname.startsWith("/ui/"))
+      return route.fulfill({ path: "web/static/" + (pathname.slice(4) || "index.html") });
+    if (pathname === "/v1/dashboard/auth/check") authCalls++;
+    return route.abort();
+  });
+  await page.goto("http://startup.test/ui/", { waitUntil: "commit" });
+  const style = await pending.promise;
+  await expect(page.getByRole("heading", { name: "Opening your SAGE brain" })).toBeVisible();
+  // A DOM node can be visible to automation while WebKit suspends frames.
+  // Keep the native clock: a synthetic requestAnimationFrame masks the hang.
+  await page.evaluate(() => {
+    requestAnimationFrame(() => requestAnimationFrame(() => { window.framesObserved = true; }));
+  });
+  await expect.poll(() => page.evaluate(() => window.framesObserved)).toBe(true);
+  await style.abort();
+  await page.waitForLoadState("load");
+  await expect(page.getByRole("alert")).toContainText("ui-bootstrap/style-load");
+  await expect(page.getByRole("button", { name: "Reload CEREBRUM" })).toBeFocused();
+  expect(authCalls).toBe(0);
+});
