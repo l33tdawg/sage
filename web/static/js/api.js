@@ -1235,10 +1235,10 @@ async function njFetch(path, opts) {
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text }; }
-    if (!res.ok) throw new Error(data.error || text || `HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(data.error || text || `HTTP ${res.status}`), { status: res.status });
     return data;
 }
-const njPost = (path, body) => njFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const njPost = (path, body, signal) => njFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal });
 
 export const joinHostInterfaces = () => njFetch('/v1/dashboard/network/join/host/interfaces');
 export const enableNetworkMode = () => njPost('/v1/dashboard/network/mode/enable');
@@ -1247,10 +1247,10 @@ export const joinHostStatus = () => njFetch('/v1/dashboard/network/join/host/sta
 export const joinHostApprove = () => njPost('/v1/dashboard/network/join/host/approve');
 export const joinHostAbort = () => njPost('/v1/dashboard/network/join/host/abort');
 // Guest side: make THIS node part of another SAGE network.
-export const joinGuestStart = (token) => njPost('/v1/dashboard/network/join/guest/start', { token });
-export const joinGuestStatus = () => njFetch('/v1/dashboard/network/join/guest/status');
-export const joinGuestCancel = () => njPost('/v1/dashboard/network/join/guest/cancel');
-export const joinGuestRestart = () => njPost('/v1/dashboard/network/join/guest/restart');
+export const joinGuestStart = (token, attempt_id) => njPost('/v1/dashboard/network/join/guest/start', { token, attempt_id }, AbortSignal.timeout(15000));
+export const joinGuestStatus = (id) => njFetch('/v1/dashboard/network/join/guest/status' + (id ? '?attempt_id=' + encodeURIComponent(id) : ''), { signal: AbortSignal.timeout(10000) });
+export const joinGuestCancel = (attempt_id) => njPost('/v1/dashboard/network/join/guest/cancel', { attempt_id }, AbortSignal.timeout(10000));
+export const joinGuestRestart = (attempt_id) => njPost('/v1/dashboard/network/join/guest/restart', { attempt_id }, AbortSignal.timeout(10000));
 
 // ============================================================================
 // v11 federation JOIN ceremony (cookie-authed dashboard proxy). Off-consensus;

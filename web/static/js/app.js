@@ -32,7 +32,7 @@ deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPre
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
 joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
-fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=5';
+fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=6';
 
 import { mountMriBrain } from './mri-brain.js';
 import {
@@ -15541,63 +15541,128 @@ function NetworkJoinHostPanel() {
 // for the host to approve, then restart to finish (the join is applied at boot).
 function NetworkJoinGuestPanel({ onClose }) {
     const [token, setToken] = useState('');
-    const [starting, setStarting] = useState(false);
-    const [sas, setSas] = useState(null);
-    const [status, setStatus] = useState(null); // { state, sas, network_name, error }
-    const [err, setErr] = useState(null);
-    const [restarting, setRestarting] = useState(false);
-    const pollRef = useRef(null);
+    const [join, setJoin] = useState({ state: 'input' });
+    const current = useRef(join);
     const resultRef = useRef(null);
-    const closeJoin = () => { joinGuestCancel().catch(() => {}); onClose(); };
+    const { state, attempt_id: id, sas } = join;
+    const busy = state === 'cancelling' || state === 'requesting_restart';
+
+    // Invalidate older replies immediately, including a host hello that is
+    // still pending when Escape is pressed. Never cancel a different tab's join.
+    const show = next => { current.current = next; setJoin(next); };
+    useLayoutEffect(() => () => { current.current = null; }, []);
+    const dismiss = () => { current.current = null; onClose(); };
+    const closeJoin = async () => {
+        if (current.current !== join || busy) return;
+        if (!id || state === 'restarting') return dismiss();
+        const pending = { state: 'cancelling', attempt_id: id };
+        show(pending);
+        try {
+            const reply = await joinGuestCancel(id);
+            if (current.current !== pending) return;
+            if (reply?.state === 'cancelled' && reply.attempt_id === id) return dismiss();
+        } catch (_) { /* A lost response is not confirmation. */ }
+        if (current.current === pending) show({ state: 'cancel_failed', attempt_id: id });
+    };
     const dialogRef = useModalDialog(closeJoin);
 
-    useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
-
     const onJoin = async () => {
-        setStarting(true); setErr(null);
+        if (current.current !== join || !token.trim()) return;
+        const attempt_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+        const pending = { state: 'starting', attempt_id };
+        show(pending);
         try {
-            const r = await joinGuestStart(token.trim());
-            setSas(r.sas);
-            pollRef.current = setInterval(async () => {
-                try { setStatus(await joinGuestStatus()); } catch (e) { /* keep */ }
-            }, 2000);
-        } catch (e) { setErr(e.message); }
-        setStarting(false);
+            const reply = await joinGuestStart(token.trim(), attempt_id);
+            if (current.current !== pending) return;
+            if (reply?.attempt_id === attempt_id && typeof reply.sas === 'string' && /^\d{6}$/.test(reply.sas)) {
+                setToken('');
+                return show({ state: 'awaiting_approval', attempt_id, sas: reply.sas });
+            }
+        } catch (e) {
+            // Only a definite refusal lets the user submit another code.
+            if (current.current !== pending) return;
+            if ([400, 409, 429].includes(e.status)) return show({ state: 'input', error: e.message });
+            if (e.status === 502) return show({ state: 'unknown', attempt_id, reason: e.message });
+        }
+        show({ state: 'unknown', attempt_id });
     };
+
+    // One outstanding poll at a time. Keep the attempt identity and the
+    // comparison code paired, even across cancellation and a lost response.
+    const readStatus = async (request, restartError) => {
+        if (current.current !== request) return;
+        const attempt_id = request.attempt_id;
+        try {
+            const reply = await joinGuestStatus(attempt_id);
+            if (current.current !== request) return;
+            if (!attempt_id && reply?.state === 'none') return show({ state: 'input', error: 'No pending join found.' });
+            if (typeof reply?.attempt_id !== 'string' || !/^[0-9a-f]{32}$/.test(reply.attempt_id) ||
+                (attempt_id && reply.attempt_id !== attempt_id)) throw new Error('Join changed');
+            if (reply.cancel_failed) return show({ state: 'cancel_failed', attempt_id: reply.attempt_id });
+            if (reply.state === 'none' && request.sas) return show({ state: 'input', error: 'This join is no longer active.' });
+            if (['awaiting_approval', 'ready'].includes(reply.state) &&
+                (typeof reply.sas !== 'string' || !/^\d{6}$/.test(reply.sas) || (request.sas && reply.sas !== request.sas))) {
+                throw new Error('Join code changed');
+            }
+            if (reply.state === 'ready') {
+                if (typeof reply.armed !== 'boolean') throw new Error('Unverified join');
+                // A queued restart may be vetoed after acceptance. Keep the
+                // warning visible through later polls; never resubmit for them.
+                const notice = restartError || request.notice;
+                return show({ ...reply, notice });
+            }
+            if (['connecting', 'awaiting_approval', 'error', 'restarting'].includes(reply.state)) return show(reply);
+        } catch (_) { /* A failed status read cannot authorize a restart. */ }
+        if (current.current !== request) return;
+        if (!attempt_id) return show({ state: 'input', error: 'Could not check for a pending join. Try again before restarting SAGE.' });
+        show({ state: 'unknown', attempt_id, sas: request.sas });
+    };
+    const check = () => {
+        if (current.current !== join) return;
+        const pending = { state: 'checking', attempt_id: id, sas };
+        show(pending);
+        readStatus(pending, state === 'restarting' ? 'SAGE did not restart. Check restart safety before trying again.' : '');
+    };
+    useEffect(() => {
+        if (!['awaiting_approval', 'connecting', 'ready'].includes(state)) return;
+        const timer = setTimeout(() => readStatus(join), 2000);
+        return () => clearTimeout(timer);
+    }, [join]);
 
     const onRestart = async () => {
-        setRestarting(true); setErr(null);
+        if (current.current !== join || state !== 'ready') return;
+        const pending = { state: 'requesting_restart', attempt_id: id, sas };
+        show(pending);
         try {
-            const r = await joinGuestRestart();
-            if (r && r.restart_required) {
-                // No in-process restart on this platform (Windows): the join is
-                // staged but nothing will restart — surface the quit-and-reopen
-                // instruction instead of hanging on "Restarting…".
-                setRestarting(false);
-                setErr(r.message || SAVED_CHANGE_RESTART_SAFETY_MESSAGE);
+            const reply = await joinGuestRestart(id);
+            if (current.current !== pending) return;
+            if (reply?.attempt_id === id && reply.armed === true) {
+                if (reply.restart_required) return show({ ...join, state: 'manual', armed: true, notice: reply.message || SAVED_CHANGE_RESTART_SAFETY_MESSAGE });
+                if (reply.ok && reply.status === 'draining') return show({ state: 'restarting', attempt_id: id, sas });
             }
-        } catch (e) { setErr(e.message); setRestarting(false); }
+        } catch (e) {
+            if (current.current !== pending) return;
+            // A failed rollback can leave a join queued after a restart veto.
+            if ([409, 500, 503].includes(e.status)) return readStatus(pending, e.message);
+        }
+        show({ state: 'unknown', attempt_id: id, sas });
     };
 
-    const st = status && status.state;
-    useEffect(() => {
-        if (!sas) return undefined;
-        const frame = requestAnimationFrame(() => {
-            if (resultRef.current?.isConnected) resultRef.current.focus();
-            else dialogRef.current?.focus();
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [sas, st]);
+    useLayoutEffect(() => {
+        if (state === 'input' && !join.error) return;
+        if (resultRef.current?.isConnected) resultRef.current.focus();
+        else dialogRef.current?.focus();
+    }, [state, join.error, join.armed]);
 
     return html`
         <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) closeJoin(); }}>
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="join-network-title" style="max-width:560px;">
                 <div class="wizard-header">
                     <h2 id="join-network-title">Join a SAGE network</h2>
-                    <${CloseButton} label="Close network join setup" onClick=${closeJoin} />
+                    <${CloseButton} label="Close network join setup" onClick=${closeJoin} disabled=${busy} />
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
-                    ${!sas && html`
+                    ${state === 'input' && html`
                         <p style="color:var(--text-dim);">This makes <strong>this computer</strong> part of another SAGE network — it keeps its own node but shares that network's memory.
                             On the host, open <em>Connect agent → Add a SAGE node</em> to get a pairing code, then paste it here.</p>
                         <div class="warning-banner" style="margin-bottom:12px;">
@@ -15607,12 +15672,21 @@ function NetworkJoinGuestPanel({ onClose }) {
                             <label for="network-join-code">Pairing code from the host</label>
                             <textarea id="network-join-code" class="wizard-input" style="min-height:70px;font-family:monospace;font-size:11px;" value=${token} onInput=${e => setToken(e.target.value)} placeholder="Paste the code shown on the other computer"></textarea>
                         </div>
-                        <button class="btn btn-primary" onClick=${onJoin} disabled=${starting || !token.trim()}>
-                            ${starting ? 'Connecting…' : 'Join'}
-                        </button>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap">
+                            <button class="btn btn-primary" onClick=${onJoin} disabled=${!token.trim()}>Join</button>
+                            <button class="btn" onClick=${check}>Resume pending join</button>
+                        </div>
                     `}
 
-                    ${sas && (!st || st === 'awaiting_approval' || st === 'connecting') && html`
+                    ${['starting', 'connecting', 'checking', 'cancelling', 'requesting_restart', 'restarting'].includes(state) && html`
+                        <div ref=${resultRef} tabIndex="-1" role="status">${{
+                            starting: 'Connecting…', connecting: 'Connecting…', checking: 'Checking join status…',
+                            cancelling: 'Cancelling join…', requesting_restart: 'Requesting restart…',
+                            restarting: 'Restart requested. If SAGE stays open, check the join status before trying again.',
+                        }[state]}</div>
+                    `}
+
+                    ${state === 'awaiting_approval' && html`
                         <div ref=${resultRef} tabIndex="-1" role="status" aria-live="polite" style="text-align:center;">
                             <p style="margin-top:0;">Check this code matches the one on the host, then have them approve:</p>
                             <div style="font-size:34px;letter-spacing:8px;font-weight:700;color:var(--accent);margin:14px 0;">${sas}</div>
@@ -15622,20 +15696,42 @@ function NetworkJoinGuestPanel({ onClose }) {
                         </div>
                     `}
 
-                    ${st === 'ready' && html`
-                        <div ref=${resultRef} tabIndex="-1" role="status" aria-live="polite" style="text-align:center;">
-                            <div style="font-size:38px;margin-bottom:8px;">✓</div>
-                            <h3 style="margin:0 0 8px;color:var(--accent-green);">Approved${status.network_name ? html` — joining ${status.network_name}` : ''}</h3>
-                            <p style="color:var(--text-dim);">This node will restart to finish joining and start syncing the shared memory.</p>
-                            <button class="btn btn-primary" onClick=${onRestart} disabled=${restarting}>
-                                ${restarting ? 'Restarting…' : 'Restart & finish joining'}
-                            </button>
-                            <div style="font-size:11px;color:var(--text-muted);margin-top:8px;">Changed your mind? Close this window to cancel — nothing is applied until you restart.</div>
+                    ${state === 'restarting' && html`<button class="btn" onClick=${check}>Check join status</button>`}
+                    ${(state === 'ready' || state === 'manual') && html`
+                        <div ref=${resultRef} tabIndex="-1" role="status" style="text-align:center;overflow-wrap:anywhere;">
+                            <h3 style="margin:0 0 8px;">Approved${join.chain_id ? ' — ' + join.chain_id : ''}</h3>
+                            <p>Check that the host shows code <strong>${sas}</strong>.</p>
+                            <p>${join.armed
+                                ? 'This join is queued. The next SAGE restart will replace this computer’s network history unless you cancel the join.'
+                                : 'Approval lasts five minutes. Nothing is queued yet. Choose Restart & finish joining to replace this computer’s network history.'}</p>
+                            ${join.notice && html`<p class="warning-banner">${join.notice}</p>`}
+                            ${state === 'manual'
+                                ? html`<button class="btn" onClick=${dismiss}>Keep join for next restart</button>`
+                                : html`<button class="btn btn-primary" onClick=${onRestart}>Restart & finish joining</button>`}
                         </div>
                     `}
 
-                    ${st === 'error' && html`<div ref=${resultRef} tabIndex="-1" role="alert" class="import-error" style="margin-top:12px;">${status.error || 'Join failed'}</div>`}
-                    ${err && html`<div class="import-error" style="margin-top:12px;">${err}</div>`}
+                    ${state === 'unknown' && html`
+                        <div ref=${resultRef} tabIndex="-1" role="alert" class="import-error" style="display:block;overflow-wrap:anywhere;">
+                            ${join.reason && html`<p>${join.reason}</p>`}
+                            SAGE could not verify this join. Do not restart SAGE until you check its status or confirm cancellation.
+                        </div>
+                        <button class="btn" onClick=${check}>Check join status</button>
+                    `}
+                    ${state === 'cancel_failed' && html`
+                        <div ref=${resultRef} tabIndex="-1" role="alert" class="import-error" style="display:block;">
+                            <strong>Cancellation not confirmed.</strong> Do not restart SAGE. This join may still take effect the next time SAGE starts.
+                        </div>
+                    `}
+                    ${(join.error || state === 'error') && html`
+                        <div ref=${resultRef} tabIndex="-1" role="alert" class="import-error" style="margin-top:12px;overflow-wrap:anywhere;">${join.error || 'Join failed'}</div>
+                    `}
+                    ${id && !busy && state !== 'restarting' && html`
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+                            <button class="btn" onClick=${closeJoin}>${state === 'cancel_failed' ? 'Retry cancellation' : 'Cancel join'}</button>
+                            ${state === 'cancel_failed' && html`<button class="btn" onClick=${dismiss}>Leave without confirming cancellation</button>`}
+                        </div>
+                    `}
                 </div>
             </div>
         </div>

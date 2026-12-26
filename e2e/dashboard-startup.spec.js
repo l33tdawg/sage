@@ -532,6 +532,227 @@ test("closing the AI tool chooser preserves setup, then unlocks Home and Explore
   await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
 });
 
+async function freshJoin(page, respond) {
+  await page.setViewportSize({ width: 390, height: 520 });
+  await open(page, "", r => r.fulfill({ json: { done: false } }));
+  const calls = [];
+  await page.route("**/network/join/guest/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const action = url.pathname.split("/").pop();
+    const body = request.method() === "GET" ? Object.fromEntries(url.searchParams) : request.postDataJSON();
+    calls.push({ action, ...body });
+    return respond(action, route, body.attempt_id);
+  });
+  await page.getByRole("button", { name: /Join an existing SAGE network/ }).press("Enter");
+  const join = page.getByRole("dialog", { name: "Join a SAGE network", exact: true });
+  const button = name => join.getByRole("button", { name, exact: true });
+  const submit = async () => {
+    await join.getByLabel("Pairing code from the host").fill("fixture-token");
+    await page.keyboard.press("Tab");
+    await expect(button("Join")).toBeFocused();
+    await page.keyboard.press("Enter");
+  };
+  return { calls, join, button, submit };
+}
+
+test("setup keeps an approved network join open until cancellation is confirmed for that attempt", async ({ page }) => {
+  let cancellations = 0;
+  const { calls, join, button, submit } = await freshJoin(page, (op, route, attempt_id) => {
+    if (op === "start") return route.fulfill({ json: { attempt_id, sas: "012345" } });
+    if (op === "status") return route.fulfill({ json: { attempt_id, state: "ready", armed: false, sas: "012345", chain_id: "family" } });
+    if (op !== "cancel") return route.abort();
+    if (++cancellations === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } });
+    return route.fulfill({ json: { state: "cancelled", attempt_id: cancellations === 2 ? "different" : attempt_id } });
+  });
+  await submit();
+  const restart = button("Restart & finish joining");
+  await expect(restart).toBeVisible();
+  await expect(join.getByRole("status")).toBeFocused();
+  await expect(join.getByRole("status")).toContainText("Nothing is queued yet");
+  await page.keyboard.press("Escape");
+  const alert = join.getByRole("alert");
+  await expect(alert).toBeFocused();
+  await expect(alert).toContainText("Do not restart SAGE");
+  await expect(restart).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(button("Retry cancellation")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => cancellations).toBe(2);
+  await expect(alert).toBeFocused();
+  await button("Retry cancellation").press("Enter");
+  await expect(join).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "How do you want to start?" })).toBeFocused();
+  const { attempt_id } = calls[0];
+  expect(attempt_id).toMatch(/^[0-9a-f]{32}$/);
+  expect(calls.slice(1)).toEqual(["status", "cancel", "cancel", "cancel"].map(action => ({ action, attempt_id })));
+});
+
+test("setup cancels a pending network join once and ignores a late successful hello", async ({ page }) => {
+  await page.clock.install();
+  const start = Promise.withResolvers(), cancel = Promise.withResolvers();
+  const { calls, join, submit } = await freshJoin(page, (op, route) => {
+    if (op === "start") return start.resolve(route);
+    if (op === "cancel") return cancel.resolve(route);
+    return route.abort();
+  });
+  await submit();
+  const hello = await start.promise;
+  const { attempt_id } = calls[0];
+  await expect(join.getByRole("status")).toBeFocused();
+  await page.keyboard.press("Escape");
+  const cancellation = await cancel.promise;
+  await page.keyboard.press("Escape");
+  await cancellation.fulfill({ json: { attempt_id, state: "cancelled" } });
+  await expect(join).toHaveCount(0);
+  const replied = page.waitForResponse("**/network/join/guest/start");
+  await hello.fulfill({ json: { attempt_id, sas: "482913" } });
+  await replied;
+  await page.clock.fastForward(5000);
+  await expect(page.getByRole("dialog", { name: "How do you want to start?" })).toBeFocused();
+  expect(calls).toEqual([{ action: "start", token: "fixture-token", attempt_id }, { action: "cancel", attempt_id }]);
+});
+
+test("setup ignores a late network join approval after a dropped cancellation reply", async ({ page }) => {
+  const status = Promise.withResolvers();
+  let cancelled = false;
+  const { join, button, submit } = await freshJoin(page, (op, route, attempt_id) => {
+    if (op === "start") return route.fulfill({ json: { attempt_id, sas: "012345" } });
+    if (op === "status") return status.resolve({ route, attempt_id });
+    if (op !== "cancel") return route.abort();
+    if (cancelled) return route.fulfill({ json: { state: "cancelled", attempt_id } });
+    cancelled = true;
+    return route.abort();
+  });
+  await submit();
+  const { route, attempt_id } = await status.promise;
+  await button("Cancel join").press("Enter");
+  const alert = join.getByRole("alert");
+  await expect(alert).toContainText("Cancellation not confirmed");
+  const reply = page.waitForResponse("**/network/join/guest/status?*");
+  await route.fulfill({ json: { attempt_id, sas: "012345", state: "ready", armed: false } });
+  await reply;
+  await expect(alert).toBeFocused();
+  await expect(button("Restart & finish joining")).toHaveCount(0);
+  await button("Retry cancellation").press("Enter");
+  await expect(join).toHaveCount(0);
+});
+
+test("setup rejects a different network join after a lost hello, then verifies the matching restart", async ({ page }) => {
+  let checks = 0;
+  const { calls, join, button, submit } = await freshJoin(page, (op, route, attempt_id) => {
+    if (op === "start") return route.abort();
+    if (op === "status") return route.fulfill({ json: {
+      attempt_id: ++checks === 1 ? "a".repeat(32) : attempt_id, sas: "123456", state: "ready", armed: false, chain_id: "home",
+    } });
+    if (op === "restart") return route.fulfill({ status: 202, json: { attempt_id, status: "draining", ok: true, armed: true } });
+    return route.abort();
+  });
+  await submit();
+  const check = button("Check join status");
+  await check.press("Enter");
+  await expect.poll(() => checks).toBe(1);
+  await expect(join.getByRole("alert")).toBeFocused();
+  const restart = button("Restart & finish joining");
+  await expect(restart).toHaveCount(0);
+  await check.press("Enter");
+  await expect(join.getByRole("status")).toContainText("123456");
+  await restart.press("Enter");
+  await expect(join.getByRole("status")).toContainText("Restart requested");
+  await page.keyboard.press("Escape");
+  await expect(join).toHaveCount(0);
+  const { attempt_id } = calls[0];
+  expect(calls.slice(1)).toEqual(["status", "status", "restart"].map(action => ({ action, attempt_id })));
+});
+
+test("network join expiry withdraws the restart action and focuses the explanation", async ({ page }) => {
+  const attempt_id = "c".repeat(32);
+  let reads = 0;
+  const { calls, join, button } = await freshJoin(page, (op, route) => {
+    if (op !== "status") return route.abort();
+    return route.fulfill({ json: {
+      attempt_id, sas: "123456", armed: false, ...(++reads === 1
+        ? { state: "ready" }
+        : { state: "error", error: "This join approval expired. Cancel it and start again." }),
+    } });
+  });
+  await button("Resume pending join").press("Enter");
+  const restart = button("Restart & finish joining");
+  await expect(restart).toBeVisible();
+  await expect(join.getByRole("status")).toContainText("five minutes");
+  await expect(join.getByRole("alert")).toContainText("approval expired");
+  await expect(join.getByRole("alert")).toBeFocused();
+  await expect(restart).toHaveCount(0);
+  expect(calls).toEqual([{ action: "status" }, { action: "status", attempt_id }]);
+});
+
+test("network join rechecks a blocked restart and a later veto without resubmitting", async ({ page }) => {
+  const attempt_id = "b".repeat(32);
+  let restarts = 0;
+  const { calls, join, button } = await freshJoin(page, (op, route) => {
+    if (op === "status") return route.fulfill({ json: restarts === 3
+      ? { state: "error", attempt_id, armed: true, cancel_failed: true, sas: "123456" }
+      : { state: "ready", attempt_id, armed: false, sas: "123456" } });
+    if (op !== "restart") return route.abort();
+    if (++restarts === 1) return route.fulfill({ status: 503, json: { error: "Restart temporarily blocked" } });
+    if (restarts === 3) return route.fulfill({ status: 500, json: { error: "Failed to remove pending join" } });
+    return route.fulfill({ status: 202, json: { ok: true, status: "draining", armed: true, attempt_id } });
+  });
+  await button("Resume pending join").press("Enter");
+  const restart = button("Restart & finish joining");
+  await restart.press("Enter");
+  const status = join.getByRole("status");
+  await expect(status).toContainText("Restart temporarily blocked");
+  await expect(status).toBeFocused();
+  await restart.press("Enter");
+  await expect(status).toContainText("Restart requested");
+  await expect(restart).toHaveCount(0);
+  await button("Check join status").press("Enter");
+  await expect(status).toContainText("SAGE did not restart");
+  await expect(status).toContainText("Nothing is queued yet");
+  await expect(restart).toBeVisible();
+  expect(calls.filter(call => call.action === "restart")).toEqual([
+    { action: "restart", attempt_id }, { action: "restart", attempt_id },
+  ]);
+  // A failed rollback after the operator tries again must not offer another restart.
+  await restart.press("Enter");
+  await expect(join.getByRole("alert")).toContainText("Do not restart SAGE");
+  await expect(join.getByRole("alert")).toBeFocused();
+  await expect(restart).toHaveCount(0);
+  await expect(button("Retry cancellation")).toBeVisible();
+});
+
+test("network join distinguishes a queued legacy or manual restart from a temporary approval", async ({ page }) => {
+  const attempt_id = "d".repeat(32);
+  const { calls, join, button } = await freshJoin(page, (op, route) =>
+    route.fulfill({ json: op === "status"
+      ? { state: "ready", armed: true, attempt_id, sas: "012345" }
+      : { ok: false, armed: true, attempt_id, restart_required: true, message: "Fully quit SAGE and open it again to finish." } }));
+  await button("Resume pending join").press("Enter");
+  const status = join.getByRole("status");
+  await expect(status).toContainText("This join is queued");
+  await button("Restart & finish joining").press("Enter");
+  await expect(status).toContainText("This join is queued");
+  await expect(status).toContainText("Fully quit SAGE");
+  await expect(status).toBeFocused();
+  await button("Keep join for next restart").press("Enter");
+  await expect(join).toHaveCount(0);
+  expect(calls).toEqual([{ action: "status" }, { action: "restart", attempt_id }]);
+});
+
+test("setup can resume a failed network join cancellation without starting a new join", async ({ page }) => {
+  const attempt_id = "f".repeat(32);
+  const { calls, join, button } = await freshJoin(page, (op, route) =>
+    route.fulfill({ json: op === "status"
+      ? { state: "error", attempt_id, cancel_failed: true }
+      : { state: "cancelled", attempt_id } }));
+  await button("Resume pending join").press("Enter");
+  await expect(join.getByRole("alert")).toContainText("Cancellation not confirmed");
+  await button("Retry cancellation").press("Enter");
+  await expect(join).toHaveCount(0);
+  expect(calls).toEqual([{ action: "status" }, { action: "cancel", attempt_id }]);
+});
+
 test("fresh setup keeps keyboard focus through a step change and Escape closes it", async ({ page }) => {
   await open(page, "", (r) => r.fulfill({ json: { done: false } }));
   await page.getByRole("button", { name: /Start my own SAGE/ }).press("Enter");

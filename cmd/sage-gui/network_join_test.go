@@ -205,6 +205,51 @@ func TestVendoredQuorumInitRejectsBeforeAnyMutation(t *testing.T) {
 	}
 }
 
+func TestPendingJoinValidationDoesNotArmStartup(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("SAGE_HOME", home)
+	if err := SaveConfig(DefaultConfig(home)); err != nil {
+		t.Fatal(err)
+	}
+	const chainID = "sage-approval-only"
+	bundle, err := json.Marshal(NodeJoinBundle{
+		AppVersion: version,
+		ChainID:    chainID,
+		GenesisB64: base64.StdEncoding.EncodeToString(testGenesisJSON(t, chainID)),
+		HostPeer:   goodHostPeer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotTestTree(t, home)
+	if err := validatePendingJoin(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := applyPendingJoinAtStartup(zerolog.Nop()); applied || err != nil {
+		t.Fatalf("ordinary restart after approval: applied=%v, err=%v", applied, err)
+	}
+	if !reflect.DeepEqual(before, snapshotTestTree(t, home)) {
+		t.Fatal("approval changed the profile before user confirmation")
+	}
+	if err := WritePendingJoin(bundle); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(pendingJoinPath())
+	if err != nil || string(got) != string(bundle) {
+		t.Fatalf("confirmed join file missing or changed: %v", err)
+	}
+	if err := RemovePendingJoin(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, snapshotTestTree(t, home)) {
+		t.Fatal("cancellation left pending changes")
+	}
+	writeVendoredNetworkTransitionConfig(t, home)
+	if err := validatePendingJoin(bundle); err == nil || !strings.Contains(err.Error(), "use federation") {
+		t.Fatalf("vendored validation should refuse: %v", err)
+	}
+}
+
 func TestVendoredPendingJoinRejectsStagingAndDiscardsLegacyStage(t *testing.T) {
 	home := t.TempDir()
 	writeVendoredNetworkTransitionConfig(t, home)

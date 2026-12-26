@@ -1854,7 +1854,7 @@ func runServe(startupProof string) (rerr error) {
 		return persistNetworkName(clean)
 	}
 	// Guest side of Flow 3: the joining node's dashboard drives the ceremony and
-	// stages the bundle; it's applied at the next startup (before stores open).
+	// confirms the bundle before arming it for the next startup.
 	dashboard.GuestNodeIDFn = func() (string, error) {
 		nk, nkErr := p2p.LoadNodeKey(filepath.Join(cometHome, "config", "node_key.json"))
 		if nkErr != nil {
@@ -1862,6 +1862,7 @@ func runServe(startupProof string) (rerr error) {
 		}
 		return string(nk.ID()), nil
 	}
+	dashboard.ValidatePendingJoinFn = validatePendingJoin
 	dashboard.WritePendingJoinFn = WritePendingJoin
 	dashboard.RemovePendingJoinFn = RemovePendingJoin
 	if validatorSigningKey != nil {

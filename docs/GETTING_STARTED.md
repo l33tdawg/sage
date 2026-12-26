@@ -376,12 +376,21 @@ Open `http://localhost:8080/ui/` and go to **Access Controls**. The governed flo
 
 ### Add another computer to your SAGE network
 
-The fastest way to add a peer node on your local network:
+Joining replaces the joining computer’s network history. Its stored memories
+are kept. If you’ve used SAGE on that computer, make a backup in **Settings →
+Maintenance** first. To share selected memories while keeping two independent
+networks, use Federation instead.
 
 1. On the host, open **Connect agent → Add a SAGE node** and start pairing.
 2. Copy the full pairing code shown there.
 3. On the other computer, open **Federation → Join a SAGE network**, paste the code, and select **Join**.
-4. Compare the six-digit code on both screens, approve on the host, then select **Restart & finish joining** on the joining computer.
+4. Compare the six-digit code on both screens. Approve on the host only if the codes match.
+5. On the joining computer, select **Restart & finish joining** to confirm the change.
+
+In the v12 dashboard, approving on the host alone does not change the joining
+computer’s network. The approval expires after five minutes. If you close
+the page, use **Resume pending join** to check its status. To stop, select
+**Cancel join**. If cancellation fails, retry it before restarting SAGE.
 
 No terminal, port forwarding, config files, or emailed keys are needed. A headless guest can use `sage-gui pair <full pairing code>` with the same token.
 

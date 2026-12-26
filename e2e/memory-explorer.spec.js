@@ -7723,23 +7723,23 @@ test("Federation join-network entry uses the authenticated ceremony and restores
   page,
 }) => {
   const { errors } = await pairingShell(page);
-  const calls = { start: [], cancel: 0 };
+  const calls = { start: [], cancel: [] };
   await page.route("**/network/join/guest/start", (route) => {
     calls.start.push(route.request().postDataJSON());
-    return route.fulfill({ json: { session_id: "join-1", sas: "482913" } });
+    return route.fulfill({ json: { attempt_id: calls.start[0].attempt_id, sas: "482913" } });
   });
-  await page.route("**/network/join/guest/status", (route) =>
+  await page.route("**/network/join/guest/status?*", (route) =>
     route.fulfill({
       json: {
         state: "awaiting_approval",
         sas: "482913",
-        network_name: "Family SAGE",
+        attempt_id: calls.start[0].attempt_id,
       },
     }),
   );
   await page.route("**/network/join/guest/cancel", (route) => {
-    calls.cancel += 1;
-    return route.fulfill({ json: { ok: true } });
+    calls.cancel.push(route.request().postDataJSON());
+    return route.fulfill({ json: { state: "cancelled", attempt_id: calls.start[0].attempt_id } });
   });
 
   const button = (name) => page.getByRole("button", { name });
@@ -7783,12 +7783,12 @@ test("Federation join-network entry uses the authenticated ceremony and restores
   await expect(join).toContainText("482913");
   await expect(join).toContainText("Waiting for the host to approve");
   await expect(join.getByRole("status")).toBeFocused();
-  expect(calls.start).toEqual([{ token: "sage-pair-token" }]);
+  expect(calls.start).toEqual([{ token: "sage-pair-token", attempt_id: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
   await expect(join).not.toContainText(/terminal|sage-gui pair/i);
 
   await page.keyboard.press("Escape");
   await expect(join).toHaveCount(0);
-  await expect.poll(() => calls.cancel).toBe(1);
+  expect(calls.cancel).toEqual([{ attempt_id: calls.start[0].attempt_id }]);
   await expect(
     page.getByRole("button", { name: "Join a SAGE network", exact: true }),
   ).toBeFocused();
@@ -7809,9 +7809,11 @@ test("standalone Federation page opens join-network setup and restores focus", a
   await page.route("**/settings/federation", (route) =>
     route.fulfill({ json: { enabled: false, configurable: true } }),
   );
-  await page.route("**/network/join/guest/cancel", (route) =>
-    route.fulfill({ json: { ok: true } }),
-  );
+  const requests = [];
+  await page.route("**/network/join/guest/**", (route) => {
+    requests.push(route.request().method());
+    return route.abort();
+  });
   await page.goto("http://explorer.test/ui/#/federation");
   await expect(
     page.getByRole("heading", { name: "Federation", exact: true, level: 1 }),
@@ -7835,6 +7837,7 @@ test("standalone Federation page opens join-network setup and restores focus", a
   await page.keyboard.press("Escape");
   await expect(join).toHaveCount(0);
   await expect(openJoin).toBeFocused();
+  expect(requests).toEqual([]);
   expect(errors).toEqual([]);
 });
 

@@ -366,11 +366,12 @@ type DashboardHandler struct {
 
 	// GuestJoin drives the JOINING node's "Join a network" ceremony (Flow 3,
 	// guest side). GuestNodeIDFn returns this node's CometBFT p2p node id (for
-	// the hello proof) and WritePendingJoinFn stages the decrypted bundle for
-	// apply-on-next-restart. All nil => the guest join endpoints return 503.
-	GuestJoin          *GuestJoinStore
-	GuestNodeIDFn      func() (string, error)
-	WritePendingJoinFn func(bundleJSON []byte) error
+	// the hello proof). ValidatePendingJoinFn checks the host approval without
+	// arming it. WritePendingJoinFn validates again and publishes it atomically.
+	GuestJoin             *GuestJoinStore
+	GuestNodeIDFn         func() (string, error)
+	ValidatePendingJoinFn func(bundleJSON []byte) error
+	WritePendingJoinFn    func(bundleJSON []byte) error
 	// RemovePendingJoinFn un-stages a pending join (on cancel/backout).
 	RemovePendingJoinFn func() error
 }
