@@ -11,6 +11,8 @@ Layout:
   <runtime-evidence-root>/arm64/runtime-result.json
   <runtime-evidence-root>/arm64/runtime-pair.json
   <runtime-evidence-root>/arm64/first-install.json
+  <runtime-evidence-root>/arm64/staged.json
+  <runtime-evidence-root>/arm64/reinstall.json
   <performance-evidence-root>/qualification.json
   <performance-evidence-root>/**  (raw evidence referenced by qualification.json)
   <offline-evidence-root>/qualification.json
@@ -235,16 +237,28 @@ def validate_runtime(root: pathlib.Path, arch: str, version: str, candidate: dic
         require(pair.get(key) == result.get(key),
                 f"{arch}: runtime pair {label} hash does not match the runtime result")
 
-    first = read_json(directory / "first-install.json")
-    status = first.get("status")
-    require(isinstance(status, dict), f"{arch}: first-install SSCP status is missing")
-    require(status.get("daemon_version") == version, f"{arch}: installed daemon version mismatch")
-    require(status.get("state") in {"ready", "degraded"},
-            f"{arch}: installed daemon was not renderable")
-    require(isinstance(first.get("daemon_pid"), int) and first["daemon_pid"] > 0,
-            f"{arch}: first-install daemon PID is missing")
-    require(status.get("instance_generation") == generations["install"],
-            f"{arch}: first-install generation does not match the runtime result")
+    daemon = candidate["bundled_daemon"]
+    origins = set()
+    for stage, name in (("install", "first-install"), ("staged", "staged"), ("reinstall", "reinstall")):
+        record = read_json(directory / f"{name}.json")
+        status = record.get("status")
+        require(isinstance(status, dict), f"{arch}: {name} SSCP status is missing")
+        require(status.get("instance_generation") == generations[stage],
+                f"{arch}: {name} generation does not match the runtime result")
+        require(status.get("daemon_version") == version, f"{arch}: {name} daemon version mismatch")
+        require(status.get("state") in ("ready", "degraded"),
+                f"{arch}: {name} daemon was not renderable")
+        require(type(record.get("daemon_pid")) is int and record["daemon_pid"] > 0,
+                f"{arch}: {name} daemon PID is missing")
+        require(record.get("daemon_package_path") == daemon["package_path"],
+                f"{arch}: {name} daemon package path mismatch")
+        require(record.get("daemon_sha256") == daemon["sha256"],
+                f"{arch}: {name} daemon hash does not match the signed candidate")
+        origin = status.get("ui_origin")
+        match = re.fullmatch(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})", origin) if isinstance(origin, str) else None
+        require(match is not None and int(match.group(1)) <= 65535, f"{arch}: {name} invalid UI origin")
+        origins.add(origin)
+    require(len(origins) == 1, f"{arch}: runtime statuses used different UI origins")
 
 
 def validate_performance(

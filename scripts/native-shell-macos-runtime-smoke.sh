@@ -327,6 +327,30 @@ status_daemon_pid() {
   python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon_pid"])'
 }
 
+# Bind the socket peer to this specific copy of the app while it is running.
+# Retain the package path, not the runner's absolute working directory.
+record_runtime_status() {
+  local phase=$1 app=$2 pid=$3 actual digest
+  actual=$(process_path "${pid}")
+  if [ "${actual}" != "${app}/Contents/Resources/binaries/sage-gui" ]; then
+    echo "${phase} shell served SSCP from an unexpected daemon: ${actual}" >&2
+    return 1
+  fi
+  digest=$(shasum -a 256 "${actual}" | cut -d ' ' -f1)
+  if [ "${digest}" != "${DAEMON_HASH}" ]; then
+    echo "${phase} daemon differs from the installed candidate" >&2
+    return 1
+  fi
+  python3 -c '
+import json, sys
+record = json.load(sys.stdin)
+if record["daemon_pid"] != int(sys.argv[1]):
+    raise SystemExit("SSCP peer PID does not match measured daemon")
+record.update(daemon_package_path=sys.argv[2], daemon_sha256=sys.argv[3])
+print(json.dumps(record, sort_keys=True))
+' "${pid}" "${app##*/}/Contents/Resources/binaries/sage-gui" "${digest}" > "${DIAGNOSTICS}/${phase}.json"
+}
+
 with_shell_env() {
   exec env \
     SAGE_UI_DIR="" \
@@ -642,18 +666,12 @@ echo "macOS runtime host=${HOST_ARCH} pair=${SHELL_ARCH}"
 launch_shell "${INSTALLED_EXECUTABLE}"
 INSTALLED_SHELL_PID=${LAUNCHED_PID}
 FIRST_STATUS=$(query_status)
-printf '%s\n' "${FIRST_STATUS}" > "${DIAGNOSTICS}/first-install.json"
 FIRST_GENERATION=$(printf '%s\n' "${FIRST_STATUS}" | status_generation)
 FIRST_DAEMON_PID=$(printf '%s\n' "${FIRST_STATUS}" | status_daemon_pid)
 track_pid "${FIRST_DAEMON_PID}"
 kill -0 "${INSTALLED_SHELL_PID}"
 
-# The socket-derived daemon must be the exact binary bundled in the installed app.
-FIRST_DAEMON_PATH=$(process_path "${FIRST_DAEMON_PID}")
-if [ "${FIRST_DAEMON_PATH}" != "${INSTALLED_DAEMON}" ]; then
-  echo "installed shell served SSCP from an unexpected daemon: ${FIRST_DAEMON_PATH}" >&2
-  exit 1
-fi
+record_runtime_status first-install "${INSTALLED_APP}" "${FIRST_DAEMON_PID}" <<< "${FIRST_STATUS}"
 
 test -d "${SAGE_SMOKE_HOME}/run"
 test ! -L "${SAGE_SMOKE_HOME}/run"
@@ -742,6 +760,7 @@ track_pid "${STAGED_DAEMON_PID}"
 kill -0 "${STAGED_SHELL_PID}"
 test "${STAGED_GENERATION}" != "${FIRST_GENERATION}"
 test "${STAGED_DAEMON_PID}" != "${FIRST_DAEMON_PID}"
+record_runtime_status staged "${STAGED_APP}" "${STAGED_DAEMON_PID}" <<< "${STAGED_STATUS}"
 if [ -n "${BRIDGE_APP}" ]; then check_board staged; fi
 
 launch_shell "${STAGED_EXECUTABLE}"
@@ -802,15 +821,14 @@ grep -Fxq 'native-shell-uninstall-preservation' "${SAGE_SMOKE_HOME}/preserve.sen
 launch_shell "${REINSTALLED_EXECUTABLE}"
 REINSTALLED_SHELL_PID=${LAUNCHED_PID}
 REINSTALLED_STATUS=$(query_status)
-printf '%s\n' "${REINSTALLED_STATUS}" > "${DIAGNOSTICS}/reinstall.json"
 REINSTALLED_GENERATION=$(printf '%s\n' "${REINSTALLED_STATUS}" | status_generation)
 REINSTALLED_DAEMON_PID=$(printf '%s\n' "${REINSTALLED_STATUS}" | status_daemon_pid)
 track_pid "${REINSTALLED_DAEMON_PID}"
 kill -0 "${REINSTALLED_SHELL_PID}"
 test "${REINSTALLED_GENERATION}" != "${FIRST_GENERATION}"
 test "${REINSTALLED_GENERATION}" != "${STAGED_GENERATION}"
+record_runtime_status reinstall "${REINSTALLED_APP}" "${REINSTALLED_DAEMON_PID}" <<< "${REINSTALLED_STATUS}"
 if [ -n "${BRIDGE_APP}" ]; then check_board reinstall; fi
-test "$(process_path "${REINSTALLED_DAEMON_PID}")" = "${REINSTALLED_APP}/Contents/Resources/binaries/sage-gui"
 if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
   printf '%s' "${explorer_fixture:-}" | "${SMOKE_ROOT}/explorer-ax" \
     "${REINSTALLED_SHELL_PID}" "${REINSTALLED_EXECUTABLE}" reinstall |

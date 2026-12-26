@@ -510,6 +510,14 @@ invalid requested version to name the actual input. Negative tests now cover
 symlinked roots, runtime receipts and signed DMGs as well as every runtime hash
 and generation mismatch.
 
+**December 26 recheck.** Keep the raw `first-install.json`, `staged.json` and
+`reinstall.json` from the same run. For each launch the harness checks which
+daemon answered on the control socket, verifies the path in that app and
+hashes the executable. Promotion checks all three statuses against their
+respective generations, the same loopback origin and the candidate daemon.
+The release handoff requires all three file hashes. Older runs without staged
+evidence must be repeated. These launches do not simulate an interrupted update.
+
 On the same date, Tauri 2.11.4 with `--no-sign` and the checked-in production
 overlay produced an unsigned `SAGE.app` containing `com.sage.brain`,
 `sage-shell`, `LSMinimumSystemVersion=12.0`, the `sage` URL scheme, and the
@@ -2086,7 +2094,10 @@ the interaction measurements on installed builds with representative data,
 native input and a matched browser comparison. Verify window focus, recovery
 paint, visible daemon loss handling and frame presentation independently.
 
-For the first distributed native shell in v12, three consecutive benchmark runs must pass. A regression of more
+For the first distributed native shell in v12, three consecutive benchmark runs
+must pass independently. Compute the cold recovery p95 within each run and
+check the slowest of those results. Check every run's single startup measurement
+against the interaction budget. Pooling runs can hide a failed run. A regression of more
 than 10% against the last published release fails even when the absolute ceiling
 passes, unless the release record accepts the tradeoff with evidence. Hosted CI
 runners are acceptable for the RSS row; the latency and frame-pacing rows
@@ -2305,6 +2316,13 @@ inputs, or a placeholder/failed attestation, re-runs the complete
 accessibility verifier, and atomically publishes the qualification directory
 only when every check passes. It packages a genuine human test; it does not
 generate or validate spoken VoiceOver output by itself.
+
+The AX transcripts must show the offline installation and backup menu actions
+both before and after reinstall. Use the same macOS version and build for the
+runtime and qualification host, and the same macOS version for the human test.
+At least 46 scans must use standard contrast. Only serious `color-contrast`
+checks with a reviewed background and matching node counts qualify as reviewed
+incomplete findings.
 
 A live worktree-daemon run on `0b616b1f` plus this slice confirmed the new
 metadata fields and scanned 84 surfaces (38 `prefers-contrast: more`) with zero

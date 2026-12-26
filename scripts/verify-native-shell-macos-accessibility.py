@@ -20,6 +20,7 @@ import os
 import pathlib
 import re
 import sys
+from collections import Counter
 
 QUALIFICATION_SCHEMA = "dev.sage.native-shell.macos-accessibility-qualification/v1"
 VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-accessibility-verification/v1"
@@ -44,6 +45,7 @@ AXE_COUNT_KEYS = (
     "incompleteSerious",
 )
 AX_REQUIRED_INSTALL_MARKERS = (
+    "Verified offline install and backup menu actions",
     "Installed app: Try v12",
     "Verified enabled: Quick tour",
     "Installed app: Live activity",
@@ -59,6 +61,7 @@ AX_REQUIRED_INSTALL_MARKERS = (
     "Verified enabled: Switch to dark theme",
 )
 AX_REQUIRED_REINSTALL_MARKERS = (
+    "Verified offline install and backup menu actions",
     "Verified enabled: Quick tour",
     "Verified enabled: Switch to dark theme",
     "Verified enabled: Large text (pressed)",
@@ -223,6 +226,7 @@ def validate_axe(
     daemon_sha: str,
     minimum_surfaces: int,
     minimum_more: int = 0,
+    minimum_standard: int = 0,
 ) -> dict:
     require(report.get("schema") == AXE_SCHEMA, f"{path}: unsupported axe report schema")
     require(
@@ -251,7 +255,9 @@ def validate_axe(
     unresolved = 0
     reviewed = report.get("reviewedIncomplete")
     require(isinstance(reviewed, dict), f"{path}: reviewedIncomplete is missing")
+    reviewed_nodes = Counter()
     more_surfaces = 0
+    standard_surfaces = 0
     for surface in surfaces:
         require(isinstance(surface, dict), f"{path}: malformed surface")
         name = nonempty_text(surface.get("name"), f"{path}: surface name")
@@ -259,6 +265,8 @@ def validate_axe(
         names.add(name)
         if surface.get("contrast") == "more":
             more_surfaces += 1
+        elif surface.get("contrast") in (None, "no-preference"):
+            standard_surfaces += 1
         counts = surface.get("counts")
         require(isinstance(counts, dict), f"{path}: {name} counts are missing")
         for key in AXE_COUNT_KEYS:
@@ -275,16 +283,19 @@ def validate_axe(
         incomplete_nodes = 0
         for item in incomplete:
             require(isinstance(item, dict), f"{path}: {name} malformed seriousIncomplete item")
+            # dashboard-axe.mjs classifies reviewed CSS backgrounds for this rule only.
+            require(item.get("id") == "color-contrast", f"{path}: only color-contrast can use a CSS review")
             require(item.get("impact") == "serious", f"{path}: {name} incomplete item is not serious")
             nodes = item.get("nodes")
             require(isinstance(nodes, list), f"{path}: {name} seriousIncomplete nodes missing")
             incomplete_nodes += len(nodes)
             for node in nodes:
                 require(isinstance(node, dict), f"{path}: {name} malformed incomplete node")
-                group = node.get("group")
-                if group not in reviewed:
+                group = nonempty_text(node.get("group"), f"{path}: {name} incomplete group")
+                if group == "UNRESOLVED" or group not in reviewed:
                     unresolved += 1
                 else:
+                    reviewed_nodes[group] += 1
                     review = reviewed.get(group)
                     require(isinstance(review, dict), f"{path}: reviewed incomplete group {group!r} is malformed")
                     method = review.get("method")
@@ -296,6 +307,16 @@ def validate_axe(
             counts.get("incompleteSerious") == incomplete_nodes,
             f"{path}: {name} incompleteSerious count does not match its nodes",
         )
+    for group, entry in reviewed.items():
+        require(
+            isinstance(entry, dict) and type(entry.get("nodes")) is int
+            and entry["nodes"] == reviewed_nodes[group],
+            f"{path}: reviewed node count for {group!r} does not match the scanned surfaces",
+        )
+    require(
+        standard_surfaces >= minimum_standard,
+        f"{path}: expected at least {minimum_standard} standard surfaces, found {standard_surfaces}",
+    )
     require(
         more_surfaces >= minimum_more,
         f"{path}: expected at least {minimum_more} prefers-contrast:more surfaces, found {more_surfaces}",
@@ -432,14 +453,17 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     for path in paths.values():
         evidence_files[path.relative_to(root).as_posix()] = sha256_file(path)
 
+    runtime = read_json_file(paths["runtime_result"])
     validate_runtime(
-        read_json_file(paths["runtime_result"]),
+        runtime,
         read_json_file(paths["runtime_pair"]),
         version,
         arch,
         bound,
         (paths["runtime_result"], paths["runtime_pair"]),
     )
+    require(runtime["os_version"] == os_version, "runtime OS version must match host.os_version")
+    require(runtime["os_build"] == os_build, "runtime OS build must match host.os_build")
     validate_ax_log(paths["ax_install"], AX_REQUIRED_INSTALL_MARKERS, "install")
     validate_ax_log(paths["ax_reinstall"], AX_REQUIRED_REINSTALL_MARKERS, "reinstall")
 
@@ -449,6 +473,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         version,
         bound["daemon_sha256"],
         AXE_STANDARD_MIN_SURFACES,
+        minimum_standard=AXE_STANDARD_MIN_SURFACES,
     )
     high_contrast = validate_axe(
         read_json_file(paths["axe_high_contrast"]),
@@ -482,6 +507,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         arch,
         bound,
     )
+    require(human["os_version"] == os_version, "human OS version must match host.os_version")
 
     return {
         "schema": VERIFICATION_SCHEMA,

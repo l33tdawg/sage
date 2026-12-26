@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       runtime_arm64_artifact:
-        description: Artifact name containing arm64 runtime-result.json, runtime-pair.json, and first-install.json
+        description: Artifact name containing arm64 runtime-result.json, runtime-pair.json, first-install.json, staged.json and reinstall.json
         required: true
         type: string
       performance_run_id:

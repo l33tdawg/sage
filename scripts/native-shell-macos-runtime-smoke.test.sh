@@ -35,6 +35,9 @@ for required in \
   'Contents/MacOS/sage-shell' \
   'explorer-ax-install.log' \
   'explorer-ax-reinstall.log' \
+  'record_runtime_status first-install' \
+  'record_runtime_status staged' \
+  'record_runtime_status reinstall' \
   'runtime-result.json' \
   'dev.sage.native-shell.macos-runtime-result/v1' \
   '"os_version": os_version' \
@@ -90,6 +93,43 @@ fi
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-macos-fixture.XXXXXX")
 trap 'rm -rf "${fixture}"' EXIT INT TERM
+
+# An identical binary in a different app is not proof of the staged launch.
+(
+  eval "$(sed -n '/^record_runtime_status() {/,/^}/p' "${HARNESS}")"
+  DIAGNOSTICS=$fixture
+  app="${fixture}/staged bundle/SAGE.app"
+  daemon="${app}/Contents/Resources/binaries/sage-gui"
+  mkdir -p "$(dirname "${daemon}")"
+  printf 'fixture daemon\n' > "${daemon}"
+  DAEMON_HASH=$(shasum -a 256 "${daemon}" | cut -d ' ' -f1)
+  raw='{"daemon_pid":123,"status":{"daemon_version":"12.0.0","state":"ready"}}'
+  process_path() { printf '%s\n' "${daemon}"; }
+  if record_runtime_status staged "${fixture}/other/SAGE.app" 123 <<< "${raw}" 2>/dev/null; then
+    echo "staged daemon accepted from a different app" >&2
+    exit 1
+  fi
+  if record_runtime_status staged "${app}" 124 <<< "${raw}" 2>/dev/null; then
+    echo "daemon PID differs from the socket peer" >&2
+    exit 1
+  fi
+  record_runtime_status staged "${app}" 123 <<< "${raw}"
+  python3 - "${fixture}/staged.json" "${DAEMON_HASH}" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    assert json.load(stream) == {
+        "daemon_pid": 123,
+        "status": {"daemon_version": "12.0.0", "state": "ready"},
+        "daemon_sha256": sys.argv[2],
+        "daemon_package_path": "SAGE.app/Contents/Resources/binaries/sage-gui",
+    }
+PY
+  printf 'changed\n' >> "${daemon}"
+  if record_runtime_status staged "${app}" 123 <<< "${raw}" 2>/dev/null; then
+    echo "staged daemon accepted after a binary change" >&2
+    exit 1
+  fi
+)
 
 # A failing probe still reports all of its observations. Recording the tested
 # pair must neither lose those timings nor turn the failing exit into success.

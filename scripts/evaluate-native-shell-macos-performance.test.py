@@ -99,9 +99,9 @@ class PerformanceQualificationTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def write_default_fixture(self) -> dict:
+    def write_default_fixture(self, run_count: int = 3) -> dict:
         runs = []
-        for index in range(1, 4):
+        for index in range(1, run_count + 1):
             run_dir = self.root / f"run-{index}"
             run_dir.mkdir(parents=True, exist_ok=True)
             write_process_samples(run_dir / "process-samples.txt")
@@ -130,7 +130,7 @@ class PerformanceQualificationTest(unittest.TestCase):
                     "version": VERSION,
                     "shell_sha256": SHELL_SHA,
                     "daemon_sha256": DAEMON_SHA,
-                    "run_id": str(index) * 42 + "A",
+                    "run_id": f"{index:042d}A",
                     "background": {
                         "exit_ms": [60.0] * 20,
                         "samples_ms": [100.0 - index] + [100.0] * 19,
@@ -563,6 +563,38 @@ class PerformanceQualificationTest(unittest.TestCase):
             "cold_recovery_paint_p95_ms", "ready_to_interactive_p95_ms",
             "input_response_p95_ms", "native_overhead_p95_ms", "frame_pacing_median_fps_min",
         ])
+
+    def test_cold_paint_p95_is_taken_within_each_run(self) -> None:
+        def record(index: int, samples: list[int]) -> None:
+            rows = [{"startingMs": ms, "interruptions": [{"lossToHelpMs": 120}]} for ms in samples]
+            write_json(self.root / f"run-{index}" / "recovery.json", {"runs": rows})
+
+        # Pooling 21 observations would hide the slowest of run 2's seven paints.
+        record(1, [430] * 7)
+        record(2, [400] * 6 + [1400])
+        record(3, [430] * 7)
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(receipt["failed_budgets"], ["cold_recovery_paint_p95_ms"])
+        budget = receipt["budgets"]["cold_recovery_paint_p95_ms"]
+        self.assertEqual(budget["per_run"], [430, 1400, 430])
+        self.assertEqual(budget["observed"], 1400)
+        self.assertEqual(receipt["details"]["recovery_starting_samples"], 21)
+
+        # Within a single run of 20, the nineteenth fastest still decides p95.
+        record(2, [1000] * 19 + [1400])
+        code, output, receipt = self.invoke()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(receipt["budgets"]["cold_recovery_paint_p95_ms"]["observed"], 1000)
+        self.assertIn(1400, receipt["details"]["recovery_starting_ms"])
+
+    def test_one_failed_startup_cannot_be_dropped_across_twenty_runs(self) -> None:
+        self.write_default_fixture(run_count=20)
+        write_json(self.root / "run-20" / "startup.json", {"readyToMapUpperMs": 2001})
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(receipt["failed_budgets"], ["ready_to_interactive_p95_ms"])
+        self.assertEqual(receipt["budgets"]["ready_to_interactive_p95_ms"]["observed"], 2001)
 
     def test_empty_or_one_sided_recovery_cannot_borrow_another_runs_results(self) -> None:
         path = self.root / "run-2" / "recovery.json"

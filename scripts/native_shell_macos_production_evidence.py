@@ -185,6 +185,8 @@ def validate_architectures(value: object) -> dict:
             "runtime_result_sha256",
             "runtime_pair_sha256",
             "first_install_sha256",
+            "staged_sha256",
+            "reinstall_sha256",
         ):
             normalized[key] = sha256_text(record.get(key), f"promotion receipt {arch}.{key}")
         normalized["shell_ui_sha256"] = validate_shell_ui(

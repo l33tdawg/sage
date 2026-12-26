@@ -618,6 +618,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     process_results = []
     focus_results = []
     recovery_paints = []
+    per_run_paint = []
     recovery_losses = []
     startup_results = []
     navigation_results = []
@@ -689,6 +690,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
                 )
         require(len(recovery_paints) > paints_before, f"{recovery}: missing cold-launch startingMs samples")
         require(len(recovery_losses) > losses_before, f"{recovery}: missing daemon-loss lossToHelpMs samples")
+        per_run_paint.append(percentile_nearest_rank(recovery_paints[paints_before:], 95))
         startup_results.append(evaluate_startup(startup))
         navigation_results.append(evaluate_navigation(navigation))
         presented_result = evaluate_presented(presented, arch)
@@ -707,12 +709,13 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     per_run_fps = [item["median_fps"] for item in presented_results]
     per_run_gaps = [item["gaps_over_100"] for item in presented_results]
 
+    # Each run must pass independently. Startup has just one observation per run.
     observed = {
         "shell_rss_kib_p95": max(per_run_rss),
         "shell_idle_cpu_p95_percent": max(per_run_cpu),
         "warm_focus_p95_ms": max(per_run_focus),
-        "cold_recovery_paint_p95_ms": percentile_nearest_rank(recovery_paints, 95),
-        "ready_to_interactive_p95_ms": percentile_nearest_rank(per_run_ready, 95),
+        "cold_recovery_paint_p95_ms": max(per_run_paint),
+        "ready_to_interactive_p95_ms": max(per_run_ready),
         "daemon_loss_to_recovery_ms": max(recovery_losses),
         "input_response_p95_ms": max(per_run_input),
         "native_overhead_p95_ms": max(per_run_overhead),
@@ -754,6 +757,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
             "limit": BUDGETS["cold_recovery_paint_p95_ms"],
             "direction": "max",
             "samples": len(recovery_paints),
+            "per_run": per_run_paint,
             "pass": observed["cold_recovery_paint_p95_ms"]
             <= BUDGETS["cold_recovery_paint_p95_ms"],
         },

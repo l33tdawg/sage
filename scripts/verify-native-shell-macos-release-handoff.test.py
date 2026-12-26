@@ -151,6 +151,8 @@ def build_handoff_fixture(root: pathlib.Path) -> dict:
             "runtime_result_sha256": sha256(f"runtime-result-{arch}".encode()),
             "runtime_pair_sha256": sha256(f"runtime-pair-{arch}".encode()),
             "first_install_sha256": sha256(f"first-install-{arch}".encode()),
+            "staged_sha256": sha256(f"staged-{arch}".encode()),
+            "reinstall_sha256": sha256(f"reinstall-{arch}".encode()),
         }
         candidate_paths[arch] = {
             "directory": directory,
@@ -357,6 +359,19 @@ class ReleaseHandoffTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("performance_qualified", output)
         self.assertFalse(destination.exists())
+
+    def test_missing_runtime_stage_cannot_reach_release_assets(self) -> None:
+        path = self.fixture["receipt_path"]
+        original = path.read_text()
+        for field in ("first_install_sha256", "staged_sha256", "reinstall_sha256"):
+            with self.subTest(field=field):
+                receipt = json.loads(original)
+                del receipt["architectures"]["arm64"][field]
+                write(path, receipt)
+                code, output, destination = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn(field, output)
+                self.assertFalse(destination.exists())
 
     def test_candidate_dmg_mismatch_is_rejected(self) -> None:
         dmg = self.fixture["candidate_paths"]["arm64"]["dmg"]

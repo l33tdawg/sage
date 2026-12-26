@@ -21,6 +21,7 @@ SHELL_UI = {
     "recovery.js": "6" * 64,
 }
 INSTALL_MARKERS = (
+    "Verified offline install and backup menu actions",
     "Installed app: Try v12",
     "Verified enabled: Quick tour",
     "Installed app: Live activity",
@@ -36,6 +37,7 @@ INSTALL_MARKERS = (
     "Verified enabled: Switch to dark theme",
 )
 REINSTALL_MARKERS = (
+    "Verified offline install and backup menu actions",
     "Verified enabled: Quick tour",
     "Verified enabled: Switch to dark theme",
     "Verified enabled: Large text (pressed)",
@@ -311,6 +313,37 @@ class AccessibilityQualificationTest(unittest.TestCase):
             document["surfaces"].pop()
             write_json(path, document)
 
+        def no_standard_contrast() -> None:
+            write_json(self.root / "axe-standard.json", axe_report(more_count=46))
+
+        def stale_review_counts() -> None:
+            path = self.root / "axe-high-contrast.json"
+            document = read_json(path)
+            document["reviewedIncomplete"]["guide-modal-token-surface"]["nodes"] = 0
+            write_json(path, document)
+
+        def unrelated_rule_given_contrast_review() -> None:
+            path = self.root / "axe-standard.json"
+            document = read_json(path)
+            document["surfaces"][0]["seriousIncomplete"][0]["id"] = "button-name"
+            write_json(path, document)
+
+        def missing_reinstalled_menu() -> None:
+            (self.root / "explorer-ax-reinstall.log").write_text(
+                "\n".join("Verified another control" if "menu actions" in line else line
+                          for line in REINSTALL_MARKERS)
+            )
+
+        def runtime_different_build() -> None:
+            self.manifest["host"]["os_build"] = "26B130"
+            self.rewrite_manifest()
+
+        def human_different_version() -> None:
+            path = self.root / "human-voiceover.json"
+            human = read_json(path)
+            human["os_version"] = "26.3"
+            write_json(path, human)
+
         def axe_wrong_daemon() -> None:
             path = self.root / "axe-standard.json"
             document = read_json(path)
@@ -389,6 +422,12 @@ class AccessibilityQualificationTest(unittest.TestCase):
             ("has axe violations", severe_violation),
             ("unresolved serious incomplete axe results", unresolved_incomplete),
             ("expected at least 84 scanned surfaces", high_contrast_too_small),
+            ("expected at least 46 standard surfaces", no_standard_contrast),
+            ("reviewed node count", stale_review_counts),
+            ("only color-contrast", unrelated_rule_given_contrast_review),
+            ("offline install and backup menu actions", missing_reinstalled_menu),
+            ("runtime OS build", runtime_different_build),
+            ("human OS version", human_different_version),
             ("axe daemon hash does not match candidate", axe_wrong_daemon),
             ("shell UI hash inventory", axe_shell_ui_missing),
             (

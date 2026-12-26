@@ -146,6 +146,8 @@ def write_receipt(
             "runtime_result_sha256": sha256(runtime_dir / "runtime-result.json"),
             "runtime_pair_sha256": sha256(runtime_dir / "runtime-pair.json"),
             "first_install_sha256": sha256(runtime_dir / "first-install.json"),
+            "staged_sha256": sha256(runtime_dir / "staged.json"),
+            "reinstall_sha256": sha256(runtime_dir / "reinstall.json"),
         }
 
     receipt = {

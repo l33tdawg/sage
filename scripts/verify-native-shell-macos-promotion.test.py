@@ -546,7 +546,6 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.evidence = {}
         self.runtime_pair = {}
         self.runtime_result = {}
-        self.first_install = {}
         for arch, target in ARCHES.items():
             dmg = self.candidate / arch / f"SAGE-v{VERSION}-macOS-{arch}.dmg"
             dmg.parent.mkdir(parents=True, exist_ok=True)
@@ -660,17 +659,24 @@ class PromotionEvidenceTest(unittest.TestCase):
             }
             self.runtime_result[arch] = result
             write(self.runtime / arch / "runtime-result.json", result)
-            first = {
-                "status": {
-                    "daemon_version": VERSION,
-                    "state": "ready",
-                    "instance_generation": "A" * 43,
-                    "ui_origin": "http://127.0.0.1:8080",
-                },
-                "daemon_pid": 1234,
-            }
-            self.first_install[arch] = first
-            write(self.runtime / arch / "first-install.json", first)
+            for pid, (stage, generation) in enumerate(result["generations"].items(), start=1234):
+                name = "first-install" if stage == "install" else stage
+                write(self.runtime / arch / f"{name}.json", {
+                    "status": {
+                        "api_schema": 1,
+                        "control_protocol": 1,
+                        "min_shell_protocol": 1,
+                        "max_shell_protocol": 1,
+                        "daemon_version": VERSION,
+                        "state": "ready",
+                        "instance_generation": generation,
+                        "ui_origin": "http://127.0.0.1:8080",
+                        "startup_proof": hashlib.sha256(generation.encode()).hexdigest(),
+                    },
+                    "daemon_pid": pid,
+                    "daemon_package_path": evidence["bundled_daemon"]["package_path"],
+                    "daemon_sha256": daemon_sha,
+                })
         write_performance_fixture(
             self.performance,
             VERSION,
@@ -835,11 +841,29 @@ class PromotionEvidenceTest(unittest.TestCase):
         write(self.runtime / "arm64" / "runtime-result.json", self.runtime_result["arm64"])
         self.reject("runtime result reinstall generation is malformed")
 
-        self.tearDown()
-        self.setUp()
-        self.first_install["arm64"]["status"]["instance_generation"] = self.runtime_result["arm64"]["generations"]["staged"]
-        write(self.runtime / "arm64" / "first-install.json", self.first_install["arm64"])
-        self.reject("first-install generation does not match the runtime result")
+    def test_each_stage_requires_its_own_matching_daemon_status(self) -> None:
+        for name in ("first-install", "staged", "reinstall"):
+            path = self.runtime / "arm64" / f"{name}.json"
+            original = read_json(path)
+            with self.subTest(stage=name, field="file"):
+                path.unlink()
+                self.reject(f"{name}.json")
+            for field, value, marker in (
+                ("instance_generation", "Q" * 43, "generation does not match"),
+                ("daemon_version", "12.0.0", "daemon version mismatch"),
+                ("state", "starting", "daemon was not renderable"),
+                ("ui_origin", "http://127.0.0.1:9000", "different UI origins"),
+                ("daemon_pid", True, "daemon PID"),
+                ("daemon_package_path", "other.app/Contents/Resources/binaries/sage-gui", "daemon package path mismatch"),
+                ("daemon_sha256", "0" * 64, "daemon hash does not match"),
+            ):
+                with self.subTest(stage=name, field=field):
+                    changed = {**original, "status": dict(original["status"])}
+                    target = changed["status"] if field in changed["status"] else changed
+                    target[field] = value
+                    write(path, changed)
+                    self.reject(marker)
+            write(path, original)
 
     def test_runtime_version_must_match_candidate(self) -> None:
         self.runtime_result["arm64"]["version"] = "12.0.0"
@@ -1144,6 +1168,12 @@ class PromotionEvidenceTest(unittest.TestCase):
             self.assertTrue(
                 (output / "runtime-evidence" / arch / "runtime-result.json").is_file()
             )
+            for name in ("first-install", "staged", "reinstall"):
+                raw = (self.runtime / arch / f"{name}.json").read_bytes()
+                self.assertEqual(
+                    receipt["architectures"][arch][name.replace("-", "_") + "_sha256"],
+                    hashlib.sha256(raw).hexdigest(),
+                )
         self.assertFalse(receipt["verification"]["publishes_release"])
         self.assertTrue(receipt["verification"]["performance_qualified"])
         self.assertTrue(receipt["verification"]["offline_qualified"])
