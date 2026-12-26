@@ -72,8 +72,8 @@ func visibleWindow() -> AXUIElement? {
     return nil
 }
 
-func searchWindow(_ visitor: (AXUIElement, String) -> Bool) -> Bool {
-    guard let window = visibleWindow() else { return false }
+func search(_ subtree: AXUIElement?, _ visitor: (AXUIElement, String) -> Bool) -> Bool {
+    guard let subtree else { return false }
     var seen = 0
     var found = false
     func walk(_ element: AXUIElement, _ depth: Int) {
@@ -91,17 +91,20 @@ func searchWindow(_ visitor: (AXUIElement, String) -> Bool) -> Bool {
             }
         }
     }
-    walk(window, 0)
+    walk(subtree, 0)
     return found
 }
 
-func pageHeading() -> String? {
+func labels(_ element: AXUIElement) -> [String] {
+    [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { attribute(element, $0) as? String }
+}
+
+func pageHeading(in window: AXUIElement?) -> String? {
     var heading: String?
-    _ = searchWindow { element, role in
+    _ = search(window) { element, role in
         guard role == kAXHeadingRole else { return true }
-        let title = attribute(element, kAXTitleAttribute) as? String ?? ""
         let value = attribute(element, kAXValueAttribute) as? String ?? ""
-        for candidate in [title, value] where candidate.hasPrefix("CEREBRUM - ") {
+        for candidate in labels(element) + [value] where candidate.hasPrefix("CEREBRUM - ") {
             heading = candidate
             return false
         }
@@ -110,14 +113,41 @@ func pageHeading() -> String? {
     return heading
 }
 
-func agentFilter() -> String? {
+func bounds(_ element: AXUIElement) -> CGRect? {
+    var origin = CGPoint.zero
+    var size = CGSize.zero
+    guard let position = attribute(element, kAXPositionAttribute),
+          CFGetTypeID(position) == AXValueGetTypeID(),
+          AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+          let dimensions = attribute(element, kAXSizeAttribute),
+          CFGetTypeID(dimensions) == AXValueGetTypeID(),
+          AXValueGetValue(dimensions as! AXValue, .cgSize, &size),
+          size.width > 0, size.height > 0 else { return nil }
+    return CGRect(origin: origin, size: size)
+}
+
+func agentFilter(in window: AXUIElement?) -> String? {
+    guard let window else { return nil }
     var value: String?
-    _ = searchWindow { element, role in
-        guard role == kAXPopUpButtonRole,
-              attribute(element, kAXTitleAttribute) as? String == "Filter memories by agent" else {
-            return true
+    var applied: AXUIElement?
+    _ = search(window) { element, role in
+        if role == kAXGroupRole, labels(element).contains("Applied filters") {
+            applied = element
         }
+        guard role == kAXPopUpButtonRole, labels(element).contains("Filter memories by agent") else { return true }
         value = attribute(element, kAXValueAttribute) as? String ?? ""
+        return false
+    }
+    // Expanded Search has its own clear button. Never use it to mask a
+    // mismatched popup. Only collapsed Search renders the Applied filters group.
+    if let value { return value }
+    guard let applied, let frame = bounds(window) else { return nil }
+    let prefix = "Clear agent filter: "
+    _ = search(applied) { element, role in
+        guard role == kAXButtonRole,
+              let label = labels(element).first(where: { $0.hasPrefix(prefix) }),
+              let button = bounds(element), frame.intersects(button) else { return true }
+        value = String(label.dropFirst(prefix.count))
         return false
     }
     return value
@@ -125,7 +155,7 @@ func agentFilter() -> String? {
 
 func pressCloseSetup() -> Bool {
     var pressed = false
-    _ = searchWindow { element, role in
+    _ = search(visibleWindow()) { element, role in
         guard role == kAXButtonRole,
               attribute(element, kAXTitleAttribute) as? String == "Close setup" else {
             return true
@@ -158,8 +188,9 @@ if args[1] == "route" {
             dismissedSetup = true
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
-        lastHeading = pageHeading() ?? ""
-        lastFilter = agentFilter() ?? ""
+        let window = visibleWindow()
+        lastHeading = pageHeading(in: window) ?? ""
+        lastFilter = filter == nil ? "" : agentFilter(in: window) ?? ""
         lastFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
         let focusOK = !requireFocus || lastFrontmost == pid
         let filterOK = filter == nil || lastFilter == filter
@@ -207,7 +238,7 @@ if reopen {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
           let window = focusedWindow(),
           attribute(window, kAXMinimizedAttribute) as? Bool == false,
-          pageHeading() == heading, filter == nil || agentFilter() == filter,
+          pageHeading(in: window) == heading, filter == nil || agentFilter(in: window) == filter,
           AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success,
           waitUntil(Date().addingTimeInterval(5), {
               attribute(window, kAXMinimizedAttribute) as? Bool == true
@@ -283,8 +314,9 @@ repeat {
     if active, focusedAt == nil {
         focusedAt = (now - start) * 1_000
     }
-    lastHeading = pageHeading() ?? ""
-    lastFilter = agentFilter() ?? ""
+    let window = original ?? visibleWindow()
+    lastHeading = pageHeading(in: window) ?? ""
+    lastFilter = filter == nil ? "" : agentFilter(in: window) ?? ""
     let filterOK = filter == nil || lastFilter == filter
     if active, lastHeading == heading, filterOK {
         matchedAt = (now - start) * 1_000
