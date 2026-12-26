@@ -103,10 +103,10 @@ export function RestoreSummary({ review }) {
     </p>
   </div>`;
 }
-function reviewable(d) {
+export function reviewable(d, { allowLegacy = false } = {}) {
   return (
-    text(d.import_id) &&
-    text(d.progress_id) &&
+    text(d?.import_id) &&
+    (text(d.progress_id) || (allowLegacy && d.progress_id === undefined)) &&
     d.import_id !== d.progress_id &&
     text(d.source) &&
     count(d.total) &&
@@ -119,12 +119,27 @@ function reviewable(d) {
 }
 function matches(d, review) {
   return (
-    d?.progress_id === review.progress_id &&
+    d != null &&
+    d.progress_id === review.progress_id &&
     count(d.imported) &&
     count(d.skipped) &&
     d.imported + d.skipped <= review.total
   );
 }
+export function importProgress(d, review, previous) {
+  if (
+    !review.progress_id ||
+    !matches(d, review) ||
+    d.total !== review.total ||
+    !["processing", "complete"].includes(d.phase) ||
+    (previous && (d.imported < previous.imported || d.skipped < previous.skipped))
+  ) return previous;
+  return {
+    imported: d.imported, skipped: d.skipped,
+    current: d.imported + d.skipped, total: review.total,
+  };
+}
+
 // A submission can reach a block while the memory still needs a vote.
 // Never infer a verdict from a progress event or a missing breakdown.
 function receiptRows(d) {
@@ -194,20 +209,20 @@ function RestoredObservation({ link, sse, trigger }) {
     }
   </div>`;
 }
-function TaskReceipt({ result, review, sse }) {
+function TaskReceipt({ result, sse }) {
   const links = result.task_restores;
   const [limit, show] = useState(20);
   const [selected, select] = useState(null);
   const trigger = useRef();
-  if (!links || review.source !== "sage-backup") return null;
+  if (!links || result.source !== "sage-backup") return null;
   const ids = new Set();
   if (
     !Array.isArray(links) ||
     !links.length ||
-    !count(review.restore?.tasks_as_observations) ||
+    !count(result.reviewedTasks) ||
     links.length >
-      Math.min(result.imported, review.restore.tasks_as_observations) ||
-    links.length + result.skipped < review.restore.tasks_as_observations ||
+      Math.min(result.imported, result.reviewedTasks) ||
+    links.length + result.skipped < result.reviewedTasks ||
     !links.every((link) => {
       if (
         !text(link?.observation_id) ||
@@ -231,7 +246,7 @@ function TaskReceipt({ result, review, sse }) {
       if (!e.currentTarget.open) select(null);
     }}
   >
-    <summary>Restored task IDs (${links.length.toLocaleString()})</summary>
+    <summary tabIndex="0">Restored task IDs (${links.length.toLocaleString()})</summary>
     <p>
       These tasks were submitted as observations. Check the original node for
       handoffs and messages. IDs from the file are unverified.
@@ -250,7 +265,7 @@ function TaskReceipt({ result, review, sse }) {
             typeof link.content_hash === "string" &&
             /^[a-f0-9]{64}$/.test(link.content_hash) &&
             html`
-              <button
+              <button tabIndex="0"
                 aria-expanded=${selected === link}
                 onClick=${(event) => {
                   trigger.current = event.currentTarget;
@@ -264,10 +279,29 @@ function TaskReceipt({ result, review, sse }) {
           }
         </div>`,
     )}
-    ${links.length > limit && html`<button onClick=${() => show(limit + 20)}>Show more task IDs</button>`}
+    ${links.length > limit && html`<button tabIndex="0" onClick=${() => show(limit + 20)}>Show more task IDs</button>`}
   </details>`;
 }
-function Receipt({ result }) {
+// Completion events are hints. Only the matching confirmation response can
+// describe the outcome, including submissions still waiting for a vote.
+export function importReceipt(d, review) {
+  if (
+    d?.error ||
+    !matches(d, review) ||
+    d.source !== review.source ||
+    !warnings(d) ||
+    d.imported + d.skipped !== review.total
+  ) throw Error("Invalid import receipt");
+  // Submission failures are appended after the preview notes. Show the
+  // reason a batch stopped before paginating potentially hundreds of warnings.
+  const errors = d.skipped && d.errors ? [...d.errors].reverse() : d.errors;
+  return { ...d, errors, rows: receiptRows(d), reviewedTasks: review.restore?.tasks_as_observations };
+}
+export function ImportReceipt({ result, sse }) {
+  return html`<${SubmissionSummary} result=${result} />
+    <${TaskReceipt} result=${result} sse=${sse} />`;
+}
+function SubmissionSummary({ result }) {
   if (!result.rows)
     return html`<p role="status">
         ${result.imported} imported · ${result.skipped} skipped
@@ -322,22 +356,9 @@ export function ImportReview({ sse, close, legacy }) {
       sse?.on("import", (event) => {
         const d = event?.data ?? event;
         set((v) => {
-          if (
-            v.stage !== "sending" ||
-            !matches(d, v.review) ||
-            d.total !== v.review.total ||
-            !["processing", "complete"].includes(d.phase)
-          )
-            return v;
-          if (
-            v.progress &&
-            (d.imported < v.progress.imported || d.skipped < v.progress.skipped)
-          )
-            return v;
-          return {
-            ...v,
-            progress: { imported: d.imported, skipped: d.skipped },
-          };
+          if (v.stage !== "sending") return v;
+          const progress = importProgress(d, v.review, v.progress);
+          return progress === v.progress ? v : { ...v, progress };
         });
       }),
     );
@@ -425,21 +446,13 @@ export function ImportReview({ sse, close, legacy }) {
         });
       else if ([401, 403].includes(res.status))
         set({ stage: "failed", error: denied });
-      else if (
-        !res.ok ||
-        d?.error ||
-        !matches(d, review) ||
-        d.source !== review.source ||
-        !warnings(d) ||
-        d.imported + d.skipped !== review.total
-      )
-        throw Error();
+      else if (!res.ok) throw Error();
       else
         set({
           stage: "done",
           name,
           review,
-          result: { ...d, rows: receiptRows(d) },
+          result: importReceipt(d, review),
         });
     } catch {
       if (!ctrl.signal.aborted) set({ stage: "failed", error: uncertain });
@@ -538,7 +551,7 @@ export function ImportReview({ sse, close, legacy }) {
           </p>
           <p>Leaving this view won’t undo submitted memories.</p>`
       }
-      ${result && html`<${Receipt} result=${result} /><${TaskReceipt} result=${result} review=${review} sse=${sse} />`}
+      ${result && html`<${ImportReceipt} result=${result} sse=${sse} />`}
       ${
         !waiting &&
         issues?.length > 0 &&

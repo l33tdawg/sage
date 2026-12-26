@@ -347,7 +347,9 @@ export async function importPreview(file) {
         method: 'POST',
         body: form,
     });
-    return res.json();
+    const data = await res.json();
+    if (!res.ok && !data?.error) throw Error('Could not scan the file. Check the connection and try again.');
+    return data;
 }
 
 export async function importConfirm(importId) {
@@ -356,6 +358,7 @@ export async function importConfirm(importId) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ import_id: importId }),
     });
+    if (!res.ok) throw Object.assign(new Error('Import confirmation failed'), { status: res.status });
     return res.json();
 }
 

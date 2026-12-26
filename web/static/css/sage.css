@@ -2415,7 +2415,7 @@ body {
 }
 .drop-zone-disabled {
     opacity: 0.5;
-    pointer-events: none;
+    /* Busy targets must still intercept drops so the browser won't open a file. */
     cursor: default;
 }
 
@@ -2430,6 +2430,8 @@ body {
 }
 
 .drop-zone-file {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     gap: 14px;
@@ -2662,6 +2664,8 @@ body {
     font-weight: 700;
 }
 .import-preview-domain {
+    max-width: 40%;
+    overflow-wrap: anywhere;
     flex-shrink: 0;
     padding: 2px 6px;
     background: rgba(139, 92, 246, 0.15);
@@ -2684,9 +2688,17 @@ body {
 }
 .import-preview-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     align-items: center;
 }
+.import-review-notes {
+    max-height: min(10rem, 30vh);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    margin: 8px 0;
+}
+.import-review-notes p + p { margin-top: 8px; }
 .btn-secondary {
     padding: 8px 16px;
     border-radius: 6px;
@@ -2784,51 +2796,6 @@ body {
 
 .import-results-stats {
     margin-bottom: 20px;
-}
-
-.import-stat {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    padding: 6px 0;
-}
-
-.import-stat-value {
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--accent);
-    font-variant-numeric: tabular-nums;
-}
-
-.import-stat-dim {
-    color: var(--text-muted);
-    font-size: 18px;
-}
-
-.import-stat-warn {
-    color: var(--warning);
-    font-size: 18px;
-}
-
-.import-stat-label {
-    font-size: 14px;
-    color: var(--text-dim);
-}
-
-.import-error-list {
-    margin-top: 8px;
-    padding: 12px;
-    background: var(--bg-elevated);
-    border-radius: var(--radius);
-    max-height: 120px;
-    overflow-y: auto;
-}
-
-.import-error-item {
-    font-size: 12px;
-    color: var(--danger);
-    padding: 3px 0;
-    font-family: monospace;
 }
 
 .import-view-btn {

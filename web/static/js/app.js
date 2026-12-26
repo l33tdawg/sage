@@ -2,7 +2,10 @@ import { ReaderLimits } from './federation-readers.js';
 import { OwnerSharing } from './owner-sharing.js';
 import { AccessGuide, classifications } from "./access-guide.js";
 import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
-import { ImportReview, RestoreSummary, validRestore, importFileError } from './import-review.js?v=4';
+import {
+    ImportReview, RestoreSummary, ImportReceipt,
+    reviewable, importProgress, importReceipt, importFileError,
+} from './import-review.js?v=4';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { RecallSettings } from './recall-settings.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
@@ -7846,6 +7849,19 @@ function SettingsPage({ onRunSetup, requestedTab }) {
 // Import Page
 // ============================================================================
 
+function ImportNotes({ notes }) {
+    const [limit, show] = useState(10);
+    if (!notes?.length) return null;
+
+    return html`<details open>
+        <summary>Review notes (${notes.length})</summary>
+        <div class="import-review-notes" role="region" aria-label="Review notes" tabIndex="0">
+            ${notes.slice(0, limit).map(note => html`<p>${note}</p>`)}
+            ${notes.length > limit && html`<button tabIndex="0" class="btn" onClick=${() => show(limit + 10)}>Show more notes</button>`}
+        </div>
+    </details>`;
+}
+
 function ImportPage({ sse }) {
     const [selectedFile, setSelectedFile] = useState(null);
     const [dragging, setDragging] = useState(false);
@@ -7857,30 +7873,29 @@ function ImportPage({ sse }) {
     const [suggestion, setSuggestion] = useState(null);
     const [progress, setProgress] = useState(null);
     const fileInputRef = useRef(null);
+    const scanButton = useRef(null);
+    const reviewCard = useRef(null);
+    const outcome = useRef(null);
 
-    // Listen for import progress SSE events
-    useEffect(() => {
-        if (!sse) return;
-        const unsub = sse.on('import', (data) => {
-            const p = data.data || data;
-            if (p.phase === 'complete') {
-                setProgress(null);
-                // Synthesize the outcome for a page that remounted mid-import
-                // (the confirm fetch that would normally set it died with the
-                // old mount). The live page overwrites this with the fuller
-                // HTTP result moments later.
-                setResult(prev => prev || { imported: p.imported || 0, skipped: p.skipped || 0, errors: [] });
-            } else {
-                setProgress(p);
-            }
+    // Updates are shared across clients. Older nodes without a progress ID
+    // can still return a receipt, but their updates cannot be correlated.
+    useLayoutEffect(() => {
+        if (!sse || !importing || !preview?.progress_id) return;
+        return sse.on('import', (data) => {
+            setProgress(prev => importProgress(data?.data ?? data, preview, prev));
         });
-        return unsub;
-    }, [sse]);
+    }, [sse, importing, preview]);
+
+    useLayoutEffect(() => {
+        if (document.activeElement !== document.body) return;
+        if (preview && !importing) reviewCard.current?.focus();
+        else if (result || error) outcome.current?.focus();
+    }, [preview, importing, result, error]);
 
     function handleDragOver(e) {
         e.preventDefault();
         e.stopPropagation();
-        setDragging(true);
+        setDragging(!importing && !previewing);
     }
 
     function handleDragLeave(e) {
@@ -7925,7 +7940,8 @@ function ImportPage({ sse }) {
             } else if (res.error) {
                 setError(res.message || res.error);
             } else {
-                if (!validRestore(res)) throw Error('The restore totals disagree. Check the backup and preview again.');
+                if (res.total === 0) throw Error('No memories were found in this file.');
+                if (!reviewable(res, { allowLegacy: true })) throw Error('Could not verify the preview. Check the file and scan it again.');
                 setPreview(res);
             }
         } catch (err) {
@@ -7941,21 +7957,24 @@ function ImportPage({ sse }) {
         setError(null);
         try {
             const res = await importConfirm(preview.import_id);
-            if (res.error) {
-                setError(res.error);
-            } else {
-                setResult(res);
-                setPreview(null);
-            }
+            setResult(importReceipt(res, preview));
         } catch (err) {
-            setError(err.message || 'Import failed. Please try again.');
+            setError([404, 410].includes(err.status)
+                ? 'Preview expired or already used. Check the library before scanning the file again.'
+                : 'Could not confirm the import. Some memories may already be saved. Check the library before scanning the file again.');
         } finally {
+            // The server consumes a preview on first use, even if its reply is lost.
+            setPreview(null);
+            setProgress(null);
             setImporting(false);
         }
     }
 
     function handleCancelImport() {
         setPreview(null);
+        requestAnimationFrame(() => {
+            if (document.activeElement === document.body) scanButton.current?.focus();
+        });
     }
 
     function formatFileSize(bytes) {
@@ -8050,11 +8069,11 @@ function ImportPage({ sse }) {
                 </div>
             </div>
 
-            <div class="drop-zone ${dragging ? 'drop-zone-active' : ''} ${selectedFile ? 'drop-zone-has-file' : ''} ${(importing || progress) ? 'drop-zone-disabled' : ''}"
-                 onDragOver=${!importing ? handleDragOver : undefined}
-                 onDragLeave=${!importing ? handleDragLeave : undefined}
-                 onDrop=${!importing ? handleDrop : undefined}
-                 onClick=${() => !importing && fileInputRef.current && fileInputRef.current.click()}>
+            <div class="drop-zone ${dragging ? 'drop-zone-active' : ''} ${selectedFile ? 'drop-zone-has-file' : ''} ${(importing || previewing) ? 'drop-zone-disabled' : ''}"
+                 onDragOver=${handleDragOver} onDragLeave=${handleDragLeave} onDrop=${handleDrop}
+                 onClick=${e => {
+                     if (e.target !== fileInputRef.current && !importing && !previewing) fileInputRef.current?.click();
+                 }}>
                 <input type="file" ref=${fileInputRef} accept=".json,.jsonl,.zip,.md,.txt"
                        style="display:none" onChange=${handleFileSelect} />
                 ${selectedFile ? html`
@@ -8077,11 +8096,14 @@ function ImportPage({ sse }) {
                     <p class="drop-zone-text">Drop your export file here or click to browse</p>
                     <span class="drop-zone-hint">Accepts .zip, .json, .jsonl, .md, and .txt files</span>
                 `}
+                <button tabIndex="0" type="button" class="btn" disabled=${previewing || importing}>
+                    ${selectedFile ? 'Change file' : 'Choose file'}
+                </button>
             </div>
 
             ${!preview && html`
                 <div class="import-actions">
-                    <button class="btn import-btn ${previewing ? 'importing' : ''}"
+                    <button tabIndex="0" ref=${scanButton} class="btn import-btn ${previewing ? 'importing' : ''}"
                             disabled=${!selectedFile || previewing || importing}
                             onClick=${handlePreview}>
                         ${previewing ? html`
@@ -8092,7 +8114,7 @@ function ImportPage({ sse }) {
             `}
 
             ${preview && !importing && !result && html`
-                <div class="import-preview-card fade-in">
+                <div ref=${reviewCard} class="import-preview-card fade-in" tabIndex="-1" role="region" aria-label="Review import">
                     <div class="import-preview-header">
                         <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" width="22" height="22">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
@@ -8104,6 +8126,7 @@ function ImportPage({ sse }) {
                         </div>
                     </div>
                     ${preview.source === 'sage-backup' && html`<${RestoreSummary} review=${preview} />`}
+                    <${ImportNotes} notes=${preview.errors} />
                     ${preview.previews && preview.previews.length > 0 && html`
                         <div class="import-preview-samples">
                             ${preview.previews.map((p, i) => html`
@@ -8119,10 +8142,10 @@ function ImportPage({ sse }) {
                         </div>
                     `}
                     <div class="import-preview-actions">
-                        <button class="btn import-btn" onClick=${handleConfirmImport}>
+                        <button tabIndex="0" class="btn import-btn" onClick=${handleConfirmImport}>
                             Confirm Import (${preview.total})
                         </button>
-                        <button class="btn btn-secondary" onClick=${handleCancelImport}>Cancel</button>
+                        <button tabIndex="0" class="btn btn-secondary" onClick=${handleCancelImport}>Cancel</button>
                     </div>
                 </div>
             `}
@@ -8132,14 +8155,14 @@ function ImportPage({ sse }) {
                     <div class="import-progress-header">
                         <span><span class="deploy-spinner" style="width:12px;height:12px;border-width:1.5px;margin-right:8px;vertical-align:middle;"></span>Starting import...</span>
                     </div>
-                    <div class="import-progress-hint">Preparing to commit each memory through BFT consensus. This begins in a moment.</div>
+                    <div class="import-progress-hint">Waiting for the first update.</div>
                 </div>
             `}
 
             ${progress && html`
                 <div class="import-progress fade-in">
                     <div class="import-progress-header">
-                        <span>Processing memories on-chain...</span>
+                        <span>Processing memories…</span>
                         <span class="import-progress-count">${progress.current || 0} / ${progress.total || 0}</span>
                     </div>
                     <div class="import-progress-bar-track">
@@ -8149,12 +8172,12 @@ function ImportPage({ sse }) {
                         <span>${progress.imported || 0} imported</span>
                         ${progress.skipped > 0 ? html`<span> · ${progress.skipped} skipped</span>` : ''}
                     </div>
-                    <div class="import-progress-hint">Each memory goes through BFT consensus on your chain. Watch Chain Activity to see them being committed.</div>
+                    <div class="import-progress-hint">Wait for the final receipt before importing the file again.</div>
                 </div>
             `}
 
             ${error && html`
-                <div class="import-error" role="alert">
+                <div ref=${outcome} tabIndex="-1" class="import-error" role="alert">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
                         <circle cx="12" cy="12" r="10"/>
                         <line x1="15" y1="9" x2="9" y2="15"/>
@@ -8182,39 +8205,15 @@ function ImportPage({ sse }) {
             `}
 
             ${result && html`
-                <div class="import-results fade-in">
+                <div ref=${outcome} tabIndex="-1" class="import-results fade-in" role="region" aria-label="Import results">
                     <div class="import-results-header">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" width="24" height="24">
-                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
-                            <polyline points="22 4 12 14.01 9 11.01"/>
-                        </svg>
-                        <h3>Import results</h3>
+                        <h3>${result.skipped || result.errors?.length ? 'Check import results' : 'Import results'}</h3>
                     </div>
                     <div class="import-results-stats">
-                        ${result.imported != null && html`
-                            <div class="import-stat">
-                                <span class="import-stat-value">${result.imported}</span>
-                                <span class="import-stat-label">memories imported${result.source ? ` from ${result.source}` : ''}</span>
-                            </div>
-                        `}
-                        ${result.skipped != null && result.skipped > 0 && html`
-                            <div class="import-stat">
-                                <span class="import-stat-value import-stat-dim">${result.skipped}</span>
-                                <span class="import-stat-label">skipped or unconfirmed</span>
-                            </div>
-                        `}
-                        ${result.errors && result.errors.length > 0 && html`
-                            <div class="import-stat">
-                                <span class="import-stat-value import-stat-warn">${result.errors.length}</span>
-                                <span class="import-stat-label">review notes</span>
-                            </div>
-                            <div class="import-error-list">
-                                ${result.errors.slice(0, 5).map(e => html`<div class="import-error-item">${e}</div>`)}
-                                ${result.errors.length > 5 && html`<div class="import-error-item">...and ${result.errors.length - 5} more</div>`}
-                            </div>
-                        `}
+                        <${ImportReceipt} result=${result} sse=${sse} />
+                        <${ImportNotes} notes=${result.errors} />
                     </div>
-                    <button class="btn import-view-btn" onClick=${() => { window.location.hash = '/'; }}>
+                    <button tabIndex="0" class="btn import-view-btn" onClick=${() => { window.location.hash = '/'; }}>
                         View in Brain
                     </button>
                 </div>
@@ -8410,7 +8409,7 @@ function ChainActivityLog({ sse }) {
 
     return html`
         <div ref=${panel} class="chain-activity ${open ? 'open' : ''}">
-            <button class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${open} title=${open ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
+            <button tabIndex="0" class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${open} title=${open ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
                 <svg width="12" height="12" viewBox="0 0 12 12" style="transform: rotate(${open ? '180' : '0'}deg); transition: transform 0.2s;">
                     <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/>
                 </svg>
@@ -8451,7 +8450,9 @@ function ChainActivityLog({ sse }) {
                                     ${ev.data?.connected !== undefined ? (ev.data.connected ? 'Connected' : 'Disconnected') : ''}
                                     ${ev.data?.agent_id ? html`<span>Agent: <code>${ev.data.agent_id.slice(0, 8)}...</code></span>` : ''}
                                 </span>
-                                ${hasDetail ? html`<span class="chain-event-chevron ${isExpanded ? 'open' : ''}">▸</span>` : ''}
+                                ${hasDetail ? html`<button tabIndex="0" type="button" class="chain-event-chevron ${isExpanded ? 'open' : ''}"
+                                    aria-label=${`Details for ${eventLabel(ev)} at ${formatTs(ev.timestamp)}`}
+                                    aria-expanded=${isExpanded} style="color:inherit;background:none;border:none;cursor:pointer">▸</button>` : ''}
                                 ${isExpanded && ev.type === 'remember' && ev.data?.data?.full_content ? html`
                                     <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
                                         <div class="chain-event-expand-label">Full Content</div>

@@ -109,6 +109,215 @@ test("resizing Chain Activity leaves Home and Import usable at large text", asyn
   })).toBe(true);
 });
 
+async function homeImport(page, progressID = "this-file") {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await page.addInitScript(() => {
+    localStorage.setItem("sage-text-size", "large");
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.stream = this;
+        setTimeout(() => this.onopen?.(), 0);
+      }
+      close() {}
+    };
+  });
+  await open(page, "", (route) => route.fulfill({ json: { done: true } }));
+  await page.getByRole("button", { name: "Import memories", exact: true }).click();
+  await page.route("**/import/preview", route => route.fulfill({ json: {
+    import_id: "one-use", ...(progressID && { progress_id: progressID }),
+    source: "markdown", total: 1, previews: [{ domain: "work", content: "Example" }],
+  } }));
+  const emit = (name, data) => page.evaluate(({ name, data }) => {
+    window.stream.dispatchEvent(new MessageEvent(name, { data: JSON.stringify({ type: name, data }) }));
+  }, { name, data });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const scan = async (filename = "notes.md") => {
+    const chooser = page.waitForEvent("filechooser");
+    await button("Choose file").press("Enter");
+    await (await chooser).setFiles({ name: filename, mimeType: "text/markdown", buffer: Buffer.from("Example") });
+    await button("Scan File").press("Enter");
+    await expect(page.getByRole("region", { name: "Review import" })).toBeFocused();
+  };
+  return { button, scan, emit };
+}
+
+test("Home import accepts only its own progress and waits for a receipt", async ({ page }) => {
+  const { button, scan, emit } = await homeImport(page);
+  const confirm = Promise.withResolvers();
+  await page.route("**/import/confirm", route => confirm.resolve(route));
+  await scan();
+  const complete = { phase: "complete", total: 1, current: 1, imported: 1, skipped: 0 };
+  await emit("import", { ...complete, progress_id: "other-file" });
+  await page.keyboard.press("Tab");
+  await expect(button("Confirm Import (1)")).toBeFocused();
+  await page.keyboard.press("Enter");
+  const pending = await confirm.promise;
+  expect(pending.request().postDataJSON()).toEqual({ import_id: "one-use" });
+  await emit("import", { ...complete, progress_id: "this-file" });
+  await expect(page.locator(".import-progress-count")).toHaveText("1 / 1");
+  await expect(page.locator(".import-results")).toHaveCount(0);
+  await pending.abort();
+  await expect(page.locator(".import-error")).toContainText("Check the library");
+  await emit("import", { ...complete, progress_id: "this-file" });
+  await expect(page.locator(".import-results")).toHaveCount(0);
+  await expect(button("Confirm Import (1)")).toHaveCount(0);
+  await expect(button("Scan File")).toBeEnabled();
+});
+
+test("Home verifies the submission breakdown before announcing an import", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  const receipt = { source: "markdown", progress_id: "this-file", imported: 1, skipped: 0 };
+  const outcomes = { local: 0, committed: 0, proposed: 1, other: 0, rejected: 0, unknown: 0 };
+  const replies = [
+    { ...receipt, progress_id: "different" },
+    { ...receipt, outcomes: { ...outcomes, committed: 1 } },
+    { ...receipt, outcomes },
+  ];
+  await page.route("**/import/confirm", route => route.fulfill({ json: replies.shift() }));
+  await scan();
+  for (let i = 0; i < 2; i++) {
+    await button("Confirm Import (1)").press("Enter");
+    await expect(page.locator(".import-error")).toContainText("Check the library");
+    await expect(page.locator(".import-results")).toHaveCount(0);
+    await button("Scan File").press("Enter");
+  }
+  await button("Confirm Import (1)").press("Enter");
+  const results = page.getByRole("region", { name: "Import results" });
+  await expect(results).toContainText("Awaiting a vote");
+  await expect(results).not.toContainText("Committed");
+});
+
+test("Home import keeps restored task IDs and long labels readable at large text", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  const link = { file_id: "A".repeat(128), observation_id: "b".repeat(32), content_hash: "c".repeat(64) };
+  await page.route("**/import/preview", route => route.fulfill({ json: {
+    import_id: "one-use", source: "sage-backup", progress_id: "this-file", total: 1,
+    restore: { facts: 0, inferences: 0, observations: 1, tasks_as_observations: 1 },
+    previews: [{ domain: "work".repeat(30), content: "Check invoices" }],
+  } }));
+  await page.route("**/import/confirm", route => route.fulfill({ json: {
+    source: "sage-backup", progress_id: "this-file", imported: 1, skipped: 0,
+    task_restores: [link],
+    outcomes: { local: 0, committed: 0, proposed: 1, other: 0, rejected: 0, unknown: 0 },
+  } }));
+  await scan("a".repeat(150) + ".jsonl");
+  const fits = el => el.scrollWidth <= el.clientWidth;
+  const main = page.getByRole("region", { name: "Import memories" });
+  expect(await main.evaluate(fits)).toBe(true);
+  expect(await page.locator(".import-preview-samples").evaluate(fits)).toBe(true);
+  await button("Confirm Import (1)").press("Enter");
+  const receipt = page.locator(".mi-task-ids");
+  await receipt.locator("summary").press("Enter");
+  await expect(receipt.locator("dd")).toHaveText([link.file_id, link.observation_id]);
+  await expect(button("Check restored memory 1")).toBeVisible();
+  expect(await receipt.evaluate(fits)).toBe(true);
+  expect(await main.evaluate(fits)).toBe(true);
+});
+
+test("Home import shows why a batch stopped before earlier review notes", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  const warnings = Array.from({ length: 12 }, (_, i) => "Skipped preview item " + (i + 1) + ".");
+  const stopped = "Import stopped: the signing key is waiting for confirmation. Check earlier records before retrying.";
+  await page.route("**/import/confirm", route => route.fulfill({ json: {
+    source: "markdown", progress_id: "this-file", imported: 0, skipped: 1,
+    errors: [...warnings, stopped],
+    outcomes: { local: 0, committed: 0, proposed: 0, other: 0, rejected: 0, unknown: 0 },
+  } }));
+  await scan();
+  await button("Confirm Import (1)").press("Enter");
+  const notes = page.getByRole("region", { name: "Review notes" });
+  await expect(notes.locator("p").first()).toHaveText(stopped);
+  await expect(page.getByText("Skipped or not attempted")).toBeVisible();
+  await button("Show more notes").press("Enter");
+  await expect(notes.locator("p")).toHaveText([stopped, ...warnings.reverse()]);
+  expect(await notes.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test("Home import drops expired previews and works without progress IDs", async ({ page }) => {
+  const { button, scan } = await homeImport(page, null);
+  let calls = 0;
+  await page.route("**/import/confirm", route => ++calls === 1
+    ? route.fulfill({ status: 410, json: { error: "preview expired" } })
+    : route.fulfill({ json: { source: "markdown", imported: 1, skipped: 0 } }));
+  await scan();
+  await button("Cancel").press("Enter");
+  await expect(button("Scan File")).toBeFocused();
+  await button("Scan File").press("Enter");
+  await button("Confirm Import (1)").press("Enter");
+  await expect(page.locator(".import-error")).toContainText("Preview expired");
+  await expect(button("Confirm Import (1)")).toHaveCount(0);
+  await button("Scan File").press("Enter");
+  await expect(page.locator(".import-error")).toHaveCount(0);
+  await button("Confirm Import (1)").press("Enter");
+  await expect(page.getByRole("region", { name: "Import results" })).toBeFocused();
+});
+
+test("Home import keeps the reviewed file through busy drops and HTTP failures", async ({ page }) => {
+  const { button, scan } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  const preview = Promise.withResolvers();
+  const confirm = Promise.withResolvers();
+  await page.route("**/import/preview", route => preview.resolve(route), { times: 1 });
+  await page.route("**/import/confirm", route => confirm.resolve(route));
+  const dropOther = async () => {
+    const zone = page.locator(".drop-zone");
+    await zone.scrollIntoViewIfNeeded();
+    expect(await zone.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const target = document.elementFromPoint(rect.left + 10, rect.top + 10);
+      if (!el.contains(target)) return false;
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["other"], "other.md"));
+      return !target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    })).toBe(true);
+    await expect(page.locator(".drop-zone-filename")).toHaveText("notes.md");
+  };
+  const reading = scan();
+  const first = await preview.promise;
+  await dropOther();
+  await first.fulfill({ json: {
+    import_id: "one-use", progress_id: "this-file", source: "markdown", total: 1,
+    previews: [{ domain: "work", content: "Example" }],
+    errors: ["Repeated content in this file: " + "x".repeat(500)],
+  } });
+  await reading;
+  const notes = page.getByRole("region", { name: "Review notes" });
+  await expect(notes).toContainText("Repeated content");
+  expect(await notes.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
+  await notes.focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => notes.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  for (const key of ["Confirm Import (1)", "Cancel"]) {
+    await page.keyboard.press("Tab");
+    await expect(button(key)).toBeFocused();
+    await expect(button(key)).toBeInViewport({ ratio: 1 });
+  }
+  await button("Confirm Import (1)").press("Enter");
+  const posting = await confirm.promise;
+  await dropOther();
+  await posting.fulfill({ status: 502, json: { progress_id: "this-file", source: "markdown", imported: 1, skipped: 0 } });
+  await expect(page.locator(".import-error")).toContainText("Check the library");
+  await expect(page.locator(".import-results")).toHaveCount(0);
+});
+
+test("Chain Activity opens and closes stored memory details by keyboard", async ({ page }) => {
+  const { emit } = await homeImport(page);
+  await emit("remember", { full_content: "Complete event text" });
+  await page.locator(".chain-activity-toggle").press("Enter");
+  await page.keyboard.press("Tab");
+  const details = page.getByRole("button", { name: /^Details for Memory Stored/ });
+  await expect(details).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("Complete event text")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("Complete event text")).toHaveCount(0);
+});
+
 // The navigation element stays in the DOM while a parent makes it inert.
 // Check actual focusability rather than the presence of a role in markup.
 async function sidebarAcceptsFocus(page) {

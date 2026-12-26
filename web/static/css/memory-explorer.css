@@ -3201,32 +3201,47 @@ dialog.mx-import {
   margin-bottom: 10px;
 }
 
-.mx-import .mi-task-ids dl {
+.import-results .mi-task-ids {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.import-results .mi-task-ids button {
+  padding: 8px;
+  color: var(--text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.mi-task-ids dl {
+  display: grid;
+  gap: 12px;
   grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr);
   border-top: 1px solid var(--border);
   padding: 12px 0;
   font-size: 13px;
 }
-.mx-import .mi-task-ids dd {
+.mi-task-ids dd {
+  margin: 0;
   overflow-wrap: anywhere;
   font-family: monospace;
   user-select: all;
 }
 
-.mx-import .mi-observation {
+.mi-observation {
   margin-top: 10px;
   padding: 12px;
   border-inline-start: 2px solid var(--secondary);
   overflow-wrap: anywhere;
 }
-.mx-import .mi-observation p {
+.mi-observation p {
   white-space: pre-wrap;
 }
-.mx-import .mi-receipt ul {
+.mi-receipt ul {
   margin: 10px 0;
   padding: 0;
 }
-.mx-import .mi-receipt li {
+.mi-receipt li {
   display: flex;
   flex-wrap: nowrap;
   justify-content: space-between;
