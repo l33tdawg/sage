@@ -15,6 +15,7 @@ RUN_TOKEN=${FED_ACCEPTANCE_RUN_TOKEN:-$(date +%s)-$$}
 dc() { docker compose -f "$COMPOSE" "$@"; }
 die() { echo "federation acceptance: $*" >&2; exit 1; }
 phase() { echo "==> $*"; }
+monotonic_ms() { node -e 'process.stdout.write(String(process.hrtime.bigint() / 1000000n))'; }
 api() { dc exec -T "$1" federation-acceptance-client "$2" "$3" "${4:-}"; }
 jfield() {
   printf '%s' "$1" | node -e 'let v=JSON.parse(require("node:fs").readFileSync(0,"utf8")); for (const k of process.argv[1].split(".")) v=v[k]; process.stdout.write(typeof v === "string" ? v : JSON.stringify(v))' "$2"
@@ -522,7 +523,6 @@ elif [ "$MODE" = full ]; then
   dc stop node-b >/dev/null
   offline_payload="v11.18.1 durable offline inbox probe $RUN_TOKEN"
   send_args=$(node -e 'process.stdout.write(JSON.stringify({to:process.argv[1],intent:"acceptance",payload:process.argv[2],idempotency_key:"v111800-offline-probe-"+process.argv[3]}))' "$target" "$offline_payload" "$RUN_TOKEN")
-  monotonic_ms() { node -e 'process.stdout.write(String(process.hrtime.bigint() / 1000000n))'; }
   send_started=$(monotonic_ms)
   sent=$(mcp_call node-a sage_message_send "$send_args")
   send_elapsed=$(( $(monotonic_ms) - send_started ))
@@ -552,17 +552,38 @@ elif [ "$MODE" = full ]; then
     phase "keep recipient offline beyond the previous 60-minute expiry"
     sleep 3660
   fi
+  restart_started=$(monotonic_ms)
   dc start node-b >/dev/null
   wait_health "http://127.0.0.1:$PORT_B"
+  inbox_started=$(monotonic_ms)
+  inbox_errors=0
+  last_inbox=
   i=0
   while :; do
-    inbox=$(mcp_call node-b sage_inbox '{"limit":5}') || true
-    received_id=$(node "$ROOT/scripts/federation-acceptance-find-inbox-message.mjs" \
-      "$inbox" acceptance "$offline_payload" "$agent_a" "$chain_b" 2>/dev/null || true)
-    [ -n "$received_id" ] && break
-    i=$((i + 1)); [ "$i" -lt 45 ] || die "offline message did not persist/deliver to restarted inbox"
+    if inbox=$(mcp_call node-b sage_inbox '{"limit":5}' 2>/dev/null); then
+      last_inbox=$inbox
+      received_id=$(node "$ROOT/scripts/federation-acceptance-find-inbox-message.mjs" \
+        "$inbox" acceptance "$offline_payload" "$agent_a" "$chain_b" 2>/dev/null) || received_id=
+      [ -n "$received_id" ] && break
+    else
+      inbox_errors=$((inbox_errors + 1))
+    fi
+    i=$((i + 1))
+    if [ "$i" -ge 45 ]; then
+      stopped=$(monotonic_ms)
+      # Do not dump the inbox, identifiers, payloads or MCP diagnostics.
+      last_count=$(printf '%s' "$last_inbox" | node -e '
+        try {
+          const page = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+          process.stdout.write(Array.isArray(page?.items) ? String(page.items.length) : "invalid");
+        } catch { process.stdout.write("unavailable"); }
+      ')
+      die "offline message did not persist/deliver to restarted inbox (attempts=$i mcp_errors=$inbox_errors last_items=$last_count restart_health_ms=$((inbox_started - restart_started)) poll_ms=$((stopped - inbox_started)) since_send_ms=$((stopped - send_started)))"
+    fi
     sleep 2
   done
+  inbox_ready=$(monotonic_ms)
+  echo "verified exact offline inbox item after $((i + 1)) polls in $((inbox_ready - restart_started))ms from restart"
   reply_args=$(node -e 'process.stdout.write(JSON.stringify({message_id:process.argv[1],result:"v11.18.1 acceptance reply"}))' "$received_id")
   mcp_call node-b sage_message_reply "$reply_args" >/dev/null
   i=0

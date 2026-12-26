@@ -40,7 +40,11 @@ status while the receiver is stopped and then tests actual delivery.
 Sending, checking status from a fresh client and recalling a previously
 stored copy must each take at most five seconds while delivery retries.
 The nightly variant holds the receiver offline for 61 minutes before
-restarting it, beyond the old default expiry.
+restarting it, beyond the old default expiry. The runner makes up to 45
+inbox requests, two seconds apart. It reports elapsed time from restart to
+the matching item. A timeout includes counts and timings only; an error
+response cannot supply a match. A pass also requires the exact reply and
+the sender’s confirmed read and completed status.
 
 For diagnostics only, `FED_ACCEPTANCE_PAIR_COMMAND` can replace JOIN,
 `FED_ACCEPTANCE_MIGRATION_COMMAND` the legacy migration and
