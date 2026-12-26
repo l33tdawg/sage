@@ -146,6 +146,11 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
             (self.output / manifest["runs"][0]["process"]).read_bytes(),
             (self.runs_root / "run-1" / "sustained-samples.txt").read_bytes(),
         )
+        for run in manifest["runs"]:
+            self.assertEqual(
+                (self.output / run["recovery"]).read_bytes(),
+                (self.runs_root / run["recovery"]).read_bytes(),
+            )
         verification = self.base / "performance-verification.json"
         verify = subprocess.run(
             [
@@ -253,6 +258,19 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("warm-focus shell_sha256 mismatch", output)
         self.assertFalse(self.output.exists())
+
+    def test_recorder_rejects_relabelled_recovery_without_publishing(self) -> None:
+        path = self.runs_root / "run-2" / "recovery.json"
+        report = read_json(path)
+        old = read_json(self.runs_root / "run-1" / "recovery.json")
+        for row, source in zip(report["runs"], old["runs"]):
+            row.update({key: value for key, value in source.items() if key.endswith("_ns")})
+        write_json(path, report)
+        code, output = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("repeats recovery timestamps", output)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(list(self.base.glob(".performance-qualification.*")), [])
 
     def test_matching_executables_in_a_different_dmg_are_rejected(self) -> None:
         write_json(self.candidate, candidate_evidence(dmg_sha="d" * 64))

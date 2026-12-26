@@ -10,8 +10,7 @@ complete runs. Each run references raw outputs from the existing harnesses:
   process-samples.txt  native-shell-macos-perf-smoke.sh raw ps samples
   sustained.json       native-shell-perf-evaluate.py sustained report
   warm-focus.json      native-shell-macos-runtime-smoke.sh bound focus report
-  recovery.json        recovery-outage.mjs run(s), including startingMs and
-                       interruptions[].lossToHelpMs
+  recovery.json        installed recovery AX observations, bound to warm focus
   startup.json         atlas-native.mjs returning/populated result
   navigation.jsonl     six matched atlas-native.mjs navigation runs
   presented.json       atlas-native.mjs 500 --presented result with
@@ -37,6 +36,7 @@ from collections import defaultdict
 QUALIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-qualification/v1"
 VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-verification/v1"
 WARM_FOCUS_SCHEMA = "dev.sage.native-shell.macos-warm-focus/v1"
+RECOVERY_SCHEMA = "dev.sage.native-shell.macos-installed-recovery/v1"
 GENERATION_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 PRESENTED_SCHEMA = "dev.sage.native-shell.presented-frames/v1"
 ARCHES = {"arm64"}
@@ -69,11 +69,16 @@ def require(condition: bool, message: str) -> None:
         fail(message)
 
 
-def read_json_file(path: pathlib.Path) -> dict:
+def read_json_file(path: pathlib.Path, *, strict_keys: bool = False) -> dict:
+    def unique_keys(pairs: list[tuple[str, object]]) -> dict:
+        result = dict(pairs)
+        require(len(result) == len(pairs), f"{path}: duplicate JSON field")
+        return result
+
     require(not path.is_symlink(), f"evidence must not be a symlink: {path}")
     require(path.is_file(), f"evidence file is missing: {path}")
     try:
-        value = json.loads(path.read_text())
+        value = json.loads(path.read_text(), object_pairs_hook=unique_keys if strict_keys else None)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         fail(f"cannot read JSON evidence {path}: {error}")
     require(isinstance(value, dict), f"evidence is not a JSON object: {path}")
@@ -329,11 +334,47 @@ def evaluate_warm_focus(path: pathlib.Path, version: str, candidate: dict) -> tu
     }, tuple(observations)
 
 
-def recovery_records(document: dict, path: pathlib.Path) -> list[dict]:
-    runs = document.get("runs", [document])
-    require(isinstance(runs, list) and runs, f"{path}: recovery evidence has no runs")
-    require(all(isinstance(run, dict) for run in runs), f"{path}: malformed recovery run")
-    return runs
+def evaluate_recovery(
+    path: pathlib.Path,
+    expected: dict,
+    generations: set[str],
+    observations: set[tuple[int, ...]],
+) -> tuple[list[float], list[float]]:
+    report = read_json_file(path, strict_keys=True)
+    require(set(report) == {*expected, "runs"}, f"{path}: missing or extra installed recovery fields")
+    for key, value in expected.items():
+        require(report[key] == value, f"{path}: installed recovery {key} mismatch")
+
+    rows = report["runs"]
+    require(isinstance(rows, list) and rows, f"{path}: missing installed recovery observations")
+    clocks = ("launch_ns", "starting_ns", "loss_ns", "retrying_ns")
+    fields = {"generation", "replacement_generation", *clocks}
+    paints, losses = [], []
+    for index, row in enumerate(rows, start=1):
+        label = f"{path}: recovery sample {index}"
+        require(isinstance(row, dict) and set(row) == fields, f"{label}: missing or extra fields")
+        for key in ("generation", "replacement_generation"):
+            generation = row[key]
+            require(
+                isinstance(generation, str) and GENERATION_RE.fullmatch(generation) is not None,
+                f"{label}: malformed SSCP {key}",
+            )
+            require(generation not in generations, f"{label}: repeats SSCP {key}")
+            generations.add(generation)
+
+        times = tuple(row[key] for key in clocks)
+        launch, starting, loss, retrying = times
+        require(
+            all(type(t) is int for t in times) and 0 < launch < starting < loss < retrying < 2**64,
+            f"{label}: expected strictly increasing positive monotonic integer nanoseconds",
+        )
+        require(times not in observations, f"{label}: repeats recovery timestamps")
+        observations.add(times)
+        # Subtract integer clock readings before converting: uptime can exceed
+        # the range in which floating point distinguishes adjacent nanoseconds.
+        paints.append((starting - launch) / 1_000_000)
+        losses.append((retrying - loss) / 1_000_000)
+    return paints, losses
 
 
 def evaluate_startup(path: pathlib.Path) -> dict:
@@ -627,8 +668,22 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "qualification.json": sha256_file(qualification_path),
     }
     seen_files = set()
-    focus_ids = set()
+    # Warm focus and every pre-loss/replacement pair must describe distinct
+    # SSCP instances. Only the recovery envelope shares its focus run_id.
+    generations = set()
     focus_observations = set()
+    recovery_observations = set()
+    recovery_binding = {
+        "schema": RECOVERY_SCHEMA,
+        "version": version,
+        "shell_sha256": shell_sha,
+        "daemon_sha256": daemon_sha,
+        "dmg_sha256": dmg_sha,
+        "arch": arch,
+        "os_version": host["os_version"],
+        "os_build": host["os_build"],
+        "baseline_machine": baseline_name,
+    }
     for index, run in enumerate(runs, start=1):
         require(isinstance(run, dict), f"run {index}: must be an object")
         process = resolve_reference(root, run.get("process"), f"run {index} process")
@@ -659,38 +714,18 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         # A second path or a new label on the same timings is not another run.
         focus_result, observations = evaluate_warm_focus(focus, version, candidate)
         run_id = focus_result["run_id"]
-        require(run_id not in focus_ids, f"run {index} repeats warm-focus run_id")
-        focus_ids.add(run_id)
+        require(run_id not in generations, f"run {index} repeats warm-focus or recovery generation")
+        generations.add(run_id)
         for batch in observations:
             require(batch not in focus_observations, f"run {index} repeats warm-focus samples")
             focus_observations.add(batch)
         focus_results.append(focus_result)
-        recovery_document = read_json_file(recovery)
-        paints_before, losses_before = len(recovery_paints), len(recovery_losses)
-        for record in recovery_records(recovery_document, recovery):
-            if "startingMs" in record:
-                recovery_paints.append(
-                    finite_number(record["startingMs"], f"{recovery}: startingMs")
-                )
-            interruptions = record.get("interruptions", [])
-            require(
-                isinstance(interruptions, list),
-                f"{recovery}: interruptions must be a list",
-            )
-            for interruption in interruptions:
-                require(
-                    isinstance(interruption, dict),
-                    f"{recovery}: malformed interruption",
-                )
-                recovery_losses.append(
-                    finite_number(
-                        interruption.get("lossToHelpMs"),
-                        f"{recovery}: lossToHelpMs",
-                    )
-                )
-        require(len(recovery_paints) > paints_before, f"{recovery}: missing cold-launch startingMs samples")
-        require(len(recovery_losses) > losses_before, f"{recovery}: missing daemon-loss lossToHelpMs samples")
-        per_run_paint.append(percentile_nearest_rank(recovery_paints[paints_before:], 95))
+        paints, losses = evaluate_recovery(
+            recovery, {**recovery_binding, "run_id": run_id}, generations, recovery_observations
+        )
+        recovery_paints.extend(paints)
+        recovery_losses.extend(losses)
+        per_run_paint.append(percentile_nearest_rank(paints, 95))
         startup_results.append(evaluate_startup(startup))
         navigation_results.append(evaluate_navigation(navigation))
         presented_result = evaluate_presented(presented, arch)
@@ -842,8 +877,8 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
             "The evaluator verifies the supplied navigation probe but does not itself "
             "establish whether that probe used physical native input; the release "
             "dossier must record that distinction.",
-            "Recovery timing uses the instrumented recovery profile. Candidate hash "
-            "binding proves which executable was tested, not Gatekeeper installation "
+            "Installed recovery timing measures visible, focused help through macOS "
+            "Accessibility (AX). It does not establish the first compositor frame "
             "or human accessibility acceptance.",
         ],
         "details": {

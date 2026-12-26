@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 HARNESS="${ROOT}/scripts/native-shell-macos-runtime-smoke.sh"
+STATUS="${ROOT}/scripts/native_shell_macos_status.py"
 bash -n "${HARNESS}"
 
 for required in \
@@ -51,7 +52,7 @@ for required in \
   'Contents/MacOS/sage-tray' \
   'Contents/MacOS/sage-gui' \
   'neither a v12 native-shell layout nor the v11 tray/daemon layout'; do
-  grep -Fq "${required}" "${HARNESS}"
+  grep -Fq "${required}" "${HARNESS}" "${STATUS}"
 done
 
 if grep -Fq 'query_status 11.26.1' "${HARNESS}"; then

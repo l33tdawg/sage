@@ -20,6 +20,13 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=native-shell-macos-host.sh
 . "${SCRIPT_DIR}/native-shell-macos-host.sh"
 
+if [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
+  if [ "$#" != 2 ] || [ "${SAGE_CHECK_WARM_FOCUS:-0}" != 1 ] || [ -z "${SAGE_PERFORMANCE_BASELINE:-}" ]; then
+    echo "Installed recovery requires a fresh lifecycle, warm focus and SAGE_PERFORMANCE_BASELINE" >&2
+    exit 1
+  fi
+fi
+
 # The test-only passphrase stays out of arguments, environment and diagnostics.
 unset explorer_fixture
 if [ "${SAGE_CHECK_EXPLORER_LOCK:-0}" = 1 ]; then
@@ -197,12 +204,12 @@ cleanup() {
 trap 'cleanup $?' EXIT
 trap 'exit 130' INT TERM
 
-read -r REST_PORT RPC_PORT P2P_PORT TLS_PORT < <(python3 - <<'PY'
+read -r REST_PORT RPC_PORT P2P_PORT TLS_PORT EMBED_PORT < <(python3 - <<'PY'
 import socket
 
 sockets = []
 try:
-    for _ in range(4):
+    for _ in range(5):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener.bind(("127.0.0.1", 0))
         sockets.append(listener)
@@ -213,110 +220,22 @@ finally:
 PY
 )
 EXPECTED_UI_ORIGIN="http://127.0.0.1:${REST_PORT}"
+if [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
+  # Keep the fresh wizard off the operator's Ollama and route update
+  # checks to a sink. This is not the separate offline qualification.
+  export SAGE_EMBEDDING_BASE_URL="http://127.0.0.1:${EMBED_PORT}"
+  export HTTP_PROXY="http://127.0.0.1:1" HTTPS_PROXY="http://127.0.0.1:1"
+  export http_proxy="${HTTP_PROXY}" https_proxy="${HTTPS_PROXY}"
+  export NO_PROXY="127.0.0.1,localhost,[::1]" no_proxy="127.0.0.1,localhost,[::1]"
+fi
 
 # query_status validates the exact SSCP status schema and additionally derives
 # the serving daemon PID from the connected socket with LOCAL_PEERPID -- the
 # macOS analogue of GetNamedPipeServerProcessId. Nothing here matches on a
 # process name.
 query_status() {
-  python3 - "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${1:-${EXPECTED_VERSION}}" <<'PY'
-import json
-import re
-import socket
-import struct
-import sys
-import time
-
-endpoint = sys.argv[1]
-expected_origin = sys.argv[2]
-expected_version = sys.argv[3]
-SOL_LOCAL = 0
-LOCAL_PEERPID = 2
-request = json.dumps(
-    {"control_protocol": 1, "shell_protocol": 1, "operation": "status"},
-    separators=(",", ":"),
-).encode()
-deadline = time.monotonic() + 60
-last_error = None
-expected_fields = {
-    "control_protocol",
-    "daemon_version",
-    "api_schema",
-    "min_shell_protocol",
-    "max_shell_protocol",
-    "instance_generation",
-    "state",
-    "ui_origin",
-    "startup_proof",
-}
-canonical_generation_last = set("AEIMQUYcgkosw048")
-
-
-def validate(status):
-    if not isinstance(status, dict) or set(status) != expected_fields:
-        raise ValueError("SSCP status schema is not exact")
-    if type(status["control_protocol"]) is not int or type(status["api_schema"]) is not int:
-        raise ValueError("SSCP control/API protocol has the wrong type")
-    if status["control_protocol"] != 1 or status["api_schema"] != 1:
-        raise ValueError("SSCP control/API protocol mismatch")
-    minimum = status["min_shell_protocol"]
-    maximum = status["max_shell_protocol"]
-    if type(minimum) is not int or type(maximum) is not int or not (minimum <= 1 <= maximum):
-        raise ValueError("SSCP shell protocol is incompatible")
-    if minimum > maximum:
-        raise ValueError("SSCP shell protocol range is inverted")
-    version = status["daemon_version"]
-    if not isinstance(version, str) or version != expected_version:
-        raise ValueError(f"SSCP daemon version is unsupported: {version!r}")
-    generation = status["instance_generation"]
-    if not isinstance(generation, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", generation):
-        raise ValueError("SSCP generation is malformed")
-    if generation[-1] not in canonical_generation_last:
-        raise ValueError("SSCP generation is not canonical base64url")
-    if not isinstance(status["state"], str) or status["state"] not in {"ready", "degraded"}:
-        raise ValueError(f"SSCP daemon is not renderable: {status['state']!r}")
-    if not isinstance(status["ui_origin"], str) or status["ui_origin"] != expected_origin:
-        raise ValueError("SSCP UI origin does not match the isolated REST listener")
-    proof = status["startup_proof"]
-    if not isinstance(proof, str) or not re.fullmatch(r"[0-9a-f]{64}", proof):
-        raise ValueError("SSCP startup proof is missing or malformed")
-
-
-def read_exact(stream, size):
-    chunks = []
-    remaining = size
-    while remaining:
-        chunk = stream.recv(remaining)
-        if not chunk:
-            raise RuntimeError("SSCP connection closed before the frame completed")
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
-
-
-while time.monotonic() < deadline:
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
-            stream.settimeout(1)
-            stream.connect(endpoint)
-            raw_pid = stream.getsockopt(SOL_LOCAL, LOCAL_PEERPID, 4)
-            daemon_pid = int.from_bytes(raw_pid, sys.byteorder)
-            if daemon_pid <= 0:
-                raise RuntimeError("SSCP peer pid is not derivable")
-            stream.sendall(struct.pack(">I", len(request)) + request)
-            size = struct.unpack(">I", read_exact(stream, 4))[0]
-            if size > 16 * 1024:
-                raise RuntimeError(f"oversized SSCP response: {size}")
-            status = json.loads(read_exact(stream, size))
-            validate(status)
-            print(json.dumps({"status": status, "daemon_pid": daemon_pid}, sort_keys=True))
-            raise SystemExit(0)
-    except (FileNotFoundError, ConnectionRefusedError, TimeoutError, OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
-        last_error = error
-        time.sleep(0.1)
-
-raise SystemExit(f"timed out waiting for authenticated SSCP status: {last_error}")
-PY
+  python3 -IB "${SCRIPT_DIR}/native_shell_macos_status.py" \
+    "${SAGE_SMOKE_HOME}/run/shell-control.sock" "${EXPECTED_UI_ORIGIN}" "${1:-${EXPECTED_VERSION}}"
 }
 
 status_generation() {
@@ -663,6 +582,9 @@ DAEMON_HASH=$(shasum -a 256 "${INSTALLED_DAEMON}" | cut -d ' ' -f1)
 echo "macOS runtime host=${HOST_ARCH} pair=${SHELL_ARCH}"
 
 # --- installed DMG copy: launch, relaunch handoff, close, daemon survival ---
+if [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
+  python3 -IB "${SCRIPT_DIR}/native-shell-macos-recovery.py" --preflight "${INSTALLED_EXECUTABLE}"
+fi
 launch_shell "${INSTALLED_EXECUTABLE}"
 INSTALLED_SHELL_PID=${LAUNCHED_PID}
 FIRST_STATUS=$(query_status)
@@ -841,6 +763,19 @@ wait "${REINSTALLED_SHELL_PID}" 2>/dev/null || true
 test "$(query_status | status_generation)" = "${REINSTALLED_GENERATION}"
 stop_exact_pid "${REINSTALLED_DAEMON_PID}" ""
 require_socket_gone
+TRACKED_PIDS=""
+
+# Only after every lifecycle process has exited. The probe measures a fresh
+# profile on this same installed copy, never the retained upgrade store.
+if [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
+  swiftc "${SCRIPT_DIR}/native-shell-macos-recovery.swift" -o "${SMOKE_ROOT}/recovery-ax"
+  check_installed_pair "${REINSTALLED_APP}" "${REINSTALLED_EXECUTABLE}"
+  (
+    SAGE_SMOKE_HOME="${SMOKE_ROOT}/r"
+    with_shell_env python3 -IB "${SCRIPT_DIR}/native-shell-macos-recovery.py" \
+      "${REINSTALLED_EXECUTABLE}" "${DMG_PACKAGE}" "${SAGE_PERFORMANCE_BASELINE}"
+  )
+fi
 
 rm -rf "${REINSTALLED_APP}"
 test ! -e "${REINSTALLED_EXECUTABLE}"

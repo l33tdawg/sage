@@ -1777,8 +1777,8 @@ representative-store evidence.
 `scripts/evaluate-native-shell-macos-performance.py` evaluates a qualification
 directory containing at least three complete runs against all nine v12
 performance budgets. Each run binds raw process samples, the matching sustained
-report, 20-sample background and minimized focus measurements, recovery
-`startingMs`/`lossToHelpMs` samples, the returning-profile
+report, 20-sample background and minimized focus measurements, installed
+startup and daemon-loss observations, the returning-profile
 `readyToMapUpperMs`, six matched WKWebView/Chromium navigation runs, and raw
 presented-frame offsets. The evaluator recomputes RSS/CPU/FPS percentiles,
 paired native overhead, cold recovery paint and daemon-loss recovery time from
@@ -1872,6 +1872,33 @@ first installed daemon's verified SSCP `instance_generation` as `run_id`.
 Each run needs a fresh installation session. Reusing an ID or both raw
 focus sample sequences under a different name fails verification. Older
 reports and standalone Swift output lack this binding and are diagnostic only.
+
+**Installed recovery.** Use an isolated, unlocked Apple Silicon Mac with
+existing Accessibility access, no other running SAGE shell, and the exact
+candidate DMG and staged app. A build with a different app identifier is
+diagnostic only. Use the same baseline name as the sustained sampler and
+`qualification.baseline.name`. Run each of the three or more complete
+lifecycle sessions separately:
+
+```sh
+SAGE_CHECK_WARM_FOCUS=1 SAGE_CHECK_INSTALLED_RECOVERY=1 \
+  SAGE_PERFORMANCE_BASELINE="$baseline" \
+  scripts/acceptance-endpoint-guard.sh scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version"
+```
+
+After the reinstall check, the harness starts the installed copy on a fresh
+private profile. It waits for the dashboard, verifies the bundled child
+against the control socket, interrupts that child once, and checks the new
+daemon and returning dashboard. Keep `recovery.json` and `warm-focus.json`
+from the same diagnostics directory. The recovery report binds the candidate
+hashes, OS, baseline label, first install ID, two fresh daemon generations
+and four monotonic clock readings. The evaluator recomputes launch to Starting
+(per-run p95 ≤1,000 ms) and interruption to Retrying (maximum ≤2,000 ms).
+The observer requires a focused recovery heading and a usable help control
+across a display refresh. This bounds accessibility readiness; it cannot
+identify the first frame the compositor presented. A skipped state or lost
+observation leaves the run incomplete. Preserve failed runs. Do not substitute
+the instrumented CI outage profile for an installed run.
 
 **December 13, 2026 · failed rehearsal.** On the M5 Max running macOS
 27.2.1, the unsigned arm64 12.0.0 rehearsal from `ff4f0e34` restored the

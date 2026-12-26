@@ -65,6 +65,10 @@ on:
       - "scripts/native-shell-linux-runtime-smoke.test.sh"
       - "scripts/native-shell-macos-runtime-smoke.sh"
       - "scripts/native-shell-macos-runtime-smoke.test.sh"
+      - "scripts/native_shell_macos_status.py"
+      - "scripts/native-shell-macos-recovery.swift"
+      - "scripts/native-shell-macos-recovery.py"
+      - "scripts/native-shell-macos-recovery.test.py"
       - "scripts/native-shell-macos-launchservices-smoke.sh"
       - "scripts/native-shell-macos-launchservices-smoke.test.sh"
       - "scripts/native-shell-macos-launchservices.swift"
@@ -146,6 +150,10 @@ on:
       - "scripts/native-shell-linux-runtime-smoke.test.sh"
       - "scripts/native-shell-macos-runtime-smoke.sh"
       - "scripts/native-shell-macos-runtime-smoke.test.sh"
+      - "scripts/native_shell_macos_status.py"
+      - "scripts/native-shell-macos-recovery.swift"
+      - "scripts/native-shell-macos-recovery.py"
+      - "scripts/native-shell-macos-recovery.test.py"
       - "scripts/native-shell-macos-launchservices-smoke.sh"
       - "scripts/native-shell-macos-launchservices-smoke.test.sh"
       - "scripts/native-shell-macos-launchservices.swift"
@@ -393,6 +401,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          swiftc -warnings-as-errors -typecheck scripts/native-shell-macos-recovery.swift
           scripts/native-shell-macos-runtime-smoke.sh \
             desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle \
             "${NATIVE_SHELL_VERSION}"
@@ -545,6 +554,7 @@ jobs:
           scripts/verify-macos-offline-pack.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh
           scripts/native-shell-macos-runtime-smoke.test.sh
+          python3 -IB scripts/native-shell-macos-recovery.test.py
           scripts/native-shell-macos-launchservices-smoke.test.sh
           scripts/native-shell-macos-offline-smoke.test.sh
           scripts/native-shell-macos-perf-smoke.test.sh

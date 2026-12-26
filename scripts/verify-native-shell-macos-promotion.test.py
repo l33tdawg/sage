@@ -107,25 +107,30 @@ def write_performance_fixture(
                 },
             },
         )
+        launch = index * 10_000_000_000
         write(
             run / "recovery.json",
             {
+                "schema": "dev.sage.native-shell.macos-installed-recovery/v1",
+                "version": version,
+                "shell_sha256": shell_sha,
+                "daemon_sha256": daemon_sha,
+                "dmg_sha256": dmg_sha,
+                "arch": "arm64",
+                "os_version": "27.2.1",
+                "os_build": "26B131",
+                "baseline_machine": "qualification-mac",
+                "run_id": str(index) * 42 + "A",
                 "runs": [
                     {
-                        "scenario": "automatic",
-                        "startingMs": 400,
-                        "interruptions": [
-                            {"state": "retrying", "lossToHelpMs": 120}
-                        ],
+                        "generation": str(index) * 42 + "E",
+                        "replacement_generation": str(index) * 42 + "I",
+                        "launch_ns": launch,
+                        "starting_ns": launch + 420_000_000,
+                        "loss_ns": launch + 2_000_000_000,
+                        "retrying_ns": launch + 2_300_000_000,
                     },
-                    {
-                        "scenario": "stop",
-                        "startingMs": 420,
-                        "interruptions": [
-                            {"state": "unavailable", "lossToHelpMs": 300}
-                        ],
-                    },
-                ]
+                ],
             },
         )
         write(run / "startup.json", {"readyToMapUpperMs": 800})
@@ -882,6 +887,17 @@ class PromotionEvidenceTest(unittest.TestCase):
         document["minimized"]["samples_ms"] = [600.0] * 20
         write(path, document)
         self.reject("performance qualification failed: warm_focus_p95_ms")
+
+    def test_qualification_cannot_mix_recovery_from_another_install(self) -> None:
+        path = self.performance / "run-2" / "recovery.json"
+        report = read_json(path)
+        other = read_json(self.performance / "run-1" / "recovery.json")
+        write(path, other)
+        self.reject("installed recovery run_id mismatch")
+        write(path, {**report, "runs": other["runs"]})
+        self.reject("repeats SSCP generation")
+        write(path, {**report, "dmg_sha256": "0" * 64})
+        self.reject("installed recovery dmg_sha256 mismatch")
 
     def test_performance_evidence_must_bind_exact_candidate_hashes(self) -> None:
         # Keep the raw reports internally consistent while testing the

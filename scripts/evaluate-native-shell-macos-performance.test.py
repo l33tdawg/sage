@@ -27,6 +27,20 @@ def read_json(path: pathlib.Path) -> dict:
     return json.loads(path.read_text())
 
 
+def recovery_sample(batch: int, sample: int, paint_ms: int, loss_ms: int) -> dict:
+    # Above 2**53, even a one-nanosecond breach must survive subtraction.
+    launch = 2**54 + batch * 1_000_000_000_000 + sample * 10_000_000_000
+    loss = launch + 3_000_000_000
+    return {
+        "generation": f"{batch:020d}{sample:022d}E",
+        "replacement_generation": f"{batch:020d}{sample:022d}I",
+        "launch_ns": launch,
+        "starting_ns": launch + paint_ms * 1_000_000,
+        "loss_ns": loss,
+        "retrying_ns": loss + loss_ms * 1_000_000,
+    }
+
+
 def write_process_samples(
     path: pathlib.Path,
     *,
@@ -149,21 +163,19 @@ class PerformanceQualificationTest(unittest.TestCase):
             write_json(
                 run_dir / "recovery.json",
                 {
+                    "schema": "dev.sage.native-shell.macos-installed-recovery/v1",
+                    "version": VERSION,
+                    "shell_sha256": SHELL_SHA,
+                    "daemon_sha256": DAEMON_SHA,
+                    "dmg_sha256": DMG_SHA,
+                    "arch": ARCH,
+                    "os_version": "27.2.1",
+                    "os_build": "26B131",
+                    "baseline_machine": "qualification-mac",
+                    "run_id": f"{index:042d}A",
                     "runs": [
-                        {
-                            "scenario": "automatic",
-                            "startingMs": 400,
-                            "interruptions": [
-                                {"state": "retrying", "lossToHelpMs": 120}
-                            ],
-                        },
-                        {
-                            "scenario": "stop",
-                            "startingMs": 420,
-                            "interruptions": [
-                                {"state": "unavailable", "lossToHelpMs": 300}
-                            ],
-                        },
+                        recovery_sample(index, 1, 400, 120),
+                        recovery_sample(index, 2, 420, 300),
                     ]
                 },
             )
@@ -248,6 +260,7 @@ class PerformanceQualificationTest(unittest.TestCase):
             receipt["details"]["recovery_starting_ms"],
             [400, 420, 400, 420, 400, 420],
         )
+        self.assertEqual(receipt["details"]["recovery_loss_ms"], [120, 300] * 3)
         self.assertEqual(receipt["baseline"]["mode"], "missing-recorded")
         self.assertEqual(len(receipt["measurement_limits"]), 2)
         self.assertEqual(len(receipt["budgets"]), 9)
@@ -356,7 +369,7 @@ class PerformanceQualificationTest(unittest.TestCase):
                 path = self.root / f"run-{index}" / "recovery.json"
                 document = read_json(path)
                 for run in document["runs"]:
-                    run["startingMs"] = 1100
+                    run["starting_ns"] = run["launch_ns"] + 1_100_000_000
                 write_json(path, document)
 
         def ready_interactive_breach() -> None:
@@ -366,7 +379,8 @@ class PerformanceQualificationTest(unittest.TestCase):
         def recovery_action_breach() -> None:
             path = self.root / "run-1" / "recovery.json"
             document = read_json(path)
-            document["runs"][0]["interruptions"][0]["lossToHelpMs"] = 2101
+            row = document["runs"][0]
+            row["retrying_ns"] = row["loss_ns"] + 2_101_000_000
             write_json(path, document)
 
         def input_response_breach() -> None:
@@ -548,7 +562,9 @@ class PerformanceQualificationTest(unittest.TestCase):
     def test_close_calls_are_not_rounded_into_passes(self) -> None:
         run = self.root / "run-1"
         recovery = read_json(run / "recovery.json")
-        recovery["runs"][0]["startingMs"] = 1000.0004
+        row = recovery["runs"][0]
+        row["starting_ns"] = row["launch_ns"] + 1_000_000_400
+        row["retrying_ns"] = row["loss_ns"] + 2_000_000_001
         write_json(run / "recovery.json", recovery)
         startup = read_json(run / "startup.json")
         startup["readyToMapUpperMs"] = 2000.0004
@@ -560,14 +576,20 @@ class PerformanceQualificationTest(unittest.TestCase):
         code, output, receipt = self.invoke()
         self.assertNotEqual(code, 0, output)
         self.assertCountEqual(receipt["failed_budgets"], [
-            "cold_recovery_paint_p95_ms", "ready_to_interactive_p95_ms",
+            "cold_recovery_paint_p95_ms", "daemon_loss_to_recovery_ms", "ready_to_interactive_p95_ms",
             "input_response_p95_ms", "native_overhead_p95_ms", "frame_pacing_median_fps_min",
         ])
+        self.assertEqual(receipt["details"]["recovery_starting_ms"][0], 1000.0004)
+        self.assertEqual(receipt["details"]["recovery_loss_ms"][0], 2000.000001)
 
     def test_cold_paint_p95_is_taken_within_each_run(self) -> None:
         def record(index: int, samples: list[int]) -> None:
-            rows = [{"startingMs": ms, "interruptions": [{"lossToHelpMs": 120}]} for ms in samples]
-            write_json(self.root / f"run-{index}" / "recovery.json", {"runs": rows})
+            path = self.root / f"run-{index}" / "recovery.json"
+            report = read_json(path)
+            report["runs"] = [
+                recovery_sample(index, i, ms, 2000) for i, ms in enumerate(samples)
+            ]
+            write_json(path, report)
 
         # Pooling 21 observations would hide the slowest of run 2's seven paints.
         record(1, [430] * 7)
@@ -596,15 +618,92 @@ class PerformanceQualificationTest(unittest.TestCase):
         self.assertEqual(receipt["failed_budgets"], ["ready_to_interactive_p95_ms"])
         self.assertEqual(receipt["budgets"]["ready_to_interactive_p95_ms"]["observed"], 2001)
 
-    def test_empty_or_one_sided_recovery_cannot_borrow_another_runs_results(self) -> None:
+    def reject_recovery(self, report: dict, marker: str) -> None:
+        write_json(self.root / "run-2" / "recovery.json", report)
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn(marker, output)
+        self.assertIsNone(receipt)
+
+    def test_recovery_requires_the_same_installed_candidate_and_machine(self) -> None:
+        report = read_json(self.root / "run-2" / "recovery.json")
+        for field, value in (
+            ("schema", "dev.sage.native-shell.macos-recovery/v1"),
+            ("version", "12.0.0-beta.4"),
+            ("shell_sha256", "0" * 64),
+            ("daemon_sha256", "0" * 64),
+            ("dmg_sha256", "0" * 64),
+            ("arch", "x86_64"),
+            ("os_version", "27.2"),
+            ("os_build", "26B132"),
+            ("baseline_machine", "another-mac"),
+            ("run_id", "X" * 42 + "A"),
+        ):
+            with self.subTest(field=field):
+                self.reject_recovery({**report, field: value}, f"installed recovery {field} mismatch")
+
+    def test_recovery_rejects_legacy_mixed_or_incomplete_samples(self) -> None:
+        report = read_json(self.root / "run-2" / "recovery.json")
+        row = report["runs"][0]
+        legacy = {"startingMs": 200, "interruptions": [{"lossToHelpMs": 300}]}
+        for invalid in (
+            {}, legacy, {"runs": [legacy]}, {**report, **legacy},
+            {**report, "runs": []}, {**report, "runs": [row, legacy]},
+            {**report, "runs": [{**row, "startingMs": 110}]},
+            {**report, "runs": [{k: v for k, v in row.items() if k != "starting_ns"}]},
+            {**report, "runs": [{k: v for k, v in row.items() if k != "retrying_ns"}]},
+        ):
+            with self.subTest(fields=list(invalid)):
+                self.reject_recovery(invalid, "missing")
+
+    def test_duplicate_json_keys_cannot_hide_an_earlier_measurement(self) -> None:
         path = self.root / "run-2" / "recovery.json"
-        for record in ({}, {"startingMs": 200}, {"interruptions": [{"lossToHelpMs": 300}]}):
-            with self.subTest(record=record):
-                write_json(path, record)
-                code, output, receipt = self.invoke()
-                self.assertNotEqual(code, 0, output)
-                self.assertIn("missing", output)
-                self.assertIsNone(receipt)
+        path.write_text(path.read_text().replace('"launch_ns":', '"launch_ns": 0, "launch_ns":', 1))
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("duplicate JSON field", output)
+        self.assertIsNone(receipt)
+
+    def test_recovery_requires_two_fresh_canonical_generations_per_observation(self) -> None:
+        report = read_json(self.root / "run-2" / "recovery.json")
+        first, second = report["runs"]
+        previous = read_json(self.root / "run-1" / "recovery.json")
+        following = read_json(self.root / "run-3" / "warm-focus.json")
+        for field, value, marker in (
+            ("generation", "A" * 42 + "B", "malformed SSCP"),
+            ("replacement_generation", None, "malformed SSCP"),
+            ("generation", report["run_id"], "repeats SSCP"),
+            ("replacement_generation", second["generation"], "repeats SSCP"),
+            ("generation", first["replacement_generation"], "repeats SSCP"),
+            ("replacement_generation", previous["runs"][0]["generation"], "repeats SSCP"),
+            ("generation", previous["run_id"], "repeats SSCP"),
+            ("generation", following["run_id"], "repeats warm-focus"),
+        ):
+            with self.subTest(field=field, value=value):
+                changed = {**second, field: value}
+                self.reject_recovery({**report, "runs": [first, changed]}, marker)
+
+    def test_recovery_requires_positive_ordered_integer_nanoseconds(self) -> None:
+        report = read_json(self.root / "run-2" / "recovery.json")
+        row = report["runs"][0]
+        for field, value in (
+            ("launch_ns", 0),
+            ("launch_ns", -1),
+            ("launch_ns", True),
+            ("starting_ns", float(row["starting_ns"])),
+            ("starting_ns", row["launch_ns"]),
+            ("loss_ns", row["starting_ns"] - 1),
+            ("retrying_ns", row["loss_ns"]),
+        ):
+            with self.subTest(field=field, value=value):
+                changed = {**row, field: value}
+                self.reject_recovery({**report, "runs": [changed]}, "integer nanoseconds")
+
+    def test_recovery_relabelled_duplicate_within_a_run_is_rejected(self) -> None:
+        report = read_json(self.root / "run-2" / "recovery.json")
+        first, second = report["runs"]
+        second.update({key: value for key, value in first.items() if key.endswith("_ns")})
+        self.reject_recovery(report, "repeats recovery timestamps")
 
     def test_raw_reports_must_agree_with_host_and_measurements(self) -> None:
         for name, section, key, value in (
