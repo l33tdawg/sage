@@ -463,40 +463,54 @@ test('access invalidation ignores event payload and fences pre-access graph and 
   const body = bracedBlock(mriSource, 'const reauthorize=()=>').body;
   assert.match(mriSource, /const reauthorize=\(\)=>\{/,
     'access payloads are untrusted invalidation ticks, never replacement graph or identity data');
-  const calls = [];
-  const graphLoads = { invalidate(){ calls.push('graph-invalidate'); } };
-  const bloomLoads = { invalidate(){ calls.push('bloom-invalidate'); } };
+  const leave = bracedBlock(mriSource, 'function leaveFocusForGraphReplacement(').body;
   const run = new Function(
     'eventPayload', 'clearTimeout', 't', 'selectedMemoryRefreshPending', 'mode', 'selectedAgentID',
-    'graphLoads', 'bloomLoads', 'clearBloom', 'hideTip', 'focusId', 'focusSet', 'clearFocusMarker',
+    'graphLoads', 'bloomLoads', 'clearBloom', 'hideExplorePanel', 'focusId', 'focusSet', 'clearFocusMarker',
     'selectedAgentNode', 'selectedMemoryState', 'renderAgentInspector', 'Graph', 'rendered',
-    'refreshCounts', 'populateAgentPicker', '$', 'document', 'load',
-    `${body}\nreturn { selectedMemoryRefreshPending, focusId, focusSet, selectedAgentNode, selectedMemoryState };`,
+    'refreshCounts', 'populateAgentPicker', '$', 'document', 'load', 'selectedConnectionPeerID', 'renderedMode', 'buildLobes',
+    `function leaveFocusForGraphReplacement(){ ${leave} }\n${body}
+      return { selectedMemoryRefreshPending, focusId, focusSet, selectedAgentNode,
+               selectedMemoryState, selectedConnectionPeerID, renderedMode };`,
   );
-  const state = run(
-    { detail:{ nodes:[{ agent_id:'attacker' }], engrams:[{ content:'inject' }] } },
-    () => calls.push('timer-clear'), 12, true, 'connectome', 'alice', graphLoads, bloomLoads,
-    () => calls.push('bloom-clear'), () => calls.push('tip-hide'), 'agent:alice', new Set(['agent:alice']),
-    () => calls.push('marker-clear'), { agent_id:'alice' }, { status:'ready', memories:[{ id:'secret' }] },
-    value => calls.push(value === null ? 'inspector-hide' : 'payload-rendered'),
-    { graphData:value => calls.push(value.nodes.length===0?'graph-clear':'payload-rendered') }, null,
-    value => calls.push(value.nodes.length===0?'counts-clear':'payload-rendered'),
-    value => calls.push(value.nodes.length===0?'picker-clear':'payload-rendered'),
-    () => null, { activeElement:null }, () => calls.push('load'),
-  );
-  assert.deepEqual(calls, [
-    'timer-clear', 'graph-invalidate', 'bloom-invalidate', 'bloom-clear', 'tip-hide',
-    'marker-clear', 'inspector-hide', 'graph-clear', 'counts-clear', 'picker-clear', 'load',
-  ], 'access must invalidate both request generations before any fresh authorized load');
-  assert.deepEqual(state, {
-    selectedMemoryRefreshPending:false,
-    focusId:null,
-    focusSet:null,
-    selectedAgentNode:null,
-    selectedMemoryState:{ status:'loading' },
-  });
-  assert.doesNotMatch(calls.join(' '), /payload|attacker|inject|secret/,
-    'no access-event field may populate UI or graph state');
+  for (const mode of ['connectome', 'memory']) {
+    const calls = [];
+    const graphLoads = { invalidate(){ calls.push('graph-invalidate'); } };
+    const bloomLoads = { invalidate(){ calls.push('bloom-invalidate'); } };
+    const status = { textContent: 'Selected agent alice' };
+    const flag = { textContent: 'private domain' };
+    const recordClear = name => value => {
+      assert.deepEqual(value, { nodes:[], links:[] });
+      calls.push(name);
+    };
+    const state = run(
+      { detail:{ nodes:[{ agent_id:'attacker' }], engrams:[{ content:'inject' }] } },
+      () => calls.push('timer-clear'), 12, true, mode, mode === 'memory' ? null : 'alice', graphLoads, bloomLoads,
+      () => calls.push('bloom-clear'), () => calls.push('panel-hide'), 'agent:alice', new Set(['agent:alice']),
+      () => calls.push('marker-clear'), { agent_id:'alice' }, { status:'ready', memories:[{ id:'secret' }] },
+      value => calls.push(value === null ? 'inspector-hide' : 'payload-rendered'),
+      { graphData:recordClear('graph-clear') }, null,
+      recordClear('counts-clear'), recordClear('picker-clear'),
+      sel => ({ '.sr-status':status, '.flag':flag }[sel]), { activeElement:null }, () => calls.push('load'),
+      'former-peer', 'connectome', recordClear('legend-clear'),
+    );
+    assert.deepEqual(calls, [
+      'timer-clear', 'graph-invalidate', 'bloom-invalidate', 'bloom-clear', 'panel-hide',
+      'marker-clear', 'inspector-hide', 'graph-clear', 'counts-clear', 'legend-clear', 'picker-clear', 'load',
+    ], 'access must invalidate both requests and clear even hidden controls before reloading');
+    assert.deepEqual(state, {
+      selectedMemoryRefreshPending:false,
+      focusId:null,
+      focusSet:null,
+      selectedAgentNode:null,
+      selectedMemoryState:mode === 'memory' ? null : { status:'loading' },
+      selectedConnectionPeerID:null,
+      renderedMode:null,
+    });
+    assert.equal(flag.textContent, '');
+    assert.doesNotMatch(status.textContent, /alice|attacker|inject|secret/,
+      'no previous selection or access-event field may remain in the live region');
+  }
 });
 
 test('selection dismissal hides the large inspector and returns keyboard focus to the picker', () => {

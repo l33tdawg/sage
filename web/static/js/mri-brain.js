@@ -698,16 +698,23 @@ export function mountMriBrain(container, opts = {}) {
     // replacement is fetched; failures label that snapshot stale instead of
     // flashing empty or silently claiming old data is current.
     if (!preserve) clearBloom();
-    let payload;
+    let payload, failed = false;
     try {
       const resp = await fetch(ENGRAMS_URL + '?agent=' + encodeURIComponent(agentID), { credentials: 'same-origin' });
-      if (!resp.ok) { if (selectedAgentID===agentID) { selectedMemoryState=preserve?{...prior,status:'stale'}:{status:'error'}; renderMemoryState(); } return; }
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
       payload = await resp.json();
-    } catch (e) { console.warn('[mri] engrams unavailable:', e.message); if (selectedAgentID===agentID) { selectedMemoryState=preserve?{...prior,status:'stale'}:{status:'error'}; renderMemoryState(); } return; }
-    // Superseded (another neuron clicked while this was in flight) or torn down:
-    // drop the stale response rather than bloom it under the wrong focus.
+    } catch {
+      failed = true;
+    }
+    // Even a failed refresh can repaint the old snapshot. Check its generation
+    // first: access may have changed while the same agent stayed selected.
     if (disposed || !Graph || mode !== 'connectome' || focusId !== n.id ||
-        !bloomLoads.isCurrent(bloomRequest, agentID)) return;
+        selectedAgentID !== agentID || !bloomLoads.isCurrent(bloomRequest, agentID)) return;
+    if (failed) {
+      selectedMemoryState=preserve?{...prior,status:'stale'}:{status:'error'};
+      renderMemoryState();
+      return;
+    }
     const engrams = mapEngrams(payload);
     selectedMemoryState = { status:'ready', memories:engrams, continuation:payload && payload.continuation_required === true, partial:!!(payload && payload.projection && payload.projection.partial === true) };
     renderMemoryState();
@@ -964,7 +971,14 @@ export function mountMriBrain(container, opts = {}) {
     const chosen = !!(n && n.isNeuron && n.agent_id);
     inspector.classList.toggle('visible', mode === 'connectome' && chosen);
     inspector.setAttribute('aria-hidden', mode === 'connectome' && chosen ? 'false' : 'true');
-    if (!chosen) return;
+    if (!chosen) {
+      // Keep the controls and their handlers, but discard snapshot content
+      // (including connection buttons, their accessible labels and callbacks).
+      inspector.querySelectorAll('.ai-name,.ai-role,.ai-live,.ai-id,.ai-activity,.ai-stat b,.ai-strongest,.ai-connections,.ai-memory,.ai-domain,.ai-domain-full')
+        .forEach(el => el.replaceChildren());
+      $('.ai-domain-details').open = false;
+      return;
+    }
     selectedAgentID = n.agent_id; selectedAgentNode = n;
     // A clicked isolated neuron is intentionally absent from the compact
     // connected-agent picker until selected. Rebuild after selection so Close,
@@ -1020,7 +1034,10 @@ export function mountMriBrain(container, opts = {}) {
       focusId=selected.id; focusSet=composed.focusSet; Graph.graphData(composed.graphData);
       Graph.nodeColor(nodeColorRGBA); setFocusMarkerNode(selected);
     }
-    if(selectedConnectionPeerID && !d.nodes.some(n=>n.isNeuron&&n.agent_id===selectedConnectionPeerID)) selectedConnectionPeerID=null;
+    if (selectedConnectionPeerID && !agentConnections(d, selectedAgentID).some(row => row.peer_id === selectedConnectionPeerID)) {
+      selectedConnectionPeerID = null;
+      $('.sr-status').textContent = 'Selected connection is no longer available.';
+    }
     if(selectedConnectionPeerID) pinAgentConnection(selectedConnectionPeerID);
   }
 
@@ -1213,7 +1230,7 @@ export function mountMriBrain(container, opts = {}) {
     const request = graphLoads.begin(mode);
     const tickGeneration = connectomeReloadIntent.begin(request.mode);
     const tickAware = tickGeneration > 0;
-    if(request.mode==='connectome'&&selectedAgentID) setInspectorLive('updating');
+    if(request.mode==='connectome'&&selectedAgentNode) setInspectorLive('updating');
     // A drill / reload leaves focus mode even when the replacement fetch fails.
     leaveFocusForGraphReplacement();
     fetchActive(request.mode).then(d => {
@@ -1231,6 +1248,8 @@ export function mountMriBrain(container, opts = {}) {
       Graph.graphData(d);
       rendered = d;
       renderedMode = request.mode;
+      // Old announcements can include a memory, agent or peer no longer present.
+      $('.sr-status').textContent = '';
       if(request.mode==='connectome') selectedSnapshotAt=Date.now();
       refreshCounts(d);
       buildLobes(d);
@@ -1253,10 +1272,13 @@ export function mountMriBrain(container, opts = {}) {
       // UI instead of covering safe data with the hard-unavailable overlay. A
       // cold failure (or a failed switch whose visible bytes belong to the other
       // mode) remains unavailable and continues through the same retry path.
-      reportGraphAvailability(graphAvailabilityAfterFailure(
-        !!rendered, renderedMode, request.mode,
-      ));
-      if(request.mode==='connectome'&&selectedAgentID) setInspectorLive('unavailable');
+      const availability = graphAvailabilityAfterFailure(!!rendered, renderedMode, request.mode);
+      reportGraphAvailability(availability);
+      if (request.mode === 'connectome' && availability === 'unavailable') {
+        $('.flag').textContent = 'Connectome unavailable. Retrying…';
+        $('.sr-status').textContent = $('.flag').textContent;
+      }
+      if(request.mode==='connectome'&&selectedAgentNode) setInspectorLive('unavailable');
       if (!graphReloadPending) scheduleGraphRetry(load);
     }).finally(() => {
       graphLoadInFlight = false;
@@ -1558,8 +1580,8 @@ export function mountMriBrain(container, opts = {}) {
     // so feature-gate this optional convenience API instead of aborting the
     // entire anatomical layout, hull, controls, and rotation setup.
     if (typeof Graph.clickAfterDrag === 'function') Graph.clickAfterDrag(true);
-    Graph.onNodeClick((n,e)=>{ if(!graphClickWithinTolerance(e)) return; hideTip(); if (mode==='connectome') { if (n.isNeuron) selectNeuron(n); else if(n._engram) announceEngram(n); } else exploreNode(n); })
-      .onLinkClick((l,e)=>{ if(!graphClickWithinTolerance(e)) return; hideTip(); if(mode==='connectome') selectDirectedLink(l); })
+    Graph.onNodeClick((n,e)=>{ if(!graphClickWithinTolerance(e)||!currentGraphItem('nodes',n)) return; hideTip(); if (mode==='connectome') { if (n.isNeuron) selectNeuron(n); else if(n._engram) announceEngram(n); } else exploreNode(n); })
+      .onLinkClick((l,e)=>{ if(!graphClickWithinTolerance(e)||!currentGraphItem('links',l)) return; hideTip(); if(mode==='connectome') selectDirectedLink(l); })
       .onBackgroundClick(e=>{ if(graphClickWithinTolerance(e)) exitFocus(); });
 
     // Positions are pinned by placeNodes() (fx/fy/fz), so disable the force
@@ -1743,27 +1765,21 @@ export function mountMriBrain(container, opts = {}) {
         // hiding cached content. Its response must never repaint revoked nodes
         // while the fresh authorized load is queued.
         graphLoads.invalidate();
-        if (mode === 'memory') {
-          leaveFocusForGraphReplacement();
-          hideTip();
-          const empty = { nodes: [], links: [] };
-          Graph.graphData(empty);
-          rendered = empty;
-          renderedMode = null;
-          refreshCounts(empty);
-          $('.flag').textContent = '';
-          buildLobes(empty);
-        }
-        if(mode==='connectome'&&selectedAgentID){
-          bloomLoads.invalidate(); clearBloom(); hideTip();
-          focusId=null; focusSet=null; clearFocusMarker();
-          selectedAgentNode=null; selectedMemoryState={status:'loading'};
-          renderAgentInspector(null);
-        }
-        if(mode==='connectome'&&Graph){
-          Graph.graphData({nodes:[],links:[]}); rendered={nodes:[],links:[]};
-          refreshCounts(rendered); populateAgentPicker(rendered);
-        }
+        leaveFocusForGraphReplacement();
+        selectedConnectionPeerID = null;
+        selectedAgentNode = null;
+        selectedMemoryState = selectedAgentID ? {status:'loading'} : null;
+        renderAgentInspector(null);
+        // Both modes share the canvas. Clear even the hidden picker's options
+        // before a failed reload or a switch can make them visible again.
+        renderedMode = null;
+        rendered = {nodes:[], links:[]};
+        Graph.graphData(rendered);
+        refreshCounts(rendered);
+        buildLobes(rendered);
+        populateAgentPicker(rendered);
+        $('.flag').textContent = '';
+        $('.sr-status').textContent = 'Access changed. Refreshing the graph.';
         if(returnFocus){ const picker=$('.ai-select'); if(picker) picker.focus(); }
         load();
       };
@@ -1860,7 +1876,12 @@ export function mountMriBrain(container, opts = {}) {
     tip.style.left=Math.max(pad,Math.min(r.width-tip.offsetWidth-pad,left))+'px';
     tip.style.top=Math.max(pad,Math.min(r.height-tip.offsetHeight-pad,top))+'px';
   }
-  function showTip(n){ const tip=$('.tip'); if(!n){ hideTip(); return; }
+  // The renderer can still deliver hover or click events for objects from
+  // the preceding frame. A matching ID alone does not authorize old labels.
+  function currentGraphItem(list, item) {
+    return !!item && !disposed && Graph && renderedMode === mode && Graph.graphData()[list].includes(item);
+  }
+  function showTip(n){ const tip=$('.tip'); if(!currentGraphItem('nodes',n)){ hideTip(); return; }
     if (mode !== 'connectome') {
       tip.style.display='block'; tip.setAttribute('aria-hidden','false');
       tip.innerHTML=`<div class="h">${escapeHtml((n.label||'').slice(0,90))}</div><div class="m">${escapeHtml(n.domain)} · ${escapeHtml(n.memory_type||'—')} · ${escapeHtml(n.status)}</div><div style="margin-top:5px"><span class="chip">conf ${(+n.confidence).toFixed(2)}</span><span class="chip">corroborated ×${n.corroboration_count|0}</span></div>`;
@@ -1880,7 +1901,7 @@ export function mountMriBrain(container, opts = {}) {
   }
   function showLinkTip(l){
     const tip=$('.tip');
-    if(!tip||mode!=='connectome'||!l||l.link_type!=='synapse'){ hideTip(); return; }
+    if(!tip||mode!=='connectome'||!currentGraphItem('links',l)||l.link_type!=='synapse'){ hideTip(); return; }
     const source=typeof l.source==='object'?l.source:rendered&&rendered.nodes.find(n=>n.id===l.source);
     const target=typeof l.target==='object'?l.target:rendered&&rendered.nodes.find(n=>n.id===l.target);
     if(!source||!target){ hideTip(); return; }
