@@ -120,7 +120,21 @@ mod tests {
             io::ErrorKind::WouldBlock
         );
         drop(listener);
+        // On macOS with concurrent child launches, the kernel can still
+        // accept a connection briefly after drop. Establish that the socket
+        // is stale independently, then exercise the real handoff only once.
+        let mut probe = UnixStream::connect(&path);
+        for _ in 0..25 {
+            if probe.is_err() {
+                break;
+            }
+            drop(probe);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            probe = UnixStream::connect(&path);
+        }
+        assert_eq!(probe.unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
         assert!(try_notify(&path, &executable).is_err());
+        assert!(!notify(&identifier, ["sage-shell"].into_iter()));
         assert!(path.exists(), "the plugin owns stale socket cleanup");
         std::fs::remove_file(path).unwrap();
     }
