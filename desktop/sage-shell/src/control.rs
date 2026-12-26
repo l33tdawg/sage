@@ -282,8 +282,21 @@ impl Read for UnixControlStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         // A socket timeout applies per read. Keep one deadline for the
         // status response, including a fragmented header and body.
-        self.socket
-            .set_read_timeout(Some(remaining_timeout(self.deadline)?))?;
+        let remaining = remaining_timeout(self.deadline)?;
+        let timeout = self.socket.set_read_timeout(Some(remaining));
+        #[cfg(target_os = "macos")]
+        let timeout = timeout.or_else(|err| {
+            // A peer may already have closed after sending its response.
+            // macOS then rejects SO_RCVTIMEO with EINVAL even when the
+            // frame is buffered. Never wait without a deadline; EOF still
+            // rejects a truncated frame.
+            if err.raw_os_error() == Some(libc::EINVAL) {
+                self.socket.set_nonblocking(true)
+            } else {
+                Err(err)
+            }
+        });
+        timeout?;
         let count = self.socket.read(buf)?;
         remaining_timeout(self.deadline)?;
         Ok(count)
@@ -673,6 +686,30 @@ fn read_frame(stream: &mut dyn ControlStream) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_peer_may_leave_a_complete_status_frame_buffered() {
+        use std::os::unix::net::UnixStream;
+        for payload in [b"done".as_slice(), b"don"] {
+            let (socket, mut peer) = UnixStream::pair().unwrap();
+            let mut stream = UnixControlStream {
+                socket,
+                deadline: std::time::Instant::now(),
+            };
+            stream.set_timeouts(Duration::from_secs(1)).unwrap();
+            Write::write_all(&mut peer, &4u32.to_be_bytes()).unwrap();
+            Write::write_all(&mut peer, payload).unwrap();
+            // The daemon closes immediately after sending its one response.
+            drop(peer);
+            let result = read_frame(&mut stream);
+            if payload.len() == 4 {
+                assert_eq!(result.unwrap(), payload);
+            } else {
+                assert!(result.is_err(), "truncated reply accepted");
+            }
+        }
+    }
 
     #[cfg(unix)]
     #[test]
