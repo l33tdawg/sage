@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { hasMemory } from './federation-acceptance-memory.mjs';
+import { matchesRoute } from './federation-acceptance-route.mjs';
 import { findInboxMessage } from './federation-acceptance-find-inbox-message.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -10,9 +12,9 @@ const runner = fs.readFileSync(path.join(base, 'run.sh'), 'utf8');
 const legacy = fs.readFileSync(path.join(base, 'v11.17.4-config.template.yaml'), 'utf8');
 
 for (const service of ['relay:', 'node-a:', 'node-b:']) assert.match(compose, new RegExp(`\\n  ${service}`));
-assert.equal((compose.match(/image: sage-v111800-node:local/g) || []).length, 2,
+assert.equal(compose.split('image: ${COMPOSE_PROJECT_NAME}-node:local').length - 1, 2,
   'both nodes must run the exact same built image');
-for (const network of ['edge_a:', 'edge_b:', 'lan:']) assert.match(compose, new RegExp(`\\n  ${network}`));
+for (const network of ['edge_a:', 'edge_b:', 'control_a:', 'control_b:']) assert.match(compose, new RegExp(`\\n  ${network}`));
 assert.match(compose, /SAGE_VENDORED_AGENT_HOME_DOMAIN: mynah-a-home/);
 assert.match(compose, /SAGE_VENDORED_AGENT_HOME_DOMAIN: mynah-b-home/);
 
@@ -31,6 +33,41 @@ for (const gate of [
   'bidirectional Copy: incremental delivery after consent',
   'bidirectional Copy: restart persistence and source-offline local reads',
 ]) assert.ok(runner.includes(gate), `missing matrix gate: ${gate}`);
+
+// A previous release mixed three version prefixes for its Compose
+// project, manual LAN and churn networks. Test independently of the tag.
+assert.doesNotMatch(runner, /sage-v[0-9]+-federation-(?:edge|control|lan)/);
+assert.match(runner, /dc config --format json/);
+assert.match(runner, /docker network create --internal/);
+assert.match(runner, /docker network rm "\$LAN_ID"/);
+assert.doesNotMatch(runner, /mcp_call node-b sage_message_claim/);
+
+const row = {
+  content: 'seed', domain: 'D', origin_memory_id: 'id', source_chain_id: 'B',
+  source_kind: 'federated_copy', origin_agent_id: 'agent', foreign: true, trust: 'external_untrusted',
+};
+const check = (r, kind='federated_copy') => hasMemory(r, kind, 'B', 'agent', 'D', 'id', 'seed');
+assert.ok(check({memories: [null, row]}));
+assert.ok(!check({query: row.content, memories: []}), 'query echo is not a copy');
+for (const field of Object.keys(row)) {
+  assert.ok(!check({memories: [{...row, [field]: 'other'}]}), 'must check ' + field);
+}
+const live = {...row, source_kind: 'federated_live', origin_agent_id: 'agent@B'};
+assert.ok(check({memories: [live]}, 'federated_live'));
+assert.ok(!check({memories: [live]}), 'live read is not stored Copy');
+assert.ok(!check({memories: [{...live, origin_agent_id: 'agent@C'}]}, 'federated_live'));
+assert.ok(!check({memories: [row]}, 'federated_live'));
+
+const online = { remote_chain_id: "B", reachable: true, route: {active_kind: "relay"} };
+const offline = { ...online, reachable: false, failure_state: "offline" };
+assert.equal(matchesRoute(online, "B", "relay"), true);
+assert.equal(matchesRoute(online, "A", "relay"), false);
+assert.equal(matchesRoute(online, "B", "lan"), false);
+assert.equal(matchesRoute({ ...online, route: {active_kind: "p2p_direct"} }, "B", "lan"), true);
+assert.equal(matchesRoute(offline, "B", "relay"), false, "a stale successful route cannot prove recovery");
+assert.equal(matchesRoute(offline, "B", "offline"), true);
+assert.equal(matchesRoute({...offline, failure_state: "trust_failure"}, "B", "offline"), false);
+assert.equal(matchesRoute({ remote_chain_id: "B" }, "B", "offline"), false);
 
 assert.match(runner, /automatic real JOIN ceremony over LAN/);
 assert.match(runner, /federation\/join\/guest\/confirm/);
@@ -73,12 +110,13 @@ assert.match(runner, /friendly_workflow_status.*completed/);
 assert.match(runner, /friendly sender status lacks confirmed read and completed reply after retry window/);
 assert.match(runner, /transport_status.*queued/);
 assert.match(runner, /peer_status.*unconfirmed/);
-assert.match(runner, /send_elapsed.*-le 5/);
+assert.match(runner, /send_elapsed.*-le 5000/);
 assert.match(runner, /idempotent_replay.*false/);
+assert.match(runner, /retention.*durable_until_handled/);
 assert.match(runner, /sage_inbox/);
 assert.match(runner, /sage_message_reply/);
 assert.match(runner, /sage_message_status/);
-assert.match(runner, /mcp_call node-a sage_remember/);
+assert.ok(runner.includes('remember_committed node-a "$remember_args"'));
 assert.match(runner, /remember_committed\(\)/);
 assert.match(runner, /result\.skipped \|\| result\.status === "skipped" \|\| result\.status === "rejected"/);
 assert.match(runner, /!result\.memory_id \|\| result\.committed !== true/);
@@ -88,8 +126,8 @@ for (const call of [
   'remember_committed node-a "$remember_a_incremental"',
   'remember_committed node-b "$remember_b_incremental"',
 ]) assert.ok(runner.includes(call), `missing fail-closed source admission: ${call}`);
-assert.equal((runner.match(/remember_committed node-[ab] /g) || []).length, 4,
-  'every initial and incremental source seed must use the fail-closed admission helper');
+assert.equal((runner.match(/remember_committed node-[ab] /g) || []).length, 5,
+  'the directional probe and all four source seeds must use the fail-closed admission helper');
 const marker = name => runner.match(new RegExp(`${name}="([^"]+)"`))?.[1];
 const significant = value => {
   const seen = new Set();
