@@ -727,6 +727,19 @@ func (s *SQLiteStore) MarkPipelineTransportDelivered(ctx context.Context, eventI
 }
 
 func (s *SQLiteStore) RecordPipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time, terminal bool) error {
+	_, err := s.recordPipelineTransportFailure(ctx, eventID, detail, nextAttempt, terminal, 0)
+	return err
+}
+
+// RecordOfflinePipelineTransportFailure shortens the backoff of one event per
+// unreachable peer. Selection and failure recording share the serialized write
+// transaction: concurrent failures cannot all become the next probe.
+// It returns the retry time chosen in that transaction.
+func (s *SQLiteStore) RecordOfflinePipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time, probeDelay time.Duration) (time.Time, error) {
+	return s.recordPipelineTransportFailure(ctx, eventID, detail, nextAttempt, false, probeDelay)
+}
+
+func (s *SQLiteStore) recordPipelineTransportFailure(ctx context.Context, eventID, detail string, nextAttempt time.Time, terminal bool, probeDelay time.Duration) (time.Time, error) {
 	if len(detail) > 1000 {
 		detail = detail[:1000]
 	}
@@ -734,8 +747,26 @@ func (s *SQLiteStore) RecordPipelineTransportFailure(ctx context.Context, eventI
 	if terminal {
 		state = "failed"
 	}
-	return s.runPipelineTx(ctx, func(txStore OffchainStore) error {
+	err := s.runPipelineTx(ctx, func(txStore OffchainStore) error {
 		tx := txStore.(*SQLiteStore)
+		probeAt := time.Now().UTC().Add(probeDelay)
+		if probeDelay > 0 && probeAt.Before(nextAttempt) {
+			// Already due rows may be in flight in this same batch. Only a
+			// future retry can cover the next connectivity check.
+			var covered bool
+			err := tx.conn.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pipeline_transport_outbox
+				WHERE remote_chain_id=(SELECT remote_chain_id FROM pipeline_transport_outbox WHERE event_id=?)
+				  AND state='pending' AND julianday(next_attempt_at)>julianday('now')
+				  AND julianday(next_attempt_at)<=julianday(?) AND julianday(expires_at)>julianday(?)
+			)`, eventID, formatTime(probeAt), formatTime(probeAt)).Scan(&covered)
+			if err != nil {
+				return err
+			}
+			if !covered {
+				nextAttempt = probeAt
+			}
+		}
 		res, err := tx.writeExecContext(ctx, `UPDATE pipeline_transport_outbox SET state=?,
 			attempts=attempts+1, next_attempt_at=?, last_error=? WHERE event_id=? AND state='pending'`,
 			state, formatTime(nextAttempt), detail, eventID)
@@ -752,6 +783,7 @@ func (s *SQLiteStore) RecordPipelineTransportFailure(ctx context.Context, eventI
 		}
 		return err
 	})
+	return nextAttempt, err
 }
 
 // WakePipelineTransportForPeer clears the retry backoff of every OTHER pending

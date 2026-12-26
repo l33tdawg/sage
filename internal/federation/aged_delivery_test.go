@@ -66,7 +66,13 @@ func TestDurableOfflineDeliveryBeyondOneHour(t *testing.T) {
 	_, replay, err := origin.SendFederatedMessage(ctx, token, msg, queued)
 	require.NoError(t, err)
 	require.False(t, replay)
-	require.NoError(t, origin.RecordPipelineTransportFailure(ctx, queued.EventID, "recipient offline", created.Add(10*time.Minute), false))
+	// Reproduce the long outage: the 28th transport failure used to leave
+	// this single message asleep for two more minutes, with no other send
+	// that could wake it when the peer returned.
+	for i := 1; i < 28; i++ {
+		require.NoError(t, origin.RecordPipelineTransportFailure(ctx, queued.EventID, "recipient offline",
+			created.Add(time.Duration(i)*time.Minute), false))
+	}
 	checkSweeps := func(db *store.SQLiteStore) {
 		t.Helper()
 		n, err := db.PurgeExpiredPipelineTransport(ctx, time.Now().UTC())
@@ -84,7 +90,22 @@ func TestDurableOfflineDeliveryBeyondOneHour(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, retry, 1)
 	require.Greater(t, time.Since(retry[0].CreatedAt), time.Hour)
-	require.Equal(t, 1, retry[0].Attempts)
+	require.Equal(t, 27, retry[0].Attempts)
+	a.mgr.pipeEventPushFn = func(context.Context, string, *PipeEvent) (*PipeEventResponse, error) {
+		return nil, newPeerRequestFailure(ctx, "https://b.invalid:8444", http.MethodPost, "/fed/v1/pipe/event",
+			RouteRecoveryTimeout, 0, context.DeadlineExceeded)
+	}
+	a.mgr.deliverPipelineEvent(ctx, origin, retry[0])
+	// Use the store's time parameter instead of sleeping or forcing a row due.
+	afterTimeout := time.Now().UTC()
+	dueNow, err := origin.ListPendingPipelineTransport(ctx, afterTimeout, 10)
+	require.NoError(t, err)
+	require.Empty(t, dueNow, "a timeout must not spin on a live queue")
+	retry, err = origin.ListPendingPipelineTransport(ctx, afterTimeout.Add(syncDrainInterval), 10)
+	require.NoError(t, err)
+	require.Len(t, retry, 1, "a returning peer must not miss an entire extra scan interval")
+	require.Equal(t, 28, retry[0].Attempts)
+	require.Equal(t, queued.EventID, retry[0].EventID)
 	peer := func(from, to *testChain) *peerIdentity {
 		t.Helper()
 		agreement, err := to.mgr.ActiveAgreement(from.chainID)

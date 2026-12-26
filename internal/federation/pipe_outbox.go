@@ -390,6 +390,7 @@ func (m *Manager) wakePeerBacklog(ss *store.SQLiteStore, remoteChainID string) {
 		return
 	}
 	if woken > 0 {
+		m.nudgeSync()
 		m.logger.Debug().Str("peer", remoteChainID).Int64("woken", woken).
 			Msg("peer answered, so its queued events were made due rather than left in backoff")
 	}
@@ -426,13 +427,35 @@ func pipelineHTTPFailureVerdict(status int) (terminal bool, retryFloor time.Dura
 	return false, 0
 }
 
+// A failed peer may come back without sending us a fresh event. Keep one
+// queued delivery close enough to detect recovery on a normal drain tick.
+const pipelineProbeDelay = syncDrainInterval / 2
+
+func pipelinePeerUnavailable(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if diag := PeerRequestFailureDiagnostic(err); diag != nil {
+		return diag.HTTPStatus == 0 && (diag.Verdict == RouteRecoveryTimeout || diag.Verdict == "unreachable")
+	}
+	return errors.Is(err, ErrPeerOffline)
+}
+
 func (m *Manager) recordPipelineDeliveryError(ss *store.SQLiteStore, event *store.PipelineTransportOutbox, deliveryErr error, terminal bool, retryFloor time.Duration) {
 	delay := pipelineRetryDelay(event.Attempts)
 	if retryFloor > delay {
 		delay = retryFloor
 	}
-	if time.Now().UTC().Add(delay).After(event.ExpiresAt) {
+	now := time.Now().UTC()
+	next := now.Add(delay)
+	if next.After(event.ExpiresAt) {
 		terminal = true
+	}
+	var err error
+	if !terminal && retryFloor == 0 && delay > pipelineProbeDelay && pipelinePeerUnavailable(deliveryErr) {
+		next, err = ss.RecordOfflinePipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next, pipelineProbeDelay)
+	} else {
+		err = ss.RecordPipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next, terminal)
 	}
 	// The failure itself is the operator's only record of why an event is late;
 	// recording it silently is what made the stranded 413 unreconstructable.
@@ -443,8 +466,8 @@ func (m *Manager) recordPipelineDeliveryError(ss *store.SQLiteStore, event *stor
 	failureLog.Err(deliveryErr).Str("event_id", event.EventID).Str("pipe_id", event.PipeID).
 		Str("peer", event.RemoteChainID).Str("kind", event.EventKind).
 		Int("attempts", event.Attempts).Bool("terminal", terminal).
-		Dur("retry_in", delay).Msg("pipeline transport delivery failed")
-	if err := ss.RecordPipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), time.Now().UTC().Add(delay), terminal); err != nil {
+		Dur("retry_in", next.Sub(now)).Msg("pipeline transport delivery failed")
+	if err != nil {
 		m.logger.Warn().Err(err).Str("event_id", event.EventID).Msg("pipeline transport failure was not recorded")
 	}
 	if terminal && event.EventKind == "send" && event.ReceiptProtocolVersion == PipeReceiptVersion {
