@@ -34,8 +34,8 @@ jobs:
   signed-macos-candidate:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/tags/v12.0.0-beta.1' &&
-       inputs.release_tag == 'v12.0.0-beta.1' && github.repository == 'l33tdawg/sage')
+      (github.event_name == 'push' && github.ref == 'refs/tags/v12.0.0-beta.2' &&
+       inputs.release_tag == 'v12.0.0-beta.2' && github.repository == 'l33tdawg/sage')
     name: Signed macOS candidate (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -146,6 +146,7 @@ jobs:
           rm -f "${RUNNER_TEMP}/sage-native-production.p12"
           echo "SAGE_PRODUCTION_KEYCHAIN=${keychain}" >> "${GITHUB_ENV}"
       - name: Build, sign, notarize, staple, and verify the production candidate
+        id: package
         shell: bash
         env:
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
@@ -202,6 +203,9 @@ jobs:
           fi
           rm -f "${RUNNER_TEMP}/sage-native-production.p12"
       - name: Upload private signed production candidate
+        # Keep the verified disk image for diagnosis if a later smoke step
+        # fails. The run must still succeed before tester distribution.
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-shell-production-${{ matrix.label }}-${{ inputs.release_tag }}
