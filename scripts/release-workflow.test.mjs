@@ -1046,6 +1046,17 @@ test('Dependabot ignores only incompatible post-v0 go-libp2p versions', () => {
   );
 });
 
+test('the staged Mac verifier gets its mount helper from the release tag before use', () => {
+  const body = job('verify-staged-macos-release');
+  const helper = body.indexOf('. scripts/macos-hdiutil.sh');
+  assert.ok(helper >= 0);
+  const checkout = body.slice(0, helper).split(/^      - /m)
+    .find(step => step.includes('uses: actions/checkout@'));
+  assert.ok(checkout, 'the draft verifier starts on a clean Mac without the mount helper');
+  assert.match(checkout, /ref: .*inputs\.release_tag.*github\.ref/);
+  assert.match(checkout, /persist-credentials: false/);
+});
+
 test('macOS release artifacts must be signed, notarized, stapled, and assessed', () => {
   const body = job('macos-dmg');
   const stagedBody = job('verify-staged-macos-release');

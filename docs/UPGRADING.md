@@ -24,6 +24,11 @@ The v11 update banner cannot switch app layouts. The v12.0.0 candidate is in
 testing. Use the [public v11 release](https://github.com/l33tdawg/sage/releases/tag/v11.26.8)
 until v12 is published unless you are testing the approved candidate.
 
+**Already on v12.0.0 Beta 2?** When the stable release is available, download
+and install its signed Mac DMG manually. Beta 2 can say “You're up to date”
+even when the stable version is available. Quit SAGE, stop its node and take
+the same backups described below before replacing the app.
+
 1. Check the [Mac requirements](design/macos-production-bundle.md#decision).
    The v12 app requires Apple Silicon and macOS 26 or later. Stay on v11 on
    Intel or older macOS versions.
@@ -435,8 +440,14 @@ sage-gui restore --from /path/to/sage-full-2026-08-07T09-12-33.tar.gz --force
 node is always. Despite the name it is not destructive: it is what authorizes
 the move-aside. The existing tree is renamed to
 `~/.sage.pre-restore-<timestamp>` and never deleted, and the archive is
-unpacked into a staging directory first, so a failure part-way through cannot
-leave a half-populated tree at the live path.
+unpacked into a staging directory first.
+
+On macOS, restore locks the existing and incoming homes and swaps each
+directory into place. If your data is outside the SAGE home, a power loss
+between the two swaps can leave the home and data from different points in
+time. If restore is interrupted, keep SAGE stopped. Preserve the backup and
+any staging and pre-restore folders. Verify that the restored configuration
+points to the matching data directory before you restart.
 
 The default backup location is inside `~/.sage`, which restore is about to
 replace. It handles that for you: the archive is copied to a temporary directory

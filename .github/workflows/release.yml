@@ -1643,6 +1643,12 @@ jobs:
       actions: read
       contents: write
     steps:
+      # Source the mount helper from the same immutable tag as the app.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+          persist-credentials: false
+
       - name: Download private production handoff receipt
         if: needs.release-metadata.outputs.native_shell_release_class == 'production-promoted'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
