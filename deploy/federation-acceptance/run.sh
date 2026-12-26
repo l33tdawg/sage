@@ -534,15 +534,24 @@ elif [ "$MODE" = full ]; then
   [ "$send_elapsed" -le 5000 ] || die "offline sage_message_send was not immediate (${send_elapsed}ms)"
   [ "$(jfield "$sent" destination_chain_id)" = "$chain_a" ] || die "offline delivery targeted the wrong chain"
   status_args=$(node -e 'process.stdout.write(JSON.stringify({message_id:process.argv[1]}))' "$message_id")
+  status_started=$(monotonic_ms)
   queued=$(mcp_call node-a sage_message_status "$status_args")
+  status_elapsed=$(( $(monotonic_ms) - status_started ))
   [ "$(jfield "$queued" message_id)" = "$message_id" ] || die "offline status for another message"
   [ "$(jfield "$queued" workflow_status)" = pending ] || die "offline message was not pending"
   [ "$(jfield "$queued" retention)" = durable_until_handled ] || die "offline message was not durable"
+  [ "$status_elapsed" -le 5000 ] || die "local status lookup stalled behind offline delivery (${status_elapsed}ms)"
+  echo "verified durable send in ${send_elapsed}ms and local status in ${status_elapsed}ms while recipient offline"
+  # A new client and an existing local copy must not wait behind the delivery.
+  recall_started=$(monotonic_ms)
+  wait_local_copy node-a "$mirror_b_incremental" mynah-b-home "$origin_b_incremental"
+  recall_elapsed=$(( $(monotonic_ms) - recall_started ))
+  [ "$recall_elapsed" -le 5000 ] || die "local recall stalled behind offline delivery (${recall_elapsed}ms)"
+  echo "verified local recall in ${recall_elapsed}ms while recipient offline"
   if [ "${FED_ACCEPTANCE_NIGHTLY:-0}" = 1 ]; then
     phase "keep recipient offline beyond the previous 60-minute expiry"
     sleep 3660
   fi
-  echo "verified pending durable message in ${send_elapsed}ms while recipient offline"
   dc start node-b >/dev/null
   wait_health "http://127.0.0.1:$PORT_B"
   i=0

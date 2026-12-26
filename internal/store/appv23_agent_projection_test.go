@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/stretchr/testify/require"
@@ -90,4 +91,54 @@ func TestUpdateAgentMetaSynchronizesAppV23AgentProjection(t *testing.T) {
 	require.NotNil(t, listed)
 	require.Equal(t, "renamed display", listed.Name)
 	require.Equal(t, "registered-name", listed.RegisteredName)
+}
+
+func TestAppV23RegistrationDuringPeerDelivery(t *testing.T) {
+	ctx := context.Background()
+	chain, err := NewBadgerStore(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, chain.CloseBadger()) })
+	appV23Register(t, chain, "projection-root", AppV23RoleAdmin, 1, 0)
+	sender := appV23Register(t, chain, "sender", AppV23RoleMember, 2, 0)
+	require.NoError(t, chain.EnsureAppV23Root("offline-retry", 10))
+	local := newTestStore(t)
+	metadata := &AgentEntry{AgentID: sender, Provider: "mynah", BootBio: "companion"}
+	_, err = EnsureAppV23AgentProjection(ctx, local, chain, sender, metadata)
+	require.NoError(t, err)
+	record := testMemory("previous", sender, "already committed", "activity")
+	record.Status = "committed"
+	require.NoError(t, local.InsertMemory(ctx, record))
+	before, err := local.GetAgent(ctx, sender)
+	require.NoError(t, err)
+	require.NotNil(t, before.LastCommittedMemoryAt)
+
+	// A peer delivery holds the contact snapshot until the network request
+	// completes. Reconnecting to inspect local state cannot wait for the peer.
+	unlock := local.LockAgentContactRead()
+	done := make(chan error, 1)
+	go func() {
+		_, regErr := EnsureAppV23AgentProjection(ctx, local, chain, sender, metadata)
+		done <- regErr
+	}()
+	select {
+	case regErr := <-done:
+		unlock()
+		require.NoError(t, regErr)
+	case <-time.After(2 * time.Second):
+		unlock()
+		require.NoError(t, <-done)
+		t.Fatal("unchanged registration waited for the offline peer")
+	}
+	after, err := local.GetAgent(ctx, sender)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+
+	// A real difference must still be repaired from the committed policy.
+	after.Clearance = 4
+	after.Capabilities = AgentCapabilityReadAllDomains
+	require.NoError(t, local.UpdateAgent(ctx, after))
+	require.NoError(t, local.UpdateAgentStatus(ctx, sender, "inactive"))
+	repaired, err := EnsureAppV23AgentProjection(ctx, local, chain, sender, metadata)
+	require.NoError(t, err)
+	require.Equal(t, before, repaired)
 }

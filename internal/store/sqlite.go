@@ -4905,6 +4905,25 @@ func (s *SQLiteStore) UpdateAgentStatus(ctx context.Context, agentID, status str
 
 func (s *SQLiteStore) UpdateAgentLastSeen(ctx context.Context, agentID string, lastSeen time.Time) error {
 	ts := lastSeen.UTC().Format("2006-01-02T15:04:05.000Z")
+	// Ordinary activity is not part of the frozen contact snapshot. Keep the
+	// active/nonremoved check and the timestamp write atomic so local recalls
+	// can finish while a delivery waits for an offline peer. Transaction
+	// clones and availability changes still need the contact mutation gate.
+	if s.db != nil {
+		result, err := s.writeExecContext(ctx, `
+			UPDATE network_agents SET last_seen=?
+			WHERE agent_id=? AND status='active' AND removed_at IS NULL`, ts, agentID)
+		if err != nil {
+			return fmt.Errorf("update active agent last seen: %w", err)
+		}
+		updated, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check active agent last seen: %w", err)
+		}
+		if updated == 1 {
+			return nil
+		}
+	}
 	return s.withAgentContactMutation(func() error {
 		_, err := s.writeExecContext(ctx, `UPDATE network_agents SET last_seen=?, status='active' WHERE agent_id=?`, ts, agentID)
 		if err != nil {
@@ -5454,7 +5473,7 @@ func (s *SQLiteStore) ClaimProjectionBatch(ctx context.Context, height int64, ap
 
 // LockAgentContactRead holds the agent identity, display label, and availability
 // inputs used by the peer-scoped contact projection stable through one bounded
-// federation side effect. The write side wraps every agent mutation.
+// federation side effect. The write side wraps every change to those inputs.
 func (s *SQLiteStore) LockAgentContactRead() func() {
 	if s == nil || s.agentContactGate == nil {
 		return func() {}

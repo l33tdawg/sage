@@ -37,6 +37,8 @@ Each MCP process has a 100-second deadline
 and result for each call. It claims the exact receiver-local message and
 replies in the same MCP session. The quick run verifies durable pending
 status while the receiver is stopped and then tests actual delivery.
+Sending, checking status from a fresh client and recalling a previously
+stored copy must each take at most five seconds while delivery retries.
 The nightly variant holds the receiver offline for 61 minutes before
 restarting it, beyond the old default expiry.
 
