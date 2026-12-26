@@ -7874,6 +7874,7 @@ function ImportPage({ sse }) {
     const [progress, setProgress] = useState(null);
     const fileInputRef = useRef(null);
     const scanButton = useRef(null);
+    const returnToScan = useRef(false);
     const reviewCard = useRef(null);
     const outcome = useRef(null);
 
@@ -7887,10 +7888,22 @@ function ImportPage({ sse }) {
     }, [sse, importing, preview]);
 
     useLayoutEffect(() => {
-        if (document.activeElement !== document.body) return;
-        if (preview && !importing) reviewCard.current?.focus();
-        else if (result || error) outcome.current?.focus();
-    }, [preview, importing, result, error]);
+        // Restore focus in this render, before a second scan can start.
+        if (returnToScan.current) {
+            returnToScan.current = false;
+            if (document.activeElement === document.body) scanButton.current?.focus();
+            return;
+        }
+        // WebKit can keep the scan button focused through a fast response.
+        // Don't pull focus back if the user has moved to another control.
+        if (document.activeElement !== document.body && document.activeElement !== scanButton.current) return;
+        const card = reviewCard.current || outcome.current;
+        if (!card) return;
+        // Centering a tall card can hide the count or the result above the
+        // viewport. Start at its heading and leave the next Tab in the card.
+        card.focus({ preventScroll: true });
+        card.scrollIntoView({ block: 'start', inline: 'nearest' });
+    }, [preview, importing, result, error, suggestion]);
 
     function handleDragOver(e) {
         e.preventDefault();
@@ -7971,10 +7984,8 @@ function ImportPage({ sse }) {
     }
 
     function handleCancelImport() {
+        returnToScan.current = true;
         setPreview(null);
-        requestAnimationFrame(() => {
-            if (document.activeElement === document.body) scanButton.current?.focus();
-        });
     }
 
     function formatFileSize(bytes) {
@@ -8121,7 +8132,7 @@ function ImportPage({ sse }) {
                             <polyline points="14 2 14 8 20 8"/>
                         </svg>
                         <div>
-                            <h3 style="margin:0;color:var(--text)">Found <span style="color:var(--accent)">${preview.total}</span> memories</h3>
+                            <h3 style="margin:0;color:var(--text)">Found <span style="color:var(--accent)">${preview.total}</span> ${preview.total === 1 ? 'memory' : 'memories'}</h3>
                             <span style="font-size:12px;color:var(--text-dim)">Source: ${preview.source}</span>
                         </div>
                     </div>
@@ -8188,7 +8199,7 @@ function ImportPage({ sse }) {
             `}
 
             ${suggestion && html`
-                <div class="import-suggestion fade-in">
+                <div ref=${outcome} tabIndex="-1" class="import-suggestion fade-in" role="region" aria-label="Import guidance">
                     <div class="import-suggestion-header">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
                             <circle cx="12" cy="12" r="10"/>

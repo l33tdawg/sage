@@ -200,14 +200,18 @@ test("Home import keeps restored task IDs and long labels readable at large text
   await page.route("**/import/confirm", route => route.fulfill({ json: {
     source: "sage-backup", progress_id: "this-file", imported: 1, skipped: 0,
     task_restores: [link],
+    errors: ["Skipped blank items.", "Earlier warnings. ".repeat(30)],
     outcomes: { local: 0, committed: 0, proposed: 1, other: 0, rejected: 0, unknown: 0 },
   } }));
   await scan("a".repeat(150) + ".jsonl");
+  await expect(page.locator(".import-preview-header")).toBeInViewport({ ratio: 1 });
   const fits = el => el.scrollWidth <= el.clientWidth;
   const main = page.getByRole("region", { name: "Import memories" });
   expect(await main.evaluate(fits)).toBe(true);
   expect(await page.locator(".import-preview-samples").evaluate(fits)).toBe(true);
   await button("Confirm Import (1)").press("Enter");
+  await expect(page.locator(".import-results-header")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("Awaiting a vote", { exact: true })).toBeInViewport({ ratio: 1 });
   const receipt = page.locator(".mi-task-ids");
   await receipt.locator("summary").press("Enter");
   await expect(receipt.locator("dd")).toHaveText([link.file_id, link.observation_id]);
@@ -230,10 +234,35 @@ test("Home import shows why a batch stopped before earlier review notes", async 
   await button("Confirm Import (1)").press("Enter");
   const notes = page.getByRole("region", { name: "Review notes" });
   await expect(notes.locator("p").first()).toHaveText(stopped);
+  await expect(page.locator(".import-results-header")).toBeInViewport({ ratio: 1 });
   await expect(page.getByText("Skipped or not attempted")).toBeVisible();
   await button("Show more notes").press("Enter");
   await expect(notes.locator("p")).toHaveText([stopped, ...warnings.reverse()]);
   expect(await notes.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+test("Home import brings document guidance into view and respects later focus changes", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  await scan();
+  await button("Cancel").press("Enter");
+  await page.route("**/import/preview", route => route.fulfill({ status: 422, json: {
+    error: "unstructured_document", suggestion: "Choose a file of memories instead.",
+  } }), { times: 1 });
+  await button("Scan File").press("Enter");
+  const guidance = page.getByRole("region", { name: "Import guidance" });
+  await expect(guidance).toBeFocused();
+  await expect(guidance.getByRole("heading")).toBeInViewport({ ratio: 1 });
+
+  const delayed = Promise.withResolvers();
+  await page.route("**/import/preview", route => delayed.resolve(route), { times: 1 });
+  await button("Scan File").press("Enter");
+  const pending = await delayed.promise;
+  const activity = page.locator(".chain-activity-toggle");
+  await activity.focus();
+  await pending.fulfill({ status: 400, json: { error: "Can't read this file" } });
+  await expect(page.locator(".import-error")).toContainText("Can't read this file");
+  await expect(activity).toBeFocused();
 });
 
 test("Home import drops expired previews and works without progress IDs", async ({ page }) => {
