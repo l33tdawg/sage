@@ -283,19 +283,6 @@ func provisionConfiguredOfflinePack(logger zerolog.Logger) (bool, error) {
 	)
 }
 
-// The login item belongs to the user's primary node. A secondary app must
-// never repoint it to the bundle used by a test or another profile.
-func migratePrimaryAutostart(migrate func() error) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	if !sameFilesystemPath(SageHome(), filepath.Join(home, ".sage")) {
-		return nil
-	}
-	return migrate()
-}
-
 func runServe(startupProof string) (rerr error) {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -4609,4 +4596,17 @@ func loadNodeSigningKey(keyFilePath string, logger zerolog.Logger) ed25519.Priva
 		return nil
 	}
 	return key
+}
+
+// The login item belongs to the user's primary node. A secondary app must
+// never repoint it to the bundle used by a test or another profile.
+func migratePrimaryAutostart(migrate func() error) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if !sameFilesystemPath(SageHome(), filepath.Join(home, ".sage")) {
+		return nil
+	}
+	return migrate()
 }
