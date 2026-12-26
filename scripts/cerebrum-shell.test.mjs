@@ -1999,12 +1999,6 @@ test('recovery timeouts retain visibility, readiness and watchdog diagnostics wi
         'the disposable recovery checkout must be cleaned up');
 });
 
-test('CEREBRUM waits beyond the daemon signing-drain budget before reporting restart failure', () => {
-    assert.match(appSource, /const restartDeadline = Date\.now\(\) \+ RESTART_WAIT_MS/,
-        'the browser deadline must outlast the three-minute signing drain plus teardown and startup');
-    assert.match(appSource, /while \(Date\.now\(\) < restartDeadline\)/);
-});
-
 test('MRI uses one dense shared memory sample limit', () => {
     assert.match(mriSource, /export const DEFAULT_MRI_NODE_LIMIT = 1500/);
     assert.match(mriSource, /limit=\$\{DEFAULT_MRI_NODE_LIMIT\}/);

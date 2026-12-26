@@ -1,16 +1,16 @@
 import { ExplorerActivity } from "./explorer-activity.js?v=1";
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
-import { Connections } from "./memory-connections.js?v=8";
+import { Connections } from "./memory-connections.js?v=9";
 import { byline, filingLabel, linksFrom, ThreadRail, ThreadPath, useThreadNames, when } from "./memory-thread.js?v=2";
 import { DomainBrowser, domainIndex } from "./memory-domains.js?v=4";
-import { ExplorerTour } from "./memory-tour.js?v=3";
+import { ExplorerTour } from "./memory-tour.js?v=4";
 import { Evidence } from "./memory-evidence.js?v=1";
 import { CreateTask } from "./create-task.js?v=1";
 import { TaskBoard } from "./task-board.js?v=1";
 import { SourceTrail, readSource } from "./memory-lineage.js?v=3";
 import { AuditTrail } from "./memory-audit.js?v=1";
-import { MemoryTags } from "./memory-tags.js?v=1";
+import { MemoryTags } from "./memory-tags.js?v=2";
 import { ForgetReview, useForget } from "./memory-forget.js?v=1";
 import { fetchGraph } from "./api.js?v=1";
 import {
@@ -60,6 +60,11 @@ function graphSnapshot(payload, drill) {
       typeof n.domain !== "string" ||
       (drill && n.domain !== drill) ||
       typeof n.agent !== "string" ||
+      (n.agent_label != null && typeof n.agent_label !== "string") ||
+      (n.agent_is_root != null && typeof n.agent_is_root !== "boolean") ||
+      (n.memory_type != null && typeof n.memory_type !== "string") ||
+      (n.tags != null && (!Array.isArray(n.tags) ||
+        !n.tags.every(tag => typeof tag === "string"))) ||
       n.status !== "committed"
     )
       throw Error("Invalid record");
@@ -625,7 +630,6 @@ function Workspace({
       if (!next || JSON.stringify(next) !== JSON.stringify(request.record))
         setRequest(null);
     }
-    if (tour === "quick" && (missingStart || !active)) setTour(null);
     if (missingStart) setPlay(false);
     // Keep empty hours selected: dropping the final hour would silently
     // switch the investigator to all dates when a record leaves the window.
@@ -953,6 +957,7 @@ function Workspace({
     ${
       tour &&
       html`<${ExplorerTour}
+        recordId=${active?.id}
         practice=${tour === "practice"}
         startPractice=${() => setTour("practice")}
         empty=${!entries.length}

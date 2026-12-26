@@ -1,16 +1,16 @@
 import { test, expect } from "@playwright/test";
 import { graph } from "../web/testdata/explorer-scene.mjs";
 
-async function open(page, hash, onboarding, check) {
-  await page.addInitScript(() => {
-    localStorage.setItem("sage-help-dismissed", "1");
+async function open(page, hash, onboarding, check, allowGuide = false) {
+  await page.addInitScript((allowGuide) => {
+    if (!allowGuide) localStorage.setItem("sage-help-dismissed", "1");
     window.homeMounts = 0;
     new MutationObserver((records) => {
       for (const record of records)
         for (const node of record.addedNodes)
           if (node.matches?.(".mrib")) window.homeMounts++;
     }).observe(document, { childList: true, subtree: true });
-  });
+  }, allowGuide);
   await page.route("**/*", (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname.startsWith("/ui/"))
@@ -76,29 +76,66 @@ test("compact Home and the first tour step leave their actions in view", async (
   await expect(page.locator(".mx-coach")).toContainText("2 of");
 });
 
+test("resizing Chain Activity leaves Home and Import usable at large text", async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await page.getByRole("button", { name: "Large text" }).click();
+  await page.locator(".chain-activity-toggle").click();
+  const splitter = page.getByRole("separator", { name: "Resize Chain Activity" });
+  const height = () => page.locator(".chain-activity-log").evaluate(el => el.clientHeight);
+  const initial = await height();
+  await splitter.press("ArrowDown");
+  await expect.poll(height).toBeGreaterThan(initial);
+  await splitter.press("ArrowUp");
+  await expect.poll(height).toBe(initial);
+
+  await page.setViewportSize({ width: 720, height: 520 });
+  const action = page.getByRole("button", { name: "Import memories", exact: true });
+  await expect(action).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Hide domain sources" }).click({ trial: true });
+  await action.click();
+  const imports = page.locator(".import-page");
+  await expect(imports).toBeVisible();
+  expect(await imports.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const instructions = imports.locator(".provider-card").filter({ hasText: "Grok" });
+  await instructions.scrollIntoViewIfNeeded();
+  expect(await instructions.evaluate(el => {
+    const { left, right } = el.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth;
+  })).toBe(true);
+});
+
+// The navigation element stays in the DOM while a parent makes it inert.
+// Check actual focusability rather than the presence of a role in markup.
+async function sidebarAcceptsFocus(page) {
+  return page.locator("nav[aria-label='Dashboard'] button").first().evaluate((button) => {
+    button.focus({ preventScroll: true });
+    return document.activeElement === button;
+  });
+}
+
 test("closing the AI tool chooser preserves setup, then unlocks Home and Explorer", async ({ page }) => {
   await open(page, "", (r) => r.fulfill({ json: { done: false } }));
   const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
   const main = page.locator("main.main-content");
-  const nav = page.locator("nav[aria-label='Dashboard']");
   await button(/Start my own SAGE/).click();
   await button("Skip this step").click();
   await button("Connect an AI tool").click();
   await expect(button("Close AI tool setup")).toBeVisible();
   await expect(main).toHaveJSProperty("inert", true);
-  await expect(nav).toHaveJSProperty("inert", true);
+  expect(await sidebarAcceptsFocus(page)).toBe(false);
   expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
   await button("Close AI tool setup").click();
   await expect(button("Next")).toBeVisible();
   await expect(page.getByRole("dialog")).toBeFocused();
   await expect(main).toHaveJSProperty("inert", true);
-  await expect(nav).toHaveJSProperty("inert", true);
+  expect(await sidebarAcceptsFocus(page)).toBe(false);
   await button("Next").click();
   await button("Continue").click();
   await button("Continue").click();
   await button("Finish").click();
   await expect(main).toHaveJSProperty("inert", false);
-  await expect(nav).toHaveJSProperty("inert", false);
+  expect(await sidebarAcceptsFocus(page)).toBe(true);
   expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
   await button("Try v12").click();
   await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
@@ -332,6 +369,94 @@ test("compact Explorer preserves the reading across navigation, size and theme c
   await expect(button("Large text")).toHaveAttribute("aria-pressed", "true");
   await expect(record).toHaveText("Independent review");
 });
+
+test("resizing an active chooser cannot expose the replacement sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const trigger = page.getByRole("button", { name: "Connect agent", exact: true }).first();
+  await trigger.press("Enter");
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await expect(page.locator(".mx-nav")).toHaveCount(0);
+  expect(await sidebarAcceptsFocus(page)).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  expect(await sidebarAcceptsFocus(page)).toBe(true);
+});
+
+test("compact navigation and history keep enlarged Settings controls on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const menu = button("Menu");
+  await button("Large text").click();
+  await menu.press("Enter");
+  await page.getByRole("button", { name: /^Settings -/ }).press("Enter");
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+  const settings = page.locator(".settings-page");
+  for (const width of [720, 320]) {
+    await page.setViewportSize({ width, height: 520 });
+    for (const tab of await settings.locator(".settings-tab").all()) {
+      await tab.press("Enter");
+      await expect(tab).toHaveAttribute("aria-pressed", "true");
+      expect(await settings.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0)).toBe(true);
+    }
+  }
+  await page.goBack();
+  await expect(menu).toBeFocused();
+  await page.goForward();
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+});
+
+test("the returning guide and setup chooser give keyboard focus back to Settings", async ({ page }) => {
+  await open(page, "#/settings", (r) => r.fulfill({ json: { done: true } }), undefined, true);
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  await expect(button("Close guide")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+  await button("Maintenance").press("Enter");
+  await button("Run setup").press("Enter");
+  await button(/Review this SAGE/).press("Enter");
+  await button("Skip this step").press("Enter");
+  await button("Connect an AI tool").press("Enter");
+  await expect(button("Close AI tool setup")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button("Next")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button("Run setup")).toBeFocused();
+  await page.reload();
+  await expect(button("Maintenance")).toBeVisible();
+  await expect(page.locator(".help-overlay")).toHaveCount(0);
+  await button(/^Help -/).press("Enter");
+  await expect(button("Close guide")).toBeFocused();
+  await button("Got it").press("Enter");
+  await expect(button(/^Help -/)).toBeFocused();
+});
+
+for (const done of [false, true]) {
+  test(`late ${done ? "guide" : "setup"} cannot cover an active Connect agent dialog`, async ({ page }) => {
+    const pending = Promise.withResolvers();
+    const writes = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.url().endsWith("/settings/onboarding")) writes.push(r.url());
+    });
+    await open(page, "#/explore", (r) => pending.resolve(r), undefined, true);
+    const trigger = page.getByRole("button", { name: "Connect agent", exact: true }).first();
+    await trigger.press("Enter");
+    await expect(page.getByRole("dialog")).toBeFocused();
+    const response = page.waitForResponse("**/dashboard/settings/onboarding");
+    await (await pending.promise).fulfill({ json: { done } });
+    await (await response).finished();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(await page.evaluate(() => localStorage.getItem("sage-help-dismissed"))).toBeNull();
+  });
+}
 
 test("invalid preferences fall back and failed saves stay visible until resolved", async ({
   page,

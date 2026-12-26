@@ -819,28 +819,41 @@ export async function saveMemoryMode(mode) {
 
 // ─── Software Update API ───
 
-export async function checkForUpdate() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/check`, { cache: 'no-store' });
-    return res.json();
+// Apply only queues the job. Bound the acknowledgement (including its
+// response body), never the actual download, and never replay a POST.
+async function updateRequest(action, options = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), action === 'status' ? 5_000 : 30_000);
+    try {
+        const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/${action}`, {
+            cache: 'no-store', ...options, signal: controller.signal,
+        });
+        return await res.json();
+    } finally {
+        clearTimeout(timeout);
+    }
 }
 
-export async function fetchUpdateStatus() {
-	const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/status`, { cache: 'no-store' });
-	return res.json();
+export function checkForUpdate() {
+    return updateRequest('check');
 }
 
-export async function applyUpdate(downloadUrl, checksum) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/apply`, {
+export function fetchUpdateStatus() {
+    return updateRequest('status');
+}
+
+export function applyUpdate(downloadUrl, checksum) {
+    return updateRequest('apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ download_url: downloadUrl, checksum }),
     });
-    return res.json();
 }
 
-export async function restartServer() {
+export async function restartServer(signal) {
     const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/restart`, {
         method: 'POST',
+        signal,
     });
     return res.json();
 }

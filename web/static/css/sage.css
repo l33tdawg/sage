@@ -464,6 +464,7 @@ body {
     gap: 6px;
 }
 .health-dot {
+    flex: none;
     width: 6px;
     height: 6px;
     border-radius: 50%;
@@ -481,6 +482,27 @@ body {
 }
 .health-projection-warning span {
     color: var(--text-dim);
+}
+
+/* Wrap complete readings instead of squeezing the provider into a column. */
+@media (min-width: 561px) and (max-width: 1100px) {
+    .health-bar:not(.health-bar-unavailable) {
+        flex-wrap: wrap;
+        gap: 4px 16px;
+        padding-inline: 12px;
+    }
+    .health-bar:not(.health-bar-unavailable) .health-item {
+        max-width: 100%;
+        overflow-wrap: anywhere;
+    }
+    .health-sep { display: none; }
+    .top-bar h1 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (min-width: 561px) and (max-width: 900px) {
+    .top-bar { padding-inline: 12px; gap: 8px; }
+    .top-bar h1 { flex: 1; }
+    .top-bar .spacer { display: none; }
+    .zoom-large .top-bar .sage-version { display: none; }
 }
 
 /* Brain canvas */
@@ -1022,7 +1044,6 @@ body {
     white-space: nowrap;
 }
 .chain-activity-log {
-    min-height: 80px;
     box-sizing: border-box;
     overflow-y: auto;
     padding: 0 8px 8px;
@@ -1574,6 +1595,20 @@ body {
     margin-bottom: 20px;
     border-bottom: 1px solid var(--border);
     padding-bottom: 0;
+}
+/* The last settings buttons must not push the entire page sideways when
+   enlarged. Tasks uses the same button styles on a separate tab strip. */
+.settings-page .settings-tabs { flex-wrap: wrap; }
+.settings-page .settings-tab { flex-shrink: 0; }
+.settings-page .settings-tab-content { overflow-wrap: anywhere; }
+.settings-page .settings-section { min-width: 0; }
+.settings-page .settings-row { flex-wrap: wrap; gap: 6px; }
+.settings-page .settings-row > * { max-width: 100%; }
+.settings-copy-field { grid-template-columns: 180px minmax(0, 1fr) auto; }
+@media (max-width: 600px) {
+    .settings-page, .settings-page .settings-section { padding: 10px; }
+    .settings-page .settings-tab { padding: 8px 7px; }
+    .settings-copy-field { grid-template-columns: minmax(0, 1fr); }
 }
 .settings-tab {
     display: flex; align-items: center; gap: 6px;
@@ -2251,16 +2286,9 @@ body {
     align-items: center;
     gap: 16px;
 }
-.help-dismiss-check {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+.guide-reopen {
     font-size: 12px;
     color: var(--text-dim);
-    cursor: pointer;
-}
-.help-dismiss-check input[type="checkbox"] {
-    accent-color: var(--primary);
 }
 
 /* ─── Import Page ─── */
@@ -2296,7 +2324,7 @@ body {
 /* Provider cards grid */
 .provider-cards {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 14px;
     margin-bottom: 24px;
 }
@@ -2308,6 +2336,7 @@ body {
 }
 
 .provider-card {
+    overflow-wrap: anywhere;
     background: var(--bg-surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -6501,7 +6530,7 @@ input[type="range"]::-moz-range-thumb {
 }
 .brain-domain-section-head p {
     margin: 3px 0 0;
-    color: #6f84a6;
+    color: #a1b2cc;
     font-size: 10px;
     line-height: 1.35;
 }
@@ -6568,7 +6597,7 @@ input[type="range"]::-moz-range-thumb {
     align-items: flex-start;
     border-color: rgba(57, 208, 255, 0.14);
 }
-.brain-domain-row.paused { opacity: 0.72; }
+.brain-domain-row.paused { border-style: dashed; }
 .brain-domain-dot {
     width: 9px;
     height: 9px;
@@ -6641,6 +6670,17 @@ input[type="range"]::-moz-range-thumb {
     box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
 }
 :root[data-theme="light"] .brain-domain-head { border-color: #dbe3ec; }
+:root[data-theme="light"] .brain-domain-loading { color: #475569; }
+:root[data-theme="light"] .brain-domain-section-head :is(h2, h3) { color: #214f75; }
+:root[data-theme="light"] .brain-domain-section-head > span {
+    background: #d7eff7;
+    color: #07546a;
+}
+:root[data-theme="light"] .brain-domain-external { color: #07546a; }
+:root[data-theme="light"] .brain-projection-warning { background: #fff7e6; }
+:root[data-theme="light"] .brain-projection-warning strong,
+:root[data-theme="light"] .brain-projection-resolve { color: #7c390d; }
+:root[data-theme="light"] .brain-projection-warning span { color: #474034; }
 :root[data-theme="light"] .brain-domain-head strong,
 :root[data-theme="light"] .brain-domain-identity strong { color: #1e293b; }
 :root[data-theme="light"] .brain-domain-badge { color: #0c6d85; border-color: #b6d8e2; }
@@ -6721,6 +6761,14 @@ input[type="range"]::-moz-range-thumb {
     .mri-with-notice { gap: 10px; padding: 10px 10px 80px; }
     .mri-with-notice .empty-state { padding: 16px; }
     .mri-with-notice .empty-state-icon { width: 38px; height: 38px; }
+}
+@media (max-height: 640px) {
+    .mri-with-notice .empty-state { padding: 10px; gap: 4px; }
+    .mri-with-notice .empty-state-action { margin-top: 2px; }
+    .chain-activity.open ~ .mri-with-notice .empty-state-icon { display: none; }
+    .mri-with-notice .mrib .hud { gap: 5px; flex-wrap: nowrap; }
+    .mri-with-notice .mrib .hud .btn { padding-inline: 6px; }
+    .mri-with-notice .mrib .hud .sld input { width: 56px; }
 }
 @media (max-width: 680px) {
     .mri-with-notice {

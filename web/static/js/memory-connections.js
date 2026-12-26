@@ -7,16 +7,21 @@ import { SourceTrail } from "./memory-lineage.js?v=2";
 
 const html = window.html;
 const { useState, useRef, useEffect, useLayoutEffect } = preactHooks;
-async function read(path, signal) {
-  const response = await fetch("/v1/dashboard/" + path, {
-    signal,
-    cache: "no-store",
-  });
-  if (!response.ok) throw Error("Unavailable");
-  return response.json();
+async function read(path, controller) {
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch("/v1/dashboard/" + path, {
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    if (!response.ok) throw Error("Unavailable");
+    return await response.json();
+  } finally {
+    clearTimeout(timeout);
+  }
 }
-async function network(signal) {
-  const data = await read("network/synapses", signal);
+async function network(controller) {
+  const data = await read("network/synapses", controller);
   if (
     !Array.isArray(data.neurons) ||
     !Array.isArray(data.synapses) ||
@@ -47,7 +52,8 @@ function useAuthored(agent, versionKey, sse) {
   useEffect(() => {
     if (!agent) return;
     const controller = new AbortController();
-    read("memory/engrams?agent=" + encodeURIComponent(agent), controller.signal)
+    let disposed = false;
+    read("memory/engrams?agent=" + encodeURIComponent(agent), controller)
       .then((result) => {
         if (
           result.agent_id !== agent ||
@@ -66,9 +72,12 @@ function useAuthored(agent, versionKey, sse) {
         if (!controller.signal.aborted) set(result);
       })
       .catch(() => {
-        if (!controller.signal.aborted) set({ agent_id: agent, failed: true });
+        if (!disposed) set({ agent_id: agent, failed: true });
       });
-    return () => controller.abort();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }, [agent, version, versionKey]);
   useEffect(() => {
     if (!sse || !agent) return;
@@ -158,7 +167,7 @@ function Connections({
   const pendingTrail = useRef(resumePath);
   const [returnNotice, notify] = useState("");
   const [version, reload] = useState(0);
-  const [copy, status] = useState("Copy ID");
+  const [copy, status] = useState(null);
   useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
@@ -174,7 +183,7 @@ function Connections({
       const ctrl = new AbortController();
       pending = ctrl;
       try {
-        const next = await network(ctrl.signal);
+        const next = await network(ctrl);
         if (!disposed) set(next);
       } catch {
         if (!disposed) set(false);
@@ -248,7 +257,7 @@ function Connections({
     notify("");
     bridge(null);
     choose(next);
-    status("Copy ID");
+    if (!copy?.pending) status(null);
     dialog.current.scrollTop = 0;
     picker.current.focus({ preventScroll: true });
   }
@@ -273,16 +282,18 @@ function Connections({
         html`<div class="mx-agent-id">
           <b>${agent.label} · ${agent.role}</b><small>${id}</small>
           <button
+            disabled=${copy?.pending}
             onClick=${async () => {
+              status({ id, pending: true, label: "Copying…" });
               try {
                 await navigator.clipboard.writeText(id);
-                status("Copied");
+                status({ id, label: "Copied" });
               } catch {
-                status("Copy unavailable");
+                status({ id, label: "Copy unavailable" });
               }
             }}
           >
-            ${copy}
+            ${copy?.id === id ? copy.label : "Copy ID"}
           </button>
         </div>`
       }

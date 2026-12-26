@@ -11,12 +11,12 @@ import { TaskHandoff } from './task-handoff.js?v=1';
 import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
-import { ExplorerTour } from './memory-tour.js?v=3';
-import { MemoryExplorer } from './memory-explorer.js?v=13';
+import { ExplorerTour } from './memory-tour.js?v=4';
+import { MemoryExplorer } from './memory-explorer.js?v=14';
 import { Evidence, ExplorerLock, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
-import { MemoryTags } from './memory-tags.js?v=1';
+import { MemoryTags } from './memory-tags.js?v=2';
 import { TransferReview } from './memory-transfer.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
@@ -29,7 +29,7 @@ deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPre
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
 joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
-fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=4';
+fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=5';
 
 import { mountMriBrain } from './mri-brain.js';
 import {
@@ -299,6 +299,7 @@ function ConfirmationDialogHost() {
 // focus ownership. The dialog branch, not the whole app, stays interactive.
 function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false) {
     const dialogRef = useRef(null);
+    const opener = useRef(null);
     const closeRef = useRef(onRequestClose);
     closeRef.current = onRequestClose;
 
@@ -306,7 +307,11 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
         const dialog = dialogRef.current;
         if (!active || !dialog) return undefined;
 
-        const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        // A replacement chooser may temporarily deactivate this dialog. Keep
+        // its original opener until the background is actually interactive.
+        if (!opener.current?.isConnected)
+            opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const origin = opener.current;
         const overlay = dialog.parentElement;
         const app = document.getElementById('app');
         const targets = [];
@@ -373,7 +378,10 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
             cancelAnimationFrame(frame);
             document.removeEventListener('keydown', onKeyDown, true);
             unlock();
-            if (origin && origin.isConnected) origin.focus();
+            if (origin && origin.isConnected && !origin.closest('[inert]')) {
+                opener.current = null;
+                origin.focus();
+            }
         };
     }, [active, dialogOwnsOverlay]);
 
@@ -5156,6 +5164,13 @@ function SynapticLedgerModal({ onClose }) {
 // Software Update Component
 // ============================================================================
 
+// The build string may include a commit or build date after the release.
+// Keep the prerelease identifier so users can distinguish a beta from stable.
+function displaySageVersion(raw) {
+    const version = String(raw || '').match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?/);
+    return version ? 'v' + version[0] : SAGE_VERSION;
+}
+
 const RESTART_SAFETY_RECHECK_MESSAGE = 'SAGE did not complete a verified restart. Check live restart safety, then try the coordinated restart again.';
 const INSTALLED_RESTART_SAFETY_MESSAGE = 'The update is installed. Check live restart safety before restarting SAGE.';
 const SAVED_CHANGE_RESTART_SAFETY_MESSAGE = 'The change is saved. Check live restart safety before restarting SAGE.';
@@ -5198,11 +5213,22 @@ async function restartAndWaitForNewBoot(expectedVersion = '', onProgress = null)
         reportProgress({ phase, remainingMs });
     };
     publishProgress('requesting', RESTART_WAIT_MS);
-    // Keep the visible countdown moving even while the restart request or a
-    // single health probe is still waiting for a network response.
-    const countdownTimer = setInterval(() => publishProgress(), 500);
+    // The POST, health probes and their response bodies share one deadline.
+    // Aborting a wait does not tell us whether the daemon accepted the restart.
+    const controller = new AbortController();
+    const { signal } = controller;
+    const expired = () => signal.aborted || Date.now() >= restartDeadline;
+    const timedOut = () => {
+        publishProgress('timeout', 0);
+        return { ok: false, message: RESTART_SAFETY_RECHECK_MESSAGE };
+    };
+    const countdownTimer = setInterval(() => {
+        if (expired()) controller.abort();
+        else publishProgress();
+    }, 500);
     try {
-        const restart = await restartServer();
+        const restart = await restartServer(signal);
+        if (expired()) return timedOut();
         if (!restart?.ok) {
             return { ok: false, manual: !!restart?.restart_required, message: restart?.message || restart?.error || 'SAGE could not begin a clean restart.' };
         }
@@ -5217,32 +5243,44 @@ async function restartAndWaitForNewBoot(expectedVersion = '', onProgress = null)
         // The daemon can spend up to three minutes draining in-flight signing,
         // followed by listener teardown and a verified final snapshot. A one-minute
         // browser timeout reports failure while the restart is still healthy.
-        while (Date.now() < restartDeadline) {
+        while (!expired()) {
             await new Promise(resolve => setTimeout(resolve, 500));
+            if (expired()) break;
             let listenerReachable = false;
             try {
-                const response = await fetch('/v1/dashboard/health', { cache: 'no-store' });
+                const response = await fetch('/v1/dashboard/health', { cache: 'no-store', signal });
                 if (response.ok) {
                     listenerReachable = true;
                     const health = await response.json();
+                    if (expired()) break;
                     if (requestedRestartIsReady(previousBootID, health, expectedVersion)) {
                         return { ok: true, health };
                     }
                 }
             } catch (_) {
                 // Expected while the old listener is down and the new process is starting.
+                if (expired()) break;
             }
             publishProgress(listenerReachable ? 'draining' : 'restarting');
         }
-        publishProgress('timeout', 0);
-        return { ok: false, message: RESTART_SAFETY_RECHECK_MESSAGE };
+        return timedOut();
+    } catch (error) {
+        if (expired()) return timedOut();
+        throw error;
     } finally {
         clearInterval(countdownTimer);
     }
 }
 
+const UPDATE_START_UNCONFIRMED = 'SAGE couldn’t confirm whether the update started. Check progress before trying again.';
+
 function SoftwareUpdate() {
     const [updateInfo, setUpdateInfo] = useState(null);
+    const [installError, setInstallError] = useState('');
+    const [unconfirmed, setUnconfirmed] = useState(false);
+    const installObserved = useRef(false);
+    const statusSequence = useRef(0);
+    const lastAppliedStatus = useRef(0);
     const [checking, setChecking] = useState(false);
     const [updating, setUpdating] = useState(false);
     const [error, setError] = useState(null);
@@ -5274,17 +5312,24 @@ function SoftwareUpdate() {
 	useEffect(() => {
 		let active = true;
 		const poll = async () => {
+			const request = ++statusSequence.current;
 			try {
 				const status = await fetchUpdateStatus();
-				if (!active) return;
+				if (!active || request < lastAppliedStatus.current || typeof status?.in_progress !== 'boolean') return;
+				lastAppliedStatus.current = request;
 				const state = status.state || {};
+				if (status.in_progress || state.status === 'error' || state.step === 'complete') {
+					installObserved.current = true;
+					setUnconfirmed(false);
+				}
+				setInstallError(state.status === 'error' ? state.message || 'Update failed' : '');
 				if (status.in_progress) setUpdating(true);
 				if (state.step === 'complete' && state.status === 'done') {
 					setInstalled(true); setUpdating(false); setCurrentStep(null);
 					setUpdateInfo(prev => mergeLiveUpdateRestartAdvice(prev, state));
 					setSteps(prev => [...prev.filter(s => s.step !== 'complete'), state]);
 				} else if (state.status === 'error') {
-					setError(state.message || 'Update failed'); setUpdating(false);
+					setUpdating(false);
 				} else if (status.in_progress && state.step && state.step !== 'idle') {
 					setCurrentStep(state);
 					setSteps(prev => {
@@ -5312,6 +5357,9 @@ function SoftwareUpdate() {
                 const data = outer.data || outer;
                 const { step, status, message } = data;
 
+                installObserved.current = true;
+                lastAppliedStatus.current = ++statusSequence.current;
+                setUnconfirmed(false);
                 if (step === 'complete' && status === 'done') {
                     setInstalled(true);
                     setUpdating(false);
@@ -5326,7 +5374,7 @@ function SoftwareUpdate() {
                 setCurrentStep({ step, status, message });
 
                 if (status === 'error') {
-                    setError(message);
+                    setInstallError(message);
                     setUpdating(false);
                     return;
                 }
@@ -5360,8 +5408,12 @@ function SoftwareUpdate() {
 			setError('This release does not include a verified checksum. Use the release page installer instead.');
 			return;
 		}
+        installObserved.current = false;
+        lastAppliedStatus.current = ++statusSequence.current;
+        setUnconfirmed(false);
         setUpdating(true);
         setError(null);
+        setInstallError('');
         setSteps([]);
         setCurrentStep(null);
         try {
@@ -5371,9 +5423,12 @@ function SoftwareUpdate() {
                 setUpdating(false);
             }
             // If ok, progress comes via SSE events
-        } catch (e) {
-            setError('Update failed: ' + e.message);
-            setUpdating(false);
+        } catch (_) {
+            // A progress event can arrive before the POST reply is lost.
+            if (!installObserved.current) {
+                setUnconfirmed(true);
+                setUpdating(false);
+            }
         }
     };
 
@@ -5416,6 +5471,9 @@ function SoftwareUpdate() {
         const labels = { queued: 'Prepare', download: 'Download', verify: 'Verify checksum', extract: 'Verify update', install: 'Install' };
         return labels[step] || step;
     };
+    const offer = buildUpdateBanner(updateInfo);
+    const needsInstaller = offer && !offer.restart_required && !offer.banner_can_install && !installed && !updating;
+    const installerLink = updateInfo?.release_url || (updateInfo?.in_app_update_supported === false && updateInfo?.download_url);
 
     return html`
         <div class="settings-section update-section">
@@ -5448,7 +5506,7 @@ function SoftwareUpdate() {
                 `}
             </div>
 
-            ${error && html`<div class="update-error">${error}</div>`}
+            ${(error || installError || unconfirmed) && html`<div class="update-error" role="alert">${error || installError || UPDATE_START_UNCONFIRMED}</div>`}
 
             ${restarting && html`
                 <div class="update-restart-progress">
@@ -5487,11 +5545,15 @@ function SoftwareUpdate() {
                 </div>
             `}
 
-			${updateInfo?.in_app_update_supported === false && (updateInfo?.update_available || (updateInfo?.restart_required && updateInfo?.in_app_restart_supported === false)) && html`
+			${(needsInstaller || (updateInfo?.restart_required && updateInfo?.in_app_restart_supported === false)) && html`
 				<div class="warning-banner" style="margin:12px 0;">
 					${updateInfo?.restart_required
 						? (updateInfo?.update_instructions || INSTALLED_RESTART_SAFETY_MESSAGE)
-						: (updateInfo?.update_instructions || 'Download the signed release, fully quit SAGE, install it, then open SAGE again.')}
+						: updateInfo.in_app_update_supported === false
+							? (updateInfo.update_instructions || 'Use the signed installer for your platform.')
+							: !updateInfo.download_url
+								? 'No in-app installer is available for this platform. Check the release page for supported systems.'
+								: 'This installer has no verified checksum. Use the release page for manual installation.'}
 				</div>
 			`}
 
@@ -5514,15 +5576,15 @@ function SoftwareUpdate() {
                     </button>
                 `}
 
-                ${updateInfo?.update_available && !updateInfo?.restart_required && !installed && !updating && updateInfo?.in_app_update_supported !== false && html`
+                ${offer?.banner_can_install && !installed && !updating && html`
                     <button class="btn btn-primary" onClick=${doUpdate}>
                         Update Now
                     </button>
                 `}
 
-				${updateInfo?.in_app_update_supported === false && (updateInfo?.download_url || updateInfo?.release_url) && updateInfo?.update_available && !updateInfo?.restart_required && html`
-					<a class="btn btn-primary" href="${updateInfo.download_url || updateInfo.release_url}" target="_blank" rel="noopener">
-						${updateInfo?.platform?.startsWith('darwin/') ? 'Download Signed DMG' : 'Download Signed Release'}
+				${needsInstaller && installerLink && html`
+					<a class="btn btn-primary" href="${installerLink}" target="_blank" rel="noopener">
+						${updateInfo.release_url ? 'Open release page' : 'Download signed installer'}
 					</a>
 				`}
 
@@ -7424,7 +7486,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${showEmbedSetup && html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); refreshEmb(); }} onDone=${() => { fetchHealth().then(setHealth).catch(() => {}); refreshEmb(); }} />`}
             <div class="settings-tabs">
                 ${tabs.map(t => html`
-                    <button class="settings-tab ${settingsTab === t.id ? 'active' : ''}"
+                    <button class="settings-tab ${settingsTab === t.id ? 'active' : ''}" aria-pressed=${settingsTab === t.id}
                             onClick=${() => setSettingsTab(t.id)} data-tooltip-title=${t.label} data-tooltip=${t.help}>
                         ${t.icon}
                         <span>${t.label}</span>
@@ -7729,7 +7791,10 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         <h2>Setup <${HelpTip} text="Re-run the first-run setup: semantic memory + connect an AI tool. Safe to run any time - nothing changes until you click through it." /></h2>
                         <div class="settings-row">
                             <span class="label">Run the setup wizard again</span>
-                            <button class="btn" onClick=${() => onRunSetup && onRunSetup()}>Run setup</button>
+                            <button class="btn" onClick=${e => {
+                                e.currentTarget.focus({ preventScroll: true });
+                                onRunSetup?.();
+                            }}>Run setup</button>
                         </div>
                     </div>
                     <div class="settings-section" style="margin-top:16px">
@@ -8245,7 +8310,36 @@ function TimelineBar({ selectedRanges, onSelectRange }) {
 function ChainActivityLog({ sse }) {
     const [open, setOpen] = useState(false);
     const [events, setEvents] = useState([]);
-    const [logHeight, setLogHeight] = useState(200);
+    const [requestedHeight, setLogHeight] = useState(200);
+    const [heightLimit, setHeightLimit] = useState(600);
+    const panel = useRef(null);
+    const logHeight = Math.min(requestedHeight, heightLimit);
+    const minHeight = 64;
+
+    // Reserve room for the page below the log, including at large text sizes.
+    // offsetTop and clientHeight share the panel's unzoomed coordinate system.
+    useLayoutEffect(() => {
+        if (!open) return;
+        const bar = panel.current;
+        const main = bar.parentElement;
+        const measure = () => {
+            const controls = bar.querySelector('.chain-activity-toggle').offsetHeight
+                + bar.querySelector('.chain-activity-resize-handle').offsetHeight + 1;
+            const room = main.clientHeight - bar.offsetTop - controls - 240;
+            setHeightLimit(Math.max(minHeight, Math.min(600, room)));
+        };
+        const sizes = new ResizeObserver(measure);
+        function observeHeader() {
+            sizes.disconnect();
+            sizes.observe(main);
+            for (let el = bar.previousElementSibling; el; el = el.previousElementSibling) sizes.observe(el);
+            measure();
+        }
+        const children = new MutationObserver(observeHeader);
+        children.observe(main, { childList: true });
+        observeHeader();
+        return () => { sizes.disconnect(); children.disconnect(); };
+    }, [open]);
     const [expandedEvent, setExpandedEvent] = useState(null);
     const maxEvents = 200;
 
@@ -8315,7 +8409,7 @@ function ChainActivityLog({ sse }) {
     }
 
     return html`
-        <div class="chain-activity ${open ? 'open' : ''}">
+        <div ref=${panel} class="chain-activity ${open ? 'open' : ''}">
             <button class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${open} title=${open ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
                 <svg width="12" height="12" viewBox="0 0 12 12" style="transform: rotate(${open ? '180' : '0'}deg); transition: transform 0.2s;">
                     <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/>
@@ -8383,11 +8477,13 @@ function ChainActivityLog({ sse }) {
                     })}
                 </div>
                 <div class="chain-activity-resize-handle" role="separator" aria-label="Resize Chain Activity" aria-orientation="horizontal" tabIndex="0"
+                     aria-valuemin=${minHeight} aria-valuemax=${heightLimit} aria-valuenow=${logHeight}
                      onMouseDown=${(e) => {
                          e.preventDefault();
                          e.stopPropagation();
                          const startY = e.clientY;
                          const startH = logHeight;
+                         const zoom = panel.current.getBoundingClientRect().height / panel.current.offsetHeight;
                          let lastHeight = startH;
                          let rafId = 0;
                          document.body.style.userSelect = 'none';
@@ -8395,7 +8491,7 @@ function ChainActivityLog({ sse }) {
                          function onMove(ev) {
                              ev.preventDefault();
                              const dy = ev.clientY - startY;
-                             const newH = Math.max(80, Math.min(600, startH + dy));
+                             const newH = Math.max(minHeight, Math.min(heightLimit, Math.round(startH + dy / zoom)));
                              if (newH !== lastHeight) {
                                  lastHeight = newH;
                                  cancelAnimationFrame(rafId);
@@ -8405,16 +8501,19 @@ function ChainActivityLog({ sse }) {
                          function onUp() {
                              document.removeEventListener('mousemove', onMove);
                              document.removeEventListener('mouseup', onUp);
+                             window.removeEventListener('blur', onUp);
                              document.body.style.userSelect = '';
                              document.body.style.cursor = '';
                              cancelAnimationFrame(rafId);
+                             if (lastHeight !== startH) setLogHeight(lastHeight);
                          }
                          document.addEventListener('mousemove', onMove);
                          document.addEventListener('mouseup', onUp);
+                         window.addEventListener('blur', onUp);
                      }} onKeyDown=${(e) => {
                          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
                          e.preventDefault();
-                         setLogHeight(h => Math.max(80, Math.min(600, h + (e.key === 'ArrowUp' ? 24 : -24))));
+                         setLogHeight(Math.max(minHeight, Math.min(heightLimit, logHeight + (e.key === 'ArrowUp' ? -24 : 24))));
                      }}></div>
             `}
         </div>
@@ -8539,7 +8638,6 @@ function HealthBar() {
 // ============================================================================
 
 function HelpOverlay({ onClose, initialSection, textSize }) {
-    const [dontShow, setDontShow] = useState(false);
     const [openSection, setOpenSection] = useState(initialSection || null);
     const guide = useRef(null);
     useLayoutEffect(() => {
@@ -8550,9 +8648,8 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
     }, []);
 
     function handleDismiss() {
-        if (dontShow) {
-            try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
-        }
+        // An explicitly opened guide also counts as a visit.
+        try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
         onClose();
     }
 
@@ -8826,11 +8923,7 @@ function HelpOverlay({ onClose, initialSection, textSize }) {
                     <div class="guide-section-content">${activeSection.content}</div>
                 </section>
                 <div class="help-footer">
-                    <label class="help-dismiss-check">
-                        <input type="checkbox" checked=${dontShow}
-                               onChange=${(e) => setDontShow(e.target.checked)} />
-                        Don't show again
-                    </label>
+                    <span class="guide-reopen">Reopen this guide from Help.</span>
                     <button class="btn" style="background: var(--primary); color: var(--on-accent); border-color: var(--primary); font-weight: 600;"
                             onClick=${handleDismiss}>Got it</button>
                 </div>
@@ -14457,7 +14550,7 @@ function ChatGPTCopyField({ label, value, sensitive, multiline }) {
     };
     const display = sensitive && !revealed ? '•'.repeat(Math.min(value.length, 24)) : value;
     return html`
-        <div style="display:grid;grid-template-columns:180px 1fr auto;gap:8px;align-items:${multiline ? 'start' : 'center'};margin-bottom:8px;">
+        <div class="settings-copy-field" style="display:grid;gap:8px;align-items:${multiline ? 'start' : 'center'};margin-bottom:8px;">
             <div style="font-size:12px;color:var(--text-dim);">${label}</div>
             ${multiline
                 ? html`<pre style="background:var(--bg-elev);padding:8px;border-radius:3px;font-size:12px;white-space:pre-wrap;word-break:break-word;margin:0;color:var(--text);">${display}</pre>`
@@ -16044,9 +16137,7 @@ function OverviewPage({ sse }) {
     // ---- section 1: chain health ----
     const CHAIN_IDLE_AFTER_MS = 30000;
     const chain = health?.chain || null;
-    // SAGE version for the node card — live build version from /health, trimmed to
-    // base semver (same source as the header badge), not the stale hardcoded const.
-    const sageVer = (m => m ? 'v' + m[0] : SAGE_VERSION)((health?.version || '').match(/\d+\.\d+\.\d+/));
+    const sageVer = displaySageVersion(health?.version);
     const blockElapsed = chain?.block_time ? Date.now() - new Date(chain.block_time).getTime() : null;
     const chainIdle = blockElapsed !== null && blockElapsed > CHAIN_IDLE_AFTER_MS;
     const ageS = blockElapsed !== null ? blockElapsed / 1000 : null;
@@ -16300,6 +16391,8 @@ function UpdateBanner({ onOpenUpdates }) {
     const [update, setUpdate] = useState(null);
     const [starting, setStarting] = useState(false);
     const [startError, setStartError] = useState('');
+    const [unconfirmed, setUnconfirmed] = useState(false);
+    const [progress, setProgress] = useState('');
 
     useEffect(() => {
         let active = true;
@@ -16323,12 +16416,25 @@ function UpdateBanner({ onOpenUpdates }) {
     // status and rebuild the banner from that live advice; never poll GitHub on
     // the signer-fence cadence.
     useEffect(() => {
+        // Discard polls from a previous attempt while the POST is pending.
+        // Its acknowledgement starts a fresh status read, not a second install.
+        if (starting) return;
         let active = true;
+        let lastApplied = 0;
+        let requested = 0;
         const syncRestartAdvice = async () => {
+            const request = ++requested;
             try {
                 const status = await fetchUpdateStatus();
-                if (!active) return;
+                if (!active || request < lastApplied || typeof status?.in_progress !== 'boolean') return;
+                lastApplied = request;
                 const state = status?.state || {};
+                const failed = state.status === 'error';
+                const complete = state.step === 'complete' && state.status === 'done';
+                if (failed || complete || status.in_progress) setUnconfirmed(false);
+                setProgress(status.in_progress && !failed && !complete ? state.message || 'Installing update…' : '');
+                if (failed) setStartError(state.message || 'Update failed');
+                else if (complete || status.in_progress) setStartError('');
                 setUpdate(current => {
                     const merged = mergeLiveUpdateRestartAdvice(current, state);
                     return merged === current ? current : buildUpdateBanner(merged);
@@ -16338,7 +16444,7 @@ function UpdateBanner({ onOpenUpdates }) {
         syncRestartAdvice();
         const interval = setInterval(syncRestartAdvice, UPDATE_RESTART_ADVICE_POLL_MS);
         return () => { active = false; clearInterval(interval); };
-    }, []);
+    }, [starting]);
 
     if (!update) return null;
 
@@ -16347,7 +16453,8 @@ function UpdateBanner({ onOpenUpdates }) {
         setUpdate(null);
     };
     const runPrimaryAction = async () => {
-        if (!update.banner_can_install) {
+        if (starting) return;
+        if (progress || unconfirmed || !update.banner_can_install) {
             onOpenUpdates();
             return;
         }
@@ -16355,10 +16462,15 @@ function UpdateBanner({ onOpenUpdates }) {
         setStartError('');
         try {
             const result = await applyUpdate(update.download_url, update.checksum);
-            if (!result.ok) throw new Error(result.error || 'Update failed to start');
+            if (!result.ok) {
+                setStartError(result.error || 'Update failed to start');
+                return;
+            }
+            setProgress(result.message || 'Update queued…');
             onOpenUpdates();
-        } catch (error) {
-            setStartError(error.message || 'Update failed to start');
+        } catch (_) {
+            setUnconfirmed(true);
+        } finally {
             setStarting(false);
         }
     };
@@ -16366,15 +16478,15 @@ function UpdateBanner({ onOpenUpdates }) {
         <div class="release-update-banner" role="status" aria-live="polite">
             <div class="release-update-icon" aria-hidden="true">↑</div>
             <div class="release-update-copy">
-                <strong>${update.banner_title}</strong>
-                <span>${startError || update.banner_message}</span>
+                <strong>${progress ? 'SAGE update in progress' : update.banner_title}</strong>
+                <span>${progress || startError || (unconfirmed ? UPDATE_START_UNCONFIRMED : update.banner_message)}</span>
             </div>
             <div class="release-update-actions">
                 ${update.release_url && !update.restart_required && html`
                     <a href=${update.release_url} target="_blank" rel="noopener">Release notes</a>
                 `}
                 <button class="btn btn-primary release-update-button" onClick=${runPrimaryAction} disabled=${starting}>
-                    ${starting ? 'Starting...' : update.banner_action}
+                    ${starting ? 'Starting...' : progress ? 'View progress' : unconfirmed ? 'Check progress' : startError && update.banner_can_install ? 'Try again' : update.banner_action}
                 </button>
                 <button class="release-update-dismiss" onClick=${dismiss} aria-label="Remind me about this update next time" title="Remind me next time">×</button>
             </div>
@@ -16438,6 +16550,21 @@ function App() {
     // null while checking, false when dismissed, 'first' or 'review' while open.
     // Don't start a WebGL scene behind setup or a direct Explorer route.
     const [showOnboarding, setShowOnboarding] = useState(null);
+    // A route change or resize can remove the compact Menu button. Preserve
+    // active editors and returning dialog openers during those transitions.
+    const previousSurface = useRef(null);
+    const surface = authState !== 'ready' || showOnboarding === null ? null
+        : showHelp || showOnboarding ? 'overlay' : compactMenu ? 'compact' : page;
+    useLayoutEffect(() => {
+        const previous = previousSurface.current;
+        previousSurface.current = surface;
+        if (!previous || !surface || surface === 'overlay' ||
+            document.querySelector('dialog[open], [aria-modal="true"]')) return;
+        const active = document.activeElement;
+        if (active !== document.body && (previous === 'overlay' || !active?.matches('.sidebar-btn'))) return;
+        // Focusing a sidebar icon here would pin its tooltip over the new page.
+        document.querySelector('.top-bar .mx-menu, .top-bar h1')?.focus({ preventScroll: true });
+    }, [surface]);
     const manualSetup = useRef(false);
     const reviewSetup = () => {
         // A delayed first-run check must not replace or reopen this review.
@@ -16445,9 +16572,7 @@ function App() {
         setShowOnboarding('review');
     };
     const [settingsTabRequest, setSettingsTabRequest] = useState({ tab: null, nonce: 0 });
-    // Header badge version: prefer the running node's build version (from health)
-    // over the hardcoded product constant, trimmed to base semver, so it never
-    // goes stale the way the pinned SAGE_VERSION did.
+    // Use the same running build identifier in the badge and Overview.
     const [sageVersion, setSageVersion] = useState(SAGE_VERSION);
     useEffect(() => {
         let restartedVersion = '';
@@ -16465,8 +16590,7 @@ function App() {
     }, []);
     useEffect(() => {
         fetchHealth().then(h => {
-            const m = (h && h.version || '').match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?/);
-            if (m) setSageVersion('v' + m[0]);
+            setSageVersion(displaySageVersion(h?.version));
         }).catch(() => {});
     }, []);
     const [helpSection, setHelpSection] = useState(null);
@@ -16608,6 +16732,10 @@ function App() {
         // A slow or unavailable setup endpoint must not block Home. A late
         // response can still open setup; never close an already-open wizard.
         let cancelled = false;
+        // A late welcome screen must not cover an active chooser, menu or
+        // confirmation. Leave onboarding pending for the next visit.
+        const superseded = () => cancelled || manualSetup.current ||
+            document.querySelector('dialog[open], [aria-modal="true"]');
         const releaseHome = () => {
             if (!cancelled) setShowOnboarding(current => current ?? false);
         };
@@ -16615,7 +16743,7 @@ function App() {
         (async () => {
             try {
                 const ob = await fetchOnboarding();
-                if (cancelled || manualSetup.current) return;
+                if (superseded()) return;
                 if (!ob.done) {
                     // Tri-state freshness: null = stats unreadable this load.
                     // Only DECIDE (show wizard / mark done) on a positive
@@ -16626,7 +16754,7 @@ function App() {
                         const s = await fetchStats();
                         if (typeof s.total_memories === 'number') fresh = s.total_memories === 0;
                     } catch (e) {}
-                    if (cancelled || manualSetup.current || fresh === null) return;
+                    if (superseded() || fresh === null) return;
                     if (fresh) {
                         // The wizard replaces the guide auto-open on fresh nodes
                         // (its last step offers the guide instead). Latch done
@@ -16641,7 +16769,7 @@ function App() {
                     saveOnboarding(true).catch(() => {}); // lived-in node: never nag
                 }
             } catch (e) { /* endpoint missing (old binary): fall through to the guide */ }
-            if (cancelled || manualSetup.current) return;
+            if (superseded()) return;
             let dismissed = false;
             try { dismissed = localStorage.getItem('sage-help-dismissed') === '1'; } catch (e) {}
             if (dismissed) return;
@@ -16772,6 +16900,8 @@ function App() {
         navigate('settings');
     }
 
+    // Keep a stable wrapper around both navigation layouts. A dialog that
+    // locks the sidebar must keep it locked across viewport changes.
     const navigation = html`
         <nav aria-label="Dashboard" class=${page === 'explore' ? 'sidebar mx-sidebar' : 'sidebar'}>
             <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
@@ -16837,16 +16967,18 @@ function App() {
         <${ToastContainer} />
         <${ReembedBanner} />
         ${showOnboarding && html`<${OnboardingWizard} reviewing=${showOnboarding === 'review'} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
-        ${compactMenu ? html`
-            <dialog ref=${menuRef} class="mx-nav" aria-label="Navigation"
-                onClickCapture=${event => {
-                    const dialog = event.currentTarget;
-                    if (event.target === dialog || event.target.closest('button')) dialog.close();
-                }}>
-                <header>Navigation<button>Close menu</button></header>
-                ${navigation}
-            </dialog>
-        ` : navigation}
+        <div style="display:contents">
+            ${compactMenu ? html`
+                <dialog ref=${menuRef} class="mx-nav" aria-label="Navigation"
+                    onClickCapture=${event => {
+                        const dialog = event.currentTarget;
+                        if (event.target === dialog || event.target.closest('button')) dialog.close();
+                    }}>
+                    <header>Navigation<button>Close menu</button></header>
+                    ${navigation}
+                </dialog>
+            ` : navigation}
+        </div>
         <main class="main-content zoom-${textSize}">
             <div class="top-bar">
                 ${compactMenu && html`<button class="mx-menu" aria-haspopup="dialog" onClick=${event => {
@@ -16854,7 +16986,7 @@ function App() {
                     menuRef.current.showModal();
                     menuRef.current.scrollTop = 0;
                 }}>Menu</button>`}
-                <h1 aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
+                <h1 tabindex="-1" aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
                 ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch" onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}
                 ${isEncrypted && html`

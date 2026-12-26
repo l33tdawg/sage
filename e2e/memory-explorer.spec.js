@@ -77,6 +77,27 @@ test("only visible recorded links survive search, playback and refresh", async (
   await expect(page.locator("canvas,aside,.mx-list")).toHaveCount(0);
 });
 
+test("malformed search metadata clears stale results and allows retry on older records", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await open(page);
+  let metadata;
+  await page.route("**/memory/graph?**", route => route.fulfill({
+    json: { ...graph, nodes: [{ ...graph.nodes[3], ...metadata }] },
+  }));
+  for (const invalid of [{ tags: {} }, { tags: "review" }, { memory_type: 4 }]) {
+    metadata = invalid;
+    await page.getByText("Refresh", { exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText("Couldn’t load memories");
+    await expect(page.locator("aside,.mx-list")).toHaveCount(0);
+    metadata = { tags: null, memory_type: null };
+    await page.getByText("Try again", { exact: true }).click();
+    await page.getByLabel("Search loaded memories").fill("Decision");
+    await expect(page.locator("aside blockquote")).toContainText("approved");
+  }
+  expect(errors).toEqual([]);
+});
+
 test("keyboard camera settles, reduced motion responds without inertia, and tour fits mobile", async ({
   page,
 }) => {
@@ -3007,6 +3028,57 @@ test("connections separate peer direction, authorship and exact local message re
   await expect(page.locator("blockquote")).toContainText("Decision");
 });
 
+test("a delayed clipboard result cannot confirm the next agent's ID", async ({ page }) => {
+  await open(page);
+  await page.route("**/network/synapses", r => r.fulfill({ json: channels }));
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: id => new Promise(resolve => {
+          window.copyRequest = { id, resolve };
+        }),
+      },
+    });
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  const panel = page.locator(".mx-channels");
+  await panel.getByText("Copy ID").click();
+  await panel.locator(".mx-peer").click();
+  await expect(panel.locator(".mx-agent-id small")).toHaveText("Mira");
+  const copied = await page.evaluate(async () => {
+    window.copyRequest.resolve();
+    await new Promise(requestAnimationFrame);
+    return window.copyRequest.id;
+  });
+  expect(copied).toBe("Lin");
+  await expect(panel.locator(".mx-agent-id button")).toHaveText("Copy ID");
+});
+
+test("stalled connection and author lookups offer retries", async ({ page }) => {
+  await open(page);
+  await page.clock.install();
+  let network, author;
+  await page.route("**/network/synapses", r => {
+    if (network) return r.fulfill({ json: channels });
+    network = r;
+  });
+  await page.route("**/memory/engrams?**", r => {
+    if (author) return r.fulfill({ json: { agent_id: "Lin", engrams: [] } });
+    author = r;
+  });
+  await page.getByText("Agent connections", { exact: true }).click();
+  const panel = page.locator(".mx-channels");
+  await expect.poll(() => !!network).toBe(true);
+  await page.clock.fastForward(15500);
+  await panel.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => !!author).toBe(true);
+  await page.clock.fastForward(15500);
+  await panel.getByRole("button", { name: "Retry memories" }).click();
+  await expect(panel).toContainText("No authored memories returned.");
+  await network.abort();
+  await author.abort();
+});
+
 test("agent switches discard delayed authors, and revoked connections clear the panel", async ({
   page,
 }) => {
@@ -3187,9 +3259,7 @@ test("roster includes quiet identities, keeps directed traffic and opens exact I
   );
 });
 
-test("tag edits use verified content, preserve other tags and confirm saves by reading back", async ({
-  page,
-}) => {
+async function openTagFixture(page) {
   await open(page);
 
   const tagRecord = {
@@ -3211,6 +3281,47 @@ test("tag edits use verified content, preserve other tags and confirm saves by r
       },
     }),
   );
+  return tagRecord;
+}
+
+for (const stalled of ["save", "confirmation"]) {
+  test("stalled tag " + stalled + " allows a safe reload without a second write", async ({ page }) => {
+    await openTagFixture(page);
+    await page.clock.install();
+    let writes = 0, blocked;
+    await page.route("**/dashboard/memory/3/tags", (route) => {
+      const save = route.request().method() === "PUT";
+      if (save) writes++;
+      if (writes && !blocked && save === (stalled === "save")) {
+        blocked = route;
+        return;
+      }
+      return route.fulfill({ json: {
+        memory_id: "3", status: "updated", tags: writes ? [] : ["review"],
+      } });
+    });
+    await page.getByRole("button", { name: "Edit tags" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Remove tag review" }).click();
+    await dialog.getByRole("button", { name: "Save tags" }).click();
+    await expect.poll(() => !!blocked).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await page.clock.fastForward(20500);
+    await expect(dialog.getByRole("alert")).toContainText("Could not confirm");
+    await blocked.abort();
+    await dialog.getByText("Reload tags").click();
+    await expect(dialog.getByText("No tags")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toBe(1);
+  });
+}
+
+test("tag edits use verified content, preserve other tags and confirm saves by reading back", async ({
+  page,
+}) => {
+  const tagRecord = await openTagFixture(page);
   let tags = ["review", "navigation"];
 
   let mode = "save";
@@ -3266,28 +3377,8 @@ test("tag edits use verified content, preserve other tags and confirm saves by r
 test("mismatched tag responses never become an empty editable list", async ({
   page,
 }) => {
-  await open(page);
-
-  const tagRecord = {
-    id: "3",
-    domain: "Design",
-    author: "Lin",
-    status: "committed",
-    content: "Keep messages accessible from the task board.",
-    content_hash: "a".repeat(64),
-  };
-  await page.route("**/dashboard/memory/3/lineage", (route) =>
-    route.fulfill({
-      json: {
-        chain_id: "local",
-        record: tagRecord,
-        sources: [],
-        derivatives: [],
-        signers: [],
-      },
-    }),
-  );
-  let tags = ["review", "navigation"];
+  await openTagFixture(page);
+  const tags = ["review", "navigation"];
 
   await page.route("**/dashboard/memory/3/tags", (route) =>
     route.fulfill({ json: { memory_id: "other", tags } }),
@@ -10556,6 +10647,40 @@ for (const live of [false, true]) {
     },
   );
 }
+
+test("a Quick tour action cannot switch silently to a replacement memory", async ({ page }) => {
+  let snapshot = graph;
+  const send = await liveShell(page, r => r.fulfill({ json: snapshot }));
+  const start = page.getByRole("button", { name: "Quick tour" });
+  await start.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Next", { exact: true }).click();
+  await expect(dialog.getByText(/Open source trail/)).toBeVisible();
+  snapshot = { ...graph, nodes: graph.nodes.slice(0, 3) };
+  await send("remember");
+  await expect(page.locator("aside blockquote")).toHaveText("Unrelated note");
+  await expect(dialog).toHaveCount(0);
+  await expect(start).toBeFocused();
+});
+
+test("sharing practice survives a live refresh with no search matches", async ({ page }) => {
+  let refresh = false;
+  const send = await liveShell(page, r => r.fulfill({
+    json: refresh ? { ...graph, nodes: graph.nodes.slice(0, 3) } : graph,
+  }));
+  await page.getByLabel("Search loaded memories").fill("no such record");
+  await page.getByRole("button", { name: "Quick tour" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Practice sharing safely" }).click();
+  await dialog.getByRole("button", { name: "Iris · Notes" }).click();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  const project = dialog.getByRole("checkbox", { name: "Block Sam · Project" });
+  await project.check();
+  refresh = true;
+  await send("remember");
+  await expect(page.locator('[data-tour="scope"]')).toContainText("0 of 3 loaded");
+  await expect(project).toBeChecked();
+});
 
 test("guided sharing practice keeps sample choices offline and explains overlapping access", async ({
   page,

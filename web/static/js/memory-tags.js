@@ -32,9 +32,13 @@ function MemoryTags({ record, close }) {
     [busy, setBusy] = useState(false);
   const { id } = record,
     url = `/v1/dashboard/memory/${encodeURIComponent(id)}/tags`;
-  async function load() {
+  function beginRequest() {
     controller.current?.abort();
     const c = (controller.current = new AbortController());
+    return { c, timeout: setTimeout(() => c.abort(), 20000) };
+  }
+  async function load() {
+    const { c, timeout } = beginRequest();
     setError("");
     setOriginal(null);
     setInput("");
@@ -52,10 +56,12 @@ function MemoryTags({ record, close }) {
       setOriginal({ data, current });
       setTags(current);
     } catch {
-      if (!c.signal.aborted)
+      if (controller.current === c)
         setError(
           "Could not verify this memory and its tags. Check access and try again.",
         );
+    } finally {
+      clearTimeout(timeout);
     }
   }
   useLayoutEffect(() => {
@@ -64,6 +70,7 @@ function MemoryTags({ record, close }) {
     load();
     return () => {
       controller.current.abort();
+      controller.current = null;
       el.close();
     };
   }, []);
@@ -72,7 +79,10 @@ function MemoryTags({ record, close }) {
     pending.current = true;
     setBusy(true);
     setNote("");
-    const { signal } = controller.current;
+    // Bound the whole save, including read-back: Close and Escape are
+    // unavailable until we know the result or can offer a safe reload.
+    const { c, timeout } = beginRequest();
+    const { signal } = c;
     try {
       changed.current = true;
       const res = await fetch(url, {
@@ -104,11 +114,12 @@ function MemoryTags({ record, close }) {
       setTags(current);
       setNote("Tags saved.");
     } catch {
-      if (!signal.aborted)
+      if (controller.current === c)
         setError(
           "Could not confirm the save. Reload to check the current tags.",
         );
     } finally {
+      clearTimeout(timeout);
       pending.current = false;
       setBusy(false);
     }

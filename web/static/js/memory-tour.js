@@ -230,6 +230,12 @@ function ExplorerTour(props) {
   const practicing = sharing || props.practice;
   const step = practicing ? null : steps[i];
   const action = useRef(null);
+  // Live refreshes can replace the record behind a tour action. A tour
+  // started without a selection is valid, and practice uses only samples.
+  const initialRecord = useRef(props.recordId);
+  useLayoutEffect(() => {
+    if (!practicing && initialRecord.current !== props.recordId) props.close();
+  }, [props.recordId]);
   useLayoutEffect(() => {
     const el = ref.current;
     const root = props.board?.current || el.closest(".memory-explorer");

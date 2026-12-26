@@ -1,0 +1,137 @@
+import { test, expect } from "@playwright/test";
+
+// Serve only local dashboard assets and synthetic API responses. Never call
+// the installed node, release service, updater or restart endpoint.
+async function updateFixture(page, release = {}) {
+  const info = {
+    current_version: "12.0.0-beta.17",
+    latest_version: "12.0.0",
+    update_available: true,
+    in_app_update_supported: true,
+    in_app_restart_supported: true,
+    release_url: "https://releases.test/v12",
+    download_url: "https://releases.test/package.dmg",
+    checksum: "a".repeat(64),
+    ...release,
+  };
+  const firstPost = Promise.withResolvers();
+  const fixture = {
+    posts: [],
+    status: { in_progress: false, state: {} },
+    firstPost: firstPost.promise,
+    start: () => {
+      fixture.status = { in_progress: true, state: {
+        step: "download", status: "active", message: "Downloading the update",
+      } };
+    },
+  };
+  await page.addInitScript(() => localStorage.setItem("sage-help-dismissed", "1"));
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== "http://update.test") return route.abort();
+    const json = (value) => route.fulfill({ json: value });
+    if (url.pathname.startsWith("/ui/"))
+      return route.fulfill({ path: "web/static/" + (url.pathname.slice(4) || "index.html") });
+    switch (url.pathname) {
+      case "/v1/dashboard/auth/check": return json({ auth_required: false, authenticated: true });
+      case "/v1/dashboard/settings/onboarding": return json({ done: true });
+      case "/v1/dashboard/health": return json({ version: "SAGE v12.0.0-beta.17 (fixture)" });
+      case "/v1/dashboard/settings/update/check": return json(info);
+      case "/v1/dashboard/settings/update/status": return json(fixture.status);
+      case "/v1/dashboard/settings/update/apply":
+        fixture.posts.push(request.postDataJSON());
+        if (fixture.posts.length === 1) return firstPost.resolve(route);
+        fixture.start();
+        return json({ ok: true, status: "started" });
+      default: return route.abort();
+    }
+  });
+  await page.goto("http://update.test/ui/#/overview", { waitUntil: "domcontentloaded" });
+  return fixture;
+}
+
+test("update banner tracks the install through progress, failure, retry and restart advice", async ({ page }) => {
+  const fixture = await updateFixture(page);
+  await expect(page.locator(".sage-version")).toHaveText("v12.0.0-beta.17");
+  await expect(page.locator(".settings-page").getByText("v12.0.0-beta.17", { exact: true })).toBeVisible();
+  const banner = page.locator(".release-update-banner");
+  const action = banner.locator(".release-update-button");
+  const panel = page.locator(".update-section");
+  await expect(action).toHaveText("Download & Install");
+  await action.click();
+  const pending = await fixture.firstPost;
+  await expect(action).toBeDisabled();
+  await expect(action).toHaveText("Starting...");
+  fixture.start();
+  await pending.fulfill({ json: { ok: true, status: "started" } });
+  await expect(action).toHaveText("View progress");
+  await expect(panel).toContainText("Downloading the update");
+  await page.getByRole("button", { name: "Maintenance", exact: true }).click();
+  await action.click();
+  await expect(panel).toContainText("Downloading the update");
+  expect(fixture.posts).toHaveLength(1);
+
+  fixture.status = { in_progress: false, state: {
+    step: "verify", status: "error", message: "Checksum mismatch",
+  } };
+  await expect(action).toHaveText("Try again");
+  await expect(banner).toContainText("Checksum mismatch");
+  await expect(panel).toContainText("Checksum mismatch");
+  await action.click();
+  await expect(action).toHaveText("View progress");
+  await expect(panel).not.toContainText("Checksum mismatch");
+  fixture.status = { in_progress: false, state: {
+    step: "complete", status: "done", message: "Update installed — check restart safety",
+  } };
+  await expect(action).toHaveText("Restart options");
+  await expect(banner).toContainText("check restart safety");
+  await action.click();
+  await expect(panel.getByRole("button", { name: "Restart to Apply" })).toBeEnabled();
+  expect(fixture.posts).toHaveLength(2);
+});
+
+test("a lost install acknowledgement recovers progress without a second POST", async ({ page }) => {
+  await page.clock.install();
+  const fixture = await updateFixture(page);
+  const action = page.locator(".release-update-button");
+  await action.click();
+  await fixture.firstPost;
+  fixture.start();
+  await page.clock.fastForward(31_000);
+  await expect(action).toHaveText("View progress");
+  await action.click();
+  await expect(page.locator(".update-section")).toContainText("Downloading the update");
+  expect(fixture.posts).toHaveLength(1);
+});
+
+test("a lost reply without progress offers to check, not repeat the install", async ({ page }) => {
+  await page.clock.install();
+  const fixture = await updateFixture(page);
+  const action = page.locator(".release-update-button");
+  await action.click();
+  await fixture.firstPost;
+  await page.clock.fastForward(31_000);
+  await expect(action).toHaveText("Check progress");
+  await expect(page.locator(".release-update-banner")).toContainText("couldn’t confirm");
+  await action.click();
+  const panel = page.locator(".update-section");
+  await expect(panel).toBeVisible();
+  expect(fixture.posts).toHaveLength(1);
+});
+
+for (const [reason, release] of [
+  ["unsupported platform", { in_app_update_supported: false }],
+  ["missing checksum", { checksum: "" }],
+  ["missing installer", { download_url: "" }],
+]) {
+  test("Settings uses manual upgrade guidance for " + reason, async ({ page }) => {
+    const fixture = await updateFixture(page, release);
+    await page.getByRole("button", { name: "View update", exact: true }).click();
+    const panel = page.locator(".update-section");
+    await expect(panel.locator(".warning-banner")).toBeVisible();
+    await expect(panel.getByRole("link", { name: "Open release page" })).toHaveAttribute("href", "https://releases.test/v12");
+    await expect(panel.getByRole("button", { name: "Update Now" })).toHaveCount(0);
+    expect(fixture.posts).toEqual([]);
+  });
+}
