@@ -378,6 +378,27 @@ test("Home opens even if first-run status stalls", async ({ page }) => {
   await expect(page.locator(".mrib")).toHaveCount(0);
 });
 
+test("compact Explorer keeps Menu focus when navigation starts before the inspector jump", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  const row = page.locator(".mx-list button").filter({ hasText: "Independent review" });
+  // Move focus in the same frame as selection, before the inspector can run.
+  await row.evaluate(async (button) => {
+    button.focus();
+    button.click();
+    document.querySelector(".mx-menu").focus();
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(page.locator("aside blockquote")).toHaveText("Independent review");
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
+});
+
 test("compact Explorer preserves the reading across navigation, size and theme changes", async ({
   page,
 }) => {

@@ -12,7 +12,7 @@ import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
 import { AgentActivity } from './agent-activity.js?v=1';
 import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
 import { ExplorerTour } from './memory-tour.js?v=4';
-import { MemoryExplorer } from './memory-explorer.js?v=15';
+import { MemoryExplorer } from './memory-explorer.js?v=16';
 import { Evidence, ExplorerLock, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
 import { SourceTrail, readSource } from './memory-lineage.js?v=2';
 import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
@@ -16993,7 +16993,17 @@ function App() {
                     menuRef.current.showModal();
                     menuRef.current.scrollTop = 0;
                 }}>Menu</button>`}
-                <h1 tabindex="-1" aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
+                <h1 tabindex="-1" aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}
+                    onKeyDown=${event => {
+                        // WebKit may skip the view switch after setup returns focus here.
+                        if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey ||
+                            event.metaKey || event.defaultPrevented) return;
+                        const action = event.currentTarget.parentElement.querySelector('.mx-switch');
+                        if (action?.getClientRects().length) {
+                            event.preventDefault();
+                            action.focus();
+                        }
+                    }}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
                 ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch"
                     onBlur=${event => {

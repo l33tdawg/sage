@@ -189,6 +189,18 @@ function jump(ref) {
   ref.current?.scrollIntoView({ block: "start" });
 }
 
+// A selection can remove its own trigger. If the user already moved to a
+// different control, leave both focus and the scroll position there.
+function afterSelection(focus) {
+  const origin = document.activeElement;
+  requestAnimationFrame(() => {
+    if (document.hidden) return;
+    const active = document.activeElement;
+    if (active === origin || (!origin?.isConnected && active === document.body))
+      focus();
+  });
+}
+
 // Move focus independently of selection. Enter and Space retain native
 // button activation; modifiers and keys in other controls keep their defaults.
 function browseRows(event) {
@@ -278,7 +290,7 @@ function Inspector({
       inspect=${inspect}
       select=${(id) => {
         select(id);
-        requestAnimationFrame(() => jump(inspector));
+        afterSelection(() => jump(inspector));
       }}
     />`}
     <dl data-tour="author">
@@ -525,7 +537,7 @@ function Workspace({
     setHours(anchor.hours);
     setChosen(anchor.id);
     setAnchor(null);
-    requestAnimationFrame(() =>
+    afterSelection(() =>
       document.querySelector('.memory-explorer [data-tour="thread"]')?.focus(),
     );
   }
@@ -643,8 +655,10 @@ function Workspace({
     select(id);
     // On stacked layouts the inspector precedes the list and may be
     // hundreds of rows away. Keep map and link selection in place.
-    if (matchMedia("(max-width: 940px)").matches)
-      requestAnimationFrame(() => jump(inspector));
+    const stacked = matchMedia("(max-width: 940px)");
+    if (stacked.matches) afterSelection(() => {
+      if (stacked.matches) jump(inspector);
+    });
   }
   const domains = [
     ...new Set([...entries.map((n) => n.domain), domain].filter(Boolean)),
@@ -819,13 +833,7 @@ function Workspace({
                 >
               </div>
               <div class="mx-row">
-                <button
-                  onClick=${() => {
-                    select(nextArrival.id);
-                    if (matchMedia("(max-width: 940px)").matches)
-                      requestAnimationFrame(() => jump(inspector));
-                  }}
-                >
+                <button onClick=${() => selectRow(nextArrival.id)}>
                   ${arrivals.length > 1 ? "Review next" : "Review memory"}
                 </button>
                 <button
