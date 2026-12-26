@@ -189,7 +189,7 @@ def validate_negative_control(path: pathlib.Path) -> None:
 
 
 def validate_socket_samples(
-    socket_path: pathlib.Path, webkit_path: pathlib.Path
+    socket_path: pathlib.Path, webkit_path: pathlib.Path, before: dict, after: dict
 ) -> dict:
     webkit_pids = set()
     webkit_bundles = set()
@@ -207,6 +207,7 @@ def validate_socket_samples(
 
     seen = 0
     webkit_seen = 0
+    listeners = set()
     offenders = []
     for line in read_text_file(socket_path).splitlines():
         if not line.strip():
@@ -221,6 +222,9 @@ def validate_socket_samples(
         seen += 1
         if len(fields) > 1 and fields[1] in webkit_pids:
             webkit_seen += 1
+        # lsof -nP: COMMAND PID ... TCP 127.0.0.1:port (LISTEN)
+        if len(fields) >= 5 and fields[-3] == "TCP" and fields[-1] == "(LISTEN)":
+            listeners.add((fields[1], fields[-2]))
         for endpoint in name.split("->"):
             endpoint = endpoint.strip()
             if not endpoint or endpoint == "*:*":
@@ -238,6 +242,13 @@ def validate_socket_samples(
         not offenders,
         f"{socket_path}: observed {len(offenders)} disallowed non-loopback or default-port socket(s)",
     )
+    # Each ready daemon listens throughout its settle window. Intermediate
+    # repair restarts may add other PIDs; idle WebKit need not open a socket.
+    for phase, status in (("initial", before), ("restarted", after)):
+        require(
+            (str(status["pid"]), status["origin"].removeprefix("http://")) in listeners,
+            f"{socket_path}: missing {phase} daemon UI listener",
+        )
     return {
         "socket_observations": seen,
         "webkit_xpc_processes": len(webkit_pids),
@@ -626,7 +637,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         pack_runtime,
     )
     socket_summary = validate_socket_samples(
-        paths["socket_samples"], paths["webkit_processes"]
+        paths["socket_samples"], paths["webkit_processes"], before, after
     )
     if webkit_proxy_confinement:
         webkit_limit = (

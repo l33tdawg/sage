@@ -237,9 +237,10 @@ class OfflineQualificationTest(unittest.TestCase):
             "external TCP: EPERM\nDNS resolver socket: EPERM\n"
         )
         (self.root / "socket-samples.txt").write_text(
-            "sage-gui 300 user 3u IPv4 0x1 0t0 TCP 127.0.0.1:55002->127.0.0.1:55000 (ESTABLISHED)\n"
+            "sage-gui 100 user 3u IPv4 0x1 0t0 TCP 127.0.0.1:56619 (LISTEN)\n"
             "ollama 10 user 4u IPv4 0x2 0t0 TCP 127.0.0.1:55000 (LISTEN)\n"
             "SAGENet 301 user 5u IPv4 0x3 0t0 TCP 127.0.0.1:55003->127.0.0.1:55004 (ESTABLISHED)\n"
+            "sage-gui 200 user 6u IPv4 0x4 0t0 TCP 127.0.0.1:56619 (LISTEN)\n"
         )
         (self.root / "webkit-processes.txt").write_text(
             "301\tcom.apple.WebKit.Networking\tSAGE Networking\n"
@@ -299,7 +300,7 @@ class OfflineQualificationTest(unittest.TestCase):
         self.assertEqual(receipt["status"], "passed")
         self.assertEqual(receipt["version"], VERSION)
         self.assertEqual(receipt["arch"], ARCH)
-        self.assertEqual(receipt["checks"]["socket_observations"], 3)
+        self.assertEqual(receipt["checks"]["socket_observations"], 4)
         self.assertEqual(receipt["checks"]["webkit_xpc_processes"], 3)
         self.assertEqual(receipt["checks"]["webkit_socket_observations"], 1)
         self.assertEqual(receipt["checks"]["socket_offenders"], 0)
@@ -309,6 +310,29 @@ class OfflineQualificationTest(unittest.TestCase):
         self.assertEqual(receipt["checks"]["portable_backup"], portable_backup_fixture())
         self.assertEqual(len(receipt["evidence_files"]), 11)
         self.assertEqual(len(receipt["measurement_limits"]), 2)
+
+    def test_socket_evidence_covers_both_daemon_listeners(self) -> None:
+        path = self.root / "socket-samples.txt"
+        initial, model, webkit, final = path.read_text().splitlines(keepends=True)
+        for label, samples in (
+            ("unrelated", model + webkit),
+            ("missing initial", final),
+            ("wrong PID", initial + final.replace(" 200 ", " 1200 ")),
+            ("wrong port", initial + final.replace(":56619", ":56620")),
+            ("client only", initial + final.replace(":56619 (LISTEN)", ":55003->127.0.0.1:56619 (ESTABLISHED)")),
+        ):
+            with self.subTest(label=label):
+                path.write_text(samples)
+                code, output, receipt = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("daemon UI listener", output)
+                self.assertIsNone(receipt)
+
+        # Repairs may restart the daemon more than once; WebKit can be idle.
+        path.write_text(initial + final.replace(" 200 ", " 150 ") + final)
+        code, output, receipt = self.invoke()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(receipt["checks"]["webkit_socket_observations"], 0)
 
     def test_portable_backup_must_cover_this_complete_offline_fixture(self) -> None:
         path = self.root / "offline-workflow.json"

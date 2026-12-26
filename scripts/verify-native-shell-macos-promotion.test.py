@@ -378,9 +378,10 @@ def write_offline_fixture(
         "external TCP: EPERM\nDNS resolver socket: EPERM\n"
     )
     (root / "socket-samples.txt").write_text(
-        "sage-gui 300 user 3u IPv4 0x1 0t0 TCP 127.0.0.1:55002->127.0.0.1:55000 (ESTABLISHED)\n"
+        "sage-gui 100 user 3u IPv4 0x1 0t0 TCP 127.0.0.1:56619 (LISTEN)\n"
         "ollama 10 user 4u IPv4 0x2 0t0 TCP 127.0.0.1:55000 (LISTEN)\n"
         "SAGENet 301 user 5u IPv4 0x3 0t0 TCP 127.0.0.1:55003->127.0.0.1:55004 (ESTABLISHED)\n"
+        "sage-gui 200 user 6u IPv4 0x4 0t0 TCP 127.0.0.1:56619 (LISTEN)\n"
     )
     (root / "webkit-processes.txt").write_text(
         "301\tcom.apple.WebKit.Networking\tSAGE Networking\n"
@@ -1122,7 +1123,7 @@ class PromotionEvidenceTest(unittest.TestCase):
         )
         self.assertEqual(receipt["offline"]["arch"], "arm64")
         self.assertEqual(receipt["offline"]["socket_offenders"], 0)
-        self.assertEqual(receipt["offline"]["socket_observations"], 3)
+        self.assertEqual(receipt["offline"]["socket_observations"], 4)
         self.assertEqual(
             receipt["offline"]["shell_sha256"],
             self.evidence["arm64"]["shell_executable"]["sha256"],
