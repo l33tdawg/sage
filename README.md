@@ -56,8 +56,9 @@ and [Security FAQ](SECURITY_FAQ.md).
 
 ## Quick Start
 
-**v12.0.0 is in testing.** The public release is [v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8).
-If you're testing the Mac app, follow the [v11 to v12 upgrade steps](docs/UPGRADING.md#moving-from-v11-to-v12-on-mac).
+**v12.0.0-beta.4 is a Mac candidate in testing.** The stable release is [v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8).
+Use an isolated test Mac or account with sample data. This beta replaces the v11 app and opens the same SAGE home. Back up the stopped node before changing apps.
+Testing an approved build? Read [install and rollback instructions](docs/mac-beta.md) and select v12 in the [Mac connection guide](https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides).
 
 **Desktop:** [Download the latest release](https://github.com/l33tdawg/sage/releases/latest),
 open SAGE and complete setup in CEREBRUM. Choose your memory engine, connect an
@@ -104,7 +105,7 @@ docker run -d --name sage \
 ```
 
 For the published build, use `ghcr.io/l33tdawg/sage:11.26.8`.
-After v12 publication, pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0`.
+This Mac beta does not publish a Docker image. For a locally built image you can pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0-beta.4`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -147,11 +148,13 @@ not an unauthenticated MCP endpoint.
 
 ### Upgrading from an older version?
 
-**Upgrading an existing node — including the v10.x → v11 jump — is
-[docs/UPGRADING.md](docs/UPGRADING.md).** In the desktop app, accept the update:
-SAGE verifies canonical upgrade compatibility, captures a full recovery
-snapshot, installs, and restarts automatically. Headless and quorum operators
-have separate technical procedures in the guide.
+**For stable desktop updates within the same app layout**, use the in-app
+update when offered. For a v11 to v12 Mac upgrade or a newer Mac beta,
+use the verified signed DMG manually. In-app checks only look for stable releases.
+Keep the old app and a full backup of the stopped node before changing versions.
+
+See [the upgrade guide](docs/UPGRADING.md) for the v10 to v11 transition,
+headless or quorum upgrades and recovery steps.
 Your chain advances in place; a personal node climbs the consensus fork ladder by
 itself. Read the guide before a multi-admin chain crosses app-v23 — that
 activation re-derives administrator authority.
@@ -323,7 +326,7 @@ uses re-enrollment; historical memory authorship is preserved.
 <details>
 <summary>Release notes and the v12 candidate</summary>
 
-## What's New in v12.0.0 (candidate)
+## What's New in v12.0.0-beta.4 (candidate)
 
 SAGE opens CEREBRUM in its own Mac window. Pick a memory and choose
 **View source trail** to see who filed it and follow the sources they cited.
@@ -335,7 +338,7 @@ partial history and how to practice sharing without changing access.
 The native app targets Apple Silicon on macOS 26 or later. The first upgrade
 from the v11 tray app uses the signed DMG. Browser CEREBRUM remains available.
 This candidate keeps app-v30 as the automatic upgrade ceiling.
-Candidate versions: SDK 12.0.0. Container: `ghcr.io/l33tdawg/sage:12.0.0`.
+Source tree: SDK 12.0.0-beta.4. No SDK or container is distributed with this Mac beta.
 
 ## What's New in v11.26.8
 

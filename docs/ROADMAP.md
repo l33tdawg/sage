@@ -1,7 +1,7 @@
 # SAGE Roadmap
 
 **Status (December 26, 2026):** **v11.26.8 is the current release.**
-**v12.0.0 is the current release candidate.** The January 1, 2027 target
+**v12.0.0-beta.4 is the current release candidate.** The January 1, 2027 target
 depends on the [macOS release checks](#v12---product-roadmap-capstone).
 App-v30 is the automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
@@ -168,7 +168,7 @@ upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
 
-## v12.0.0 release candidate
+## v12.0.0-beta.4 release candidate
 
 The candidate combines the v11.26.8 fixes with the native macOS app and
 [CEREBRUM Explorer](../desktop/cerebrum-v12/README.md). Use the numeric
