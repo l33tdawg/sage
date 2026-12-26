@@ -16,10 +16,15 @@ Works with Claude Code, Codex, Cursor and other MCP-capable clients. Developers
 can integrate through the Python SDK or signed REST API. Recall depends on what
 is recorded, your configuration and the agent's use of its tools.
 
-[Download SAGE](https://github.com/l33tdawg/sage/releases/latest) ·
+[Download stable SAGE](https://github.com/l33tdawg/sage/releases/latest) ·
 [Get started](https://l33tdawg.github.io/sage/#get-started) ·
 [Connect your AI](https://l33tdawg.github.io/sage/connect.html) ·
 [Developer quickstart](https://l33tdawg.github.io/sage/#developers)
+
+**SAGE v12 for Mac is in testing.** The native app requires Apple Silicon and
+macOS 26 or later. Use stable v11 for new installs. Beta 2 can freeze after setup.
+Already testing v12? It opens the same data folder as v11. Stop the node and back it up before
+changing versions. Use the [v12 connection guide](https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides) for the new app path. [Report a beta issue](https://github.com/l33tdawg/sage/issues/new?template=mac-beta.yml).
 
 [Why SAGE](#why-sage) · [Quick Start](#quick-start) · [For Developers](#for-developers) · [Architecture](#architecture) ·
 [Capabilities](#current-capabilities) · [Dashboard](#cerebrum-dashboard) ·
@@ -143,11 +148,13 @@ not an unauthenticated MCP endpoint.
 
 ### Upgrading from an older version?
 
-**Upgrading an existing node — including the v10.x → v11 jump — is
-[docs/UPGRADING.md](docs/UPGRADING.md).** In the desktop app, accept the update:
-SAGE verifies canonical upgrade compatibility, captures a full recovery
-snapshot, installs, and restarts automatically. Headless and quorum operators
-have separate technical procedures in the guide.
+**For stable desktop updates within the same app layout**, use the in-app
+update when offered. For a v11 to v12 Mac upgrade or a newer Mac beta,
+use the verified signed DMG manually. In-app checks only look for stable releases.
+Keep the old app and a full backup of the stopped node before changing versions.
+
+See [the upgrade guide](docs/UPGRADING.md) for the v10 to v11 transition,
+headless or quorum upgrades and recovery steps.
 Your chain advances in place; a personal node climbs the consensus fork ladder by
 itself. Read the guide before a multi-admin chain crosses app-v23 — that
 activation re-derives administrator authority.
