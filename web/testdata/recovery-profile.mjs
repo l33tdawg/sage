@@ -151,30 +151,39 @@ function observe() {
 // Only injected by the temporary build when the runner opts in on its own
 // isolated loopback address. Exercise the real confirmation, not an API stub.
 async function restart() {
+  const reachable = (el) => {
+    if (!el || el.disabled) return false;
+    el.scrollIntoView({ block: "center" });
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return width && height &&
+      el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  };
   const click = async (selector, label) => {
     const deadline = performance.now() + 10000;
     while (performance.now() < deadline) {
       await new Promise((resume) => requestAnimationFrame(resume));
+      // First-run checks are asynchronous. Setup or the guide can arrive
+      // after Explorer reports ready, covering a control about to be clicked.
+      const close = document.querySelector(
+        '[aria-label="Close setup"], [aria-label="Close guide"]',
+      );
+      if (reachable(close)) {
+        close.click();
+        continue;
+      }
       const el = [...document.querySelectorAll(selector)].find(
         (node) => !node.disabled &&
           (node.getAttribute("aria-label") === label || node.textContent.trim() === label),
       );
-      if (!el) continue;
-      el.scrollIntoView({ block: "center" });
-      const box = el.getBoundingClientRect();
-      if (
-        el.contains(
-          document.elementFromPoint(
-            box.left + box.width / 2,
-            box.top + box.height / 2,
-          ),
-        )
-      ) {
+      if (reachable(el)) {
         el.click();
         return;
       }
     }
-    throw Error(label);
+    const modal = !!document.querySelector('dialog[open], [aria-modal="true"]');
+    const present = !!document.querySelector(selector);
+    throw Error(label + " " + innerWidth + "x" + innerHeight +
+      " present=" + present + " modal=" + modal);
   };
   // Use the dashboard's own navigation, including its history state, before
   // restarting. Setting the hash directly races the initial Explorer route.
