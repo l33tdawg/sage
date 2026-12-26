@@ -287,8 +287,23 @@ fn main() {
         // Calling AppHandle::exit from CloseRequested races that teardown and
         // can leave the installed Windows shell resident indefinitely. The
         // bundled daemon is a separate process and therefore keeps serving.
-        .run(context)
-        .expect("SAGE native shell runtime failed");
+        .build(context)
+        .expect("SAGE native shell runtime failed")
+        .run(|_app, _event| {
+            // Finder can reopen the existing process without launching another
+            // executable. Tao declines AppKit's default when no window is visible.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = _event
+                && _app
+                    .get_webview_window("main")
+                    .is_some_and(|window| matches!(window.is_minimized(), Ok(true)))
+            {
+                focus_main_window(_app);
+            }
+        });
 }
 
 #[cfg(target_os = "macos")]
