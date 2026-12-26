@@ -1,10 +1,10 @@
 // Build instrumentation only in a disposable copy of the native shell.
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 // Runs before the bundled recovery document or the daemon's embedded UI.
 // Only fixed milestones cross the window boundary, never page content.
-function observe() {
+function observe(startingMarker) {
   if (window !== top) return;
   const frame = () => new Promise((resume) => requestAnimationFrame(resume));
   const visible = (selector) => {
@@ -40,7 +40,7 @@ function observe() {
   const report = (name) => {
     reported = name;
     scheduleHeartbeat();
-    document.title = "PROFILE:" + name;
+    document.title = name === "starting" ? startingMarker : "PROFILE:" + name;
   };
   document.addEventListener("visibilitychange", () => {
     scheduleHeartbeat();
@@ -197,32 +197,111 @@ async function restart() {
 const dir = resolve(process.argv[2] || "");
 if (!/^\/private\/tmp\/sage-outage\.[\w-]+\/desktop\/sage-shell$/.test(dir))
   throw Error("Expected a disposable sage-outage checkout");
-const path = dir + "/src/main.rs";
-const source = await readFile(path, "utf8");
-const anchor = '.title("SAGE")';
-if (source.split(anchor).length !== 2 || source.includes("PROFILE:"))
-  throw Error("Expected a clean shell source");
-await writeFile(
-  path,
-  source.replace(
-    anchor,
-    () =>
-      anchor +
-      `
-  .initialization_script(r###"(${observe})();"###)
-  .on_document_title_changed(|window, title| {
+
+async function cleanSource(path) {
+  if ((await realpath(path)) !== path || (await stat(path)).nlink !== 1)
+    throw Error("Expected an unshared source in the disposable checkout");
+  const source = await readFile(path, "utf8");
+  if (source.includes("PROFILE:") || source.includes("profile_mark("))
+    throw Error("Expected clean shell sources");
+  return source;
+}
+
+function once(source, anchor, replacement) {
+  if (source.split(anchor).length !== 2)
+    throw Error("Missing or ambiguous profiling anchor: " + anchor);
+  return source.replace(anchor, () => replacement);
+}
+
+const mainPath = dir + "/src/main.rs";
+const networkPath = dir + "/src/webview_network.rs";
+let [main, network] = await Promise.all([
+  cleanSource(mainPath),
+  cleanSource(networkPath),
+]);
+
+// Only native code emits these clocks. They share an origin in main, not
+// the runner's pre-spawn origin. The WebKit compile is inside configuration.
+main = once(main, "fn main() {", `
+fn profile_mark(phase: &'static str) {
+    static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let us = CLOCK.get_or_init(Instant::now).elapsed().as_micros();
+    println!("QA_STAGE:{phase}:{us}");
+}
+
+fn main() {
+    profile_mark("main");`);
+for (const [anchor, before, after] of [
+  ["let context = tauri::generate_context!();", null, "context"],
+  ["app.set_menu(build_app_menu(app.handle())?)?;", null, "menu"],
+  ["let nav_session = Arc::clone(&session);", "supervisorReady"],
+  ["let confinement = webview_network::configuration()?;", "configuration", "confined"],
+  ["window.build()?;", "windowBuild", "windowBuilt"],
+]) {
+  const mark = (name) => name && `profile_mark("${name}");`;
+  const indent = main.slice(0, main.indexOf(anchor)).split("\n").at(-1);
+  const lines = [mark(before), anchor, mark(after)].filter(Boolean);
+  main = once(main, anchor, lines.join("\n" + indent));
+}
+const compile = "store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(";
+network = once(network, compile, 'crate::profile_mark("compile");\n        ' + compile);
+const compiled = "if let Some(result) = compiled.borrow_mut().take() {";
+network = once(network, compiled, compiled + '\n            crate::profile_mark("compiled");');
+
+// Do not fill a missing initial load with a later retry or dashboard page.
+const load = ".on_page_load(move |_, page| {";
+main = once(main, load, load + `
+                        let url = page.url();
+                        if bundled_asset_url(url) && matches!(url.path(), "/" | "/index.html")
+                            && url.fragment().is_none() && url.query().is_none() {
+                            if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
+                                profile_mark("documentStarted");
+                            } else {
+                                profile_mark("documentFinished");
+                            }
+                        }`);
+
+// A plain page title cannot forge the initial focused-help observation.
+// Only the injected observer knows this per-launch marker before reporting it.
+const builder = "let window = window::dashboard(webview_builder)";
+main = once(main, builder, `let starting_marker = format!("PROFILE:starting-{:016x}",
+                    getrandom::u64().expect("profile marker"));
+                ${builder}`);
+main = once(main, '.title("SAGE")', `.title("SAGE")
+  .initialization_script(r###"(${observe})("__STARTING__");"###.replace("__STARTING__", &starting_marker))
+  .on_document_title_changed(move |window, title| {
+      if title == starting_marker {
+          profile_mark("focusedHelp");
+          println!("PROFILE:starting");
+          return;
+      }
       if title == "PROFILE:explorer" && std::env::var("SAGE_RECOVERY_TEST").as_deref() == Ok("coordinated") {
           let address = std::env::var("REST_ADDR").unwrap();
           let url = window.url().unwrap();
           if address.starts_with("127.0.0.1:") && url.origin().ascii_serialization() == format!("http://{}",address) {
-              window.eval(r###"(${restart})().catch(e => document.title = 'PROFILE:failed ' + e.message);"###).unwrap();
+              window.eval(r###"(${restart})().catch(() => document.title = 'PROFILE:failed restart');"###).unwrap();
           }
       }
-      if title.starts_with("PROFILE:failed ") { println!("{}", title); }
-      if title.starts_with("PROFILE:heartbeat ") { println!("{}", title); }
+      if title.starts_with("PROFILE:heartbeat ") && title.len() <= 160 {
+          let Ok(beat) = serde_json::from_str::<serde_json::Value>(&title["PROFILE:heartbeat ".len()..])
+              else { return; };
+          if let (Some(state), Some(hidden), Some(visibility)) =
+              (beat["state"].as_str(), beat["hidden"].as_bool(), beat["visibility"].as_str()) {
+              if matches!(state, "unreported" | "starting" | "settings" | "slow-start" |
+                  "dashboard-delayed" | "locked" | "draining" | "failed" | "unavailable" |
+                  "retrying" | "exhausted" | "version-mismatch" | "incompatible" |
+                  "locked-vault" | "explorer" | "restored")
+                  && matches!(visibility, "visible" | "hidden" | "prerender") {
+                  println!("PROFILE:heartbeat {}", serde_json::json!({
+                      "state": state, "hidden": hidden, "visibility": visibility
+                  }));
+              }
+          }
+          return;
+      }
       match title.as_str() {
-          "PROFILE:settings" |
-          "PROFILE:starting" | "PROFILE:slow-start" | "PROFILE:dashboard-delayed" |
+          "PROFILE:settings" | "PROFILE:failed restart" |
+          "PROFILE:slow-start" | "PROFILE:dashboard-delayed" |
           "PROFILE:locked" | "PROFILE:draining" | "PROFILE:failed" |
           "PROFILE:unavailable" | "PROFILE:retrying" | "PROFILE:exhausted" |
           "PROFILE:version-mismatch" | "PROFILE:incompatible" |
@@ -230,6 +309,8 @@ await writeFile(
           "PROFILE:explorer" | "PROFILE:restored" => println!("{}", title),
           _ => (),
       }
-  })`,
-  ),
-);
+  })`);
+
+// Finish checking every anchor before writing either file.
+await writeFile(mainPath, main);
+await writeFile(networkPath, network);

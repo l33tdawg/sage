@@ -19,6 +19,43 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { controlStatus, observeReady } from "./atlas-startup.mjs";
 
+// Disposable-build diagnostics only. mainUs is relative to Rust main,
+// runnerUs to the existing pre-spawn clock. Neither measures presentation.
+function startupTrace() {
+  const missing = new Set([
+    "main", "context", "menu", "supervisorReady", "configuration",
+    "compile", "compiled", "confined", "windowBuild", "windowBuilt",
+    "documentStarted", "documentFinished", "focusedHelp",
+  ]);
+  const milestones = [];
+  let invalid = false;
+  return {
+    record(line, runnerUs) {
+      const match = /^QA_STAGE:([a-zA-Z]{1,20}):([0-9]{1,8})$/.exec(line);
+      const phase = match?.[1];
+      const mainUs = Number(match?.[2]);
+      const last = milestones.at(-1);
+      // The first load can overlap window creation. Require monotonic clocks,
+      // not a fixed order between the two independent callbacks.
+      if (
+        !missing.has(phase) ||
+        !Number.isSafeInteger(runnerUs) ||
+        runnerUs < 0 || runnerUs > 50_000_000 ||
+        mainUs > runnerUs ||
+        (last && (mainUs < last.mainUs || runnerUs < last.runnerUs))
+      ) {
+        invalid = true;
+        return;
+      }
+      missing.delete(phase);
+      milestones.push({ phase, mainUs, runnerUs });
+    },
+    snapshot() {
+      return { milestones, missing: [...missing], incomplete: invalid || missing.size > 0 };
+    },
+  };
+}
+
 const scenario = process.argv[3] || "automatic";
 const dockFirst = scenario === "dock-first";
 const shellFirst = scenario === "shell-first";
@@ -460,6 +497,7 @@ sock.close()`,
     await select("Start SAGE", dockFirst ? "Stop SAGE" : "Quit Dock App Only");
   };
   const measurements = {};
+  const startup = startupTrace();
   const signals = new Map(
     [
       "starting",
@@ -516,6 +554,10 @@ sock.close()`,
   phase = "launch-shell";
   const shell = launch(contents + "/MacOS/sage-shell", [], env);
   createInterface({ input: shell.stdout }).on("line", (line) => {
+    if (line.startsWith("QA_STAGE:")) {
+      startup.record(line, Math.round((performance.now() - start) * 1000));
+      return;
+    }
     if (line.startsWith("PROFILE:heartbeat ")) {
       heartbeatAt = performance.now();
       try {
@@ -523,12 +565,12 @@ sock.close()`,
         if (
           beat &&
           typeof beat === "object" &&
-          typeof beat.state === "string" &&
+          (beat.state === "unreported" || signals.has(beat.state)) &&
           typeof beat.hidden === "boolean" &&
           ["visible", "hidden", "prerender"].includes(beat.visibility)
         )
           heartbeat = {
-            state: beat.state.slice(0, 40),
+            state: beat.state,
             hidden: beat.hidden,
             visibility: beat.visibility,
           };
@@ -536,9 +578,11 @@ sock.close()`,
       return;
     }
     if (!line.startsWith("PROFILE:")) return;
+    if (line !== "PROFILE:failed restart" && !signals.has(line.slice(8))) return;
     last = line.slice(8);
     const time = performance.now();
     lastProfileAt = time;
+    if (profileStates.length === 64) profileStates.shift();
     profileStates.push({
       state: last,
       atMs: Math.ceil(time - start),
@@ -633,6 +677,7 @@ sock.close()`,
       phase,
       elapsedMs: Math.ceil(performance.now() - runStarted),
       lastProfile: last,
+      startup: startup.snapshot(),
       profileAgeMs: Math.ceil(performance.now() - lastProfileAt),
       profileStates,
       heartbeat:
@@ -896,6 +941,16 @@ sock.close()`,
   });
   measurements.launches =
     log.split("--- SAGE native shell daemon launch ---").length - 1;
+  // Keep the original stdout record and gates independent of this trace.
+  // Navigation can legitimately preempt the initial recovery document.
+  console.error(JSON.stringify({
+    scenario,
+    ...startup.snapshot(),
+    startingMs: measurements.startingMs,
+    interruptions: measurements.interruptions
+      .filter((row) => row.lossToHelpMs !== undefined)
+      .map(({ lossToHelpMs }) => ({ lossToHelpMs })),
+  }));
   console.log(JSON.stringify(measurements));
   const expectedLaunches = {
     "dock-first": 0,
