@@ -3,15 +3,20 @@
 const API_BASE = '';
 
 // Auth check — returns { auth_required, authenticated }
-export async function checkAuth() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/auth/check`);
+export async function checkAuth(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/auth/check`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error('dashboard authentication check failed');
-    return res.json();
+    const status = await res.json();
+    if (typeof status?.auth_required !== 'boolean' || typeof status.authenticated !== 'boolean') {
+        throw new Error('Incomplete dashboard status');
+    }
+    return status;
 }
 
 // Lock — invalidates session, returns to lock screen
-export async function lockSession() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/auth/lock`, { method: 'POST' });
+export async function lockSession(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/auth/lock`, { method: 'POST', signal });
+    if (!res.ok) throw new Error('Lock not confirmed');
     return res.json();
 }
 
@@ -53,9 +58,30 @@ export async function fetchMemories(params = {}) {
     return res.json();
 }
 
-export async function fetchGraph(limit = 500, status = '') {
+export async function fetchLineage(id, signal, message = false) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/lineage${message ? '?message=1' : ''}`, {cache: 'no-store', signal});
+    if (!res.ok) {
+        const error = new Error('Source trail unavailable');
+        error.lineageInactive = res.status === 503 && res.headers.get('Sage-Lineage') === 'inactive';
+        throw error;
+    }
+    return res.json();
+}
+
+export async function previewMemoryRead(id, request, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/read-preview`, {
+        method: 'POST', cache: 'no-store', signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+    });
+    if (!res.ok) throw new Error('Read preview unavailable');
+    return res.json();
+}
+
+export async function fetchGraph(limit = 500, status = '', signal, domain = '') {
     const q = status ? `?limit=${limit}&status=${encodeURIComponent(status)}` : `?limit=${limit}`;
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/graph${q}`);
+    const drill = domain ? '&domain=' + encodeURIComponent(domain) : '';
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/graph${q}${drill}`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error('memory graph is temporarily unavailable');
     return res.json();
 }
@@ -76,8 +102,8 @@ export async function fetchStats() {
     return res.json();
 }
 
-export async function fetchMemoryAdoptionProgress() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-progress`);
+export async function fetchMemoryAdoptionProgress(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-progress`, { signal, cache: "no-store" });
     if (!res.ok) throw new Error('automatic memory repair status is temporarily unavailable');
     return res.json();
 }
@@ -85,7 +111,7 @@ export async function fetchMemoryAdoptionProgress() {
 export async function fetchMemoryAdoptionInventory({ after = '', limit = 50 } = {}) {
     const query = new URLSearchParams({ limit: String(limit) });
     if (after) query.set('after', after);
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-inventory?${query}`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/adoption-inventory?${query}`, { cache: "no-store" });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(payload.error || 'historical memory inventory is temporarily unavailable');
     return payload;
@@ -99,7 +125,7 @@ async function postMemoryAdoptionResolution(path, body) {
     });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(payload.error || 'automatic memory repair could not be updated');
+        throw Object.assign(new Error(payload.error || 'automatic memory repair could not be updated'), { status: res.status });
     }
     return payload;
 }
@@ -133,6 +159,45 @@ export async function fetchHealth() {
     const res = await fetch(`${API_BASE}/v1/dashboard/health`);
     if (!res.ok) throw new Error('dashboard health is temporarily unavailable');
     return res.json();
+}
+
+async function postSignerFenceRecovery(path, body) {
+    const res = await fetch(`${API_BASE}${path}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const error = new Error(payload.error || `Signer recovery request failed (${res.status})`);
+        error.status = res.status;
+        error.detail = typeof payload.detail === 'string' ? payload.detail : '';
+        error.payload = payload;
+        throw error;
+    }
+    return payload;
+}
+
+// Operator recovery for a held signer fence. The node reads the proof or the
+// abandon preconditions itself; this client can only name the signer and the
+// operator's recorded reason.
+export async function liftSignerFence({ signer, reason = '' }) {
+    return postSignerFenceRecovery('/v1/dashboard/signer-fence/lift', { signer, reason });
+}
+
+export async function abandonSignerFence({
+    signer,
+    reason,
+    acknowledgePayloadLoss,
+    peerRedeliveryAcknowledged,
+}) {
+    return postSignerFenceRecovery('/v1/dashboard/signer-fence/abandon', {
+        signer,
+        reason,
+        acknowledge_payload_loss: acknowledgePayloadLoss === true,
+        peer_redelivery_acknowledged: peerRedeliveryAcknowledged === true,
+    });
 }
 
 export async function fetchValidators() {
@@ -223,7 +288,28 @@ export async function bulkUpdateMemories(ids, { domain, addTags } = {}) {
         body: JSON.stringify(body),
     });
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || res.statusText); }
-    return res.json();
+    const result = await res.json();
+    const { total, updated, changed, unchanged, failed_ids } = result;
+    const validCount = n => Number.isInteger(n) && n >= 0;
+    if (total !== ids.length || !validCount(updated) || updated > total ||
+        !['updated', 'partial'].includes(result.status)) {
+        throw Error('Could not confirm the update. Refresh and review the selected memories.');
+    }
+    // Earlier servers only counted accepted records, including existing tags.
+    if (changed === undefined && unchanged === undefined && failed_ids === undefined) {
+        return { ...result, tone: 'warning', message: `${updated} of ${total} accepted. Refresh to check changes.` };
+    }
+    if ((result.status === "partial") !== (updated < total) || !updated ||
+        !validCount(changed) || !validCount(unchanged) || changed + unchanged !== updated ||
+        !Array.isArray(failed_ids) || failed_ids.length !== total - updated ||
+        new Set(failed_ids).size !== failed_ids.length || failed_ids.some(id => !ids.includes(id))) {
+        throw Error('Could not confirm individual results. Refresh and review the selected memories.');
+    }
+    const summary = addTags?.length && !domain
+        ? `Tag “${addTags[0]}” · ${changed} added · ${unchanged} already tagged`
+        : `${changed} changed · ${unchanged} unchanged`;
+    return { ...result, tone: failed_ids.length ? 'warning' : 'success',
+        message: failed_ids.length ? summary + ` · ${failed_ids.length} not updated` : summary };
 }
 
 export async function sendPipelineNote(toAgent, payload, intent) {
@@ -261,7 +347,9 @@ export async function importPreview(file) {
         method: 'POST',
         body: form,
     });
-    return res.json();
+    const data = await res.json();
+    if (!res.ok && !data?.error) throw Error('Could not scan the file. Check the connection and try again.');
+    return data;
 }
 
 export async function importConfirm(importId) {
@@ -270,18 +358,20 @@ export async function importConfirm(importId) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ import_id: importId }),
     });
+    if (!res.ok) throw Object.assign(new Error('Import confirmation failed'), { status: res.status });
     return res.json();
 }
 
-export async function fetchCleanupSettings() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/cleanup`);
+export async function fetchCleanupSettings(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/settings/cleanup`, { signal, cache: 'no-store', redirect: 'error' });
     return cleanupResponse(res);
 }
 
 async function cleanupResponse(res) {
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `Cleanup request failed (${res.status})`);
-    return data;
+    if ([401, 403].includes(res.status)) throw new Error('Only the current local Root can review cleanup.');
+    if (res.status === 409) throw new Error('A cleanup is already active. Check its progress.');
+    if (!res.ok) throw new Error('Cleanup request failed (' + res.status + '). Check the node and try again.');
+    return res.json();
 }
 
 export async function saveCleanupSettings(config) {
@@ -293,13 +383,23 @@ export async function saveCleanupSettings(config) {
     return cleanupResponse(res);
 }
 
-export async function runCleanup(dryRun = true, config = undefined) {
+export async function runCleanup(dryRun = true, config = undefined, signal, expected) {
     const res = await fetch(`${API_BASE}/v1/dashboard/cleanup/run`, {
+        signal, redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dry_run: dryRun, config }),
+        body: JSON.stringify({ dry_run: dryRun, config, expected }),
     });
-    return cleanupResponse(res);
+    if (dryRun) return cleanupResponse(res);
+    if ([400, 401, 403, 409].includes(res.status)) {
+        const message = res.status === 409 ? 'Cleanup activity or rules changed. Review the latest result and preview again.'
+            : res.status === 400 ? 'Cleanup rules were rejected.' : 'Only the current local Root can request cleanup.';
+        throw Object.assign(new Error(message), { rejected: true });
+    }
+    const data = await res.json().catch(() => null);
+    if (res.status !== 202 || data?.state !== 'queued' || data.dry_run !== false || !Number.isFinite(Date.parse(data.started_at)))
+        throw new Error('Unconfirmed cleanup request');
+    return data;
 }
 
 // ─── Synaptic Ledger (Encryption) API ───
@@ -396,8 +496,14 @@ export async function fetchAppV23Access() {
     return appV23AccessRequest('/v1/dashboard/network/access', { cache: 'no-store' });
 }
 
-export async function updateAppV23AgentPolicy(id, policy) {
-    return appV23AccessRequest(`/v1/dashboard/network/access/agents/${encodeURIComponent(id)}/policy`, {
+function pendingReviewQuery(revision) {
+    if (revision === undefined) return '';
+    if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('Reload the registration before reviewing.');
+    return '?pending_revision=' + revision;
+}
+
+export async function updateAppV23AgentPolicy(id, policy, revision) {
+    return appV23AccessRequest(`/v1/dashboard/network/access/agents/${encodeURIComponent(id)}/policy` + pendingReviewQuery(revision), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(policy),
@@ -495,6 +601,8 @@ export async function createAgent(data) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
     });
+    if (res.status === 401 || res.status === 403) return { denied: true };
+    if (res.status !== 201) throw new Error('Registration unconfirmed');
     return res.json();
 }
 
@@ -507,8 +615,8 @@ export async function updateAgent(id, data) {
     return res.json();
 }
 
-export async function removeAgent(id, force = false) {
-    const q = force ? '?force=true' : '';
+export async function removeAgent(id, force = false, revision) {
+    const q = force ? '?force=true' : pendingReviewQuery(revision);
     return appV23AccessRequest(`/v1/dashboard/network/agents/${encodeURIComponent(id)}${q}`, {
         method: 'DELETE',
     });
@@ -534,6 +642,7 @@ export async function fetchTemplates() {
 
 export async function fetchRedeployStatus() {
     const res = await fetch(`${API_BASE}/v1/dashboard/network/redeploy/status`);
+    if (!res.ok) throw new Error('Deployment status unavailable');
     return res.json();
 }
 
@@ -543,6 +652,7 @@ export async function startRedeploy(operation, agentId) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ operation, agent_id: agentId }),
     });
+    if (!res.ok) return { error: 'Deployment could not be confirmed. Check Agents.' };
     return res.json();
 }
 
@@ -642,13 +752,17 @@ export async function fetchAgentDomains(agentId) {
 // orchestration result honestly: { status, steps, purged_grants, grant_deferred,
 // message }. status is 'ok' | 'partial' | 'error'; grant_deferred is true when
 // the read/write grant to the new owner could not be signed locally.
-export async function reassignDomainOwnership({ source_agent_id, target_agent_id, domain }) {
+export async function reassignDomainOwnership({ source_agent_id, target_agent_id, domain }, signal) {
     const res = await fetch(`${API_BASE}/v1/dashboard/network/reassign-domain-ownership`, {
+        signal,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ source_agent_id, target_agent_id, domain }),
     });
-    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || res.statusText); }
+    if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw Object.assign(new Error(e.error || res.statusText), { status: res.status, code: e.code });
+    }
     return res.json();
 }
 
@@ -670,20 +784,24 @@ export async function setAutostart(enabled) {
 
 // ─── Recall Settings API ───
 
-export async function fetchRecallSettings() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/recall`);
+async function recallRequest(signal, options) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/settings/recall`, {
+        signal, cache: 'no-store', redirect: 'error', ...options,
+    });
+    if (!res.ok) throw Object.assign(new Error('Recall defaults unavailable'), { status: res.status });
     return res.json();
 }
 
-export async function saveRecallSettings(topK, minConfidence) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/recall`, {
+export function fetchRecallSettings(signal) {
+    return recallRequest(signal);
+}
+
+export function saveRecallSettings(topK, minConfidence, expected, signal) {
+    return recallRequest(signal, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ top_k: topK, min_confidence: minConfidence }),
+        body: JSON.stringify({ top_k: topK, min_confidence: minConfidence, expected }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'save failed');
-    return data; // echoes the server-clamped values
 }
 
 // ─── Memory Mode API ───
@@ -704,28 +822,41 @@ export async function saveMemoryMode(mode) {
 
 // ─── Software Update API ───
 
-export async function checkForUpdate() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/check`, { cache: 'no-store' });
-    return res.json();
+// Apply only queues the job. Bound the acknowledgement (including its
+// response body), never the actual download, and never replay a POST.
+async function updateRequest(action, options = {}) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), action === 'status' ? 5_000 : 30_000);
+    try {
+        const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/${action}`, {
+            cache: 'no-store', ...options, signal: controller.signal,
+        });
+        return await res.json();
+    } finally {
+        clearTimeout(timeout);
+    }
 }
 
-export async function fetchUpdateStatus() {
-	const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/status`, { cache: 'no-store' });
-	return res.json();
+export function checkForUpdate() {
+    return updateRequest('check');
 }
 
-export async function applyUpdate(downloadUrl, checksum) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/apply`, {
+export function fetchUpdateStatus() {
+    return updateRequest('status');
+}
+
+export function applyUpdate(downloadUrl, checksum) {
+    return updateRequest('apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ download_url: downloadUrl, checksum }),
     });
-    return res.json();
 }
 
-export async function restartServer() {
+export async function restartServer(signal) {
     const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/restart`, {
         method: 'POST',
+        signal,
     });
     return res.json();
 }
@@ -737,8 +868,18 @@ export async function fetchTasks(params = {}) {
     if (params.all) q.set('all', 'true');
     if (params.domain) q.set('domain', params.domain);
     if (params.limit) q.set('limit', params.limit);
-    const res = await fetch(`${API_BASE}/v1/dashboard/tasks?${q}`);
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    const res = await fetch(`${API_BASE}/v1/dashboard/tasks?${q}`, {cache: 'no-store', signal: params.signal});
+    if (!res.ok) throw Object.assign(new Error('Task board unavailable'), {status: res.status});
+    return res.json();
+}
+
+export async function fetchTaskOwnership(id, card = false, signal, page = {}) {
+    const query = new URLSearchParams();
+    if (card) query.set('card', 'true');
+    if (page.change) query.set('before_change', page.change);
+    if (page.notice) query.set('before_notice', page.notice);
+    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${encodeURIComponent(id)}/ownership${query.size ? '?' + query : ''}`, { cache: 'no-store', signal });
+    if (!res.ok) throw Object.assign(new Error('Task ownership unavailable'), {status: res.status});
     return res.json();
 }
 
@@ -776,14 +917,39 @@ export async function fetchPipeline(params = {}) {
     const q = new URLSearchParams();
     if (params.status) q.set('status', params.status);
     if (params.limit) q.set('limit', params.limit);
-    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline?${q}`);
+    if (params.history) q.set('history', '1');
+    if (params.participant) {
+        q.set('agent_id', params.participant.agent_id);
+        q.set('direction', params.participant.direction);
+        if (params.participant.remote_chain_id) q.set('remote_chain_id', params.participant.remote_chain_id);
+        if (params.participant.peer_id) q.set('peer_id', params.participant.peer_id);
+        if (params.participant.activity_id) {
+            for (const key of ['activity_id', 'activity_flow', 'activity_kind']) q.set(key, params.participant[key]);
+        }
+        if (params.participant.sent_from) q.set('sent_from', params.participant.sent_from);
+        if (params.participant.sent_before) q.set('sent_before', params.participant.sent_before);
+    }
+    if (params.cursor) q.set('cursor', params.cursor);
+    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline?${q}`, { cache: 'no-store', signal: params.signal });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
     return res.json();
 }
 
-export async function fetchPipelineStats() {
-    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/stats`);
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+export async function fetchCitingMemories(id, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/${encodeURIComponent(id)}/citations`, { cache: 'no-store', signal });
+    if (!res.ok) throw Object.assign(new Error('Cannot check citations'), {status: res.status});
+    return res.json();
+}
+
+export async function fetchCompletion(id, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/${encodeURIComponent(id)}/completion`, { cache: 'no-store', signal });
+    if (!res.ok) throw new Error('Completion unavailable');
+    return res.json();
+}
+
+export async function fetchPipelineStats(signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/pipeline/stats`, {cache: 'no-store', signal});
+    if (!res.ok) throw Object.assign(new Error('Message totals unavailable'), {status: res.status});
     return res.json();
 }
 
@@ -796,8 +962,8 @@ export async function fetchGovProposals(status) {
     return res.json();
 }
 
-export async function fetchGovProposalDetail(proposalId) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/governance/proposals/${proposalId}`);
+export async function fetchGovProposalDetail(proposalId, signal) {
+    const res = await fetch(`${API_BASE}/v1/dashboard/governance/proposals/${proposalId}`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error(await res.text());
     return res.json();
 }
@@ -1122,7 +1288,7 @@ function fedPut(path, body) {
 }
 
 // Connections list / disconnect / reachability.
-export function fedConnections() { return fedFetch('/v1/dashboard/federation/connections'); }
+export function fedConnections(options) { return fedFetch('/v1/dashboard/federation/connections', options); }
 // Suggested LAN endpoint to advertise in a join code (server-detected, so it is
 // never localhost - which a peer on another machine can't reach).
 export function fedLanEndpoint() { return fedFetch('/v1/dashboard/federation/lan-endpoint'); }
@@ -1133,27 +1299,32 @@ export function fedSettingGet() { return fedFetch('/v1/dashboard/settings/federa
 export function fedSettingSet(enabled) { return fedPost('/v1/dashboard/settings/federation', { enabled }); }
 // Directional, per-connection RBAC. Trust is established by the join ceremony;
 // these grants can then change independently on either node.
-export function fedShareableDomains() { return fedFetch('/v1/dashboard/federation/shareable-domains'); }
-export function fedPermissionsGet(chainId, live = true) {
+export function fedShareableDomains(options) { return fedFetch('/v1/dashboard/federation/shareable-domains', options); }
+export function fedPermissionsGet(chainId, live = true, options) {
     const suffix = live ? '' : '?live=0';
-    return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions${suffix}`);
+    return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions${suffix}`, options);
 }
-export function fedPermissionsSet(chainId, permissions) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions`, { permissions }); }
+export function fedPermissionsSet(chainId, permissions, expectedVersion) {
+    if (!expectedVersion) throw new Error('Reload sharing rules before saving changes.');
+    return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/permissions`, {
+        permissions, expected_version: expectedVersion,
+    });
+}
 export function fedAgentExportsGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exports`); }
 export function fedAgentExportSet(chainId, exportPolicy) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exports`, exportPolicy); }
-export function fedAgentExposureGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exposure`); }
+export function fedAgentExposureGet(chainId, signal) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exposure`, { signal, cache: "no-store" }); }
 export function fedAgentExposureSet(chainId, exposurePolicy) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/agent-exposure`, exposurePolicy); }
 export function fedReaderRestrictionsGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/reader-restrictions`); }
 export function fedReaderRestrictionSet(chainId, restriction) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/reader-restrictions`, restriction); }
 export function fedPause(chainId, paused) { return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/pause`, { paused }); }
-export function fedPipeContactsGet(chainId, live = true, agentId = '', cursors = {}) {
+export function fedPipeContactsGet(chainId, live = true, agentId = '', cursors = {}, signal) {
     const query = new URLSearchParams();
     if (!live) query.set('live', '0');
     if (agentId) query.set('agent_id', agentId);
     if (cursors.local) query.set('local_cursor', cursors.local);
     if (cursors.remote) query.set('remote_cursor', cursors.remote);
     const suffix = query.size ? `?${query.toString()}` : '';
-    return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/pipe-contacts${suffix}`);
+    return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/pipe-contacts${suffix}`, { signal });
 }
 export function fedPipeContactSet(chainId, agentId, contactId, accepting) {
     return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/pipe-contacts`, {
@@ -1161,11 +1332,12 @@ export function fedPipeContactSet(chainId, agentId, contactId, accepting) {
     });
 }
 // Directional copy policy and status for one trusted connection.
-export function fedSyncGet(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`); }
+export function fedSyncGet(chainId, options) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`, options); }
 // A source's Copy grant is permission; subscribe_domains is this receiver's
 // independent choice to actually retain the offered domains locally.
-export function fedSyncSet(chainId, subscribeDomains) {
-    return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`, { subscribe_domains: subscribeDomains });
+export function fedSyncSet(chainId, subscribeDomains, expectedVersion) {
+    if (!expectedVersion) throw new Error('Reload saved copy choices before making changes.');
+    return fedPut(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync`, { subscribe_domains: subscribeDomains, expected_version: expectedVersion });
 }
 export function fedSyncStatus(chainId) { return fedFetch(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync/status`); }
 export function fedSyncResend(chainId, memoryId) { return fedPost(`/v1/dashboard/federation/connections/${encodeURIComponent(chainId)}/sync/resend`, memoryId ? { memory_id: memoryId } : {}); }

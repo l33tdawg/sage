@@ -1,0 +1,124 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-rosetta/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "382e7fb296c44df9ee59f4178f15b84f3f1d196c",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "artifact": {
+    "kind": "disposable unsigned production-layout SAGE.app cross-built for x86_64 from 382e7fb2 and executed under Rosetta",
+    "expected_version": "11.26.3",
+    "pair_arch": "x86_64",
+    "shell_sha256": "4638bc978f4025af2be0bd7433629d3ebd80f1304c6b8c7b3b5a1687b7260933",
+    "update_helper_sha256": "c789d08efb302366c81d6c51a74a87c0d0b4c05635b406035f0511f3dafaddf0",
+    "daemon_sha256": "d204fd71e196bff85351bac23d3ff1930ad8220b3108217bbd7db45c43e38e15",
+    "signed": false
+  },
+  "offline_pack": {
+    "archive_name": "SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz",
+    "archive_sha256": "0d218bd10de39f5ffd0786c50a83333a8a494eeafa39e2e2e0a630679cdadf36",
+    "reason": "Translated x86_64 SAGE deliberately runs the native arm64 llama-server sidecar; Ollama's macOS archive is universal, so the arm64 pack is the correct sidecar payload for Rosetta. Native Intel requires a separate x86_64 pack containing llama-b9870-bin-macos-x64.tar.gz.",
+    "artifacts": [
+      {
+        "name": "ollama-darwin.tgz",
+        "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"
+      },
+      {
+        "name": "llama-b9870-bin-macos-arm64.tar.gz",
+        "sha256": "9384fc29bfad58a665a617f3c5e490d5ab9f1f5506383b011d912f1bcc92804a"
+      },
+      {
+        "name": "nomic-embed-text.gguf",
+        "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+      },
+      {
+        "name": "bge-reranker-v2-m3-Q8_0.gguf",
+        "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+      }
+    ]
+  },
+  "isolation": {
+    "kernel_egress_block": true,
+    "negative_control": "external TCP 192.0.2.1:9 and /private/var/run/mDNSResponder denied with EPERM",
+    "managed_ports": {
+      "embedding": 49160,
+      "reranker": 49161
+    },
+    "socket_observations": 1370,
+    "socket_observations_by_process": {
+      "sage-gui": 895,
+      "ollama": 308,
+      "llama-server": 167
+    },
+    "non_loopback_observations": 0,
+    "default_port_observations": 0
+  },
+  "workflow": {
+    "task_memory_id": "7c152afc-951c-4d24-8fa4-5675739f4d9b",
+    "agent_id": "664b01ac28bc4f25bf8ea675c95c5f286b4d506301e7aac2cebf3e4d186a45a0",
+    "seeded_memory_ids": [
+      "a261b3bb-0428-457e-82f8-3d6c2d994d27",
+      "7ceed1e3-ea70-4ab7-8afc-1cfeadcec951",
+      "6338eb2c-1967-4948-9543-884393fecee4",
+      "75612f96-25b9-4331-a480-7c5ee746d2af"
+    ],
+    "embedded_memories": 5,
+    "embedding_provider": "ollama",
+    "vector_space": "ollama",
+    "recall_mode": "hybrid",
+    "semantic_degraded": false,
+    "with_reranker_order": [
+      "a261b3bb-0428-457e-82f8-3d6c2d994d27",
+      "7ceed1e3-ea70-4ab7-8afc-1cfeadcec951",
+      "6338eb2c-1967-4948-9543-884393fecee4",
+      "75612f96-25b9-4331-a480-7c5ee746d2af"
+    ],
+    "without_reranker_order": [
+      "a261b3bb-0428-457e-82f8-3d6c2d994d27",
+      "7ceed1e3-ea70-4ab7-8afc-1cfeadcec951",
+      "75612f96-25b9-4331-a480-7c5ee746d2af",
+      "6338eb2c-1967-4948-9543-884393fecee4"
+    ],
+    "artifact_loss_repair_passed": true,
+    "supervised_restart": {
+      "shell_pid": 25001,
+      "before_pid": 25439,
+      "after_pid": 25984,
+      "before_generation": "duI3jVIfV96VvgsgFwZ1vAyZMW962n64K2agU4nfPu4",
+      "after_generation": "CB-LVXhJXkEXM-Invov2rp8K6_eD3y7dlKHiPhxTs1Q",
+      "after_state": "ready"
+    },
+    "managed_runtime_after_restart": {
+      "embedding_provider": "ollama",
+      "vector_space": "ollama",
+      "embedded_memories": 5,
+      "reranker_running": true,
+      "reranker_managed": true,
+      "reranker_url": "http://127.0.0.1:49161"
+    },
+    "passed": true
+  },
+  "diagnostic_sha256": {
+    "preflight.json": "8ba678b4dd348902772cb05b8239af20e39752dbd9a9ee4bf1c4c070bd272117",
+    "offline-workflow.json": "9365ac984a88b87d982ddb4703aacc704aabc5e9dab9f9ea62e201e666f1427f",
+    "offline-pack-repair.json": "e8a9a2cc5c33f487d4c0e27a1fcd8f8f762e3ceee3c5a3014bd46d09e8e93e61",
+    "offline-pack-runtime.json": "10f74d5481b369e18a0cae91c79d96498b04dd161f1440df93946bd47eec3886",
+    "offline-restart.json": "6814b742a5dc1ff0fbf5f227fd5722fc964541697181af1e37afcbb2c73a8f33",
+    "socket-samples.txt": "a28787478ba28ddbb38223d207580cc208638b0d49a513d7a19e2549945b9698",
+    "sandbox-negative-control.txt": "94827678304ee96f2804f3c1806b5b0819d5a99012b4e90c2b54c6985349c04e"
+  },
+  "limits": {
+    "native_intel_hardware": false,
+    "native_x86_64_pack_archive_built": false,
+    "signed_installed_candidate": false,
+    "rendered_native_ui_exercised": false,
+    "human_menu_picker_and_onboarding": false,
+    "webkit_xpc_outside_sandbox": true,
+    "remaining_gate": "Build and verify the native-Intel pack with llama-b9870-bin-macos-x64.tar.gz, test on native Intel hardware, and retain the signed installed UI, human picker/VoiceOver, and WKWebView containment gates."
+  }
+}

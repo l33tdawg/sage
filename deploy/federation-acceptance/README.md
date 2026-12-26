@@ -1,4 +1,4 @@
-# v11.26.8 federation Docker acceptance
+# v12.0.0-beta.4 federation Docker acceptance
 
 This harness gives two SAGE personal nodes separate persisted homes, separate
 Docker edge networks, and one self-hosted natter relay. A temporary third
@@ -6,67 +6,71 @@ network models a shared LAN. It is intentionally isolated from developer SAGE
 state and binds REST only on `127.0.0.1:28080` and `127.0.0.1:28081` by
 default (`FED_NODE_A_PORT` / `FED_NODE_B_PORT` override them).
 
-Run the reproducible topology smoke test with:
+The runner needs Docker Compose v2, Node.js 22+ and curl. It creates a private
+test directory under `/tmp` per run. To choose where the disposable profiles
+are written, set `FED_ACCEPTANCE_STATE` to a new or empty directory under
+`/tmp` (existing parent required). Use a fresh pair for every run: subscription
+state from another run would invalidate the pre-consent backfill test. Keep
+the printed fixture directory private; it contains generated test keys.
+Teardown removes the test containers and networks but leaves that directory
+for inspection. Use distinct Compose project names and host ports for
+concurrent runs.
 
 ```sh
-FED_ACCEPTANCE_STATE=/tmp/sage-v111800-fed \
-  deploy/federation-acceptance/run.sh topology
+deploy/federation-acceptance/run.sh topology
+deploy/federation-acceptance/run.sh full
+FED_ACCEPTANCE_NIGHTLY=1 deploy/federation-acceptance/run.sh full
 ```
 
-`topology` proves container isolation, LAN DNS reachability, relay-only
-separation, process/state survival across A/B/both restarts, and relay outage
-recovery. It does **not** qualify a release.
+`topology` checks LAN name resolution and JOIN, disjoint container networks,
+address changes on recreate, node health and relay restart. It cannot prove
+traffic followed the expected route.
 
-The release gate is `run.sh full`. It is self-contained: a test-only client
-inside each node signs the loopback dashboard requests and drives the real JOIN,
-MCP, permission, and inbox APIs. Three environment commands remain optional
-diagnostic overrides:
+`full` is the release gate. Both nodes run one shared build. The test client
+signs loopback dashboard requests inside the containers. The real JOIN and
+Mynah enrollment run against the two disposable homes. Both companions must
+be active at app-v26 or newer (45-minute ceiling). No mirrored Access Group,
+manual linked-reader row or manual PeerRBAC grant is installed.
 
-- `FED_ACCEPTANCE_PAIR_COMMAND`: replace the built-in real dashboard JOIN
-  ceremony and explicit reciprocal Mynah agent exports. The built-in path does
-  not create mirrored Access Groups, receiving domains, or manual PeerRBAC
-  identity rows.
-- `FED_ACCEPTANCE_MIGRATION_COMMAND`: replace the built-in v11.17.4 migration gate,
-  `p2p_peers` fixture for a paired node, restart it, and assert the peer is
-  retained and upgraded to a current non-expired generation-bound route.
-- `FED_ACCEPTANCE_FLOW_COMMAND`: replace the built-in actual MCP stdio flow and
-  prove `sage_find_agent` -> direct unique registered-name `sage_message_send`,
-  canonical remote delivery, and the replier-owned immutable reply-event status;
-  then stop the recipient before
-  delivery; restart it; prove `sage_inbox` persistence, read/claim,
-  `sage_message_reply`, and `sage_message_status` on the sender. The send must
-  omit `ttl_minutes`, wait longer than the old 60-minute default in a nightly
-  variant (a clock-injected shorter case is acceptable in PR CI), and assert
-  the message did not expire.
+Each MCP process has a 100-second deadline
+(`FED_ACCEPTANCE_MCP_TIMEOUT_SECONDS`). The driver checks the JSON-RPC ID
+and result for each call. It claims the exact receiver-local message and
+replies in the same MCP session. The quick run verifies durable pending
+status while the receiver is stopped and then tests actual delivery.
+Sending, checking status from a fresh client and recalling a previously
+stored copy must each take at most five seconds while delivery retries.
+The nightly variant holds the receiver offline for 61 minutes before
+restarting it, beyond the old default expiry. The runner makes up to 45
+inbox requests, two seconds apart. It reports elapsed time from restart to
+the matching item. A timeout includes counts and timings only; an error
+response cannot supply a match. A pass also requires the exact reply and
+the sender’s confirmed read and completed status.
 
-The built-in full mode fails closed on every missing result or deadline. A
-green topology smoke test must never be presented as federation acceptance.
-Fresh nodes may spend up to 45 minutes walking the governed fork ladder through
-app-v26, where vendored Mynah companions and durable receipt-v2 acknowledgement
-are both active; the harness prints live app version and height while it waits
-and never substitutes a pre-activated fixture.
-Each fresh MCP process is bounded at 100 seconds by default (override with
-`FED_ACCEPTANCE_MCP_TIMEOUT_SECONDS`), so an unavailable route fails the gate
-with the phase and tool name instead of hanging CI indefinitely.
+For diagnostics only, `FED_ACCEPTANCE_PAIR_COMMAND` can replace JOIN,
+`FED_ACCEPTANCE_MIGRATION_COMMAND` the legacy migration and
+`FED_ACCEPTANCE_FLOW_COMMAND` the message flow. These are trusted shell
+commands. `FED_ACCEPTANCE_SKIP_BUILD=1` reuses existing images. Any of these
+options disables the release PASS marker.
 
 ## Matrix
 
 | Phase | Topology/fault | Required assertion |
 |---|---|---|
-| LAN | both nodes temporarily share `lan` | direct names resolve; JOIN and canonical flow succeed |
+| LAN | both nodes temporarily share `lan` | direct names resolve; real JOIN and authenticated direct probes succeed |
 | Internet-like | nodes only share natter indirectly | no edge-to-edge route; relay route succeeds |
-| Address churn | recreate A, recreate B, restart both | persisted agreement discovers current route; no stale endpoint pin |
-| Stale snapshot | set persisted `expires_at` in the past | stale route is rejected, refreshed, and flow recovers |
+| Address churn | recreate A, recreate B, restart both | new edge IPs and authenticated relay probes in both directions after each step |
+| Stale snapshot | expire one exact peer on each stopped node | live probes recover and fresh snapshots retain peer and generation |
 | Relay outage | stop then restart natter | explicit offline/no-route while down; automatic recovery after restart |
-| Upgrade | v11.17.4 `p2p_peers` fixture | peer survives load and gains current route snapshot |
-| Pairwise Read | reciprocal exported Mynah agents; no mirrored Access Group or linked-reader fixture | either ordinary companion can read the other's exported owned domain; writes remain ungranted |
-| Copy backfill | each source independently offers Copy; each receiver independently subscribes | receiver-local recall finds memories created before consent in both directions |
+| Upgrade | v11.17.4 `p2p_peers` fixture | mirror survives on the stopped node; on restart its snapshot regains the original peer and generation |
+| Pairwise Read | reciprocal exported Mynah agents; no mirrored Access Group or linked-reader fixture | B reads A’s exact committed memory, source chain and qualified submitting agent |
+| Copy backfill | each source independently offers Copy; each receiver independently subscribes | each receiver finds the exact committed source ID, domain, content, JOIN operator, chain and external trust label on a stored copy |
 | Copy incremental | create a new source memory after consent | receiver-local recall finds the new copy in both directions |
 | Copy restart | restart both nodes, then stop each source in turn | each receiver still recalls both backfilled and incremental copies locally while its source is offline |
 | Offline inbox | recipient stopped after send | durable inbox delivery, read, reply, and final sender status |
 
-The contract test is fast and does not require Docker:
+The local checks do not require Docker:
 
 ```sh
-node scripts/federation-acceptance-contract.test.mjs
+node --test scripts/federation-acceptance-{contract,mcp}.test.mjs
+go test ./scripts/federation-acceptance-client
 ```

@@ -19,8 +19,9 @@ effective-height supply and retention across consecutive empty-blockstore
 restarts; ordered `seen commit -> positive state ->
 successful block-sync switch -> durable completion marker`; atomic state plus
 effective-height-marker bootstrap; and synchronous commit/marker persistence
-with raw exact-lone-residue recovery. The standalone Docker node copies the
-same six source files from exact v0.38.23 source commit
+with raw exact-lone-residue recovery. A seventh overlay joins consensus peer
+workers before the block store closes (`consensus/reactor.go`). The standalone
+Docker node copies the same seven source files from exact v0.38.23 source commit
 `feb2aea4dc271d612129afc958cb844713ec792b`. The source still declares core
 semver `0.38.22`, so its commit-stamped runtime reports
 `0.38.22+feb2aea4dc271d612129afc958cb844713ec792b`. The split four-validator

@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.8. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v12.0.0-beta.4. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -48,6 +48,20 @@ The optional tail is emitted only after the app-v17 activation block commits. Be
 
 ## 1. Memory
 
+### `POST /v1/memory/message-citation`
+
+Sign `{"message_id":"pipe-…","part":"reply"}` separately from the memory.
+SQLite returns `201` with `citation_id` and `expires_in_seconds: 3600`.
+Use an active ordinary agent. Either direct local participant may cite the
+`request`; only its sender can cite a completed `reply`. Provider broadcasts,
+federated messages and unavailable parts are refused. Unsupported stores
+return `501` (see `api/rest/message_citation.go`, `handleMessageCitation`).
+
+Only the opaque reference enters the signed filing. The node checks the
+retained part and its digest again at submission and operator inspection.
+Deleting history severs the link. A local citation is neither a consensus
+attestation nor a substitute for evidence uploaded to the gate.
+
 ### `POST /v1/memory/evidence`
 
 Upload source text for the optional memory gate before submitting a non-task
@@ -95,6 +109,7 @@ Submit a memory for BFT consensus. Blocks until `broadcast_tx_commit` returns (F
 | `linked_memories` | []string | no | Related memory IDs for legacy/non-idempotent submission paths. App-v23 task creation rejects this field because links are not part of the canonical task transaction; create links separately after the task is confirmed. |
 | `tags` | []string | no | Up to 32 labels of 128 UTF-8 bytes each. Above app-v20 they are sorted/deduplicated into the signed tx; scoped-domain tags are also AppHash-covered and projection-recoverable. Ordinary-domain tags remain node-local. OR-filter on query/search. |
 | `provider` | string | no | Stored off-chain only; not on-chain |
+| `message_citation_id` | string | no | Single-use reference returned to this agent by `POST /v1/memory/message-citation`. Non-task memories only. |
 | `evidence_id` | string | no | Random ID from `POST /v1/memory/evidence`, claimed once by the same signed agent. Not accepted for tasks. Only the ID enters the signed submission; source text stays node-local. |
 | `idempotency_key` | string | no | App-v23 tasks only; 1–128 visible ASCII bytes without spaces. If omitted, REST derives the same permanent semantic key as MCP from the exact signed agent ID, resolved domain, and task content. Repeating that semantic task returns the original receipt at its current status. Supply a fresh explicit key only to intentionally create another occurrence with identical content/domain. |
 
@@ -525,7 +540,7 @@ canonical-disclosure backend failures, and ancestor-traversal uncertainty remain
 can fail before policy evaluation.
 
 Sources: `appV30TaintProjectionProblem` (`api/rest/appv30_taint_problem.go:19`),
-`handleGetMemory` (`api/rest/memory_handler.go:3681`), and
+`handleGetMemory` (`api/rest/memory_handler.go:3704`), and
 `ClassifyMemoryProjectionForRead` (`internal/store/memory_disclosure.go:148`).
 
 ---
@@ -1216,6 +1231,8 @@ a requested role, clearance, or domain list that `AgentRegister` would discard.
 After registration, the operator uses Access Controls to approve role, named
 profile, clearance, and an owned compatible home domain atomically.
 
+The v12 preview's `GET /v1/dashboard/memory/list?q=...` applies `agent` as an exact submitting-agent filter alongside visibility, domain, lifecycle, tag and date filters. With app-v23 active, pass `next_cursor` back as `cursor` with the same search and filters. Text queries return `search_order`: `relevance` for ranked search (up to 100 SQLite matches per page), or `newest`, `oldest` or `confidence` for keyword search (including encrypted stores). The field is absent without a text query and on older dashboards. Neither a short page nor `total` establishes exhaustion; follow the cursor. Restart from the first page on a stale continuation (HTTP 400). See `handleListMemoriesUnsealed` in `web/handler.go` and `SearchByText` in `internal/store/sqlite.go`.
+
 App-v23 also treats canonical memory publication as a CEREBRUM read boundary.
 `GET /v1/dashboard/memory/list` (including text search), `/v1/dashboard/export`,
 `/v1/dashboard/memory/graph`, `/v1/dashboard/memory/{id}/related`,
@@ -1224,6 +1241,10 @@ candidate against its exact canonical hash/status/domain/author/classification
 projection before exposing content or aggregates. Exact/detail and portable
 export routes fail closed with a sanitized HTTP `503` when any required record
 cannot be verified. Broad collection routes use the record-local policy below.
+
+The v12 preview returns `X-SAGE-Backup-Format: origin-aware-v1` on successful `GET /v1/dashboard/export` downloads. Original records retain their JSONL shape. A synchronized entry has the receiver’s `memory_id` and `domain_tag`, `copy_origin: {chain_id, memory_id}` identifying the original, and `synced_copy` containing the archived record. There is no top-level content on that line. Unresolved or mismatched origin evidence prevents download. Live lookups alone do not create archive entries. See `web/appv23_projection_visibility.go:encodeBackupPage` and `internal/store/memory_projection_page.go:ExportSyncOrigins`.
+
+Import skips marked copies and reports their count; it never treats the file as proof of an agreement. Vault exports use the same snapshot and keep synchronized entries in `synced_copies` outside the importable `memories` array. Full node recovery retains the admission ledger. Older portable files that lack origin information cannot establish provenance. See `web/import.go:tryParseSAGEBackup` and `cmd/sage-gui/vault.go:readVaultBackup`.
 
 v11.16.2 makes the degraded lane record-local. Broad list/search, graph,
 timeline, stats, and dashboard-health reads omit an affected record when its
@@ -1262,11 +1283,14 @@ Pre-app-v23 nodes retain their legacy projection behavior.
 
 | Method + path | Purpose |
 |---|---|
+| `GET /v1/dashboard/chain/validators` | CEREBRUM validator snapshot. Returns `count`, decimal strings `total_voting_power` and `block_height`, and `validators` with canonical `agent_id` and decimal `voting_power`. The set height may differ from the latest committed block. Optional `?height=N` selects one exact validator set (one canonical positive int64 decimal). All pages must match the requested height. Without the parameter, a single page without height reports an empty height and subsequent pages are pinned to the first height. Incomplete or invalid sets return HTTP 200 with `error` and no rows; do not treat that as zero validators. See `handleChainValidators` (`web/handler.go:5440`) and [CometBFT's `Validators` RPC](../../third_party/cometbft/rpc/core/consensus.go#L18). |
+| `GET /v1/dashboard/network/activity?agent=<id>` | Local CEREBRUM operator read for one exact visible agent. Returns `agent_id`, node time `observed_at_ms` and nullable `last_seen_ms` in Unix milliseconds. A later activity timestamp is evidence about that ID, not proof of a particular session. See `handleAgentActivity` in `web/agent_activity.go:19` and `currentConnectomeAgents` in `web/synapse_handler.go:135`. |
 | `GET /v1/dashboard/network/access` | Read Root/broker readiness plus non-Root agents, enrollment/role revisions, named profiles, Access Groups, linked-reader readiness, and separate linked-message consent readiness. |
 | `GET /v1/dashboard/signer-fence/status` | AMID cluster-node operator view of every held signer fence: signer public key and display prefix, transaction hash, nonce, age, reconciliation attempts, typed causes, resolution class, and the last completed resolution. Requires an Ed25519-authenticated request from the exact configured governance operator. The public health surface keeps only the coarse count and age, while the existing Prometheus gauges provide the alert. |
 | `POST /v1/dashboard/signer-fence/lift` | Operator recovery on both AMID cluster nodes and CEREBRUM, by full signer key or displayed prefix. The request may name only the signer and a bounded operator reason; the node reads the proof as the exact recorded transaction found in a committed block or the signer's committed nonce having reached the fenced allocation. A lookup miss is not proof, so an unindexed transaction answers `409` with the reason. Lifting retires the fence's durable intent; see [`concepts/signer-nonce-fence.md`](concepts/signer-nonce-fence.md). |
 | `POST /v1/dashboard/signer-fence/abandon` | Operator exit on both AMID cluster nodes and CEREBRUM for a fence no proof can settle: one restored from durable intent whose transaction never committed and that nothing can deliver back. Requires `acknowledge_payload_loss: true` and a `reason`; the node then requires no copy in its own mempool, no committed hash and an unspent allocation, answers `409` with the evidence otherwise, and records the accepted decision as `fence_abandoned` with fate `abandoned` — never as a proven fate. Its live P2P peer count is read and recorded, and when it is non-zero the request must also carry `peer_redelivery_acknowledged: true`. The abandoned nonce is reserved so the next allocation for that signer is above it. See [`concepts/signer-nonce-fence.md`](concepts/signer-nonce-fence.md). |
 | `PUT /v1/dashboard/network/access/agents/{id}/policy` | Atomically approve or change a non-Root local agent's role, named profile, clearance, and compatible owned home domain. On a writable approval, an omitted/blank `home_domain` generates `agent-<name-slug>-<random>` before the target consent signature is created; an explicit domain remains exact. |
+| Pending review on the policy PUT above or `DELETE /v1/dashboard/network/agents/{id}` | CEREBRUM sends `?pending_revision=N` with the reviewed enrollment revision (0 if never enrolled). An active enrollment, different revision, duplicate revision parameter or a force flag returns 409 before policy update or removal. Normal edits and removals omit the parameter. |
 | `PUT /v1/dashboard/network/access/agents/{id}/name` | App-v26 H+1: current local Root/Admin changes only a governed non-Root agent's mutable display name. The handler copies the current boot bio into `AgentUpdate`; consensus rejects any operator attempt to alter that bio. `agent_id` and immutable `registered_name` never change. A no-op returns `status:"unchanged", committed:false`; a real change is reported only after commit or canonical reconciliation. |
 | `PUT /v1/dashboard/network/access/groups/{groupID}` | Create or replace a consensus local Access Group using `name`, local `members` (canonicalized and sorted by the handler), app-v26 `member_authority` (`read`, `read_write`, or `read_write_modify`), and an `expected_revision` binding. See [`concepts/app-v26-access-groups.md`](concepts/app-v26-access-groups.md). |
 | `DELETE /v1/dashboard/network/access/groups/{groupID}` | Delete an Access Group using `{"expected_revision": <current revision>}`. See [`concepts/app-v26-access-groups.md`](concepts/app-v26-access-groups.md). |
@@ -1615,6 +1639,8 @@ Execute a domain ownership transfer that was authorized by an accepted governanc
 `purged_grants` is parsed from the FinalizeBlock log. Previous owner's full grant chain-of-trust is wiped on transfer. The canonical new owner immediately receives owner-derived access; app-v26 does not require or emit a redundant self-grant, so a transfer does not depend on CEREBRUM holding the new owner's private key.
 
 **Error behavior:** Unlike other endpoints, FinalizeBlock rejection messages are surfaced verbatim (not sanitized) so operators can diagnose `proposal not found`, `body mismatch`, `already consumed`, etc. (`domain_reassign_handler.go:162-195`)
+
+**CEREBRUM transfer review (v12 preview):** Operator-only `GET /v1/dashboard/network/domain-transfer-review?domain=…` returns `{domain, owner: {id, name}, targets: [{id, name}]}` without caching. The owner comes from the exact domain on the ledger. Targets exclude the owner, Root and agents ineligible for app-v26 transfer. Multi-validator chains return 409. The explorer passes the reviewed owner's ID as `source_agent_id` on submission. A different current owner causes `409 owner_changed`, unless the chosen recipient already owns the domain. See `web/domain_transfer_review.go` and `web/reassign_handler.go`.
 
 **CEREBRUM orchestration (v11.3; app-v26 CAS; v11.17.15 governed bulk retry):** The dashboard drives this whole agent-to-agent transfer from the Search page via `POST /v1/dashboard/network/reassign-domain-ownership`, commit-confirmed in strict order: `gov_propose(domain_reassign)` -> the sole validator's accept vote drives the proposal to `Executed` in-band -> this `DomainReassign` atomically flips the owner, records ownership history, purges unrelated grants, applies any shared marker, and consumes the proposal. The new owner's access follows directly from canonical ownership, so no target-key lookup or self-grant is required. At app-v26 the dashboard reads the canonical current owner, includes it as `expected_owner_id` in both the approved proposal payload and execution transaction, and consensus compares it immediately before transfer. A concurrent handover therefore fails instead of applying a stale operator confirmation. The server returns `{status:"ok", already_owned:true}` when a retry targets the owner that already controls the domain. Internally generated app-v20 governance proofs first use the fresher of host wall time and the latest committed CometBFT time. If an idle-chain FinalizeBlock rejects that proof as more than five minutes ahead, the rejected transaction mutates no state but commits a new clock; the server re-signs the exact request once at that committed time. The ±5-minute consensus window is unchanged. For an explicitly confirmed multi-domain transfer, CEREBRUM retries only the exact proposer-cooldown rejection, displays current/required block progress, and stops on every other error. This is necessary because personal chains intentionally emit no empty heartbeat blocks; each rejected proposal advances the existing 50-block cooldown without weakening it. The optional trailing wire field is admitted only from H+1; activation height H retains the historical encoding. It requires a single-validator node; a multi-validator chain returns HTTP 409 because the other validators must vote on the proposal. This is off-consensus orchestration only - each underlying step remains the same on-chain transaction, and memory authorship (`submitting_agent`) is never rewritten (`web/reassign_handler.go`; `web/rbac_signing.go`; `web/static/js/governance-retry.js`; `internal/abci/app.go`).
 
@@ -1967,17 +1993,20 @@ dashboard-agent auth (`web/federation_join.go:71-102`, `1021-1037`).
 
 | Route | Request / response |
 |---|---|
-| `GET /v1/dashboard/federation/shareable-domains` | Returns `{"domains":[{"domain","memory_count","authority","can_share"}]}` from registered plus observed local domains. It never creates a domain (`web/federation_permissions.go:30-111`). |
-| `GET /v1/dashboard/federation/connections/{chain_id}/permissions` | Returns `local_permissions`, `local_legacy`, authenticated read-only `remote_permissions`, `remote_known`, and `remote_legacy`. With `?live=0`, it returns durable local state without probing the peer and therefore reports `remote_known:false` (`web/federation_permissions.go:200-287`). |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/permissions` | Full replacement body: `{"permissions":[{"domain":"tii.work","read":true,"copy":false}]}`. Omitted domains are revoked; `[]` is explicit deny-all. Copy implies Read. Every enabled domain must already exist and be controlled by this operator. A `write:true` member is rejected with `400` because no consensus-bound federation ingress capability exists (`web/federation_permissions.go:223-258`, `279-305`). |
+| `GET /v1/dashboard/federation/shareable-domains` | Returns `{"domains":[{"domain","memory_count","authority","can_share"}]}` from registered plus observed local domains. Optional `copy_sources` entries contain `chain_id` and `memory_count`. On app-v23 and later these count visible committed or challenged copies with matching origin bindings, even after revocation. They do not grant access. This route never creates a domain (`web/federation_permissions.go:47-161`, `194-229`). |
+| `GET /v1/dashboard/federation/connections/{chain_id}/permissions` | Returns `sharing_version`, `local_permissions`, `local_legacy`, authenticated read-only `remote_permissions`, `remote_known`, and `remote_legacy`. With `?live=0`, it returns durable local state without probing the peer and therefore reports `remote_known:false`. Only with `live=0`, the local operator can supply `X-SAGE-Local-Topic` (percent-encoded domain). Optional `local_agent_review` echoes the topic and peer operator. Its `rule` is null for no matching owner export or contains `owner_agent_id`, optional `owner_name`, `max_classification` and `revision`. Missing review means unknown. With the topic and `live=0`, the additional `X-SAGE-Review-Owner` header requests the matching owner’s known `owned_topics` and `exclusions` within `local_agent_review`. A mismatch or unavailable scope returns 409. The topic list describes ownership, not per-record eligibility. This is a saved rule even during pause, not record-level authorization. See `web/federation_permissions.go:handleFedPermissionsGet` and `internal/federation/agent_exports.go:LocalAgentTopicRule`. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/pause` | Send `{"paused":true}` to pause outgoing sharing or `false` to resume it. The response includes `sharing_version` and `opposite_pause_version` for the same rules with the other pause state. The requesting editor may advance only if its reviewed version matches the latter. See `web/federation_permissions.go` (`handleFedPause`). |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/permissions` | Full replacement body: `{"expected_version":"<sharing_version from GET>","permissions":[{"domain":"tii.work","read":true,"copy":false}]}`. Missing version returns 428 and stale review returns 412. Reload and review again; never automatically apply an old draft to a new version. Omitted domains are revoked; `[]` is explicit deny-all. Copy implies Read. Every enabled domain must already exist and be controlled by this operator. A `write:true` member is rejected with `400` because no consensus-bound federation ingress capability exists (`web/federation_permissions.go:408-437`, `463-506`). |
 | `GET /v1/dashboard/federation/connections/{chain_id}/agent-exports` | List explicitly exported local agents for this pairwise federation. Each row is bound to the active peer operator, CA pin, policy epoch, CAS revision, classification ceiling, and optional owned-domain exclusions. Manual domain-only shares never create an exported identity. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/agent-exports` | Operator-only CAS mutation of one exact active ordinary local agent using `agent_id`, `state` (`active` or `paused`), `max_classification`, `domain_exclusions`, and `expected_revision`. Active export makes the agent's current owned domain tree readable remotely and exposes its messaging identity; pause removes both derived lanes immediately. Revoked rows are internal generation-retirement state and are not accepted from this dashboard route. |
-| `GET /v1/dashboard/federation/connections/{chain_id}/agent-exposure` | Read this connection's messaging-discovery policy: which of this node's agents the peer may find by listing or by exact-name/id lookup. Returns `{mode, agent_ids, revision, configured}`; an unconfigured connection reports `mode: "all"` with `configured: false`, which is the shipped default. Discovery only: it grants no memory Read and authorizes no delivery. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/agent-exports` | Operator-only CAS mutation of one exact active ordinary local agent using `agent_id`, `state` (`active` or `paused`), `max_classification`, `domain_exclusions`, and `expected_revision`. For active writes, first review `agent_owned_shareable_domains` from `GET /v1/dashboard/federation/connections/{chain_id}/pipe-contacts?live=0&agent_id={agent_id}` and send its `owner_review` (428 if missing, 412 if the connection, policy or topic list changed or the review cannot be verified). Pausing requires the revision but no review. An omitted ceiling defaults to Public (0). A separate direct domain grant can still allow broader access. Active export makes the agent's current owned domain tree readable remotely and exposes its messaging identity; pause removes both derived lanes immediately. Revoked rows are internal generation-retirement state and are not accepted from this dashboard route. |
+| `GET /v1/dashboard/federation/connections/{chain_id}/agent-exposure` | Read this connection's messaging-discovery policy: which of this node's agents the peer may find by listing or by exact-name/id lookup. Returns `{mode, agent_ids, revision, configured}`; new and re-paired connections start with `mode: "none"` in the activation transaction. Legacy unconfigured links retain `mode: "all"` with `configured: false`. See `internal/store/sync_tables.go:ActivatePrivateSyncControl`. Discovery only: it grants no memory Read and authorizes no delivery. |
 | `PUT /v1/dashboard/federation/connections/{chain_id}/agent-exposure` | Operator-only CAS replacement of that policy using `mode` (`all`, `selected`, or `none`), a complete `agent_ids` allow list, and `expected_revision`. `selected` requires at least one agent and every listed agent must be a currently eligible ordinary local agent; `all` and `none` carry no list. A stale revision, a mismatched agreement generation, or a retired generation returns 409 and never merges rosters. |
 | `GET /v1/dashboard/federation/connections/{chain_id}/reader-restrictions` | List this SAGE's local per-agent exceptions to default federation Read. Absent/revoked means allow; rows are exact-binding, revisioned, and never positive cross-node grants. |
 | `PUT /v1/dashboard/federation/connections/{chain_id}/reader-restrictions` | Operator-only CAS mutation for one active ordinary local reader using `agent_id`, `state` (`active` or `revoked`), `deny_all`, `denied_domains`, and `expected_revision`. Domain denies use symmetric subtree protection so a broad parent query cannot return a denied child. |
-| `GET /v1/dashboard/federation/connections/{chain_id}/sync` | Returns `publish_domains`, `subscribe_domains`, `remote_publish_domains`, `remote_subscribe_domains`, and revision state. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/sync` | v3 accepts `publish_domains` and/or `subscribe_domains`; an omitted lane is preserved and an explicit empty lane is cleared. The UI uses `{"subscribe_domains":[...]}` for the receiver's independent “Save here” decision (`web/federation_join.go:414-527`). |
+| `GET /v1/dashboard/federation/connections/{chain_id}/sync` | Returns `publish_domains`, `subscribe_domains`, `remote_publish_domains`, `remote_subscribe_domains`, revision state and an opaque `subscription_version` for the current pairing and local copy choices. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/sync` | v3 accepts `publish_domains` and/or `subscribe_domains`; an omitted lane is preserved and an explicit empty lane is cleared. For “Save here”, send `{"subscribe_domains":[...],"expected_version":"<subscription_version from GET>"}`. A missing version returns 428; a stale review returns 412. Reload and review before changing choices. Publish-only changes do not require a subscription version (`web/federation_join.go:550-680`). |
+
+Direct peer search excludes pending and admitted synchronized copies before selecting results, even within a shared domain. A direct grant does not authorize onward sharing of another network’s copies. Group delivery with verified origin and group consent is separate. See `internal/federation/server.go:handleQuery` and `internal/store/sqlite.go:SearchByText` and `QuerySimilar`.
 
 Sharing groups are RBAC layered over existing trusted connections; membership
 changes never create, revoke, or rewrite the pairwise connection beneath them.
@@ -2454,14 +2483,14 @@ SQLite-backed pipeline inbox in both cases; the transport outbox and replay
 ledger are delivery machinery, not a second inbox. `PostgresStore` currently
 exposes interface stubs that return "not implemented" and must not be described
 as pipe support (`internal/store/store.go:548-643`,
-`internal/store/pipeline_transport.go:30-73`).
+`internal/store/pipeline_transport.go:39-109`).
 
 Pipeline intent, payload, result, and the complete persisted agent proof are
 vault-backed. A foreign request or result is never automatically journaled,
 embedded, indexed as memory, written to Badger/AppHash, or treated as trusted
-instructions (`internal/store/sqlite.go:4772-4845`,
-`internal/store/pipeline_transport.go:92-176`,
-	`shouldAutoJournalPipeline`, `api/rest/pipe_handler.go:2171-2180`).
+instructions (`internal/store/sqlite.go:6862-6869`, `:7150-7153`,
+`internal/store/pipeline_transport.go:192-230`,
+	`shouldAutoJournalPipeline`, `api/rest/pipe_handler.go:2173-2175`).
 
 ### `POST /v1/pipe/resolve`
 
@@ -2527,7 +2556,7 @@ Any legacy cached result is only a local queue-routing hint. Immediately before 
 delivery attempt, the durable outbox performs a fresh authenticated live
 resolution and requires the exact policy epoch, agreement, contact ID, contact
 revision, agent, and chain to match. No intent or payload leaves this SAGE from
-the cached snapshot alone (`internal/federation/pipe_outbox.go:171-220`).
+the cached snapshot alone (`internal/federation/pipe_outbox.go:585-641`).
 
 A remote route is also bound to the **current local caller**: both resolve and
 direct send recheck the caller's readable domain intersection against the
@@ -2651,7 +2680,38 @@ following complete named-event vocabulary:
 `remember`, `recall`, `forget`, `vote`, `consensus`, `agent`, `import`,
 `update`, `governance`, `task`, `recovery`, `access`, `connectome`,
 `reinstate`, `cocommit`, `search`, `hybrid`, `pipeline_send`,
-`pipeline_complete`, and `redeploy`.
+`pipeline_complete`, `redeploy`, and `block`.
+
+The GUI node emits `block` after commit with `data.height` (decimal string)
+and `data.transactions` (number of included transactions). When available,
+`data.block_hash` and `data.previous_hash` are uppercase 64-character hex
+block IDs, and `data.block_time` is the UTC header timestamp (RFC 3339 with
+up to nine fractional digits). The previous hash can be absent, including on
+the first block. Older nodes emit only height and count. These fields do not
+include transaction bodies, raw execution results or event attributes. The
+transaction count alone does not imply successful execution.
+
+A block with a valid hash and time may also include `data.proposal_changes`:
+up to eight `{action, proposal_id}` pairs for successfully processed
+`GovPropose`, `GovVote` and `GovCancel` transactions in block order. Actions
+are `propose`, `vote` and `cancel`. This requires one result per transaction;
+a missing or failed result cannot generate a link. `data.more_proposal_changes`
+is true when further links were omitted. This list does not include implicit
+votes or indicate a proposal’s final status. A local request and a block
+notification can describe the same action (`cmd/sage-gui/dashboard_blocks.go`).
+
+REST governance notifications identify
+proposal actions via `data.action` (`propose`, `vote`, `cancel`;
+`api/rest/governance_handler.go`). The dashboard also emits `propose` and
+`vote` with `data.proposal_id` (`web/governance_handler.go`). The Explorer
+uses the ID for an operator-requested `GET /v1/dashboard/governance/proposals/{id}`
+and checks `proposal.proposal_id` before displaying the stored outcome. This
+is a dashboard projection, not proof of activation at the current chain tip
+(`handleGetProposal`, `web/governance_handler.go:64`; `GovProposal` in
+[sqlite.go](../../internal/store/sqlite.go#L7649)).
+A stored local operator note emits
+`pipeline_send`, indicating queueing, not delivery (`web/handler_pipeline.go`).
+Notifications are best effort. Reconnecting does not replay missed events.
 
 These names describe events observable by the operator dashboard transport;
 they do not promise a dedicated high-level visual treatment for every event.
@@ -2922,7 +2982,12 @@ used as proof that every counted claim is reachable within its newest 100 rows.
 
 A fresh canonical local pending insertion also advances that exact recipient's
 durable monotonic wake sequence in the **same SQLite transaction** as the inbox
-row and idempotency binding. Exact send replay advances nothing. The signed
+row and idempotency binding. Exact send replay advances nothing. For the same local
+sender, exact recipient, request and idempotency key, retrying across
+`POST /v1/messages` and `POST /v1/pipe/send` returns the original ID under
+the route’s `message_id` or `pipe_id` field. It does not generate a second
+dashboard activity event (see `TestMessageRetryAcrossRoutesKeepsOneActivity`
+in `api/rest/pipe_send_wake_test.go`). The signed
 `GET /v1/messages/wake` route first catches up from that durable state, then
 uses a bounded process-local broker for new sequences. A crash between commit
 and broker publication therefore loses no wake: reconnect with `after_seq` or
@@ -3057,8 +3122,8 @@ local policy (`api/rest/pipe_handler.go`).
 
 For an exact local recipient, both keyed and unkeyed admissions insert the
 `msg-*` row and advance that recipient's durable wake sequence in one
-transaction. Keyed sends use `SendLocalMessage` (`internal/store/messages.go:332-410`);
-unkeyed sends use `AdmitLocalMessage` (`internal/store/messages.go:411-447`). The route publishes
+transaction. Keyed sends use `SendLocalMessage` (`internal/store/messages.go:363-441`);
+unkeyed sends use `AdmitLocalMessage` (`internal/store/messages.go:442-478`). The route publishes
 the returned non-zero generation only after commit. A backend without that
 atomic canonical capability returns HTTP 501 before insertion
 (`handlePipeSend`, `api/rest/pipe_handler.go:656-1070`). Provider-only and
@@ -3075,13 +3140,13 @@ address resolved from a bounded legacy-status offline cache can be accepted
 locally while the peer is down. Delivery waits for that peer to return and pass
 the fresh live authorization preflight above.
 
-**Size caps → HTTP 413.** `payload` is capped at 256 KiB and `intent` at 8 KiB (`MaxPipeContentBytes`/`MaxPipeIntentBytes`, `internal/store/store.go:850-852`). The REST handler fast-fails an over-cap request with **413** before the store write; the store enforces the same caps at the `InsertPipeline` chokepoint (`internal/store/sqlite.go:6762` declaration, `:6764` payload, `:6767` intent) as defense in depth, mapping `ErrPipePayloadTooLarge`/`ErrPipeIntentTooLarge` (`store.go:877-879`) to 413.
+**Size caps → HTTP 413.** `payload` is capped at 256 KiB and `intent` at 8 KiB (`MaxPipeContentBytes`/`MaxPipeIntentBytes`, `internal/store/store.go:864-866`). The REST handler fast-fails an over-cap request with **413** before the store write; the store enforces the same caps at the `InsertPipeline` chokepoint (`internal/store/sqlite.go:6854` declaration, `:6856` payload, `:6859` intent) as defense in depth, mapping `ErrPipePayloadTooLarge`/`ErrPipeIntentTooLarge` (`store.go:891-893`) to 413.
 
 **Open-message quota → HTTP 429.** A single verified agent identity may hold at most 256 non-terminal (pending or claimed) TTL-bound pipeline rows, while durable canonical Messages have a separate 1,024-row ceiling (`MaxOpenPipesPerAgent`/`MaxOpenDurableMessagesPerAgent`). A durable row is one whose `expires_at` is more than 48 hours after `created_at`, including the canonical 100-year default; the split prevents the legacy transient-pipe cap from permanently wedging a sender whose durable outbox cannot age out. A node caps 10,000 non-terminal rows across all requesters (`MaxOpenPipesGlobal`). Index-backed COUNTs and INSERT run under the same write critical section, so parallel sends cannot race past any cap. Over-quota inserts are rejected as **429** with problem type `https://sage.dev/errors/pipe-quota` (`ErrPipeQuotaPerAgent`/`ErrMessageQuotaPerAgent`/`ErrPipeQuotaGlobal`), keyed on the Ed25519-verified `from_agent`, not the spoofable rate-limit header. Transient-pipe and global quota refusals include `Retry-After: 5`; durable-message exhaustion omits `Retry-After` because waiting alone cannot free it — a recipient must reply or close open work first.
 
 Federated admission additionally caps one authenticated source chain at 1024
-open imported rows (`MaxOpenPipesPerPeer`, `internal/store/store.go:868`;
-`internal/store/sqlite.go:6818-6828`).
+open imported rows (`MaxOpenPipesPerPeer`, `internal/store/store.go:882`;
+`internal/store/sqlite.go:6910-6919`).
 
 Deprecated `pipe-*` rows are reaped independently: pending or claimed rows older than 48h are force-expired regardless of their stamped TTL (`ExpireStalePipelines`, wired into the 5-minute sweep plus a boot one-shot), and terminal rows purge 24h after creation. Canonical `msg-*` rows are excluded: omitted/zero TTL remains actionable until handled and canonical history stays queryable.
 
@@ -3141,7 +3206,11 @@ outlive that window (`api/rest/pipe_handler.go`; `internal/store/sqlite.go`).
 
 ### Task assignment and agent notices
 
-`GET /v1/dashboard/tasks?all=true&limit=N` is the local-human CEREBRUM Kanban feed. Ordinary signed Member/Manager agents receive `403` and use the scoped backlog instead; a current Root or eligible current Admin signature may use the CEREBRUM board only through localhost. A current local Admin that is also the exact assignee may separately use the ordinary task feed/status route, while Root never may. The board returns explicit `memory_type=task` records across `planned`, `in_progress`, `done`, and `dropped` on both SQLite and PostgreSQL; ordinary agent conversations/observations are not inferred as tasks. Historical task rows whose older writer did not persist `task_status` are returned with an empty status so CEREBRUM can ask the operator to classify each one—SAGE does not guess that unknown work is Planned or Done. New PostgreSQL inserts persist `TaskStatus`, matching SQLite. Each task also returns `task_status_updated_at`; CEREBRUM uses that lifecycle timestamp—not the task's original `created_at`—to keep Done/Dropped cards visible for seven days after their terminal transition. Manual Clear remains available before that window expires, while older cards can still be revealed with Show all (`web/handler.go:1919-1962`, `web/static/js/app.js:2328-2340`).
+`POST /v1/dashboard/tasks` takes JSON `content` and optional `domain` (default `general`). It adds the `[TASK] ` prefix if missing. The v12 preview returns `201` with `memory_id`, `submitting_agent`, `domain` and `task_status: "planned"`. Planned describes the work, not ledger confirmation: standalone storage can still be proposed. A definitive network rejection returns `502 task_not_created`. For `502 task_commit_unconfirmed` or `503 task_author_unconfirmed`, use the returned ID to check `GET /v1/dashboard/tasks/{id}/ownership?card=true` rather than resubmitting. The explorer checks the committed card against the ID, submitting agent, domain and prefixed content (`web/handler.go:handleCreateTaskDashboard`, `web/task_ownership.go:handleTaskOwnership`, `web/static/js/create-task.js`).
+
+`GET /v1/dashboard/tasks?all=true&limit=N` is the local-human CEREBRUM Kanban feed. Ordinary signed Member/Manager agents receive `403` and use the scoped backlog instead; a current Root or eligible current Admin signature may use the CEREBRUM board only through localhost. A current local Admin that is also the exact assignee may separately use the ordinary task feed/status route, while Root never may. The board returns explicit `memory_type=task` records across `planned`, `in_progress`, `done`, and `dropped` on both SQLite and PostgreSQL; ordinary agent conversations/observations are not inferred as tasks. Historical task rows whose older writer did not persist `task_status` are returned with an empty status so CEREBRUM can ask the operator to classify each one—SAGE does not guess that unknown work is Planned or Done. New PostgreSQL inserts persist `TaskStatus`, matching SQLite. Each task also returns `task_status_updated_at`; CEREBRUM uses that lifecycle timestamp—not the task's original `created_at`—to keep Done/Dropped cards visible for seven days after their terminal transition. Manual Clear remains available before that window expires, while older cards can still be revealed with Show all (`web/handler.go:4097`, `web/static/js/app.js:3521`).
+
+The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:6016`; `GetAllTasks`, `internal/store/postgres.go:3070`; `web/static/js/task-board.js`).
 
 **Dashboard operator authority and localhost boundary (v11.15.0+):** CEREBRUM
 is a same-machine human control plane, not a network administration service.
@@ -3201,9 +3270,61 @@ seed; it never serializes `claim_token`, `claim_expires_at`, or `bundle_path`
 and is marked `Cache-Control: no-store`/`Pragma: no-cache`
 (`web/network_handler.go`; `internal/store/agent_claim.go`).
 
+**v12 branch preview** — `GET /v1/dashboard/pipeline?history=1&limit=100` is a passive operator-only read of retained messages, newest first by creation time, then descending message ID. Send the returned `next_cursor` unchanged as `cursor` while `has_more` is true. The cursor is a position, not a snapshot or authority; each request checks access again. Returns `items`, `count`, `has_more` and `next_cursor`. Limit 1–100 is required. An optional single `status` (`pending`, `claimed`, `completed`, `expired` or `failed`) restricts the retained history before paging, including directional requests. The response echoes the requested status. Keep it unchanged for subsequent pages and omit the cursor when switching status. Invalid requests return 400, unsupported stores 501 and unavailable reads 503. No message is claimed or marked read. See `web/handler_pipeline.go` and `internal/store/sqlite.go`.
+
+To inspect one agent, add both `agent_id` and `direction=sent` or `direction=received` to each history request. The dashboard checks the current visible roster on each page. The response includes `participant` with the exact agent ID and direction. Sent history requires the local sender; received history requires the exact local recipient. A remote counterpart may appear with its chain ID, never a local directory name. Incomplete or repeated scope fields return 400 and an unavailable agent returns 404. See `web/handler_pipeline.go:handlePipelineList` and `internal/store/sqlite.go:ReadPipelineHistory`.
+
+For local history in either direction, pass `agent_id` and `direction=local`. For an exact pair, use `direction=conversation` with `agent_id` and one distinct `peer_id`. Both agents must be visible on every request. The response echoes `peer_id` when supplied. Both modes exclude remote traffic and apply the participant and optional delivery status filters before pagination.
+
+For a retained network conversation, pass `direction=network` with `agent_id` (current visible local agent), `peer_id` (exact remote agent) and `remote_chain_id` (exact remote network). All three IDs are echoed in `participant` and required on each page. The two agent IDs may be identical. The filter matches the remote source on incoming messages and the remote destination on outgoing messages before pagination. This reads only the operator’s local history. It neither queries the remote directory nor verifies current permission to send. Other directions reject `remote_chain_id`.
+
+To resolve one federation activity row within that network conversation, supply all three: `activity_id` (the row’s ID), `activity_flow` (`inbound` or `outbound`) and `activity_kind` (`send` or `result`). A result travels opposite the original message. Check the echoed `participant` fields before displaying the zero or one retained records. An empty match does not establish whether delivery succeeded.
+
+For `local` and `conversation` history, optionally send both `sent_from` (inclusive) and `sent_before` (exclusive) as RFC 3339 timestamps with up to nine fractional digits. These filter the original message creation time before paging, not the reply or completion time. The response echoes both fields inside `participant`. Repeat the bounds with every cursor. Missing, duplicate, empty, invalid or reversed bounds, and time filters outside these two modes, return HTTP 400. See `web/handler_pipeline.go` and `internal/store/sqlite.go` (`PipelineParticipant` and `pipelinePage`).
+
+`GET /v1/dashboard/pipeline/stats` (v12 preview, operator only) returns `scope: "visible_history"`, `total` and `stats` keyed by delivery status. Absent statuses count as zero. Totals cover retained rows visible under the same participant checks as message history, independent of page and search filters. They are a separate read, not a snapshot shared with the page. Unsupported stores return 501 and query failures return 503. See `web/handler_pipeline.go:handlePipelineStats` and `internal/store/sqlite.go:VisiblePipelineStats`.
+
+`GET /v1/dashboard/pipeline/recipients` (v12 preview, operator only) returns `agents` with `agent_id`, `name` and `provider` from the active local roster. Pass the selected object as `reviewed_recipient` alongside `to_agent`, `payload` and optional `intent` to `POST /v1/dashboard/pipeline/send`. This optional field enables a fresh roster check before insertion; a mismatch returns 409. A 201 response contains `pipe_id`, `to_agent` and status `pending`. The operator note defaults to a 24-hour lifetime. No automatic retry is safe on a lost response. See `web/handler_pipeline.go:handleNoteRecipients` and `handlePipelineSend`.
+
+`GET /v1/dashboard/pipeline/{id}/citations` (v12 preview, operator only) checks up to 64 recent local citation bindings for a retained direct message. The response pins the visible participants, status, timestamps and message text to the history row. Each visible item includes the cited `part` and a memory excerpt after ledger and retention checks. No hidden count or continuation is returned. To inspect a filing, `GET /v1/dashboard/memory/{id}/lineage?message=1` checks the full record and returns the retained cited part when available. Ordinary lineage reads omit the message text. See `web/pipeline_citations.go` and `web/authenticated_lineage.go`.
+
+`GET /v1/dashboard/memory/{id}/lineage` (v12 preview, operator only) returns HTTP 503 with `Sage-Lineage: inactive` when the configured node explicitly reports that app-v30 is not active (see `handleMemoryLineage`, `web/authenticated_lineage.go:118`). This permits a limited search using already visible excerpts and tags before the first verified read. A 503 without this header does not establish pre-activation. The response on success can return `copy_origin` with the original `chain_id` and `memory_id`. The local admission must match the visible record’s derived ID, domain and content hash. For a local fact whose matching admission recorded the incoming type as task, `copy_origin.task_copy: true` describes the copy at admission. It does not establish remote status, ownership, or message access. If a legacy admission lost its original type, the flag stays absent. Pending or inconsistent evidence returns `{"unavailable":true}`. Native records omit the field. The optional top-level `local_task: true` identifies a committed task when the origin check confirms no copy. The ownership route checks access separately. This lookup does not contact the source or imply current access. See `web/authenticated_lineage.go` and `internal/federation/sync_server.go:MatchesSyncOrigin`.
+
+`POST /v1/dashboard/memory/{id}/read-preview` (v12 preview, operator only, app-v30) takes `agent_id`, `chain_id` and `content_hash` from the selected local agent and committed record. Returns those fields plus `memory_id`, `allowed`, UTC `checked_at`, memory `classification` and agent `clearance` with `Cache-Control: no-store`. Both levels (integers 0–4) come from the same snapshot as the decision, including on denial. Older versions omit both. Use `allowed` directly; comparing levels cannot establish access. This checks current local read policy without changing grants or recording a read by that agent. Malformed requests return 400, unavailable or changed records 404, and unavailable policy or inactive agent 503. Only a successful `allowed:false` represents a denial. See `web/authenticated_lineage.go:handleMemoryReadPreview` and `web/handler.go:localRecordReadPolicy`.
+
+The optional `topic_access` object contains the canonical local `topic` and separate `write` and `modify` results, each `allowed`, `unavailable`, or a [denial code](../../internal/authzdenial/write_denial.go). These use the same time and read snapshot as the record check. An omitted object means an older node did not report these permissions. Topic permissions are advisory: they neither authorize a particular lifecycle operation nor imply access to the sender’s original for a synced copy. Consensus checks each submitted action. See [PreviewTopicChange](../../internal/abci/appv23_local_rbac.go).
+
+`GET /v1/dashboard/pipeline/{id}/completion` (v12 preview, operator only) reads a retained local completion by message ID. Returns participant IDs, provider destination, recorded times, claimant and completion kind without request or reply text. Missing, incomplete, federated or excluded rows return 404; unsupported stores return 501. Optional `journal` comes only from the stored link to a visible committed `sage-system` observation in `agent-pipeline` with matching content hash. An absent journal says nothing about why an agent acted. App-v23 and later do not auto-create these legacy entries. See `web/handler_pipeline.go:handlePipelineCompletion` and `api/rest/pipe_handler.go:shouldAutoJournalPipeline`.
+
+**v12 branch preview** — `GET /v1/dashboard/tasks/{id}/ownership` is a local CEREBRUM read, not an agent inbox API. For one visible committed task, it returns `memory_id`, `domain_tag`, `submitting_agent`, `task_status`, `assignee`, `task_picked_up_by`, optional `task_picked_up_at` and `task_status_updated_at`, plus `notices` and `truncated`. Up to 100 retained notices per page are ordered by descending assignment version. Each contains `version`, `agent` and, when recorded, `created_at` and `acknowledged_at`. Reading never acknowledges notices. Creation may reflect migration backfill. Missing versions do not prove a handoff, and terminal attribution does not identify the closing actor. Unavailable or hidden tasks return 404; unsupported stores return 501. See `web/task_ownership.go` and `internal/store/task_ownership.go`.
+
+Both the ownership history and the `?card=true` response may include `participant_names`, a map from exact participant IDs to current active local display names. These names can change and do not identify the operator behind a board action. Missing names fall back to the recorded IDs. See `web/task_ownership.go`.
+
+The same response includes `changes` (up to 100 local task changes per page, newest first) and `changes_truncated`. Each change includes `sequence` (decimal string, local ordering), `recorded_at` (UTC), `operation`, `version` (assignment generation after the change), and `prior_` / `next_` values for `status`, `assignee` and `pickup`. The `actor` field identifies an agent only for `pickup` or `agent_status` operations. Board status updates (`board_status`), assignment changes (`assignment`) and basic store changes (`set_assignee`) do not identify an individual operator. A terminal assignment field may represent attribution only. Changes are written transactionally on the local node, outside consensus. No historical events are inferred from existing data. The read matches task ID, domain, submitting agent and content hash. See `internal/store/task_changes.go` and `internal/store/task_ownership.go`.
+
+When `changes_truncated` is true, pass the last change’s `sequence` as `before_change`. When `truncated` is true, pass the last notice’s `version` as `before_notice`. Each boundary is exclusive and independent: send both to keep one list in place while paging the other. Omitting a boundary returns the newest page of that list. Use a single positive decimal integer per parameter without leading zeros (invalid or repeated values return 400). Keep sequences as strings to preserve 64-bit precision. Task status and assignment remain current. With either boundary, `card=true` omits mutation review tokens; fetch a fresh card without boundaries before reviewing an action. See `web/task_ownership.go` and `internal/store/task_ownership.go`.
+
+**Portable restore (v12 preview)** — For SAGE JSONL, `POST /v1/dashboard/import/preview` reports `restore.tasks_as_observations` within the observation count. On confirmation, `POST /v1/dashboard/import/confirm` can return `task_restores` in parsed order for tasks counted as imported. Each entry contains the generated `observation_id`, the submitted `content_hash` in lowercase hex and, when the uploaded ID matches `[a-zA-Z0-9_.:-]{1,128}`, an unverified `file_id`. Explorer checks the local ID and hash against the current authorized source trail before displaying the restored text. The file ID is never a lookup key. The mapping is returned in the receipt only, not broadcast with progress or recorded as task lineage. It does not imply final consensus. Assignment notices and task changes remain on the original node. See `web/import.go` and `web/import_provider_test.go`.
+
 `PUT /v1/dashboard/tasks/order` accepts `{"task_status":"planned","task_ids":["id-a","id-b"]}` from a local/authenticated CEREBRUM operator. It persists the supplied top-to-bottom order within that status column; omitted cards retain their relative order after the supplied cards. Moving a card to another status resets its board position so it arrives at the top of the destination column. CEREBRUM reads the backend maximum of 500 board cards and exposes accessible up/down controls on each card (`web/handler.go`, `internal/store/sqlite.go`, `internal/store/postgres.go`, `web/static/js/app.js`).
 
-Terminal task transitions retain `assignee` as the last responsible agent for board attribution while setting the handoff gate that prevents terminal pickup. Done/Dropped cards render that identity as read-only “Completed by”/“Dropped by” metadata instead of an editable assignment selector. Reopening to Planned clears the historical assignee and requires a fresh operator handoff; direct terminal-to-In-Progress transitions are rejected. Upgrade repair backfills terminal attribution from authenticated `task_picked_up_by` evidence where older versions already cleared `assignee`. For older agent-authored cards with neither field, it uses `submitting_agent` only when that exact ID exists in the agent registry; it never guesses from the provider label (`internal/store/sqlite.go`, `internal/store/postgres.go`, `web/static/js/app.js`).
+The v12 explorer uses a conditional form of the same order endpoint. Send `expected_ids` in their observed order and `slot_ids` in the desired order instead of `task_ids`. Both lists must contain the same 2–500 distinct committed tasks within the current visible board and `task_status`. The store compares relative order inside the transaction and rewrites only those logical positions. Omitted cards keep their positions. A conflict (`409`) requires refreshing the board. After a successful response the explorer rereads the board and compares the requested sequence (`web/task_slots.go`, `internal/store/task_slots.go`, `web/static/js/task-order.js`).
+
+For a reviewed terminal clear the explorer sends each `POST /v1/dashboard/memory/{id}/forget` with `chain_id`, `content_hash` and `terminal_status` (`done` or `dropped`). The handler checks the current local task status before submitting each challenge. A stale review returns `412`. This is a preflight check, not a consensus lock on local status. A challenge or pending receipt does not establish deprecation. The explorer requires a matching `memory_id` on successful responses and stops on a mismatch (`matchesForgetReview`, `web/authenticated_lineage.go:26`, `web/static/js/memory-forget.js`).
+
+**Reviewed status change (v12 preview).** For a visible committed task, read `status_review` from `GET /v1/dashboard/tasks/{id}/ownership?card=true`. Submit it with a new `task_status` to `PUT /v1/dashboard/tasks/{id}/transition`. This operator action checks the reviewed projection and local history under the task lock, including for unclassified and terminal tasks. Stale, unchanged and disallowed transitions return 409. Success returns `memory_id`, `task_status` and the decimal string `sequence` of the local `board_status` change. The retained agent attribution is not a claim that an agent closed the work. Reopen to Planned and assign again before starting terminal work (`handleReviewedTransition`, `web/task_ownership.go:163`; `SetReviewedTaskStatus`, `internal/store/task_drop.go:39`).
+
+**Reviewed move to Dropped (v12 preview).** For a committed Planned or In progress task, `GET /v1/dashboard/tasks/{id}/ownership?card=true` includes `drop_review`. Submit it unchanged as JSON `{"drop_review":"…"}` to `PUT /v1/dashboard/tasks/{id}/drop`. The handler rechecks local operator authority and record visibility. Inside the update transaction, the store compares the task identity, content hash, status, assignee, pickup and most recent local change sequence with the review. An intervening handoff invalidates the review even if the task returns to the same assignee. The review value cannot grant access. A changed task returns `409`, an unavailable record `404`, and an unconfirmed write `503`. Success returns `memory_id`, `task_status: "dropped"` and the local change `sequence` as a decimal string. The explorer checks this sequence against a fresh ownership read before continuing. Each task commits separately. Dropping a task does not request deprecation (`handleReviewedDrop`, `web/task_ownership.go:155`; `internal/store/task_drop.go`; `web/static/js/task-drop.js`).
+
+**Planned task edits (v12 preview).** Create a replacement in the same domain and verify its committed card by ID, content and submitting agent. To retire the original, the local operator sends `PUT /v1/dashboard/tasks/{id}/replace` with `drop_review` from the original card, `replacement_id` and the new card’s `drop_review` as `replacement_review`. Both must still be visible, distinct committed Planned tasks with different content. The replacement must have no assignee, pickup or prior workflow changes. A conflict (`409`) leaves the original unchanged. Creation and retirement are separate decisions: never repeat creation to recover a lost retirement response.
+
+Retirement records the original’s local drop and the edit relation in one transaction. The receipt adds `replacement_id` to the drop response. Ownership reads from either side include up to 100 recent local `replacements` with `original_id`, `replacement_id`, `sequence` and `recorded_at`, subject to current visibility of both endpoints. These are local board records, not consensus lineage (`handleReviewedReplacement`, `web/task_ownership.go:159`; `ReplaceReviewedTask`, `internal/store/task_replacement.go:81`).
+
+Terminal task transitions retain `assignee` as the last responsible agent for board attribution while setting the handoff gate that prevents terminal pickup. Done/Dropped cards render that identity as read-only “Attributed to” metadata instead of an editable assignment selector. Reopening to Planned clears the historical assignee and requires a fresh operator handoff; direct terminal-to-In-Progress transitions are rejected. Upgrade repair backfills terminal attribution from authenticated `task_picked_up_by` evidence where older versions already cleared `assignee`. For older agent-authored cards with neither field, it uses `submitting_agent` only when that exact ID exists in the agent registry; it never guesses from the provider label (`internal/store/sqlite.go`, `internal/store/postgres.go`, `web/static/js/app.js`).
+
+**Handoff access preview (v12).** Before assigning a new recipient, the local operator posts the same nonempty assignment body described below to `POST /v1/dashboard/tasks/{id}/handoff-preview`. This checks the current card and recipient without changing ownership, granting access or sending a notice. The response contains `access`: `no_read` blocks assignment; `read_only` allows a notice but not pickup or completion; `read_write` means current task read and write checks passed. On older nodes `legacy` confirms task read only. A stale review returns 409 and unavailable policy returns 503. Explorer sends the result as `reviewed_access` on the final PUT; a changed read/write result returns 409, and loss of read access returns 403. Pickup and completion still enforce permissions at action time (`assignTask`, `web/handler.go:4413`; `TaskHandoffWriteAccess`, `api/rest/task_handoff_preview.go:14`).
+
+**Reviewed assignment (v12 preview).** For Planned or In progress work, read `assignment_review` from `GET /v1/dashboard/tasks/{id}/ownership?card=true`. Send it to `PUT /v1/dashboard/tasks/{id}/handoff` with explicit `assignee` and the matching `reviewed_recipient` object from `GET /v1/dashboard/pipeline/recipients`. To unassign, send an empty string and omit the recipient. The same operator and task read checks apply as for assignment below. A changed task or mismatched recipient returns 409. The response adds a decimal string `sequence` identifying the local assignment change. Match its generation to the inbox notice for a new owner. Unassignment keeps the current status and creates no notice (`AssignReviewedTask`, `internal/store/task_handoff.go:12`).
 
 `PUT /v1/dashboard/tasks/{id}/assign` accepts `{"assignee":"<agent-id>"}`
 (empty unassigns). This is a local CEREBRUM operator action; callers presenting
@@ -3287,7 +3408,7 @@ the result over the original agreement-bound return route
 | `source_chain_id` | string | for foreign work | Exact local reply-source chain returned as `reply_source_chain_id` by the pipe status preflight; prevents another node relabeling the signed result |
 | `claimant_session_id` | string | for foreign work; recommended for provider-addressed compatibility work | Opaque 1–128-byte session currently holding the claim. A provider-addressed row claimed by an older sessionless caller is fenced as `legacy`, and an omitted result session selects only that exact fence; it cannot bypass a named sibling session. |
 
-`result` is capped at 256 KiB (`MaxPipeContentBytes`, `store.go:804`); an over-cap submission is rejected **HTTP 413**, enforced both at the handler and at the `CompletePipeline` store chokepoint (`sqlite.go:7043`, mapping `ErrPipeResultTooLarge` at `:6927-6928`).
+`result` is capped at 256 KiB (`MaxPipeContentBytes`, `store.go:864`); an over-cap submission is rejected **HTTP 413**, enforced both at the handler and at the `CompletePipeline` store chokepoint (`sqlite.go:7135`, mapping `ErrPipeResultTooLarge` at `:7138`).
 
 **Response** (HTTP 200):
 `{"status":"completed","journal_id":"<memory_id or empty>","journaled":true|false}`.
@@ -3580,12 +3701,15 @@ Status semantics:
   Badger inventory against SQL; a missing, rolled-back, SQL-only, or tampered
   row is quarantined instead of being reported as an empty brain. A locked
   SQLite vault retries projection verification after unlock.
-- `degraded` → **HTTP 200** by default: core is up but either a complete audit
-  localized record-level memory projection quarantines, or a *semantic*
-  embedder was probed and is unreachable so hybrid/semantic recall has dropped
-  to keyword-only. The node still serves broad healthy records. Pass
-  `?strict=1` to make either degraded condition a **503** for gates that require
-  a complete projection and semantic recall.
+- `degraded` → **HTTP 200** by default, **503** with `?strict=1`. Examples
+  include localized projection quarantines, an unreachable semantic embedder,
+  or records outside the active embedding space. On a personal node,
+  `embedding_space` reflects the last successful store check at startup or
+  during embedding repair. The worker checks again after migration, including
+  partial runs. A failed recount leaves the previous snapshot in place until
+  the next successful check. Probing readiness does not rescan the store
+  (see `bindEmbeddingSpaceHealth` in `cmd/sage-gui/node.go:4054` and
+  `embeddingRepairCounts` in `web/embeddings_handler.go:487`).
 - `ready` → **HTTP 200**: everything healthy. A hash (non-semantic) provider is
   `ready` — non-semantic is a capability, not a fault. An embedder not yet probed is
   also `ready`.

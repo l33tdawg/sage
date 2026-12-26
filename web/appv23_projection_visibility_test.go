@@ -2357,3 +2357,58 @@ func TestAppV23CerebrumRelatedFailsClosedForUnpublishedCandidate(t *testing.T) {
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 	require.NotContains(t, rec.Body.String(), "content-unpublished-candidate")
 }
+
+func TestAppV23CerebrumExportKeepsSyncedCopiesSeparate(t *testing.T) {
+	f := newAppV23ProjectionRouteFixture(t, false)
+	f.handler.LineageChainID = "local"
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte("sync1|source|original")))
+	for _, key := range []string{id, "native"} {
+		insertTestMemory(t, f.sql, key, "reports")
+		publishAppV23DashboardRecord(t, f.sql, f.badger, key, uint8(store.ClearanceInternal), true)
+	}
+	require.NoError(t, f.sql.RecordSyncOrigin(t.Context(), store.SyncOrigin{
+		OriginChainID: "source", OriginMemoryID: "original", LocalMemoryID: id, DomainTag: "reports",
+		ContentHash: fmt.Sprintf("%x", sha256.Sum256([]byte("content-"+id))), Outcome: store.SyncOutcomeAdmitted,
+	}))
+	rec := requestLocalProjectionRoute(t, f, "/v1/dashboard/export")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "origin-aware-v1", rec.Header().Get("X-SAGE-Backup-Format"))
+	var archived archivedSyncCopy
+	line := bytes.Split(rec.Body.Bytes(), []byte("\n"))[0]
+	require.NoError(t, json.Unmarshal(line, &archived))
+	require.Equal(t, "source", archived.Origin.Chain)
+	require.Equal(t, "original", archived.Origin.ID)
+	require.Equal(t, "content-"+id, archived.Copy.Content)
+	var legacy memory.MemoryRecord
+	require.NoError(t, json.Unmarshal(line, &legacy))
+	require.Empty(t, legacy.Content)
+	rows, kind, notes, err := parseJSONL(rec.Body.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, "sage-backup", kind)
+	require.Len(t, rows, 1)
+	require.Equal(t, "content-native", rows[0].Content)
+	require.Len(t, notes, 1)
+	require.Contains(t, notes[0], "kept in the file: 1")
+}
+
+func TestAppV23CerebrumExportRefusesUnverifiedCopy(t *testing.T) {
+	for _, pending := range []bool{true, false} {
+		f := newAppV23ProjectionRouteFixture(t, false)
+		f.handler.LineageChainID = "local"
+		insertTestMemory(t, f.sql, "one", "reports")
+		publishAppV23DashboardRecord(t, f.sql, f.badger, "one", uint8(store.ClearanceInternal), true)
+		if pending {
+			require.NoError(t, f.sql.StageSyncOrigin(t.Context(), store.SyncOriginPending{
+				OriginChainID: "source", OriginMemoryID: "original", LocalMemoryID: "one", DomainTag: "reports", ContentHash: "hash", MemoryType: "fact", SubmittingAgent: "agent1",
+			}))
+		} else {
+			require.NoError(t, f.sql.RecordSyncOrigin(t.Context(), store.SyncOrigin{
+				OriginChainID: "source", OriginMemoryID: "original", LocalMemoryID: "one", DomainTag: "reports", ContentHash: "mismatch", Outcome: store.SyncOutcomeAdmitted,
+			}))
+		}
+		rec := requestLocalProjectionRoute(t, f, "/v1/dashboard/export")
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		require.Empty(t, rec.Header().Get("Content-Disposition"))
+		require.NotContains(t, rec.Body.String(), "content-one")
+	}
+}

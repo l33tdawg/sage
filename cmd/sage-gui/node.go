@@ -48,6 +48,7 @@ import (
 	"github.com/l33tdawg/sage/internal/federation"
 	"github.com/l33tdawg/sage/internal/mcp"
 	"github.com/l33tdawg/sage/internal/metrics"
+	"github.com/l33tdawg/sage/internal/offlinepack"
 	"github.com/l33tdawg/sage/internal/ollamad"
 	"github.com/l33tdawg/sage/internal/orchestrator"
 	sagep2p "github.com/l33tdawg/sage/internal/p2p"
@@ -249,6 +250,39 @@ func validatedFederationListenAddr(configured string) (string, error) {
 	return addr, nil
 }
 
+func provisionConfiguredOfflinePack(logger zerolog.Logger) (bool, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return false, fmt.Errorf("resolve daemon executable for offline pack: %w", err)
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(executable); resolveErr == nil {
+		executable = resolved
+	}
+	ollama, err := ollamad.NewConfigured(SageHome(), ollamad.ModelName, ollamad.ModelDimension)
+	if err != nil {
+		return false, fmt.Errorf("configure managed Ollama for offline pack: %w", err)
+	}
+	reranker := rerankd.New(SageHome())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	return offlinepack.ProvisionIfPresent(
+		ctx,
+		SageHome(),
+		executable,
+		ollama,
+		reranker,
+		func(event offlinepack.Event) {
+			if event.Status == "progress" {
+				return
+			}
+			logger.Info().
+				Str("step", event.Step).
+				Str("status", event.Status).
+				Msg("offline model pack")
+		},
+	)
+}
+
 func runServe(startupProof string) (rerr error) {
 	cfg, err := LoadConfig()
 	if err != nil {
@@ -310,7 +344,8 @@ func runServe(startupProof string) (rerr error) {
 		logger.Warn().Err(controlErr).Msg("native shell control endpoint unavailable — browser CEREBRUM remains available")
 	} else {
 		defer func() {
-			if rerr != nil {
+			// A coordinated exec is a successful drain, not a failed launch.
+			if rerr != nil && !errors.Is(rerr, errCoordinatedRestart) {
 				_ = nativeControl.SetState(shellcontrol.StateFailed)
 			}
 			if closeErr := nativeControl.Close(); closeErr != nil {
@@ -321,6 +356,16 @@ func runServe(startupProof string) (rerr error) {
 			}
 		}()
 		logger.Info().Str("endpoint", nativeControl.Endpoint()).Msg("native shell control endpoint ready for negotiation")
+	}
+
+	// Offline packs can be selected from the native menu while the node is
+	// already running. Provision before opening stores or supervised sidecars so
+	// the next in-place restart applies the verified local runtimes/models. This
+	// optional step is fail-open: normal hash-mode startup must continue.
+	if installed, packErr := provisionConfiguredOfflinePack(logger); packErr != nil {
+		logger.Warn().Err(packErr).Msg("offline model pack was not provisioned; continuing startup without it")
+	} else if installed {
+		logger.Info().Msg("offline model pack provisioned")
 	}
 
 	// Do not create the canonical Badger directory until activation recovery has
@@ -560,9 +605,6 @@ func runServe(startupProof string) (rerr error) {
 	// (saved preferences, the managed sidecar, the Settings toggle).
 	sqliteStore.SetRerankMaxCandidates(embedding.ResolveRerankerConfig().MaxCandidates)
 	sqliteStore.SetRerankFallbackObserver(rerankFallbackLogger(logger))
-	// Manager for the optional llama.cpp reranker sidecar (guided setup from
-	// the dashboard; adopt-or-spawn on boot when the operator enabled it).
-	rerankdMgr := rerankd.New(SageHome())
 	// Manager for the local Ollama runtime used by smart memory setup. It
 	// follows the same adopt-or-spawn model as rerankd.
 	managedOllamaModel, managedOllamaDimension := ollamad.ModelName, ollamad.ModelDimension
@@ -574,8 +616,8 @@ func runServe(startupProof string) (rerr error) {
 			managedOllamaDimension = cfg.Embedding.Dimension
 		}
 	}
-	ollamaMgr, ollamaConfigErr := ollamad.NewConfigured(
-		SageHome(), managedOllamaModel, managedOllamaDimension,
+	ollamaMgr, ollamaConfigErr := ollamad.NewConfiguredAtPort(
+		SageHome(), managedOllamaModel, managedOllamaDimension, managedOllamaPort(cfg),
 	)
 	if ollamaConfigErr != nil {
 		logger.Fatal().Err(ollamaConfigErr).Msg("invalid managed Ollama vector space")
@@ -589,7 +631,9 @@ func runServe(startupProof string) (rerr error) {
 	// needing SAGE_RERANK_* env vars. A stored "0" explicitly turns it off.
 	managedReranker := false
 	managedOllama := false
+	var persistedPreferences map[string]string
 	if prefs, perr := sqliteStore.GetAllPreferences(context.Background()); perr == nil {
+		persistedPreferences = prefs
 		if v, ok := prefs["reranker_enabled"]; ok {
 			cfg := embedding.ResolveRerankerConfig()
 			cfg.Enabled = v == "1" || v == "true"
@@ -607,6 +651,14 @@ func runServe(startupProof string) (rerr error) {
 		}
 		managedReranker = prefs["reranker_managed"] == "1"
 		managedOllama = prefs["ollama_managed"] == "1"
+	}
+	// Manager for the optional llama.cpp reranker sidecar (guided setup from
+	// the dashboard; adopt-or-spawn on boot when the operator enabled it).
+	// A persisted or explicitly configured llama.cpp loopback URL owns the
+	// managed sidecar's port; otherwise remain on the historical default.
+	rerankdMgr, rerankConfigErr := rerankd.NewAtPort(SageHome(), managedRerankerPort(persistedPreferences))
+	if rerankConfigErr != nil {
+		logger.Fatal().Err(rerankConfigErr).Msg("invalid managed reranker port")
 	}
 
 	// Unlock encryption vault if enabled
@@ -1444,10 +1496,11 @@ func runServe(startupProof string) (rerr error) {
 	// Create dashboard handler. Restart requests are routed back to this main
 	// lifecycle so every listener/store/consensus component drains before exec.
 	restartRequested = make(chan preparedRestartRequest, 1)
-	if err := web.MigrateLegacyAutostart(); err != nil {
+	if err := migratePrimaryAutostart(web.MigrateLegacyAutostart); err != nil {
 		logger.Warn().Err(err).Msg("legacy open-at-login registration could not be migrated")
 	}
 	dashboard := web.NewDashboardHandler(sqliteStore, version)
+	dashboard.TaskHandoffWriteAccess = restServer.TaskHandoffWriteAccess
 	// Two ways to judge memories, in this order: a judge SERVICE when SAGE_HUNCH_URL is set, else
 	// the model this node serves through its own managed Ollama (SAGE_LOCAL_JUDGE_MODEL). A node
 	// with neither runs with the built-in checks alone.
@@ -1604,6 +1657,8 @@ func runServe(startupProof string) (rerr error) {
 		return rebuilt, rebuildErr
 	}
 
+	startWorker(func() { nodeCtrl.watchDashboardBlocks(ctx, dashboard.SSE) })
+
 	// Bridge REST API events to dashboard SSE for the chain activity log
 	restServer.OnEvent = func(eventType, memoryID, domain, content string, data any) {
 		dashboard.SSE.Broadcast(web.SSEEvent{
@@ -1615,6 +1670,7 @@ func runServe(startupProof string) (rerr error) {
 		})
 	}
 	dashboard.SetEmbedder(embedProvider)
+	bindEmbeddingSpaceHealth(dashboard, embedProvider, health)
 	if ep, epErr := os.Executable(); epErr == nil {
 		dashboard.ExecPath = ep
 	}
@@ -1695,6 +1751,8 @@ func runServe(startupProof string) (rerr error) {
 	dashboard.AppV23ActiveFn = app.IsAppV23ActiveForNextTx
 	dashboard.AppV24ActiveFn = app.IsAppV24ActiveForNextTx
 	dashboard.AppV26ActiveFn = app.IsAppV26ActiveForNextTx
+	dashboard.AppV30ActiveFn = app.IsAppV30ActiveForNextTx
+	dashboard.LineageChainID = cfg.ChainID
 	if projectionBaselineRequired {
 		dashboard.CanonicalProjectionMissingAllowedFn = func(memoryID string) bool {
 			projectionBaselineMu.RLock()
@@ -1770,6 +1828,9 @@ func runServe(startupProof string) (rerr error) {
 	// preconfigured Ollama CPU profile retains its exact model and dimension.
 	dashboard.SetEmbeddingProvider = func(provider string) error {
 		applyEmbeddingProviderSelection(cfg, provider)
+		if provider == "ollama" {
+			retainManagedOllamaLoopbackURL(cfg, ollamaMgr.URL())
+		}
 		return SaveConfig(cfg)
 	}
 	dashboard.SetNetworkMode = func(enabled bool) error {
@@ -2371,6 +2432,10 @@ func runServe(startupProof string) (rerr error) {
 		logger.Warn().Msg("federation.enabled set but transport unavailable (missing agent key or chain_id)")
 	}
 
+	// The shell can request a stopped backup as soon as the listener publishes
+	// Ready. Buffer SIGTERM even while the pending-update proof is still running.
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	if restListener != nil {
 		startListener(func() {
 			if nativeControl != nil {
@@ -2563,9 +2628,6 @@ func runServe(startupProof string) (rerr error) {
 		}
 	}
 
-	// Wait for shutdown
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	// Start only after graceful shutdown can receive the orphan signal.
 	startParentWatchdog()
 	restarting := false
@@ -3987,6 +4049,15 @@ type embeddingSpaceCounter interface {
 	CountMemoriesByProvider(ctx context.Context) (map[string]int, error)
 }
 
+// The active provider is fixed for this process. Reuse the repair worker's
+// inventory so readiness probes never need to scan the memory store.
+func bindEmbeddingSpaceHealth(dashboard *web.DashboardHandler, embedder embedding.Provider, health *metrics.HealthChecker) {
+	active := embedding.SpaceID(embedder)
+	dashboard.OnEmbeddingSpaceCounts = func(counts map[string]int) {
+		health.SetEmbeddingSpaceStatus(embeddingSpaceStatus(active, counts))
+	}
+}
+
 // checkEmbeddingSpaceConsistency compares the store's committed embedding spaces
 // against the space the active embedder produces, and records a queryable
 // degraded status (plus a loud log) when they disagree. It never fails the boot:
@@ -4010,6 +4081,25 @@ func checkEmbeddingSpaceConsistency(
 		logger.Warn().Err(err).Msg("embedding-space consistency check skipped: could not count memories by provider")
 		return
 	}
+	status := embeddingSpaceStatus(active, counts)
+	health.SetEmbeddingSpaceStatus(status)
+	if !status.OK {
+		ev := logger.Warn().
+			Str("active_space", status.ActiveSpace).
+			Int("foreign_rows", status.ForeignRows).
+			Interface("foreign_spaces", status.ForeignSpaces)
+		if status.AliasRows > 0 {
+			ev = ev.Int("alias_rows", status.AliasRows).Interface("alias_spaces", status.AliasSpaces)
+		}
+		message := "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
+		if status.AliasRows > 0 {
+			message = "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Rows counted under alias_* are likely the active model under one qualified and one bare name (same model and dimension) — a re-embed reconciles those. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
+		}
+		ev.Msg(message)
+	}
+}
+
+func embeddingSpaceStatus(active string, counts map[string]int) metrics.EmbeddingSpaceStatus {
 	foreign := make(map[string]int)
 	total := 0
 	for space, n := range counts {
@@ -4032,27 +4122,13 @@ func checkEmbeddingSpaceConsistency(
 			aliasTotal += n
 		}
 	}
-	health.SetEmbeddingSpaceStatus(metrics.EmbeddingSpaceStatus{
+	return metrics.EmbeddingSpaceStatus{
 		OK:            total == 0,
 		ActiveSpace:   active,
 		ForeignRows:   total,
 		ForeignSpaces: foreign,
 		AliasRows:     aliasTotal,
 		AliasSpaces:   alias,
-	})
-	if total > 0 {
-		ev := logger.Warn().
-			Str("active_space", active).
-			Int("foreign_rows", total).
-			Interface("foreign_spaces", foreign)
-		if aliasTotal > 0 {
-			ev = ev.Int("alias_rows", aliasTotal).Interface("alias_spaces", alias)
-		}
-		message := "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
-		if aliasTotal > 0 {
-			message = "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Rows counted under alias_* are likely the active model under one qualified and one bare name (same model and dimension) — a re-embed reconciles those. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
-		}
-		ev.Msg(message)
 	}
 }
 
@@ -4536,4 +4612,17 @@ func loadNodeSigningKey(keyFilePath string, logger zerolog.Logger) ed25519.Priva
 		return nil
 	}
 	return key
+}
+
+// The login item belongs to the user's primary node. A secondary app must
+// never repoint it to the bundle used by a test or another profile.
+func migratePrimaryAutostart(migrate func() error) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if !sameFilesystemPath(SageHome(), filepath.Join(home, ".sage")) {
+		return nil
+	}
+	return migrate()
 }

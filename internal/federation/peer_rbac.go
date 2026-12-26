@@ -347,9 +347,8 @@ func (m *Manager) initializePeerRBACPolicyFor(ctx context.Context, agreement *st
 	if _, err := ss.ResetFederatedReaderRestrictionsForBinding(ctx, binding); err != nil {
 		return fmt.Errorf("reset retired reader restrictions for fresh connection: %w", err)
 	}
-	if _, err := ss.ResetFederatedAgentExposureForBinding(ctx, binding); err != nil {
-		return fmt.Errorf("reset retired agent exposure for fresh connection: %w", err)
-	}
+	// ActivatePrivateSyncControl already bound a private agent directory in
+	// the activation transaction. Never delete it: absent legacy rows mean all.
 	m.federatedReaderPolicyRevision.Add(1)
 	return nil
 }

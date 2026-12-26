@@ -1,8 +1,8 @@
-<!-- Core document reconciled through SAGE v11.26.8/app-v27, including consensus-backed Access Group authority, Root continuity, linked federated readers, and the quorum/state-sync/governance-gateway sections. -->
+<!-- Core document reconciled through SAGE v12.0.0-beta.4/app-v27, including consensus-backed Access Group authority, Root continuity, linked federated readers, and the quorum/state-sync/governance-gateway sections. -->
 
 # RBAC, Organizations, and Federation
 
-Verified against SAGE v11.26.8. Legacy organization/federation sections retain
+Verified against SAGE v12.0.0-beta.4. Legacy organization/federation sections retain
 their historical context; app-v23 roles, Root, Access Groups, and app-v25
 historical writer continuity are the current local-control model.
 
@@ -545,9 +545,9 @@ existing domains with live Read/Copy capabilities and one reserved field:
 `Copy` implies `Read`; the stored policy canonicalizes that invariant and rejects
 `Write` (`internal/store/peer_rbac_policy.go:26-41`, `113-142`). The dashboard lists the
 local node's already registered/observed domains and refuses a grant for a
-domain the operator does not control (`web/federation_permissions.go:30-111`,
-`292-305`). It shows the local snapshot as editable and the authenticated
-peer's snapshot as read-only (`web/federation_permissions.go:161-220`). The
+domain the operator does not control (`web/federation_permissions.go:47-161`,
+`459-473`). It shows the local snapshot as editable and the authenticated
+peer's snapshot as read-only (`web/federation_permissions.go:262-345`). The
 peer performs the same operation on its side for the reverse direction. Either
 side may replace its snapshot as domains or working relationships change; no
 new JOIN is involved (`internal/federation/peer_rbac.go:193-229`,
@@ -567,7 +567,7 @@ requested domain and every returned record at the peer boundary
 peer endpoint returns authenticated `501`, `WritePeer` returns a typed error
 before lookup or dial, status omits `write-v1`, and the permissions PUT rejects
 `write:true` (`internal/federation/remote_write.go:9-52`;
-`internal/federation/server.go:282-315`; `web/federation_permissions.go:223-258`).
+`internal/federation/server.go:282-315`; `web/federation_permissions.go:390-420`).
 Copy egress is the intersection of the source's published domains, the
 receiver's subscription, and the source's current `Copy` grant;
 ingress independently rechecks remote Publish ∩ local Subscribe
@@ -949,7 +949,7 @@ ABCI links, publish host REST/RPC only on loopback, use an owned temporary
 fixture, prove the 2/4 peer split and halt, and require the same latest Comet
 block hash plus live ABCI height/AppHash and `catching_up=false` after healing.
 The standalone image
-copies the same six overlays as `sage-gui`. A `v11.9*` release enables both
+copies the same seven overlays as `sage-gui`. A `v11.9*` release enables both
 `V119_REQUIRE_SCOPED_RECONFIG=1` and
 `V119_REQUIRE_AUTHORIZED_STATE_SYNC=1`; the scoped flag is routed to the
 race-enabled signed OS-process oracle and composes with the real-Comet

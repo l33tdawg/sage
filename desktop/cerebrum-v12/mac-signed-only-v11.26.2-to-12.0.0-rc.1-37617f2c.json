@@ -1,0 +1,153 @@
+{
+  "recorded_on": "2026-12-16",
+  "source_commit": "37617f2c2a48ff9ec0dbd616f33579975224fb25",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "host_arch": "arm64",
+    "webkit_system_version": "22625.2.8.11.9"
+  },
+  "bridge": {
+    "tag": "v11.26.2",
+    "commit": "1891fb818d42ffde86e47846ce6d0f018c8735ca",
+    "version": "11.26.2",
+    "bundle_identifier": "com.sage.brain",
+    "layout": "published v11 legacy tray and daemon layout",
+    "tray": {
+      "size_bytes": 278608,
+      "sha256": "78ff03bdfa2faed4361c7052d2dbf0c0df6f98f5a37c6ef30511bc05a84c0423"
+    },
+    "daemon": {
+      "size_bytes": 71273696,
+      "sha256": "7d995bf6983e3132795ea9e97caece8d53b130d04f09d83b440beb3c5aff79dc"
+    },
+    "launch": "The bundled daemon was launched directly with serve and an inherited 32-byte SAGE_SHELL_STARTUP_CHALLENGE for stopped-profile compatibility so the published Swift tray did not auto-open a browser. The Swift tray UI was not launched."
+  },
+  "candidate": {
+    "rehearsal_version": "12.0.0-rc.1",
+    "signed": true,
+    "notarized": false,
+    "stapled": false,
+    "disposable_checkout": true,
+    "metadata": "Cargo, Cargo.lock and Tauri metadata were aligned to 12.0.0-rc.1 and the bundled daemon was version-stamped at build in a disposable copy only",
+    "architecture": "arm64",
+    "bundle_identifier": "com.sage.brain",
+    "minimum_system_version": "12.0",
+    "url_scheme": "sage",
+    "layout": "v12 production layout with sage-shell, sage-update-helper, and Resources/binaries/sage-gui"
+  },
+  "signing": {
+    "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+    "team_id": "2N7GKZ8D8Z",
+    "authority_chain": [
+      "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "Developer ID Certification Authority",
+      "Apple Root CA"
+    ],
+    "hardened_runtime": true,
+    "timestamped": true,
+    "entitlements": [
+      "com.apple.security.device.camera"
+    ],
+    "app_codesign_verification": "codesign --verify --deep --strict passed on the mounted app",
+    "dmg_codesign_verification": "codesign --verify --strict passed on the DMG",
+    "leaves": {
+      "sage-shell": {
+        "identifier": "com.sage.brain",
+        "format": "Mach-O thin (arm64)",
+        "runtime_version": "27.2.0",
+        "codesign_timestamp": "16 Dec 2026 at 00:40:06"
+      },
+      "sage-update-helper": {
+        "identifier": "sage-update-helper",
+        "format": "Mach-O thin (arm64)",
+        "runtime_version": "26.2.0",
+        "codesign_timestamp": "16 Dec 2026 at 00:39:25"
+      },
+      "sage-gui": {
+        "identifier": "sage-gui",
+        "format": "Mach-O thin (arm64)",
+        "runtime_version": "26.2.0",
+        "codesign_timestamp": "16 Dec 2026 at 00:39:24"
+      }
+    }
+  },
+  "artifacts": {
+    "dmg": {
+      "size_bytes": 44448234,
+      "sha256": "ed927645e589576d373033c2f6949164f06dedb59cc0752109fdb2d663edb67f",
+      "codesign_identifier": "SAGE-v12.0.0-rc.1-macOS-arm64",
+      "codesign_timestamp": "16 Dec 2026 at 00:40:30"
+    },
+    "shell": {
+      "size_bytes": 3184528,
+      "sha256": "0962232d44d4cc10e2a911d1fbbe0b122277e4469166429bc853537e5378e5c8"
+    },
+    "update_helper": {
+      "size_bytes": 29928672,
+      "sha256": "f073b69f6db357da26bd2e2cb32e7cf2a21af449d77008be8dbc776962201a82"
+    },
+    "daemon": {
+      "size_bytes": 71799808,
+      "sha256": "5082e039e77af1e1052ff62d69bac0a4bc68797c2259ee07373e635ff33d25c3"
+    }
+  },
+  "notarization": {
+    "status": "not_run",
+    "reason": "Local credentials were unavailable: no APPLE_ID/APPLE_PASSWORD, no usable AC_PASSWORD notarytool keychain profile, and no issuer ID for the installed App Store Connect key.",
+    "gatekeeper": {
+      "app": {
+        "result": "rejected",
+        "source": "Unnotarized Developer ID"
+      },
+      "dmg": {
+        "result": "rejected",
+        "source": "Unnotarized Developer ID"
+      }
+    },
+    "stapler": {
+      "app": "no ticket stapled",
+      "dmg": "no ticket stapled"
+    }
+  },
+  "runtime_result": {
+    "schema": "dev.sage.native-shell.macos-runtime-result/v1",
+    "status": "passed",
+    "version": "12.0.0-rc.1",
+    "host_arch": "arm64",
+    "pair_arch": "arm64",
+    "dmg_sha256": "ed927645e589576d373033c2f6949164f06dedb59cc0752109fdb2d663edb67f",
+    "shell_sha256": "0962232d44d4cc10e2a911d1fbbe0b122277e4469166429bc853537e5378e5c8",
+    "daemon_sha256": "5082e039e77af1e1052ff62d69bac0a4bc68797c2259ee07373e635ff33d25c3",
+    "generations": {
+      "install": "tVaTmiDM8YJk6MrK26L3pKamzJ4TM-BHko5mxp1ws04",
+      "staged": "d8WFumSzJrerOyGKPXJ6RmSALl82_uyDRGPcBaWD_pA",
+      "reinstall": "kfIQxW64mck2FdLWBdhM7tfo2btfbjgjaRoCORdpCsY"
+    }
+  },
+  "board": {
+    "seed": {
+      "tasks": 2,
+      "app_version": 30,
+      "chain_id": "sage-personal-ajwixczqaqw2ufcf37srizpcml",
+      "anchor_height": 5,
+      "anchor_hash": "6CD282DED76C2C8748DED2A399F0D96F65D93E30AB3568435F8EDF976BA8FE09",
+      "task_ids": [
+        "c3ed3c1b-69c1-49a5-8695-a57caf887919",
+        "f4b1388e-00f3-4777-881e-c8619129babd"
+      ]
+    },
+    "upgrade_added_task_id": "a00b44ff-a5b3-4acc-871b-74ed9a4aaee9",
+    "phases": {
+      "seed": "2 tasks, app-v30, original block 5 verified",
+      "upgrade": "3 tasks, app-v30, original block 5 verified",
+      "staged": "3 tasks, app-v30, original block 5 verified",
+      "reinstall": "3 tasks, app-v30, original block 5 verified",
+      "rollback": "2 tasks, app-v30, original block 5 verified"
+    }
+  },
+  "limits": "This is a Developer ID-signed-only, arm64 disposable rehearsal. It verifies exact release artifact signing, codesign integrity, production bundle layout, and a stopped-profile published-v11.26.2-to-v12 lifecycle transition. It is NOT notarized or stapled; Gatekeeper rejects both the app and DMG as Unnotarized Developer ID. It does not qualify a Gatekeeper-launched installed candidate, LaunchServices or deep-link handling, native Intel hardware, the Swift v11 tray UI, an in-app v11-to-v12 update, signed installed update/rollback, VoiceOver, or installed human acceptance."
+}

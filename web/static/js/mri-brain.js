@@ -165,7 +165,8 @@ const STYLE = `
 .mrib .legend .seg{margin:11px 0 3px;color:#9fb6d8;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
 .mrib .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
 .mrib .bar{width:16px;height:3px;border-radius:2px;display:inline-block}
-.mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:16px;align-items:center}
+.mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:16px;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;overflow-x:auto}
+.mrib .hud > *{flex:none;white-space:nowrap}
 .mrib .hud .n{color:#eaf4ff;font-size:17px;font-weight:700}
 .mrib .hud .l{color:#5d7395;font-size:10px;letter-spacing:1px;text-transform:uppercase}
 .mrib .hud .btn{cursor:pointer;color:#39d0ff;background:transparent;font:inherit;border:1px solid #15233b;border-radius:8px;padding:6px 11px;user-select:none}
@@ -202,6 +203,12 @@ const STYLE = `
 .mrib .ai-selected[hidden]{display:none}
 .mrib .agent-inspector :is(button,select):focus-visible{outline:2px solid #39d0ff;outline-offset:2px}
 .mrib .flag{position:absolute;bottom:16px;right:16px;color:#3a4a66;font-size:10px;letter-spacing:1px}
+@media(max-width:1100px){
+  .mrib .hud{gap:8px;padding:8px;flex-wrap:wrap;max-height:32%;overflow-y:auto}
+  .mrib .hud .btn{padding:6px 8px}
+  .mrib .flag{bottom:2px;max-width:55%;background:inherit;text-align:right}
+  .mri-with-notice .mrib .hud > div:has(.n),.mri-with-notice .mrib .flag{display:none}
+}
 .mrib .sr-status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .mrib .boot{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#5d7395;letter-spacing:2px;font-size:12px}
 .mrib .explore{--ex-font:12px;display:none;left:16px;right:306px;bottom:14px;height:47%;min-height:210px;max-height:72%;flex-direction:column;padding:0;overflow:hidden}
@@ -237,6 +244,15 @@ const STYLE = `
 .mrib .explore .ex-cc{color:#7f93b5;margin-left:auto}
 .mrib .explore .ex-empty{color:#3a4a66;padding:10px;text-align:center;font-size:12px}
 .mrib .explore .ex-empty-big{padding:40px;color:#5d7395}
+.mrib .lobes .more,.mrib .legend .cls,.mrib .legend .row .t span,
+.mrib .hud .l,.mrib .hud .sld,.mrib .tip .m,.mrib .ai-label,
+.mrib .ai-stat span,.mrib .ai-empty,.mrib .ai-connection .last,
+.mrib .ai-connections-empty,.mrib .flag,.mrib .boot,
+.mrib .scene-nav-info,
+.mrib .explore .ex-col-n,.mrib .explore .ex-m,
+.mrib .explore .ex-cc,.mrib .explore .ex-empty,
+.mrib .explore .ex-empty-big{color:#8b95a5}
+.mrib .scene-nav-info{opacity:1}
 
 /* Light theme: the 3D canvas is transparent (#05070d00), so lightening the .mrib
    container background lets the light page show through the brain; the chrome
@@ -284,6 +300,30 @@ const STYLE = `
 :root[data-theme="light"] .mrib .explore .ex-card:hover{background:#e9eef4;border-color:#cbd5e1}
 :root[data-theme="light"] .mrib .flag{color:#94a3b8}
 :root[data-theme="light"] .mrib .hud .sld input{accent-color:#0891b2}
+:root[data-theme="light"] .mrib .lobes .more,
+:root[data-theme="light"] .mrib .legend .cls,
+:root[data-theme="light"] .mrib .legend .row .t span,
+:root[data-theme="light"] .mrib .hud .l,
+:root[data-theme="light"] .mrib .hud .sld,
+:root[data-theme="light"] .mrib .tip .m,
+:root[data-theme="light"] .mrib .ai-label,
+:root[data-theme="light"] .mrib .ai-stat span,
+:root[data-theme="light"] .mrib .ai-empty,
+:root[data-theme="light"] .mrib .ai-connection .last,
+:root[data-theme="light"] .mrib .ai-connections-empty,
+:root[data-theme="light"] .mrib .flag,
+:root[data-theme="light"] .mrib .boot,
+:root[data-theme="light"] .mrib .scene-nav-info,
+:root[data-theme="light"] .mrib .explore .ex-col-n,
+:root[data-theme="light"] .mrib .explore .ex-m,
+:root[data-theme="light"] .mrib .explore .ex-cc,
+:root[data-theme="light"] .mrib .explore .ex-empty,
+:root[data-theme="light"] .mrib .explore .ex-empty-big,
+:root[data-theme="light"] .mrib .ai-role,
+:root[data-theme="light"] .mrib .ai-memory{color:#526174}
+:root[data-theme="light"] .mrib .ai-id,
+:root[data-theme="light"] .mrib .ai-connection .counts{color:#334155}
+:root[data-theme="light"] .mrib .ai-memory.error{color:#b91c1c}
 @media (max-width:760px),(pointer:coarse){.mrib .agent-browser,.mrib.with-domain-legend .agent-browser{top:8px;left:8px;right:8px;width:auto}.mrib .agent-inspector,.mrib.with-domain-legend .agent-inspector{top:auto;left:8px;right:8px;bottom:72px;width:auto;max-height:55vh}.mrib .ai-close{width:44px;height:44px}}
 @media (prefers-reduced-motion:reduce){.mrib .agent-inspector,.mrib .tip{transition:none!important}}
 `;
@@ -402,7 +442,7 @@ export function mountMriBrain(container, opts = {}) {
       <div><div class="n nc">0</div><div class="l">consolidated</div></div>
       <button type="button" class="btn b-rot">⏸ pause</button>
       <button type="button" class="btn b-flow">⚡ flow: on</button>
-      <button type="button" class="btn b-typed" aria-pressed="false" aria-label="Show typed reasoning links only, hiding domain and lineage edges">◈ links: all</button>
+      <button type="button" class="btn b-typed" aria-pressed="false" title="Show typed reasoning links only, hiding domain and lineage edges">◈ links: <span class="b-typed-state">all</span><span class="sr-only"> — show typed reasoning links only, hiding domain and lineage edges</span></button>
       ${allowConnectome ? '<button type="button" class="btn b-mode" aria-label="Connectome view" aria-pressed="false">◉ connectome</button>' : ''}
       <label class="sld">skull <input class="b-op" type="range" min="0" max="60" value="8"></label>
     </div>
@@ -1068,7 +1108,7 @@ export function mountMriBrain(container, opts = {}) {
       const row = document.createElement('div');
       row.className = 'row'; if (drill) row.style.cursor = 'pointer';
       if (currentDomain === k) row.style.background = 'rgba(57,208,255,0.10)';
-      row.innerHTML = `<span class="dot" style="background:${domainColor(k)}"></span><div class="t"><b>${escapeHtml(k)}</b>${dc[k]?` <span style="color:#5d7395">· ${fmtN(dc[k])}</span>`:''}</div>`;
+      row.innerHTML = `<span class="dot" style="background:${domainColor(k)}"></span><div class="t"><b>${escapeHtml(k)}</b>${dc[k]?` <span style="color:#8b95a5">· ${fmtN(dc[k])}</span>`:''}</div>`;
       if (drill) row.onclick = () => { if (currentDomain !== k) { currentDomain = k; load(); } };
       lobes.appendChild(row);
     });
@@ -1887,7 +1927,8 @@ export function mountMriBrain(container, opts = {}) {
   $('.b-typed').onclick=function(){
     typedOnly=!typedOnly;
     this.setAttribute('aria-pressed', typedOnly?'true':'false');
-    this.textContent = typedOnly ? '◈ links: typed' : '◈ links: all';
+    const state = this.querySelector('.b-typed-state');
+    if (state) state.textContent = typedOnly ? 'typed' : 'all';
     if(Graph) Graph.linkVisibility(linkVisibleFor);
     // Surface the typed-links legend key the moment the filter isolates them, so
     // the now-dominant reasoning edges have a colour reference on screen.

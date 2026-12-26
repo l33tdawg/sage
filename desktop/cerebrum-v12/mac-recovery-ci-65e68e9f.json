@@ -1,0 +1,47 @@
+{
+  "schema": "dev.sage.v12.macos-recovery-ci/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "65e68e9f221e4e540dcf65d77d0e466f1a2e35c4",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49936012982,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49936012982",
+    "event": "workflow_dispatch",
+    "head_sha": "65e68e9f221e4e540dcf65d77d0e466f1a2e35c4",
+    "attempt": 1,
+    "final_status": "success",
+    "final_jobs_successful": 4,
+    "final_jobs_total": 4
+  },
+  "recovery_hardening": {
+    "observed_before": "In run 49929202593 attempt 1, dock-first stopped the external Dock-owned daemon and the shell remained on its draining view after the control socket disappeared. The profile stopped heartbeating after about 13 seconds while the shell process stayed alive and never launched a duplicate daemon.",
+    "change": "Recovery-to-recovery presentation no longer calls the synchronous WKWebView URL getter. The shell queries the current URL only while a dashboard is still attached so it can preserve that dashboard route; later recovery transitions update the view without a main-thread getter round-trip.",
+    "regression_test": "recovery_only_queries_the_webview_url_while_dashboard_attached",
+    "local_verification": [
+      "cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml: 45 passed",
+      "cargo clippy --locked --manifest-path desktop/sage-shell/Cargo.toml --all-targets -- -D warnings: passed",
+      "scripts/native-shell-quality.sh: passed"
+    ]
+  },
+  "native_ci": {
+    "macos_arm64": {
+      "runner": "macos-15",
+      "result": "passed",
+      "recovery_matrix_scenarios": 16,
+      "recovery_launch_orders": [
+        "dock-first",
+        "shell-first"
+      ],
+      "following_steps": [
+        "installed package lifecycle smoke",
+        "offline startup smoke",
+        "in-process macOS shell performance budgets",
+        "production Tauri overlay build and bundle verification"
+      ]
+    },
+    "linux": "passed",
+    "windows": "passed",
+    "gate_definition": "passed"
+  },
+  "limits": "This is a targeted hardening of a previously observed intermittent recovery path, not proof of a deterministic root cause. The hosted arm64 desktop is not the owner's unlocked production desktop, and the signed/notarized candidate, human VoiceOver/keyboard acceptance, named-baseline qualification, and ordered three-host production rollout remain open."
+}

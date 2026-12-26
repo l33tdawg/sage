@@ -47,6 +47,7 @@ func TestCanonicalCleanupPlanHasNo500Cap(t *testing.T) {
 	require.True(t, run.Complete)
 	require.Equal(t, 2051, run.Checked)
 	require.Equal(t, 2051, run.Eligible)
+	require.Equal(t, cleanupReasons{ExpiredObservations: 2051}, run.public()["reasons"])
 	require.Len(t, run.IDs, 2051)
 	require.Equal(t, "cleanup-2050", run.IDs[2050], "equal timestamps must cross multiple pages without omissions")
 	require.Zero(t, run.Deprecated)
@@ -155,7 +156,8 @@ func TestCanonicalCleanupWorkerWaitsForCanonicalOutcome(t *testing.T) {
 	f.handler.CometBFTRPC = rpc.URL
 	p := cleanupTestPolicy(t, f)
 	ctx := context.Background()
-	require.NoError(t, f.handler.cleanupWrite(ctx, cleanupRunKey, cleanupRun{State: "queued", Policy: p}))
+	started := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	require.NoError(t, f.handler.cleanupWrite(ctx, cleanupRunKey, cleanupRun{State: "queued", Policy: p, Started: started}))
 	f.handler.cleanupTick(ctx)
 	require.Equal(t, 1, calls, "must not resubmit pending work")
 	var run cleanupRun
@@ -163,6 +165,13 @@ func TestCanonicalCleanupWorkerWaitsForCanonicalOutcome(t *testing.T) {
 	require.Equal(t, "confirmation_pending", run.State)
 	require.Equal(t, 1, run.Submitted)
 	require.Zero(t, run.Deprecated)
+	public := run.public()
+	require.Equal(t, started, public["started_at"])
+	require.Equal(t, p.Config, public["rules"])
+	require.Equal(t, false, public["automatic"])
+	for _, key := range []string{"policy", "credential", "pending_bytes", "pending_id", "ids"} {
+		require.NotContains(t, public, key)
+	}
 	require.NotEmpty(t, run.PendingBytes, "exact signed bytes survive a restart")
 	parsed, err := tx.DecodeTx(run.PendingBytes)
 	require.NoError(t, err)
@@ -177,6 +186,7 @@ func TestCanonicalCleanupWorkerWaitsForCanonicalOutcome(t *testing.T) {
 	require.NoError(t, f.handler.cleanupRead(ctx, cleanupRunKey, &run))
 	require.Equal(t, "completed", run.State)
 	require.True(t, run.Complete)
+	require.Equal(t, started, run.Started)
 	require.Equal(t, 1, run.Deprecated)
 	require.Equal(t, 1, calls)
 }
@@ -288,4 +298,43 @@ func TestCanonicalCleanupIgnoresLegacyOptIn(t *testing.T) {
 	value, err := f.sql.GetPreference(ctx, cleanupRunKey)
 	require.NoError(t, err)
 	require.Empty(t, value)
+}
+
+func TestCanonicalCleanupReasonsCountEachRecordOnce(t *testing.T) {
+	now := time.Now()
+	cfg := memory.DefaultCleanupConfig()
+	var counts cleanupReasons
+	r := memory.MemoryRecord{Status: memory.StatusCommitted, MemoryType: memory.TypeObservation, CreatedAt: now.Add(-10 * 24 * time.Hour), DomainTag: "session-context", ConfidenceScore: 0.01}
+	require.True(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	r.DomainTag = "general"
+	require.True(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	r.MemoryType = memory.TypeFact
+	require.True(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	r.Status = memory.StatusDeprecated
+	require.False(t, classifyCleanup(&r, cfg, now, 0, &counts))
+	require.Equal(t, cleanupReasons{ExpiredSessions: 1, ExpiredObservations: 1, LowConfidence: 1}, counts)
+}
+
+func TestCanonicalCleanupRejectsStaleReview(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	f.handler.CometBFTRPC = "http://127.0.0.1:1"
+	f.handler.cleanupWorkerReady.Store(true)
+	cfg := memory.DefaultCleanupConfig()
+	request := func(previous string, expected memory.CleanupConfig) int {
+		body, err := json.Marshal(map[string]any{"dry_run": false, "expected": map[string]any{"config": expected, "started_at": previous}})
+		require.NoError(t, err)
+		return appV23CanonicalMutationRequest(t, f, http.MethodPost, "/v1/dashboard/cleanup/run", body).Code
+	}
+	changed := cfg
+	changed.StaleThreshold = 0.3
+	require.Equal(t, 409, request("", changed))
+	require.Equal(t, 409, request("old", cfg))
+	require.Equal(t, 202, request("", cfg))
+	var queued cleanupRun
+	require.NoError(t, f.handler.cleanupRead(t.Context(), cleanupRunKey, &queued))
+	require.NotEmpty(t, queued.Started)
+	queued.State = "completed"
+	require.NoError(t, f.handler.cleanupWrite(t.Context(), cleanupRunKey, queued))
+	require.Equal(t, 409, request("", cfg))
+	require.Equal(t, 202, request(queued.Started, cfg))
 }

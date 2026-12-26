@@ -1,0 +1,114 @@
+{
+  "schema": "dev.sage.v12.macos-performance-sampler-ci/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "e4c2c4dbaf11a7e41e1f1b47020a62c711429c4b",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49875641299,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49875641299",
+    "event": "workflow_dispatch",
+    "head_sha": "e4c2c4dbaf11a7e41e1f1b47020a62c711429c4b",
+    "final_status": "success",
+    "final_jobs_successful": 5,
+    "final_jobs_total": 5,
+    "full_recovery_matrix": "all 16 scenarios passed on arm64 and native Intel"
+  },
+  "sampler_change": {
+    "before": "A full ps -Ao scan on every sampler iteration produced a 1.234-second maximum gap on hosted Intel run 49860556599 (69 samples over 29.852 seconds).",
+    "after": "Discover candidate PIDs with pgrep -x, then run ps -p for only those PIDs and filter to exact absolute executable paths.",
+    "warmup": "One untimed pgrep lookup and one targeted ps lookup before the sustained window.",
+    "strict_gate_unchanged": "At least 29 seconds of coverage, at least 60 timestamped samples, no gap over 1 second, and shell RSS p95 at or below 204,800 KiB."
+  },
+  "local_verification": {
+    "dynamic_sampler": {
+      "samples": 7,
+      "span_seconds": 1.4,
+      "max_gap_ms": 207
+    },
+    "duplicate_exact_path_shells_detected": 2,
+    "same_name_other_path_excluded": true,
+    "contract_test": "bash scripts/native-shell-macos-perf-smoke.test.sh passed",
+    "syntax_check": "bash -n scripts/native-shell-macos-perf-smoke.sh passed"
+  },
+  "artifact": {
+    "kind": "unsigned disposable macOS preview app built from the exact commit by native-shell CI",
+    "version": "11.26.5",
+    "baseline_machine": null,
+    "idle_cpu_enforced": false,
+    "shell_rss_ceiling_kib": 204800
+  },
+  "runs": {
+    "arm64": {
+      "hosted_runner": "macos-15",
+      "os_version": "15.8.3",
+      "os_build": "24H241",
+      "after_ready": {
+        "samples": 48,
+        "span_seconds": 11.599,
+        "max_gap_seconds": 0.407,
+        "shell_process_count_max": 1,
+        "shell_rss_kib": {
+          "p50": 72160,
+          "p95": 72320,
+          "max": 72320
+        },
+        "shell_idle_cpu_percent": {
+          "p50": 0.1,
+          "p95": 4.2
+        }
+      },
+      "sustained": {
+        "samples": 123,
+        "span_seconds": 30.066,
+        "max_gap_seconds": 0.375,
+        "shell_process_count_max": 1,
+        "shell_rss_kib": {
+          "p50": 72128,
+          "p95": 72144,
+          "max": 72160
+        },
+        "shell_idle_cpu_percent": {
+          "p50": 0.0,
+          "p95": 0.5
+        }
+      }
+    },
+    "x86_64": {
+      "hosted_runner": "macos-15-intel",
+      "os_version": "15.8.3",
+      "os_build": "24H241",
+      "after_ready": {
+        "samples": 45,
+        "span_seconds": 12.041,
+        "max_gap_seconds": 0.347,
+        "shell_process_count_max": 1,
+        "shell_rss_kib": {
+          "p50": 46508,
+          "p95": 46628,
+          "max": 46628
+        },
+        "shell_idle_cpu_percent": {
+          "p50": 0.6,
+          "p95": 9.8
+        }
+      },
+      "sustained": {
+        "samples": 101,
+        "span_seconds": 30.137,
+        "max_gap_seconds": 0.731,
+        "shell_process_count_max": 1,
+        "shell_rss_kib": {
+          "p50": 46492,
+          "p95": 46540,
+          "max": 46540
+        },
+        "shell_idle_cpu_percent": {
+          "p50": 0.2,
+          "p95": 0.6
+        }
+      }
+    }
+  },
+  "privacy": "Records only aggregate process counts, resource use, cadence, and public build metadata; no message content, user paths, identities, or secrets.",
+  "limits": "This is hosted-runner sampler and shell resource evidence on unsigned disposable apps. Hosted-runner CPU is diagnostic and cannot satisfy the named-baseline 1% idle budget, the nine-budget real-GPU qualification, or the signed-candidate install/rollback and three-host production gates. WebKit XPC processes remain outside shell RSS accounting."
+}

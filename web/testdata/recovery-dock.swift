@@ -1,0 +1,48 @@
+// Appended to a temporary copy of the Dock delegate by recovery-outage.mjs.
+// Use the profile's daemon and menu actions, without opening a real browser.
+final class ProfileDock: SAGEApp {
+    override var sageBinary: String { CommandLine.arguments[1] }
+
+    override func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.prohibited)
+        DispatchQueue.global().async {
+            while let command = readLine() {
+                DispatchQueue.main.async { self.select(command) }
+            }
+        }
+    }
+
+    private func select(_ title: String) {
+        let menu = applicationDockMenu(NSApp)!
+        menu.update()
+        let index = menu.indexOfItem(withTitle: title)
+        precondition(index >= 0 && menu.items[index].isEnabled)
+        menu.performActionForItem(at: index)
+        if title == "Quit Dock App Only" { return }
+        let expected = title == "Stop SAGE" ? "Start SAGE" :
+            (CommandLine.arguments[2] == "dock-first" ? "Stop SAGE" : "Quit Dock App Only")
+        awaitMenu(expected)
+    }
+
+    private func awaitMenu(_ expected: String) {
+        let menu = applicationDockMenu(NSApp)!
+        if menu.item(withTitle: expected)?.isEnabled == true {
+            if expected == "Quit Dock App Only" {
+                precondition(menu.item(withTitle: "Stop SAGE") == nil)
+                precondition(menu.item(withTitle: "Restart SAGE") == nil)
+                precondition(menu.item(withTitle: "SAGE is running outside this app") != nil)
+            }
+            print("MENU:" + expected)
+            fflush(stdout)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                self.awaitMenu(expected)
+            }
+        }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = ProfileDock()
+app.delegate = delegate
+app.run()

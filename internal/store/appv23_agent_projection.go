@@ -93,6 +93,25 @@ func EnsureAppV23AgentProjection(
 	return projected, nil
 }
 
+// Every new MCP client re-registers its agent. An unnecessary UpdateAgent
+// would wait behind the entire peer delivery, even for a local status read.
+// Compare the writable fields shared by the SQLite and Postgres updates.
+// Activity timestamps and the immutable registered name are not written by
+// UpdateAgent. Lifecycle repairs still run separately below.
+func updateAppV23AgentIfChanged(ctx context.Context, agents AgentStore, current, next *AgentEntry) error {
+	if current.Name == next.Name && current.Role == next.Role &&
+		current.Avatar == next.Avatar && current.BootBio == next.BootBio &&
+		current.Clearance == next.Clearance && current.OrgID == next.OrgID &&
+		current.DeptID == next.DeptID && current.DomainAccess == next.DomainAccess &&
+		current.P2PAddress == next.P2PAddress && current.OnChainHeight == next.OnChainHeight &&
+		current.VisibleAgents == next.VisibleAgents && current.Capabilities == next.Capabilities &&
+		current.Provider == next.Provider && current.ClaimToken == next.ClaimToken &&
+		current.ClaimExpiresAt == next.ClaimExpiresAt {
+		return nil
+	}
+	return agents.UpdateAgent(ctx, next)
+}
+
 func reconcileAppV23AgentProjections(
 	ctx context.Context,
 	agentStore AgentStore,
@@ -241,7 +260,7 @@ func reconcileAppV23AgentProjections(
 				entry = appV23ProjectedAgentEntry(
 					onChain, enrollment, concurrent, metadata, now,
 				)
-				if updateErr := agentStore.UpdateAgent(ctx, entry); updateErr != nil {
+				if updateErr := updateAppV23AgentIfChanged(ctx, agentStore, concurrent, entry); updateErr != nil {
 					return projected, fmt.Errorf(
 						"update concurrent app-v23 agent projection %s: %w",
 						onChain.AgentID, updateErr,
@@ -259,7 +278,7 @@ func reconcileAppV23AgentProjections(
 				}
 			}
 		} else {
-			if updateErr := agentStore.UpdateAgent(ctx, entry); updateErr != nil {
+			if updateErr := updateAppV23AgentIfChanged(ctx, agentStore, existingByID[onChain.AgentID], entry); updateErr != nil {
 				return projected, fmt.Errorf(
 					"update app-v23 agent projection %s: %w",
 					onChain.AgentID, updateErr,

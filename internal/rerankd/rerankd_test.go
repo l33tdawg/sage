@@ -90,3 +90,60 @@ func TestModelPathUnderDataDir(t *testing.T) {
 	assert.Equal(t, filepath.Join(dir, "models", modelFileName), m.ModelPath())
 	assert.Contains(t, m.URL(), "127.0.0.1")
 }
+
+func TestNewAtPortUsesExplicitLoopbackPort(t *testing.T) {
+	manager, err := NewAtPort(t.TempDir(), 18082)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:18082", manager.URL())
+
+	_, err = NewAtPort(t.TempDir(), 65536)
+	require.ErrorContains(t, err, "port must be between 1 and 65535")
+}
+
+func TestImportModel_VerifiesAndInstallsFromLocalFile(t *testing.T) {
+	payload := []byte("local reranker gguf bytes")
+	sum := sha256.Sum256(payload)
+	withFakeAsset(t, payload, hex.EncodeToString(sum[:]))
+	source := filepath.Join(t.TempDir(), ModelFilename())
+	require.NoError(t, os.WriteFile(source, payload, 0o600))
+
+	m := New(t.TempDir())
+	var lastDone, lastTotal int64
+	require.NoError(t, m.ImportModel(context.Background(), source, func(done, total int64) {
+		lastDone, lastTotal = done, total
+	}))
+	assert.True(t, m.ModelReady())
+	assert.Equal(t, int64(len(payload)), lastDone)
+	assert.Equal(t, int64(len(payload)), lastTotal)
+	installed, err := os.ReadFile(m.ModelPath())
+	require.NoError(t, err)
+	assert.Equal(t, payload, installed)
+	require.NoError(t, m.ImportModel(context.Background(), source, nil))
+}
+
+func TestImportModel_RejectsMismatchWithoutReplacingVerifiedModel(t *testing.T) {
+	good := []byte("good local reranker gguf")
+	bad := []byte("bad! local reranker gguf")
+	require.Len(t, bad, len(good))
+	sum := sha256.Sum256(good)
+	withFakeAsset(t, good, hex.EncodeToString(sum[:]))
+
+	m := New(t.TempDir())
+	goodSource := filepath.Join(t.TempDir(), "good.gguf")
+	require.NoError(t, os.WriteFile(goodSource, good, 0o600))
+	require.NoError(t, m.ImportModel(context.Background(), goodSource, nil))
+
+	badSource := filepath.Join(t.TempDir(), "bad.gguf")
+	require.NoError(t, os.WriteFile(badSource, bad, 0o600))
+	err := m.ImportModel(context.Background(), badSource, nil)
+	require.ErrorContains(t, err, "checksum mismatch")
+	installed, readErr := os.ReadFile(m.ModelPath())
+	require.NoError(t, readErr)
+	assert.Equal(t, good, installed)
+	assert.True(t, m.ModelReady())
+
+	shortSource := filepath.Join(t.TempDir(), "short.gguf")
+	require.NoError(t, os.WriteFile(shortSource, good[:10], 0o600))
+	err = m.ImportModel(context.Background(), shortSource, nil)
+	require.ErrorContains(t, err, "size mismatch")
+}

@@ -7,6 +7,7 @@ import sys
 from importlib import metadata
 
 import sage_sdk
+from packaging.version import Version
 from pydantic import ValidationError
 from sage_sdk.models import MessageSendResponse
 
@@ -31,10 +32,13 @@ def main() -> int:
             f"expected {expected_version!r}"
         )
     installed_version = metadata.version(PACKAGE_NAME)
-    if installed_version != expected_version:
+    # setuptools writes PEP 440 metadata (12.0.0-beta.4 → 12.0.0b4).
+    # Do not relax the exact tag check on the imported SDK above.
+    wheel_version = str(Version(expected_version))
+    if installed_version != wheel_version:
         fail(
             f"{PACKAGE_NAME} distribution version is {installed_version!r}, "
-            f"expected {expected_version!r}"
+            f"expected {wheel_version!r}"
         )
 
     fresh = MessageSendResponse.model_validate(

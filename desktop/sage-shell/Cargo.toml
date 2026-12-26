@@ -1,6 +1,6 @@
 [package]
 name = "sage-shell"
-version = "11.26.8"
+version = "12.0.0-beta.4"
 description = "Additive native CEREBRUM shell"
 authors = ["Dhillon Andrew Kannabhiran"]
 edition = "2024"
@@ -19,6 +19,14 @@ tauri = { version = "=2.11.2", features = [] }
 tauri-plugin-deep-link = "=2.4.9"
 tauri-plugin-single-instance = { version = "=2.4.3", features = ["deep-link"] }
 url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "=0.6.2"
+libc = "0.2"
+objc2 = "0.6.4"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSOpenPanel", "NSSavePanel", "NSAlert", "NSApplication", "NSPanel", "NSWindow", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDate", "NSError", "NSObjCRuntime", "NSObject", "NSRunLoop", "NSString", "NSURL"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -40,7 +48,13 @@ opt-level = "s"
 panic = "abort"
 strip = true
 
+# Host proc-macro dylibs must not inherit release stripping. Rust 1.97.1 on
+# macOS 27 can emit a malformed LINKEDIT string pool when they do, breaking a
+# clean cross-target build before the final stripped shell is produced.
+[profile.release.build-override]
+strip = false
+
 # Wry's macOS URL getter is also used by Tauri's page-load delegate.
-# Keep the nullable-URL guards until the fix ships in a compatible release.
+# Keep the nullable-URL guards and Mac attachment response checks when rebasing.
 [patch.crates-io]
 wry = { path = "vendor/wry-0.55.1" }

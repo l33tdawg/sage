@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,6 +79,10 @@ func TestAppV23ConnectomeAndEngramBridgesExcludeInactiveAndPendingAgents(t *test
 	))
 	pendingPeer := registerPending("Pending peer", 10)
 
+	// Stale local rows must not permit activity checks outside the current roster.
+	for _, id := range []string{activePeer, pendingPeer, inactivePeer, fixture.rootID, handoverAdmin} {
+		require.NoError(t, sqlStore.CreateAgent(context.Background(), &store.AgentEntry{AgentID: id, Name: id, Status: "active"}))
+	}
 	base := time.Now().UTC().Truncate(time.Second)
 	insertSynapseMessage(t, sqlStore, "active-edge", fixture.agentID, activePeer, base)
 	insertSynapseMessage(t, sqlStore, "admin-edge", fixture.agentID, handoverAdmin, base.Add(time.Second))
@@ -110,6 +115,12 @@ func TestAppV23ConnectomeAndEngramBridgesExcludeInactiveAndPendingAgents(t *test
 		return body.Engrams[0]
 	}
 	assertRoster := func(connectome synapseBody, wantAdmin bool) {
+		for id, want := range map[string]bool{activePeer: true, pendingPeer: false, inactivePeer: false, fixture.rootID: false, handoverAdmin: wantAdmin} {
+			out := httptest.NewRecorder()
+			h.handleAgentActivity(out, httptest.NewRequest(http.MethodGet, "/v1/dashboard/network/activity?agent="+id, nil))
+			require.Equal(t, want, out.Code == http.StatusOK, id)
+			require.Equal(t, want, strings.Contains(out.Body.String(), "last_seen_ms"))
+		}
 		neurons := make(map[string]bool, len(connectome.Neurons))
 		for _, neuron := range connectome.Neurons {
 			neurons[neuron.AgentID] = true

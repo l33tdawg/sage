@@ -84,7 +84,7 @@ func main() {
 					err = fmt.Errorf("record replacement startup boundary: %w", startupMarkErr)
 				}
 				if err == nil {
-					if _, reconcileErr := web.ReconcilePreparedPendingBinaryUpdate(execPath); reconcileErr != nil {
+					if _, reconcileErr := web.ReconcilePreparedPendingUpdate(execPath, version); reconcileErr != nil {
 						// Update metadata must never brick an otherwise runnable node. Keep
 						// the evidence in place, boot the installed binary, and surface an
 						// actionable warning for the operator.
@@ -154,6 +154,8 @@ func main() {
 		}
 	case "setup":
 		err = runSetup()
+	case "models":
+		err = runModels(os.Args[2:])
 	case "seed":
 		err = runSeed()
 	case "status":
@@ -294,6 +296,7 @@ Commands:
   serve     Start the SAGE personal node (CometBFT + REST + Dashboard)
   mcp       Run as MCP server (stdio, for Claude Desktop / ChatGPT)
   setup     Run first-time setup wizard
+  models    Provision pinned offline embedding/reranker runtimes and weights
   init-genesis --chain-id <id> --root-key <path> --validators <roster.json> --output <genesis.json>
             Create a signed fresh-at-latest genesis for a complete validator roster
   init-fresh-personal-sage --profile <path> --unit <id> --owner-approved-companion-bootstrap

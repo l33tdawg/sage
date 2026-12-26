@@ -1,0 +1,1280 @@
+import { test, expect } from "@playwright/test";
+import { graph } from "../web/testdata/explorer-scene.mjs";
+
+async function open(page, hash, onboarding, check, allowGuide = false, health = null) {
+  await page.addInitScript((allowGuide) => {
+    if (!allowGuide) localStorage.setItem("sage-help-dismissed", "1");
+    window.homeMounts = 0;
+    new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes)
+          if (node.matches?.(".mrib")) window.homeMounts++;
+    }).observe(document, { childList: true, subtree: true });
+  }, allowGuide);
+  await page.route("**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname.startsWith("/ui/"))
+      return route.fulfill({
+        path: "web/static/" + (pathname.slice(4) || "index.html"),
+      });
+    const json = (value) => route.fulfill({ json: value });
+    switch (pathname) {
+      case "/v1/dashboard/auth/check":
+        return check
+          ? check(route)
+          : json({ auth_required: false, authenticated: true });
+      case "/v1/dashboard/settings/onboarding":
+        return route.request().method() === "GET"
+          ? onboarding(route)
+          : json({});
+      case "/v1/dashboard/health":
+        return health ? json(health) : route.abort();
+      case "/v1/dashboard/stats":
+        return json({ total_memories: 0, by_domain: {} });
+      case "/v1/dashboard/memory/graph":
+        return json(graph);
+      default:
+        return route.abort();
+    }
+  });
+  await page.goto("http://startup.test/ui/" + hash, {
+    waitUntil: "domcontentloaded",
+  });
+}
+
+test("setup pauses the uptime display and closing it restores elapsed time", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "", r => r.fulfill({ json: { done: false } }), null, false, { uptime: "1h0m0s" });
+  const close = page.getByRole("button", { name: "Close setup" });
+  const uptime = page.locator(".health-bar .health-item").filter({ hasText: "uptime" });
+  await expect(close).toBeVisible();
+  await expect(uptime).toContainText("01:00:00");
+  await page.clock.fastForward(6000);
+  await expect(uptime).toContainText("01:00:00");
+  await close.click();
+  await expect(uptime).toContainText(/01:00:0[67]/);
+  await page.clock.fastForward(3000);
+  await expect(uptime).toContainText(/01:00:(09|10)/);
+});
+
+test("first setup leaves Home dormant until the wizard closes", async ({
+  page,
+}) => {
+  await open(page, "", (route) => route.fulfill({ json: { done: false } }));
+  const close = page.getByRole("button", { name: "Close setup" });
+  await expect(close).toBeVisible();
+  expect(await page.evaluate(() => window.homeMounts)).toBe(0);
+  await close.click();
+  await expect(page.locator(".mrib")).toBeVisible();
+  expect(await page.evaluate(() => window.homeMounts)).toBe(1);
+});
+
+test("compact Home and the first tour step leave their actions in view", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  const card = page.locator(".brain-empty-overlay .empty-state");
+  await expect(card.getByRole("button", { name: "Import memories" })).toBeInViewport({ ratio: 1 });
+  const bounds = (locator) => locator.evaluate(el => {
+    const { left, top, right, bottom } = el.getBoundingClientRect();
+    return { left, top, right, bottom };
+  });
+  const domains = await bounds(page.locator(".brain-domain-inventory"));
+  const notice = await bounds(card);
+  const hud = await bounds(page.locator(".mrib .hud"));
+  expect(domains.right).toBeLessThanOrEqual(notice.left);
+  expect(Math.max(domains.bottom, notice.bottom)).toBeLessThanOrEqual(hud.top);
+  expect(hud.right).toBeLessThanOrEqual(720);
+  await page.getByRole("button", { name: "Try v12" }).click();
+  await page.getByRole("button", { name: "Quick tour" }).click();
+  const next = page.getByRole("dialog").getByRole("button", { name: "Next", exact: true });
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await next.click();
+  await expect(page.locator(".mx-coach")).toContainText("2 of");
+});
+
+test("resizing Chain Activity leaves Home and Import usable at large text", async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await page.getByRole("button", { name: "Large text" }).click();
+  await page.locator(".chain-activity-toggle").click();
+  const splitter = page.getByRole("separator", { name: "Resize Chain Activity" });
+  const height = () => page.locator(".chain-activity-log").evaluate(el => el.clientHeight);
+  const initial = await height();
+  await splitter.press("ArrowDown");
+  await expect.poll(height).toBeGreaterThan(initial);
+  await splitter.press("ArrowUp");
+  await expect.poll(height).toBe(initial);
+
+  await page.setViewportSize({ width: 720, height: 520 });
+  const action = page.getByRole("button", { name: "Import memories", exact: true });
+  await expect(action).toBeInViewport({ ratio: 1 });
+  // Wider fallback fonts wrap the hint onto another line on some platforms.
+  // Assert the full button fits before Playwright can scroll it into view.
+  await page.addStyleTag({ content: ".brain-empty-overlay { font-family: monospace }" });
+  await expect(action).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Hide domain sources" }).click({ trial: true });
+  await action.click();
+  const imports = page.locator(".import-page");
+  await expect(imports).toBeVisible();
+  expect(await imports.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const instructions = imports.locator(".provider-card").filter({ hasText: "Grok" });
+  await instructions.scrollIntoViewIfNeeded();
+  expect(await instructions.evaluate(el => {
+    const { left, right } = el.getBoundingClientRect();
+    return left >= 0 && right <= innerWidth;
+  })).toBe(true);
+});
+
+async function homeImport(page, progressID = "this-file") {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await page.addInitScript(() => {
+    localStorage.setItem("sage-text-size", "large");
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.stream = this;
+        setTimeout(() => this.onopen?.(), 0);
+      }
+      close() {}
+    };
+  });
+  await open(page, "", (route) => route.fulfill({ json: { done: true } }));
+  await page.getByRole("button", { name: "Import memories", exact: true }).click();
+  await page.route("**/import/preview", route => route.fulfill({ json: {
+    import_id: "one-use", ...(progressID && { progress_id: progressID }),
+    source: "markdown", total: 1, previews: [{ domain: "work", content: "Example" }],
+  } }));
+  const emit = (name, data) => page.evaluate(({ name, data }) => {
+    window.stream.dispatchEvent(new MessageEvent(name, { data: JSON.stringify({ type: name, data }) }));
+  }, { name, data });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const scan = async (filename = "notes.md") => {
+    const chooser = page.waitForEvent("filechooser");
+    await button("Choose file").press("Enter");
+    await (await chooser).setFiles({ name: filename, mimeType: "text/markdown", buffer: Buffer.from("Example") });
+    await button("Scan File").press("Enter");
+    await expect(page.getByRole("region", { name: "Review import" })).toBeFocused();
+  };
+  return { button, scan, emit };
+}
+
+test("Home import accepts only its own progress and waits for a receipt", async ({ page }) => {
+  const { button, scan, emit } = await homeImport(page);
+  const confirm = Promise.withResolvers();
+  await page.route("**/import/confirm", route => confirm.resolve(route));
+  await scan();
+  const complete = { phase: "complete", total: 1, current: 1, imported: 1, skipped: 0 };
+  await emit("import", { ...complete, progress_id: "other-file" });
+  await page.keyboard.press("Tab");
+  await expect(button("Confirm Import (1)")).toBeFocused();
+  await page.keyboard.press("Enter");
+  const pending = await confirm.promise;
+  expect(pending.request().postDataJSON()).toEqual({ import_id: "one-use" });
+  await emit("import", { ...complete, progress_id: "this-file" });
+  await expect(page.locator(".import-progress-count")).toHaveText("1 / 1");
+  await expect(page.locator(".import-results")).toHaveCount(0);
+  await pending.abort();
+  await expect(page.locator(".import-error")).toContainText("Check the library");
+  await emit("import", { ...complete, progress_id: "this-file" });
+  await expect(page.locator(".import-results")).toHaveCount(0);
+  await expect(button("Confirm Import (1)")).toHaveCount(0);
+  await expect(button("Scan File")).toBeEnabled();
+});
+
+test("Home verifies the submission breakdown before announcing an import", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  const receipt = { source: "markdown", progress_id: "this-file", imported: 1, skipped: 0 };
+  const outcomes = { local: 0, committed: 0, proposed: 1, other: 0, rejected: 0, unknown: 0 };
+  const replies = [
+    { ...receipt, progress_id: "different" },
+    { ...receipt, outcomes: { ...outcomes, committed: 1 } },
+    { ...receipt, outcomes },
+  ];
+  await page.route("**/import/confirm", route => route.fulfill({ json: replies.shift() }));
+  await scan();
+  for (let i = 0; i < 2; i++) {
+    await button("Confirm Import (1)").press("Enter");
+    await expect(page.locator(".import-error")).toContainText("Check the library");
+    await expect(page.locator(".import-results")).toHaveCount(0);
+    await button("Scan File").press("Enter");
+  }
+  await button("Confirm Import (1)").press("Enter");
+  const results = page.getByRole("region", { name: "Import results" });
+  await expect(results).toContainText("Awaiting a vote");
+  await expect(results).not.toContainText("Committed");
+});
+
+test("Home import keeps restored task IDs and long labels readable at large text", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  const link = { file_id: "A".repeat(128), observation_id: "b".repeat(32), content_hash: "c".repeat(64) };
+  await page.route("**/import/preview", route => route.fulfill({ json: {
+    import_id: "one-use", source: "sage-backup", progress_id: "this-file", total: 1,
+    restore: { facts: 0, inferences: 0, observations: 1, tasks_as_observations: 1 },
+    previews: [{ domain: "work".repeat(30), content: "Check invoices" }],
+  } }));
+  await page.route("**/import/confirm", route => route.fulfill({ json: {
+    source: "sage-backup", progress_id: "this-file", imported: 1, skipped: 0,
+    task_restores: [link],
+    errors: ["Skipped blank items.", "Earlier warnings. ".repeat(30)],
+    outcomes: { local: 0, committed: 0, proposed: 1, other: 0, rejected: 0, unknown: 0 },
+  } }));
+  await scan("a".repeat(150) + ".jsonl");
+  const main = page.getByRole("region", { name: "Import memories" });
+  // A fast scan can finish before the file area and card finish animating.
+  const settled = () => main.evaluate(async el => {
+    const animations = el.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations !== Infinity);
+    await Promise.allSettled(animations.map(a => a.finished));
+  });
+  await settled();
+  const header = page.locator(".import-preview-header");
+  await expect(header).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(header).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 520 });
+  await expect(header).toBeInViewport({ ratio: 1 });
+  // Widening the window after scrolling down must not jump back to the top.
+  await main.evaluate(el => el.scrollBy(0, 190));
+  await expect(header).not.toBeInViewport();
+  await page.setViewportSize({ width: 400, height: 520 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(header).not.toBeInViewport();
+  await page.setViewportSize({ width: 390, height: 520 });
+  const fits = el => el.scrollWidth <= el.clientWidth;
+  expect(await main.evaluate(fits)).toBe(true);
+  expect(await page.locator(".import-preview-samples").evaluate(fits)).toBe(true);
+  await button("Confirm Import (1)").press("Enter");
+  await settled();
+  await expect(page.locator(".import-results-header")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("Awaiting a vote", { exact: true })).toBeInViewport({ ratio: 1 });
+  const receipt = page.locator(".mi-task-ids");
+  await receipt.locator("summary").press("Enter");
+  await expect(receipt.locator("dd")).toHaveText([link.file_id, link.observation_id]);
+  await expect(button("Check restored memory 1")).toBeVisible();
+  expect(await receipt.evaluate(fits)).toBe(true);
+  expect(await main.evaluate(fits)).toBe(true);
+});
+
+test("Home import keeps focused actions visible through reflow until the reader scrolls away", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 720, height: 760 });
+  await page.route("**/import/preview", route => route.fulfill({ json: {
+    import_id: "one-use", source: "sage-backup", progress_id: "this-file", total: 2,
+    restore: { facts: 1, inferences: 0, observations: 1, tasks_as_observations: 1 },
+    errors: [
+      "Skipped 12 blank backup record(s).",
+      "Synchronized copies stayed in the file. To recover them, sync with that network or restore the full node.",
+      "Skipped one forgotten record. Forgotten memories stay forgotten.",
+    ],
+    previews: [{ domain: "work", content: "Check invoices" }, { domain: "work", content: "Pay by Friday" }],
+  } }));
+  await scan("a".repeat(150) + ".jsonl");
+  const confirm = button("Confirm Import (2)");
+  // Pass the notes disclosure and its scrollable region using the keyboard.
+  for (let i = 0; i < 4 && !await confirm.evaluate(el => el === document.activeElement); i++) {
+    await page.keyboard.press("Tab");
+  }
+  const main = page.getByRole("region", { name: "Import memories" });
+  const ringVisible = el => {
+    const view = el.closest(".import-page").getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    return rect.top >= view.top + 2 && rect.bottom <= view.bottom - 2;
+  };
+  await expect(confirm).toBeFocused();
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await expect(confirm).toBeFocused();
+  await expect.poll(() => confirm.evaluate(ringVisible)).toBe(true);
+  await main.evaluate(el => el.scrollBy(0, -240));
+  await expect(confirm).not.toBeInViewport();
+  await page.setViewportSize({ width: 730, height: 520 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(confirm).not.toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(button("Cancel")).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 520 });
+  await expect(button("Cancel")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Enter");
+  await expect(button("Scan File")).toBeFocused();
+});
+
+test("Home import shows why a batch stopped before earlier review notes", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  const warnings = Array.from({ length: 12 }, (_, i) => "Skipped preview item " + (i + 1) + ".");
+  const stopped = "Import stopped: the signing key is waiting for confirmation. Check earlier records before retrying.";
+  await page.route("**/import/confirm", route => route.fulfill({ json: {
+    source: "markdown", progress_id: "this-file", imported: 0, skipped: 1,
+    errors: [...warnings, stopped],
+    outcomes: { local: 0, committed: 0, proposed: 0, other: 0, rejected: 0, unknown: 0 },
+  } }));
+  await scan();
+  await button("Confirm Import (1)").press("Enter");
+  const notes = page.getByRole("region", { name: "Review notes" });
+  await expect(notes.locator("p").first()).toHaveText(stopped);
+  await expect(page.locator(".import-results-header")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("Skipped or not attempted")).toBeVisible();
+  await button("Show more notes").press("Enter");
+  await expect(notes.locator("p")).toHaveText([stopped, ...warnings.reverse()]);
+  expect(await notes.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+for (const width of [720, 390]) {
+  test(`Home import reads paged notes, samples and restored task IDs by keyboard at ${width}px`, async ({ page }) => {
+    const { scan, button } = await homeImport(page);
+    await page.setViewportSize({ width, height: 520 });
+    const errors = Array.from({ length: 22 }, (_, i) => `Skipped item ${i + 1}: the record was empty.`);
+    const previews = Array.from({ length: 10 }, (_, i) => ({
+      domain: "work", content: "Sample " + (i + 1) + ": " + "A longer memory. ".repeat(6),
+    }));
+    const tasks = Array.from({ length: 21 }, (_, i) => ({
+      file_id: "task-" + (i + 1), observation_id: String(i + 1).padStart(32, "0"), content_hash: "c".repeat(64),
+    }));
+    const shared = { source: "sage-backup", progress_id: "this-file", errors };
+    await page.route("**/import/preview", route => route.fulfill({ json: {
+      ...shared, import_id: "one-use", total: 21, previews,
+      restore: { facts: 0, inferences: 0, observations: 21, tasks_as_observations: 21 },
+    } }));
+    await page.route("**/import/confirm", route => route.fulfill({ json: {
+      ...shared, imported: 21, skipped: 0, task_restores: tasks,
+      outcomes: { local: 21, committed: 0, proposed: 0, other: 0, rejected: 0, unknown: 0 },
+    } }));
+    await scan("backup.jsonl");
+
+    const tab = () => page.keyboard.press("Tab");
+    const enter = () => page.keyboard.press("Enter");
+    const readNotes = async () => {
+      const notes = page.getByRole("region", { name: "Review notes" });
+      await tab(); // Disclosure
+      await tab();
+      await expect(notes).toBeFocused();
+      for (const start of [10, 20]) {
+        await tab();
+        await expect(button("Show more notes")).toBeFocused();
+        await enter();
+        const firstNew = notes.locator("p").nth(start);
+        await expect(firstNew).toBeFocused();
+        await expect(firstNew).toBeInViewport({ ratio: 1 });
+      }
+      await tab();
+      // WebKit may also stop on the scroll region when leaving its last child.
+      if (await notes.evaluate(el => el === document.activeElement)) await tab();
+    };
+
+    await readNotes();
+    const samples = page.getByRole("region", { name: "Memory samples" });
+    await expect(samples).toBeFocused();
+    const last = samples.getByText(/^Sample 10:/);
+    await expect(last).not.toBeInViewport();
+    await page.keyboard.press("End");
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await tab();
+    await expect(button("Confirm Import (21)")).toBeFocused();
+    await enter();
+    await expect(page.getByRole("region", { name: "Import results" })).toBeFocused();
+    await tab();
+    await expect(page.locator(".mi-task-ids summary")).toBeFocused();
+    await enter();
+    await button("Check restored memory 20").press("Tab");
+    await expect(button("Show more task IDs")).toBeFocused();
+    await enter();
+    const next = page.getByText("task-21", { exact: true });
+    await expect(page.locator(".mi-task-ids :focus")).toContainText("task-21");
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await tab();
+    await expect(button("Check restored memory 21")).toBeFocused();
+    await readNotes();
+    await expect(button("View in Brain")).toBeFocused();
+  });
+}
+
+test("Home import brings document guidance into view and respects later focus changes", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  await scan();
+  await button("Cancel").press("Enter");
+  await page.route("**/import/preview", route => route.fulfill({ status: 422, json: {
+    error: "unstructured_document", suggestion: "Choose a file of memories instead.",
+  } }), { times: 1 });
+  await button("Scan File").press("Enter");
+  const guidance = page.getByRole("region", { name: "Import guidance" });
+  await expect(guidance).toBeFocused();
+  await expect(guidance.getByRole("heading")).toBeInViewport({ ratio: 1 });
+
+  const delayed = Promise.withResolvers();
+  await page.route("**/import/preview", route => delayed.resolve(route), { times: 1 });
+  await button("Scan File").press("Enter");
+  const pending = await delayed.promise;
+  const activity = page.locator(".chain-activity-toggle");
+  await activity.focus();
+  await pending.fulfill({ status: 400, json: { error: "Can't read this file" } });
+  await expect(page.locator(".import-error")).toContainText("Can't read this file");
+  await expect(activity).toBeFocused();
+});
+
+test("Home import drops expired previews and works without progress IDs", async ({ page }) => {
+  const { button, scan } = await homeImport(page, null);
+  let calls = 0;
+  await page.route("**/import/confirm", route => ++calls === 1
+    ? route.fulfill({ status: 410, json: { error: "preview expired" } })
+    : route.fulfill({ json: { source: "markdown", imported: 1, skipped: 0 } }));
+  await scan();
+  await button("Cancel").press("Enter");
+  await expect(button("Scan File")).toBeFocused();
+  await button("Scan File").press("Enter");
+  await button("Confirm Import (1)").press("Enter");
+  await expect(page.locator(".import-error")).toContainText("Preview expired");
+  await expect(button("Confirm Import (1)")).toHaveCount(0);
+  await button("Scan File").press("Enter");
+  await expect(page.locator(".import-error")).toHaveCount(0);
+  await button("Confirm Import (1)").press("Enter");
+  await expect(page.getByRole("region", { name: "Import results" })).toBeFocused();
+});
+
+test("Home import keeps the reviewed file through busy drops and HTTP failures", async ({ page }) => {
+  const { button, scan } = await homeImport(page);
+  await page.setViewportSize({ width: 390, height: 520 });
+  const preview = Promise.withResolvers();
+  const confirm = Promise.withResolvers();
+  await page.route("**/import/preview", route => preview.resolve(route), { times: 1 });
+  await page.route("**/import/confirm", route => confirm.resolve(route));
+  const dropOther = async () => {
+    const zone = page.locator(".drop-zone");
+    await zone.scrollIntoViewIfNeeded();
+    expect(await zone.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const target = document.elementFromPoint(rect.left + 10, rect.top + 10);
+      if (!el.contains(target)) return false;
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["other"], "other.md"));
+      return !target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    })).toBe(true);
+    await expect(page.locator(".drop-zone-filename")).toHaveText("notes.md");
+  };
+  const reading = scan();
+  const first = await preview.promise;
+  await dropOther();
+  await first.fulfill({ json: {
+    import_id: "one-use", progress_id: "this-file", source: "markdown", total: 1,
+    previews: [{ domain: "work", content: "Example" }],
+    errors: ["Repeated content in this file: " + "x".repeat(500)],
+  } });
+  await reading;
+  const notes = page.getByRole("region", { name: "Review notes" });
+  await expect(notes).toContainText("Repeated content");
+  expect(await notes.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight)).toBe(true);
+  await notes.focus();
+  await page.keyboard.press("End");
+  await expect.poll(() => notes.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  for (const key of ["Confirm Import (1)", "Cancel"]) {
+    await page.keyboard.press("Tab");
+    await expect(button(key)).toBeFocused();
+    await expect(button(key)).toBeInViewport({ ratio: 1 });
+  }
+  await button("Confirm Import (1)").press("Enter");
+  const posting = await confirm.promise;
+  await dropOther();
+  await posting.fulfill({ status: 502, json: { progress_id: "this-file", source: "markdown", imported: 1, skipped: 0 } });
+  await expect(page.locator(".import-error")).toContainText("Check the library");
+  await expect(page.locator(".import-results")).toHaveCount(0);
+});
+
+test("Chain Activity opens and closes stored memory details by keyboard", async ({ page }) => {
+  const { emit } = await homeImport(page);
+  await emit("remember", { full_content: "Complete event text" });
+  await page.locator(".chain-activity-toggle").press("Enter");
+  await page.keyboard.press("Tab");
+  const details = page.getByRole("button", { name: /^Details for Memory Stored/ });
+  await expect(details).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("Complete event text")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("Complete event text")).toHaveCount(0);
+});
+
+// The navigation element stays in the DOM while a parent makes it inert.
+// Check actual focusability rather than the presence of a role in markup.
+async function sidebarAcceptsFocus(page) {
+  return page.locator("nav[aria-label='Dashboard'] button").first().evaluate((button) => {
+    button.focus({ preventScroll: true });
+    return document.activeElement === button;
+  });
+}
+
+test("closing the AI tool chooser preserves setup, then unlocks Home and Explorer", async ({ page }) => {
+  await open(page, "", (r) => r.fulfill({ json: { done: false } }));
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  const main = page.locator("main.main-content");
+  await button(/Start my own SAGE/).click();
+  await button("Skip this step").click();
+  await button("Connect an AI tool").click();
+  await expect(button("Close AI tool setup")).toBeVisible();
+  await expect(main).toHaveJSProperty("inert", true);
+  expect(await sidebarAcceptsFocus(page)).toBe(false);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+  await button("Close AI tool setup").click();
+  await expect(button("Next")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await expect(main).toHaveJSProperty("inert", true);
+  expect(await sidebarAcceptsFocus(page)).toBe(false);
+  await button("Next").click();
+  await button("Continue").click();
+  await button("Continue").click();
+  await button("Finish").click();
+  await expect(main).toHaveJSProperty("inert", false);
+  expect(await sidebarAcceptsFocus(page)).toBe(true);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
+  await button("Try v12").click();
+  await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
+});
+
+test("fresh setup keeps keyboard focus through a step change and Escape closes it", async ({ page }) => {
+  await open(page, "", (r) => r.fulfill({ json: { done: false } }));
+  await page.getByRole("button", { name: /Start my own SAGE/ }).press("Enter");
+  await expect(page.getByRole("dialog", { name: "Smart search" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".mrib")).toBeVisible();
+});
+
+test("leaving setup by keyboard keeps focus visible through compact Explorer and back", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "", (r) => r.fulfill({ json: { done: false } }));
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+  await page.keyboard.press("Tab");
+  const explore = page.getByRole("button", { name: "Try v12" });
+  await expect(explore).toBeFocused();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  // At 200% zoom the page heading is only visible to assistive technology.
+  await page.setViewportSize({ width: 360, height: 260 });
+  await page.goBack();
+  await expect(explore).toBeFocused();
+  await expect(explore).toBeInViewport({ ratio: 1 });
+});
+
+test("a short window keeps the empty Explorer tour heading above its navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 346 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await page.route("**/dashboard/memory/graph?*", (r) => r.fulfill({ json: { nodes: [], edges: [] } }));
+  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "No committed memories loaded" })).toBeVisible();
+  const tour = page.getByRole("button", { name: "Quick tour" });
+  await tour.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Start with a memory");
+  const heading = dialog.getByRole("heading");
+  const next = dialog.getByRole("button", { name: "Next", exact: true });
+  for (let step = 0; step < 10 && (await heading.innerText()) !== "Watch this SAGE"; step++)
+    await page.keyboard.press("ArrowRight");
+  await expect(dialog).toHaveAccessibleName("Watch this SAGE");
+  await expect(heading).toBeFocused();
+  await expect(next).toBeInViewport({ ratio: 1 });
+  // A sticky navigation row can cover text even inside the viewport.
+  const title = await heading.boundingBox();
+  expect(title.y + title.height).toBeLessThanOrEqual((await next.boundingBox()).y);
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => dialog.locator(".mx-coach").evaluate((card) => card.scrollTop)).toBeGreaterThan(0);
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(tour).toBeFocused();
+});
+
+test("rerunning setup offers a Federation shortcut without changing access", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  const pending = Promise.withResolvers();
+  await open(page, "#/settings", (r) => pending.resolve(r));
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  await button("Maintenance").press("Enter");
+  await button("Run setup").press("Enter");
+  await expect(button(/Review this SAGE/)).toBeVisible();
+  const writes = [];
+  page.on("request", (r) => {
+    if (!["GET", "HEAD"].includes(r.method())) writes.push(new URL(r.url()).pathname);
+  });
+  // A stale automatic check arriving after Run setup must not replace the
+  // review or mark first-run setup complete while we're still choosing.
+  const response = page.waitForResponse("**/dashboard/settings/onboarding");
+  await (await pending.promise).fulfill({ json: { done: false } });
+  await response;
+  const step = async (choice, title) => {
+    await button(choice).press("Enter");
+    const dialog = page.getByRole("dialog", { name: title, exact: true });
+    await expect(dialog).toBeFocused();
+    await expect(dialog.getByRole("heading", { name: title })).toBeInViewport();
+  };
+  await step(/Review this SAGE/, "Smart search");
+  await step("Skip this step", "Connect an AI tool");
+  await step("Next", "Review sharing?");
+  await expect(page.getByRole("dialog")).toContainText("Existing sharing stays in place");
+  await expect(button(/Skip sharing setup/)).toHaveAttribute("aria-pressed", "true");
+  await button(/Review sharing after setup/).press("Space");
+  await step("Continue", "Protect and recover");
+  await step("Back", "Review sharing?");
+  await expect(button(/Review sharing after setup/)).toHaveAttribute("aria-pressed", "true");
+  await step("Continue", "Protect and recover");
+  await step("Continue", "You're set");
+  expect(writes).toEqual([]);
+  await button("Review sharing in Federation").press("Enter");
+  await expect(page).toHaveURL(/#\/federation$/);
+});
+
+test("a direct Explorer link skips the Home renderer", async ({ page }) => {
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
+  expect(await page.evaluate(() => window.homeMounts)).toBe(0);
+});
+
+test("task board can lock without closing the dialog first", async ({ page }) => {
+  await open(page, "#/explore",
+    r => r.fulfill({ json: { done: true } }),
+    r => r.fulfill({ json: { auth_required: true, authenticated: true } }),
+  );
+  const pending = Promise.withResolvers();
+  await page.route("**/dashboard/auth/lock", r => pending.resolve(r));
+  await page.getByRole("button", { name: "Task board", exact: true }).click();
+  const board = page.locator(".mx-task-board");
+  await board.getByRole("button", { name: "Lock CEREBRUM" }).press("Enter");
+  const request = await pending.promise;
+  await expect(board).toHaveCount(0);
+  await expect(page.locator(".memory-explorer")).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("dashboard is hidden");
+  await request.fulfill({ json: { ok: true, locked: true } });
+  await expect(page.getByLabel("Vault passphrase")).toBeFocused();
+});
+
+test("lock hides the workspace before confirmation and keeps retry separate from unlock", async ({
+  page,
+}) => {
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (r) => r.fulfill({ json: { auth_required: true, authenticated: true } }),
+  );
+  const pending = Promise.withResolvers();
+  let locks = 0;
+  await page.route("**/dashboard/auth/lock", (r) => {
+    locks++;
+    if (locks === 1) return pending.resolve(r);
+    return r.fulfill({ json: { ok: true, locked: locks === 3 } });
+  });
+  const search = page.getByRole("searchbox");
+  await search.fill("private draft");
+  await page.getByRole("button", { name: "Lock CEREBRUM" }).press("Enter");
+  const request = await pending.promise;
+  await expect(search).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("dashboard is hidden");
+  await request.abort();
+  const retry = page.getByRole("button", { name: "Try locking again" });
+  await expect(retry).toBeFocused();
+  await retry.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Lock not confirmed");
+  await expect(retry).toBeFocused();
+  await expect(search).toHaveCount(0);
+  await retry.press("Enter");
+  await expect(page.getByLabel("Vault passphrase")).toBeFocused();
+  expect(locks).toBe(3);
+});
+
+test("inactivity hides the dashboard and a stalled lock never reports success", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (r) => r.fulfill({ json: { auth_required: true, authenticated: true } }),
+  );
+  const pending = Promise.withResolvers();
+  await page.route("**/dashboard/auth/lock", (r) => pending.resolve(r));
+  const search = page.getByRole("searchbox");
+  await expect(search).toBeVisible();
+  await page.clock.fastForward("29:00");
+  await search.press("a");
+  await page.clock.fastForward("02:00");
+  await expect(search).toHaveValue("a");
+  await page.clock.fastForward("28:01");
+  const request = await pending.promise;
+  await expect(search).toHaveCount(0);
+  await page.clock.fastForward(11000);
+  await expect(
+    page.getByRole("button", { name: "Try locking again" }),
+  ).toBeFocused();
+  await request.fulfill({ json: { ok: true, locked: true } });
+  await expect(page.getByRole("alert")).toContainText("Lock not confirmed");
+  await expect(page.getByLabel("Vault passphrase")).toHaveCount(0);
+});
+
+test("narrow unlock and recovery forms keep keyboard focus and discard abandoned inputs", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 340 });
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (r) => r.fulfill({ json: { auth_required: true, authenticated: false } }),
+  );
+  const field = page.getByLabel("Vault passphrase");
+  await expect(field).toBeFocused();
+  const recover = page.getByRole("button", { name: /Use recovery key/ });
+  await page.keyboard.press("Tab");
+  await expect(recover).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(field).toBeFocused();
+  await field.fill("example");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Unlock", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(recover).toBeFocused();
+  await recover.press("Enter");
+  const key = page.getByLabel("Recovery key", { exact: true });
+  await expect(key).toBeFocused();
+  await key.fill("sample");
+  const next = page.getByLabel(/New passphrase/);
+  await next.fill("short");
+  await next.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("at least 8");
+  const back = page.getByRole("button", { name: "Back to login" });
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Reset Passphrase" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(back).toBeFocused();
+  await expect(back).toBeInViewport();
+  await back.press("Enter");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  await recover.press("Enter");
+  await expect(key).toHaveValue("");
+  await expect(next).toHaveValue("");
+});
+
+test("Home opens even if first-run status stalls", async ({ page }) => {
+  const pending = Promise.withResolvers();
+  await open(page, "", (route) => pending.resolve(route));
+  const route = await pending.promise;
+  await expect(page.locator(".mrib")).toBeVisible();
+  await route.fulfill({ json: { done: false } });
+  await expect(page.getByRole("button", { name: "Close setup" })).toBeVisible();
+  await expect(page.locator(".mrib")).toHaveCount(0);
+});
+
+test("compact Explorer keeps Menu focus when navigation starts before the inspector jump", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  const row = page.locator(".mx-list button").filter({ hasText: "Independent review" });
+  // Move focus in the same frame as selection, before the inspector can run.
+  await row.evaluate(async (button) => {
+    button.focus();
+    button.click();
+    document.querySelector(".mx-menu").focus();
+    await new Promise(requestAnimationFrame);
+  });
+  await expect(page.locator("aside blockquote")).toHaveText("Independent review");
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
+});
+
+test("compact Explorer preserves the reading across navigation, size and theme changes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await button("Large text").click();
+  await button("Switch to light theme").click();
+  await page
+    .locator(".mx-list button")
+    .filter({ hasText: "Independent review" })
+    .click();
+  const record = page.locator("aside blockquote");
+  await expect(record).toHaveText("Independent review");
+  for (const selector of [
+    ".top-bar",
+    ".health-bar-unavailable",
+    ".memory-explorer",
+  ]) {
+    const el = page.locator(selector);
+    await expect(el).toBeVisible();
+    expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  }
+  const menu = button("Menu");
+  await menu.press("Enter");
+  const nav = page.getByRole("dialog", { name: "Navigation" });
+  await expect(nav).toBeVisible();
+  await expect(button("Close menu")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await menu.press("Space");
+  await nav.getByRole("button", { name: /^Import/ }).press("Enter");
+  await expect(page.locator(".mi-pick")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await menu.press("Enter");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(nav).toHaveCount(0);
+  await expect(button("Node health")).toBeVisible();
+  await expect(record).toHaveText("Independent review");
+  await button("Switch to dark theme").click();
+  await expect(button("Large text")).toHaveAttribute("aria-pressed", "true");
+  await expect(record).toHaveText("Independent review");
+});
+
+test("narrowing Explorer moves focus only when Home disappears", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 520 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const home = page.getByRole("button", { name: "Home", exact: true });
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await home.focus();
+  await expect(home).toBeFocused();
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(home).toBeHidden();
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 900, height: 520 });
+  const search = page.getByLabel("Search loaded memories");
+  await search.fill("Atlas");
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(home).toBeHidden();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("Atlas");
+});
+
+test("Explorer recovery leaves focus on Menu when the user has moved on", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  const pending = Promise.withResolvers();
+  // Home may also be loading its own graph when the user opens Explorer.
+  const projection = "**/dashboard/memory/graph?limit=250&status=committed";
+  await page.route(projection, (r) => pending.resolve(r));
+  await page.route(projection, (r) => r.abort(), { times: 1 });
+  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
+  const request = await pending.promise;
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await menu.focus();
+  await request.fulfill({ json: graph });
+  await expect(page.getByRole("button", { name: "Quick tour" })).toBeVisible();
+  await expect(menu).toBeFocused();
+});
+
+test("resizing an active chooser cannot expose the replacement sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const trigger = page.getByRole("button", { name: "Connect agent", exact: true }).first();
+  await trigger.press("Enter");
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await expect(page.locator(".mx-nav")).toHaveCount(0);
+  expect(await sidebarAcceptsFocus(page)).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  expect(await sidebarAcceptsFocus(page)).toBe(true);
+});
+
+test("compact navigation and history keep enlarged Settings controls on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const menu = button("Menu");
+  await button("Large text").click();
+  await menu.press("Enter");
+  await page.getByRole("button", { name: /^Settings -/ }).press("Enter");
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+  const settings = page.locator(".settings-page");
+  for (const width of [720, 320]) {
+    await page.setViewportSize({ width, height: 520 });
+    for (const tab of await settings.locator(".settings-tab").all()) {
+      await tab.press("Enter");
+      await expect(tab).toHaveAttribute("aria-pressed", "true");
+      expect(await settings.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollLeft === 0)).toBe(true);
+    }
+  }
+  await page.goBack();
+  await expect(menu).toBeFocused();
+  await page.goForward();
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+});
+
+test("the returning guide and setup chooser give keyboard focus back to Settings", async ({ page }) => {
+  await open(page, "#/settings", (r) => r.fulfill({ json: { done: true } }), undefined, true);
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  await expect(button("Close guide")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+  await button("Maintenance").press("Enter");
+  await button("Run setup").press("Enter");
+  await button(/Review this SAGE/).press("Enter");
+  await button("Skip this step").press("Enter");
+  await button("Connect an AI tool").press("Enter");
+  await expect(button("Close AI tool setup")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button("Next")).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button("Run setup")).toBeFocused();
+  await page.reload();
+  await expect(button("Maintenance")).toBeVisible();
+  await expect(page.locator(".help-overlay")).toHaveCount(0);
+  await button(/^Help -/).press("Enter");
+  await expect(button("Close guide")).toBeFocused();
+  await button("Got it").press("Enter");
+  await expect(button(/^Help -/)).toBeFocused();
+});
+
+for (const done of [false, true]) {
+  test(`late ${done ? "guide" : "setup"} leaves an active Explorer search alone`, async ({ page }) => {
+    const pending = Promise.withResolvers();
+    const writes = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.url().endsWith("/settings/onboarding")) writes.push(r.url());
+    });
+    await open(page, "#/explore", (r) => pending.resolve(r), undefined, true);
+    const search = page.getByLabel("Search loaded memories");
+    await expect(search).toBeEditable();
+    let last = await pending.promise;
+    if (!done) {
+      // Focus can change between the initial check and the empty-node check.
+      const stats = Promise.withResolvers();
+      await page.route("**/dashboard/stats", (r) => stats.resolve(r), { times: 1 });
+      await last.fulfill({ json: { done: false } });
+      last = await stats.promise;
+    }
+    await search.fill("Atl");
+    const response = page.waitForResponse((r) => r.request() === last.request());
+    await last.fulfill({ json: done ? { done } : { total_memories: 0 } });
+    await (await response).finished();
+    await page.keyboard.type("as");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("Atlas");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(await page.evaluate(() => localStorage.getItem("sage-help-dismissed"))).toBeNull();
+  });
+
+  test(`late ${done ? "guide" : "setup"} cannot cover an active Connect agent dialog`, async ({ page }) => {
+    const pending = Promise.withResolvers();
+    const writes = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.url().endsWith("/settings/onboarding")) writes.push(r.url());
+    });
+    await open(page, "#/explore", (r) => pending.resolve(r), undefined, true);
+    const trigger = page.getByRole("button", { name: "Connect agent", exact: true }).first();
+    await trigger.press("Enter");
+    await expect(page.getByRole("dialog")).toBeFocused();
+    const response = page.waitForResponse("**/dashboard/settings/onboarding");
+    await (await pending.promise).fulfill({ json: { done } });
+    await (await response).finished();
+    await expect(page.getByRole("dialog")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(writes).toEqual([]);
+    expect(await page.evaluate(() => localStorage.getItem("sage-help-dismissed"))).toBeNull();
+  });
+}
+
+test("invalid preferences fall back and failed saves stay visible until resolved", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("seeded")) return;
+    sessionStorage.setItem("seeded", "1");
+    localStorage.setItem("sage-text-size", "large hidden");
+    localStorage.setItem("sage-theme", "sepia");
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "sage-text-size" || key === "sage-theme")
+        throw new DOMException("Storage unavailable", "QuotaExceededError");
+      return write.call(this, key, value);
+    };
+    window.allowWrites = () => {
+      Storage.prototype.setItem = write;
+    };
+  });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  const control = (name) => page.getByRole("button", { name, exact: true });
+  await expect(control("Medium text")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
+  await control("Switch to light theme").click();
+  await control("Large text").click();
+  const status = page.locator(".display-save-status");
+  await expect(status).toContainText("reset on reload");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(control("Large text")).toHaveAttribute("aria-pressed", "true");
+  expect(
+    await status.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBeTruthy();
+  await page.evaluate(() => window.allowWrites());
+  await control("Switch to dark theme").click();
+  await expect(status).toBeVisible();
+  await control("Large text").click();
+  await expect(status).toHaveCount(0);
+  await page.reload();
+  await expect(control("Large text")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("guide opens on memory evidence and stays usable with keyboard, zoom and reduced motion", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "#/explore", (route) =>
+    route.fulfill({ json: { done: true } }),
+  );
+  await expect(page.locator(".mx-list button")).toHaveCount(4);
+  const help = page.getByRole("button", { name: /^Help -/ });
+  const dialog = page.getByRole("dialog", { name: "CEREBRUM Guide" });
+  const close = dialog.getByRole("button", { name: "Close guide" });
+  await help.press("Enter");
+  await expect(close).toBeFocused();
+  await expect(
+    dialog.getByRole("region", { name: "Trace a memory" }),
+  ).toContainText("Task ownership");
+  const topic = dialog.getByRole("button", { name: "Find anything" });
+  await page.keyboard.press("Tab");
+  await expect(dialog.locator(".guide-tab").first()).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(close).toBeFocused();
+  await topic.press("Enter");
+  await expect(topic).toHaveAttribute("aria-current", "true");
+  await expect(
+    dialog.getByRole("region", { name: "Find anything" }),
+  ).toBeVisible();
+  await expect(dialog.locator(".guide-section-content")).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await page.keyboard.press("Escape");
+  await expect(help).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 540 });
+  await page.getByRole("button", { name: "Large text" }).click();
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await menu.press("Enter");
+  await help.press("Enter");
+  await expect(close).toBeFocused();
+  const select = dialog.getByLabel("Guide topic", { exact: true });
+  await expect(select).toHaveValue("explore");
+  await page.keyboard.press("Tab");
+  await expect(select).toBeFocused();
+  const region = dialog.getByRole("region");
+  await region.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  for (const key of await select
+    .locator("option")
+    .evaluateAll((opts) => opts.map((o) => o.value))) {
+    await select.selectOption(key);
+    const title = await select.locator("option:checked").textContent();
+    await expect(region).toHaveAccessibleName(title);
+    if (key === "sharing") {
+      for (const label of ["Create a connection code", "I have a connection code",
+        "Manage sharing", "What I share", "What I receive", "Save here"]) {
+        await expect(region.getByText(label, { exact: true })).toBeVisible();
+      }
+      await expect(region).toContainText("You own the originals");
+      await expect(region).toContainText("Stopping sharing won’t erase them");
+    }
+    expect(
+      await region.evaluate(
+        (el) => el.scrollTop === 0 && el.scrollWidth <= el.clientWidth + 1,
+      ),
+      title,
+    ).toBe(true);
+  }
+  await select.focus();
+  await page.keyboard.press("Tab");
+  await expect(region).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Got it" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeFocused();
+});
+
+test("keyboard help fits compact menus and clears when its control changes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 540 });
+  await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const tip = page.getByRole("tooltip");
+  const inside = async () => {
+    await expect(tip).toBeVisible();
+    expect(
+      await tip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return (
+          r.left >= 0 &&
+          r.top >= 0 &&
+          r.right <= innerWidth &&
+          r.bottom <= innerHeight
+        );
+      }),
+    ).toBe(true);
+  };
+  await menu.press("Enter");
+  const health = page.getByRole("button", { name: "Node health", exact: true });
+  await health.focus();
+  await expect(health).toHaveAccessibleDescription(/consensus/);
+  await inside();
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await expect(health).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  const theme = page.getByRole("button", { name: "Switch to light theme" });
+  await theme.evaluate((el) => {
+    const hint = document.createElement("span");
+    hint.id = "theme-scope";
+    hint.hidden = true;
+    hint.textContent = "Applies to this device";
+    document.body.append(hint);
+    el.setAttribute("aria-describedby", hint.id);
+  });
+  await theme.focus();
+  await inside();
+  await expect(theme).toHaveAccessibleDescription(
+    /Applies to this device.*Switch to light theme/,
+  );
+  await theme.press("Enter");
+  await expect(tip).toHaveCount(0);
+  const dark = page.getByRole("button", { name: "Switch to dark theme" });
+  await expect(dark).toBeFocused();
+  await expect(dark).toHaveAccessibleDescription("Applies to this device");
+});
+
+test("question mark help and the Settings switch work by keyboard across reload", async ({
+  page,
+}) => {
+  await open(page, "#/settings", (r) => r.fulfill({ json: { done: true } }));
+  const trigger = page.locator(".settings-page .help-tip-trigger").first();
+  await trigger.focus();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toHaveCount(1);
+  await expect(trigger).toHaveAccessibleDescription(/consensus chain/);
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await trigger.press("Space");
+  await expect(tip).toBeVisible();
+  const maintenance = page.getByRole("button", {
+    name: "Maintenance",
+    exact: true,
+  });
+  await maintenance.press("Enter");
+  const toggle = page.getByLabel("Enable contextual tooltips");
+  await toggle.press("Space");
+  await expect(toggle).not.toBeChecked();
+  await expect(page.locator(".help-tip-trigger")).toHaveCount(0);
+  await page.reload();
+  await maintenance.press("Enter");
+  await expect(toggle).not.toBeChecked();
+  await expect(page.locator(".help-tip-trigger")).toHaveCount(0);
+  await toggle.press("Space");
+  await expect(toggle).toBeChecked();
+  await expect(trigger).toBeVisible();
+});
+
+test("offline startup retries in place and opens the requested Explorer route", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 300 });
+  let attempts = 0,
+    documents = 0,
+    graphs = 0;
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents++;
+    if (r.url().includes("/memory/graph")) graphs++;
+  });
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (route) => {
+      attempts++;
+      if (attempts === 1) return route.abort("connectionrefused");
+      if (attempts === 2) return route.fulfill({ status: 503 });
+      return route.fulfill({
+        json: { auth_required: false, authenticated: true },
+      });
+    },
+  );
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText(
+    "Check that SAGE is running",
+  );
+  expect(
+    await page
+      .getByRole("main")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await retry.press("Enter");
+  await expect.poll(() => attempts).toBe(2);
+  await expect(retry).toBeFocused();
+  await expect(page.locator(".memory-explorer")).toHaveCount(0);
+  expect(graphs).toBe(0);
+  await retry.press("Space");
+  await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
+  await expect(page).toHaveURL(/#\/explore$/);
+  expect(documents).toBe(1);
+  expect(attempts).toBe(3);
+  expect(await page.evaluate(() => window.homeMounts)).toBe(0);
+});
+
+test("stalled startup times out and retry respects the locked node", async ({
+  page,
+}) => {
+  const pending = Promise.withResolvers();
+  let attempts = 0;
+  const before = Date.now();
+  await open(
+    page,
+    "#/explore",
+    (r) => r.fulfill({ json: { done: true } }),
+    (route) => {
+      if (++attempts === 1) return pending.resolve(route);
+      return route.fulfill({
+        json: { auth_required: true, authenticated: false },
+      });
+    },
+  );
+  const stalled = await pending.promise;
+  await expect(page.getByRole("status")).toContainText("Connecting to SAGE");
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeFocused({ timeout: 15000 });
+  expect(Date.now() - before).toBeGreaterThanOrEqual(9500);
+  await retry.press("Enter");
+  const locked = page.getByRole("heading", { name: "SAGE is Encrypted" });
+  await expect(locked).toBeVisible();
+  await stalled.fulfill({
+    json: { auth_required: false, authenticated: true },
+  });
+  await expect(locked).toBeVisible();
+  await expect(page.locator(".memory-explorer")).toHaveCount(0);
+  expect(attempts).toBe(2);
+});

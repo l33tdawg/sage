@@ -1,0 +1,108 @@
+{
+  "schema": "dev.sage.v12.macos-dock-recovery-ci/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "5888c7ea7ae7780a984830e1ecc243e541c54065",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49846294476,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49846294476",
+    "conclusion": "success",
+    "jobs_successful": 5,
+    "jobs_total": 5,
+    "macos_jobs": [
+      "macos-15 arm64: job 153593341195",
+      "macos-15-intel x86_64: job 153593340225"
+    ]
+  },
+  "artifact": {
+    "kind": "disposable unsigned macOS preview app built from an isolated clone of the exact commit",
+    "version": "11.26.5",
+    "bundle_identifier": "com.sage.recovery.profile",
+    "url_scheme": "sage-recovery-profile",
+    "instrumentation": "web/testdata/recovery-profile.mjs applied to the disposable main.rs only"
+  },
+  "diagnostics": {
+    "heartbeat_prefix": "PROFILE:heartbeat ",
+    "heartbeat_schedule": "immediately on visibilitychange and two seconds after each fixed route milestone",
+    "timeout_fields": [
+      "scenario",
+      "phase",
+      "elapsedMs",
+      "lastProfile",
+      "profileAgeMs",
+      "profileStates",
+      "heartbeat",
+      "dock",
+      "processes",
+      "service",
+      "launches"
+    ],
+    "privacy": "No page text, message content or filesystem paths are reported."
+  },
+  "scenarios": [
+    {
+      "name": "dock-first",
+      "contract": [
+        "Dock service opened first",
+        "window attached without launching another daemon",
+        "Dock Stop produced unavailable help and no relaunch",
+        "Dock Start created a new generation and returned directly to Explorer",
+        "Dock launches = 2 and shell launches = 0"
+      ],
+      "results": {
+        "arm64": {
+          "passed": true,
+          "explorerMs": 3727,
+          "lossToHelpMs": 685,
+          "startToExplorerMs": 1423,
+          "dockLaunches": 2,
+          "shellLaunches": 0
+        },
+        "x86_64": {
+          "passed": true,
+          "explorerMs": 10900,
+          "lossToHelpMs": 1686,
+          "startToExplorerMs": 1942,
+          "dockLaunches": 2,
+          "shellLaunches": 0
+        }
+      }
+    },
+    {
+      "name": "shell-first",
+      "contract": [
+        "window launched its own service",
+        "Dock attached to the existing service",
+        "Quit Dock App Only left the same child and generation running",
+        "Explorer remained the last observed page",
+        "Dock launches = 0 and shell launches = 1"
+      ],
+      "results": {
+        "arm64": {
+          "passed": true,
+          "explorerMs": 3094,
+          "dockLaunches": 0,
+          "shellLaunches": 1
+        },
+        "x86_64": {
+          "passed": true,
+          "startingMs": 1509,
+          "explorerMs": 4065,
+          "dockLaunches": 0,
+          "shellLaunches": 1
+        }
+      }
+    }
+  ],
+  "harness_fixes": [
+    {
+      "commit": "19ce17403933d45d800671211378f99509d9ee37",
+      "reason": "A fast Shell-first startup may move to Explorer before the transient recovery starting screen is visibly reportable."
+    },
+    {
+      "commit": "5888c7ea7ae7780a984830e1ecc243e541c54065",
+      "reason": "After a successful process-group SIGTERM, macOS may report EPERM instead of ESRCH as the group disappears. Cleanup now inspects live members and signals only processes owned by the same UID, refusing any foreign group."
+    }
+  ],
+  "limits": "These are disposable unsigned apps on GitHub-hosted macOS runners, not installed signed candidates, the physical Dock icon, VoiceOver, the owner's Mac pair, or production hosts. Passing does not reproduce or explain the earlier intermittent Dock-first timeout; it adds native two-architecture regression coverage and diagnostics."
+}

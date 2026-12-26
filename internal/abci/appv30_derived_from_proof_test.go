@@ -21,10 +21,13 @@ func TestDelegatedMemorySubmitBindsAppV30DerivedFrom(t *testing.T) {
 		ContentHash:   parentHash,
 	}
 	request := canonicalAgentRequest(t, "POST", "/v1/memory/submit", map[string]any{
-		"content":          content,
-		"memory_type":      "fact",
-		"domain_tag":       "general",
-		"confidence_score": 0.9,
+		// A signed local citation can coexist with ledger provenance.
+		// It has no bearing on the consensus check of DerivedFrom.
+		"message_citation_id": "mc-0123456789abcdef0123456789abcdef",
+		"content":             content,
+		"memory_type":         "fact",
+		"domain_tag":          "general",
+		"confidence_score":    0.9,
 		"derived_from": []any{map[string]any{
 			"source_chain_id": derivedFrom.SourceChainID,
 			"memory_id":       derivedFrom.MemoryID,

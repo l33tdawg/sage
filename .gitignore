@@ -127,6 +127,7 @@ docs/*
 !docs/HOOKS.md
 !docs/ISSUE_52_RECOVERY.md
 !docs/UPGRADING.md
+!docs/mac-beta.md
 # v11 user guides (Dhillon-approved for publication 2026-07-04; docs/README.md links them)
 !docs/BRAIN.md
 !docs/FEDERATION.md
@@ -140,6 +141,8 @@ docs/*
 !docs/design/
 docs/design/*
 !docs/design/agent-message-receipts.md
+!docs/design/cerebrum-temporal-audit.md
+!docs/design/macos-production-bundle.md
 !docs/design/noesis-outcome-receipt-v1.schema.json
 !docs/design/noesis-outcome-receipts.md
 !docs/design/sage-commons-lantern-v12-support.md

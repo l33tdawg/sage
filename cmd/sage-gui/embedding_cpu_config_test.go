@@ -66,6 +66,32 @@ func TestEmbeddingProviderSelectionUsesExplicitManagedDefaultFromHash(t *testing
 	assert.Equal(t, 768, cfg.Embedding.Dimension)
 }
 
+func TestManagedRuntimePortsHonorExplicitLoopbackURLs(t *testing.T) {
+	cfg := DefaultConfig(t.TempDir())
+	cfg.Embedding.BaseURL = "http://127.0.0.1:19434"
+	assert.Equal(t, 19434, managedOllamaPort(cfg))
+	cfg.Embedding.BaseURL = "http://localhost:11434"
+	retainManagedOllamaLoopbackURL(cfg, "http://127.0.0.1:19434")
+	assert.Equal(t, "http://127.0.0.1:19434", cfg.Embedding.BaseURL)
+	cfg.Embedding.BaseURL = "http://192.0.2.10:19434"
+	retainManagedOllamaLoopbackURL(cfg, "http://127.0.0.1:11434")
+	assert.Equal(t, "http://192.0.2.10:19434", cfg.Embedding.BaseURL)
+	assert.Equal(t, 11434, managedOllamaPort(&Config{Embedding: EmbeddingConfig{BaseURL: "http://192.0.2.10:19434"}}))
+
+	t.Setenv("SAGE_RERANK_KIND", "llamacpp")
+	t.Setenv("SAGE_RERANK_URL", "http://localhost:18082")
+	assert.Equal(t, 18082, managedRerankerPort(nil))
+	assert.Equal(t, 18083, managedRerankerPort(map[string]string{
+		"reranker_kind": "llamacpp",
+		"reranker_url":  "http://[::1]:18083",
+	}))
+	t.Setenv("SAGE_RERANK_URL", "")
+	assert.Equal(t, 8082, managedRerankerPort(map[string]string{
+		"reranker_kind": "llamacpp",
+		"reranker_url":  "https://reranker.invalid:18083",
+	}))
+}
+
 func TestWizardOllamaProbeHonorsRequestedModelAndDimension(t *testing.T) {
 	var requestedModel string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

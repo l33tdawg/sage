@@ -1,0 +1,136 @@
+{
+  "schema": "dev.sage.native-shell.macos-launchservices-result/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "96a79e6d6fab9ab331713daaab6cca0d6bf000ba",
+  "status": "passed",
+  "host_arch": "arm64",
+  "pair_arch": "x86_64",
+  "execution": "Rosetta translated",
+  "os_version": "27.2.1",
+  "os_build": "26B131",
+  "webkit_system_version": "22625.2.8.11.9",
+  "expected_version": "12.0.0-rc.2",
+  "bundle_identifier": "com.sage.launchprobe.x86-20261216",
+  "url_scheme": "sage",
+  "app_codesign_valid": true,
+  "candidate": {
+    "version": "12.0.0-rc.2",
+    "architecture": "x86_64",
+    "production_overlay": true,
+    "minimum_macos": "12.0",
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "cdhash_full": "88015d201afec5d9561c4e090956707d4ed0384b8b8b89be90de84ed76c16d51",
+      "timestamp": "16 Dec 2026 at 02:30:17",
+      "hardened_runtime": true
+    },
+    "artifacts": {
+      "shell": {
+        "size_bytes": 3482624,
+        "sha256": "7317db106f7f1295b52eb4784088adc48678859677dc3d0b01d172a345363656"
+      },
+      "update_helper": {
+        "size_bytes": 32300928,
+        "sha256": "df084333c6ea50106e9b79a76c1fb08c76dadade53c0906deaf9f294879cff52"
+      },
+      "daemon": {
+        "size_bytes": 77690688,
+        "sha256": "089d8ec1fa732929fb180edbf7eab71accbcf1ecb280289ef526803bd856700f"
+      }
+    }
+  },
+  "notarization": {
+    "notarized": false,
+    "ticket_stapled": false,
+    "gatekeeper": "rejected: Unnotarized Developer ID"
+  },
+  "shell_sha256": "7317db106f7f1295b52eb4784088adc48678859677dc3d0b01d172a345363656",
+  "daemon_sha256": "089d8ec1fa732929fb180edbf7eab71accbcf1ecb280289ef526803bd856700f",
+  "single_shell_pid": 60401,
+  "daemon_restart": {
+    "before_pid": 60417,
+    "after_pid": 60486,
+    "before_generation": "_JuGAqwXqiin9FxS0fK66AfLP2xLPv2adkMnOjjH73w",
+    "after_generation": "B6Y9bQhUHDMuQnncr_sF67OFPfO_I48De1BipDsN45E"
+  },
+  "observations": [
+    {
+      "agent_filter": "agent-cold",
+      "frontmost": true,
+      "frontmost_pid": 60401,
+      "heading": "CEREBRUM - Search",
+      "mode": "route",
+      "pid": 60401
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 108.5064166400116,
+      "frontmost": true,
+      "heading": "CEREBRUM - Tasks",
+      "matched_ms": 233.49962499924004,
+      "mode": "warm",
+      "pid": 60401,
+      "url": "sage://tasks"
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 103.43816666863859,
+      "frontmost": true,
+      "heading": "CEREBRUM - Tasks",
+      "matched_ms": 103.43816666863859,
+      "mode": "warm",
+      "pid": 60401,
+      "url": "sage://admin/root"
+    },
+    {
+      "agent_filter": "agent-warm",
+      "focused_ms": 52.75541666196659,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 307.9083333432209,
+      "mode": "warm",
+      "pid": 60401,
+      "url": "sage://search/agent-warm"
+    },
+    {
+      "agent_filter": "agent-warm-2",
+      "focused_ms": 102.27425000630319,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 279.45104165701196,
+      "mode": "warm",
+      "pid": 60401,
+      "url": "sage://search/agent-warm-2"
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 105.27912501129322,
+      "frontmost": true,
+      "heading": "CEREBRUM - Memory explorer",
+      "matched_ms": 105.27912501129322,
+      "mode": "warm",
+      "pid": 60401,
+      "url": "sage://explore"
+    },
+    {
+      "agent_filter": "agent-restart",
+      "focused_ms": 103.95708330906928,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 297.9257083206903,
+      "mode": "warm",
+      "pid": 60401,
+      "url": "sage://search/agent-restart"
+    },
+    {
+      "agent_filter": "agent-restart",
+      "frontmost": true,
+      "frontmost_pid": 60401,
+      "heading": "CEREBRUM - Search",
+      "mode": "route",
+      "pid": 60401
+    }
+  ],
+  "limits": "This is a Developer ID-signed-only disposable x86_64 12.0.0-rc.2 production-overlay rehearsal executed under Rosetta on an arm64 host from 96a79e6d. It verifies the translated LaunchServices/deep-link matrix, repeated Search filters, focus handoff, and route restoration after a supervised daemon restart. It is not native Intel hardware, not notarized or Gatekeeper-installed, and does not qualify VoiceOver or human acceptance."
+}

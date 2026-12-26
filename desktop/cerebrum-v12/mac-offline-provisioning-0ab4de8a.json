@@ -1,0 +1,103 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-provisioning/v1",
+  "recorded_on": "2026-12-16",
+  "harness_base_commit": "0ab4de8ab859b97ec1b96780826985387d4042ae",
+  "host": {
+    "model": "MacBook Pro",
+    "model_identifier": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "runtime": {
+    "name": "ollama",
+    "version": "0.40.22",
+    "path": "/Applications/Ollama.app/Contents/Resources/ollama",
+    "sha256": "b832300874dd6fa293feffe4c876266e7a3b01e403368bc2b1c4c7d58c0717e9"
+  },
+  "embedding_model": {
+    "name": "nomic-embed-text.gguf",
+    "size_bytes": 274290656,
+    "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+  },
+  "real_runtime_test": {
+    "name": "TestImportModelFromGGUFRealOllama",
+    "result": "passed",
+    "duration_seconds": 1.73,
+    "isolated_temp_sage_home": true,
+    "ephemeral_loopback_port": true,
+    "network_downloads": false,
+    "host_ollama_model_store_modified": false,
+    "imported_through_local_ollama_create": true,
+    "embedding_probe_dimensions": 768,
+    "staging_removed": true,
+    "persisted_model_ready_after_second_managed_start": true
+  },
+  "focused_tests": {
+    "command": "go test ./internal/ollamad ./internal/rerankd ./internal/offlinepack",
+    "result": "passed",
+    "coverage": [
+      "pinned local Ollama runtime archive verification and extraction",
+      "pinned local llama.cpp runtime archive verification and extraction",
+      "local reranker GGUF size and SHA-256 verification with atomic install",
+      "mismatched local model refused without replacing a verified model",
+      "offline pack validation before mutation and deterministic stage order",
+      "CLI argument and simple-command validation"
+    ]
+  },
+  "shell_auto_provisioning": {
+    "base_commit": "9a4ddca78b3cd542706cb85ef472c5f231970270",
+    "pack_directory": "<SAGE_HOME>/offline-pack",
+    "marker": "<SAGE_HOME>/offline-pack.installed",
+    "command": "cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml",
+    "result": "passed",
+    "unit_tests": 31,
+    "fmt_check": "passed",
+    "clippy_deny_warnings": "passed",
+    "verified": [
+      "offline pack fingerprint changes when local file content changes",
+      "first launch runs bundled daemon models provision-offline --dir <pack>",
+      "unchanged pack is skipped without a second daemon provisioning call",
+      "changed pack reruns provisioning",
+      "changed bundled daemon identity reruns provisioning after an app update",
+      "failed provisioning keeps the marker absent"
+    ]
+  },
+  "macos_menu_picker": {
+    "base_commit": "0346b5972c923c5c7a55f5299c1debbb2a5e52cc",
+    "menu_item": "SAGE -> Install Offline Model Pack...",
+    "picker": "NSOpenPanel directory selection",
+    "persisted_pointer": "<SAGE_HOME>/offline-pack.path",
+    "copies_pack_files": false,
+    "unit_tests": 34,
+    "fmt_check": "passed",
+    "clippy_deny_warnings": "passed",
+    "verified": [
+      "selected folder is canonicalized and persisted without copying files",
+      "missing selected folder is reported as unavailable",
+      "fixed offline-pack directory is used directly when present",
+      "persisted selected folder is used when the fixed directory is absent",
+      "selected folder path is passed exactly to the bundled daemon provisioning command",
+      "pack path and bundled daemon identity invalidate the provisioning marker",
+      "Rust and Go marker fingerprints match byte-for-byte for the same pack and daemon",
+      "daemon startup computes the same pack and daemon fingerprint before opening stores or sidecars",
+      "menu selection applies after an in-place Settings -> Maintenance restart without copying pack files"
+    ],
+    "manual_acceptance": false
+  },
+  "limits": {
+    "pack_bundled_in_app": false,
+    "installed_app_ui_picker": false,
+    "menu_picker_installed_acceptance": false,
+    "signed_installed_candidate": false,
+    "native_intel_hardware": false,
+    "pinned_ollama_runtime_version_exercised_live": false,
+    "reranker_real_weight_import_exercised": false,
+    "reranker_fixture_coverage": "synthetic pinned archive and GGUF fixtures",
+    "complete_pinned_pack_exercised_in_shell": false,
+    "webkit_xpc_outside_sandbox": true,
+    "remaining_gate": "Package or offer the complete offline pack through the installed app, qualify the pinned runtime archives on signed arm64 and native Intel, exercise the real reranker weight, and contain WKWebView XPC egress before v12/09 sign-off."
+  }
+}

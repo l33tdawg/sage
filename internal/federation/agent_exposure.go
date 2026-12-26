@@ -80,7 +80,7 @@ func agentExposureBindingFromPolicy(policy *store.PeerRBACPolicy) store.Federate
 }
 
 // GetFederatedAgentExposure returns the connection's agent-discovery policy.
-// An unconfigured connection reports the documented default (all eligible
+// An unconfigured legacy connection reports its original default (all eligible
 // ordinary agents are discoverable), so nothing changes for existing links.
 func (m *Manager) GetFederatedAgentExposure(
 	ctx context.Context, remoteChainID string,

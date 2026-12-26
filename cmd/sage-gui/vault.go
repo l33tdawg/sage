@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,8 +42,9 @@ type VaultMemory struct {
 
 // VaultFile is the complete vault export structure.
 type VaultFile struct {
-	Header   VaultHeader   `json:"header"`
-	Memories []VaultMemory `json:"memories"`
+	Header       VaultHeader       `json:"header"`
+	Memories     []VaultMemory     `json:"memories"`
+	SyncedCopies []json.RawMessage `json:"synced_copies,omitempty"`
 }
 
 func runExport() error {
@@ -73,51 +75,30 @@ func runExport() error {
 
 	fmt.Println("Exporting memories from SAGE...")
 
-	// Fetch all memories via dashboard API (no auth needed for local dashboard).
-	allMemories := make([]VaultMemory, 0)
-	offset := 0
-	limit := 200
-
-	for {
-		listURL := fmt.Sprintf("%s/v1/dashboard/memory/list?limit=%d&offset=%d&sort=oldest", baseURL, limit, offset)
-		listReq, _ := http.NewRequestWithContext(context.Background(), "GET", listURL, nil) //nolint:gosec // listURL built from config baseURL
-		client := tlsAwareClient(baseURL)
-		resp, doErr := client.Do(listReq) //nolint:gosec // internal API call
-		if doErr != nil {
-			return fmt.Errorf("fetch memories (is sage-gui serve running?): %w", doErr)
-		}
-
-		var listResp struct {
-			Memories []VaultMemory `json:"memories"`
-			Total    int           `json:"total"`
-		}
-		if decodeErr := json.NewDecoder(resp.Body).Decode(&listResp); decodeErr != nil {
-			resp.Body.Close()
-			return fmt.Errorf("decode response: %w", decodeErr)
-		}
-		resp.Body.Close()
-
-		allMemories = append(allMemories, listResp.Memories...)
-
-		if len(allMemories) >= listResp.Total || len(listResp.Memories) == 0 {
-			break
-		}
-		offset += limit
+	key := adminSigningKeyAt(cfg.AgentKey)
+	if key == nil {
+		return fmt.Errorf("export requires the local operator key")
 	}
-
-	if len(allMemories) == 0 {
+	resp, err := signedVaultResponse(baseURL, key, http.MethodGet, "/v1/dashboard/export", nil)
+	if err != nil {
+		return fmt.Errorf("fetch backup: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("backup unavailable (HTTP %d); use the local dashboard with operator access", resp.StatusCode)
+	}
+	if resp.Header.Get("X-SAGE-Backup-Format") != "origin-aware-v1" {
+		return fmt.Errorf("this node cannot verify copy ownership; update SAGE before exporting")
+	}
+	allMemories, copies, err := readVaultBackup(resp.Body)
+	if err != nil {
+		return fmt.Errorf("decode backup: %w", err)
+	}
+	if len(allMemories) == 0 && len(copies) == 0 {
 		fmt.Println("No memories to export.")
 		return nil
 	}
-
-	// Read agent ID for header.
-	agentID := "unknown"
-	keyData, err := os.ReadFile(cfg.AgentKey)
-	if err == nil && len(keyData) == ed25519.SeedSize {
-		privKey := ed25519.NewKeyFromSeed(keyData)
-		pubKey, _ := privKey.Public().(ed25519.PublicKey) //nolint:errcheck
-		agentID = fmt.Sprintf("%x", pubKey[:8])
-	}
+	agentID := fmt.Sprintf("%x", key.Public().(ed25519.PublicKey)[:8])
 
 	vault := VaultFile{
 		Header: VaultHeader{
@@ -127,7 +108,8 @@ func runExport() error {
 			Encrypted: encrypt,
 			Memories:  len(allMemories),
 		},
-		Memories: allMemories,
+		Memories:     allMemories,
+		SyncedCopies: copies,
 	}
 
 	vaultJSON, err := json.MarshalIndent(vault, "", "  ")
@@ -151,10 +133,48 @@ func runExport() error {
 	}
 
 	fmt.Printf("Exported %d memories to %s\n", len(allMemories), outputPath)
+	if len(copies) > 0 {
+		fmt.Printf("Also archived %d synchronized copies. Import will not file these as local memories.\n", len(copies))
+	}
 	if !encrypt {
 		fmt.Println("Tip: use --encrypt to protect your memories with your agent key.")
 	}
 	return nil
+}
+
+// Use the same sealed snapshot as CEREBRUM. Separate arrays also prevent
+// older vault readers from resubmitting synchronized data as local originals.
+func readVaultBackup(r io.Reader) ([]VaultMemory, []json.RawMessage, error) {
+	dec := json.NewDecoder(r)
+	local := make([]VaultMemory, 0)
+	var copies []json.RawMessage
+	for {
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); errors.Is(err, io.EOF) {
+			return local, copies, nil
+		} else if err != nil {
+			return nil, nil, err
+		}
+		var entry struct {
+			VaultMemory
+			Type   string          `json:"record_type"`
+			Origin json.RawMessage `json:"copy_origin"`
+			Copy   json.RawMessage `json:"synced_copy"`
+		}
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return nil, nil, err
+		}
+		switch {
+		case entry.Origin != nil || entry.Copy != nil:
+			copies = append(copies, raw)
+		case entry.Type == "sage_backup_manifest":
+			continue
+		case entry.MemoryID == "":
+			return nil, nil, fmt.Errorf("missing memory ID")
+		default:
+			local = append(local, entry.VaultMemory)
+		}
+	}
 }
 
 func runImport() error {
@@ -207,6 +227,13 @@ func runImport() error {
 	}
 
 	fmt.Printf("Vault: %d memories, created %s\n", vault.Header.Memories, vault.Header.CreatedAt)
+
+	if len(vault.SyncedCopies) > 0 {
+		fmt.Printf("Leaving %d synchronized copies in the archive. To recover them, sync again with their original network or restore the full node.\n", len(vault.SyncedCopies))
+		if len(vault.Memories) == 0 {
+			return nil
+		}
+	}
 
 	// Load agent key for signing imports.
 	keyData, err := os.ReadFile(keyPath) //nolint:gosec // keyPath from config
@@ -270,9 +297,9 @@ func runImport() error {
 	return nil
 }
 
-// doSignedRequest makes an Ed25519-signed HTTP request (shared with seed.go pattern).
+// signedVaultResponse makes an Ed25519-signed HTTP request (shared with seed.go pattern).
 // Signs method + path + body + timestamp to prevent cross-endpoint replay.
-func doSignedRequest(baseURL string, key ed25519.PrivateKey, method, path string, body []byte) ([]byte, error) {
+func signedVaultResponse(baseURL string, key ed25519.PrivateKey, method, path string, body []byte) (*http.Response, error) {
 	timestamp := time.Now().Unix()
 	// Build canonical request: "METHOD /path\n<body>"
 	canonical := []byte(method + " " + path + "\n")
@@ -302,14 +329,19 @@ func doSignedRequest(baseURL string, key ed25519.PrivateKey, method, path string
 	req.Header.Set("X-Timestamp", fmt.Sprintf("%d", timestamp))
 
 	client := tlsAwareClient(baseURL)
-	resp, err := client.Do(req) //nolint:gosec // internal API call
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client.Do(req) // #nosec G704 -- CLI-selected SAGE endpoint, fixed API paths, redirects refused above.
+}
+
+func doSignedRequest(baseURL string, key ed25519.PrivateKey, method, path string, body []byte) ([]byte, error) {
+	resp, err := signedVaultResponse(baseURL, key, method, path, body)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 10<<20)) // 10 MB max
 
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 	return respBody, nil

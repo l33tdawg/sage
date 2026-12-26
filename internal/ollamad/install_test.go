@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,6 +60,114 @@ func TestInstallEngineChecksumMismatchRefuses(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "checksum mismatch")
 	assert.False(t, m.EngineInstalled())
+}
+
+func TestInstallEngineFromFileVerifiesAndExtracts(t *testing.T) {
+	archive := testTarGz(t, map[string]string{"bin/ollama": "binary"})
+	restore := stubEngineAsset(t, archive, "tar.gz")
+	defer restore()
+	archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+	require.NoError(t, os.WriteFile(archivePath, archive, 0o600))
+
+	m := New(t.TempDir())
+	var lastDone int64
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, func(done, _ int64) {
+		lastDone = done
+	}))
+	assert.Equal(t, int64(len(archive)), lastDone)
+	assert.True(t, m.EngineInstalled())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+}
+
+func TestInstallEngineFromFileRepairsUnusableInstalledBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is only executable on Unix")
+	}
+	archive := testTarGz(t, map[string]string{
+		"bin/ollama": "#!/bin/sh\nexit 0\n",
+	})
+	// This is a local archive test: no download server or external runtime.
+	sum := sha256.Sum256(archive)
+	previous := engineAssetFor
+	engineAssetFor = func() (engineAsset, bool) {
+		return engineAsset{name: "test.tar.gz", sha256: hex.EncodeToString(sum[:]), size: int64(len(archive)), format: "tar.gz"}, true
+	}
+	t.Cleanup(func() { engineAssetFor = previous })
+	archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+	require.NoError(t, os.WriteFile(archivePath, archive, 0o600))
+
+	m := New(t.TempDir())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	original, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(m.managedBinaryPath(), []byte("corrupt installed runtime"), 0o755))
+
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	repaired, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	assert.Equal(t, original, repaired)
+
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		return
+	}
+	path := m.managedBinaryPath()
+	for _, fault := range []string{"wrong size but runnable", "not executable"} {
+		t.Run(fault, func(t *testing.T) {
+			if fault == "wrong size but runnable" {
+				require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n# stale\n"), 0o755))
+				require.True(t, m.installedRuntimeRuns(context.Background()))
+			} else {
+				require.NoError(t, os.Truncate(path, DarwinARM64ExecutableBytes))
+				require.True(t, m.OfflineEngineIntact())
+				require.NoError(t, os.Chmod(path, 0o644))
+			}
+			require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, original, got)
+			require.True(t, m.installedRuntimeRuns(context.Background()))
+		})
+	}
+}
+
+func TestInstallEngineFromFileRefusesWrongSizeOrChecksum(t *testing.T) {
+	archive := testTarGz(t, map[string]string{"ollama": "binary"})
+	restore := stubEngineAsset(t, archive, "tar.gz")
+	defer restore()
+	for _, tc := range []struct {
+		name   string
+		input  []byte
+		mutate func([]byte) []byte
+		want   string
+	}{
+		{
+			name:  "wrong size",
+			input: archive,
+			mutate: func(in []byte) []byte {
+				return in[:len(in)-1]
+			},
+			want: "size mismatch",
+		},
+		{
+			name:  "wrong checksum",
+			input: archive,
+			mutate: func(in []byte) []byte {
+				out := append([]byte(nil), in...)
+				out[len(out)-1] ^= 0xff
+				return out
+			},
+			want: "checksum mismatch",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+			require.NoError(t, os.WriteFile(archivePath, tc.mutate(tc.input), 0o600))
+			m := New(t.TempDir())
+			err := m.InstallEngineFromFile(context.Background(), archivePath, nil)
+			require.ErrorContains(t, err, tc.want)
+			assert.False(t, m.EngineInstalled())
+		})
+	}
 }
 
 func stubEngineAsset(t *testing.T, payload []byte, format string) func() {

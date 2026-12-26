@@ -1,4 +1,4 @@
-Reconciled against internal/mcp for SAGE v11.26.8, with the unified agent lookup contract verified against current source.
+Reconciled against internal/mcp for SAGE v12.0.0-beta.4, with the unified agent lookup contract verified against current source.
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -248,10 +248,12 @@ management is intended, Root/Admin placement in an Access Group whose explicit
 tier is Read + write or Read + write + modify. Clients must surface the exact typed remedy and must not
 replace it with the obsolete blanket advice to “grant level 2.”
 
-**Recall path:** Uses hybrid BM25+vector (RRF) by default; falls back to FTS5
-full-text search if `/v1/memory/hybrid` is unavailable; falls back to semantic
-vector search if the vault-encrypted marker is detected. Controlled by
-`SAGE_RECALL_HYBRID` env var (`internal/mcp/tools.go`,
+**Recall path:** Tries hybrid BM25+vector (RRF, including any configured
+cross-encoder reranker) by default. If `/v1/memory/hybrid` is unavailable on a
+node with a semantic embedder, falls back to vector-only `semantic_only`
+recall. On a non-semantic hash node, falls back to FTS5 (`keyword_only`,
+`semantic_degraded: true`); a vault-encrypted marker still retries the semantic
+path. Controlled by the `SAGE_RECALL_HYBRID` env var (`internal/mcp/tools.go`,
 `hybridRecallEnabled`).
 
 The MCP tools do not expose the REST `expansions` array. For any direct hybrid
@@ -338,6 +340,7 @@ replacement first, old-memory challenge second.
 | `type` | string | no | `fact`, `observation`, `inference`, or `task`. Default: `observation`; a correction inherits the original type when omitted. |
 | `confidence` | number | no | Score 0–1. Defaults to 0.90 for tasks, including an inherited task correction type; otherwise 0.80. Explicit values, including 0, are preserved. Supplied non-numeric, non-finite, or out-of-range values are rejected. |
 | `tags` | string[] | no | User-defined labels (e.g. `important`, `project-x`). Git branch is auto-appended. |
+| `message_source` | object | no | Cite a retained local direct message, e.g. `{"message_id":"pipe-…","part":"request"}`. Either participant can cite the request; only the original sender can cite a reply. Non-task memories only. |
 | `evidence` | string | no | Optional source text, up to 32 KiB, for non-task memories. Uploaded separately and kept on this node; an enabled memory gate checks whether it supports the claim. |
 | `replaces_memory_id` | string | no | Live committed/challenged memory this content corrects. The replacement is pre-validated like any other write, so a body byte-identical to its source is refused as a duplicate — the voter would have deprecated it — and the correction must actually change the content. |
 | `replacement_reason` | string | no | Audit reason used when challenging the old memory after the replacement commits. |
@@ -397,6 +400,7 @@ until its first explicit policy review; this does not authorize MCP challenge,
 deprecate, reinstate, or any other level-3 Modify operation.
 
 **REST:** `POST /v1/memory/pre-validate` (optional), `POST /v1/embed`,
+`POST /v1/memory/message-citation` when a local message is cited,
 `POST /v1/memory/evidence` when evidence is supplied,
 `POST /v1/memory/submit`, and for a correction
 `GET /v1/memory/{memory_id}` plus

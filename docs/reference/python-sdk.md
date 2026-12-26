@@ -1,8 +1,8 @@
-Verified against SDK source for SAGE v11.26.8. Package: sage-agent-sdk.
+Verified against SDK source for SAGE v12.0.0-beta.4. Package: sage-agent-sdk.
 
 # SAGE Python SDK Reference
 
-**Package:** `sage-agent-sdk` **Version:** 11.26.8
+**Package:** `sage-agent-sdk` **Version:** 12.0.0-beta.4
 **Requires:** Python 3.10+ | httpx ≥ 0.25 | pydantic ≥ 2.0 | PyNaCl ≥ 1.5
 
 ```bash
@@ -203,7 +203,7 @@ response is already on-chain even though the governed memory lifecycle remains
 
 **Optional memory gate:** a transaction receipt may still have
 `status="proposed"` while node-local judging or operator review is pending.
-Inspect `get_memory(memory_id)` for the final lifecycle status. SDK v11.26.8
+Inspect `get_memory(memory_id)` for the final lifecycle status. SDK v12.0.0-beta.4
 has no evidence-upload helper or `propose(evidence_id=...)` argument; use
 MCP `sage_remember(evidence=...)` or the signed
 [REST evidence flow](rest-api.md#post-v1memoryevidence) when supplying source
@@ -1251,7 +1251,7 @@ exact retry returns the original `message_id`; reusing the key for different
 content is HTTP 409. Omitted/`None`/`0` `ttl_minutes` is durable until handled;
 pass 1–1440 only to request explicit expiry.
 
-Starting in v11.26.4, both Python clients return
+Starting in v11.26.4 and in the v12 preview, both Python clients return
 `retention="durable_until_handled"` and `expires_at=None` for a durable send.
 Timed sends have an `expires_at` timestamp and `retention=None`. The v11.26.1
 through v11.26.3 SDKs required a timestamp even on a successful durable send.

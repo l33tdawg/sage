@@ -1043,7 +1043,9 @@ func (s *Server) handlePipeSend(w http.ResponseWriter, r *http.Request) {
 		s.publishMessageWake(msg.ToAgent, msg.WakeSeq)
 	}
 
-	if s.OnEvent != nil {
+	// A retry can also originate on /v1/messages. Only the first admission
+	// represents new activity, regardless of which route returns the receipt.
+	if !idempotentReplay && s.OnEvent != nil {
 		// OnEvent feeds the dashboard Chain Activity stream, which is a single
 		// global fan-out: web.SSEBroadcaster.Subscribe takes no subscriber
 		// identity and Broadcast writes identical bytes to every attached

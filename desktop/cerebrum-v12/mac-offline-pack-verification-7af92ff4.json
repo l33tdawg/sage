@@ -1,0 +1,76 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-verification/v1",
+  "recorded_on": "2026-12-16",
+  "basis_commit": "5db944a2652267dda1062a2de6b0d1f41c3909ab",
+  "change_under_verification": "uncommitted offline-pack distribution verification slice",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "pins": {
+    "path": "scripts/macos-offline-pack-pins.json",
+    "schema": "dev.sage.native-shell.macos-offline-pack-pins/v1",
+    "sha256": "7af92ff4f4f40b7562d7742b42a661ef3398b3844a3e3a579a652951845286ab",
+    "authoritative_go_constants_match": true
+  },
+  "verifier": {
+    "path": "scripts/verify-macos-offline-pack.sh",
+    "sha256": "389acd185cc34ac5a6968c396d06754c26a30ab326d2b53c33917cb80fefbe78",
+    "mode": "outer sidecar check followed by streamed tar verification without extraction"
+  },
+  "archives": [
+    {
+      "arch": "arm64",
+      "name": "SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz",
+      "size_bytes": 991537481,
+      "sha256": "0d218bd10de39f5ffd0786c50a83333a8a494eeafa39e2e2e0a630679cdadf36",
+      "outer_sidecar_verified": true,
+      "pinned_artifacts_verified": 4,
+      "archive_members_verified": 6,
+      "inner_sha256sums_verified": true,
+      "manifest_version": "12.0.0-rc.1",
+      "manifest_arch": "arm64"
+    },
+    {
+      "arch": "x86_64",
+      "name": "SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-x86_64.tar.gz",
+      "size_bytes": 991849244,
+      "sha256": "3c2d2a21d2afc30e8a5b1ddf95662831feb63967911587b1a79ed83b58c52313",
+      "outer_sidecar_verified": true,
+      "pinned_artifacts_verified": 4,
+      "archive_members_verified": 6,
+      "inner_sha256sums_verified": true,
+      "manifest_version": "12.0.0-rc.1",
+      "manifest_arch": "x86_64"
+    }
+  ],
+  "contract_tests": {
+    "scripts/native-shell-quality.sh": {
+      "passed": true,
+      "scope": "full local native-shell compile, Go/Rust test, packaging, signing-staging, offline-pack, and helper contract gate"
+    },
+    "scripts/offline-pack-pins.test.mjs": {
+      "passed": true,
+      "scope": "checked-in pins match Ollama, llama.cpp, embedding-model, and reranker constants in Go provisioning code"
+    },
+    "scripts/verify-macos-offline-pack.test.sh": {
+      "passed": true,
+      "scope": "valid fixture accepted; tampered bytes, extra/missing/duplicate/unsafe/AppleDouble/link members, bad inner checksums, wrong manifest/arch/version, missing/bad outer sidecar, and incomplete pins rejected"
+    },
+    "scripts/package-macos-offline-pack.test.sh": {
+      "passed": true,
+      "scope": "native fixture and cross-arch x86_64 fixture packaged and re-verified; changed bytes and incomplete pins rejected before verifier execution"
+    }
+  },
+  "limits": {
+    "native_intel_execution": false,
+    "signed_installed_candidate": false,
+    "human_menu_picker_and_voiceover": false,
+    "webkit_kernel_egress_containment": false,
+    "remaining_gate": "Verification proves exact pinned archive bytes and metadata structure. Native Intel execution, signed installed acceptance, human picker/VoiceOver, and kernel-level WebKit containment remain open for v12/09."
+  }
+}

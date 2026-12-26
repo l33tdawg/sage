@@ -1318,6 +1318,54 @@ func TestUpdateAgentLastSeen(t *testing.T) {
 	assert.Equal(t, "active", got.Status, "UpdateAgentLastSeen should also set status to active")
 }
 
+func TestAgentActivityDuringPeerDelivery(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	require.NoError(t, s.CreateAgent(ctx, &AgentEntry{AgentID: "contact-agent", Name: "owner", Status: "active"}))
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	touch := func() <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- s.UpdateAgentLastSeen(ctx, "contact-agent", now) }()
+		return done
+	}
+
+	unlock := s.LockAgentContactRead()
+	done := touch()
+	select {
+	case err := <-done:
+		unlock()
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		unlock()
+		require.NoError(t, <-done)
+		t.Fatal("local activity waited for a peer to reply")
+	}
+	entry, err := s.GetAgent(ctx, "contact-agent")
+	require.NoError(t, err)
+	require.NotNil(t, entry.LastSeen)
+	require.True(t, entry.LastSeen.Equal(now))
+	require.Equal(t, "active", entry.Status)
+	require.ErrorContains(t, s.RunInTx(ctx, func(tx OffchainStore) error {
+		return tx.UpdateAgentLastSeen(ctx, "contact-agent", now)
+	}), "requires RunInAgentContactTx")
+
+	// Reactivation actually changes who is available for contact.
+	require.NoError(t, s.UpdateAgentStatus(ctx, "contact-agent", "inactive"))
+	unlock = s.LockAgentContactRead()
+	done = touch()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("reactivation bypassed the active delivery: %v", err)
+	case <-time.After(100 * time.Millisecond):
+		unlock()
+	}
+	require.NoError(t, <-done)
+	entry, err = s.GetAgent(ctx, "contact-agent")
+	require.NoError(t, err)
+	require.Equal(t, "active", entry.Status)
+}
+
 func TestRunInAgentContactTxWaitsForReadersWithoutBlockingOrdinaryTransactions(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

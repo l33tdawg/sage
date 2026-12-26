@@ -1,0 +1,89 @@
+{
+  "recorded_on": "2026-12-15",
+  "source_commit": "5cd8915e802023bb3e845ab0aa8e981d5b33028e",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "host_arch": "arm64",
+    "pair_arch": "x86_64",
+    "translation": "Rosetta",
+    "webkit_system_version": "22625.2.8.11.9"
+  },
+  "bridge": {
+    "tag": "v11.26.2",
+    "commit": "1891fb818d42ffde86e47846ce6d0f018c8735ca",
+    "version": "11.26.2",
+    "bundle_identifier": "com.sage.native-preview",
+    "shell": {
+      "size_bytes": 3412080,
+      "sha256": "948ba3a2051f2c06e4d8364272c7e8ac562db023b66a46cad1c36f10cbc8dced"
+    },
+    "daemon": {
+      "size_bytes": 75944720,
+      "sha256": "3f63216122c9ef0733555fe20b6c980f4dd89dd256824fb18daced30fba3eec8"
+    }
+  },
+  "candidate": {
+    "rehearsal_version": "12.0.0-rc.1",
+    "unsigned": true,
+    "disposable_checkout": true,
+    "metadata": "Cargo, Cargo.lock, Tauri and bundled daemon aligned to 12.0.0-rc.1 in a disposable copy only",
+    "bundle_identifier": "com.sage.brain",
+    "minimum_system_version": "12.0",
+    "url_scheme": "sage"
+  },
+  "artifacts": {
+    "dmg": {
+      "size_bytes": 35260175,
+      "sha256": "9b8aaca9d3a53ccc5ae8c6cadfcf6efdc95cefbec7c3740737252935982c29e1"
+    },
+    "shell": {
+      "size_bytes": 3432688,
+      "sha256": "a4e27a4420439b39394f58145f88715cd5e1fb5aab48a79298d84ee96a9b1c1f"
+    },
+    "daemon": {
+      "size_bytes": 77057872,
+      "sha256": "cea8bb0b793ef49f5efaa79db66583c1e1c5624bfab87ca17af02b943cd5f3d9"
+    }
+  },
+  "runtime_result": {
+    "schema": "dev.sage.native-shell.macos-runtime-result/v1",
+    "status": "passed",
+    "version": "12.0.0-rc.1",
+    "host_arch": "arm64",
+    "pair_arch": "x86_64",
+    "dmg_sha256": "9b8aaca9d3a53ccc5ae8c6cadfcf6efdc95cefbec7c3740737252935982c29e1",
+    "shell_sha256": "a4e27a4420439b39394f58145f88715cd5e1fb5aab48a79298d84ee96a9b1c1f",
+    "daemon_sha256": "cea8bb0b793ef49f5efaa79db66583c1e1c5624bfab87ca17af02b943cd5f3d9",
+    "generations": {
+      "install": "TchDSmtDJEZcKfzY3Fl2pcO_kXQ1TTuuIBCrUKyXiW8",
+      "staged": "Nz8TWGiJ504cXdd3B6pFc1sKMK4IJ6Xvt4vbVNc2DYE",
+      "reinstall": "QaOwTTGh1OyJLcCd1IYdXy--2l2M0XP3vfx1DFhIHE4"
+    }
+  },
+  "board": {
+    "seed": {
+      "tasks": 2,
+      "app_version": 30,
+      "chain_id": "sage-personal-e7mgxhdfyb5jdyaciqci5qgbbb",
+      "anchor_height": 3,
+      "anchor_hash": "9D085F8B7A2398FA00264FDA3BF49FB514E16C382947267C3C928A0BC8D5915D",
+      "task_ids": [
+        "1b62f418-6c41-4fab-b29f-104ad0f90c34",
+        "503c1440-eda3-4892-a4fa-6767a1526bfb"
+      ]
+    },
+    "upgrade_added_task_id": "749b37e0-66a5-4adc-b55c-e3cdce2beefc",
+    "phases": {
+      "seed": "2 tasks, app-v30, original block 3 verified",
+      "upgrade": "3 tasks, app-v30, original block 3 verified",
+      "staged": "3 tasks, app-v30, original block 3 verified",
+      "reinstall": "3 tasks, app-v30, original block 3 verified",
+      "rollback": "2 tasks, app-v30, original block 3 verified"
+    }
+  },
+  "limits": "The x86_64 pair ran under Rosetta on an arm64 M5 Max. This verifies the dynamic v11.26.2 bridge version path, x86_64 lifecycle pairing, upgrade data preservation and stopped-copy rollback, but is not native Intel hardware, signed/notarized promotion, LaunchServices, in-app v11-to-v12 update, VoiceOver or installed human acceptance. The candidate has no update helper."
+}

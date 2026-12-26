@@ -12,15 +12,15 @@ import (
 )
 
 const (
-	pipeDeliveryTimeout  = 20 * time.Second
-	pipeRetryBase        = 5 * time.Second
-	pipeRetryMax         = 2 * time.Minute
+	pipeDeliveryTimeout = 20 * time.Second
+	pipeRetryBase       = 5 * time.Second
+	pipeRetryMax        = 2 * time.Minute
 	// One drain pass now covers a backlog rather than a hand's width of it. The
 	// concurrency below still bounds how many dials are in flight at once, so a
 	// larger limit changes how much of a connectivity window is USED, not how hard
 	// the node hits a peer: a peer that flaps hands out windows of seconds to
 	// minutes, and a four-row limit spent them one hand at a time.
-	pipeDrainLimit = 16
+	pipeDrainLimit       = 16
 	pipeDrainConcurrency = 4
 )
 
@@ -390,6 +390,7 @@ func (m *Manager) wakePeerBacklog(ss *store.SQLiteStore, remoteChainID string) {
 		return
 	}
 	if woken > 0 {
+		m.nudgeSync()
 		m.logger.Debug().Str("peer", remoteChainID).Int64("woken", woken).
 			Msg("peer answered, so its queued events were made due rather than left in backoff")
 	}
@@ -426,13 +427,40 @@ func pipelineHTTPFailureVerdict(status int) (terminal bool, retryFloor time.Dura
 	return false, 0
 }
 
+// A failed peer may come back without sending us a fresh event. Keep one
+// queued delivery close enough to detect recovery on a normal drain tick.
+const pipelineProbeDelay = syncDrainInterval / 2
+
+func pipelinePeerUnavailable(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if diag := PeerRequestFailureDiagnostic(err); diag != nil {
+		return diag.HTTPStatus == 0 && (diag.Verdict == RouteRecoveryTimeout || diag.Verdict == "unreachable")
+	}
+	return errors.Is(err, ErrPeerOffline)
+}
+
 func (m *Manager) recordPipelineDeliveryError(ss *store.SQLiteStore, event *store.PipelineTransportOutbox, deliveryErr error, terminal bool, retryFloor time.Duration) {
 	delay := pipelineRetryDelay(event.Attempts)
 	if retryFloor > delay {
 		delay = retryFloor
 	}
-	if time.Now().UTC().Add(delay).After(event.ExpiresAt) {
+	now := time.Now().UTC()
+	next := now.Add(delay)
+	if next.After(event.ExpiresAt) {
 		terminal = true
+	}
+	var err error
+	// A probe consumes an attempt. Preserve the retry budget of timed sends
+	// and signed replies: an early attempt can otherwise exhaust their TTL.
+	durable := event.EventKind == "send" && event.ExpiresAt.Equal(event.CreatedAt.Add(store.CanonicalMessageLifetime))
+	if !terminal && retryFloor > 0 {
+		err = ss.DeferPipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next)
+	} else if !terminal && durable && delay > pipelineProbeDelay && pipelinePeerUnavailable(deliveryErr) {
+		next, err = ss.RecordOfflinePipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next, pipelineProbeDelay)
+	} else {
+		err = ss.RecordPipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), next, terminal)
 	}
 	// The failure itself is the operator's only record of why an event is late;
 	// recording it silently is what made the stranded 413 unreconstructable.
@@ -443,8 +471,8 @@ func (m *Manager) recordPipelineDeliveryError(ss *store.SQLiteStore, event *stor
 	failureLog.Err(deliveryErr).Str("event_id", event.EventID).Str("pipe_id", event.PipeID).
 		Str("peer", event.RemoteChainID).Str("kind", event.EventKind).
 		Int("attempts", event.Attempts).Bool("terminal", terminal).
-		Dur("retry_in", delay).Msg("pipeline transport delivery failed")
-	if err := ss.RecordPipelineTransportFailure(context.Background(), event.EventID, deliveryErr.Error(), time.Now().UTC().Add(delay), terminal); err != nil {
+		Dur("retry_in", next.Sub(now)).Msg("pipeline transport delivery failed")
+	if err != nil {
 		m.logger.Warn().Err(err).Str("event_id", event.EventID).Msg("pipeline transport failure was not recorded")
 	}
 	if terminal && event.EventKind == "send" && event.ReceiptProtocolVersion == PipeReceiptVersion {
@@ -562,6 +590,13 @@ func (m *Manager) buildPipelineEvent(ctx context.Context, ss *store.SQLiteStore,
 		if msg.SourceChainID != "" || msg.DestinationChainID != outbox.RemoteChainID || msg.Status != "pending" ||
 			msg.FromAgent != outbox.SourceAgentID || msg.ToAgent != outbox.TargetAgentID {
 			return nil, true, fmt.Errorf("outbound pipeline state no longer matches the send event")
+		}
+		if err := m.recoverSignedSendLifetime(ctx, ss, msg, outbox); err != nil {
+			return nil, false, err
+		}
+		event.ExpiresAt = outbox.ExpiresAt
+		if !time.Now().UTC().Before(event.ExpiresAt) {
+			return nil, true, errors.New("signed pipeline send has expired")
 		}
 		var target *RemotePipeTarget
 		var resolveErr error

@@ -15,14 +15,15 @@ Provenance:
 - module checksum: `h1:jtCe5Do4EcHVf/FCyZMvkBm+AmsRGGyvswImXYAabdM=`
 - module-file checksum: `h1:jtH//cs5e2U5dNiaYIPMBwWXZsedXJfIie77gVhuRaA=`
 - source subset baseline: copied from the Go module cache via the package list
-  produced by `go mod vendor`; the six production overlays below are the only
+  produced by `go mod vendor`; the seven production overlays below are the only
   intentional deviations from that v0.38.23 baseline
 - license: Apache-2.0; the upstream `LICENSE` and `NOTICE` are retained here
 
-SAGE carries six production overlay files:
+SAGE carries seven production overlay files:
 
 | File | Narrow deviation and reason |
 | --- | --- |
+| `consensus/reactor.go` | Stop admitting peer workers, wake their delays and join all three gossip/query workers before closing the block store. Otherwise a delayed catch-up query can panic on a closed database during a rolling restart. |
 | `statesync/reactor.go` | An oversized `SnapshotsResponse` checks `Reactor.syncer` under `Reactor.mtx` before rejecting through it. Upstream can dereference a nil syncer when the advertisement arrives while state sync is inactive. |
 | `blocksync/reactor.go` | A SAGE boot-runtime seal-abort sentinel stops block sync gracefully while the node is already shutting down. Every unrelated application error retains upstream's panic behavior. The local quorum-blocking threshold rounds one third of total voting power up, so one validator of power 1 in a four-validator set keeps block syncing until caught up. `MaxTotalVotingPower` bounds the ceiling arithmetic safely. |
 | `node/node.go` | Reactor construction reads the effective state-sync-height bridge while the block store is empty and deliberately retains it across consecutive empty-blockstore restarts. Once a block is materialized the bridge is ignored, so stale evidence cannot override the real block-store height. |
@@ -30,13 +31,14 @@ SAGE carries six production overlay files:
 | `state/store.go` | `StateStore.Bootstrap` writes the effective state-sync height in the same synchronous batch as the bootstrapped state. A crash can therefore never expose positive state without the height bridge needed while the block store is still empty. |
 | `store/store.go` | `BlockStore.SaveSeenCommit` uses `SetSync`; the post-switch height/AppHash marker is fixed-format and synchronous; and an exact lone seen-commit residue can be removed when startup has independently proved the state DB empty. Startup inspects the raw DB before constructing `BlockStore`, so malformed metadata is preserved for rejection instead of triggering the upstream constructor panic. |
 
-The standalone validator image in `deploy/Dockerfile.node` copies all six
+The standalone validator image in `deploy/Dockerfile.node` copies all seven
 files over a fresh exact-v0.38.23 checkout, so split Docker topology tests and
 the root module execute the same Comet hardenings. Test-only
 files are additive and do not replace upstream production sources.
 
 Regression coverage is split accordingly:
 
+- `cmd/sage-gui/dashboard_quorum_test.go` in the root module runs four independent validators through a rolling restart, checks quorum signatures and the original dashboard stream, then stops the cluster under the race detector;
 - `statesync/reactor_sage_test.go` exercises the inactive-syncer oversized-
   advertisement path under the race detector;
 - `blocksync/reactor_sage_test.go` proves only the direct or wrapped SAGE
@@ -71,9 +73,9 @@ region, and the byte-exact upstream digest of every file observed in its trace.
 GitHub's server-added correlation GUID is checked in the server-processed form,
 which strips the pre-upload start-column fingerprint. Unbound stable-identity
 carriers are never suppressed. The six
-production overlays are protected by full-file hashes, line counts,
+production overlays in the audited baseline are protected by full-file hashes, line counts,
 unchanged-line digests, and changed-line intervals; every `*_sage_test.go` file
-is always SAGE-owned.
+is always SAGE-owned. The additional consensus reactor change is outside the inherited baseline.
 A new dependency finding, a trace through an unbound or SAGE-owned line, an
 unknown or malformed source-location carrier, or any bound source/tool drift
 remains in the upload. An audited Go run missing any of the 29 expected
@@ -88,7 +90,7 @@ make test-cometbft-patch
 ```
 
 When updating CometBFT, regenerate the subset from the exact replacement
-version, retain its license files, compare each of the six deviations against
+version, retain its license files, compare each of the seven deviations against
 the new upstream behavior, reapply only still-required overlays, update the
 tag, exact source commit, checksums, and runtime-provenance note above, copy the
 same overlay set in `deploy/Dockerfile.node`, and run

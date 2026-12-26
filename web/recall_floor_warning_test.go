@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -36,7 +37,28 @@ func TestRecallFloorTierWarning(t *testing.T) {
 		}
 		// The remedy is part of the message: an operator who sees this needs to
 		// know the value is the cause and what the default is.
-		assert.Contains(t, warning, "default is 70")
+		assert.Contains(t, warning, "default is 70, which excludes 0.60 inferences")
 		assert.Contains(t, warning, "tag or list lookup")
 	}
+}
+
+func TestRecallDefaultsStaleEdit(t *testing.T) {
+	h, db := newTestHandler(t)
+	save := func(body string) int {
+		w := httptest.NewRecorder()
+		h.handleSaveRecallSettings(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		return w.Code
+	}
+	assert.Equal(t, 200, save(`{"top_k":8,"min_confidence":60,"expected":{"top_k":5,"min_confidence":70}}`))
+	assert.Equal(t, 409, save(`{"top_k":9,"min_confidence":85,"expected":{"top_k":8,"min_confidence":70}}`))
+	prefs, err := db.GetAllPreferences(t.Context())
+	assert.NoError(t, err)
+	assert.Equal(t, "8", prefs["recall_top_k"])
+	assert.Equal(t, "60", prefs["recall_min_confidence"])
+	// Older clients omit expected and rely on clamping.
+	assert.Equal(t, 200, save(`{"top_k":25,"min_confidence":40}`))
+	prefs, err = db.GetAllPreferences(t.Context())
+	assert.NoError(t, err)
+	assert.Equal(t, "20", prefs["recall_top_k"])
+	assert.Equal(t, "50", prefs["recall_min_confidence"])
 }

@@ -23,7 +23,7 @@ func TestAppV23AddAgentWizardCollectsIdentityNotDiscardedPolicyIntent(t *testing
 	assert.Contains(t, wizard, "This wizard creates the agent identity and connection material only")
 	assert.Contains(t, wizard, "It does not stage or remember a requested role, clearance, or domain list")
 	assert.Contains(t, wizard, "Open Access Controls")
-	assert.Contains(t, wizard, "name, avatar, boot_bio: bio")
+	assert.Contains(t, wizard, "name: name.trim(), avatar, boot_bio: bio")
 
 	assert.NotContains(t, wizard, "Requested role after approval")
 	assert.NotContains(t, wizard, "<label>Domain Access</label>")

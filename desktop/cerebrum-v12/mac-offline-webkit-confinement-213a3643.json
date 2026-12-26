@@ -1,0 +1,56 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-evidence/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "213a3643b68770b98c81bc13527bc84ed5174c5f",
+  "status": "passed",
+  "artifact_kind": "unsigned local production-layout app",
+  "expected_version": "11.26.5",
+  "host": {
+    "model": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64",
+    "pair_arch": "arm64"
+  },
+  "artifacts": {
+    "shell_sha256": "14703044b29e2f68a4607b5f636b5dc2d3c9469cd4eb68b21a01cbcfd85f52d7",
+    "daemon_sha256": "6d6641e910f23f0584fee1535bf4eeacfee2ad5db44403f64394f372c0cff3b6"
+  },
+  "enforcement": {
+    "kernel_egress_block": true,
+    "sandbox_negative_control": "external TCP + DNS resolver socket denied (EPERM)",
+    "webkit_proxy_confinement": true,
+    "webkit_proxy_confinement_required": true,
+    "webkit_proxy": {
+      "kind": "HTTP CONNECT",
+      "host": "127.0.0.1",
+      "port": 9,
+      "failover_allowed": false,
+      "data_store_readback_verified": true
+    },
+    "socket_observations": 146,
+    "socket_offenders": 0,
+    "webkit_xpc_processes": 3,
+    "webkit_socket_observations": 0
+  },
+  "workflow": {
+    "onboarding_done": true,
+    "embedding_provider": "hash",
+    "embedded_memories": 1,
+    "task_memory_id": "9ba9cc3a-b03e-4fc0-b9fc-38f4e4254061",
+    "task_status": "planned",
+    "memory_status": "committed",
+    "supervised_restart": {
+      "shell_pid": 17352,
+      "before_pid": 17369,
+      "after_pid": 17537,
+      "before_generation": "SWaZv6YlUwkd_kKQcD9wLTieYmJWtjo3caBO1XJz0Wo",
+      "after_generation": "yDruNfZUujGd-6Ks5D2ibH7OJwejkZAFgxYTw-dBMIQ",
+      "state_after_restart": "ready",
+      "task_survived": true
+    }
+  },
+  "limits": "This is a local unsigned production-layout hash-mode rehearsal. It proves WKWebsiteDataStore accepted the failover-disabled loopback proxy configuration and the offline smoke completed with loopback-only observed sockets. It does not exercise semantic embeddings, reranking, bundled local models, notarization, Gatekeeper installation, native Intel, macOS 12 or 13 (which lack the public proxy-configuration API), human VoiceOver, or the signed installed candidate."
+}

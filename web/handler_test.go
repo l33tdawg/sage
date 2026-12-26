@@ -29,6 +29,23 @@ import (
 	"github.com/l33tdawg/sage/internal/tx"
 )
 
+func TestSealedDashboardResponseKeepsMemoryContentAsJSON(t *testing.T) {
+	sealed := newSealedDashboardResponse()
+	writeError(sealed, http.StatusConflict, "review <b>draft</b>")
+	sealed.Header().Set("Content-Type", "text/html")
+	sealed.Header().Set("Cache-Control", "no-store")
+
+	out := httptest.NewRecorder()
+	writeSealedDashboardResponse(out, sealed)
+	resp := out.Result()
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	require.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+	require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+	require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	require.JSONEq(t, `{"error":"review <b>draft</b>"}`, out.Body.String())
+}
+
 func newTestHandler(t *testing.T) (*DashboardHandler, *store.SQLiteStore) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "test.db")
@@ -104,6 +121,57 @@ func insertTestTask(t *testing.T, s *store.SQLiteStore, id, domain, provider str
 	}
 	require.NoError(t, s.InsertMemory(context.Background(), rec))
 	require.NoError(t, s.UpdateMemoryClassification(context.Background(), id, store.ClearancePublic))
+}
+
+func TestBulkTagAdditions(t *testing.T) {
+	h, db := newTestHandler(t)
+	router := testRouter(h)
+	ctx := context.Background()
+	for _, id := range []string{"first", "second"} {
+		insertTestTask(t, db, id, "review", "local")
+	}
+	require.NoError(t, db.SetTags(ctx, "first", []string{"another-editor"}))
+	require.NoError(t, db.SetTags(ctx, "second", []string{"checked"}))
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/v1/dashboard/memory/bulk", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := post(`{"ids":["first","missing","second"],"add_tags":["checked"]}`)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"status":"partial","updated":2,"changed":1,"unchanged":1,"failed_ids":["missing"],"total":3}`, rec.Body.String())
+	tags, err := db.GetTags(ctx, "first")
+	require.NoError(t, err)
+	require.Equal(t, []string{"another-editor", "checked"}, tags)
+	require.Equal(t, 409, post(`{"ids":["missing"],"add_tags":["checked"]}`).Code)
+	require.Equal(t, 400, post(`{"ids":["first"],"add_tags":[" "]}`).Code)
+}
+
+func TestConditionalMemoryTags(t *testing.T) {
+	h, db := newTestHandler(t)
+	insertTestTask(t, db, "tagged", "review", "local")
+	router := testRouter(h)
+	sum := sha256.Sum256([]byte("[TASK] tagged"))
+	hash := hex.EncodeToString(sum[:])
+	put := func(digest, before, after string, want int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"content_hash":"%s","expected_tags":%s,"tags":%s}`, digest, before, after)
+		req := httptest.NewRequest("PUT", "/v1/dashboard/memory/tagged/tags", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, want, rec.Code, rec.Body.String())
+	}
+	put(hash, "[]", `["review"]`, 200)
+	put(hash, "[]", `["second"]`, 409)
+	put(strings.Repeat("0", 64), `["review"]`, "[]", 409)
+	tags, err := db.GetTags(context.Background(), "tagged")
+	require.NoError(t, err)
+	require.Equal(t, []string{"review"}, tags)
+	put(hash, `["review"]`, "[]", 200)
+	tags, err = db.GetTags(context.Background(), "tagged")
+	require.NoError(t, err)
+	require.Empty(t, tags)
 }
 
 func TestSignedAgentCannotMutateDashboardMemoryMetadata(t *testing.T) {
@@ -1081,14 +1149,44 @@ func TestTaskBoardReturnsStatusTransitionClock(t *testing.T) {
 
 	var payload struct {
 		Tasks []struct {
-			MemoryID            string `json:"memory_id"`
-			TaskStatusUpdatedAt string `json:"task_status_updated_at"`
+			MemoryID            string              `json:"memory_id"`
+			TaskStatusUpdatedAt string              `json:"task_status_updated_at"`
+			MemoryStatus        memory.MemoryStatus `json:"memory_status"`
 		} `json:"tasks"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &payload))
 	require.Len(t, payload.Tasks, 1)
 	require.Equal(t, "completed-board-task", payload.Tasks[0].MemoryID)
+	require.Equal(t, memory.StatusCommitted, payload.Tasks[0].MemoryStatus)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	require.NotEmpty(t, payload.Tasks[0].TaskStatusUpdatedAt)
+}
+
+func TestTaskBoardSlotMovePreservesHiddenRanks(t *testing.T) {
+	h, s := newTestHandler(t)
+	ctx := context.Background()
+	for _, id := range []string{"a", "hidden", "b", "tail"} {
+		insertTestTask(t, s, id, "work", "codex")
+	}
+	require.NoError(t, s.ReorderTasks(ctx, memory.TaskStatusPlanned, []string{"a", "hidden", "b", "tail"}))
+	move := func(ids string) int {
+		req := httptest.NewRequest(http.MethodPut, "/v1/dashboard/tasks/order", strings.NewReader(`{"task_status":"planned","expected_ids":["a","b"],"slot_ids":`+ids+`}`))
+		markLocalCEREBRUM(h, req)
+		w := httptest.NewRecorder()
+		h.handleReorderTasksDashboard(w, req)
+		return w.Code
+	}
+	require.Equal(t, 409, move(`["b","hidden"]`))
+	require.Equal(t, 409, move(`["b","b"]`))
+	require.Equal(t, 200, move(`["b","a"]`))
+	require.Equal(t, 409, move(`["b","a"]`))
+	rows, err := s.GetAllTasks(ctx, "", 10)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.MemoryID)
+	}
+	require.Equal(t, []string{"b", "hidden", "a", "tail"}, ids)
 }
 
 func TestTaskBoardReorderPersistsForLocalOperator(t *testing.T) {
@@ -1204,9 +1302,40 @@ func TestCreateTaskConsensusFailureDoesNotInsertPhantom(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "task_not_created")
 	stats, err := s.GetStats(context.Background())
 	require.NoError(t, err)
 	require.Zero(t, stats.TotalMemories, "rejected consensus task must not appear in the local board")
+}
+
+func TestCreateTaskUncertainCommitPreservesSubmittedID(t *testing.T) {
+	h, _ := newTestHandler(t)
+	_, key, err := ed25519pkg.GenerateKey(nil)
+	require.NoError(t, err)
+	h.SigningKey = key
+	var submitted atomic.Value
+	rpc := fenceResolvingRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		raw, err := hex.DecodeString(strings.TrimPrefix(r.URL.Query().Get("tx"), "0x"))
+		require.NoError(t, err)
+		parsed, err := tx.DecodeTx(raw)
+		require.NoError(t, err)
+		submitted.Store(parsed.MemorySubmit.MemoryID)
+		http.Error(w, "unconfirmed", http.StatusBadGateway)
+	})
+	h.CometBFTRPC = rpc.URL
+	req := httptest.NewRequest("POST", "/v1/dashboard/tasks", strings.NewReader(`{"content":"verify","domain":"work"}`))
+	req.Header.Set("Content-Type", "application/json")
+	markLocalCEREBRUM(h, req)
+	w := httptest.NewRecorder()
+	testRouter(h).ServeHTTP(w, req)
+	require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Equal(t, "task_commit_unconfirmed", body["code"])
+	require.NotEmpty(t, submitted.Load())
+	require.Equal(t, submitted.Load(), body["memory_id"])
+	require.Equal(t, agentIDForKey(key), body["submitting_agent"])
+	require.NotContains(t, w.Body.String(), "nothing was added")
 }
 
 type deferredTaskEmbedder struct{ fakeEmbedder }
@@ -1252,6 +1381,7 @@ func TestCreateTaskStandaloneStoresProposedAuthoredTask(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, memory.StatusProposed, got.Status)
 	require.Equal(t, "cerebrum", got.SubmittingAgent)
+	require.Equal(t, got.SubmittingAgent, response["submitting_agent"])
 	require.Equal(t, memory.TaskStatusPlanned, got.TaskStatus)
 	counts, err := s.CountMemoriesByProvider(context.Background())
 	require.NoError(t, err)
@@ -1739,6 +1869,9 @@ func TestMemoryBackup_FreshHandlerRoundTrip(t *testing.T) {
 	// same preview + explicit confirmation routes used by CEREBRUM rather than
 	// calling the parser or store directly.
 	freshHandler, freshStore := newTestHandler(t)
+	freshHandler.SSE = NewSSEBroadcaster()
+	events := freshHandler.SSE.Subscribe()
+	defer freshHandler.SSE.Unsubscribe(events)
 	freshRouter := testRouter(freshHandler)
 	var upload bytes.Buffer
 	writer := multipart.NewWriter(&upload)
@@ -1761,6 +1894,10 @@ func TestMemoryBackup_FreshHandlerRoundTrip(t *testing.T) {
 	importID, ok := preview["import_id"].(string)
 	require.True(t, ok)
 	require.NotEmpty(t, importID)
+	progressID, ok := preview["progress_id"].(string)
+	require.True(t, ok)
+	require.NotEmpty(t, progressID)
+	require.NotEqual(t, importID, progressID)
 
 	confirmBody, err := json.Marshal(map[string]string{"import_id": importID})
 	require.NoError(t, err)
@@ -1770,6 +1907,23 @@ func TestMemoryBackup_FreshHandlerRoundTrip(t *testing.T) {
 	confirmW := httptest.NewRecorder()
 	freshRouter.ServeHTTP(confirmW, confirmReq)
 	require.Equal(t, http.StatusOK, confirmW.Code, confirmW.Body.String())
+
+	var result importResult
+	require.NoError(t, json.Unmarshal(confirmW.Body.Bytes(), &result))
+	require.Equal(t, progressID, result.ProgressID)
+	require.Len(t, events, 4)
+	for len(events) > 0 {
+		event := string(<-events)
+		require.Contains(t, event, progressID)
+		require.NotContains(t, event, importID)
+		require.NotContains(t, event, "content-portable")
+	}
+	replay := httptest.NewRequest(http.MethodPost, "/v1/dashboard/import/confirm", bytes.NewReader(confirmBody))
+	replay.Header.Set("Content-Type", "application/json")
+	markLocalCEREBRUM(freshHandler, replay)
+	rejected := httptest.NewRecorder()
+	freshRouter.ServeHTTP(rejected, replay)
+	require.Equal(t, http.StatusNotFound, rejected.Code)
 
 	restored, total, err := freshStore.ListMemories(context.Background(), store.ListOptions{Limit: 10, Sort: "oldest"})
 	require.NoError(t, err)

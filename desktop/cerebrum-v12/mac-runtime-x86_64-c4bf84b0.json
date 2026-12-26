@@ -1,0 +1,71 @@
+{
+  "recorded_on": "2026-12-15",
+  "source_commit": "c4bf84b05a2152450fdf1c027e97f2c284849e26",
+  "rehearsal_version": "12.0.0",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "host_arch": "arm64",
+    "webkit_system_version": "22625.2.8.11.9"
+  },
+  "rehearsal": {
+    "unsigned": true,
+    "disposable_checkout": true,
+    "metadata": "Cargo, Cargo.lock, Tauri and bundled daemon aligned to 12.0.0",
+    "bundle_identifier": "com.sage.brain",
+    "minimum_system_version": "12.0",
+    "url_scheme": "sage",
+    "pair_arch": "x86_64"
+  },
+  "artifacts": {
+    "dmg": {
+      "size_bytes": 48860573,
+      "sha256": "8f0ccfed45a557105824c50ca410ca13843a966dac6768e25acd27d85634709a"
+    },
+    "shell": {
+      "size_bytes": 3432688,
+      "sha256": "f00cecbcd0c30901576594be65b3b37cf2a7cd34bcf57c7a90b5701c9078114d"
+    },
+    "daemon": {
+      "size_bytes": 77037248,
+      "sha256": "1d7f64098273cfef49d25c5759a44fb14df955dcb0feebe666b8589972823bbc"
+    },
+    "update_helper": {
+      "size_bytes": 32028032,
+      "sha256": "25c210d8cc05cce4e10b18be81e9cb752cb0ed924e05b38fc7c36397af903312"
+    }
+  },
+  "bundle_verification": {
+    "schema": "dev.sage.native-shell.release-pair/v1",
+    "target": "x86_64-apple-darwin",
+    "build_version": "12.0.0",
+    "app_and_dmg_passed": true
+  },
+  "runtime_result": {
+    "schema": "dev.sage.native-shell.macos-runtime-result/v1",
+    "status": "passed",
+    "version": "12.0.0",
+    "host_arch": "arm64",
+    "pair_arch": "x86_64",
+    "dmg_sha256": "8f0ccfed45a557105824c50ca410ca13843a966dac6768e25acd27d85634709a",
+    "shell_sha256": "f00cecbcd0c30901576594be65b3b37cf2a7cd34bcf57c7a90b5701c9078114d",
+    "daemon_sha256": "1d7f64098273cfef49d25c5759a44fb14df955dcb0feebe666b8589972823bbc",
+    "generations": {
+      "install": "Z4SSMn_DoX41XiiFbjZyvhABQKrRUv9UfyG3ab_Nq8I",
+      "staged": "w7F7V4_yhj6X8eq0lK0qudp9JA7i6weywkkM1IV1y4A",
+      "reinstall": "EJNe52VWmmWN1ik8gVUaSPLnyfZg8JHm2Inbct6g6Mo"
+    }
+  },
+  "explorer": {
+    "browser_install": {
+      "status": "passed",
+      "task_id": "ee9adac1-7c47-425e-ab22-ca6b7737f86e"
+    },
+    "accessibility_install": "passed",
+    "accessibility_reinstall": "passed",
+    "browser_reinstall": "passed"
+  }
+}

@@ -1,0 +1,127 @@
+{
+  "schema": "dev.sage.native-shell.macos-signed-update-rehearsal/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "7d99214c870a645b9e1a03fa890e7adc0c50b32a",
+  "test_harness_base_commit": "7d99214c870a645b9e1a03fa890e7adc0c50b32a",
+  "status": "passed",
+  "test": "web/update_darwin_signed_rehearsal_test.go",
+  "command": "go test ./web -run '^TestSignedNativeShell' -count=1 -v",
+  "host": {
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "old": {
+    "version": "12.0.0-rc.1",
+    "bundle_identifier": "com.sage.brain",
+    "minimum_macos": "26.0",
+    "shell": {
+      "size_bytes": 3234144,
+      "sha256": "a4d7e0b19142293ff49c0f105a77216c2717172d152df963989ef3ca5c02ec69",
+      "cdhash_full": "2aa69db5956d69a4f4969967cceeeb00355e9dedf58777e016dc7b7352f89659",
+      "arch": "arm64",
+      "minos": "26.0",
+      "mode": "755"
+    },
+    "update_helper": {
+      "size_bytes": 30815824,
+      "sha256": "73c5a24c62dbc8197e0739ff094bef3f90d44aa89ebe454c6e152fb9adfe31bb",
+      "cdhash_full": "18d2641ee8989b60bcf5ae2b90d74dc31564ffe9bd5c1d35fa2ac7ab32754e44",
+      "arch": "arm64",
+      "minos": "26.0",
+      "mode": "755"
+    },
+    "daemon": {
+      "size_bytes": 73512544,
+      "sha256": "bccab07e36cd15c2058205d8eeee14ac160cb4312fff1985fb955fc891b1b360",
+      "cdhash_full": "19241cb4080101a6f829325cf72ce53ebb6f4e01c848197475625699e621ab7c",
+      "arch": "arm64",
+      "minos": "26.0",
+      "mode": "755",
+      "version_output": "sage-gui 12.0.0-rc.1 (commit 7d99214, built 2026-12-17T01:38:07Z, max-app-v31, auto-vote-v30)"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "timestamp": "17 Dec 2026 at 09:39:14",
+      "runtime_version": "27.3.0",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "new": {
+    "version": "12.0.0-rc.2",
+    "bundle_identifier": "com.sage.brain",
+    "minimum_macos": "26.0",
+    "shell": {
+      "size_bytes": 3234144,
+      "sha256": "32c729b1fff1ac57a645a2cdd54208c8d4fe0f583f71123a883a017f555b53da",
+      "cdhash_full": "4a81dabf0375dd1a4c6b82c1a09dc9dfe8ed135fcd4255d6b355108b3eb6b578",
+      "arch": "arm64",
+      "minos": "26.0",
+      "mode": "755"
+    },
+    "update_helper": {
+      "size_bytes": 30815824,
+      "sha256": "54eba358bb30a8537cac17f9d760811796002e8844abe0e0d32610ae7d96bd89",
+      "cdhash_full": "18d2641ee8989b60bcf5ae2b90d74dc31564ffe9bd5c1d35fa2ac7ab32754e44",
+      "arch": "arm64",
+      "minos": "26.0",
+      "mode": "755"
+    },
+    "daemon": {
+      "size_bytes": 73512544,
+      "sha256": "d40ea83b8394d7acd8ab577bbd32089b948164f6063f5f4ada93378aee689bbb",
+      "cdhash_full": "339431f8da74d9f79be0ae813c0d58e4ea8a0c3242e16564ac94fece72f6b1e2",
+      "arch": "arm64",
+      "minos": "26.0",
+      "mode": "755",
+      "version_output": "sage-gui 12.0.0-rc.2 (commit 7d99214, built 2026-12-17T01:39:20Z, max-app-v31, auto-vote-v30)"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "timestamp": "17 Dec 2026 at 09:40:01",
+      "runtime_version": "27.3.0",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "cases": [
+    {
+      "name": "TestSignedNativeShellPendingUpdateInstallAndRollback",
+      "result": "passed",
+      "duration_seconds": 3.49,
+      "verified": [
+        "pending marker records rc.2 with rc.1 rollback version",
+        "activated destination passes cryptographic Developer ID verification and reports rc.2",
+        "rollback archive passes cryptographic verification and reports rc.1",
+        "rollback restores rc.1 at the final launch path and clears marker and backup"
+      ]
+    },
+    {
+      "name": "TestSignedNativeShellPendingUpdateRestoresAfterActivationFailure",
+      "result": "passed",
+      "duration_seconds": 3.05,
+      "verified": [
+        "post-activation verification failure triggers restoration of signed rc.1",
+        "restored destination passes cryptographic Developer ID verification",
+        "pending marker and rollback archive are removed after restore"
+      ]
+    },
+    {
+      "name": "TestSignedNativeShellDetachedHelperConfirmsStartup",
+      "result": "passed",
+      "duration_seconds": 2.31,
+      "verified": [
+        "signed rc.2 helper is copied to SAGE.app.update-helper and its Developer ID leaf is verified",
+        "production startPendingUpdateRecovery launches the signed helper with updater PID and kernel start identity",
+        "signed helper remains alive across multiple polls while the updater is live and leaves pending rc.2 and rollback copy intact",
+        "MarkPendingUpdateStartup writes SAGE.app.update-started and the signed helper exits without rolling back rc.2",
+        "ConfirmPendingUpdate clears pending marker, rollback copy and external helper while retaining startup marker"
+      ]
+    }
+  ],
+  "verification_scope": "Both disposable production-layout apps were built from current v12 source 7d99214c using the cgo external link, exact macOS 26.0 compiler/linker target, and thin arm64 floor now enforced for v12. They carry the production bundle identifier, hardened runtime, secure Developer ID timestamps, camera entitlement, and signed shell/daemon/helper leaves. The opt-in Go tests use the cryptographic bundle verifier because spctl rejects both as Unnotarized Developer ID. They exercise pending update, rollback, activation-failure restoration, and the real signed helper startup-confirmation and cleanup paths without launching either app, installing into /Applications, or touching the live node.",
+  "limits": "This is current-HEAD Developer ID-signed-only arm64 filesystem and helper-startup evidence. It is not notarized or Gatekeeper-installed, does not exercise the signed helper's failed-start automatic rollback-and-relaunch branch, the socket-derived installed update flow, native Intel hardware (out of v12 scope), or human acceptance."
+}

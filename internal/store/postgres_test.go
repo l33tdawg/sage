@@ -237,6 +237,16 @@ func TestPostgresTaskBoardAllStatuses(t *testing.T) {
 	claimed, err = store.ClaimTask(ctx, plannedID, agentID)
 	require.NoError(t, err)
 	require.True(t, claimed)
+	record, err := store.GetMemory(ctx, plannedID)
+	require.NoError(t, err)
+	history, err := store.ReadTaskOwnership(ctx, record)
+	require.NoError(t, err)
+	require.Len(t, history.Changes, 6)
+	require.Len(t, history.Notices, 2)
+	require.Equal(t, "agent_status", history.Changes[3].Operation)
+	require.Equal(t, agentID, history.Changes[3].Actor)
+	require.Equal(t, "done", history.Changes[3].NextStatus)
+	require.Empty(t, history.Changes[2].Actor)
 }
 
 func TestPostgresQuerySimilarIncludesDisputed(t *testing.T) {

@@ -1,4 +1,4 @@
-<!-- Verified against SAGE v11.26.8 code (2026-09-02). Cite file:line when behavior is non-obvious. This doc covers the v11 federation and brain graph surface; rest-api.md governs the core /v1/* endpoints. -->
+<!-- Verified against SAGE v12.0.0-beta.4 code. Cite file:line when behavior is non-obvious. This doc covers the federation and brain graph surface; rest-api.md governs the core /v1/* endpoints. -->
 
 # SAGE Federation and Brain HTTP API Reference (v11)
 
@@ -130,13 +130,13 @@ other node's frozen operator:
 
 For A → B, A edits “what A shares with B”; B can only observe that snapshot.
 B edits its own independent “what B shares with A” snapshot for the reverse
-direction (`web/federation_permissions.go:161-220`). `Copy` implies `Read`,
+direction (`web/federation_permissions.go:279-364`). `Copy` implies `Read`,
 domains are concrete, and replacing the snapshot does not re-run JOIN
 (`internal/store/peer_rbac_policy.go:34-53`, `113-142`, `226-260`). A node may
 therefore start with zero shared domains, later add every existing `tii*`
 domain, remove one, or change Read/Copy while the trusted connection stays
 active. A request containing `write:true` is rejected; it is not silently
-converted into an ordinary grant (`web/federation_permissions.go:223-258`).
+converted into an ordinary grant (`web/federation_permissions.go:390-420`).
 
 **Pause sharing** is a local, reversible kill switch for that complete
 directional snapshot. It immediately makes this node's Read, every Copy lane,
@@ -243,7 +243,7 @@ Authenticated reachability / identity and permission preflight (`handleStatus`,
 Authenticated transport for the existing agent pipeline. v1 accepts only
 `send` and `result`; other internal outbox labels are reserved and rejected on
 the wire (`internal/federation/server.go:67`,
-`internal/federation/pipe_transport.go:278-364`).
+`internal/federation/pipe_transport.go:404-473`).
 
 The outer `peerAuth` proof binds the exact active chain/operator/CA/epoch and
 agreement. The nested Ed25519 agent proof is the original nonce-bound local
@@ -252,7 +252,7 @@ content, TTL, and—for results—the stable source event. The receiver requires
 those signed values to match the authenticated envelope, so a node cannot
 reroute a friendly alias, relabel another source chain's proof, extend its TTL,
 or substitute the agent (`api/rest/pipe_handler.go:132-321`,
-`internal/federation/pipe_transport.go:72-169`, `:371-463`).
+`internal/federation/pipe_transport.go:72-169`, `:404-473`).
 
 Under app-v23, the named Companion profile derives the app-v22
 `ReadAllDomains` compatibility restriction. It satisfies the sender's local
@@ -316,7 +316,7 @@ switch to be on. Imported work gets a fresh local pipe ID and appears through or
 `sage_turn`/`sage_inbox`; only the stable proof-derived event ID crosses the
 wire. Delivery is at-least-once with durable idempotence and equivocation
 rejection. Replay tombstones survive revoke/re-pair cleanup
-(`internal/store/pipeline_transport.go:191-326`,
+(`internal/store/pipeline_transport.go:251-402`,
 `internal/store/sync_tables.go:496-531`).
 Inbound admission, inbox claim, and imported-result completion rebuild the same
 exact-target projection under the consensus authorization lease, so a
@@ -326,7 +326,7 @@ authorized local action.
 The whole inner proof plus intent/payload/result use the local vault-backed
 storage path. Foreign completion creates no memory journal, and the result is
 atomically paired with its durable return outbox event before the peer is
-acknowledged (`internal/store/pipeline_transport.go:126-189`, `:256-326`;
+acknowledged (`internal/store/pipeline_transport.go:192-230`, `:403-526`;
 `handlePipeResult`, `api/rest/pipe_handler.go:1615-1924`).
 
 ### `POST /fed/v1/query/available`
@@ -454,7 +454,7 @@ Accepts a peer's Mode-2 `CommitReceipt` push and anchors it via `TxTypeCoCommitA
 
 ### JOIN ceremony routes (behind `joinAuth`)
 
-`joinAuth` (`internal/federation/join_routes.go:237-273`) requires a client cert
+`joinAuth` (`internal/federation/join_routes.go:240-275`) requires a client cert
 but NOT an active agreement; it rate-limits on the direct TCP peer (never
 `X-Forwarded-For`), caps the body at 64 KB (`joinBodyCap`), and threads the
 client-cert leaf SPKI into context for per-session binding. Nothing here is on
@@ -484,9 +484,9 @@ timeout does not silently recreate a shorter HTTP deadline
 
 | Method + path | Handler | Purpose |
 |---|---|---|
-| `GET /fed/v1/join/ca?session_id=…` | `handleJoinCA` (`join_routes.go:286-302`) | Serves the host's own CA PEM to a scanning guest (guest authenticates it by the scanned pin, not the transport). Returns `{chain_id, ca_pem}` (`JoinCAResp`). `404` if no live session. |
+| `GET /fed/v1/join/ca?session_id=…` | `handleJoinCA` (`join_routes.go:289-301`) | Serves the host's own CA PEM to a scanning guest (guest authenticates it by the scanned pin, not the transport). Returns `{chain_id, ca_pem}` (`JoinCAResp`). `404` if no live session. |
 | `POST /fed/v1/join/request` | `handleJoinRequest` (`join_routes.go`) | Guest -> host. Rejects non-trust-only scope, exact host/guest endpoint drift from either scanned card, binds the guest to the session, asserts the presented guest CA SPKI equals the scanned anchor pin, verifies the TLS client cert chains to that CA, and stages (does not commit) the guest CA. |
-| `GET /fed/v1/join/status?session_id=…` | `handleJoinStatus` (`join_routes.go:434-470`) | Guest polls state flags; once the host approves, also returns the fixed compatibility scope. Only the bound client cert may read. |
+| `GET /fed/v1/join/status?session_id=…` | `handleJoinStatus` (`join_routes.go:437-468`) | Guest polls state flags; once the host approves, also returns the fixed compatibility scope. Only the bound client cert may read. |
 | `POST /fed/v1/join/abort` | `handleJoinAbort` (`join_routes.go`) | A bound guest propagates Stop to the host. The exact bound client-cert SPKI is required; active connections must use permanent revoke instead. |
 | `POST /fed/v1/join/confirm` | `handleJoinConfirm` (`join_routes.go`) | Guest -> host approval #2. Verifies the guest's signatures over the frozen attestation E, then the host broadcasts its tx-33, commits the staged CA + seed, and marks ACTIVE. An identical confirm from the same bound certificate replays the stored activation result after a lost HTTP response without a second broadcast; changed certificates/signatures still fail. |
 
@@ -580,7 +580,7 @@ intact and retry rather than being mistaken for revocation. CEREBRUM reports
 whether the live peer was notified and retains a local `revoked_locally` /
 `revoked_by_peer` explanation for the collapsed past-connections audit row.
 
-**`JoinRequestWire`** (guest -> host, `internal/federation/join_routes.go:105-119`):
+**`JoinRequestWire`** (guest -> host, `internal/federation/join_routes.go:129-140`):
 `session_id`, `guest_chain`, `guest_agent_id` (hex ed25519), `guest_nonce`
 (hex 16B), `guest_pin` (hex 32B SPKI = scanned anchor), `guest_ca_pem`,
 `guest_endpoint`, optional `expected_host_endpoint`, and the compatibility `scope` shape
@@ -596,15 +596,16 @@ host rejects a rewritten code before staging; every guest also verifies the
 anchored host's response echo. Endpoint drift therefore fails before either
 tx-33 rather than creating a one-sided agreement.
 
-**`JoinRequestResp`** (`join_routes.go:121-129`): `host_chain`, `host_agent_id`, `host_nonce` (hex 16B), `confirm_step`, `host_pin` (echo), `host_endpoint`.
+**`JoinRequestResp`** (`join_routes.go:143-150`): `host_chain`, `host_agent_id`, `host_nonce` (hex 16B), `confirm_step`, `host_pin` (echo), `host_endpoint`.
 
-**`JoinStatusResp`** (`join_routes.go:131-141`): `state`, `host_approved`, `aborted`, `expired`, `active`, and (once approved) `host_scope` + `host_endpoint`.
+**`JoinStatusResp`** (`join_routes.go:154-162`): `state`, `host_approved`, `aborted`, `expired`, `active`, and (once approved) `host_scope` + `host_endpoint`.
 
-**`JoinConfirmWire`** (`join_routes.go:143-150`): `session_id`, `guest_sig`
+**`JoinConfirmWire`** (`join_routes.go:166-171`): `session_id`, `guest_sig`
 (hex ed25519 over E), `guest_ack_sig` (hex ed25519 over E), and the signed
-pairwise group invite proof. **`JoinConfirmResp`** (`join_routes.go:152-159`):
+pairwise group invite proof. **`JoinConfirmResp`** (`join_routes.go:181-187`):
 `status`, `host_chain`, `tx_hash`, plus optional sync-group bootstrap fields.
-ACTIVE sessions retain the original activation hash for their bounded cleanup
+The guest requires an active status and the scanned host chain before it marks
+the connection complete. ACTIVE sessions retain the original activation hash for their bounded cleanup
 grace so an authenticated identical confirmation can recover a lost response.
 
 ---
@@ -767,14 +768,14 @@ Every route 501s when the transport is not wired (`fedReady`,
 | Method + path | Handler | Purpose |
 |---|---|---|
 | `GET /v1/dashboard/federation/shareable-domains` | `handleFedShareableDomains` (`web/federation_permissions.go`) | List existing registered/observed local domains and whether this operator may share them; never creates a domain. A row may include durable `copy_sources:[{chain_id,memory_count}]` from admitted local copies, without peer endpoints, keys, content, or policy metadata. |
-| `GET /v1/dashboard/federation/connections` | `handleFedConnections` (`web/federation_join.go:853-916`) | List agreements with `sharing_paused` and durable end-event context for past rows. |
-| `GET /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsGet` (`web/federation_permissions.go:212-300`) | Return editable `local_permissions`, `local_paused`, and the authenticated peer's read-only permissions/pause state. `?live=0` deliberately skips the peer probe and returns the durable local snapshot immediately with `remote_known:false`; CEREBRUM uses that for first paint, then consumes the single authenticated connection-status refresh owned by the parent page. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsPut` (`web/federation_permissions.go:375-539`) | Replace this node's complete existing-domain Read/Copy snapshot for the frozen peer. A true `write` field is rejected. |
+| `GET /v1/dashboard/federation/connections` | `handleFedConnections` (`web/federation_join.go:870-933`) | List agreements with `sharing_paused` and durable end-event context for past rows. |
+| `GET /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsGet` (`web/federation_permissions.go:284-410`) | Return `sharing_version`, editable `local_permissions`, `local_paused`, and the authenticated peer's read-only permissions/pause state. `?live=0` deliberately skips the peer probe and returns the durable local snapshot immediately with `remote_known:false`; CEREBRUM uses that for first paint, then consumes the single authenticated connection-status refresh owned by the parent page. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/permissions` | `handleFedPermissionsPut` (`web/federation_permissions.go:492-677`) | Replace this node's complete existing-domain Read/Copy snapshot for the frozen peer. A true `write` field is rejected. |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/agent-exposure` | `handleFedAgentExposureGet/Put` (`web/federation_agent_exposure.go`) | Operator-only discovery policy for this connection. GET returns `{remote_chain_id, exposure, agents}`; `agents` is the complete active ordinary roster admitted by the same consensus eligibility checks as PUT, independent of the exposure-filtered contact pages. Metadata includes `agent_id`, `display_name`, `registered_name`, `provider`, and optional `messaging_blocked`. PUT accepts `{mode: "all" | "selected" | "none", agent_ids, expected_revision}`; selected IDs are exact, while all mode includes future eligible agents. Root identities, inactive enrollments, stale Admin generations, and inconsistent projections are excluded. Discovery never grants memory Read or delivery authority. CEREBRUM stages individual/filtered changes beside the directory and applies them with Save visibility. See `internal/federation/agent_exposure.go` (`ListFederatedAgentExposureAgents`, `SetFederatedAgentExposure`). |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/agent-exports` | `handleFedAgentExportsGet/Put` (`web/federation_agent_exports.go`) | List or CAS-mutate (`active`/`paused`) the exact active ordinary local agents exported into this pairwise federation. Current owned domains are derived live; classification ceiling and domain exclusions may narrow them. Pause removes the derived memory Read grant. On peers using `node-messaging-v1`, discovery and messaging are independent of exports; legacy contacts still require an export. Revocation is reserved for internal generation retirement. |
 | `GET/PUT /v1/dashboard/federation/connections/{chain_id}/reader-restrictions` | `handleFedReaderRestrictionsGet/Put` (`web/federation_reader_restrictions.go`) | List or CAS-mutate receiver-local per-agent deny-all/domain-subtree exceptions. Absent/revoked means default allow; ceremony binding is server-derived and cannot be supplied by the browser. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/pause` | `handleFedPause` (`web/federation_permissions.go:301-339`) | Set `{"paused":true|false}` for this node's directional grant without deleting trust or saved domains. |
-| `GET/PUT /v1/dashboard/federation/connections/{chain_id}/sync` | `handleFedSyncGet/Set` (`web/federation_join.go:344-579`) | Read or change directional copy lanes; current UI changes only the receiver's `subscribe_domains` choice. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/pause` | `handleFedPause` (`web/federation_permissions.go:411-456`) | Set `{"paused":true|false}` for this node's directional grant without deleting trust or saved domains. |
+| `GET/PUT /v1/dashboard/federation/connections/{chain_id}/sync` | `handleFedSyncGet/Set` (`web/federation_join.go:462-729`) | Read or change directional copy lanes; current UI changes only the receiver's `subscribe_domains` choice. |
 | `GET /v1/dashboard/federation/connections/{chain_id}/pipe-contacts` | `handleFedPipeContactsGet` (`web/federation_pipe_contacts.go:34-119`) | Return the explicit memory-export projection as `local_contacts`, automatic messaging membership as `local_node_contacts`, and the peer's authenticated contacts. `local_cursor` and `remote_cursor` continue bounded node-agent pages. Manual domain-only policy never creates a legacy contact. `?live=0` skips the peer probe and reports `remote_known:false`. |
 | `PUT /v1/dashboard/federation/connections/{chain_id}/pipe-contacts` | `handleFedPipeContactsPut` (`web/federation_pipe_contacts.go:145-192`) | Legacy exact-contact acceptance control. Current exported agents accept messaging by membership unless `DenyFederatedPipe`; this route never creates export membership or memory authority. |
 | `POST /v1/dashboard/federation/connections/{chain_id}/revoke` | `handleFedRevoke` (`web/federation_join.go`) | Commit local tx-34, best-effort notify the peer with the retained exact old credentials, purge locally, and return notification status. |
@@ -782,15 +783,15 @@ Every route 501s when the transport is not wired (`fedReady`,
 | `POST /v1/dashboard/federation/groups/refresh` | `handleFedGroupRefresh` (`web/federation_join.go`) | Prompt one bounded group-journal anti-entropy pass and wait for it to finish before CEREBRUM reloads the local group projection. Ordinary group-list polling remains a local SQLite read. |
 | `GET /v1/dashboard/federation/join/routes` | `handleFedJoinRoutes` (`web/federation_join.go`) | Return locally prepared Direct/Secure relay candidates. `ready` means prepared locally, not proven reachable and not currently selected. |
 | `POST /v1/dashboard/federation/join/host/create` | `handleFedHostCreate` (`web/federation_join.go`) | Host H1; current CEREBRUM sends `transport:"auto"`. `lan` and `internet` remain compatibility inputs for older clients. |
-| `POST /v1/dashboard/federation/join/host/scan-return` | `handleFedHostScanReturn` (`web/federation_join.go:1137`) | Host scans guest return QR |
-| `GET /v1/dashboard/federation/join/host/{session_id}` | `handleFedHostStatus` (`web/federation_join.go:1156`) | Host wizard poll |
-| `POST /v1/dashboard/federation/join/host/{session_id}/approve` | `handleFedHostApprove` (`web/federation_join.go:1168`) | Host approval #1 |
-| `POST /v1/dashboard/federation/join/host/{session_id}/abort` | `handleFedHostAbort` (`web/federation_join.go:1218`) | Burn session |
-| `POST /v1/dashboard/federation/join/guest/scan` | `handleFedGuestScan` (`web/federation_join.go:1235`) | Guest scan host QR |
-| `POST /v1/dashboard/federation/join/guest/request` | `handleFedGuestRequest` (`web/federation_join.go:1261`) | Guest request |
-| `GET /v1/dashboard/federation/join/guest/{session_id}/status` | `handleFedGuestStatus` (`web/federation_join.go:1292`) | Guest poll host approval |
+| `POST /v1/dashboard/federation/join/host/scan-return` | `handleFedHostScanReturn` (`web/federation_join.go:1154`) | Host scans guest return QR |
+| `GET /v1/dashboard/federation/join/host/{session_id}` | `handleFedHostStatus` (`web/federation_join.go:1173`) | Host wizard poll |
+| `POST /v1/dashboard/federation/join/host/{session_id}/approve` | `handleFedHostApprove` (`web/federation_join.go:1185`) | Host approval #1 |
+| `POST /v1/dashboard/federation/join/host/{session_id}/abort` | `handleFedHostAbort` (`web/federation_join.go:1235`) | Burn session |
+| `POST /v1/dashboard/federation/join/guest/scan` | `handleFedGuestScan` (`web/federation_join.go:1252`) | Guest scan host QR |
+| `POST /v1/dashboard/federation/join/guest/request` | `handleFedGuestRequest` (`web/federation_join.go:1278`) | Guest request |
+| `GET /v1/dashboard/federation/join/guest/{session_id}/status` | `handleFedGuestStatus` (`web/federation_join.go:1309`) | Guest poll host approval |
 | `POST /v1/dashboard/federation/join/guest/{session_id}/abort` | `handleFedGuestAbort` (`web/federation_join.go`) | Propagate a guest-side Stop and zeroize the local draft |
-| `POST /v1/dashboard/federation/join/guest/confirm` | `handleFedGuestConfirm` (`web/federation_join.go:1326`) | Guest approval #2 |
+| `POST /v1/dashboard/federation/join/guest/confirm` | `handleFedGuestConfirm` (`web/federation_join.go:1343`) | Guest approval #2. A dropped reply can trigger one identical retry within the same peer deadline. HTTP 502 with `status: "confirmation_pending"` means the local agreement committed but the host reply is missing. Retry with the original session, endpoint and scope. Going back does not undo the agreement. |
 
 (JOIN handlers live in `web/federation_join.go`.) The dashboard owns automatic
 route intent and the fixed trust-only compatibility scope; the remaining join
@@ -882,21 +883,27 @@ while suspending delivery
 `web/federation_pipe_contacts.go:20-107`).
 
 The permissions `PUT` body is
-`{"permissions":[{"domain":"tii.work","read":true,"write":false,"copy":true}]}`.
+`{"expected_version":"<sharing_version from GET>","permissions":[{"domain":"tii.work","read":true,"write":false,"copy":true}]}`.
+Use the opaque version returned with the reviewed local rules. A missing version
+returns 428; a changed pairing or policy returns 412 before replacement. Never
+replay a draft against a new version without review. Successful responses
+return the saved version. A 409 with `copy_alignment_pending:true` also returns
+the saved rules and version: retry delivery using that same snapshot.
+A missing or null permissions list returns 400.
 It is a full snapshot: omitted domains are removed, and an empty array is
 deny-all. Only concrete domains already present in the local catalogue and
 controlled by the operator may be enabled
-(`web/federation_permissions.go:223-251`, `292-305`). A trailing `*` in the UI
+(`web/federation_permissions.go:443-506`). A trailing `*` in the UI
 is a prefix filter, and bulk actions affect only visible rows, so filtering
 `tii*` is a convenient way to grant the same verb across existing TII domains
 without creating a wildcard permission (`web/static/js/app.js:12014-12021`,
 `12153-12165`). Read and Copy stay boundary permissions and do not create an
 ordinary AccessGrant. The versioned `write` member must remain false;
 `write:true` returns `400` with the consensus-bound-ingress explanation
-(`web/federation_permissions.go:223-258`, `279-289`). Saving Copy also aligns
+(`web/federation_permissions.go:408-437`, `463-494`). Saving Copy also aligns
 the source's transport Publish lane while
 preserving this node's independent Subscribe choices
-(`web/federation_permissions.go:377-395`).
+(`web/federation_permissions.go:530-571`).
 
 **Trust boundary:** JOIN/revoke changes trust with the operator's ordinary
 tx-33/tx-34. Read and Copy policy remains off-consensus. Permission updates do
@@ -904,9 +911,27 @@ not mint an ordinary AccessGrant; preview-era managed grants are cleanup-only.
 Federation Write is unavailable, while accepted copies enter through ordinary
 tx-1 submission. `sage-gui` retires tracked preview grants synchronously before
 binding application listeners and refuses startup if cleanup cannot be confirmed
-(`web/federation_permissions.go:254-257`; `cmd/sage-gui/node.go`).
+(`runServe` in `cmd/sage-gui/node.go:1960-1969`).
 
 ---
+
+## Source trail (v12 preview) — `GET /v1/dashboard/memory/{id}/lineage`
+
+The local CEREBRUM operator can inspect one record on an active app-v30 node.
+The response includes `chain_id`, the full `record`, available creation-time
+signing principal IDs in `signers` (Root is labeled), and excerpts in
+`sources` and `derivatives`. Every record includes `id`, `content_hash`,
+`author`, `domain`, `created_at`, `status`, and `content`. A challenged record
+is explicitly marked. A hash-only co-commit may have no text.
+
+Only canonical `derived_from` assertions matching the local chain, memory ID
+and SHA-256 hash qualify. Both endpoints must pass current projection checks.
+Reverse traversal checks the first `child_window` (32) reverse index entries
+against their forward assertions. No hidden counts or cursors are returned.
+An empty result does not establish that there were no other sources. Responses
+are not cached. Unavailable records return 404; unavailable verification or
+inactive lineage support returns 503. See `web/authenticated_lineage.go` and
+`internal/store/memory_graph_lineage.go`.
 
 ## 4. The brain as a tool - `GET /v1/dashboard/memory/{id}/related`
 
@@ -987,7 +1012,7 @@ remain: selecting `hr` covers `hr.public`.
 
 The permissions endpoint keeps the local Publish lane aligned with the current
 peer-RBAC `Copy` rows while preserving the receiver's separate Subscribe lane
-(`web/federation_permissions.go:600-615`). `SetDirectionalSyncPolicy` also
+(`web/federation_permissions.go:530-571`). `SetDirectionalSyncPolicy` also
 rejects any v3 Publish domain that lacks the source's current `Copy` grant, so a
 caller cannot bypass the permissions UI (`internal/federation/sync_policy.go:252-306`).
 
@@ -1080,14 +1105,22 @@ recorded there and remain eligible after permissions change
 
 | Route | Purpose |
 |---|---|
-| `GET /v1/dashboard/federation/connections/{chain_id}/sync` | Return local/remote Publish and Subscribe lanes plus revision state. |
-| `PUT /v1/dashboard/federation/connections/{chain_id}/sync` | For v3, replace `publish_domains` and/or `subscribe_domains`; omitted lanes are preserved. The current UI sends only `subscribe_domains` for the receiver's “Save here” choices. |
+| `GET /v1/dashboard/federation/connections/{chain_id}/sync` | Return local/remote Publish and Subscribe lanes plus revision state and `subscription_version`. |
+| `PUT /v1/dashboard/federation/connections/{chain_id}/sync` | For v3, replace `publish_domains` and/or `subscribe_domains`; omitted lanes are preserved. When changing `subscribe_domains`, send `expected_version` from the reviewed `subscription_version`. The dashboard never replaces Publish when saving “Save here”. |
 | `GET .../sync/status` | Outbox counts per state, rejected rows with reasons, pending retry schedule, last anti-entropy run, peer consent, and unsupported-peer state. |
 | `GET/PUT /v1/federation/cross/{chain_id}/sync` | Signed operator surface for the same v3 directional lanes; true legacy v1/v2 links retain the old host-controlled `{"domains": [...]}` model. |
 
+For receiver edits the opaque version covers the pairing and current local
+subscription list. It is independent of the delivery revision: changing an
+outgoing offer alone does not invalidate an incoming review. Missing versions
+return 428; stale versions return 412 without replacing either direction.
+Fetch the latest choices and have the operator review again before applying a
+new selection. Use the version returned by the successful save for later edits
+(`internal/federation/sync_policy.go`, `UpdateReviewedSyncPolicy`).
+
 The v3 dashboard and signed REST GET/PUT response fields include
 `publish_domains`, `subscribe_domains`, `remote_publish_domains`, and
-`remote_subscribe_domains` (`web/federation_join.go:344-527`;
+`remote_subscribe_domains` (`web/federation_join.go:462-680`;
 `api/rest/federation_handler.go:447-518`, `676-719`). The signed PUT accepts
 either or both directional fields, preserves an omitted lane, and clears an
 explicit empty lane. It rejects the legacy `domains` field on v3; legacy links
@@ -1176,7 +1209,13 @@ and active trust, uses the existing stream admission budget, and reconnects
 through authentication after 20 seconds. Initial/reconnected snapshots populate
 history without pulses; changes on an uninterrupted stream may animate only
 when both endpoints are in the loaded diagram. Hidden pages close the stream.
-No activity read claims, acknowledges, retries, or sends work. See
+When both endpoints are present, **View retained conversation** requests
+local pipeline history separately with `direction=network`. The local agent is
+the outbound source or inbound target, including for replies. **Find linked message** adds
+the event ID, direction and kind to that scoped read. Outgoing events resolve
+through the local outbox. Incoming sends use the local message ID; incoming
+replies use `reply:` plus the original completed message ID. No activity read claims,
+acknowledges, retries, or sends work. See
 `web/federation_activity.go` (`handleFedActivity`) and
 `internal/store/federation_activity.go` (`RecentFederationActivity`).
 

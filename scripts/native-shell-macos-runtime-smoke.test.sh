@@ -6,7 +6,12 @@ HARNESS="${ROOT}/scripts/native-shell-macos-runtime-smoke.sh"
 bash -n "${HARNESS}"
 
 for required in \
-  'hdiutil attach' \
+  'macos-hdiutil.sh' \
+  'native-shell-macos-host.sh' \
+  'native_shell_require_supported_host_macos' \
+  'HOST_MACOS_VERSION=$(sw_vers -productVersion)' \
+  'HOST_MACOS_BUILD=$(sw_vers -buildVersion)' \
+  'sage_hdiutil_attach' \
   'hdiutil detach' \
   'LOCAL_PEERPID' \
   'ditto' \
@@ -21,16 +26,43 @@ for required in \
   'instance_generation' \
   'require_relaunch_exit' \
   'require_socket_gone' \
+  'SAGE_TLS_ADDR=' \
   'stop_exact_pid' \
   'discover_daemon_pid' \
   'refusing to signal pid' \
   'preserve.sentinel' \
   'Contents/Resources/binaries/sage-gui' \
+  'Contents/MacOS/sage-shell' \
+  'explorer-ax-install.log' \
+  'explorer-ax-reinstall.log' \
+  'record_runtime_status first-install' \
+  'record_runtime_status staged' \
+  'record_runtime_status reinstall' \
+  'runtime-result.json' \
+  'dev.sage.native-shell.macos-runtime-result/v1' \
+  '"os_version": os_version' \
+  '"os_build": os_build' \
   'served SSCP from an unexpected daemon' \
   'STAGED_GENERATION' \
-  'REINSTALLED_GENERATION'; do
+  'REINSTALLED_GENERATION' \
+  'BRIDGE_VERSION=$(plutil -extract CFBundleShortVersionString raw' \
+  'query_status "${BRIDGE_VERSION}"' \
+  'bridge_launch_paths' \
+  'Contents/MacOS/sage-tray' \
+  'Contents/MacOS/sage-gui' \
+  'neither a v12 native-shell layout nor the v11 tray/daemon layout'; do
   grep -Fq "${required}" "${HARNESS}"
 done
+
+if grep -Fq 'query_status 11.26.1' "${HARNESS}"; then
+  echo 'macOS runtime harness hardcodes the prior bridge version' >&2
+  exit 1
+fi
+
+if grep -Fq 'list_matches "${app}/Contents/MacOS" -maxdepth 1 -type f' "${HARNESS}"; then
+  echo 'macOS runtime harness treats every MacOS file as the shell executable' >&2
+  exit 1
+fi
 
 # Containment: the harness must never reach for a process by name, and must not
 # fall back to the Linux-only /proc environment scan.
@@ -61,6 +93,97 @@ fi
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-macos-fixture.XXXXXX")
 trap 'rm -rf "${fixture}"' EXIT INT TERM
+
+# An identical binary in a different app is not proof of the staged launch.
+(
+  eval "$(sed -n '/^record_runtime_status() {/,/^}/p' "${HARNESS}")"
+  DIAGNOSTICS=$fixture
+  app="${fixture}/staged bundle/SAGE.app"
+  daemon="${app}/Contents/Resources/binaries/sage-gui"
+  mkdir -p "$(dirname "${daemon}")"
+  printf 'fixture daemon\n' > "${daemon}"
+  DAEMON_HASH=$(shasum -a 256 "${daemon}" | cut -d ' ' -f1)
+  raw='{"daemon_pid":123,"status":{"daemon_version":"12.0.0","state":"ready"}}'
+  process_path() { printf '%s\n' "${daemon}"; }
+  if record_runtime_status staged "${fixture}/other/SAGE.app" 123 <<< "${raw}" 2>/dev/null; then
+    echo "staged daemon accepted from a different app" >&2
+    exit 1
+  fi
+  if record_runtime_status staged "${app}" 124 <<< "${raw}" 2>/dev/null; then
+    echo "daemon PID differs from the socket peer" >&2
+    exit 1
+  fi
+  record_runtime_status staged "${app}" 123 <<< "${raw}"
+  python3 - "${fixture}/staged.json" "${DAEMON_HASH}" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    assert json.load(stream) == {
+        "daemon_pid": 123,
+        "status": {"daemon_version": "12.0.0", "state": "ready"},
+        "daemon_sha256": sys.argv[2],
+        "daemon_package_path": "SAGE.app/Contents/Resources/binaries/sage-gui",
+    }
+PY
+  printf 'changed\n' >> "${daemon}"
+  if record_runtime_status staged "${app}" 123 <<< "${raw}" 2>/dev/null; then
+    echo "staged daemon accepted after a binary change" >&2
+    exit 1
+  fi
+)
+
+# A failing probe still reports all of its observations. Recording the tested
+# pair must neither lose those timings nor turn the failing exit into success.
+(
+  eval "$(sed -n '/^record_warm_focus() {/,/^}/p' "${HARNESS}")"
+  SMOKE_ROOT=$fixture
+  DIAGNOSTICS=$fixture
+  INSTALLED_SHELL_PID=123
+  INSTALLED_EXECUTABLE=/fixture/sage-shell
+  EXPECTED_VERSION=12.0.0-beta.4
+  SHELL_HASH=$(printf '%064d' 1)
+  DAEMON_HASH=$(printf '%064d' 2)
+  DMG_HASH=$(printf '%064d' 4)
+  FIRST_GENERATION=$(printf '%042dA' 3)
+  with_shell_env() {
+    printf '%s\n' '{"background":{"samples_ms":[45.5]},"minimized":{"samples_ms":[597.374]},"direct_restore_ms":[542.92]}'
+    return 1
+  }
+  if record_warm_focus; then
+    echo "failed warm-focus probe was accepted" >&2
+    exit 1
+  fi
+  python3 - "${fixture}/warm-focus.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    assert json.load(stream) == {
+        "schema": "dev.sage.native-shell.macos-warm-focus/v1",
+        "version": "12.0.0-beta.4",
+        "shell_sha256": "1".zfill(64),
+        "daemon_sha256": "2".zfill(64),
+        "dmg_sha256": "4".zfill(64),
+        "run_id": "3".zfill(42) + "A",
+        "background": {"samples_ms": [45.5]},
+        "minimized": {"samples_ms": [597.374]},
+        "direct_restore_ms": [542.92],
+    }
+PY
+)
+
+mkdir -p "${fixture}/SAGE.app/Contents/MacOS"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-shell"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-update-helper"
+chmod +x "${fixture}/SAGE.app/Contents/MacOS/sage-shell" "${fixture}/SAGE.app/Contents/MacOS/sage-update-helper"
+eval "$(sed -n '/^app_executable() {/,/^}/p' "${HARNESS}")"
+eval "$(sed -n '/^bridge_launch_paths() {/,/^}/p' "${HARNESS}")"
+test "$(app_executable "${fixture}/SAGE.app")" = "${fixture}/SAGE.app/Contents/MacOS/sage-shell"
+mkdir -p "${fixture}/Legacy.app/Contents/MacOS"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/Legacy.app/Contents/MacOS/sage-tray"
+printf '#!/bin/sh\nexit 0\n' > "${fixture}/Legacy.app/Contents/MacOS/sage-gui"
+chmod +x "${fixture}/Legacy.app/Contents/MacOS/sage-tray" "${fixture}/Legacy.app/Contents/MacOS/sage-gui"
+test "$(bridge_launch_paths "${fixture}/Legacy.app")" = "$(printf '%s\n%s' \
+  "${fixture}/Legacy.app/Contents/MacOS/sage-gui" \
+  "${fixture}/Legacy.app/Contents/MacOS/sage-gui")"
+
 if "${HARNESS}" "${fixture}" 11.11.0-contract >"${fixture}/stdout" 2>"${fixture}/stderr"; then
   echo "runtime harness unexpectedly accepted an empty bundle" >&2
   exit 1

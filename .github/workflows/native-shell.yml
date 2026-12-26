@@ -3,6 +3,8 @@ name: Native shell quality
 on:
   pull_request:
     paths:
+      - "cmd/sage-tray/**"
+      - "scripts/test-dock-menu.sh"
       - "desktop/sage-shell/**"
       - "internal/shellcontrol/**"
       - "internal/**"
@@ -11,6 +13,34 @@ on:
       - "web/**"
       - "go.mod"
       - "go.sum"
+      - "server.json"
+      - "scripts/version-alignment.test.mjs"
+      - "scripts/native-shell-production.test.mjs"
+      - "scripts/native-shell-macos-host.sh"
+      - "scripts/native-shell-macos-host.test.sh"
+      - "scripts/package-native-shell-macos-production.sh"
+      - "scripts/package-native-shell-macos-production.test.sh"
+      - "scripts/macos-hdiutil.sh"
+      - "scripts/macos-hdiutil-wrapper.sh"
+      - "scripts/macos-hdiutil.test.sh"
+      - "scripts/package-macos-offline-pack.sh"
+      - "scripts/package-macos-offline-pack.test.sh"
+      - "scripts/macos-offline-pack-pins.json"
+      - "scripts/offline-pack-pins.test.mjs"
+      - "scripts/evaluate-native-shell-macos-performance.py"
+      - "scripts/evaluate-native-shell-macos-performance.test.py"
+      - "scripts/record-native-shell-macos-performance-qualification.py"
+      - "scripts/record-native-shell-macos-performance-qualification.test.py"
+      - "scripts/verify-native-shell-macos-offline.py"
+      - "scripts/verify-native-shell-macos-offline.test.py"
+      - "scripts/record-native-shell-macos-offline-qualification.py"
+      - "scripts/record-native-shell-macos-offline-qualification.test.py"
+      - "scripts/verify-native-shell-macos-accessibility.py"
+      - "scripts/verify-native-shell-macos-accessibility.test.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.test.py"
+      - "scripts/verify-macos-offline-pack.sh"
+      - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -18,14 +48,33 @@ on:
       - "scripts/tauri-appimage-tools.sha256"
       - "scripts/verify-native-shell-bundle.sh"
       - "scripts/verify-native-shell-bundle.test.sh"
+      - "scripts/verify-native-shell-macos-promotion.py"
+      - "scripts/verify-native-shell-macos-promotion.test.py"
+      - "scripts/record-native-shell-macos-promotion.py"
+      - "scripts/native_shell_macos_production_evidence.py"
+      - "scripts/record-native-shell-macos-production-rollout-stage.py"
+      - "scripts/record-native-shell-macos-production-rollout-stage.test.py"
+      - "scripts/verify-native-shell-macos-release-handoff.py"
+      - "scripts/verify-native-shell-macos-release-handoff.test.py"
+      - ".github/workflows/native-shell-production.yml"
+      - ".github/workflows/native-shell-promotion.yml"
+      - ".github/workflows/native-shell-production-rollout.yml"
+      - ".github/workflows/native-shell-qualification.yml"
+      - ".github/workflows/release.yml"
       - "scripts/native-shell-linux-runtime-smoke.sh"
       - "scripts/native-shell-linux-runtime-smoke.test.sh"
       - "scripts/native-shell-macos-runtime-smoke.sh"
       - "scripts/native-shell-macos-runtime-smoke.test.sh"
+      - "scripts/native-shell-macos-launchservices-smoke.sh"
+      - "scripts/native-shell-macos-launchservices-smoke.test.sh"
+      - "scripts/native-shell-macos-launchservices.swift"
       - "scripts/native-shell-macos-offline-smoke.sh"
       - "scripts/native-shell-macos-offline-smoke.test.sh"
       - "scripts/native-shell-macos-perf-smoke.sh"
       - "scripts/native-shell-macos-perf-smoke.test.sh"
+      - "scripts/testdata/native-shell-perf-fixture.c"
+      - "scripts/native-shell-macos-blank-idle.sh"
+      - "scripts/native-shell-macos-blank-idle.test.sh"
       - "scripts/native-shell-perf-evaluate.py"
       - "scripts/native-shell-perf-evaluate.test.sh"
       - "scripts/native-shell-windows-runtime-smoke.ps1"
@@ -35,6 +84,8 @@ on:
   push:
     branches: [main]
     paths:
+      - "cmd/sage-tray/**"
+      - "scripts/test-dock-menu.sh"
       - "desktop/sage-shell/**"
       - "internal/shellcontrol/**"
       - "internal/**"
@@ -43,6 +94,34 @@ on:
       - "web/**"
       - "go.mod"
       - "go.sum"
+      - "server.json"
+      - "scripts/version-alignment.test.mjs"
+      - "scripts/native-shell-production.test.mjs"
+      - "scripts/native-shell-macos-host.sh"
+      - "scripts/native-shell-macos-host.test.sh"
+      - "scripts/package-native-shell-macos-production.sh"
+      - "scripts/package-native-shell-macos-production.test.sh"
+      - "scripts/macos-hdiutil.sh"
+      - "scripts/macos-hdiutil-wrapper.sh"
+      - "scripts/macos-hdiutil.test.sh"
+      - "scripts/package-macos-offline-pack.sh"
+      - "scripts/package-macos-offline-pack.test.sh"
+      - "scripts/macos-offline-pack-pins.json"
+      - "scripts/offline-pack-pins.test.mjs"
+      - "scripts/evaluate-native-shell-macos-performance.py"
+      - "scripts/evaluate-native-shell-macos-performance.test.py"
+      - "scripts/record-native-shell-macos-performance-qualification.py"
+      - "scripts/record-native-shell-macos-performance-qualification.test.py"
+      - "scripts/verify-native-shell-macos-offline.py"
+      - "scripts/verify-native-shell-macos-offline.test.py"
+      - "scripts/record-native-shell-macos-offline-qualification.py"
+      - "scripts/record-native-shell-macos-offline-qualification.test.py"
+      - "scripts/verify-native-shell-macos-accessibility.py"
+      - "scripts/verify-native-shell-macos-accessibility.test.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.py"
+      - "scripts/record-native-shell-macos-accessibility-qualification.test.py"
+      - "scripts/verify-macos-offline-pack.sh"
+      - "scripts/verify-macos-offline-pack.test.sh"
       - "scripts/native-shell-quality.sh"
       - "scripts/prepare-tauri-appimage-tools.sh"
       - "scripts/prepare-tauri-appimage-tools.test.sh"
@@ -50,14 +129,33 @@ on:
       - "scripts/tauri-appimage-tools.sha256"
       - "scripts/verify-native-shell-bundle.sh"
       - "scripts/verify-native-shell-bundle.test.sh"
+      - "scripts/verify-native-shell-macos-promotion.py"
+      - "scripts/verify-native-shell-macos-promotion.test.py"
+      - "scripts/record-native-shell-macos-promotion.py"
+      - "scripts/native_shell_macos_production_evidence.py"
+      - "scripts/record-native-shell-macos-production-rollout-stage.py"
+      - "scripts/record-native-shell-macos-production-rollout-stage.test.py"
+      - "scripts/verify-native-shell-macos-release-handoff.py"
+      - "scripts/verify-native-shell-macos-release-handoff.test.py"
+      - ".github/workflows/native-shell-production.yml"
+      - ".github/workflows/native-shell-promotion.yml"
+      - ".github/workflows/native-shell-production-rollout.yml"
+      - ".github/workflows/native-shell-qualification.yml"
+      - ".github/workflows/release.yml"
       - "scripts/native-shell-linux-runtime-smoke.sh"
       - "scripts/native-shell-linux-runtime-smoke.test.sh"
       - "scripts/native-shell-macos-runtime-smoke.sh"
       - "scripts/native-shell-macos-runtime-smoke.test.sh"
+      - "scripts/native-shell-macos-launchservices-smoke.sh"
+      - "scripts/native-shell-macos-launchservices-smoke.test.sh"
+      - "scripts/native-shell-macos-launchservices.swift"
       - "scripts/native-shell-macos-offline-smoke.sh"
       - "scripts/native-shell-macos-offline-smoke.test.sh"
       - "scripts/native-shell-macos-perf-smoke.sh"
       - "scripts/native-shell-macos-perf-smoke.test.sh"
+      - "scripts/testdata/native-shell-perf-fixture.c"
+      - "scripts/native-shell-macos-blank-idle.sh"
+      - "scripts/native-shell-macos-blank-idle.test.sh"
       - "scripts/native-shell-perf-evaluate.py"
       - "scripts/native-shell-perf-evaluate.test.sh"
       - "scripts/native-shell-windows-runtime-smoke.ps1"
@@ -75,13 +173,12 @@ concurrency:
 
 jobs:
   compile-and-contract:
-    env:
-      NATIVE_SHELL_VERSION: 11.11.0-ci.${{ github.run_number }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
+            host-arch: arm64
             rust-target: aarch64-apple-darwin
             bundle: app,dmg
           - os: windows-2025
@@ -91,16 +188,36 @@ jobs:
             rust-target: x86_64-unknown-linux-gnu
             bundle: deb,appimage
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify native macOS runner architecture
+        if: runner.os == 'macOS'
+        shell: bash
+        run: test "$(uname -m)" = "${{ matrix.host-arch }}"
+      - name: Check release metadata and select the checked-in version
+        shell: bash
+        run: |
+          node --test scripts/version-alignment.test.mjs
+          version=$(node -p "require('./server.json').version")
+          echo "NATIVE_SHELL_VERSION=${version}" >> "${GITHUB_ENV}"
       - name: Type-check legacy macOS tray launcher
         if: runner.os == 'macOS'
         run: swiftc -typecheck -framework Cocoa cmd/sage-tray/main.swift
+      - name: Exercise macOS Dock controls with disposable processes
+        if: runner.os == 'macOS'
+        run: bash scripts/test-dock-menu.sh
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check CEREBRUM Explorer in macOS WebKit at 200% zoom
+        if: runner.os == 'macOS'
+        run: go test ./web -tags=webkit -run '^TestExplorerMacWebKit$' -count=1 -v
+      - name: Check offline recovery in macOS WebKit at 200% zoom
+        if: runner.os == 'macOS'
+        working-directory: web
+        run: swift testdata/explorer.swift --recovery
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-19
         with:
           targets: ${{ matrix.rust-target }}
@@ -118,6 +235,12 @@ jobs:
         run: |
           go test ./internal/shellcontrol -count=1
           go test ./cmd/sage-gui -run 'Test(LocalAgentKeyResolver|ShellStartupProof)' -count=1
+      - name: Go updater and rollback tests
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          go test ./web -count=1 \
+            -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestExternalUpdateHelper|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
       - name: Rust format
         run: cargo fmt --manifest-path desktop/sage-shell/Cargo.toml -- --check
       - name: Stage bundled daemon resource
@@ -130,8 +253,55 @@ jobs:
           cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml
           cargo test --locked --target ${{ matrix.rust-target }} --manifest-path desktop/sage-shell/Cargo.toml --no-run
           cargo clippy --locked --target ${{ matrix.rust-target }} --manifest-path desktop/sage-shell/Cargo.toml --all-targets -- -D warnings
+      - name: Check recovery through Explorer in a private macOS Tauri window
+        if: runner.os == 'macOS'
+        run: go test ./web -tags=webkit -run '^TestExplorerMacTauri$' -count=1 -v
       - name: Install pinned Tauri packager
-        run: cargo install tauri-cli --version 2.11.4 --locked
+        run: cargo install tauri-cli --version 2.11.4 --locked --debug
+      - name: Check the full native recovery matrix in disposable macOS builds
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          outage_root=$(mktemp -d /private/tmp/sage-outage.XXXXXX)
+          trap 'rm -rf -- "${outage_root}"' EXIT
+          git clone --quiet --depth 1 "file://${GITHUB_WORKSPACE}" "${outage_root}"
+          node web/testdata/recovery-profile.mjs "${outage_root}/desktop/sage-shell"
+          (
+            cd "${outage_root}"
+            SAGE_DAEMON_VERSION="${NATIVE_SHELL_VERSION}" \
+              scripts/stage-native-shell-daemon.sh ${{ matrix.rust-target }}
+            cd desktop/sage-shell
+            cargo tauri build --ci \
+              --target ${{ matrix.rust-target }} \
+              --bundles app \
+              --config '{"identifier":"com.sage.recovery.profile","plugins":{"deep-link":{"desktop":{"schemes":["sage-recovery-profile"]}}}}' \
+              -- --locked
+          )
+          app="${outage_root}/desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle/macos/SAGE Native Preview.app"
+          scenarios=(
+            automatic
+            stop
+            exhaust
+            handoff
+            coordinated
+            dock-first
+            shell-first
+            stale-control
+            interrupted-startup
+            version-skew
+            incompatible
+            locked
+            draining
+            dashboard-delayed
+            real-locked
+            disk-full
+          )
+          for scenario in "${scenarios[@]}"; do
+            echo "::group::Recovery scenario ${scenario}"
+            node web/testdata/recovery-outage.mjs "${app}" "${scenario}"
+            echo "::endgroup::"
+          done
       - name: Prepare verified AppImage helper cache
         if: runner.os == 'Linux'
         shell: bash
@@ -142,10 +312,21 @@ jobs:
         shell: bash
         working-directory: desktop/sage-shell
         run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            hdiutil_shim=$(mktemp -d "${RUNNER_TEMP}/sage-hdiutil-shim.XXXXXX")
+            cp "${GITHUB_WORKSPACE}/scripts/macos-hdiutil-wrapper.sh" "${hdiutil_shim}/hdiutil"
+            chmod +x "${hdiutil_shim}/hdiutil"
+            export PATH="${hdiutil_shim}:${PATH}"
+            export SAGE_HDIUTIL_HELPER="${GITHUB_WORKSPACE}/scripts/macos-hdiutil.sh"
+          fi
           cargo tauri build --ci \
             --target ${{ matrix.rust-target }} \
             --bundles ${{ matrix.bundle }} \
-            --config "{\"version\":\"${NATIVE_SHELL_VERSION}\"}"
+            --config "{\"version\":\"${NATIVE_SHELL_VERSION}\"}" \
+            -- --locked
+          if [ -n "${hdiutil_shim:-}" ]; then
+            rm -rf -- "${hdiutil_shim}"
+          fi
       - name: Verify bundled daemon release pair
         if: runner.os == 'Windows'
         shell: bash
@@ -168,6 +349,18 @@ jobs:
               "desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle/native-shell-release-pair-${package_kind}.json" \
               "${package_kind}"
           done
+      - name: Exercise production macOS packaging and signing contract
+        if: runner.os == 'macOS'
+        shell: bash
+        run: scripts/package-native-shell-macos-production.test.sh
+      - name: Exercise macOS offline model pack packaging contract
+        if: runner.os == 'macOS'
+        shell: bash
+        run: scripts/package-macos-offline-pack.test.sh
+      - name: Exercise macOS offline model pack verification contract
+        if: runner.os == 'macOS'
+        shell: bash
+        run: scripts/verify-macos-offline-pack.test.sh
       - name: Verify Linux package release pairs
         if: runner.os == 'Linux'
         shell: bash
@@ -186,7 +379,8 @@ jobs:
         run: |
           dbus-run-session -- xvfb-run -a \
             scripts/native-shell-linux-runtime-smoke.sh \
-            desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle
+            desktop/sage-shell/target/${{ matrix.rust-target }}/release/bundle \
+            "${NATIVE_SHELL_VERSION}"
       - name: Upload installed Linux runtime diagnostics
         if: runner.os == 'Linux' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -240,6 +434,49 @@ jobs:
           path: ${{ runner.temp }}/sage-native-shell-macos-perf.*/diagnostics
           if-no-files-found: warn
           retention-days: 7
+      - name: Exercise production Tauri overlay build
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target='${{ matrix.rust-target }}'
+          bundle_root="${PWD}/desktop/sage-shell/target/${target}/release/bundle"
+          preview_app="${bundle_root}/macos/SAGE Native Preview.app"
+          test -d "${preview_app}"
+
+          probe_root=$(mktemp -d "${RUNNER_TEMP}/sage-production-overlay.XXXXXX")
+          restore_preview() {
+            if [ -d "${probe_root}/preview-bundle" ]; then
+              rm -rf -- "${bundle_root}"
+              mv "${probe_root}/preview-bundle" "${bundle_root}"
+            fi
+            rm -rf -- "${probe_root}"
+          }
+          trap restore_preview EXIT
+
+          mv "${bundle_root}" "${probe_root}/preview-bundle"
+          (
+            cd desktop/sage-shell
+            cargo tauri build --ci --no-sign \
+              --target "${target}" \
+              --bundles app \
+              --config "${PWD}/tauri.production.conf.json" \
+              -- --locked
+          )
+
+          production_app="${bundle_root}/macos/SAGE.app"
+          test -d "${production_app}"
+          mkdir -p "${probe_root}/production/macos"
+          /usr/bin/ditto "${production_app}" "${probe_root}/production/macos/SAGE.app"
+          SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${PWD}/desktop/sage-shell/tauri.production.conf.json" \
+            scripts/verify-native-shell-bundle.sh \
+              "${target}" "${probe_root}/production" "${NATIVE_SHELL_VERSION}" \
+              "${probe_root}/production/release-pair.json" app
+
+          restore_preview
+          trap - EXIT
+          test -d "${preview_app}"
+          test ! -e "${bundle_root}/macos/SAGE.app"
       - name: Run installed Windows package lifecycle smoke
         if: runner.os == 'Windows'
         shell: pwsh
@@ -291,16 +528,33 @@ jobs:
             --override-filename native-shell.cdx
       - name: Gate records are published
         run: |
+          node --test scripts/offline-pack-pins.test.mjs
+          node --test scripts/native-shell-production.test.mjs
+          scripts/native-shell-macos-host.test.sh
+          scripts/macos-hdiutil.test.sh
+          python3 scripts/verify-native-shell-macos-promotion.test.py
+          python3 scripts/record-native-shell-macos-production-rollout-stage.test.py
+          python3 scripts/verify-native-shell-macos-release-handoff.test.py
+          python3 scripts/evaluate-native-shell-macos-performance.test.py
+          python3 scripts/record-native-shell-macos-performance-qualification.test.py
+          python3 scripts/verify-native-shell-macos-offline.test.py
+          python3 scripts/record-native-shell-macos-offline-qualification.test.py
+          python3 scripts/verify-native-shell-macos-accessibility.test.py
+          python3 scripts/record-native-shell-macos-accessibility-qualification.test.py
           scripts/verify-native-shell-bundle.test.sh
+          scripts/verify-macos-offline-pack.test.sh
           scripts/native-shell-linux-runtime-smoke.test.sh
           scripts/native-shell-macos-runtime-smoke.test.sh
+          scripts/native-shell-macos-launchservices-smoke.test.sh
           scripts/native-shell-macos-offline-smoke.test.sh
           scripts/native-shell-macos-perf-smoke.test.sh
+          scripts/native-shell-macos-blank-idle.test.sh
           scripts/native-shell-perf-evaluate.test.sh
           scripts/native-shell-windows-runtime-smoke.test.sh
           test -s docs/desktop-shell-decision.md
           test -s docs/native-app-daemon-contract.md
           test -s docs/native-shell-quality-gates.md
+          test -s docs/design/macos-production-bundle.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-shell-cyclonedx-sbom

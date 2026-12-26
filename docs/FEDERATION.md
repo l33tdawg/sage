@@ -1,4 +1,4 @@
-<!-- Verified against SAGE v11.26.8 federation behavior. -->
+<!-- Verified against SAGE v12.0.0-beta.4 federation behavior. -->
 
 # Connect your SAGE to another network
 
@@ -302,10 +302,10 @@ again when serving or sending, so a peer cannot talk its way past a withdrawn
 permission (`web/federation_permissions.go`, `internal/federation/server.go`,
 `internal/federation/sync_outbox.go`).
 
-- **Existing domains only.** The picker is built from domains already registered or observed on the source node. A trailing `*` such as `tii*` filters the list for safe bulk selection; it does not create a wildcard grant or a new domain.
+- **Existing domains only.** The picker is built from domains already registered or observed on the source node. A trailing `*` such as `tii*` filters the list for safe bulk selection; it does not create a wildcard grant or a new domain. To grant access in bulk, narrow the list to fewer than all domains and show every match first. Clearing several rules also requires showing every match. Counts refer to changed rules, not all the memories or nested topics they cover.
 - **Read.** Allows live recall inside that exact domain subtree. Every returned record is checked again, and the receiver borrows the result without storing it.
 - **Copy offer.** Implies Read and permits the source to synchronize the domain, but delivery is effective only where the receiver has separately checked **Save here**. Removing either the offer or the subscription closes future delivery.
-- **Write (not yet).** Always off in the current protocol. Attempts fail closed because SAGE does not yet have a consensus authorization bound to the active connection generation, peer, domain, and exact submission.
+- **Write.** Neither side can add to or edit the other’s originals. The dashboard omits this reserved permission. Attempts fail closed because SAGE does not yet have a consensus authorization bound to the active connection generation, peer, domain, and exact submission.
 
 A present empty snapshot is explicit deny-all for this **manual domain-only
 lane**, including immediately after a fresh JOIN. It does not synthesize or

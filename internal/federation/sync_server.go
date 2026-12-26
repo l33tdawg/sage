@@ -65,6 +65,15 @@ func syncMemoryID(originChainID, originMemoryID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// MatchesSyncOrigin checks the immutable local binding before a dashboard
+// attributes a visible record to an external chain. It makes no peer request.
+func MatchesSyncOrigin(origin *store.SyncOrigin, id, domain, hash string) bool {
+	return origin != nil && origin.Outcome == store.SyncOutcomeAdmitted &&
+		origin.OriginChainID != "" && origin.OriginMemoryID != "" &&
+		origin.LocalMemoryID == id && syncMemoryID(origin.OriginChainID, origin.OriginMemoryID) == id &&
+		origin.DomainTag == domain && origin.ContentHash == hash && hash != ""
+}
+
 // syncStore returns the SQLite store the sync tables live on, or nil on any
 // other backend (sync is SQLite-only and must refuse loudly).
 func (m *Manager) syncStore() *store.SQLiteStore {

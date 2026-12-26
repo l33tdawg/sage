@@ -16,6 +16,9 @@ const bulkSequenceSource = await readFile(new URL('../web/static/js/bulk-sequenc
 const traySource = await readFile(new URL('../cmd/sage-tray/main.swift', import.meta.url), 'utf8');
 const snapshotSource = await readFile(new URL('../internal/snapshot/snapshot.go', import.meta.url), 'utf8');
 const nativeShellWorkflowSource = await readFile(new URL('../.github/workflows/native-shell.yml', import.meta.url), 'utf8');
+const recoveryOutageSource = await readFile(new URL('../web/testdata/recovery-outage.mjs', import.meta.url), 'utf8');
+const recoveryProfileSource = await readFile(new URL('../web/testdata/recovery-profile.mjs', import.meta.url), 'utf8');
+const atlasStartupSource = await readFile(new URL('../web/testdata/atlas-startup.mjs', import.meta.url), 'utf8');
 const { MRI_LAYOUT, mriBrainstemBias, mriDepthForAge, mriVerticalPosition } = await import('../web/static/js/mri-layout.js');
 
 function inlineScriptBodies(source) {
@@ -77,7 +80,7 @@ test('CEREBRUM has a dependency-free bootstrap shell and sanitized failure state
     assert.match(apiSource, /if \(!res\.ok\) throw new Error\('memory statistics are temporarily unavailable'\)/,
         'a projection 503 must reject instead of becoming a plausible zero-memory payload');
     assert.match(appSource, /CEREBRUM refused to display an unverified or incomplete projection instead of pretending the brain is empty/);
-    assert.match(appSource, /\.catch\(\(\) => setAuthState\('error'\)\)/,
+    assert.match(appSource, /\.catch\(\(\) => \{\s*if \(!request\.signal\.aborted\) setAuthState\('error'\)/,
         'authentication preflight failures must not be treated as an unencrypted ready session');
     assert.doesNotMatch(appSource, /if auth check fails, assume no auth/);
 });
@@ -87,6 +90,19 @@ test('inline script inspection follows case-insensitive HTML end-tag parsing', (
         inlineScriptBodies('<SCRIPT>one()</script ><script type="module">two()</SCRIPT data-x>'),
         ['one()', 'two()'],
     );
+});
+
+test('increased contrast keeps explicit theme tokens in dashboard and native recovery', async () => {
+    const recoveryCss = await readFile(new URL('../desktop/sage-shell/ui/recovery.css', import.meta.url), 'utf8');
+    const prototypeCss = await readFile(new URL('../desktop/cerebrum-v12/style.css', import.meta.url), 'utf8');
+    const contrastStart = cssSource.indexOf('@media (prefers-contrast: more)');
+    assert.ok(contrastStart >= 0, 'CEREBRUM CSS must handle prefers-contrast: more');
+    const contrastCss = cssSource.slice(contrastStart);
+    assert.match(contrastCss, /:root\s*\{[\s\S]*?--bg-deep: #000000;[\s\S]*?--text: #ffffff;/);
+    assert.match(contrastCss, /:root\[data-theme="light"\]\s*\{[\s\S]*?--bg-deep: #ffffff;[\s\S]*?--text: #000000;/);
+    assert.match(recoveryCss, /@media \(prefers-contrast: more\)\s*\{[\s\S]*?--accent: #004c66;[\s\S]*?--border: #475569;/);
+    assert.match(recoveryCss, /@media \(prefers-contrast: more\) and \(prefers-color-scheme: dark\)\s*\{[\s\S]*?--accent: #67e8f9;[\s\S]*?--border: #cbd5e1;/);
+    assert.match(prototypeCss, /@media \(prefers-contrast: more\)\s*\{[\s\S]*?--line: #475569;[\s\S]*?--line: #cbd5e1;/);
 });
 
 test('federated-agent compatibility warning is live, informational, and capability-derived', () => {
@@ -186,8 +202,8 @@ test('static JavaScript gate rejects the v11.15 nested-template failure under mo
 
 test('global health bar surfaces projection unavailability instead of disappearing', () => {
     const healthBar = appSource.slice(
-        appSource.indexOf('function HealthBar()'),
-        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar()')),
+        appSource.indexOf('function HealthBar('),
+        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar(')),
     );
     assert.match(healthBar, /setHealthUnavailable\(true\)/);
     assert.match(healthBar, /health-bar health-bar-unavailable/);
@@ -206,8 +222,8 @@ test('CEREBRUM labels a partial canonical projection and never calls it an empty
         appSource.indexOf('// Global tooltips state'),
     );
     const healthBar = appSource.slice(
-        appSource.indexOf('function HealthBar()'),
-        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar()')),
+        appSource.indexOf('function HealthBar('),
+        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar(')),
     );
 
     assert.match(inventory, /projection\?\.partial === true/);
@@ -305,7 +321,7 @@ test('preserved historical records have one explicit repair-resolution flow', ()
 
 test('Search page renders projection failures as errors, never empty search results', () => {
     const searchPage = appSource.slice(
-        appSource.indexOf('function SearchPage()'),
+        appSource.indexOf('function SearchPage('),
         appSource.indexOf('function SynapticLedger()'),
     );
     assert.match(searchPage, /const data = await fetchMemories\(params\)/);
@@ -322,9 +338,9 @@ test('Access Controls is a first-class sidebar route', () => {
         appSource.indexOf('function AppV23AccessControl()'),
         appSource.indexOf('function NetworkPage('),
     );
-    assert.match(access, /appV23NormalizeAccessState\(await fetchAppV23Access\(\)\)/);
+    assert.match(access, /const data = await fetchAppV23Access\(\);[\s\S]*appV23NormalizeAccessState\(data\)/);
     assert.ok(
-        access.indexOf('appV23NormalizeAccessState(await fetchAppV23Access())') <
+        access.indexOf('appV23NormalizeAccessState(data)') <
             access.indexOf('setState(next)'),
         'nullable historical collections must be normalized before the first full render',
     );
@@ -463,7 +479,7 @@ test('app-v23 access UI uses named policy choices and visibly separates local gr
     assert.match(access, /class="btn btn-primary" disabled=\$\{saveDisabled\}/);
     assert.match(access, /selected\.needs_approval && !selected\.enrollment_active/,
         'Reject registration must be rendered only for a pending review, never an active agent');
-    assert.match(access, /removeAgent\(selected\.agent_id, false\)/,
+    assert.match(access, /removeAgent\(selected\.agent_id, false, selected\.enrollment_revision \?\? null\)/,
         'pending rejection must not bypass the server memory-resolution guard with force');
     assert.match(access, /If the same key registers again, it will return as a fresh review request/,
         'the operator must be told that rejection preserves immutable registration history');
@@ -674,21 +690,17 @@ test('first-run onboarding offers a real create-or-join decision', () => {
         'creating a SAGE must default to private in plain language');
     assert.match(onboarding, /Joining here means this computer becomes part of the same SAGE network/,
         'same-chain join must not be confused with file-sharing-style federation');
-    assert.match(onboarding, /useState\('private'\)/,
-        'the first-run sharing decision must fail closed to private');
-    assert.match(onboarding, /Keep this SAGE private/);
-    assert.match(onboarding, /Share with another SAGE/);
+    assert.match(onboarding, /Existing sharing stays in place/,
+        'rerunning setup must not suggest that it resets access');
+    assert.doesNotMatch(onboarding, /No other SAGE can see anything|nothing will be shared|Keep private & continue/i);
     assert.match(onboarding, /Pairing alone shares nothing/,
         'trust must remain visibly separate from access');
     assert.match(onboarding, /Sharing works like a shared folder/,
         'the RBAC choice should use a familiar file-sharing mental model');
     assert.match(onboarding, /remove access later without deleting the trusted connection/,
         'onboarding must preserve the trust-versus-sharing lifecycle boundary');
-    assert.match(onboarding, /role="group" aria-label="Choose whether to share with another SAGE"/);
-    assert.match(onboarding, /aria-pressed=\$\{privacyChoice === 'private'\}/);
     assert.match(onboarding, /finish\(\); if \(onNavigate\) onNavigate\('federation'\)/,
         'sharing setup must reuse Federation rather than create a second permission path');
-    assert.match(onboarding, /Keep private & continue/);
     assert.match(onboarding, /fetchLedgerStatus\(\)/,
         'onboarding recovery status must come from the node, not local browser state');
     assert.match(onboarding, /return html`<\$\{SynapticLedgerModal\}/,
@@ -709,7 +721,7 @@ test('first-run onboarding offers a real create-or-join decision', () => {
         'choosing sharing must still leave an obvious way to finish without sharing now');
     assert.match(onboarding, /role="dialog" aria-modal="true" aria-labelledby="onboarding-title"/);
     assert.match(onboarding, /ref=\$\{dialogRef\} tabIndex="-1"/);
-    assert.match(onboarding, /aria-label="Close setup"/);
+    assert.match(onboarding, /<\$\{CloseButton\} label="Close setup"/);
     assert.match(guestJoin, /Your stored memories are kept/,
         'the destructive-action warning must say what remains safe');
     assert.match(guestJoin, /export a backup from <em>Settings → Maintenance<\/em> first/,
@@ -723,6 +735,61 @@ test('first-run onboarding offers a real create-or-join decision', () => {
         'create-or-join choices must remain readable on a narrow window');
 });
 
+test('Federation exposes the LAN network join ceremony without a terminal', () => {
+    const federation = appSource.slice(
+        appSource.indexOf('function FederationPage('),
+        appSource.indexOf('function EmptyState('),
+    );
+    const explorer = appSource.slice(
+        appSource.indexOf('function ExplorerFederation('),
+        appSource.indexOf('function RemoteSetup('),
+    );
+    const host = appSource.slice(
+        appSource.indexOf('function NetworkJoinHostPanel('),
+        appSource.indexOf('function NetworkJoinGuestPanel('),
+    );
+    const guest = appSource.slice(
+        appSource.indexOf('function NetworkJoinGuestPanel('),
+        appSource.indexOf('function RemoveConfirmModal('),
+    );
+
+    assert.match(federation, /Join a SAGE network/,
+        'Federation must expose the same-network join after onboarding');
+    assert.match(federation, /onJoinNetwork \? onJoinNetwork\(\) : setShowJoinNetwork\(true\)/,
+        'the Federation page and Explorer modal must both open the join ceremony');
+    assert.match(federation, /!onJoinNetwork && showJoinNetwork && html`<\$\{NetworkJoinGuestPanel\}/,
+        'the standalone Federation page must open the real guest join dialog');
+    assert.match(federation, /Connect agent → Add a SAGE node/,
+        'the Federation page must still point hosts at the opposite ceremony');
+    assert.match(explorer, /NetworkJoinGuestPanel/,
+        'Explorer setup must replace the Federation modal with the join ceremony');
+    assert.match(explorer, /\}, !joinNetwork\);/,
+        'the outer Explorer modal focus trap must pause while the join dialog owns the screen');
+    assert.match(explorer, /onJoinNetwork=\$\{\(\) => setJoinNetwork\(true\)\}/);
+    assert.match(explorer, /document\.querySelector\('\.mx-federation \[data-action="join-network"\]'\)\?\.focus\(\)/,
+        'closing the join dialog in Explorer must restore focus to its opener');
+    assert.match(host, /Federation → Join a SAGE network/,
+        'the host screen must route the other computer to the in-app join entry');
+    assert.doesNotMatch(host, /sage-gui pair|terminal/i,
+        'the host screen must not require a terminal command');
+    assert.match(guest, /Connect agent → Add a SAGE node/,
+        'the joining screen must name the host-side app path accurately');
+    assert.match(guest, /ref=\$\{resultRef\} tabIndex="-1" role="status" aria-live="polite"/,
+        'pairing-code status must be announced and own focus after the submit button disappears');
+    assert.match(guest, /resultRef\.current\.focus\(\)/,
+        'the waiting/approved step must restore focus into the dialog');
+    assert.doesNotMatch(appSource, /showJoinGuest/,
+        'the unreachable legacy join state must not remain wired');
+    const registration = appSource.slice(
+        appSource.indexOf('function AddAgentWizard('),
+        appSource.indexOf('function ConnectToolModal('),
+    );
+    assert.doesNotMatch(registration, /Pair on your network|Generate Pairing Code|sage-gui pair/,
+        'named-agent registration must not offer a terminal-only pairing path');
+    assert.match(registration, /Connect agent → Add a SAGE node/);
+    assert.match(registration, /Federation → Join a SAGE network/);
+});
+
 test('onboarding setup dialogs own and restore keyboard focus', () => {
     const modalHook = appSource.slice(appSource.indexOf('function useModalDialog('), appSource.indexOf('// MriView'));
     const ledger = appSource.slice(appSource.indexOf('function SynapticLedgerModal('), appSource.indexOf('function SoftwareUpdate('));
@@ -732,14 +799,14 @@ test('onboarding setup dialogs own and restore keyboard focus', () => {
     const connect = appSource.slice(appSource.indexOf('function ConnectToolModal('), appSource.indexOf('function NetworkJoinHostPanel('));
     const join = appSource.slice(appSource.indexOf('function NetworkJoinGuestPanel('), appSource.indexOf('function RemoveConfirmModal('));
 
-    assert.match(modalHook, /requestAnimationFrame\(\(\) => dialog\.focus\(\)\)/,
-        'a modal must receive focus when it opens');
+    assert.match(modalHook, /if \(!dialog\.contains\(document\.activeElement\)\) dialog\.focus\(\)/,
+        'initial focus belongs in the modal without moving it off a selected action');
     assert.match(modalHook, /event\.key !== 'Tab'/);
     assert.match(modalHook, /event\.key === 'Escape'/);
     assert.match(modalHook, /dialog\.contains\(document\.activeElement\)/,
         'a setup modal must not steal keyboard events from an alertdialog above it');
-    assert.match(modalHook, /child\.inert = true/,
-        'non-modal app branches must leave the accessibility tree');
+    assert.match(modalHook, /lockModalBackground\(targets\)/,
+        'replacement dialogs must share ownership of the obscured page branches');
     assert.match(modalHook, /while \(branch && branch !== app\)/);
     assert.match(modalHook, /for \(const child of parent\.children\)/,
         'nested modals must inert underlying controls in their own page branch too');
@@ -751,7 +818,7 @@ test('onboarding setup dialogs own and restore keyboard focus', () => {
         assert.match(source, /ref=\$\{dialogRef\} tabIndex="-1"/);
     }
     assert.match(join, /aria-labelledby="join-network-title"/);
-    assert.match(join, /aria-label="Close network join setup"/);
+    assert.match(join, /<\$\{CloseButton\} label="Close network join setup"/);
 });
 
 test('recovery-key backup confirmation is durable and explicit', () => {
@@ -779,7 +846,7 @@ test('recovery-key backup confirmation is durable and explicit', () => {
     assert.doesNotMatch(ledger, /<span class="label">Vault<\/span>/,
         'the normal security view must not lead with an internal vault path');
     assert.match(appSource, /aria-labelledby="ledger-setup-title"/);
-    assert.match(appSource, /aria-label="Close encryption and recovery setup"/);
+    assert.match(appSource, /<\$\{CloseButton\} label="Close encryption and recovery setup"/);
 });
 
 test('recovery-key transition restores keyboard and screen-reader context', () => {
@@ -787,7 +854,7 @@ test('recovery-key transition restores keyboard and screen-reader context', () =
     assert.match(ledger, /const recoveryHeadingRef = useRef\(null\)/);
     assert.match(ledger, /requestAnimationFrame\(\(\) => recoveryHeadingRef\.current\?\.focus\(\)\)/,
         'focus must move when the focused enable/change button is replaced by the recovery screen');
-    assert.match(ledger, /<h3 ref=\$\{recoveryHeadingRef\} tabIndex="-1"/);
+    assert.match(ledger, /<h2 ref=\$\{recoveryHeadingRef\} tabIndex="-1"/);
     assert.match(ledger, /<div class="warning-banner" role="alert"/,
         'the one-time recovery warning must be announced when it appears');
 });
@@ -870,7 +937,8 @@ test('memory export is honest about plaintext and fresh-machine scope', () => {
         'backup copy must make the forgotten-memory boundary explicit');
     assert.doesNotMatch(settings, /window\.open\('\/v1\/dashboard\/export'/,
         'the old one-click export path must not bypass confirmation');
-    assert.match(settings, /You can import it on a new SAGE to recreate your memories/);
+    assert.match(settings, /Import creates new records for local memories only/);
+    assert.match(importPage, /Synchronized copies stay in the file/);
     assert.match(importPage, /Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored/,
         'the restore surface must repeat the memory-only backup boundary');
     assert.match(importPage, /Memories you chose to forget are not restored/,
@@ -1116,7 +1184,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
 
     assert.match(apiSource, /\/v1\/dashboard\/federation\/shareable-domains/);
     assert.match(apiSource, /connections\/\$\{encodeURIComponent\(chainId\)\}\/permissions/);
-    assert.match(apiSource, /\{ permissions \}/,
+    assert.match(apiSource, /permissions, expected_version: expectedVersion/,
         'permission updates must replace a complete directional permission snapshot');
     assert.match(panel, /local_permissions/);
     assert.match(panel, /remote_permissions/);
@@ -1127,7 +1195,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'catalog rows must retain stale grants so they remain revocable');
     assert.match(appSource, /query\.endsWith\('\*'\).*name\.startsWith/s,
         'a filter such as tii* must use prefix matching');
-    assert.match(panel, /visibleRows\.forEach/,
+    assert.match(panel, /read: visibleRows\.filter[\s\S]*copy: visibleRows\.filter[\s\S]*clear: visibleRows\.filter/,
         'bulk changes must apply only to the filtered rows');
     assert.match(panel, /visibleSharedRows = visibleRows\.filter\(row => fedPermissionIsEnabled\(saved\[row\.domain\]\)\)/,
         'already-shared rows must be grouped from the persisted permission snapshot');
@@ -1139,7 +1207,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'existing grants must lead the bounded local window');
     assert.match(panel, /renderedUnsharedRows = visibleUnsharedRows\.slice\(0, remainingLocalSlots\)/,
         'unshared rows may only consume the remaining bounded window');
-    assert.match(panel, /orderedRemoteRows = \[[\s\S]*subscribeDraft\.includes\(domain\)[\s\S]*!subscribeDraft\.includes\(domain\)/,
+    assert.match(panel, /const retained = new Set\(subscribeSaved\);[\s\S]*orderedRemoteRows = \[[\s\S]*retained\.has\(domain\)[\s\S]*!retained\.has\(domain\)/,
         'retained remote subscriptions must lead the bounded remote window');
     assert.match(panel, /renderedRemoteRows = orderedRemoteRows\.slice\(0, remoteRowLimit\)/,
         'the remote permission table must also remain render-bounded');
@@ -1152,8 +1220,8 @@ test('federation separates trust from directional per-domain RBAC', () => {
     assert.match(panel, /directionView === 'incoming' && html`<section class="fed-perm-section fed-perm-remote">/,
         'the remote matrix must only be mounted on the incoming tab');
     assert.match(panel, /This SAGE ← \$\{peerName\}/);
-    assert.match(panel, /visibleRows\.forEach/,
-        'render windowing must not narrow filtered bulk-action semantics');
+    assert.match(panel, /const bulkHint = hiddenLocalRowCount > 0[\s\S]*visibleRows.length === localRows.length/,
+        'bulk grants require a narrowed list with all matches shown');
     assert.match(appSource, /function fedCatalogMapsEqual\(a, b\)/);
     assert.match(panel, /setCatalog\(current => current !== null && fedCatalogMapsEqual\(current, nextCatalog\) \? current : nextCatalog\)/,
         'unchanged catalog polls must preserve object identity and skip table reconciliation');
@@ -1161,7 +1229,7 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'changing the filter must reset the bound before rendering a broader result set');
     assert.match(panel, /setRemote\(current => fedPermissionMapsEqual\(current, nextRemote\) \? current : nextRemote\)/,
         'unchanged remote permission polls must not reconcile the bounded table');
-    assert.ok(panel.indexOf('Already shared with') < panel.indexOf('Not shared'),
+    assert.ok(panel.indexOf('Saved rules for') < panel.indexOf('No direct rule saved'),
         'already-shared domains must be rendered before unshared domains');
     assert.match(panel, /renderedSharedRows\.map\(renderLocalPermissionRow\)/);
     assert.match(panel, /renderedUnsharedRows\.map\(renderLocalPermissionRow\)/);
@@ -1174,17 +1242,16 @@ test('federation separates trust from directional per-domain RBAC', () => {
         'copy grants imply read');
     assert.match(panel, /field === 'read' && !enabling[\s\S]*nextPermission\.write = false;[\s\S]*nextPermission\.copy = false;/,
         'clearing read must clear dependent copy and any stale reserved Write bit');
-    assert.match(panel, /Write unavailable/);
-    assert.match(panel, /disabled=\$\{field === 'write'/,
-        'the reserved per-domain Write checkbox must stay disabled');
+    assert.doesNotMatch(panel, /\['read', 'write', 'copy'\]|allowVisible\('write'\)/,
+        'reserved Write must not appear as a sharing choice');
     assert.match(appSource, /write: false, copy: !!p\.copy/,
         'serialized snapshots must fail closed even if stale UI state carries a Write bit');
     assert.match(remoteSection, /Copy offered/);
     assert.match(remoteSection, /Save here/);
     assert.match(panel, /fedSyncStatus\(chain\)/,
         'copy provenance must include the delivery state already exposed by the API');
-    assert.match(panel, /Memories saved here are local copies sourced from/);
-    assert.match(panel, /copies already retained on this SAGE remain until you explicitly delete those local memories/,
+    assert.match(panel, /\$\{peerName\}<\/strong> still owns the originals/);
+    assert.match(panel, /Copies you already saved stay here until you delete them/,
         'revocation must never imply that retained copies are remotely erased');
     assert.match(remoteSection, /toggleSubscription\(domain, permission\.copy\)/,
         'the recipient independently opts into copies only after the source offers Copy');
@@ -1223,12 +1290,12 @@ test('federation agent membership stays administrative and message RBAC remains 
     assert.match(apiSource, /connections\/\$\{encodeURIComponent\(chainId\)\}\/pipe-contacts/);
     assert.match(apiSource, /agent_id: agentId, contact_id: contactId, accepting: !!accepting/,
         'a toggle must carry the exact agent and contact revision instead of a display handle');
-    assert.match(panel, /<h4>Share an agent’s memory<\/h4>/);
+    assert.match(panel, /<h4>Share an agent’s memory <\$\{HelpTip\} text="If this agent owns Finance, .*even when another agent wrote them/);
     assert.match(panel, /<\$\{FederationDirectory}/,
         'CEREBRUM must remain the administrative surface, not become a second inbox');
     assert.match(panel, /class="fed-memory-settings"/,
         'optional memory controls must remain separate from agent visibility');
-    assert.match(panel, /messages blocked by Agent RBAC/,
+    assert.match(panel, /Messages blocked by agent permissions/,
         'message delivery must remain visibly governed separately from exported Read membership');
     assert.match(panel, /contact\.contact_id/,
         'acceptance mutations must use the opaque contact identity');
@@ -1247,8 +1314,10 @@ test('federation agent membership stays administrative and message RBAC remains 
 		'Share Agent must create a revision-bound exported-agent membership');
 	assert.doesNotMatch(panel, /fedPermissionsSet\(chain, fedPermissionSnapshot\(nextPermissions\)\)/,
 		'Share Agent must not synthesize manual domain rows for the agent-owned domain tree');
-	assert.match(panel, /if \(dirty\) \{[\s\S]*fedPermissionsSet\(chain, fedPermissionSnapshot\(draft\)\);[\s\S]*fedAgentExportSet\(chain, \{/,
-		'pending manual domain edits may save first, but exported membership remains the Share Agent authority');
+    const shareAgent = panel.slice(panel.indexOf('const chooseLocalPipeContact ='), panel.indexOf('const copyPipeContact ='));
+    assert.match(shareAgent, /No other drafts will be saved/);
+    assert.doesNotMatch(shareAgent, /fedPermissionsSet|await save\(/,
+        'sharing one agent must never save unrelated domain drafts');
 	assert.match(panel, /fedAgentExportSet\(chain, \{[\s\S]*state: 'paused',[\s\S]*expected_revision:/,
 		'Remove Agent must pause the exact exported-agent revision without rewriting manual domain shares');
     assert.match(appSource, /function mergeFedPipeContactGrant\(base, targeted = \[\]\)/);
@@ -1269,7 +1338,7 @@ test('federation agent membership stays administrative and message RBAC remains 
         'manual Refresh must retry the friendly agent directory');
     assert.match(panel, /fed-agent-lookup-status" role="status" aria-live="polite"/,
         'exact-agent access checks must be visibly announced');
-    assert.match(panel, /owned memory is now shared for live Read/,
+    assert.match(panel, /saved sharing rule allows live reading when sharing is on/,
         'explicit memory exports must announce Read access separately from messaging');
     assert.match(panel, /pinnedLocalAgentGenerationRef/,
         'older polls must not overwrite an agent selected while they were in flight');
@@ -1314,7 +1383,7 @@ test('federation agent membership stays administrative and message RBAC remains 
 		'cleanup warnings must stay beside the local Save controls and suppress the green success toast');
 	assert.match(panel, /copy_alignment_pending === true/,
 		'permission loads must surface a durable Copy/RBAC alignment retry');
-	assert.match(panel, /const outgoingSaveDisabled = \(!dirty && !alignmentPending\) \|\| busy \|\| !!pipeContactBusy \|\| pipeContactLookupBusy;[\s\S]*const outgoingSaveLabel = [^;]*Retry copy alignment/,
+	assert.match(panel, /const outgoingSaveDisabled = outdated \|\| !sharingVersion \|\| refreshing \|\| \(!dirty && !alignmentPending\) \|\| busy \|\| !!pipeContactBusy \|\| pipeContactLookupBusy;[\s\S]*const outgoingSaveLabel = [^;]*Retry copy delivery/,
 		'a pure alignment retry must remain actionable after reload');
 	assert.match(panel, /response\.policy_replaced !== false/,
 		'a pure alignment retry must not reset unchanged agent acceptance switches');
@@ -1335,9 +1404,9 @@ test('Access Controls exposes the independent federated inbox kill switch', () =
     assert.match(panel, /Allow messages from connected SAGEs/);
     assert.match(panel, /appV23FederatedInboxDefaults\(event\.target\.checked, draft\.capabilities\)/,
         'the explicit switch must preserve the named profile bits while toggling only the independent restriction');
-    assert.match(panel, /updateAppV23AgentPolicy\(selected\.agent_id, draft\)/,
+    assert.match(panel, /updateAppV23AgentPolicy\(selected\.agent_id, draft,\s*reviewQueueOnly \? selected\.enrollment_revision \?\? null : undefined\)/,
         'the switch must use the ordinary consensus policy save instead of a browser-only mutation');
-    assert.match(panel, /const initialRoute = accessControlRouteState\(window\.location\.hash\);[\s\S]*const requestedLocalAgentID = initialRoute\.tab === 'agents' \? initialRoute\.item : '';/,
+    assert.match(panel, /const initialRoute = accessControlRouteState\(window\.location\.hash\);[\s\S]*const requestedLocalAgentID = reviewID \?\? \(initialRoute\.tab === 'agents' \? initialRoute\.item : ''\);/,
         'an agent deep link must select the requested active principal through normalized route state');
     assert.match(panel, /v23-federated-inbox-label[\s\S]*scrollIntoView/,
         'an inbox deep link must bring the exact switch into view');
@@ -1448,7 +1517,11 @@ test('access-control bulk actions stay scoped and saves expose consensus progres
     assert.doesNotMatch(createPayload, /\b(role|clearance_level|domain_access|security_profile|capability_mask)\s*:/,
         'registration must carry identity metadata only, never unenforced access intent');
     assert.match(addAgent, /restricted pending Member/);
-    assert.match(addAgent, /open Access Controls to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction/,
+    assert.match(addAgent, /Registration does not approve access\./,
+        'agent creation must state that registration does not approve access');
+    assert.match(addAgent, /check the exact agent ID before approving it/,
+        'agent creation must direct the operator to exact-ID review');
+    assert.match(addAgent, /records the role, profile, clearance and home domain together when access is approved/,
         'agent creation must direct the operator to the atomic post-registration policy approval');
 });
 
@@ -1619,7 +1692,7 @@ test('federation ceremony controls expose accessible dialog, focus, and table se
     assert.match(appSource, /role=\$\{rendered \? 'button' : null\} tabindex=\$\{rendered \? '0' : '-1'\}/,
         'a failed QR render must not leave a dead keyboard button');
     assert.match(appSource, /role="dialog" aria-modal="true"/);
-    assert.match(appSource, /triggerRef\.current\.focus\(\)/);
+    assert.match(appSource, /triggerRef\.current\?\.focus\(\)/);
     assert.match(appSource, /for="fed-safety-code"/);
     assert.match(appSource, /role="alert">That doesn't match/);
     assert.match(appSource, /querySelector\('\.fed-step h2, \.fed-step h3, \.fed-compare h3'\)/);
@@ -1710,7 +1783,7 @@ test('bulk actions that do not fan out keep their own success message', () => {
     assert.match(runBulk, /else showToast\(okMsg\.replace\('%n', ids\.length\), 'success'\)/,
         'a bulk action with no per-id outcome must keep its own success message');
     assert.match(searchPage, /runBulk\(ids => bulkUpdateMemories\(ids, \{ domain: d \}\), `Moved %n memories to \$\{d\}`\)/);
-    assert.match(searchPage, /runBulk\(ids => bulkUpdateMemories\(ids, \{ addTags: \[t\] \}\), `Tagged %n memories "\$\{t\}"`\)/);
+    assert.match(searchPage, /runBulk\(ids => bulkUpdateMemories\(ids, \{ addTags: \[t\] \}\), null, t\)/);
 });
 
 test('settings does not force a full-page render every 100ms', () => {
@@ -1744,20 +1817,24 @@ test('embedding cutover happens before migration and controls expose accessible 
     assert.match(appSource, /Reranker \$\{rerankerOn \? 'on' : 'off'\}/);
 });
 
-test('contextual help flips below clipping-container top edges', () => {
-    const helpTip = appSource.slice(appSource.indexOf('function HelpTip('), appSource.indexOf('// SmartTooltipLayer'));
-    assert.match(helpTip, /popupRef/);
-    assert.match(helpTip, /getComputedStyle\(node\)/);
-    assert.match(helpTip, /auto\|scroll\|hidden\|clip/);
-    assert.match(helpTip, /popup\.getBoundingClientRect\(\)\.top < visibleTop \+ 8/);
-    assert.match(helpTip, /setBelow\(true\)/);
+test('contextual help escapes clipped rows and stays inside a narrow viewport', () => {
+    const source = appSource.slice(appSource.indexOf('function positionTip('), appSource.indexOf('function SmartTooltipLayer('));
+    const position = new Function('window', source + 'return positionTip;')({ innerWidth: 320, innerHeight: 500 });
+    assert.match(appSource, /\(dialog \|\| document\.body\)\.append\(popup\)/);
+    const popup = { style: {}, getBoundingClientRect: () => ({ width: 240, height: 80 }) };
+    for (const top of [4, 470]) {
+        position(popup, { dataset: {}, getBoundingClientRect: () =>
+            ({ top, bottom: top + 16, left: 298, right: 314, width: 16, height: 16 }) });
+        const y = parseFloat(popup.style.top);
+        const x = parseFloat(popup.style.left);
+        assert.ok(x >= 0 && x + 240 <= 320);
+        assert.ok(y >= 0 && y + 80 <= 500);
+        assert.ok(top === 4 ? y > top + 16 : y + 80 < top);
+    }
 });
 
 test('macOS tray focuses an existing CEREBRUM tab before opening a new one', () => {
-    const launch = traySource.slice(
-        traySource.indexOf('func applicationDidFinishLaunching'),
-        traySource.indexOf('// Clicking dock icon'),
-    );
+    const launch = traySource.match(/func applicationDidFinishLaunching[\s\S]+?\n    \}/)?.[0] || '';
     const reopen = traySource.match(/func applicationShouldHandleReopen[\s\S]+?\n    \}/)?.[0] || '';
     const open = traySource.match(/private func openDashboardOnce\(\)[\s\S]+?\n    \}/)?.[0] || '';
     assert.match(launch, /self\.openDashboard\(\)/,
@@ -1856,10 +1933,70 @@ test('macOS tray recovers an unresponsive daemon that owns the instance lock', (
         'the tray must not require Activity Monitor to clear an unresponsive installed daemon');
 });
 
-test('CEREBRUM waits beyond the daemon signing-drain budget before reporting restart failure', () => {
-    assert.match(appSource, /const restartDeadline = Date\.now\(\) \+ RESTART_WAIT_MS/,
-        'the browser deadline must outlast the three-minute signing drain plus teardown and startup');
-    assert.match(appSource, /while \(Date\.now\(\) < restartDeadline\)/);
+test('recovery timeouts retain visibility, readiness and watchdog diagnostics without message data', () => {
+    assert.match(atlasStartupSource, /export async function controlStatus\(path, timeoutMs = 1000\)/,
+        'native recovery and atlas observers must share the same bounded SSCP status reader');
+    assert.match(recoveryProfileSource, /PROFILE:heartbeat /);
+    assert.match(recoveryProfileSource, /document\.addEventListener\("visibilitychange"/,
+        'a hidden profiling window must report itself before animation frames stop');
+    assert.match(recoveryProfileSource, /title\.starts_with\("PROFILE:heartbeat "\)/,
+        'the instrumented shell must forward sanitized visibility heartbeats');
+    assert.match(recoveryOutageSource, /Timed out after " \+ last \+ ": " \+ JSON\.stringify\(snapshot\)/);
+    const snapshot = recoveryOutageSource.slice(
+        recoveryOutageSource.indexOf('diagnosticSnapshot = async'),
+        recoveryOutageSource.indexOf('measurements.scenario = scenario'),
+    );
+    for (const field of [
+        'phase',
+        'profileStates',
+        'heartbeat',
+        'lastMenu',
+        'childPids',
+        'initialReadyMs',
+        'restartReadyMs',
+        'restartedGenerationChanged',
+        'control',
+        'launches',
+    ]) {
+        assert.ok(snapshot.includes(field), `Dock-first timeout snapshot must include ${field}`);
+    }
+    assert.doesNotMatch(snapshot, /stderrTail|payload|message text|content/,
+        'timeout diagnostics must stay metadata-only');
+    assert.doesNotMatch(recoveryOutageSource, /Missing initial recovery observation/,
+        'a fast startup need not expose the transient starting screen before Explorer');
+    assert.match(recoveryOutageSource, /"-type",\s*"UDIF"/,
+        'the disk-full fallback must use a read/write image type supported by hdiutil');
+    assert.doesNotMatch(recoveryOutageSource, /"-type",\s*"UDRW"/);
+    assert.match(nativeShellWorkflowSource, /mktemp -d \/private\/tmp\/sage-outage\.XXXXXX/);
+    assert.match(nativeShellWorkflowSource, /recovery-profile\.mjs/,
+        'native CI must build a disposable instrumented recovery profile');
+    const scenarioBlock = nativeShellWorkflowSource.match(/scenarios=\(([\s\S]*?)\n\s*\)/)?.[1] || '';
+    assert.deepEqual(
+        scenarioBlock.trim().split(/\s+/).filter(Boolean),
+        [
+            'automatic',
+            'stop',
+            'exhaust',
+            'handoff',
+            'coordinated',
+            'dock-first',
+            'shell-first',
+            'stale-control',
+            'interrupted-startup',
+            'version-skew',
+            'incompatible',
+            'locked',
+            'draining',
+            'dashboard-delayed',
+            'real-locked',
+            'disk-full',
+        ],
+        'native CI must exercise the complete sixteen-scenario recovery matrix',
+    );
+    assert.match(nativeShellWorkflowSource, /node web\/testdata\/recovery-outage\.mjs/,
+        'native CI must run the recovery outage harness against the disposable app');
+    assert.match(nativeShellWorkflowSource, /trap 'rm -rf -- "\$\{outage_root\}"' EXIT/,
+        'the disposable recovery checkout must be cleaned up');
 });
 
 test('MRI uses one dense shared memory sample limit', () => {

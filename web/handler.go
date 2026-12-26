@@ -28,6 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
@@ -40,11 +41,6 @@ import (
 	"github.com/l33tdawg/sage/internal/vault"
 	"github.com/l33tdawg/sage/internal/voter"
 )
-
-// errDeprecatedNoFTS forces handleListMemories onto the keyword pool-scan path
-// for status=deprecated: deprecated rows are deliberately absent from the FTS
-// index, so an FTS MATCH can never serve that filter.
-var errDeprecatedNoFTS = errors.New("deprecated status uses keyword scan, not FTS")
 
 var errAppV23TaskAuthorizationUnavailable = errors.New(
 	"app-v23 task authorization state is unavailable",
@@ -257,7 +253,9 @@ type DashboardHandler struct {
 	// grant lookups walk the dotted-domain path (HasAccessOrAncestor)
 	// instead of doing exact-match (HasAccess). nil keeps pre-fork
 	// (v7.1.1-equivalent) semantics.
-	PostV8ForkFn func() bool
+	PostV8ForkFn           func() bool
+	TaskHandoffWriteAccess func(context.Context, string, *memory.MemoryRecord) (bool, error)
+
 	// PostV22ForNextTxFn is the off-consensus advisory accessor for app-v22
 	// federation-scope enforcement. nil preserves the historical evaluator.
 	PostV22ForNextTxFn func() bool
@@ -288,6 +286,9 @@ type DashboardHandler struct {
 	// reembed holds the state of the background re-embed job (server-side, decoupled
 	// from any request so it survives client disconnects). See embeddings_handler.go.
 	reembed reembedJob
+	// OnEmbeddingSpaceCounts receives a read-only snapshot from migration
+	// checks and from the end of each repair. Wire before starting workers.
+	OnEmbeddingSpaceCounts func(map[string]int)
 	// SetEmbeddingProvider persists the active vector space ("ollama" or
 	// "hash") in config.yaml; the node re-reads it after the controlled restart.
 	SetEmbeddingProvider func(provider string) error
@@ -333,6 +334,10 @@ type DashboardHandler struct {
 	// read, read+write, or read+write+modify member authority. Before activation
 	// historical role-derived group semantics remain byte-identical.
 	AppV26ActiveFn func() bool
+	// LineageChainID is the local consensus chain, not a federation peer
+	// or a caller-provided identifier.
+	LineageChainID string
+	AppV30ActiveFn func() bool
 	// GovernanceDomainFn returns the committed app-v20 chain authorization
 	// domain. Post-v20 dashboard governance fails closed when it is unavailable.
 	GovernanceDomainFn func() string
@@ -930,35 +935,27 @@ func isRemoteSignedAgentDashboardRoute(r *http.Request) bool {
 	}
 }
 
-func (h *DashboardHandler) isActiveRegisteredDashboardAgent(ctx context.Context, agentID string) bool {
-	agentStore, ok := h.store.(store.AgentStore)
-	if !ok || strings.TrimSpace(agentID) == "" {
+// currentLocalAgent checks consensus without materializing or repairing a SQL agent.
+func currentLocalAgent(reader *store.BadgerStore, agentID string) bool {
+	if reader == nil {
 		return false
 	}
-	if !h.appV23IsActive() {
-		agent, err := agentStore.GetAgent(ctx, agentID)
-		return err == nil && agent != nil &&
-			agent.Status == "active" && agent.RemovedAt == nil
-	}
-	if h.BadgerStore == nil {
-		return false
-	}
-	root, err := h.BadgerStore.GetAppV23Root()
+	root, err := reader.GetAppV23Root()
 	if err != nil || root == nil {
 		return false
 	}
-	wasRoot, err := h.BadgerStore.IsAppV23RootCredential(agentID)
+	wasRoot, err := reader.IsAppV23RootCredential(agentID)
 	if err != nil || wasRoot ||
 		agentID == root.PrincipalID || agentID == root.CredentialID {
 		return false
 	}
-	enrollment, err := h.BadgerStore.GetAppV23Enrollment(agentID)
+	enrollment, err := reader.GetAppV23Enrollment(agentID)
 	if err != nil || enrollment == nil || !enrollment.Active ||
 		enrollment.AgentID != agentID ||
 		enrollment.Profile == store.AppV23ProfileRoot {
 		return false
 	}
-	role, err := h.BadgerStore.GetAppV23Role(agentID)
+	role, err := reader.GetAppV23Role(agentID)
 	if err != nil || role == nil || role.AgentID != agentID {
 		return false
 	}
@@ -980,11 +977,28 @@ func (h *DashboardHandler) isActiveRegisteredDashboardAgent(ctx context.Context,
 	) != nil {
 		return false
 	}
-	registered, err := h.BadgerStore.GetRegisteredAgent(agentID)
+	registered, err := reader.GetRegisteredAgent(agentID)
 	if err != nil || registered == nil || registered.AgentID != agentID ||
 		registered.Role != role.Role ||
 		registered.Clearance != enrollment.Clearance ||
 		registered.Capabilities != enrollment.Capabilities {
+		return false
+	}
+
+	return true
+}
+
+func (h *DashboardHandler) isActiveRegisteredDashboardAgent(ctx context.Context, agentID string) bool {
+	agentStore, ok := h.store.(store.AgentStore)
+	if !ok || strings.TrimSpace(agentID) == "" {
+		return false
+	}
+	if !h.appV23IsActive() {
+		agent, err := agentStore.GetAgent(ctx, agentID)
+		return err == nil && agent != nil &&
+			agent.Status == "active" && agent.RemovedAt == nil
+	}
+	if !currentLocalAgent(h.BadgerStore, agentID) {
 		return false
 	}
 
@@ -1385,6 +1399,8 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			r.With(h.cerebrumOperatorGate, h.appV23ProjectionBroadReadGate).
 				Get("/v1/dashboard/memory/review-queue", h.handleReviewQueue)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/memory/{id}/judgements", h.handleMemoryJudgements)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/memory/{id}/lineage", h.handleMemoryLineage)
+			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/memory/{id}/read-preview", h.handleMemoryReadPreview)
 			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/memory/{id}/review", h.handleReviewDecision)
 			r.With(h.cerebrumOperatorGate).
 				Get("/v1/dashboard/memory/taint/evidence/config", h.handleGetTaintEvidenceConfig)
@@ -1435,6 +1451,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 			})
 
 			r.Delete("/v1/dashboard/memory/{id}", h.handleDeleteMemory)
+			r.Post("/v1/dashboard/memory/{id}/forget", h.handleDeleteMemory)
 			r.Patch("/v1/dashboard/memory/{id}", h.handleUpdateMemory)
 			r.Post("/v1/dashboard/memory/bulk", h.handleBulkUpdateMemories)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/events", h.SSE.ServeHTTP)
@@ -1483,10 +1500,16 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 
 			// Task backlog
 			r.With(h.dashboardTaskListAccessGate).Get("/v1/dashboard/tasks", h.handleGetTasks)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/tasks/{id}/ownership", h.handleTaskOwnership)
 			r.Post("/v1/dashboard/tasks", h.handleCreateTaskDashboard)
 			r.Put("/v1/dashboard/tasks/order", h.handleReorderTasksDashboard)
 			r.Put("/v1/dashboard/tasks/{id}/status", h.handleUpdateTaskStatusDashboard)
+			r.Put("/v1/dashboard/tasks/{id}/transition", h.handleReviewedTransition)
+			r.Put("/v1/dashboard/tasks/{id}/drop", h.handleReviewedDrop)
+			r.Put("/v1/dashboard/tasks/{id}/replace", h.handleReviewedReplacement)
 			r.Put("/v1/dashboard/tasks/{id}/assign", h.handleAssignTask)
+			r.Put("/v1/dashboard/tasks/{id}/handoff", func(w http.ResponseWriter, r *http.Request) { h.assignTask(w, r, reviewedAssignment) })
+			r.Post("/v1/dashboard/tasks/{id}/handoff-preview", func(w http.ResponseWriter, r *http.Request) { h.assignTask(w, r, previewAssignment) })
 			r.With(h.dashboardTaskNotificationAccessGate).
 				Get("/v1/dashboard/task-notifications", h.handleTaskNotifications)
 			r.With(h.dashboardTaskNotificationAccessGate).
@@ -1527,8 +1550,11 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 
 			// Pipeline — agent-to-agent message bus
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline", h.handlePipelineList)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/{id}/completion", h.handlePipelineCompletion)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/{id}/citations", h.handlePipelineCitations)
 			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/stats", h.handlePipelineStats)
-			r.Post("/v1/dashboard/pipeline/send", h.handlePipelineSend)
+			r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/pipeline/recipients", h.handleNoteRecipients)
+			r.With(h.cerebrumOperatorGate).Post("/v1/dashboard/pipeline/send", h.handlePipelineSend)
 
 			// Network agent management routes
 			h.RegisterNetworkRoutes(r)
@@ -2213,8 +2239,12 @@ func writeSealedDashboardResponse(w http.ResponseWriter, sealed *sealedDashboard
 	if status == 0 {
 		status = http.StatusOK
 	}
+	// Memory lists and review queues are JSON, including error responses.
+	// Pin the type here where the buffered bytes reach the browser.
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_, _ = w.Write(sealed.body.Bytes()) //nolint:gosec // server-built response
+	_, _ = w.Write(sealed.body.Bytes())
 }
 
 // sealAppV23DashboardSource briefly linearizes an already-built response
@@ -2255,7 +2285,7 @@ func (h *DashboardHandler) sealAppV23DashboardSource(
 // handleListMemories returns paginated, filterable memory list.
 func (h *DashboardHandler) handleListMemories(w http.ResponseWriter, r *http.Request) {
 	if !h.appV23IsActive() {
-		h.handleListMemoriesUnsealed(w, r)
+		h.handleListMemoriesUnsealed(w, r, "")
 		return
 	}
 
@@ -2283,7 +2313,7 @@ func (h *DashboardHandler) handleListMemories(w http.ResponseWriter, r *http.Req
 		}
 
 		sealed := newSealedDashboardResponse()
-		h.handleListMemoriesUnsealed(sealed, r)
+		h.handleListMemoriesUnsealed(sealed, r, source.cacheKey())
 		current, sealErr := h.sealAppV23DashboardSource(r.Context(), source)
 		if sealErr != nil {
 			if writeAppV23DashboardProjectionFailure(w, sealErr) {
@@ -2302,7 +2332,7 @@ func (h *DashboardHandler) handleListMemories(w http.ResponseWriter, r *http.Req
 		"memory list changed while it was being prepared; retry")
 }
 
-func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *http.Request) {
+func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *http.Request, revision string) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	if limit <= 0 || limit > 200 {
@@ -2354,7 +2384,7 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 	// applied on both paths.
 	var records []*memory.MemoryRecord
 	var total int
-	var nextCursor string
+	var nextCursor, searchOrder string
 	continuationRequired := false
 	observedHidden := 0
 	if qStr := strings.TrimSpace(q.Get("q")); qStr != "" {
@@ -2362,6 +2392,7 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 			DomainTag:        opts.DomainTag,
 			Provider:         opts.Provider,
 			StatusFilter:     opts.Status,
+			TextAuthor:       opts.SubmittingAgent,
 			TopK:             limit,
 			SubmittingAgents: opts.SubmittingAgents,
 			CreatedFrom:      opts.CreatedFrom,
@@ -2370,7 +2401,24 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 		if opts.Tag != "" {
 			qopts.Tags = []string{opts.Tag} // honor the tag filter on the FTS path too (the fallback already did)
 		}
-		if h.appV23IsActive() {
+		continuation := strings.TrimSpace(q.Get("cursor"))
+		var page appV23DashboardListCursor
+		var keywordPage bool
+		if revision != "" {
+			// Bind both orderings to the same snapshot the caller seals before
+			// publishing. A change to tags or access invalidates the old page.
+			key := appV23DashboardListQueryKey(opts)
+			page = appV23DashboardListCursor{Source: revision, Query: key + "|ranked=" + qStr}
+			if continuation != "" {
+				cursor, err := decodeAppV23DashboardListCursor(continuation)
+				keywordPage = cursor.Query == key+"|keyword="+strings.ToLower(qStr)
+				if err != nil || cursor.Source != revision || (!keywordPage && cursor.Query != page.Query) {
+					writeError(w, http.StatusBadRequest, "invalid or stale memory-search continuation")
+					return
+				}
+				page = cursor
+			}
+			qopts.TextPage = &store.RankedTextPage{Offset: page.RawOffset}
 			qopts.CandidateBatchFilter = func(
 				records []*memory.MemoryRecord,
 			) ([]*memory.MemoryRecord, error) {
@@ -2382,20 +2430,16 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 		}
 		var ftsRecs []*memory.MemoryRecord
 		var ferr error
-		if opts.Status == "deprecated" {
-			// Deprecated rows are deliberately absent from the FTS index
-			// (DeleteMemory drops them; BackfillFTS excludes them), so a MATCH
-			// can never serve status=deprecated - it would always return zero.
-			// Force the keyword pool-scan fallback below, which searches
-			// deprecated rows correctly on both encrypted and unencrypted nodes.
-			ferr = errDeprecatedNoFTS
-		} else {
+		// Deprecated rows are absent from the FTS index. Keep keyword
+		// continuations on their original ordering even if FTS is available.
+		useKeyword := opts.Status == "deprecated" || keywordPage
+		if !useKeyword {
 			ftsRecs, ferr = h.store.SearchByText(r.Context(), qStr, qopts)
 		}
 		if ferr != nil && writeAppV23DashboardProjectionFailure(w, ferr) {
 			return
 		}
-		if ferr == nil {
+		if !useKeyword && ferr == nil {
 			safeFTSRecs, projectionErr := h.filterAppV23BroadDashboardRecords(ftsRecs)
 			if projectionErr != nil {
 				if writeAppV23DashboardProjectionFailure(w, projectionErr) {
@@ -2404,20 +2448,27 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 				writeError(w, http.StatusInternalServerError, projectionErr.Error())
 				return
 			}
+			searchOrder = "relevance"
 			records, total = safeFTSRecs, len(safeFTSRecs)
-		} else if h.appV23IsActive() {
+			if qopts.TextPage != nil && qopts.TextPage.Next > 0 {
+				page.RawOffset = qopts.TextPage.Next
+				nextCursor = encodeAppV23DashboardListCursor(page)
+				continuationRequired = true
+			}
+		} else if revision != "" {
+			if continuation != "" && !keywordPage {
+				writeError(w, http.StatusServiceUnavailable, "ranked memory search unavailable; restart the search")
+				return
+			}
+			searchOrder = "newest"
+			if opts.Sort == "oldest" || opts.Sort == "confidence" {
+				searchOrder = opts.Sort
+			}
 			var keywordErr error
+			page.Query = appV23DashboardListQueryKey(opts) + "|keyword=" + strings.ToLower(qStr)
 			records, total, nextCursor, continuationRequired, observedHidden, keywordErr =
-				h.appV23CanonicalKeywordPage(
-					r.Context(), opts, strings.ToLower(qStr),
-					strings.TrimSpace(q.Get("cursor")),
-				)
+				h.appV23CanonicalKeywordPage(r.Context(), opts, strings.ToLower(qStr), page)
 			if keywordErr != nil {
-				if errors.Is(keywordErr, errAppV23DashboardListCursorInvalid) {
-					writeError(w, http.StatusBadRequest,
-						"invalid or stale memory-search continuation")
-					return
-				}
 				if writeAppV23DashboardProjectionFailure(w, keywordErr) {
 					return
 				}
@@ -2425,6 +2476,7 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 				return
 			}
 		} else {
+			searchOrder = "newest"
 			pool, _, perr := h.store.ListMemories(r.Context(), cerebrumListOptions(store.ListOptions{
 				DomainTag: opts.DomainTag, Tag: opts.Tag, Provider: opts.Provider,
 				Status: opts.Status, SubmittingAgent: opts.SubmittingAgent,
@@ -2497,6 +2549,9 @@ func (h *DashboardHandler) handleListMemoriesUnsealed(w http.ResponseWriter, r *
 		"total":    total,
 		"limit":    limit,
 		"offset":   offset,
+	}
+	if searchOrder != "" {
+		response["search_order"] = searchOrder
 	}
 	if nextCursor != "" {
 		response["next_cursor"] = nextCursor
@@ -2571,6 +2626,7 @@ func dashboardExportManifest() map[string]any {
 }
 
 func setDashboardExportHeaders(w http.ResponseWriter, contentLength int64) {
+	w.Header().Set("X-SAGE-Backup-Format", "origin-aware-v1")
 	filename := fmt.Sprintf("sage-backup-%s.jsonl", time.Now().Format("2006-01-02"))
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
@@ -2591,82 +2647,39 @@ func (h *DashboardHandler) handleExport(w http.ResponseWriter, r *http.Request) 
 		Sort:   "oldest",
 		Status: "active",
 	})
-	if h.appV23IsActive() {
-		if h.CanonicalProjectionMissingAllowedFn != nil {
-			writeAppV23DashboardProjectionFailure(
-				w,
-				appV23DashboardProjectionError(errors.New(
-					"a complete portable backup is unavailable on a state-sync subset projection",
-				)),
-			)
-			return
-		}
-		snapshot, contentLength, err := h.spoolAppV23CanonicalDashboardExport(
-			r.Context(), exportOpts,
+	canonical := h.appV23IsActive()
+	if canonical && h.CanonicalProjectionMissingAllowedFn != nil {
+		writeAppV23DashboardProjectionFailure(
+			w,
+			appV23DashboardProjectionError(errors.New(
+				"a complete portable backup is unavailable on a state-sync subset projection",
+			)),
 		)
-		if err != nil {
-			if writeAppV23DashboardProjectionFailure(w, err) {
-				return
-			}
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		defer func() {
-			_ = snapshot.Close()
-			_ = os.Remove(snapshot.Name())
-		}()
-
-		// These are deliberately the first response-header accesses. At this
-		// point the canonical snapshot is sealed and its exact byte length is
-		// known; concurrent SQL publication cannot change the response body.
-		setDashboardExportHeaders(w, contentLength)
-		_, _ = io.Copy(w, snapshot) // client disconnects cannot alter the sealed file
 		return
 	}
-
-	// Preserve the pre-v23 streaming behavior exactly. Historical nodes do not
-	// have the canonical disclosure envelope needed to build the v23 snapshot.
-	setDashboardExportHeaders(w, -1)
-
-	// Page through all records to avoid loading everything in memory at once.
-	const pageSize = 500
-	offset := 0
-	enc := json.NewEncoder(w)
-	exported := 0
-
-	for {
-		records, _, err := h.store.ListMemories(r.Context(), cerebrumListOptions(store.ListOptions{
-			Limit:  pageSize,
-			Offset: offset,
-			Sort:   "oldest",
-			Status: "active",
-		}))
-		if err != nil {
-			if exported == 0 {
-				writeError(w, http.StatusInternalServerError, err.Error())
-			}
+	snapshot, contentLength, err := h.spoolDashboardExport(
+		r.Context(), canonical, exportOpts,
+	)
+	if err != nil {
+		if writeAppV23DashboardProjectionFailure(w, err) {
 			return
 		}
-		if len(records) == 0 {
-			break
-		}
-
-		for _, rec := range records {
-			// Export record — strip embeddings (regenerated on import).
-			if err := enc.Encode(portableDashboardMemoryRecord(rec)); err != nil {
-				return // client disconnected
-			}
-			exported++
-		}
-
-		offset += len(records)
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
+	defer func() {
+		_ = snapshot.Close()
+		_ = os.Remove(snapshot.Name())
+	}()
 
-	// Keep an empty backup self-identifying. Without a manifest line, Import
-	// cannot distinguish an empty SAGE JSONL file from another empty format.
-	if exported == 0 {
-		_ = enc.Encode(dashboardExportManifest())
-	}
+	// These are deliberately the first response-header accesses. At this
+	// point the canonical snapshot is sealed and its exact byte length is
+	// known; concurrent SQL publication cannot change the response body.
+	setDashboardExportHeaders(w, contentLength)
+	// On macOS, sendfile can be denied even on an allowed loopback socket,
+	// leaving the client with only net/http's initial 512 bytes. Expose only
+	// Read so the sealed file streams through ordinary bounded reads instead.
+	_, _ = io.Copy(w, struct{ io.Reader }{snapshot})
 }
 
 // handleTimeline returns aggregated counts for the timeline bar.
@@ -3666,7 +3679,13 @@ func (h *DashboardHandler) handleDeleteMemory(w http.ResponseWriter, r *http.Req
 	if h.rejectInternalCerebrumMemory(w, r.Context(), id) {
 		return
 	}
-	if h.appV23IsActive() {
+	canonical := h.appV23IsActive()
+	// The explorer's reviewed action must never fall back to local deletion.
+	if r.Method == http.MethodPost && (!canonical || !h.matchesForgetReview(r, id)) {
+		writeError(w, http.StatusPreconditionFailed, "cannot verify reviewed memory")
+		return
+	}
+	if canonical {
 		actor, ok := h.requireAppV23ControlActor(w, r, true)
 		if !ok {
 			return
@@ -3693,15 +3712,15 @@ func (h *DashboardHandler) handleDeleteMemory(w http.ResponseWriter, r *http.Req
 			// never as proof that "nothing changed": a second click can otherwise
 			// open a duplicate challenge or make a board card appear to resurrect.
 			if isIndeterminateCommitError(err) {
-				if record, getErr := h.store.GetMemory(r.Context(), id); getErr == nil && record != nil && record.Status == memory.StatusDeprecated {
+				if record, getErr := h.store.GetMemory(r.Context(), id); getErr == nil && record != nil && record.MemoryID == id && record.Status == memory.StatusDeprecated {
 					if h.SSE != nil {
 						h.SSE.Broadcast(SSEEvent{Type: EventForget, MemoryID: id})
 					}
-					writeJSONResp(w, http.StatusOK, map[string]string{"status": "deprecated"})
+					writeJSONResp(w, http.StatusOK, map[string]string{"memory_id": id, "status": "deprecated"})
 					return
 				}
 				writeJSONResp(w, http.StatusAccepted, map[string]string{
-					"status":  "confirmation_pending",
+					"memory_id": id, "status": "confirmation_pending",
 					"message": "SAGE is still confirming this change. The board will refresh automatically.",
 				})
 				return
@@ -3724,7 +3743,7 @@ func (h *DashboardHandler) handleDeleteMemory(w http.ResponseWriter, r *http.Req
 				h.SSE.Broadcast(SSEEvent{Type: EventForget, MemoryID: id})
 			}
 		}
-		writeJSONResp(w, http.StatusOK, map[string]string{"status": status})
+		writeJSONResp(w, http.StatusOK, map[string]string{"memory_id": id, "status": status})
 		return
 	}
 	if err := h.store.DeleteMemory(r.Context(), id); err != nil {
@@ -3827,64 +3846,68 @@ func (h *DashboardHandler) handleBulkUpdateMemories(w http.ResponseWriter, r *ht
 		return
 	}
 
-	ctx := r.Context()
-	updated := 0
-	var firstErr error
-	firstErrStatus := http.StatusInternalServerError
-
-	for _, id := range body.IDs {
-		if record, err := h.store.GetMemory(ctx, id); err == nil && record != nil && isCerebrumInternalMemoryDomain(record.DomainTag) {
-			if firstErr == nil {
-				firstErr = fmt.Errorf("memory not found")
-				firstErrStatus = http.StatusNotFound
-			}
-			continue
+	db, ok := h.store.(store.OffchainStore)
+	if !ok {
+		writeError(w, http.StatusServiceUnavailable, "transactional metadata updates unavailable")
+		return
+	}
+	for i, tag := range body.AddTags {
+		body.AddTags[i] = strings.TrimSpace(tag)
+		if body.AddTags[i] == "" {
+			writeError(w, http.StatusBadRequest, "empty tag")
+			return
 		}
-		if body.Domain != "" {
-			if err := h.store.UpdateDomainTag(ctx, id, body.Domain); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-		}
-		if len(body.AddTags) > 0 {
-			existing, err := h.store.GetTags(ctx, id)
-			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-			tagSet := make(map[string]bool, len(existing)+len(body.AddTags))
-			for _, t := range existing {
-				tagSet[t] = true
-			}
-			for _, t := range body.AddTags {
-				tagSet[t] = true
-			}
-			merged := make([]string, 0, len(tagSet))
-			for t := range tagSet {
-				merged = append(merged, t)
-			}
-			if err := h.store.SetTags(ctx, id, merged); err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				continue
-			}
-		}
-		updated++
 	}
 
-	if firstErr != nil && updated == 0 {
-		writeError(w, firstErrStatus, firstErr.Error())
+	ctx := r.Context()
+	unavailable := errors.New("memory unavailable")
+	updated, unchanged := 0, 0
+	failed := make([]string, 0)
+	for _, id := range body.IDs {
+		changed := false
+		err := db.RunInTx(ctx, func(tx store.OffchainStore) error {
+			if locker, ok := tx.(interface {
+				LockMemoryForTagEdit(context.Context, string) error
+			}); ok {
+				if err := locker.LockMemoryForTagEdit(ctx, id); err != nil {
+					return err
+				}
+			}
+			m, err := tx.GetMemory(ctx, id)
+			if err != nil || m == nil || m.MemoryID != id || isCerebrumInternalMemoryDomain(m.DomainTag) ||
+				h.validateAppV23DashboardRecord(m) != nil {
+				return unavailable
+			}
+			if body.Domain != "" && body.Domain != m.DomainTag {
+				if updateErr := tx.UpdateDomainTag(ctx, id, body.Domain); updateErr != nil {
+					return updateErr
+				}
+				changed = true
+			}
+			added, err := store.InsertMemoryTags(ctx, tx, id, body.AddTags)
+			changed = changed || added
+			return err
+		})
+		if err != nil {
+			failed = append(failed, id)
+			continue
+		}
+		updated++
+		if !changed {
+			unchanged++
+		}
+	}
+	status := "updated"
+	if len(failed) > 0 {
+		status = "partial"
+	}
+	if updated == 0 {
+		writeError(w, http.StatusConflict, "no selected memories could be updated")
 		return
 	}
 	writeJSONResp(w, http.StatusOK, map[string]any{
-		"status":  "updated",
-		"updated": updated,
-		"total":   len(body.IDs),
+		"status": status, "updated": updated, "total": len(body.IDs),
+		"changed": updated - unchanged, "unchanged": unchanged, "failed_ids": failed,
 	})
 }
 
@@ -4013,14 +4036,55 @@ func (h *DashboardHandler) handleSetMemoryTags(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var body struct {
-		Tags []string `json:"tags"`
+		Tags         []string  `json:"tags"`
+		ExpectedTags *[]string `json:"expected_tags"`
+		ContentHash  string    `json:"content_hash"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if err := h.store.SetTags(r.Context(), id, body.Tags); err != nil {
+	ctx := r.Context()
+	if body.ExpectedTags != nil || body.ContentHash != "" {
+		db, ok := h.store.(store.OffchainStore)
+		if !ok || body.ExpectedTags == nil || body.Tags == nil || len(body.ContentHash) != 64 {
+			writeError(w, http.StatusBadRequest, "invalid conditional tag edit")
+			return
+		}
+		changed := errors.New("memory or tags changed")
+		err := db.RunInTx(ctx, func(tx store.OffchainStore) error {
+			if locker, ok := tx.(interface {
+				LockMemoryForTagEdit(context.Context, string) error
+			}); ok {
+				if err := locker.LockMemoryForTagEdit(ctx, id); err != nil {
+					return err
+				}
+			}
+			m, err := tx.GetMemory(ctx, id)
+			if err != nil || m == nil || m.Status != memory.StatusCommitted ||
+				isCerebrumInternalMemoryDomain(m.DomainTag) || hex.EncodeToString(m.ContentHash) != body.ContentHash ||
+				h.validateAppV23DashboardRecord(m) != nil {
+				return changed
+			}
+			current, err := tx.GetTags(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(current, *body.ExpectedTags) {
+				return changed
+			}
+			return tx.SetTags(ctx, id, body.Tags)
+		})
+		if errors.Is(err, changed) {
+			writeError(w, http.StatusConflict, changed.Error())
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not update tags")
+			return
+		}
+	} else if err := h.store.SetTags(ctx, id, body.Tags); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -4029,6 +4093,7 @@ func (h *DashboardHandler) handleSetMemoryTags(w http.ResponseWriter, r *http.Re
 
 // handleGetTasks returns tasks from the backlog. Use ?all=true for all statuses (Kanban board).
 func (h *DashboardHandler) handleGetTasks(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	r = r.WithContext(withAppV30TaskReadScope(r.Context()))
 	domain := r.URL.Query().Get("domain")
 	localCandidateValidation := false
@@ -4109,12 +4174,13 @@ func (h *DashboardHandler) handleGetTasks(w http.ResponseWriter, r *http.Request
 		return
 	}
 	type taskResult struct {
-		MemoryID        string  `json:"memory_id"`
-		Content         string  `json:"content"`
-		DomainTag       string  `json:"domain_tag"`
-		TaskStatus      string  `json:"task_status"`
-		ConfidenceScore float64 `json:"confidence_score"`
-		CreatedAt       string  `json:"created_at"`
+		MemoryID        string              `json:"memory_id"`
+		Content         string              `json:"content"`
+		DomainTag       string              `json:"domain_tag"`
+		TaskStatus      string              `json:"task_status"`
+		MemoryStatus    memory.MemoryStatus `json:"memory_status"`
+		ConfidenceScore float64             `json:"confidence_score"`
+		CreatedAt       string              `json:"created_at"`
 		// Authorship so the board can badge agent-authored vs human-created tasks
 		// and filter by author. Human-created tasks carry an empty provider.
 		Provider        string `json:"provider"`
@@ -4140,6 +4206,7 @@ func (h *DashboardHandler) handleGetTasks(w http.ResponseWriter, r *http.Request
 			Content:             t.Content,
 			DomainTag:           t.DomainTag,
 			TaskStatus:          string(t.TaskStatus),
+			MemoryStatus:        t.Status,
 			ConfidenceScore:     t.ConfidenceScore,
 			CreatedAt:           t.CreatedAt.Format("2006-01-02T15:04:05Z"),
 			Provider:            t.Provider,
@@ -4163,6 +4230,8 @@ func (h *DashboardHandler) handleReorderTasksDashboard(w http.ResponseWriter, r 
 	var body struct {
 		TaskStatus string   `json:"task_status"`
 		TaskIDs    []string `json:"task_ids"`
+		Expected   []string `json:"expected_ids"`
+		Slots      []string `json:"slot_ids"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -4174,18 +4243,28 @@ func (h *DashboardHandler) handleReorderTasksDashboard(w http.ResponseWriter, r 
 		writeError(w, http.StatusBadRequest, "task_status must be one of: planned, in_progress, done, dropped")
 		return
 	}
-	if len(body.TaskIDs) == 0 || len(body.TaskIDs) > 500 {
+	if body.Expected != nil || body.Slots != nil {
+		if body.TaskIDs != nil || len(body.Slots) < 2 || len(body.Slots) > 500 || len(body.Expected) != len(body.Slots) {
+			writeError(w, http.StatusBadRequest, "expected_ids and slot_ids must describe the same 2 to 500 cards")
+			return
+		}
+		if !h.reorderVisibleSlots(w, r, ts, body.Expected, body.Slots) {
+			return
+		}
+		body.TaskIDs = body.Slots
+	} else if len(body.TaskIDs) == 0 || len(body.TaskIDs) > 500 {
 		writeError(w, http.StatusBadRequest, "task_ids must contain between 1 and 500 cards")
 		return
-	}
-	orderStore, ok := h.store.(store.TaskBoardOrderStore)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "task ordering is not available on this datastore")
-		return
-	}
-	if err := orderStore.ReorderTasks(r.Context(), ts, body.TaskIDs); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	} else {
+		orderStore, ok := h.store.(store.TaskBoardOrderStore)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "task ordering is not available on this datastore")
+			return
+		}
+		if err := orderStore.ReorderTasks(r.Context(), ts, body.TaskIDs); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	if h.SSE != nil {
 		h.SSE.Broadcast(SSEEvent{Type: EventTask})
@@ -4303,6 +4382,20 @@ func (h *DashboardHandler) handleUpdateTaskStatusDashboard(w http.ResponseWriter
 // specific agent from the dashboard. Assigning is treated as handing the job to
 // that agent now, so the card moves to In Progress immediately.
 func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Request) {
+	h.assignTask(w, r, directAssignment)
+}
+
+type assignmentMode int
+
+const (
+	directAssignment assignmentMode = iota
+	reviewedAssignment
+	previewAssignment
+)
+
+func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, mode assignmentMode) {
+	reviewed := mode != directAssignment
+	w.Header().Set("Cache-Control", "no-store")
 	r = r.WithContext(withAppV30TaskReadScope(r.Context()))
 	// Assignment is a dashboard operator action. A caller presenting an agent
 	// identity cannot assign, reassign, or unassign work unless it is the exact
@@ -4319,14 +4412,48 @@ func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var body struct {
-		Assignee string `json:"assignee"`
+		Assignee  *string        `json:"assignee"`
+		Review    string         `json:"assignment_review"`
+		Access    string         `json:"reviewed_access"`
+		Recipient *noteRecipient `json:"reviewed_recipient"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	assignee := strings.TrimSpace(body.Assignee)
+	assignee := ""
+	if body.Assignee != nil {
+		assignee = strings.TrimSpace(*body.Assignee)
+	}
+	if (mode == previewAssignment && assignee == "") || (body.Access != "" && (mode != reviewedAssignment || assignee == "")) {
+		writeError(w, 400, "Choose an agent to review")
+		return
+	}
+	var task *memory.MemoryRecord
+	var err error
+	if reviewed {
+		if body.Assignee == nil || *body.Assignee != assignee || body.Review == "" || (assignee == "") != (body.Recipient == nil) {
+			writeError(w, 400, "review a task and choose an assignment")
+			return
+		}
+		task, err = h.store.GetMemory(r.Context(), id)
+		if err != nil || !h.visibleBoardCard(task, id) {
+			writeError(w, 404, "Task unavailable")
+			return
+		}
+		if body.Recipient != nil {
+			agents, e := h.noteRecipients(r.Context())
+			if e != nil {
+				writeError(w, 503, "Local agents unavailable")
+				return
+			}
+			if body.Recipient.ID != assignee || !slices.Contains(agents, *body.Recipient) {
+				writeError(w, 409, "Recipient changed. Review again.")
+				return
+			}
+		}
+	}
 	if assignee != "" {
 		if h.appV23IsRootIdentity(assignee) {
 			writeAppV23AccessError(w, http.StatusForbidden, "root_agent_surface_forbidden",
@@ -4338,15 +4465,33 @@ func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusNotImplemented, "task assignment is not available on this datastore")
 			return
 		}
-		agent, err := agentStore.GetAgent(r.Context(), assignee)
-		if err != nil || agent == nil || agent.Status != "active" || agent.RemovedAt != nil {
+		agent, agentErr := agentStore.GetAgent(r.Context(), assignee)
+		if agentErr != nil || agent == nil || agent.Status != "active" || agent.RemovedAt != nil {
 			writeError(w, http.StatusBadRequest, "choose an active registered agent")
 			return
 		}
-		task, err := h.store.GetMemory(r.Context(), id)
+		if !reviewed {
+			task, err = h.store.GetMemory(r.Context(), id)
+		}
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
+		}
+		if mode == previewAssignment || body.Access != "" {
+			reader, ok := h.store.(store.TaskOwnershipReader)
+			if !ok {
+				writeError(w, 503, "Task history unavailable")
+				return
+			}
+			snapshot, e := reader.ReadTaskOwnership(r.Context(), task)
+			if e != nil || snapshot == nil {
+				writeError(w, 503, "Task history unavailable")
+				return
+			}
+			if snapshot.OpenTaskReview(task) != body.Review || snapshot.Assignee == assignee {
+				writeError(w, 409, "Task changed. Review again.")
+				return
+			}
 		}
 		allowed, definitive := h.agentTaskRecordReadDecision(
 			r.Context(), assignee, task,
@@ -4357,7 +4502,37 @@ func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if !allowed {
+			if mode == previewAssignment {
+				writeJSONResp(w, 200, map[string]string{"access": "no_read"})
+				return
+			}
 			writeError(w, http.StatusForbidden, "that agent does not have permission to read this task")
+			return
+		}
+	}
+	if mode == previewAssignment || body.Access != "" {
+		access := "legacy"
+		if h.appV23IsActive() {
+			if h.TaskHandoffWriteAccess == nil {
+				writeError(w, 503, "Task access unavailable")
+				return
+			}
+			write, e := h.TaskHandoffWriteAccess(r.Context(), assignee, task)
+			if e != nil {
+				writeError(w, 503, "Task access unavailable")
+				return
+			}
+			access = "read_only"
+			if write {
+				access = "read_write"
+			}
+		}
+		if mode == previewAssignment {
+			writeJSONResp(w, 200, map[string]string{"access": access})
+			return
+		}
+		if access != body.Access {
+			writeError(w, 409, "Task access changed. Review again.")
 			return
 		}
 	}
@@ -4366,19 +4541,42 @@ func (h *DashboardHandler) handleAssignTask(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusNotImplemented, "task assignment notifications are not available on this datastore")
 		return
 	}
-	result, err := assignmentStore.AssignTaskAndNotify(r.Context(), id, assignee)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
+	var result *store.TaskAssignmentResult
+	var sequence int64
+	if reviewed {
+		db, ok := h.store.(store.OffchainStore)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "reviewed assignments unavailable")
+			return
+		}
+		result, sequence, err = store.AssignReviewedTask(r.Context(), db, task, body.Review, assignee)
+		if errors.Is(err, store.ErrTaskReviewChanged) || errors.Is(err, store.ErrMemoryNotFound) {
+			writeError(w, 409, "Task changed. Review again.")
+			return
+		}
+		if err != nil {
+			writeError(w, 503, "Assignment not confirmed")
+			return
+		}
+	} else {
+		result, err = assignmentStore.AssignTaskAndNotify(r.Context(), id, assignee)
+		if err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 	}
 	if h.SSE != nil {
 		h.SSE.Broadcast(SSEEvent{Type: EventTask, MemoryID: id})
 	}
-	writeJSONResp(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"memory_id": id, "assignee": assignee, "task_status": result.TaskStatus,
 		"assignment_version": result.AssignmentVersion, "changed": result.Changed,
 		"notification_created": result.NotificationCreated,
-	})
+	}
+	if reviewed {
+		response["sequence"] = strconv.FormatInt(sequence, 10)
+	}
+	writeJSONResp(w, 200, response)
 }
 
 type taskClassificationReader interface {
@@ -4472,6 +4670,31 @@ func (h *DashboardHandler) agentTaskReadDecision(ctx context.Context, agentID, m
 	return allowed, true
 }
 
+// Evaluate only inside the canonical record's read snapshot.
+func localRecordReadPolicy(reader *store.BadgerStore, canonical *store.MemoryDisclosureState, record *memory.MemoryRecord, agentID string, at time.Time) (bool, error) {
+	domain := record.DomainTag
+	if canonical.DomainRecorded {
+		domain = canonical.Domain
+	}
+	if domainErr := store.ValidateAppV23DomainName(domain); domainErr != nil {
+		return false, fmt.Errorf("%w: invalid canonical memory domain: %w",
+			store.ErrMemoryProjectionQuarantined, domainErr)
+	}
+	author := record.SubmittingAgent
+	if canonical.AuthorRecorded {
+		author = canonical.Author
+	}
+	decision, policyErr := appv23disclosure.Evaluate(
+		reader, agentID,
+		appv23disclosure.Record{
+			SubmittingAgent: author,
+			Domain:          domain,
+			Classification:  canonical.Classification,
+		}, at,
+	)
+	return decision.Allowed, policyErr
+}
+
 func (h *DashboardHandler) agentTaskRecordReadDecision(
 	ctx context.Context,
 	agentID string,
@@ -4493,27 +4716,7 @@ func (h *DashboardHandler) agentTaskRecordReadDecision(
 	_, disposition, policyAllowed, err := h.BadgerStore.ClassifyMemoryProjectionForRead(
 		task, scope.taint,
 		func(reader *store.BadgerStore, canonical *store.MemoryDisclosureState) (bool, error) {
-			domain := task.DomainTag
-			if canonical.DomainRecorded {
-				domain = canonical.Domain
-			}
-			if domainErr := store.ValidateAppV23DomainName(domain); domainErr != nil {
-				return false, fmt.Errorf("%w: invalid canonical task domain: %w",
-					store.ErrMemoryProjectionQuarantined, domainErr)
-			}
-			author := task.SubmittingAgent
-			if canonical.AuthorRecorded {
-				author = canonical.Author
-			}
-			decision, policyErr := appv23disclosure.Evaluate(
-				reader, agentID,
-				appv23disclosure.Record{
-					SubmittingAgent: author,
-					Domain:          domain,
-					Classification:  canonical.Classification,
-				}, scope.at,
-			)
-			return decision.Allowed, policyErr
+			return localRecordReadPolicy(reader, canonical, task, agentID, scope.at)
 		},
 	)
 	if err != nil {
@@ -4838,14 +5041,17 @@ func (h *DashboardHandler) handleCreateTaskDashboard(w http.ResponseWriter, r *h
 			if writeSignerNotSentIfHeld(w, err) {
 				return
 			}
-			writeError(w, http.StatusBadGateway, "the network did not confirm this task; nothing was added: "+err.Error())
+			if isIndeterminateCommitError(err) {
+				writeUnconfirmedTask(w, http.StatusBadGateway, "task_commit_unconfirmed", rec)
+				return
+			}
+			writeJSONResp(w, http.StatusBadGateway, map[string]string{"code": "task_not_created", "error": "The task was not created: " + err.Error()})
 			return
 		}
 		if appV23Actor != nil {
 			author, authorErr := h.BadgerStore.GetMemoryAuthor(memoryID)
 			if authorErr != nil || author != appV23Actor.ID {
-				writeAppV23AccessError(w, http.StatusServiceUnavailable, "task_author_unconfirmed",
-					"The task commit response was ambiguous; CEREBRUM could not verify the current credential as author.")
+				writeUnconfirmedTask(w, http.StatusServiceUnavailable, "task_author_unconfirmed", rec)
 				return
 			}
 		}
@@ -4871,9 +5077,10 @@ func (h *DashboardHandler) handleCreateTaskDashboard(w http.ResponseWriter, r *h
 	}
 
 	writeJSONResp(w, http.StatusCreated, map[string]string{
-		"memory_id":   memoryID,
-		"task_status": "planned",
-		"domain":      body.Domain,
+		"submitting_agent": rec.SubmittingAgent,
+		"memory_id":        memoryID,
+		"task_status":      "planned",
+		"domain":           body.Domain,
 	})
 }
 
@@ -5247,7 +5454,12 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 		})
 	}
 
-	cometClient := &http.Client{Timeout: 2 * time.Second}
+	cometClient := &http.Client{
+		Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	type cometVal struct {
 		Address string `json:"address"`
 		PubKey  struct {
@@ -5261,47 +5473,76 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 	// loop, count and total_voting_power silently truncate past 100 validators.
 	// Bounded to 50 pages (5000 validators) so a misbehaving RPC can't loop us.
 	var collected []cometVal
-	total := -1
+	var total int
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		fail("invalid validator query")
+		return
+	}
+	height := query.Get("height")
+	if query.Has("height") {
+		n, err := strconv.ParseInt(height, 10, 64)
+		if len(query["height"]) != 1 || err != nil || n < 1 || strconv.FormatInt(n, 10) != height {
+			fail("invalid validator height")
+			return
+		}
+	}
 	for page := 1; page <= 50; page++ {
-		url := cometRPC + "/validators?per_page=100&page=" + strconv.Itoa(page)
-		req, _ := http.NewRequestWithContext(r.Context(), "GET", url, nil)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, cometRPC+"/validators", nil)
+		if err != nil {
+			fail("invalid validator endpoint")
+			return
+		}
+		params := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}
+		if height != "" {
+			// A block may commit between pages. Never combine different sets.
+			params.Set("height", height)
+		}
+		req.URL.RawQuery = params.Encode()
 		resp, err := cometClient.Do(req)
 		if err != nil {
-			if page == 1 {
-				fail(err.Error())
-				return
-			}
-			break // earlier pages already gave us partial data; better than none
+			fail("validator page unavailable")
+			return
 		}
 		var payload struct {
 			Result struct {
 				Validators []cometVal `json:"validators"`
 				Total      string     `json:"total"`
+				Height     string     `json:"block_height"`
 			} `json:"result"`
 		}
 		decErr := json.NewDecoder(resp.Body).Decode(&payload)
 		resp.Body.Close()
-		if decErr != nil {
-			if page == 1 {
-				fail(decErr.Error())
-				return
+		result := payload.Result
+		size, err := strconv.Atoi(result.Total)
+		if resp.StatusCode != http.StatusOK || decErr != nil || err != nil || size < 1 || size > 5000 {
+			fail("invalid validator page")
+			return
+		}
+		if page == 1 {
+			total = size
+			if height == "" {
+				height = result.Height
 			}
-			break
-		}
-		if total < 0 {
-			if t, perr := strconv.Atoi(payload.Result.Total); perr == nil {
-				total = t
+			if total > 100 || height != "" {
+				n, err := strconv.ParseInt(height, 10, 64)
+				if err != nil || n < 1 || strconv.FormatInt(n, 10) != height {
+					fail("invalid validator height")
+					return
+				}
 			}
 		}
-		if len(payload.Result.Validators) == 0 {
-			break
+		if result.Height != height || size != total || len(result.Validators) != min(100, total-len(collected)) {
+			fail("inconsistent validator set")
+			return
 		}
-		collected = append(collected, payload.Result.Validators...)
-		if total >= 0 && len(collected) >= total {
+		collected = append(collected, result.Validators...)
+		if len(collected) == total {
 			break
 		}
 	}
 
+	seen := make(map[string]bool, len(collected))
 	var totalVP int64
 	validators := make([]map[string]any, 0, len(collected))
 	for _, v := range collected {
@@ -5310,22 +5551,28 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 			fail("validator set contains an invalid Ed25519 public key")
 			return
 		}
-		if vp, perr := strconv.ParseInt(v.VotingPower, 10, 64); perr == nil {
-			totalVP += vp
+		id := auth.PublicKeyToAgentID(ed25519.PublicKey(pubKeyBytes))
+		vp, err := strconv.ParseInt(v.VotingPower, 10, 64)
+		if seen[id] || err != nil || vp <= 0 || vp > cmttypes.MaxTotalVotingPower-totalVP {
+			fail("duplicate validator or invalid voting power")
+			return
 		}
+		seen[id] = true
+		totalVP += vp
 		validators = append(validators, map[string]any{
 			"address": v.Address,
 			// Scope governance and vote transactions identify a validator by
 			// lowercase hex(Ed25519 public key), not by CometBFT's 20-byte
 			// address and not necessarily by the local dashboard agent ID.
-			"agent_id":          auth.PublicKeyToAgentID(ed25519.PublicKey(pubKeyBytes)),
+			"agent_id":          id,
 			"pub_key":           v.PubKey,
-			"voting_power":      v.VotingPower,
+			"voting_power":      strconv.FormatInt(vp, 10),
 			"proposer_priority": v.ProposerPriority,
 		})
 	}
 
 	writeJSONResp(w, http.StatusOK, map[string]any{
+		"block_height":       height,
 		"count":              len(validators),
 		"total_voting_power": strconv.FormatInt(totalVP, 10),
 		"validators":         validators,
@@ -5395,19 +5642,12 @@ func (h *DashboardHandler) handleSaveBootInstructions(w http.ResponseWriter, r *
 	writeJSONResp(w, http.StatusOK, map[string]any{"ok": true, "instructions": body.Instructions})
 }
 
-// handleGetRecallSettings returns the current recall tuning parameters.
-func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *http.Request) {
-	if h.prefStore == nil {
-		writeError(w, http.StatusNotImplemented, "preferences not available")
-		return
-	}
+type recallDefaults struct {
+	TopK          int `json:"top_k"`
+	MinConfidence int `json:"min_confidence"`
+}
 
-	prefs, err := h.prefStore.GetAllPreferences(r.Context())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
+func readRecallDefaults(prefs map[string]string) recallDefaults {
 	topK := 5
 	if v, ok := prefs["recall_top_k"]; ok {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -5425,6 +5665,24 @@ func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *htt
 		}
 	}
 
+	return recallDefaults{topK, confidence}
+}
+
+// handleGetRecallSettings returns the current recall tuning parameters.
+func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *http.Request) {
+	if h.prefStore == nil {
+		writeError(w, http.StatusNotImplemented, "preferences not available")
+		return
+	}
+
+	prefs, err := h.prefStore.GetAllPreferences(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	values := readRecallDefaults(prefs)
+	topK, confidence := values.TopK, values.MinConfidence
 	writeJSONResp(w, http.StatusOK, map[string]any{
 		"top_k":          topK,
 		"min_confidence": confidence,
@@ -5439,10 +5697,7 @@ func (h *DashboardHandler) handleGetRecallSettings(w http.ResponseWriter, r *htt
 //
 // The floor is a hard filter applied before ranking, so it cannot be compensated
 // for by a better query: a tier below it is simply unreachable by recall while
-// remaining visible to a tag or list lookup. The default exists precisely to
-// avoid that — web/handler.go sets 70 with the comment "catches observations
-// (0.80+) and inferences (0.60+), not just facts" — so a value above a tier was
-// chosen against the grain of the data and should say so where it is set.
+// remaining visible to a tag or list lookup.
 func recallFloorTierWarning(percent int) string {
 	floor := float64(percent) / 100.0
 	var hidden []string
@@ -5460,7 +5715,7 @@ func recallFloorTierWarning(percent int) string {
 	}
 	return "This floor hides " + strings.Join(hidden, ", ") +
 		": recall will not return them however well they match, though a tag or list lookup still will. " +
-		"The default is 70, which keeps every tier reachable."
+		"The default is 70, which excludes 0.60 inferences. Use 60 or lower to include that score."
 }
 
 // handleSaveRecallSettings saves recall tuning parameters.
@@ -5471,8 +5726,8 @@ func (h *DashboardHandler) handleSaveRecallSettings(w http.ResponseWriter, r *ht
 	}
 
 	var body struct {
-		TopK          int `json:"top_k"`
-		MinConfidence int `json:"min_confidence"`
+		recallDefaults
+		Expected *recallDefaults `json:"expected"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -5499,12 +5754,38 @@ func (h *DashboardHandler) handleSaveRecallSettings(w http.ResponseWriter, r *ht
 		body.MinConfidence = 100
 	}
 
-	if err := h.prefStore.SetPreference(r.Context(), "recall_top_k", strconv.Itoa(body.TopK)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	db, ok := h.prefStore.(store.OffchainStore)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "transactional preferences unavailable")
 		return
 	}
-	if err := h.prefStore.SetPreference(r.Context(), "recall_min_confidence", strconv.Itoa(body.MinConfidence)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	ctx := r.Context()
+	stale := errors.New("recall defaults changed")
+	err := db.RunInTx(ctx, func(tx store.OffchainStore) error {
+		ps, ok := tx.(PreferencesStore)
+		if !ok {
+			return errors.New("preferences unavailable")
+		}
+		if body.Expected != nil {
+			prefs, err := ps.GetAllPreferences(ctx)
+			if err != nil {
+				return err
+			}
+			if readRecallDefaults(prefs) != *body.Expected {
+				return stale
+			}
+		}
+		if err := ps.SetPreference(ctx, "recall_top_k", strconv.Itoa(body.TopK)); err != nil {
+			return err
+		}
+		return ps.SetPreference(ctx, "recall_min_confidence", strconv.Itoa(body.MinConfidence))
+	})
+	if errors.Is(err, stale) {
+		writeError(w, http.StatusConflict, stale.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not save recall defaults")
 		return
 	}
 

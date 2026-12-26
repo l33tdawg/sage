@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -204,9 +205,29 @@ func TestAppV23RejectPendingRegistrationHidesProjectionButPreservesChainIdentity
 		return false
 	}
 	require.True(t, contains(list(), pendingID), "fresh pending registration must enter review")
+	// The same endpoints also support normal edits and deactivation. A
+	// pending review cannot silently become either on a concurrent approval.
+	for _, tc := range []struct{ method, id, query string }{
+		{http.MethodDelete, fixture.agentID, "pending_revision=1"},
+		{http.MethodPut, fixture.agentID, "pending_revision=1"},
+		{http.MethodDelete, pendingID, "pending_revision=1"},
+		{http.MethodDelete, pendingID, "pending_revision=0&force=true"},
+		{http.MethodPut, pendingID, "pending_revision=0&pending_revision=0"},
+	} {
+		req := appV23AccessRequest(t, tc.method, "/agents/"+tc.id+"?"+tc.query, "id", tc.id, map[string]any{"role": "member", "profile": "standard", "clearance": 1})
+		rec := httptest.NewRecorder()
+		handler := h.handleRemoveAgent(sqlStore)
+		if tc.method == http.MethodPut {
+			handler = h.handleAppV23AgentPolicy()
+		}
+		handler.ServeHTTP(rec, appV23AccessAs(req, fixture.rootID))
+		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), "registration_changed")
+	}
+	require.True(t, contains(list(), pendingID))
 
 	removeReq := appV23AccessRequest(
-		t, http.MethodDelete, "/agents/"+pendingID, "id", pendingID, nil,
+		t, http.MethodDelete, "/agents/"+pendingID+"?pending_revision=0", "id", pendingID, nil,
 	)
 	removeReq = appV23AccessAs(removeReq, fixture.rootID)
 	removeRec := httptest.NewRecorder()
@@ -1031,6 +1052,35 @@ func TestAppV23RootCannotBeTargetedByTaskPipelineOrDomainReassignment(t *testing
 	h.handleReassignDomainOwnership(sqlStore).ServeHTTP(reassignRec, reassignReq)
 	require.Equal(t, http.StatusForbidden, reassignRec.Code, reassignRec.Body.String())
 	assert.Contains(t, reassignRec.Body.String(), "root_agent_surface_forbidden")
+}
+
+func TestAppV26DomainTransferReview(t *testing.T) {
+	f := newAppV23AccessFixture(t)
+	require.NoError(t, f.badger.RegisterDomain("review-scope", f.rootID, "", 2))
+	db, err := store.NewSQLiteStore(context.Background(), filepath.Join(t.TempDir(), "sage.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	for _, id := range []string{f.agentID, strings.Repeat("ab", 32)} {
+		require.NoError(t, db.CreateAgent(context.Background(), &store.AgentEntry{AgentID: id, Name: id[:10], Status: "active", Role: "member"}))
+	}
+	h := appV23AccessTestHandler(f, "", nil)
+	h.store = db
+	h.AppV26ActiveFn = func() bool { return true }
+	router := chi.NewRouter()
+	h.RegisterNetworkRoutes(router)
+	get := func(actor string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/dashboard/network/domain-transfer-review?domain=review-scope", nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, appV23AccessAs(r, actor))
+		return w
+	}
+	require.Equal(t, http.StatusForbidden, get(strings.Repeat("ab", 32)).Code)
+	w := get(f.rootID)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	require.JSONEq(t, fmt.Sprintf(`{"domain":"review-scope","owner":{"id":%q,"name":"CEREBRUM Root"},"targets":[{"id":%q,"name":%q}]}`, f.rootID, f.agentID, f.agentID[:10]), w.Body.String())
+	h.ValidatorCountFn = func() int { return 2 }
+	require.Equal(t, http.StatusConflict, get(f.rootID).Code)
 }
 
 func TestAppV26RootCanTransferCurrentlyRootOwnedDomainToActiveLocalAgent(t *testing.T) {

@@ -3,6 +3,8 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -24,6 +26,13 @@ type pauseContractDriver struct {
 	publish      []string
 	subscribe    []string
 	syncErr      error
+}
+
+func (d *pauseContractDriver) LocalAgentTopicRule(_ context.Context, policy *store.PeerRBACPolicy, topic string) (*federation.AgentTopicRule, error) {
+	if policy.RemoteChainID != d.policy.RemoteChainID || topic != "tii.notes" {
+		return nil, errors.New("unavailable")
+	}
+	return &federation.AgentTopicRule{Owner: "owner", MaxClassification: 0, Revision: 3, Exclusions: []string{"tii.private"}}, nil
 }
 
 func (d *pauseContractDriver) ResolvePeerOperatorAgentID(context.Context, string) (string, error) {
@@ -142,6 +151,45 @@ func TestClonePeerPermissionsSanitizesStaleWriteAndCanonicalizesCopy(t *testing.
 	}}, permissions)
 }
 
+func TestShareableDomainCatalogueCountsOnlyVerifiedVisibleCopies(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	ctx := t.Context()
+	f.handler.LineageChainID = "local"
+	const domain = "copy-test"
+	for _, origin := range []string{"first", "second", "invalid", "hidden", "missing"} {
+		digest := sha256.Sum256([]byte("sync1|peer|" + origin))
+		id := hex.EncodeToString(digest[:])
+		binding := store.SyncOrigin{LocalMemoryID: id, DomainTag: domain, OriginChainID: "peer", OriginMemoryID: origin, Outcome: store.SyncOutcomeAdmitted}
+		if origin != "missing" {
+			insertTestTask(t, f.sql, id, domain, "codex")
+			publishAppV23DashboardRecord(t, f.sql, f.badger, id, uint8(store.ClearancePublic), true)
+			m, err := f.sql.GetMemory(ctx, id)
+			require.NoError(t, err)
+			binding.ContentHash = hex.EncodeToString(m.ContentHash)
+			if origin == "invalid" {
+				binding.OriginMemoryID = "wrong-id"
+			}
+			if origin == "hidden" {
+				require.NoError(t, f.badger.SetMemoryDomain(id, "different"))
+			}
+		}
+		require.NoError(t, f.sql.RecordSyncOrigin(ctx, binding))
+	}
+	// Cold dashboard reads intentionally omit aggregates during the audit.
+	_, err := f.handler.appV23ProjectionAudit(ctx, false)
+	require.NoError(t, err)
+	domains, err := f.handler.federationShareableDomains(ctx)
+	require.NoError(t, err)
+	for _, row := range domains {
+		if row.Domain == domain {
+			require.Equal(t, 3, row.MemoryCount)
+			require.Equal(t, []federationDomainCopySource{{ChainID: "peer", MemoryCount: 2}}, row.CopySources)
+			return
+		}
+	}
+	t.Fatal("missing test domain")
+}
+
 func TestShareableDomainCatalogueKeepsCopiedFromAfterConnectionRemoval(t *testing.T) {
 	ctx := context.Background()
 	ss, err := store.NewSQLiteStore(ctx, filepath.Join(t.TempDir(), "copy-source.db"))
@@ -205,14 +253,32 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 		h.Federation = driver
 		return h, ss, bs
 	}
-	request := func(h *DashboardHandler) *httptest.ResponseRecorder {
-		body := bytes.NewBufferString(`{"permissions":[{"domain":"tii.work","copy":true}]}`)
+	version := func(h *DashboardHandler) string {
+		req := withFederationChain(httptest.NewRequest(http.MethodGet,
+			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions?live=0", nil), "chain-peer")
+		markLocalCEREBRUM(h, req)
+		rr := httptest.NewRecorder()
+		h.handleFedPermissionsGet(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var response struct {
+			Version string `json:"sharing_version"`
+		}
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &response))
+		require.NotEmpty(t, response.Version)
+		return response.Version
+	}
+	put := func(h *DashboardHandler, expected, permissions string) *httptest.ResponseRecorder {
+		body := bytes.NewBufferString(`{"expected_version":"` + expected + `","permissions":` + permissions + `}`)
 		req := withFederationChain(httptest.NewRequest(http.MethodPut,
 			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions", body), "chain-peer")
 		markLocalCEREBRUM(h, req)
 		rr := httptest.NewRecorder()
 		h.handleFedPermissionsPut(rr, req)
 		return rr
+	}
+	const grant = `[{"domain":"tii.work","copy":true}]`
+	request := func(h *DashboardHandler) *httptest.ResponseRecorder {
+		return put(h, version(h), grant)
 	}
 	basePolicy := func() *store.PeerRBACPolicy {
 		return &store.PeerRBACPolicy{
@@ -221,6 +287,26 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 			PolicyVersion: federation.SyncPolicyVersionPeerRBAC,
 		}
 	}
+
+	t.Run("an older editor cannot restore revoked sharing", func(t *testing.T) {
+		driver := &pauseContractDriver{policy: basePolicy(), subscribe: []string{"peer.offered"}}
+		h, _, _ := setup(t, driver)
+		require.Equal(t, http.StatusPreconditionRequired, put(h, "", grant).Code)
+		require.Equal(t, http.StatusOK, request(h).Code)
+		reviewed := version(h)
+		require.Equal(t, http.StatusBadRequest, put(h, reviewed, "null").Code)
+		revoked := put(h, reviewed, "[]")
+		require.Equal(t, http.StatusOK, revoked.Code)
+		require.Contains(t, revoked.Body.String(), version(h))
+		require.Equal(t, http.StatusPreconditionFailed, put(h, reviewed, grant).Code)
+		require.Empty(t, driver.policy.Domains)
+		require.Empty(t, driver.publish)
+		require.Equal(t, []string{"peer.offered"}, driver.subscribe)
+		require.Equal(t, 2, driver.replaceCalls)
+		current := version(h)
+		driver.policy.PolicyEpoch = "new-pairing"
+		require.Equal(t, http.StatusPreconditionFailed, put(h, current, grant).Code)
+	})
 
 	t.Run("missing copy alignment leaves RBAC unchanged", func(t *testing.T) {
 		driver := &policyOnlyContractDriver{policy: basePolicy()}
@@ -244,12 +330,7 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 	t.Run("synthetic revision zero policy is persisted before alignment", func(t *testing.T) {
 		driver := &pauseContractDriver{policy: basePolicy(), subscribe: []string{"peer.offered"}}
 		h, _, _ := setup(t, driver)
-		body := bytes.NewBufferString(`{"permissions":[]}`)
-		req := withFederationChain(httptest.NewRequest(http.MethodPut,
-			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions", body), "chain-peer")
-		markLocalCEREBRUM(h, req)
-		rr := httptest.NewRecorder()
-		h.handleFedPermissionsPut(rr, req)
+		rr := put(h, version(h), "[]")
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 		require.Equal(t, 1, driver.replaceCalls, "a synthesized deny-all policy is not a durable stored revision")
 		require.Equal(t, int64(1), driver.policy.Revision)
@@ -265,7 +346,9 @@ func TestFederationPermissionSavePreflightsAndReportsCopyAlignment(t *testing.T)
 		require.Equal(t, 1, driver.replaceCalls)
 		require.Equal(t, []store.PeerRBACDomainPermission{{Domain: "tii.work", Read: true, Copy: true}}, driver.policy.Domains)
 		require.Contains(t, rr.Body.String(), "Permissions were saved")
-		require.Contains(t, rr.Body.String(), "Retry Save what I share")
+		require.Contains(t, rr.Body.String(), "Retry copy delivery")
+		require.Contains(t, rr.Body.String(), version(h))
+		require.Contains(t, rr.Body.String(), `"copy_alignment_pending":true`)
 
 		getReq := withFederationChain(httptest.NewRequest(http.MethodGet,
 			"http://localhost/v1/dashboard/federation/connections/chain-peer/permissions", nil), "chain-peer")
@@ -321,11 +404,20 @@ func TestFederationPauseEndpointPreservesPolicyAndReportsBothDirections(t *testi
 	require.True(t, driver.policy.Paused)
 	require.Equal(t, []store.PeerRBACDomainPermission{{Domain: "tii", Read: true, Copy: true}}, driver.policy.Domains)
 	var pauseBody struct {
+		Version     string                           `json:"sharing_version"`
+		Opposite    string                           `json:"opposite_pause_version"`
 		Paused      bool                             `json:"paused"`
 		Permissions []store.PeerRBACDomainPermission `json:"permissions"`
 	}
 	require.NoError(t, json.NewDecoder(pauseRR.Body).Decode(&pauseBody))
 	require.True(t, pauseBody.Paused)
+	agreement := h.findAgreement("chain-peer")
+	require.Equal(t, sharingVersion(agreement, driver.policy), pauseBody.Version)
+	before := *driver.policy
+	before.Paused = false
+	require.Equal(t, sharingVersion(agreement, &before), pauseBody.Opposite)
+	before.Revision++
+	require.NotEqual(t, sharingVersion(agreement, &before), pauseBody.Opposite)
 	require.Len(t, pauseBody.Permissions, 1)
 
 	permissionsReq := withFederationChain(httptest.NewRequest(http.MethodGet,
@@ -357,6 +449,34 @@ func TestFederationPauseEndpointPreservesPolicyAndReportsBothDirections(t *testi
 	require.NoError(t, json.NewDecoder(localOnlyRR.Body).Decode(&localOnlyBody))
 	require.True(t, localOnlyBody.LocalPaused)
 	require.False(t, localOnlyBody.RemoteKnown)
+	require.NotContains(t, localOnlyRR.Body.String(), "local_agent_review")
+	localOnlyReq.Header.Set("X-SAGE-Local-Topic", "tii%2Enotes")
+	review := httptest.NewRecorder()
+	h.handleFedPermissionsGet(review, localOnlyReq)
+	require.Equal(t, http.StatusOK, review.Code)
+	require.Equal(t, "no-store", review.Header().Get("Cache-Control"))
+	var result map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(review.Body.Bytes(), &result))
+	require.JSONEq(t, `{"operator":"peer-agent","topic":"tii.notes","rule":{"owner_agent_id":"owner","max_classification":0,"revision":3}}`, string(result["local_agent_review"]))
+	require.JSONEq(t, "true", string(result["local_paused"]))
+	localOnlyReq.Header.Set("X-SAGE-Review-Owner", "different")
+	mismatch := httptest.NewRecorder()
+	h.handleFedPermissionsGet(mismatch, localOnlyReq)
+	require.Equal(t, http.StatusConflict, mismatch.Code)
+	require.NotContains(t, mismatch.Body.String(), "tii.private")
+	require.NoError(t, bs.RegisterDomain("tii", "owner", "", 1))
+	h.NodeOperatorAgentID = "owner"
+	localOnlyReq.Header.Set("X-SAGE-Review-Owner", "owner")
+	scope := httptest.NewRecorder()
+	h.handleFedPermissionsGet(scope, localOnlyReq)
+	require.Equal(t, http.StatusOK, scope.Code, scope.Body.String())
+	require.NoError(t, json.Unmarshal(scope.Body.Bytes(), &result))
+	require.JSONEq(t, `{"operator":"peer-agent","topic":"tii.notes","rule":{"owner_agent_id":"owner","max_classification":0,"revision":3},"owned_topics":["tii"],"exclusions":["tii.private"]}`, string(result["local_agent_review"]))
+	permissionsReq.Header.Set("X-SAGE-Local-Topic", "tii.notes")
+	liveReview := httptest.NewRecorder()
+	h.handleFedPermissionsGet(liveReview, permissionsReq)
+	require.Equal(t, http.StatusBadRequest, liveReview.Code)
+	require.Equal(t, 1, driver.statusCalls, "topic review must never dial the peer")
 
 	resumeReq := withFederationChain(httptest.NewRequest(http.MethodPut,
 		"http://localhost/v1/dashboard/federation/connections/chain-peer/pause",

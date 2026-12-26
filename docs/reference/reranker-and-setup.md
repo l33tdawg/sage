@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.8. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v12.0.0-beta.4. Cite file:line when behavior is non-obvious. -->
 
 # SAGE Local Engines and First-Run Setup Reference (v11)
 
@@ -36,30 +36,33 @@ A single per-node preference flag (`onboarding_done`) drives the first-run wizar
 The dashboard shows the wizard until this is set, and only on an empty brain, so
 upgrades of lived-in nodes never see it; Settings > Maintenance offers a
 "run setup again" entry that ignores the flag (`web/onboarding_handler.go:8-11`).
-Routes are registered at `web/handler.go:417-418`.
+Routes are registered at `web/handler.go:1469-1470`.
 
 ### `GET /v1/dashboard/settings/onboarding`
 
 Reports whether onboarding has been completed or dismissed (`handleGetOnboarding`,
 `web/onboarding_handler.go:15`).
 
-**Response** (HTTP 200): `{"done": true}`
+**Response** (HTTP 200): `{"done": false}` on a fresh node or `{"done": true}`
+after the wizard is completed or dismissed.
 
 When the node has no preference store there is nowhere to remember a dismissal, so
 the handler reports `done: true` rather than nag on every load
-(`web/onboarding_handler.go:16-24`).
+(`web/onboarding_handler.go:16-21`). When a preference store exists but its state
+cannot be read, the handler returns HTTP 503 instead of falsely reporting that
+first-run onboarding is complete.
 
 ### `POST /v1/dashboard/settings/onboarding`
 
 Marks onboarding done (any close of the wizard) or un-done. Idempotent
-(`handleSaveOnboarding`, `web/onboarding_handler.go:29`).
+(`handleSaveOnboarding`, `web/onboarding_handler.go:33`).
 
 **Request:** `{"done": true}`
 **Response** (HTTP 200): `{"done": true}`
 
-Persists `onboarding_done` as `"1"` / `"0"` (`web/onboarding_handler.go:42-48`).
+Persists `onboarding_done` as `"1"` / `"0"` (`web/onboarding_handler.go:46-52`).
 Returns HTTP 501 when the node has no preference store
-(`web/onboarding_handler.go:38-40`).
+(`web/onboarding_handler.go:42-44`).
 
 ### Browser wizard flow
 
@@ -69,8 +72,8 @@ surfaces, not a second implementation of their security logic:
 1. choose **Start my own SAGE** or **Join an existing SAGE network**;
 2. configure semantic memory;
 3. connect an AI tool;
-4. keep the SAGE private (the default) or continue to the existing Federation
-   page for file-sharing-style trust and RBAC;
+4. skip sharing setup (the default) or show a shortcut to the existing
+   Federation page on the final step. Neither choice changes existing access;
 5. inspect real encryption/recovery status and open `SynapticLedger` when setup or
    backup is needed.
 
@@ -117,11 +120,22 @@ forgotten content recallable again. An export with no active memories contains o
 a versioned format marker, allowing Import to explain truthfully that there is
 nothing to restore instead of guessing another JSONL format. The export is readable
 plaintext even when the source Synaptic Ledger is encrypted, so CEREBRUM always shows the shared privacy
-confirmation before downloading and labels the file unencrypted. The file recreates
-memory content, domains, types, and selected memory metadata through Import's Preview
-→ Confirm flow. Imported records receive new IDs, re-enter consensus as proposed
-records, and bind a freshly computed SHA-256 content hash to the bytes actually
-imported (`web/handler.go`, `web/import.go`).
+confirmation before downloading and labels the file unencrypted.
+
+For `source: "sage-backup"` the preview includes a `restore` object with
+`facts`, `inferences` and `observations` counts across all records to submit.
+They sum to `total`. The `tasks_as_observations` count is a subset of observations,
+not an additional category. Facts and inferences keep their type. Tasks and
+other entries become observations; no board ownership, pickup or handoff is
+recreated. A malformed JSON record in a recognized backup stops the preview
+rather than offering a partial restore (`web/import.go`, `tryParseSAGEBackup`).
+
+On app-v23 and later the importing actor submits new records to the original
+domains, subject to current write permissions. Original authorship and votes
+do not transfer. Records receive new IDs, re-enter consensus as proposals, and
+bind a freshly computed SHA-256 content hash to the imported bytes. A receipt
+can show pending votes; check the original domain in the active inventory
+before retrying (`web/import.go`, `handleImportPreview` and `runImport`).
 
 This is intentionally described as a **memory backup**, not a complete node backup.
 It does not contain trusted connections, synchronization groups, RBAC grants, AI-tool
@@ -134,11 +148,11 @@ in both Settings → Maintenance and the Import page.
 
 Two per-node preferences tune the recall path the MCP `sage_turn` / `sage_recall`
 tools read: `recall_top_k` and `recall_min_confidence`. Routes at
-`web/handler.go:411-412`.
+`web/handler.go:1463-1464`.
 
 ### `GET /v1/dashboard/settings/recall`
 
-Returns the current values (`handleGetRecallSettings`, `web/handler.go:5401-5447`).
+Returns the current values (`handleGetRecallSettings`, `web/handler.go:5672`).
 
 **Response** (HTTP 200): `{"top_k": 5, "min_confidence": 70}`
 
@@ -154,12 +168,19 @@ to inspect lower-confidence results within the same authorization scope
 
 ### `POST /v1/dashboard/settings/recall`
 
-Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5469-5522`).
+Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5722`).
 
 **Request:** `{"top_k": 10, "min_confidence": 75}`
 **Response** (HTTP 200): `{"ok": true, "top_k": 10, "min_confidence": 75}`
 
-**v11 clamp bounds** (`web/handler.go:2491-2505`):
+Both responses also include `warning`: an empty string when no standard score
+is excluded, otherwise a description of the scores below the minimum.
+For a conditional save, include `"expected": {"top_k": 5, "min_confidence": 70}`
+with the two values last read. The node checks the pair and writes both settings
+in one transaction. A mismatch returns HTTP 409 without changing either value.
+Omitting `expected` preserves unconditional saves for older clients.
+
+**Clamp bounds** (`web/handler.go`, `handleSaveRecallSettings`):
 
 | Field | Min | Max | Why |
 |-------|-----|-----|-----|
@@ -194,7 +215,7 @@ browser tab must not be able to drive them.
 ### `GET /v1/dashboard/embeddings/status`
 
 Reports the active embedder, migration counts, and managed-Ollama setup state
-(`handleEmbeddingsStatus`, `web/embeddings_handler.go`):
+(`handleEmbeddingsStatus`, `web/embeddings_handler.go:80`):
 
 ```json
 {
@@ -227,8 +248,11 @@ Reports the active embedder, migration counts, and managed-Ollama setup state
 `ollama_running` is a live `/api/tags` probe, not a pid check. `model_available`
 requires a real embedding probe through the Ollama API and a 768-dimensional vector,
 so the UI does not declare setup complete merely because `/api/tags` listed a model.
-`need_reembed` counts every active row outside the Ollama vector space (including
-explicit `hash` provenance and legacy blank provenance), not only missing vectors.
+`on_hash` includes the default `hash` stamp and custom dimensions such as
+`hash:64`. This count is for display. Recall still matches the exact vector
+space. `need_reembed` counts active rows outside the target space, including
+hash vectors and legacy blank provenance. Skipped and errored rows have
+separate counts.
 
 ### `POST /v1/dashboard/embeddings/provider`
 
@@ -268,6 +292,107 @@ embedding (`internal/ollamad/ollamad.go`). Unlike the runtime archive, the model
 pulled by Ollama tag through Ollama's registry protocol; SAGE verifies the runtime
 asset itself, but delegates model integrity/storage semantics to Ollama.
 
+### Offline pack provisioning (v12)
+
+`internal/offlinepack` and `sage-gui models provision-offline` stage the same
+managed runtimes and pinned weights from local files without making network
+requests:
+
+```sh
+sage-gui models provision-offline --dir /Volumes/SAGE-Offline-Pack
+```
+
+The v12 macOS pack uses the Apple Silicon `arm64` pinned Ollama runtime archive,
+the `arm64` pinned llama.cpp archive, `nomic-embed-text.gguf` (274,290,656 bytes,
+SHA-256 `970aa74c…`), and `bge-reranker-v2-m3-Q8_0.gguf` (635,676,416 bytes,
+SHA-256 `a43c7c9b…`). Explicit `--ollama-runtime`, `--embedding-model`,
+`--reranker-runtime`, and `--reranker-model` flags are available instead.
+
+The native shell can run this without a terminal. Put those four files in
+`<SAGE_HOME>/offline-pack` (normally `~/.sage/offline-pack`). Before the first
+daemon launch, the shell runs the bundled daemon's
+`models provision-offline --dir <SAGE_HOME>/offline-pack` command and writes
+`<SAGE_HOME>/offline-pack.installed` with a file fingerprint only after success.
+Subsequent launches skip an unchanged pack; changing the pack retries
+provisioning. A matching marker is also skipped only while the installed
+managed binary paths, Ollama blob and manifest, and pinned model sizes are
+intact; deleting or truncating an installed output retries the local-pack
+install and replaces an unusable runtime binary. A failure is logged to
+`logs/sage.log` and SAGE still launches in hash mode so the node is not bricked
+by a bad pack.
+
+On macOS, the app menu also offers **Install Offline Model Pack…**. The native
+folder picker records the selected absolute folder in
+`<SAGE_HOME>/offline-pack.path` without copying the large files. After the user
+restarts SAGE from **Settings → Maintenance**, or starts a stopped node, both the
+daemon startup path and the native shell resolve that folder (the fixed
+`offline-pack` directory takes precedence when both exist) and verify the four
+pinned artifacts before installing anything. The selected folder is never
+modified.
+
+All four paths are validated before any mutation, the SAGE instance lock must be
+free, and every artifact is verified against its pinned size and SHA-256 before
+installation. The embedding import starts a private ephemeral loopback Ollama
+server against the managed model directory, runs local `ollama create`, verifies a
+768-dimensional embedding, and stops that server again. The reranker model is
+copied to an adjacent temporary file and atomically renamed only after full
+verification. No download path is invoked.
+
+To turn the four exact files for the host architecture into a transferable pack,
+run:
+
+```sh
+scripts/package-macos-offline-pack.sh v12.0.0-rc.1 /path/to/four-artifacts /path/to/output
+```
+
+The v12 builder supports Apple Silicon `arm64` only and rejects `x86_64` or a
+non-arm64 host. It rejects missing or extra source files, builds `sage-gui` from
+the current checkout unless `SAGE_GUI_BIN` is supplied, and runs the production
+offline provisioning path with network sinkholes before writing anything. The
+output is `SAGE-Offline-Model-Pack-v<version>-macOS-arm64.tar.gz` plus an outer
+`.sha256`. The archive contains one top-level folder with the four pinned files,
+`MANIFEST.json`, and inner `SHA256SUMS`; extracting that folder and selecting it
+from **Install Offline Model Pack…** uses the same normal provisioning path.
+Packaging never downloads artifacts and verifies the host architecture through
+`models provision-offline`. Intel Macs and Apple Silicon Macs below macOS 26
+remain on v11; v12 does not build or accept the retired `x86_64` pack.
+
+The builder and distribution verifier share
+`scripts/macos-offline-pack-pins.json`, which records the exact four artifact
+names, byte sizes, and SHA-256 values for both `arm64` and `x86_64`.
+`scripts/offline-pack-pins.test.mjs` keeps those values aligned with the Go
+provisioning constants. To verify a transferred archive before use, without
+extracting it:
+
+```sh
+scripts/verify-macos-offline-pack.sh v12.0.0-rc.1 arm64 \
+  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-arm64.tar.gz
+```
+
+The v12 verifier accepts `arm64` only and rejects `x86_64`. It checks the
+adjacent outer `.sha256` first, then reads the `.tar.gz`
+as a stream. It rejects unsafe paths, AppleDouble metadata, links, and duplicate,
+nested, missing, or unexpected members; verifies the inner `SHA256SUMS`; checks
+the manifest version, architecture, and exact file list; and compares all four
+artifacts with the shared pins. Verification does not execute the archived
+binaries.
+
+After provisioning, Smart memory and Reranker setup in the app see the installed
+engine and model, start the managed loopback runtimes, and skip both downloads.
+When an explicit plain-HTTP loopback URL is configured for Ollama embeddings or
+the `llamacpp` reranker, the managed sidecar binds/adopts that URL's port instead
+of the default `11434` or `8082`; switching Smart memory on persists the exact
+managed manager URL. This lets isolated profiles coexist with other local model
+services. `scripts/native-shell-macos-offline-smoke.sh` accepts
+`SAGE_OFFLINE_PACK_DIR` to exercise this complete path under the macOS Seatbelt
+offline profile.
+The offline pack is not embedded in the DMG yet, and the menu picker has not
+been qualified on an installed signed app, so v12/09 still requires packaging
+and installed UI acceptance, signed installed arm64 acceptance, and
+kernel-level WebKit egress containment. The harness attributes WebKit XPC
+services through LaunchServices and periodically samples their internet
+sockets alongside the shell, daemon and managed models.
+
 ### Streaming protocol
 
 `install-ollama` and `pull-model` both stream `text/plain` lines:
@@ -292,7 +417,7 @@ The optional cross-encoder reranker refines the top-K after hybrid recall
 (BM25 + vector via RRF). It is off by default and off-consensus. These endpoints
 configure a **bring-your-own** reranker endpoint; the **managed sidecar** flow
 (section 5) drives the same store hot-swap but downloads the engine itself.
-Routes at `web/handler.go:413-416`. The reranker is hot-swapped LIVE on the recall
+Routes at `web/handler.go:1465-1466`. The reranker is hot-swapped LIVE on the recall
 path via `SetReranker` (no restart) and persisted to preferences so it survives a
 restart independent of the `SAGE_RERANK_*` env vars (`web/handler_reranker.go:63-65`).
 
@@ -393,7 +518,7 @@ means the feature is unavailable on this node and every endpoint returns
 > not treated as an incompatibility, so a good install is never blocked on an ambiguous signal.
 
 **Auth:** these routes carry `authMiddleware` **plus** a strict same-origin gate
-(`wizardSecurityGate`, `web/handler.go:1891-1904`, `web/handler.go:764`). Because setup
+(`wizardSecurityGate`, `web/handler.go:1915`, `web/handler.go:1449-1450`). Because setup
 downloads and `chmod`s a binary and spawns `llama-server` as a subprocess, the same
 gate the ChatGPT / federation / network-join wizards use rejects any request whose
 `Origin` / `Sec-Fetch-Site` is not local, independent of cookie or session state - a
@@ -494,7 +619,7 @@ downloads the pinned OpenAI `tunnel-client` if needed, writes the profile, start
 the client in the background, and surfaces the final connector URL. Routes are
 registered by `RegisterChatGPTTunnelRoutes` (`web/chatgpt_tunnel_handler.go:30-35`)
 inside the same `wizardSecurityGate` group as the ChatGPT wizard
-(`web/handler.go:1891-1904`).
+(`web/handler.go:1915`).
 
 **Auth:** these routes carry dashboard auth plus the strict same-origin wizard gate.
 They download a binary and spawn a subprocess, so a cross-origin browser tab must
@@ -525,6 +650,11 @@ its generated files live (`handleChatGPTTunnelStatus`,
   "mcp_command": "\"/Applications/SAGE.app/Contents/MacOS/sage-gui\" mcp"
 }
 ```
+
+The example above shows the v11 bundle path. The v12 production bundle keeps the
+same MCP command shape but moves the daemon leaf to
+`/Applications/SAGE.app/Contents/Resources/binaries/sage-gui`; SAGE derives the
+command from the running executable rather than hardcoding either layout.
 
 `running` is a live health probe, not a pid-only check. `ui_url` deliberately uses
 `127.0.0.1:8081`, so it does not collide with SAGE's dashboard on port 8080.
@@ -610,7 +740,7 @@ runs locally; nothing leaves the machine.
   (sidestepping path traversal) and materializes only intra-archive symlinks whose
   target is a regular file from the same archive, needed for the dylib soname chain
   (`install.go:210-300`).
-- **Rosetta correctness:** an amd64 SAGE binary translated by Rosetta on Apple Silicon
+- **Rosetta correctness (v11 bridge/preview only):** an amd64 SAGE binary translated by Rosetta on Apple Silicon
   fetches the **native arm64** engine (the child process is separate and the arm64
   build is the one with Metal), via `effectiveArch()`
   (`internal/rerankd/install_arch_darwin.go:14`).
@@ -619,8 +749,8 @@ runs locally; nothing leaves the machine.
 
 Node restarts happen via `syscall.Exec`, which orphans (not kills) a spawned child.
 So on boot SAGE **adopts** a healthy sidecar instead of double-spawning it: liveness
-is a real `/v1/rerank` **probe** of the port (`Probe`, `rerankd.go:241-247`), and
-`Start` returns the existing URL when the probe passes (`rerankd.go:257-259`). The
+is a real `/v1/rerank` **probe** of the port (`Probe`, `rerankd.go:250-261`), and
+`Start` returns the existing URL when the probe passes (`rerankd.go:262-353`). The
 sidecar binds `127.0.0.1:8082` by default (`DefaultPort`, `rerankd.go:39-42`). `Stop`
 kills our own child if we spawned it, otherwise it reads the pidfile from a previous
 incarnation and **verifies the pid is still `llama-server`** before signaling, so a
@@ -663,11 +793,11 @@ produced its vector - distinct from `provider`, which is the submitting agent's 
 identity (`internal/memory/model.go:65-68`). The default legacy-compatible spaces are
 `ollama` (`nomic-embed-text`, 768 dimensions) and `hash` (768 dimensions); other
 model/dimension combinations use `provider:model:dimension` (or
-`provider:dimension`) via `embedding.SpaceID` (`internal/embedding/provider.go:53`).
+`provider:dimension`) via `embedding.SpaceID` (`internal/embedding/provider.go:92`).
 Empty string means no/unknown vector. The dashboard migration selects every row whose
 stamp differs from the target, while `QueryOptions.VectorProvider` makes vector reads
-admit only the exact active stamp (`internal/store/store.go:74-77`,
-`internal/store/sqlite.go:1378-1393`).
+admit only the exact active stamp (`internal/store/store.go:107-110`,
+`internal/store/sqlite.go:2192-2194`).
 
 **Why it is stamped at insert (v11 fix):** the off-chain record is stamped at insert
 time via `SupplementaryData.EmbeddingProvider` (`internal/memory/model.go:119-123`).
@@ -681,7 +811,7 @@ would forever count it as "needs re-embed" even though its vector is already sem
   records the exact `SpaceID`; `""` is reserved for a provider outage/no vector. The successful submit response reports
   `embedding_provider`, or `embedding_queued=true` when automatic repair is needed.
 - **Where it is applied:** on the submit and co-commit paths
-  (`api/rest/memory_handler.go:402-460`, `api/rest/cocommit_handler.go:88-211`).
+  (`api/rest/memory_handler.go:1519`, `api/rest/cocommit_handler.go:242`).
 - **Direct-ingest paths:** CEREBRUM task creation and imports stamp vectors with
   the same semantic-provider rule, while pipeline auto-journals generate and
   stamp their vector before the off-chain insert. These paths do not traverse
@@ -689,11 +819,11 @@ would forever count it as "needs re-embed" even though its vector is already sem
   Settings repair count grow again after a successful repair
   (`web/handler.go`, `web/import.go`, `api/rest/pipe_handler.go`).
 - **Where it is persisted:** `SQLiteStore.InsertMemory` writes the
-  `embedding_provider` column (`internal/store/sqlite.go:1011-1053`). The upsert uses
+  `embedding_provider` column (`internal/store/sqlite.go:1721-1762`). The upsert uses
   `COALESCE(NULLIF(excluded.embedding_provider, ''), memories.embedding_provider)`
-  (`sqlite.go:1047`) so a re-insert that omits the stamp never clobbers an existing one.
+  (`sqlite.go:1757`) so a re-insert that omits the stamp never clobbers an existing one.
   The column is added by an idempotent migration with a supporting index
-  (`sqlite.go:692-695`). PostgreSQL uses the same exact-space filter and repair
+  (`sqlite.go:1374-1381`). PostgreSQL uses the same exact-space filter and repair
   operations. Pre-v11.7.4 pgvector rows remain deliberately unstamped because
   older REST clients could supply an arbitrary vector; amid's lifecycle repair
   regenerates them through the active provider instead of guessing and risking
@@ -701,8 +831,8 @@ would forever count it as "needs re-embed" even though its vector is already sem
 
 The same column carries the re-embed lifecycle states the embeddings-setup flow uses:
 `''` (no vector), `'skipped'` (undecryptable under the current vault, hidden from
-views), and `'error'` (`internal/store/sqlite.go:1213-1229`). The provider-targeted
-backfill (`sqlite.go:1152-1178`, `web/embeddings_handler.go:435-608`) is node-local
+views), and `'error'` (`internal/store/sqlite.go:1965-1985`). The provider-targeted
+backfill (`sqlite.go:1913-1924`, `web/embeddings_handler.go:503`) is node-local
 and off-consensus. A lifecycle-owned provider watchdog retries it after late startup
 or transient outages; for the on-chain lifecycle a record
 moves through (submit -> proposed -> committed / deprecated) see

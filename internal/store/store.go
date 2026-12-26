@@ -80,10 +80,24 @@ type EpochScore struct {
 	NormalizedWeight float64 `json:"normalized_weight"`
 }
 
+// RankedTextPage is internal dashboard paging state. Offset counts raw
+// ranked candidates; Next is zero at exhaustion. Never reuse it across queries.
+type RankedTextPage struct {
+	Offset int
+	Next   int
+}
+
 // QueryOptions defines parameters for similarity queries.
 type QueryOptions struct {
-	DomainTag string `json:"domain_tag,omitempty"`
-	Provider  string `json:"provider,omitempty"`
+	// Direct peer lookups must not offer another network's synchronized
+	// copies, including admissions still awaiting reconciliation.
+	LocalOriginalsOnly bool `json:"-"`
+	// Dashboard-only SearchByText controls. The exact author filter is
+	// additional to (never a replacement for) the caller's visibility scope.
+	TextAuthor string          `json:"-"`
+	TextPage   *RankedTextPage `json:"-"`
+	DomainTag  string          `json:"domain_tag,omitempty"`
+	Provider   string          `json:"provider,omitempty"`
 	// ExcludeDomainPrefixes hides implementation-owned namespaces from
 	// presentation-layer queries without deleting or deprecating their records.
 	// It is intentionally opt-in: consensus, audit, backup, and ordinary REST/MCP

@@ -1,4 +1,4 @@
-<!-- Reference index reconciled for SAGE v11.26.8. Core REST, MCP, concepts, Python SDK, federation/brain graph, reranker, and environment references are current-facing for v11. -->
+<!-- Reference index reconciled for SAGE v12.0.0-beta.4. The current candidate retains the v11 API and app-v30 automatic upgrade ceiling. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -224,7 +224,7 @@ are recorded here because agents may have cached them.
   `sage_message_replies`, or `sage_message_history(folder="outbox")` for the
   untruncated text.
 
-## Related docs (reconciled through v11.26.8)
+## Related docs (reconciled through v12.0.0-beta.4)
 
 These were stale earlier in v8 and have now been reconciled against the code. Where any of them still disagrees with this reference, this reference wins.
 

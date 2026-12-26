@@ -366,7 +366,11 @@ func mergeAppV23Holders(base, additional []string, limit int) ([]string, bool) {
 }
 
 func (app *SageApp) appV23Actor(agentID string) (*store.AppV23RootState, *store.AppV23LocalEnrollment, *store.AppV23RoleState, error) {
-	root, err := app.badgerStore.GetAppV23Root()
+	return localPolicyActor(app.badgerStore, agentID)
+}
+
+func localPolicyActor(reader *store.BadgerStore, agentID string) (*store.AppV23RootState, *store.AppV23LocalEnrollment, *store.AppV23RoleState, error) {
+	root, err := reader.GetAppV23Root()
 	if err != nil || root == nil {
 		return nil, nil, nil, errors.New("app-v23 root state is unavailable")
 	}
@@ -374,7 +378,7 @@ func (app *SageApp) appV23Actor(agentID string) (*store.AppV23RootState, *store.
 	if agentID == root.CredentialID {
 		policyID = root.PrincipalID
 	} else {
-		wasRoot, markerErr := app.badgerStore.IsAppV23RootCredential(agentID)
+		wasRoot, markerErr := reader.IsAppV23RootCredential(agentID)
 		if markerErr != nil {
 			return nil, nil, nil, markerErr
 		}
@@ -384,14 +388,14 @@ func (app *SageApp) appV23Actor(agentID string) (*store.AppV23RootState, *store.
 			return root, nil, nil, store.ErrAppV23NeedsApproval
 		}
 	}
-	enrollment, err := app.badgerStore.GetAppV23Enrollment(policyID)
+	enrollment, err := reader.GetAppV23Enrollment(policyID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if enrollment == nil || !enrollment.Active {
 		return root, nil, nil, store.ErrAppV23NeedsApproval
 	}
-	role, err := app.badgerStore.GetAppV23Role(policyID)
+	role, err := reader.GetAppV23Role(policyID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -453,7 +457,30 @@ func (app *SageApp) appV23DomainDecision(
 	height int64,
 	blockTime time.Time,
 ) (bool, authzdenial.Code, error) {
-	root, enrollment, role, actorErr := app.appV23Actor(agentID)
+	return localDomainDecision(app.badgerStore, agentID, domain, verb, blockTime, func(name string) (bool, error) {
+		return app.isSharedDomain(name, height), nil
+	})
+}
+
+// PreviewTopicChange evaluates one local topic permission inside the operator's
+// app-v30 read snapshot. This is not a record lifecycle or submission check.
+// Consensus still resolves shared domains at its own deterministic block height.
+func PreviewTopicChange(reader *store.BadgerStore, agentID, domain string, verb store.AppV23DomainVerb, at time.Time) (bool, authzdenial.Code, error) {
+	if reader == nil || agentID == "" || store.ValidateAppV23DomainName(domain) != nil ||
+		(verb != store.AppV23VerbWrite && verb != store.AppV23VerbModify) {
+		return false, "", errors.New("invalid topic preview")
+	}
+	return localDomainDecision(reader, agentID, domain, verb, at, reader.IsAppV23SharedDomain)
+}
+
+func localDomainDecision(
+	reader *store.BadgerStore,
+	agentID, domain string,
+	verb store.AppV23DomainVerb,
+	blockTime time.Time,
+	isShared func(string) (bool, error),
+) (bool, authzdenial.Code, error) {
+	root, enrollment, role, actorErr := localPolicyActor(reader, agentID)
 	if errors.Is(actorErr, store.ErrAppV23NeedsApproval) {
 		return false, authzdenial.CodePrincipalPendingReview, nil
 	}
@@ -472,10 +499,17 @@ func (app *SageApp) appV23DomainDecision(
 			!store.AppV23AllowsMigratedDomainless(
 				enrollment.Profile, enrollment.Capabilities,
 			)) {
-		if enrollment.HomeDomain == "" || app.isSharedDomain(enrollment.HomeDomain, height) {
+		if enrollment.HomeDomain == "" {
 			return false, authzdenial.CodeNoOwnedHomeDomain, nil
 		}
-		owner, ownerErr := app.badgerStore.GetDomainOwner(enrollment.HomeDomain)
+		homeShared, err := isShared(enrollment.HomeDomain)
+		if err != nil {
+			return false, "", err
+		}
+		if homeShared {
+			return false, authzdenial.CodeNoOwnedHomeDomain, nil
+		}
+		owner, ownerErr := reader.GetDomainOwner(enrollment.HomeDomain)
 		if ownerErr != nil || owner != agentID {
 			return false, authzdenial.CodeNoOwnedHomeDomain, nil
 		}
@@ -485,10 +519,10 @@ func (app *SageApp) appV23DomainDecision(
 		var restoreErr error
 		if verb == store.AppV23VerbModify {
 			restored, restoreErr =
-				app.badgerStore.AppV25AllowsHistoricalDomainModify(agentID, domain)
+				reader.AppV25AllowsHistoricalDomainModify(agentID, domain)
 		} else {
 			restored, restoreErr =
-				app.badgerStore.AppV25AllowsHistoricalDomainWrite(agentID, domain)
+				reader.AppV25AllowsHistoricalDomainWrite(agentID, domain)
 		}
 		if restoreErr != nil {
 			return false, "", restoreErr
@@ -501,7 +535,10 @@ func (app *SageApp) appV23DomainDecision(
 			return true, "", nil
 		}
 	}
-	shared := app.isSharedDomain(domain, height)
+	shared, err := isShared(domain)
+	if err != nil {
+		return false, "", err
+	}
 	if verb >= store.AppV23VerbWrite && shared &&
 		enrollment.Capabilities.Has(store.AgentCapabilityDenySharedDomainWrite) {
 		return false, authzdenial.CodeSharedWriteRestricted, nil
@@ -515,7 +552,7 @@ func (app *SageApp) appV23DomainDecision(
 			return true, "", nil
 		}
 		recoveredGroup, recoveredGroupErr :=
-			app.badgerStore.AuthorizeAppV25RecoveredGroupDomain(agentID, domain, verb)
+			reader.AuthorizeAppV25RecoveredGroupDomain(agentID, domain, verb)
 		if recoveredGroupErr != nil {
 			return false, "", recoveredGroupErr
 		}
@@ -524,7 +561,7 @@ func (app *SageApp) appV23DomainDecision(
 		}
 		if verb == store.AppV23VerbWrite {
 			grandfathered, grandfatherErr :=
-				app.badgerStore.AppV23AllowsGrandfatheredSharedDomainWrite(agentID, domain)
+				reader.AppV23AllowsGrandfatheredSharedDomainWrite(agentID, domain)
 			if grandfatherErr != nil {
 				return false, "", grandfatherErr
 			}
@@ -539,7 +576,7 @@ func (app *SageApp) appV23DomainDecision(
 		case store.AppV23VerbModify:
 			requiredLevel = 3
 		}
-		hasGrant, grantErr := app.badgerStore.HasAppV23AccessOrAncestor(
+		hasGrant, grantErr := reader.HasAppV23AccessOrAncestor(
 			domain, agentID, requiredLevel, blockTime, true,
 		)
 		if grantErr != nil {
@@ -559,7 +596,7 @@ func (app *SageApp) appV23DomainDecision(
 		}
 		return false, authzdenial.CodeMissingWriteGrant, nil
 	}
-	owner, _, ownerErr := app.badgerStore.ResolveAppV23OwningAncestor(domain)
+	owner, _, ownerErr := reader.ResolveAppV23OwningAncestor(domain)
 	if ownerErr != nil {
 		return false, "", ownerErr
 	}
@@ -614,7 +651,7 @@ func (app *SageApp) appV23DomainDecision(
 		legacyModify := false
 		if verb == store.AppV23VerbModify {
 			legacyModifyAllowed, legacyModifyErr :=
-				app.badgerStore.AppV23AllowsLegacyForeignModify(agentID)
+				reader.AppV23AllowsLegacyForeignModify(agentID)
 			if legacyModifyErr != nil {
 				return false, "", legacyModifyErr
 			}
@@ -631,7 +668,7 @@ func (app *SageApp) appV23DomainDecision(
 	case store.AppV23VerbModify:
 		requiredLevel = 3
 	}
-	hasGrant, err := app.badgerStore.HasAppV23AccessOrAncestor(
+	hasGrant, err := reader.HasAppV23AccessOrAncestor(
 		domain, agentID, requiredLevel, blockTime, false,
 	)
 	if err != nil {
@@ -640,7 +677,7 @@ func (app *SageApp) appV23DomainDecision(
 	if hasGrant {
 		return true, "", nil
 	}
-	decision, err := app.badgerStore.AuthorizeAppV23LocalDomain(agentID, domain, verb, false)
+	decision, err := reader.AuthorizeAppV23LocalDomain(agentID, domain, verb, false)
 	if err != nil {
 		return false, "", err
 	}

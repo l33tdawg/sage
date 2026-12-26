@@ -1,15 +1,38 @@
+import { ReaderLimits } from './federation-readers.js';
+import { OwnerSharing } from './owner-sharing.js';
+import { AccessGuide, classifications } from "./access-guide.js";
+import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
+import {
+    ImportReview, RestoreSummary, ImportReceipt,
+    reviewable, importProgress, importReceipt, importFileError, importPageStart,
+} from './import-review.js?v=5';
+import { matchesRecoveryPage } from './historical-repair.js?v=1';
+import { RecallSettings } from './recall-settings.js?v=1';
+import { NodeHealth } from './node-health.js?v=1';
+import { TaskStatus } from './task-status.js?v=1';
+import { TaskHandoff } from './task-handoff.js?v=1';
+import { APPV26_GROUP_AUTHORITY_OPTIONS } from "./group-authority.js";
+import { AgentActivity } from './agent-activity.js?v=1';
+import { PendingAgents, pendingAgents, reviewLink } from './pending-agents.js';
+import { ExplorerTour } from './memory-tour.js?v=4';
+import { MemoryExplorer } from './memory-explorer.js?v=16';
+import { Evidence, ExplorerLock, ExplorerLockContext, LocalAgentMessages, TaskCardContext, TaskCardReview, taskSnapshot } from './memory-evidence.js?v=1';
+import { SourceTrail, readSource } from './memory-lineage.js?v=2';
+import { ForgetReview, BulkForgetReview } from './memory-forget.js?v=1';
+import { MemoryTags } from './memory-tags.js?v=2';
+import { TransferReview } from './memory-transfer.js?v=1';
 import { FederationConnectome } from './federation-connectome.js';
 // CEREBRUM — Your SAGE Brain
 import { SSEClient } from './sse.js';
-import { FederationDirectory, stageFederationDomains } from './federation-directory.js';
-import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, createPairingCode, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
-rerankerSetupStatus, rerankerSetupDownload, rerankerSetupStart, rerankerSetupStop, rerankerSetupInstallEngine, fetchTasks, updateTaskStatus, reorderTasks, createTask, assignTask, fetchUnregisteredAgents, mergeAgent, fetchRecallSettings, saveRecallSettings, fetchAgentDomains, reassignDomainOwnership, bulkUpdateMemories, fetchMemoryMode, saveMemoryMode, fetchPipeline, fetchPipelineStats, sendPipelineNote, fetchGovProposals, fetchGovProposalDetail, submitGovProposal, submitGovVote, fetchMemoryReanchorPlan, wizardCheckCloudflared, wizardInstallCloudflared, wizardStartLogin, wizardLoginStatus, wizardCreateTunnel, wizardMintToken, connectProvider, connectRemoteUrl, fetchUpdateStatus, selectEmbeddingProvider,
+import { FederationDirectory, stageFederationDomains, normalizeFedAgentExposure } from './federation-directory.js';
+import { fetchStats, fetchMemoryAdoptionProgress, fetchMemoryAdoptionInventory, retryMemoryAdoption, assignMemoryAdoption, deprecateMemoryAdoption, fetchGraph, fetchMemories, deleteMemory, updateMemory, fetchHealth, liftSignerFence, abandonSignerFence, fetchValidators, fetchScopes, fetchMcpConfig, checkAuth, login, recoverVault, lockSession, importMemories, importPreview, importConfirm, fetchCleanupSettings, saveCleanupSettings, runCleanup, fetchAgents, fetchAppV23Access, updateAppV23AgentPolicy, updateAppV26AgentDisplayName, putAppV23AccessGroup, deleteAppV23AccessGroup, fetchAppV23LinkedReaders, fetchAppV23LinkedReaderIdentities, checkAppV23LinkedReaderEligibility, mutateAppV23LinkedReader, fetchAppV23LinkedMessageConsent, fetchAppV23RemoteHostedMessageCandidates, putAppV23LinkedMessageConsent, fetchAgent, createAgent, updateAgent, removeAgent, downloadBundle, fetchTemplates, fetchRedeployStatus, startRedeploy, rotateAgentKey, handoverRootCredential, fetchBootInstructions, saveBootInstructions, fetchLedgerStatus, enableLedger, changeLedgerPassphrase, disableLedger, fetchTags, fetchMemoryTags, setMemoryTags, fetchAutostart, setAutostart, checkForUpdate, applyUpdate, restartServer, fetchReranker, saveReranker, testReranker, detectReranker, fetchOnboarding, saveOnboarding,
+rerankerSetupStatus, rerankerSetupDownload, rerankerSetupStart, rerankerSetupStop, rerankerSetupInstallEngine, fetchTasks, updateTaskStatus, reorderTasks, createTask, assignTask, fetchUnregisteredAgents, mergeAgent, fetchAgentDomains, reassignDomainOwnership, bulkUpdateMemories, fetchMemoryMode, saveMemoryMode, fetchPipeline, fetchPipelineStats, sendPipelineNote, fetchGovProposals, fetchGovProposalDetail, submitGovProposal, submitGovVote, fetchMemoryReanchorPlan, wizardCheckCloudflared, wizardInstallCloudflared, wizardStartLogin, wizardLoginStatus, wizardCreateTunnel, wizardMintToken, connectProvider, connectRemoteUrl, fetchUpdateStatus, selectEmbeddingProvider,
 embeddingsStatus, checkOllamaEmbed, installOllamaRuntime, startOllamaRuntime, pullEmbedModel, reembedMemories, reembedProgress, enableSemanticEmbeddings,
 deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPreview, recoverOrphans,
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
 joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
-fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js';
+fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=5';
 
 import { mountMriBrain } from './mri-brain.js';
 import {
@@ -20,7 +43,14 @@ import {
     requestedRestartIsReady,
 } from './restart-proof.js';
 import { buildUpdateBanner } from './update-banner.js';
-import { describeSignerFences, describeLastFenceResolution, fenceSummary } from './signer-fences.js';
+import {
+    buildSignerFenceAbandonRequest,
+    describeLastFenceResolution,
+    describeSignerFences,
+    fenceSummary,
+    signerFenceActions,
+    SIGNER_FENCE_REASON_LIMIT,
+} from './signer-fences.js';
 import { describeMemoryGate, reviewItemState } from './memory-gate.js';
 import { fetchMemoryGateReviewQueue, decideMemoryGateReview } from './api.js';
 import { computeReorderedColumn, applyColumnOrder } from './task-reorder.js';
@@ -88,7 +118,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v11.26.8';
+const SAGE_VERSION = 'v12.0.0-beta.4';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -106,6 +136,7 @@ function showConfirmation(message, options = {}) {
         title: String(options.title || 'Are you sure?'),
         message: String(message || ''),
         confirmLabel: String(options.confirmLabel || 'Confirm'),
+        acknowledgement: String(options.acknowledgement || ''),
         cancelLabel: String(options.cancelLabel || 'Cancel'),
         tone: options.tone === 'danger' ? 'danger' : 'primary',
     });
@@ -128,7 +159,40 @@ function settleConfirmation(id, accepted) {
     if (confirmationRender) confirmationRender();
 }
 
+// Preact can mount the replacement dialog before cleaning up its predecessor.
+// A per-dialog snapshot would unlock shared branches too early and then leave
+// them permanently inert on close. Restore the original state on last release.
+const modalBranches = new WeakMap();
+let openDialogCount = 0;
+let originalBodyOverflow;
+function lockModalBackground(targets) {
+    if (openDialogCount++ === 0) {
+        originalBodyOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+    }
+    for (const child of targets) {
+        let lock = modalBranches.get(child);
+        if (!lock) {
+            lock = { count: 0, wasInert: child.inert };
+            modalBranches.set(child, lock);
+            child.inert = true;
+        }
+        lock.count++;
+    }
+    return () => {
+        for (const child of targets) {
+            const lock = modalBranches.get(child);
+            if (--lock.count === 0) {
+                child.inert = lock.wasInert;
+                modalBranches.delete(child);
+            }
+        }
+        if (--openDialogCount === 0) document.body.style.overflow = originalBodyOverflow;
+    };
+}
+
 function ConfirmationDialogHost() {
+    const [acknowledged, setAcknowledged] = useState(null);
     const [request, setRequest] = useState(null);
     const dialogRef = useRef(null);
     const cancelRef = useRef(null);
@@ -142,7 +206,7 @@ function ConfirmationDialogHost() {
         };
     }, []);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!request || !dialogRef.current) {
             if (confirmationQueue.length === 0 && confirmationOriginFocus) {
                 const target = confirmationOriginFocus;
@@ -155,22 +219,16 @@ function ConfirmationDialogHost() {
         const dialog = dialogRef.current;
         const overlay = dialog.parentElement;
         const app = document.getElementById('app');
-        const inerted = [];
-        if (app && overlay) {
-            for (const child of app.children) {
-                if (child !== overlay) {
-                    inerted.push([child, child.inert]);
-                    child.inert = true;
-                }
-            }
-        }
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+        const unlock = lockModalBackground(app && overlay
+            ? Array.from(app.children).filter(child => child !== overlay)
+            : []);
 
         const focusCancel = () => {
             if (cancelRef.current) cancelRef.current.focus();
         };
-        const frame = requestAnimationFrame(focusCancel);
+        // Set the safe default before paint. A deferred focus can undo a
+        // keyboard choice already made inside this confirmation.
+        focusCancel();
         const focusable = () => Array.from(dialog.querySelectorAll(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         ));
@@ -204,11 +262,9 @@ function ConfirmationDialogHost() {
         document.addEventListener('keydown', onKeyDown, true);
         document.addEventListener('focusin', onFocusIn, true);
         return () => {
-            cancelAnimationFrame(frame);
             document.removeEventListener('keydown', onKeyDown, true);
             document.removeEventListener('focusin', onFocusIn, true);
-            document.body.style.overflow = previousOverflow;
-            inerted.forEach(([child, wasInert]) => { child.inert = wasInert; });
+            unlock();
         };
     }, [request]);
 
@@ -223,11 +279,17 @@ function ConfirmationDialogHost() {
                 aria-labelledby=${titleID} aria-describedby=${bodyID} tabIndex="-1">
                 <div class="cerebrum-confirm-mark ${request.tone}" aria-hidden="true">!</div>
                 <h2 id=${titleID}>${request.title}</h2>
-                <p id=${bodyID}>${request.message}</p>
+                <p key=${bodyID} id=${bodyID} tabindex=${request.acknowledgement ? 0 : undefined}>${request.message}</p>
+                ${request.acknowledgement && html`<label class="confirm-scope">
+                    <input type="checkbox" checked=${acknowledged === request.id}
+                        onChange=${e => setAcknowledged(e.target.checked ? request.id : null)} />
+                    ${request.acknowledgement}
+                </label>`}
                 <div class="cerebrum-confirm-actions">
-                    <button class="btn" ref=${cancelRef} autofocus
+                    <button class="btn" ref=${cancelRef}
                         onClick=${() => settleConfirmation(request.id, false)}>${request.cancelLabel}</button>
                     <button class="btn ${request.tone === 'danger' ? 'btn-danger' : 'btn-primary'}"
+                        disabled=${!!request.acknowledgement && acknowledged !== request.id}
                         onClick=${() => settleConfirmation(request.id, true)}>${request.confirmLabel}</button>
                 </div>
             </div>
@@ -240,17 +302,22 @@ function ConfirmationDialogHost() {
 // focus ownership. The dialog branch, not the whole app, stays interactive.
 function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false) {
     const dialogRef = useRef(null);
+    const opener = useRef(null);
     const closeRef = useRef(onRequestClose);
     closeRef.current = onRequestClose;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const dialog = dialogRef.current;
         if (!active || !dialog) return undefined;
 
-        const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        // A replacement chooser may temporarily deactivate this dialog. Keep
+        // its original opener until the background is actually interactive.
+        if (!opener.current?.isConnected)
+            opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const origin = opener.current;
         const overlay = dialog.parentElement;
         const app = document.getElementById('app');
-        const inerted = [];
+        const targets = [];
         if (app && overlay) {
             // The overlay may be nested inside Settings/Onboarding rather than
             // portalled directly under #app. Inert every sibling along the full
@@ -259,35 +326,33 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
             const accessTargets = dialogOwnsOverlay
                 ? accessControlModalInertTargets(dialog, app)
                 : null;
-            if (accessTargets) {
-                for (const child of accessTargets) {
-                    inerted.push([child, child.inert]);
-                    child.inert = true;
-                }
-            }
+            if (accessTargets) targets.push(...accessTargets);
             let branch = dialogOwnsOverlay ? app : overlay;
             while (branch && branch !== app) {
                 const parent = branch.parentElement;
                 if (!parent) break;
                 for (const child of parent.children) {
                     if (child === branch) continue;
-                    inerted.push([child, child.inert]);
-                    child.inert = true;
+                    targets.push(child);
                 }
                 branch = parent;
             }
         }
 
-        const previousOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
+        const unlock = lockModalBackground(targets);
         const focusable = () => Array.from(dialog.querySelectorAll(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         ));
-        const frame = requestAnimationFrame(() => dialog.focus());
+        const frame = requestAnimationFrame(() => {
+            // Keyboard navigation can reach a choice before the first paint.
+            if (!dialog.contains(document.activeElement)) dialog.focus();
+        });
         const onKeyDown = event => {
             // A higher-priority alertdialog may be open above this setup modal.
             // Only the dialog that currently owns focus handles Escape/Tab.
-            if (!dialog.contains(document.activeElement)) return;
+            if (confirmationQueue.length || !dialog.contains(document.activeElement)) return;
+            // A native modal inside the federation inspector owns Tab and Escape.
+            if (dialog.querySelector('dialog[open]:modal')) return;
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -315,16 +380,18 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
         return () => {
             cancelAnimationFrame(frame);
             document.removeEventListener('keydown', onKeyDown, true);
-            document.body.style.overflow = previousOverflow;
-            inerted.forEach(([child, wasInert]) => { child.inert = wasInert; });
-            if (origin && origin.isConnected) origin.focus();
+            unlock();
+            if (origin && origin.isConnected && !origin.closest('[inert]')) {
+                opener.current = null;
+                origin.focus();
+            }
         };
     }, [active, dialogOwnsOverlay]);
 
     return dialogRef;
 }
 
-function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
+function MemoryAdoptionResolutionModal({ progress, onProgress, onClose, onWithdraw, confirmTransfer = showConfirmation }) {
     const [confirmation, setConfirmation] = useState('');
     const [submitting, setSubmitting] = useState('');
     const [error, setError] = useState('');
@@ -335,6 +402,12 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     const [targetAgentID, setTargetAgentID] = useState('');
     const [authorityDomain, setAuthorityDomain] = useState('');
     const [authorityTargetAgentID, setAuthorityTargetAgentID] = useState('');
+    const mounted = useRef(false);
+    const inventoryRequest = useRef(0);
+    useLayoutEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; inventoryRequest.current++; };
+    }, []);
     const recoveryCount = Number(progress?.recovery || 0);
     const projectionRevision = progress?.projection_revision;
     const deprecationCount = selectedIDs.length || recoveryCount;
@@ -353,20 +426,29 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     }, [recoveryCount, projectionRevision]);
 
     async function loadInventory(after = '', append = false) {
+        if (!mounted.current) return;
+        const generation = ++inventoryRequest.current;
         setInventoryLoading(true);
         try {
             const next = await fetchMemoryAdoptionInventory({ after, limit: 50 });
+            if (generation !== inventoryRequest.current) return;
+            if (onWithdraw && !matchesRecoveryPage(next, progress, append ? inventory.items : [])) {
+                onWithdraw();
+                return;
+            }
             setInventory(current => ({
                 ...next,
                 items: append ? [...current.items, ...(next.items || [])] : (next.items || []),
             }));
-            if (!append && !targetAgentID && next.agents?.length) {
+            if (!onWithdraw && !append && !targetAgentID && next.agents?.length) {
                 setTargetAgentID(next.agents[0].agent_id);
             }
         } catch (err) {
+            if (generation !== inventoryRequest.current) return;
+            if (onWithdraw) return onWithdraw();
             setError(err?.message || 'The preserved-record inventory could not be loaded.');
         } finally {
-            setInventoryLoading(false);
+            if (generation === inventoryRequest.current) setInventoryLoading(false);
         }
     }
 
@@ -380,9 +462,9 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     }
 
     async function assignSelected() {
-        if (!selectedIDs.length || !targetAgentID) return;
+        if (!selectedIDs.length || !targetAgentID || !inventory.agents.some(a => a.agent_id === targetAgentID)) return;
         const selected = inventory.items.filter(item => selectedIDs.includes(item.memory_id));
-        if (selected.some(item => !item.assignable || item.assigned_target)) return;
+        if (selected.length !== selectedIDs.length || selected.some(item => !item.assignable || item.assigned_target)) return;
         setSubmitting('assign');
         setError('');
         setSuccess('');
@@ -393,10 +475,12 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                 memoryIDs: selectedIDs,
                 targetAgentID,
             });
+            if (onWithdraw && (result.status !== 'assignment_queued' || result.target_agent_id !== targetAgentID || result.assigned !== selectedIDs.length)) return onWithdraw();
             setSuccess(`${result.assigned || selectedIDs.length} record${selectedIDs.length === 1 ? '' : 's'} queued for Root-governed principal repair. Historical authorship and content remain unchanged. This associates the current operational principal; it does not broaden that agent’s domain permissions.`);
             setSelectedIDs([]);
             await loadInventory();
         } catch (err) {
+            if (onWithdraw && [401, 403, 409].includes(err?.status)) return onWithdraw();
             if (String(err?.message || '').includes('historical memory recovery inventory changed')) {
                 await refreshProgress();
                 await loadInventory();
@@ -429,11 +513,11 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
         const target = (inventory.agents || []).find(agent => agent.agent_id === authorityTargetAgentID);
         const ownedDomain = reviewed?.authority_owned_domain || authorityDomain;
         if (!reviewed || !reviewed.authority_owner_id || !ownedDomain || !target) return;
-        const confirmed = await showConfirmation(
-            `Transfer current ownership of the whole domain “${ownedDomain}” to ${target.name || target.agent_id.slice(0, 12)}?${ownedDomain !== authorityDomain ? `\n\nThe reviewed record is in descendant “${authorityDomain}”; authority comes from owning ancestor “${ownedDomain}”, so the whole owned subtree is transferred.` : ''}\n\nThis changes control for every memory in that owned domain tree, including records not visible or selected here. Existing grants on the owned domain are purged and must be reviewed again. Historical authorship, content, blocks, and the recorded prior owner do not change.`,
+        const confirmed = await confirmTransfer(
+            `Transfer current ownership of the whole domain “${ownedDomain}” to ${onWithdraw ? [target.name, target.agent_id].filter(Boolean).join(" · ") : target.name || target.agent_id.slice(0, 12)}?${ownedDomain !== authorityDomain ? `\n\nThe reviewed record is in descendant “${authorityDomain}”; authority comes from owning ancestor “${ownedDomain}”, so the whole owned subtree is transferred.` : ''}\n\nThis changes control for every memory in that owned domain tree, including records not visible or selected here. Existing grants on the owned domain are purged and must be reviewed again. Historical authorship, content, blocks, and the recorded prior owner do not change.`,
             { title: 'Transfer whole domain ownership?', confirmLabel: 'Transfer whole domain', tone: 'danger' },
         );
-        if (!confirmed) return;
+        if (!confirmed || !mounted.current) return;
         setSubmitting('authority-transfer');
         setError('');
         setSuccess('');
@@ -470,6 +554,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
         // the successful response arrives, even if reconciliation is slow.
         if (next && typeof onProgress === 'function') onProgress(next);
         try {
+            if (!mounted.current) return next;
             const refreshed = await fetchMemoryAdoptionProgress();
             if (refreshed) {
                 next = refreshed;
@@ -491,9 +576,11 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                 projectionRevision,
                 expectedCount: recoveryCount,
             });
+            if (onWithdraw && (result.status !== 'retry_requested' || result.projection_revision !== projectionRevision || result.expected_count !== recoveryCount)) return onWithdraw();
             await refreshProgress(result);
             setSuccess('Automatic repair was queued successfully. CEREBRUM is re-checking every preserved historical record and will update this notice when the attempt finishes.');
         } catch (err) {
+            if (onWithdraw && [401, 403, 409].includes(err?.status)) return onWithdraw();
             if (String(err?.message || '').includes('historical memory recovery inventory changed')) {
                 await refreshProgress();
                 setError('The recovery inventory changed while this window was open. CEREBRUM refreshed it; review the current count and try again.');
@@ -517,12 +604,14 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                 confirmation,
                 memoryIDs: selectedIDs,
             });
+            if (onWithdraw && (result.status !== 'explicitly_deprecated' || result.deprecated !== deprecationCount || result.history_preserved !== true || result.projection_revision !== projectionRevision)) return onWithdraw();
             const refreshed = await refreshProgress(result);
             setConfirmation('');
             setSelectedIDs([]);
             if (Number(refreshed?.recovery || 0) > 0) await loadInventory();
             setSuccess(`${deprecationCount.toLocaleString()} historical record${deprecationCount === 1 ? '' : 's'} retired from local recovery. They remain preserved for audit and were not deleted or rewritten. This is shown in Activity, but it is not a new chain transaction.`);
         } catch (err) {
+            if (onWithdraw && [401, 403, 409].includes(err?.status)) return onWithdraw();
             if (String(err?.message || '').includes('historical memory recovery inventory changed')) {
                 await refreshProgress();
                 setError('The recovery inventory changed while this window was open. CEREBRUM refreshed it; review the current count and try again.');
@@ -535,19 +624,19 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     }
 
     return html`
-        <div class="cerebrum-repair-overlay">
+        <div class=${onWithdraw ? "cerebrum-repair-overlay mx-repair-review" : "cerebrum-repair-overlay"}>
             <section class="cerebrum-repair-dialog" ref=${dialogRef} role="dialog" aria-modal="true"
                 aria-labelledby="memory-repair-resolution-title" aria-describedby="memory-repair-resolution-summary"
                 tabIndex="-1">
                 <header class="cerebrum-repair-header">
                     <div>
                         <span>Automatic memory repair</span>
-                        <h2 id="memory-repair-resolution-title">Resolve preserved historical records</h2>
+                        <h2 id="memory-repair-resolution-title">${onWithdraw ? 'Review historical memories' : 'Resolve preserved historical records'}</h2>
                     </div>
-                    <button type="button" class="wizard-close" aria-label="Close memory repair resolution"
-                        disabled=${!!submitting} onClick=${requestClose}>×</button>
+                    <${CloseButton} className="wizard-close" label="Close memory repair resolution"
+                        disabled=${!!submitting} onClick=${requestClose} />
                 </header>
-                <div class="cerebrum-repair-body">
+                <fieldset class="cerebrum-repair-body" disabled=${!!onWithdraw && inventoryLoading}>
                     <p id="memory-repair-resolution-summary">
                         ${recoveryCount.toLocaleString()} historical record${recoveryCount === 1 ? '' : 's'} could not be converted automatically.
                         They are preserved for audit, safely excluded from the available-memory view, and have not been deleted or rewritten.
@@ -560,7 +649,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                         <div class="cerebrum-recovery-inventory-head">
                             <div>
                                 <h3 id="memory-repair-inventory-title">Review preserved records</h3>
-                                <p>Select exact records to associate or deprecate. Principal repair records the current operational agent without changing domain access; use Access Controls separately when the agent also needs broader domain permissions. Corrupt or conflicting evidence is deprecate-only.</p>
+                                <p>Select records to associate with a current agent. This keeps the original author and does not grant access. Records with conflicting or corrupt evidence can only be deprecated.</p>
                             </div>
                             <span>${selectedIDs.length} selected</span>
                         </div>
@@ -576,6 +665,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                                 onChange=${() => toggleRecoverySelection(item.memory_id)} />
                                             <span class="cerebrum-recovery-record-copy">
                                                 <strong>${item.domain || 'Unknown domain'}</strong>
+                                                ${onWithdraw && html`<small>Memory ID: ${item.memory_id}</small><small>Historical author: ${item.historical_author || 'Not recorded'}</small>`}
                                                 <span>${item.content_preview || 'Content cannot be safely previewed.'}</span>
                                                 <small>${item.reason.replaceAll('_', ' ')} · ${item.assignable ? 'assignable' : 'deprecate only'}${item.assigned_target ? ' · assignment pending' : ''}</small>
                                                 ${(item.authority_history || []).map(handover => html`
@@ -597,8 +687,9 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                 <span>Associate selected records with</span>
                                 <select value=${targetAgentID} disabled=${!!submitting || !inventory.assignment_active}
                                     onChange=${event => setTargetAgentID(event.currentTarget.value)}>
+                                    ${onWithdraw && html`<option value="">Choose an active local agent…</option>`}
                                     ${(inventory.agents || []).map(agent => html`
-                                        <option value=${agent.agent_id}>${agent.name || agent.agent_id.slice(0, 12)}</option>
+                                        <option value=${agent.agent_id}>${onWithdraw ? [agent.name, agent.agent_id].filter(Boolean).join(" · ") : agent.name || agent.agent_id.slice(0, 12)}</option>
                                     `)}
                                 </select>
                             </label>
@@ -608,10 +699,13 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                 onClick=${assignSelected}>
                                 ${submitting === 'assign' ? 'Associating…' : 'Associate selected'}
                             </button>
+                            ${onWithdraw && targetAgentID && html`<div>Agent ID: ${targetAgentID}</div>`}
                         </div>
+                        <details class="mx-repair-authority" open=${!onWithdraw}>
+                        <summary>Domain access and ownership</summary>
                         <div class="cerebrum-recovery-assignment">
                             <div>
-                                <strong>Grant access again or point ownership</strong>
+                                <strong>${onWithdraw ? 'Access is separate from record association' : 'Grant access again or point ownership'}</strong>
                                 <p class="cerebrum-recovery-note">This is separate from principal repair. Choose one exact domain and target, then use the existing governed per-domain matrix to grant Read, Read + write, or Read + write + modify without changing ownership. Access Groups are a separate group-wide option: their chosen authority applies across members’ owned domains, not just this one. Whole-domain ownership transfer has its own explicit all-record confirmation. Historical authorship does not change.</p>
                             </div>
                             <label>
@@ -630,10 +724,11 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                     onChange=${event => setAuthorityTargetAgentID(event.currentTarget.value)}>
                                     <option value="">Choose an active local agent…</option>
                                     ${(inventory.agents || []).map(agent => html`
-                                        <option value=${agent.agent_id}>${agent.name || agent.agent_id.slice(0, 12)}</option>
+                                        <option value=${agent.agent_id}>${onWithdraw ? [agent.name, agent.agent_id].filter(Boolean).join(" · ") : agent.name || agent.agent_id.slice(0, 12)}</option>
                                     `)}
                                 </select>
                             </label>
+                            ${onWithdraw && authorityTargetAgentID && html`<div>Agent ID: ${authorityTargetAgentID}</div>`}
                             <button type="button" class="btn"
                                 disabled=${!!submitting || !inventory.assignment_active || !authorityDomain || !authorityTargetAgentID}
                                 onClick=${openGovernedDomainAuthority}>
@@ -653,6 +748,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                                 <p class="cerebrum-recovery-note">Some preserved records name an ownerless domain. CEREBRUM will not silently claim it from this screen; establish ownership explicitly before granting access.</p>
                             `}
                         </div>
+                        </details>
                         ${!inventory.assignment_active && html`<p class="cerebrum-recovery-note">Assignment becomes available when governed app-v26 is active. Retry and deprecation remain available.</p>`}
                     </section>
 
@@ -685,7 +781,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
                             ${submitting === 'deprecate' ? 'Deprecating records…' : selectedIDs.length ? 'Deprecate selected records' : 'Deprecate all remaining records'}
                         </button>
                     </section>
-                </div>
+                </fieldset>
                 <footer class="cerebrum-repair-footer">
                     <button type="button" class="btn" disabled=${!!submitting} onClick=${requestClose}>Close</button>
                 </footer>
@@ -694,7 +790,7 @@ function MemoryAdoptionResolutionModal({ progress, onProgress, onClose }) {
     `;
 }
 
-function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onSelectDomain }) {
+function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onSelectDomain, docked }) {
     const [inventory, setInventory] = useState(null);
     const [localProjectionError, setLocalProjectionError] = useState(false);
     const [projectionNotice, setProjectionNotice] = useState(null);
@@ -833,7 +929,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
     }, []);
 
     useEffect(() => {
-        if (!inventory || !panelRef.current) return;
+        if (!inventory || !panelRef.current || docked) return;
         const panel = panelRef.current;
         const stage = panel.parentElement;
         const storageKey = 'sage-brain-domain-panel-layout';
@@ -939,7 +1035,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             window.removeEventListener('resize', clamp);
             if (observer) observer.disconnect();
         };
-    }, [!!inventory]);
+    }, [!!inventory, docked]);
 
     const toggle = () => {
         const next = !collapsed;
@@ -1012,7 +1108,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             <div class="brain-domain-head-actions">
                 ${!collapsed && html`<button type="button" onClick=${toggleGuide}
                     aria-expanded=${showGuide}>${showGuide ? 'Less' : 'How to read'}</button>`}
-                <button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>
+                ${!docked && html`<button type="button" class="brain-domain-reset" onClick=${resetLayout} title="Reset panel position and size">Reset</button>`}
                 <button type="button" onClick=${toggle}
                     aria-expanded=${!collapsed}
                     aria-label=${collapsed ? 'Show domain sources' : 'Hide domain sources'}>
@@ -1049,7 +1145,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             <section aria-labelledby="brain-local-domains">
                 <div class="brain-domain-section-head">
                     <div>
-                        <h3 id="brain-local-domains">Local domains</h3>
+                        <h2 id="brain-local-domains">Local domains</h2>
                         <p>Stored on this SAGE, including copies retained here.</p>
                     </div>
                     <span>${inventory.localDomains.length}</span>
@@ -1092,7 +1188,7 @@ function BrainDomainInventory({ onInventory, onAvailability, selectedDomain, onS
             <section aria-labelledby="brain-shared-domains">
                 <div class="brain-domain-section-head">
                     <div>
-                        <h3 id="brain-shared-domains">Shared domains</h3>
+                        <h2 id="brain-shared-domains">Shared domains</h2>
                         <p>Available from other SAGE nodes.</p>
                     </div>
                     <span>${inventory.sharedDomains.length}</span>
@@ -1198,11 +1294,14 @@ function MriView({ sse }) {
     // that independent stats request drive this overlay can cover a verified,
     // already-rendered graph after a transient sidebar refresh failure.
     const memoryViewUnavailable = graphAvailability === 'unavailable';
+    // Preserve the user's floating panel layout for a populated graph. When
+    // there is a central notice, give the inventory its own space alongside it.
+    const docked = mriMode === 'memory' && (memoryViewUnavailable || noLocalMemories);
     const showingMemoryView = mriMode === 'memory';
-    return html`<div class="mri-wrap">
+    return html`<div class=${docked ? 'mri-wrap mri-with-notice' : 'mri-wrap'}>
         <div class="mri-stage" ref=${ref}></div>
         <${BrainDomainInventory} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
-            selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} />
+            selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} docked=${docked} />
         ${showingMemoryView && memoryViewUnavailable && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"
                 headline="Memory view temporarily unavailable"
@@ -1220,7 +1319,7 @@ function MriView({ sse }) {
                 headline=${hasSharedDomains ? 'No memories stored locally' : 'Your brain is empty'}
                 hint=${hasSharedDomains
                     ? `${inventory.sharedDomains.length} shared ${inventory.sharedDomains.length === 1 ? 'domain is' : 'domains are'} available from other SAGE nodes. They remain remote unless you enable Copy.`
-                    : 'No memories to visualize yet. Import an existing export or connect an agent over MCP, and the MRI will render them in 3D.'}
+                    : 'Import a conversation or ask a connected AI to remember something.'}
                 actionLabel=${hasSharedDomains ? 'View federation' : 'Import memories'}
                 onAction=${() => { window.location.hash = hasSharedDomains ? '#/federation' : '#/import'; }} />
         </div>`}
@@ -1231,229 +1330,187 @@ function MriView({ sse }) {
 const TooltipsContext = createContext(false);
 function useTooltips() { return useContext(TooltipsContext); }
 
-// HelpTip — contextual help tooltip, only visible when tooltips are enabled in settings
-function HelpTip({ text, align }) {
-    const enabled = useTooltips();
-    const [show, setShow] = useState(false);
-    const [below, setBelow] = useState(false);
-    const rootRef = useRef(null);
-    const popupRef = useRef(null);
-
-    // Viewport checks alone are insufficient here: Settings lives below fixed
-    // chrome inside scroll/clipping containers, so a popup can be geometrically
-    // inside the window yet still lose its first lines at an ancestor's top edge.
-    // Measure the rendered popup and every clipping ancestor, then flip it below
-    // the trigger whenever its top would be obscured.
-    useLayoutEffect(() => {
-        if (!enabled || !show || below) return;
-        const root = rootRef.current;
-        const popup = popupRef.current;
-        if (!root || !popup) return;
-        let visibleTop = 8;
-        for (let node = root.parentElement; node; node = node.parentElement) {
-            const style = window.getComputedStyle(node);
-            const overflow = `${style.overflow} ${style.overflowX} ${style.overflowY}`;
-            if (/\b(auto|scroll|hidden|clip)\b/.test(overflow)) {
-                visibleTop = Math.max(visibleTop, node.getBoundingClientRect().top);
-            }
-        }
-        if (popup.getBoundingClientRect().top < visibleTop + 8) setBelow(true);
-    }, [enabled, show, below, text, align]);
-
-    if (!enabled) return null;
-    const open = () => {
-        // The popup renders above the trigger by default; triggers living in
-        // the top chrome (top bar, health strip) have no room above, so flip
-        // the popup underneath before showing it.
-        const r = rootRef.current && rootRef.current.getBoundingClientRect();
-        setBelow(!!r && r.top < 200);
-        setShow(true);
-    };
-    return html`<span class="help-tip" ref=${rootRef}
-        onMouseEnter=${open} onMouseLeave=${() => setShow(false)}>
-        <span class="help-tip-trigger" tabIndex="0" role="button" aria-label="More information"
-            onFocus=${open} onBlur=${() => setShow(false)}
-            onKeyDown=${(e) => { if (e.key === 'Escape') setShow(false); }}>?</span>
-        ${show && html`<span ref=${popupRef} class="help-tip-popup ${align ? 'align-' + align : ''} ${below ? 'below' : ''}">${text}</span>`}
+// A single delegated layer handles dynamic controls and explicit help buttons.
+// Keep the popup in the active dialog's accessibility tree. A manual popover
+// lifts it above scroll containers without moving focus or opening a modal.
+function HelpTip({ text, label = "More information" }) {
+    if (!useTooltips()) return null;
+    return html`<span class="help-tip">
+        <button type="button" class="help-tip-trigger" aria-label=${label}
+                data-tooltip=${text}></button>
     </span>`;
 }
 
-// SmartTooltipLayer upgrades every existing `title` and every richer
-// `data-tooltip` annotation into one consistent, instant, keyboard-accessible
-// tooltip. Event delegation keeps the 11k-line dashboard maintainable: newly
-// rendered controls automatically inherit the treatment without one component
-// and one state hook per button. Native titles remain the no-JS / tooltips-off
-// fallback; while enabled we move them to data-sage-native-title before the
-// browser's delayed yellow tooltip can appear.
+function CloseButton({ label, onClick, disabled, title, className = "detail-close" }) {
+    return html`<button type="button" tabindex="0" class=${className} aria-label=${label}
+            title=${title} disabled=${disabled} onClick=${onClick}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none"
+                stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18"/>
+        </svg>
+    </button>`;
+}
+
+function positionTip(node, target) {
+    const edge = 10, gap = 8;
+    const rect = target.getBoundingClientRect();
+    const { width, height } = node.getBoundingClientRect();
+    const w = window.innerWidth, h = window.innerHeight;
+    const room = {
+        top: rect.top, bottom: h - rect.bottom,
+        left: rect.left, right: w - rect.right,
+    };
+    const fits = side => room[side] >= gap + edge +
+        (side === 'left' || side === 'right' ? width : height);
+    const preferred = target.dataset.tooltipPlacement;
+    const side = [preferred, 'top', 'bottom', 'right', 'left'].find(fits)
+        || (room.top > room.bottom ? 'top' : 'bottom');
+    let x = rect.left + (rect.width - width) / 2;
+    let y = rect.top + (rect.height - height) / 2;
+    if (side === 'top') y = rect.top - gap - height;
+    if (side === 'bottom') y = rect.bottom + gap;
+    if (side === 'left') x = rect.left - gap - width;
+    if (side === 'right') x = rect.right + gap;
+    node.style.left = Math.max(edge, Math.min(w - width - edge, x)) + 'px';
+    node.style.top = Math.max(edge, Math.min(h - height - edge, y)) + 'px';
+}
+
 function SmartTooltipLayer() {
     const enabled = useTooltips();
-    const [tip, setTip] = useState(null);
-    const timerRef = useRef(null);
-    const activeRef = useRef(null);
-    const tipRef = useRef(null);
-
     useEffect(() => {
-        const selector = '[data-tooltip], [data-sage-native-title], [title], button[aria-label], [role="button"][aria-label], .detail-close, .toast-close';
-        const clearTimer = () => {
-            if (timerRef.current) clearTimeout(timerRef.current);
-            timerRef.current = null;
-        };
+        if (!enabled) return;
+        const selector = '[data-tooltip], [title], button[aria-label], [role="button"][aria-label], .detail-close, .toast-close';
+        const popup = document.createElement('div');
+        popup.id = 'sage-control-tip';
+        popup.setAttribute('role', 'tooltip');
+        if (popup.showPopover) popup.popover = 'manual';
+        let active, timer, nativeTitle;
         const hide = () => {
-            clearTimer();
-            activeRef.current = null;
-            setTip(null);
+            clearTimeout(timer);
+            if (!active) return;
+            changes.disconnect();
+            size.disconnect();
+            const ids = active.getAttribute('aria-describedby')?.split(/\s+/);
+            if (ids?.includes(popup.id)) {
+                const remaining = ids.filter(id => id !== popup.id).join(' ');
+                if (remaining) active.setAttribute('aria-describedby', remaining);
+                else active.removeAttribute('aria-describedby');
+            }
+            if (nativeTitle && !active.hasAttribute('title')) active.title = nativeTitle;
+            nativeTitle = null;
+            active = null;
+            popup.remove();
         };
-        if (!enabled) {
-            document.querySelectorAll('[data-sage-native-title]').forEach((el) => {
-                if (!el.hasAttribute('title')) el.setAttribute('title', el.getAttribute('data-sage-native-title') || '');
-                el.removeAttribute('data-sage-native-title');
-            });
+        const changes = new MutationObserver(hide);
+        const size = new ResizeObserver(() => {
+            if (active && !active.getClientRects().length) hide();
+        });
+        const show = (el, immediate) => {
+            if (el === active && popup.isConnected) {
+                clearTimeout(timer);
+                return;
+            }
             hide();
-            return undefined;
-        }
-
-        const tooltipTarget = (node) => {
-            const el = node && node.closest ? node.closest(selector) : null;
-            // HelpTip already renders its own contextual popup. Letting the
-            // delegated layer also consume its aria-label would show two
-            // overlapping tooltips for the same question-mark control.
-            return el && !el.classList.contains('help-tip-trigger') ? el : null;
-        };
-        const copyFor = (el) => {
-            const native = el.getAttribute('title');
-            if (native) {
-                el.setAttribute('data-sage-native-title', native);
+            if (!el || el.matches(':disabled, .library-inspect')) return;
+            const title = el.dataset.tooltipTitle;
+            const text = el.dataset.tooltip || el.title || el.getAttribute('aria-label') ||
+                (el.matches('.detail-close') ? 'Close this panel' :
+                    el.matches('.toast-close') ? 'Dismiss notification' : '');
+            if (!text && !title) return;
+            const explicit = el.matches('.help-tip-trigger');
+            const dialog = el.closest('dialog');
+            if (dialog && !el.dataset.tooltip && !el.title) return;
+            active = el;
+            // Never remove the only accessible name of an icon button.
+            if (el.title && (el.hasAttribute('aria-label') || el.textContent.trim())) {
+                nativeTitle = el.title;
                 el.removeAttribute('title');
             }
-            let fallback = '';
-            if (el.classList.contains('detail-close')) fallback = 'Close this panel';
-            else if (el.classList.contains('toast-close')) fallback = 'Dismiss notification';
-            return {
-                title: el.getAttribute('data-tooltip-title') || '',
-                text: el.getAttribute('data-tooltip') || el.getAttribute('data-sage-native-title') || el.getAttribute('aria-label') || fallback,
-            };
+            changes.observe(el, { attributes: true, attributeFilter: ['aria-label', 'title', 'data-tooltip', 'data-tooltip-title', 'disabled'] });
+            timer = setTimeout(() => {
+                if (!el.isConnected || !el.getClientRects().length || (dialog && !dialog.open)) return hide();
+                popup.className = explicit ? 'help-tip-popup' : 'smart-tooltip';
+                popup.textContent = '';
+                if (title) {
+                    const heading = document.createElement('strong');
+                    heading.textContent = title;
+                    popup.append(heading);
+                }
+                popup.append(document.createTextNode(text));
+                (dialog || document.body).append(popup);
+                popup.showPopover?.();
+                positionTip(popup, el);
+                const previous = el.getAttribute('aria-describedby');
+                el.setAttribute('aria-describedby', previous ? previous + ' ' + popup.id : popup.id);
+                size.observe(el);
+            }, immediate || explicit ? 0 : 220);
         };
-        const schedule = (el, immediate) => {
-            if (!el || el.hasAttribute('disabled')) return;
-            const copy = copyFor(el);
-            if (!copy.text && !copy.title) return;
-            clearTimer();
-            activeRef.current = el;
-            const rect = el.getBoundingClientRect();
-            let placement = el.getAttribute('data-tooltip-placement') || '';
-            if (!placement) {
-                if (rect.left < 88) placement = 'right';
-                else if (window.innerWidth - rect.right < 160) placement = 'left';
-                else if (rect.top > 110) placement = 'top';
-                else placement = 'bottom';
+        const enter = e => {
+            if (popup.contains(e.target)) {
+                clearTimeout(timer);
+                return;
             }
-            timerRef.current = setTimeout(() => {
-                if (activeRef.current !== el) return;
-                setTip({ ...copy, rect, placement });
-            }, immediate ? 40 : 220);
+            const target = e.target.closest?.(selector);
+            if (target && (target !== active || e.type !== 'mouseover')) show(target, e.type !== 'mouseover');
         };
-        const onMouseOver = (e) => {
-            const el = tooltipTarget(e.target);
-            if (!el || el === activeRef.current) return;
-            schedule(el, false);
+        const leave = e => {
+            if (!active || active.contains(e.relatedTarget) || popup.contains(e.relatedTarget)) return;
+            if (!active.contains(e.target) && !popup.contains(e.target)) return;
+            clearTimeout(timer);
+            if (e.type === 'focusout' || !popup.isConnected) hide();
+            else timer = setTimeout(hide, 140);
         };
-        const onMouseOut = (e) => {
-            const active = activeRef.current;
-            if (!active) return;
-            if (e.relatedTarget && active.contains(e.relatedTarget)) return;
+        // Setup dialogs handle Escape during document capture. Dismiss focused
+        // help first, without swallowing Escape for ordinary control hints.
+        const dismissFocusedHelp = e => {
+            if (e.key !== 'Escape' || !popup.isConnected ||
+                !active?.matches('.help-tip-trigger:focus')) return;
+            e.preventDefault();
+            e.stopPropagation();
             hide();
         };
-        const onFocusIn = (e) => schedule(tooltipTarget(e.target), true);
-        const onFocusOut = (e) => {
-            const active = activeRef.current;
-            if (!active || (e.relatedTarget && active.contains(e.relatedTarget))) return;
-            hide();
+        const key = e => {
+            if (e.key === 'Escape' && active) {
+                if (popup.isConnected) e.preventDefault();
+                hide();
+            }
         };
-        const onKeyDown = (e) => { if (e.key === 'Escape') hide(); };
-
-        document.addEventListener('mouseover', onMouseOver);
-        document.addEventListener('mouseout', onMouseOut);
-        document.addEventListener('focusin', onFocusIn);
-        document.addEventListener('focusout', onFocusOut);
-        document.addEventListener('pointerdown', hide, true);
-        document.addEventListener('keydown', onKeyDown);
-        window.addEventListener('scroll', hide, true);
-        window.addEventListener('resize', hide);
+        const click = e => {
+            const target = e.target.closest?.('.help-tip-trigger');
+            if (target) show(target, true);
+            // A keyboard activation has no pointerdown. Retire its hint just
+            // like a click, so Escape still closes the panel it opened.
+            else if (active?.contains(e.target)) hide();
+        };
+        const dismiss = e => {
+            // Tabbing to help can scroll the panel before its popup appears.
+            if (e.type === 'scroll' && active?.matches('.help-tip-trigger:focus')) {
+                const rect = active.getBoundingClientRect();
+                const bounds = e.target.getBoundingClientRect?.();
+                if (rect.bottom > Math.max(0, bounds?.top ?? 0) &&
+                    rect.top < Math.min(innerHeight, bounds?.bottom ?? innerHeight)) {
+                    if (popup.isConnected) positionTip(popup, active);
+                    return;
+                }
+            }
+            if (e.target !== popup) hide();
+        };
+        const listeners = [
+            [document, 'mouseover', enter], [document, 'mouseout', leave],
+            [document, 'focusin', enter], [document, 'focusout', leave],
+            [document, 'pointerdown', dismiss, true], [document, 'click', click],
+            [window, 'keydown', dismissFocusedHelp, true],
+            [document, 'keydown', key], [window, 'scroll', dismiss, true],
+            [window, 'resize', hide],
+        ];
+        for (const [node, ...args] of listeners) node.addEventListener(...args);
         return () => {
-            clearTimer();
-            document.removeEventListener('mouseover', onMouseOver);
-            document.removeEventListener('mouseout', onMouseOut);
-            document.removeEventListener('focusin', onFocusIn);
-            document.removeEventListener('focusout', onFocusOut);
-            document.removeEventListener('pointerdown', hide, true);
-            document.removeEventListener('keydown', onKeyDown);
-            window.removeEventListener('scroll', hide, true);
-            window.removeEventListener('resize', hide);
+            hide();
+            for (const [node, ...args] of listeners) node.removeEventListener(...args);
         };
     }, [enabled]);
-
-    // Controls near the top of the page (the top bar, the health strip, the MRI
-    // toolbar) sit far enough down that the auto-placer picks "top", yet a tall
-    // tooltip rendered above them can spill over the fixed top bar or off the top
-    // of the viewport, where it is clipped and unreadable. The real tooltip height
-    // is only known once it is in the DOM, so measure it after layout and, if a
-    // top-placed tooltip has run past the top edge, flip it below the control
-    // instead. tip.flipped guards against re-running (and any placement loop).
-    useLayoutEffect(() => {
-        if (!tip || tip.flipped) return;
-        const node = tipRef.current;
-        if (!node || node.dataset.tipSide !== 'top') return;
-        const topSafe = 56; // clear the 52px fixed top bar
-        const box = node.getBoundingClientRect();
-        if (box.top < topSafe) {
-            // Flip below only when the underside can actually hold the tooltip
-            // (or at least beats the space above) - on a very short viewport an
-            // unconditional flip would just trade a top clip for a bottom clip.
-            const roomBelow = window.innerHeight - tip.rect.bottom - 12;
-            const roomAbove = tip.rect.top - topSafe;
-            if (roomBelow >= box.height || roomBelow > roomAbove) {
-                setTip((t) => (t && !t.flipped) ? { ...t, placement: 'bottom', flipped: true } : t);
-            }
-        }
-    }, [tip]);
-
-    if (!enabled || !tip) return null;
-    const gap = 12;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const cx = tip.rect.left + tip.rect.width / 2;
-    const cy = tip.rect.top + tip.rect.height / 2;
-    let placement = tip.placement;
-    const horizontalNeed = Math.min(300, Math.max(0, vw - 32));
-    const leftRoom = tip.rect.left - gap - 16;
-    const rightRoom = vw - tip.rect.right - gap - 16;
-    if (placement === 'right' && rightRoom < horizontalNeed && leftRoom > rightRoom) placement = 'left';
-    if (placement === 'left' && leftRoom < horizontalNeed && rightRoom > leftRoom) placement = 'right';
-    if (!tip.flipped) {
-        if (placement === 'top' && tip.rect.top < 100) placement = 'bottom';
-        if (placement === 'bottom' && vh - tip.rect.bottom < 100) placement = 'top';
-    }
-    const halfTooltip = Math.min(150, Math.max(0, (vw - 32) / 2));
-    let left = vw > 32 ? Math.max(16 + halfTooltip, Math.min(vw - 16 - halfTooltip, cx)) : vw / 2;
-    let top = tip.rect.top - gap;
-    let transform = 'translate(-50%, -100%)';
-    if (placement === 'bottom') {
-        top = tip.rect.bottom + gap;
-        transform = 'translate(-50%, 0)';
-    } else if (placement === 'right') {
-        left = tip.rect.right + gap;
-        top = Math.max(16, Math.min(vh - 16, cy));
-        transform = 'translate(0, -50%)';
-    } else if (placement === 'left') {
-        left = tip.rect.left - gap;
-        top = Math.max(16, Math.min(vh - 16, cy));
-        transform = 'translate(-100%, -50%)';
-    }
-    return html`<div class="smart-tooltip smart-tooltip-${placement}" role="tooltip" ref=${tipRef} data-tip-side=${placement}
-        style=${`left:${left}px;top:${top}px;transform:${transform};`}>
-        ${tip.title && html`<div class="smart-tooltip-title">${tip.title}</div>`}
-        ${tip.text && html`<div class="smart-tooltip-copy">${tip.text}</div>`}
-    </div>`;
+    return null;
 }
 
 // statusDot — the small green/grey liveness dot used across status rows.
@@ -1468,7 +1525,7 @@ function statusDot(active) {
 // Place this in any page header to give users one-click access to relevant help.
 function PageHelp({ section, label }) {
     return html`<button class="page-help-btn" onClick=${() => window.__sageOpenHelp && window.__sageOpenHelp(section)}
-        title=${label || 'Help for this page'}>
+        title=${label || 'Help for this page'} aria-label=${label || 'Help for this page'}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
     </button>`;
 }
@@ -2392,7 +2449,7 @@ function BrainView({ sse, onSelectMemory, timelineFilter }) {
                 if (!domain) { showToast('Enter a domain name', 'warning'); setBulkBusy(false); return; }
                 const res = await bulkUpdateMemories(ids, { domain });
                 if (res.error) { showToast(res.error, 'error'); } else {
-                    showToast(`${res.updated} memories moved to ${domain}`, 'success');
+                    showToast(res.message, res.tone);
                     setSelectedMemories(new Set()); selectedRef.current = new Set();
                     setBulkAction(null); setBulkInput(''); loadData();
                 }
@@ -2401,7 +2458,7 @@ function BrainView({ sse, onSelectMemory, timelineFilter }) {
                 if (!tag) { showToast('Enter a tag name', 'warning'); setBulkBusy(false); return; }
                 const res = await bulkUpdateMemories(ids, { addTags: [tag] });
                 if (res.error) { showToast(res.error, 'error'); } else {
-                    showToast(`Tag "${tag}" added to ${res.updated} memories`, 'success');
+                    showToast(res.message, res.tone);
                     setSelectedMemories(new Set()); selectedRef.current = new Set();
                     setBulkAction(null); setBulkInput(''); loadData();
                 }
@@ -2637,7 +2694,8 @@ function BrainView({ sse, onSelectMemory, timelineFilter }) {
                     <div class="wizard-modal" style="max-width:420px;">
                         <div class="wizard-header">
                             <h2>${bulkAction === 'domain' ? 'Move to Domain' : 'Add Tag'}</h2>
-                            <button class="detail-close" onClick=${() => { setBulkAction(null); setBulkInput(''); }}>×</button>
+                            <${CloseButton} label=${`Close ${bulkAction === 'domain' ? 'move' : 'tag'} dialog`}
+                                onClick=${() => { setBulkAction(null); setBulkInput(''); }} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             <p style="color:var(--text-dim);margin-bottom:12px;">
@@ -2859,7 +2917,8 @@ function ToastContainer() {
                 <div key=${t.id} class="toast ${t.type} ${t.removing ? 'removing' : ''}">
                     <span class="toast-icon">${icons[t.type] || icons.info}</span>
                     <span class="toast-content">${t.message}</span>
-                    <button class="toast-close" onClick=${() => dismissToast(t.id)}>\u00D7</button>
+                    <${CloseButton} className="toast-close" label="Dismiss notification"
+                        onClick=${() => dismissToast(t.id)} />
                 </div>
             `)}
         </div>
@@ -2923,7 +2982,7 @@ function TagEditor({ memoryId }) {
     `;
 }
 
-function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline }) {
+function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline, governed }) {
     const [agentInfo, setAgentInfo] = useState(null);
     const [visible, setVisible] = useState(false);
     const [lastMemory, setLastMemory] = useState(null);
@@ -3015,13 +3074,13 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
     const color = getDomainColor(m.domain);
 
     const bodyContent = html`
-                <div class="detail-section">
+                ${!inline && html`<div class="detail-section">
                     <label>Content</label>
                     <div class="detail-content">${m.content || 'No content available'}</div>
-                </div>
+                </div>`}
 
                 <div class="detail-section">
-                    <label>Confidence</label>
+                    <label>Reported confidence</label>
                     <div class="confidence-bar-container">
                         <div class="confidence-bar">
                             <div class="confidence-bar-fill" style="width: ${conf * 100}%; background: ${confidenceColor(conf)};"></div>
@@ -3041,9 +3100,9 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
                             </div>
                         ` : html`
                             <span style="display:inline-flex;align-items:center;gap:8px;">
-                                <span class="domain-badge" style="background: ${color}20; color: ${color};">${domainOverride || m.domain}</span>
-                                <button class="btn-link" style="background:none;border:none;color:var(--primary);cursor:pointer;font-size:11px;padding:0;" title="Move this memory to a different domain"
-                                    onClick=${() => { setDomainInput(domainOverride || m.domain || ''); setEditingDomain(true); }}>Change</button>
+                                <span class="domain-badge" style=${inline ? '' : `background: ${color}20; color: ${color};`}>${domainOverride || m.domain}</span>
+                                ${!governed && html`<button class="btn-link" style="background:none;border:none;color:var(--primary);cursor:pointer;font-size:11px;padding:0;" title="Move this memory to a different domain"
+                                    onClick=${() => { setDomainInput(domainOverride || m.domain || ''); setEditingDomain(true); }}>Change</button>`}
                             </span>
                         `}
                     </div>
@@ -3110,14 +3169,14 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
                     `}
                 </div>
 
-                <div class="detail-section" style="margin-top: 16px;">
+                ${!governed && html`<div class="detail-section" style="margin-top: 16px;">
                     <label>Tags</label>
                     ${html`<${TagEditor} memoryId=${m.id || m.memory_id} />`}
                 </div>
 
                 <div class="detail-section" style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border);">
                     <button class="btn btn-danger" onClick=${handleDelete}>Forget memory…</button>
-                </div>
+                </div>`}
     `;
 
     // Inline mode: render the detail body directly inside an expanded search card
@@ -3130,7 +3189,7 @@ function MemoryDetail({ memory, onClose, onDelete, onNavigate, onUpdate, inline 
         <div class="detail-overlay ${visible ? 'open' : ''}" onTransitionEnd=${handleTransitionEnd}>
             <div class="detail-header">
                 <h2>Memory Detail</h2>
-                <button class="detail-close" onClick=${onClose}>×</button>
+                <${CloseButton} label="Close memory details" onClick=${onClose} />
             </div>
             <div class="detail-body">
                 ${bodyContent}
@@ -3150,7 +3209,7 @@ const TASK_COLUMNS = [
     { key: 'dropped', label: 'Dropped', color: 'var(--danger)', icon: '✕' },
 ];
 
-function TasksPage({ sse }) {
+function TasksPage({ sse, focusRecord }) {
     const [tasks, setTasks] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
@@ -3166,7 +3225,7 @@ function TasksPage({ sse }) {
     const [showOldDone, setShowOldDone] = useState(false);
     const [agentList, setAgentList] = useState([]);
     const [clearingColumn, setClearingColumn] = useState('');
-    const [expandedTasks, setExpandedTasks] = useState(new Set());
+    const [expandedTasks, setExpandedTasks] = useState(new Set(focusRecord ? [focusRecord.id] : []));
     const [editingTask, setEditingTask] = useState('');
     const [editContent, setEditContent] = useState('');
     const [savingTask, setSavingTask] = useState('');
@@ -3237,7 +3296,9 @@ function TasksPage({ sse }) {
     const isMessagesHash = () => window.location.hash.startsWith('#/pipeline');
     const [tab, setTab] = useState(isMessagesHash() ? 'messages' : 'board');
     const [pipePending, setPipePending] = useState(0);
+    const [ownership, setOwnership] = useState(null);
     useEffect(() => {
+        if (focusRecord) return;
         const onHash = () => setTab(isMessagesHash() ? 'messages' : 'board');
         window.addEventListener('hashchange', onHash);
         return () => window.removeEventListener('hashchange', onHash);
@@ -3245,6 +3306,7 @@ function TasksPage({ sse }) {
     // Keep the Messages badge live while the user is on the Board; on the
     // Messages tab PipelineView's own 10s refresh reports counts via onStats.
     useEffect(() => {
+        if (focusRecord) return;
         const poll = () => fetchPipelineStats().then(d => setPipePending((d.stats && d.stats.pending) || 0)).catch(() => {});
         poll();
         if (tab === 'messages') return;
@@ -3255,11 +3317,11 @@ function TasksPage({ sse }) {
 
     useEffect(() => {
         loadTasks();
-        fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {});
+        if (!focusRecord) fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {});
     }, []);
 
     useEffect(() => {
-        if (tab !== 'board') return;
+        if (focusRecord || tab !== 'board') return;
         const id = setInterval(() => {
             fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {});
         }, 15000);
@@ -3298,7 +3360,15 @@ function TasksPage({ sse }) {
     // refresh on task/remember/forget events instead of leaving the board stale.
     useEffect(() => {
         if (!sse) return;
-        const subs = [sse.on('task', scheduleReload), sse.on('remember', scheduleReload), sse.on('forget', scheduleReload)];
+        const invalidate = () => {
+            setOwnership(null);
+            setTasks([]);
+            setDomains([]);
+            loadTasks();
+        };
+        const subs = [sse.on('task', scheduleReload), sse.on('remember', scheduleReload),
+            sse.on('forget', () => { setOwnership(null); scheduleReload(); }),
+            sse.on('access', invalidate), sse.on('recovery', invalidate)];
         return () => { clearTimeout(reloadTimer.current); subs.forEach(u => u && u()); };
     }, [sse]);
 
@@ -3315,7 +3385,7 @@ function TasksPage({ sse }) {
         }
         try {
             return await refreshTaskSnapshot({
-                fetcher: fetchTasks,
+                fetcher: focusRecord ? async () => ({ tasks: [await taskSnapshot(focusRecord, true)] }) : fetchTasks,
                 settlingIDs: settlingClears.current,
                 silent,
 				isCurrent: () => generation === taskLoadGeneration.current,
@@ -3325,6 +3395,10 @@ function TasksPage({ sse }) {
             });
         } catch (e) {
 			console.error('Task board load failed:', e);
+            if (focusRecord && generation === taskLoadGeneration.current) {
+                setTasks([]);
+                setError('This task is unavailable. Check access or return to ownership.');
+            }
 			if (silent) throw e;
 		} finally {
 			if (!silent) setLoading(false);
@@ -3534,6 +3608,120 @@ function TasksPage({ sse }) {
         return { tone: 'cold', label: `${name} picked up this task - offline since ${timeAgo(agent.last_seen)}` };
     }
 
+    function renderCard(task, taskIndex, colTasks) {
+        const workState = taskWorkState(task);
+        return html`
+            <div class="kanban-card status-${task.task_status} ${workState ? 'has-work-state' : ''} ${dragging === task.memory_id ? 'dragging' : ''} ${expandedTasks.has(task.memory_id) ? 'expanded' : ''} ${editingTask === task.memory_id ? 'editing' : ''}"
+                 draggable=${!focusRecord && editingTask !== task.memory_id}
+                 onDragStart=${e => handleDragStart(e, task)}
+                 onDragEnd=${() => { draggingRef.current = false; scheduleReload(); }}>
+                ${workState && html`
+                    <span class="kanban-work-led ${workState.tone}" title=${workState.label} aria-label=${workState.label}></span>
+                `}
+                ${editingTask === task.memory_id ? html`
+                    <div class="kanban-card-editor" onClick=${e => e.stopPropagation()}>
+                        <textarea value=${editContent}
+                            aria-label=${`Edit ${taskSummary(task)}`}
+                            disabled=${savingTask === task.memory_id}
+                            onInput=${e => setEditContent(e.target.value)}
+                            onKeyDown=${e => {
+                                if (e.key === 'Escape') { setEditingTask(''); setEditContent(''); }
+                                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') saveTaskEdit(task);
+                            }}></textarea>
+                        <div class="kanban-card-edit-actions">
+                            <button class="btn btn-sm" disabled=${savingTask === task.memory_id}
+                                onClick=${() => { setEditingTask(''); setEditContent(''); }}>Cancel</button>
+                            <button class="btn btn-primary btn-sm" disabled=${savingTask === task.memory_id || !editContent.trim()}
+                                onClick=${() => saveTaskEdit(task)}>${savingTask === task.memory_id ? 'Saving…' : 'Save'}</button>
+                        </div>
+                    </div>
+                ` : html`
+                    <div class="kanban-card-content">${taskContent(task)}</div>
+                    <div class="kanban-card-content-actions">
+                        <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); toggleTaskExpanded(task.memory_id); }}>
+                            ${expandedTasks.has(task.memory_id) ? 'Collapse' : 'Expand'}
+                        </button>
+                        ${!focusRecord && task.task_status === 'planned' && html`
+                            <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); startTaskEdit(task); }}>Edit</button>
+                        `}
+                    </div>
+                `}
+                <div class="kanban-card-meta">
+                    <span class="domain-badge" style="background:${getDomainColor(task.domain_tag)}20;color:${getDomainColor(task.domain_tag)};font-size:10px;padding:2px 6px;">
+                        ${task.domain_tag}
+                    </span>
+                    ${task.provider
+                        ? html`<span title="Created by an agent" style="font-size:10px;color:var(--text-dim);">${focusRecord ? 'Provider: ' : '🤖 '}${task.provider}</span>`
+                        : html`<span title="Created from the dashboard" style="font-size:10px;color:var(--primary);">You</span>`}
+                    ${!focusRecord && html`<button class="mx-ownership" aria-label=${`Inspect ownership of ${taskSummary(task)}`}
+                        onClick=${() => setOwnership({ kind: 'task', record: {
+                            id: task.memory_id, agent: task.submitting_agent, domain: task.domain_tag,
+                            content: task.content, agent_label: agentList.find(a => a.agent_id === task.submitting_agent)?.name,
+                        } })}>Ownership</button>`}
+                    <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${timeAgo(task.created_at)}</span>
+                </div>
+                ${(task.task_status === 'done' || task.task_status === 'dropped') ? html`
+                    <div class="kanban-card-attribution ${task.assignee || task.task_picked_up_by ? '' : 'unknown'}">
+                        <span aria-hidden="true">${task.task_status === 'done' ? '✓' : '✕'}</span>
+                        <span>${task.assignee || task.task_picked_up_by
+                            ? `Attributed to ${focusRecord ? task.assignee || task.task_picked_up_by : agentName(task.assignee || task.task_picked_up_by)}`
+                            : 'No assignee was recorded'}</span>
+                    </div>
+                ` : !focusRecord && agentList.length > 0 && html`
+                    <div class="kanban-card-assign" style="margin-top:6px;display:flex;align-items:center;gap:4px;">
+                        <span style="font-size:10px;color:var(--text-muted);">${task.assignee ? '👤' : 'Assign:'}</span>
+                        <select style="flex:1;font-size:10px;padding:2px 4px;background:var(--bg-secondary);color:var(--text);border:1px solid var(--border);border-radius:4px;"
+                            value=${task.assignee || ''}
+                            aria-label=${`Assign ${taskSummary(task)} to an agent`}
+                            onClick=${e => e.stopPropagation()}
+                            onChange=${e => { e.stopPropagation(); doAssign(task.memory_id, e.target.value); }}
+                            title=${task.assignee ? 'Assigned to ' + agentName(task.assignee) : 'Assign this task to an agent'}>
+                            <option value="">Unassigned</option>
+                            ${agentList.map(a => html`<option value=${a.agent_id}>${a.name}</option>`)}
+                        </select>
+                    </div>
+                `}
+                ${!focusRecord && html`<div class="kanban-card-actions">
+                    <button class="kanban-action kanban-order-action" title="Move task up" aria-label=${`Move ${taskSummary(task)} up`}
+                        disabled=${taskIndex === 0 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, -1, colTasks); }}>↑</button>
+                    <button class="kanban-action kanban-order-action" title="Move task down" aria-label=${`Move ${taskSummary(task)} down`}
+                        disabled=${taskIndex === colTasks.length - 1 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, 1, colTasks); }}>↓</button>
+                    <span style="font-size:10px;color:var(--text-muted);">Status:</span>
+                    <select class="kanban-status-select"
+                        value=${task.task_status}
+                        aria-label=${`Change status for ${taskSummary(task)}`}
+                        onClick=${e => e.stopPropagation()}
+                        onChange=${e => { e.stopPropagation(); moveTask(task.memory_id, e.target.value); }}>
+                        ${task.task_status === '' && html`<option disabled value="">Needs status</option>`}
+                        ${TASK_COLUMNS.map(status => html`<option value=${status.key}>${status.label}</option>`)}
+                    </select>
+                </div>`}
+            </div>
+                `;
+    }
+
+    if (focusRecord) {
+        const task = tasks[0];
+        const refresh = () => loadTasks({silent:true}).catch(() => {});
+        return html`<section class="mx-board-card">
+            ${error ? html`<p role="alert">${error}</p>`
+                : loading || !task ? html`<p role="status">Loading board card…</p>`
+                : html`
+                    <h3>${TASK_COLUMNS.find(c => c.key === task.task_status)?.label || 'Needs status'}</h3>
+                    <small>Memory ID: ${task.memory_id}</small>
+                    <small>Filed by ${task.submitting_agent}</small>
+                    ${!['done','dropped'].includes(task.task_status) && html`<small>${task.assignee ? 'Assigned to ' + task.assignee : 'Unassigned'}</small>`}
+                    ${renderCard(task, 0, tasks)}
+                    <div class="mx-delivery">
+                        <${TaskStatus} task=${task} record=${focusRecord} refresh=${refresh} />
+                        <${TaskHandoff} task=${task} record=${focusRecord} refresh=${refresh} />
+                    </div>
+                    ${['done','dropped'].includes(task.task_status) && html`<small>Attribution alone doesn’t identify who closed the task.</small>`}
+                `}
+            <button disabled=${loading} onClick=${() => loadTasks()}>Refresh card</button>
+        </section>`;
+    }
+
     const taskAuthors = [...new Set(tasks.map(t => t.provider).filter(Boolean))].sort();
     const filtered = tasks
         .filter(t => !domainFilter || t.domain_tag === domainFilter)
@@ -3545,6 +3733,9 @@ function TasksPage({ sse }) {
 
     return html`
         <div class="tasks-page">
+            ${ownership && html`<div class="memory-explorer mx-board-overlay">
+                <${Evidence} sse=${sse} request=${ownership} close=${() => setOwnership(null)} />
+            </div>`}
             <div class="settings-tabs tasks-tabs" role="tablist">
                 <button class="settings-tab ${tab === 'board' ? 'active' : ''}" role="tab" aria-selected=${tab === 'board'} onClick=${() => switchTab('board')}>
                     ${icons.tasks}<span>Board</span>
@@ -3573,7 +3764,12 @@ function TasksPage({ sse }) {
                         </select>
                     `}
                     <button class="btn" onClick=${() => setShowAddForm(!showAddForm)} title="Add task" style="font-weight:bold;">+ Add</button>
-                    <button class="btn" onClick=${() => loadTasks()} title="Refresh" aria-label="Refresh task board">↻</button>
+                    <button class="btn" onClick=${() => loadTasks()} title="Refresh" aria-label="Refresh task board">
+                        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+                            stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                            <path d="M20 7v5h-5M4 17v-5h5M6.1 9a7 7 0 0111.7-2.6L20 8M4 16l2.2 1.6A7 7 0 0017.9 15"/>
+                        </svg>
+                    </button>
                 </div>
             </div>
             ${showAddForm && html`
@@ -3667,93 +3863,7 @@ function TasksPage({ sse }) {
                                 `}
                             </div>
                             <div class="kanban-cards">
-                                ${colTasks.map((task, taskIndex) => html`
-                                    ${(() => {
-                                        const workState = taskWorkState(task);
-                                        return html`
-                                    <div class="kanban-card status-${task.task_status} ${workState ? 'has-work-state' : ''} ${dragging === task.memory_id ? 'dragging' : ''} ${expandedTasks.has(task.memory_id) ? 'expanded' : ''} ${editingTask === task.memory_id ? 'editing' : ''}"
-                                         draggable=${editingTask !== task.memory_id}
-                                         onDragStart=${e => handleDragStart(e, task)}
-                                         onDragEnd=${() => { draggingRef.current = false; scheduleReload(); }}>
-                                        ${workState && html`
-                                            <span class="kanban-work-led ${workState.tone}" title=${workState.label} aria-label=${workState.label}></span>
-                                        `}
-                                        ${editingTask === task.memory_id ? html`
-                                            <div class="kanban-card-editor" onClick=${e => e.stopPropagation()}>
-                                                <textarea value=${editContent}
-                                                    aria-label=${`Edit ${taskSummary(task)}`}
-                                                    disabled=${savingTask === task.memory_id}
-                                                    onInput=${e => setEditContent(e.target.value)}
-                                                    onKeyDown=${e => {
-                                                        if (e.key === 'Escape') { setEditingTask(''); setEditContent(''); }
-                                                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') saveTaskEdit(task);
-                                                    }}></textarea>
-                                                <div class="kanban-card-edit-actions">
-                                                    <button class="btn btn-sm" disabled=${savingTask === task.memory_id}
-                                                        onClick=${() => { setEditingTask(''); setEditContent(''); }}>Cancel</button>
-                                                    <button class="btn btn-primary btn-sm" disabled=${savingTask === task.memory_id || !editContent.trim()}
-                                                        onClick=${() => saveTaskEdit(task)}>${savingTask === task.memory_id ? 'Saving…' : 'Save'}</button>
-                                                </div>
-                                            </div>
-                                        ` : html`
-                                            <div class="kanban-card-content">${taskContent(task)}</div>
-                                            <div class="kanban-card-content-actions">
-                                                <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); toggleTaskExpanded(task.memory_id); }}>
-                                                    ${expandedTasks.has(task.memory_id) ? 'Collapse' : 'Expand'}
-                                                </button>
-                                                ${task.task_status === 'planned' && html`
-                                                    <button class="kanban-card-text-action" onClick=${e => { e.stopPropagation(); startTaskEdit(task); }}>Edit</button>
-                                                `}
-                                            </div>
-                                        `}
-                                        <div class="kanban-card-meta">
-                                            <span class="domain-badge" style="background:${getDomainColor(task.domain_tag)}20;color:${getDomainColor(task.domain_tag)};font-size:10px;padding:2px 6px;">
-                                                ${task.domain_tag}
-                                            </span>
-                                            ${task.provider
-                                                ? html`<span title="Created by an agent" style="font-size:10px;color:var(--text-dim);">🤖 ${task.provider}</span>`
-                                                : html`<span title="Created from the dashboard" style="font-size:10px;color:var(--primary);">You</span>`}
-                                            <span style="font-size:11px;color:var(--text-muted);margin-left:auto;">${timeAgo(task.created_at)}</span>
-                                        </div>
-										${(task.task_status === 'done' || task.task_status === 'dropped') ? html`
-											<div class="kanban-card-attribution ${task.assignee || task.task_picked_up_by ? '' : 'unknown'}">
-												<span aria-hidden="true">${task.task_status === 'done' ? '✓' : '✕'}</span>
-												<span>${task.assignee || task.task_picked_up_by
-													? `${task.task_status === 'done' ? 'Completed' : 'Dropped'} by ${agentName(task.assignee || task.task_picked_up_by)}`
-													: 'No assignee was recorded'}</span>
-											</div>
-										` : agentList.length > 0 && html`
-                                            <div class="kanban-card-assign" style="margin-top:6px;display:flex;align-items:center;gap:4px;">
-                                                <span style="font-size:10px;color:var(--text-muted);">${task.assignee ? '👤' : 'Assign:'}</span>
-                                                <select style="flex:1;font-size:10px;padding:2px 4px;background:var(--bg-secondary);color:var(--text);border:1px solid var(--border);border-radius:4px;"
-                                                    value=${task.assignee || ''}
-											aria-label=${`Assign ${taskSummary(task)} to an agent`}
-                                                    onClick=${e => e.stopPropagation()}
-                                                    onChange=${e => { e.stopPropagation(); doAssign(task.memory_id, e.target.value); }}
-                                                    title=${task.assignee ? 'Assigned to ' + agentName(task.assignee) : 'Assign this task to an agent'}>
-                                                    <option value="">Unassigned</option>
-                                                    ${agentList.map(a => html`<option value=${a.agent_id}>${a.name}</option>`)}
-                                                </select>
-                                            </div>
-                                        `}
-						<div class="kanban-card-actions">
-							<button class="kanban-action kanban-order-action" title="Move task up" aria-label=${`Move ${taskSummary(task)} up`}
-								disabled=${taskIndex === 0 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, -1, colTasks); }}>↑</button>
-							<button class="kanban-action kanban-order-action" title="Move task down" aria-label=${`Move ${taskSummary(task)} down`}
-								disabled=${taskIndex === colTasks.length - 1 || reorderingColumn === task.task_status} onClick=${e => { e.stopPropagation(); reorderTask(task, 1, colTasks); }}>↓</button>
-							<span style="font-size:10px;color:var(--text-muted);">Status:</span>
-							<select class="kanban-status-select"
-								value=${task.task_status}
-								aria-label=${`Change status for ${taskSummary(task)}`}
-								onClick=${e => e.stopPropagation()}
-								onChange=${e => { e.stopPropagation(); moveTask(task.memory_id, e.target.value); }}>
-								${TASK_COLUMNS.map(status => html`<option value=${status.key}>${status.label}</option>`)}
-							</select>
-						</div>
-                                    </div>
-                                        `;
-                                    })()}
-                                `)}
+                                ${colTasks.map((task, index) => renderCard(task, index, colTasks))}
                                 ${colTasks.length === 0 && html`
                                     <div class="kanban-empty">No tasks</div>
                                 `}
@@ -3810,19 +3920,60 @@ function Combobox({ value, onInput, onSelect, options, placeholder, onEnter, sty
     `;
 }
 
-function SearchPage() {
-    const [query, setQuery] = useState('');
+// Inspect a library record by identity, even when it is outside the map.
+// Keep the dialog inside its result so discarding results also drops evidence.
+function LibraryEvidence({ memory, forget, reload, sse, review, reviewing }) {
+    const [request, setRequest] = useState(null);
+    const record = {
+        id: memory.memory_id, domain: memory.domain_tag, agent: memory.submitting_agent,
+        agent_label: memory.agent_label, agent_is_root: memory.agent_is_root, memory_type: memory.memory_type,
+        content: memory.content, tags: Array.isArray(memory.tags) ? memory.tags : [],
+    };
+    const inspect = kind => event => {
+        event.currentTarget.focus({ preventScroll: true });
+        setRequest({ kind, record });
+    };
+    const close = () => setRequest(null);
+    return html`<div class="library-evidence" onClick=${e => e.stopPropagation()}>
+        <button class="btn" onClick=${inspect('sources')}>View source trail</button>
+        ${memory.status === 'committed' && record.memory_type === 'task' && html`<button class="btn" onClick=${inspect('task')}>Task ownership</button>`}
+        ${memory.status === 'committed' && html`<button class="btn" onClick=${inspect('messages')}>Find message references</button>`}
+        ${forget && html`<div class="library-manage" role="group" aria-label="Manage memory">
+            <button class="btn" onClick=${inspect('tags')}>Edit tags</button>
+            ${forget.previous(record.id)
+                ? html`<small>Forget request · ${forget.previous(record.id)}</small>`
+                : html`<button class="btn" disabled=${forget.sending} onClick=${inspect('forget')}>Review forget request</button>`}
+        </div>`}
+        ${request && html`<div class="memory-explorer mx-board-overlay">
+            ${request.kind === 'tags'
+                ? html`<${MemoryTags} record=${request.record} close=${changed => { close(); if (changed) reload(); }} />`
+                : request.kind === 'forget'
+                ? html`<${ForgetReview} record=${request.record} close=${close} send=${forget.send} />`
+                : request.kind === 'sources'
+                ? !reviewing && html`<${SourceTrail} sse=${sse} record=${request.record}
+                    resumePath=${request.resumePath}
+                    review=${(target, resumePath) => {
+                        setRequest({ ...request, resumePath });
+                        review(target);
+                    }}
+                    close=${() => setRequest(current => current === request ? null : current)} />`
+                : html`<${Evidence} readSource=${readSource} sse=${sse} request=${request} records=${[request.record]} close=${close} select=${close} />`}
+        </div>`}
+    </div>`;
+}
+
+function SearchPage({ initial, back, forget, sse }) {
+    const [query, setQuery] = useState(initial?.query || '');
     const [results, setResults] = useState([]);
-    const [total, setTotal] = useState(0);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(null);
     const [agentFilter, setAgentFilter] = useState('');
     const [agents, setAgents] = useState([]);
-    const [domainFilter, setDomainFilter] = useState('');
+    const [domainFilter, setDomainFilter] = useState(initial?.domain || '');
     const [domains, setDomains] = useState([]);
     const [tagFilter, setTagFilter] = useState('');
     const [allTags, setAllTags] = useState([]);
-    const [statusFilter, setStatusFilter] = useState('active'); // 'active' hides deprecated (audit-only) by default
+    const [statusFilter, setStatusFilter] = useState(initial?.status === 'challenged' ? 'challenged' : initial ? 'committed' : 'active');
     const [selected, setSelected] = useState(() => new Set());
     const [bulkDomain, setBulkDomain] = useState('');
     const [bulkTag, setBulkTag] = useState('');
@@ -3832,15 +3983,67 @@ function SearchPage() {
     const [domXfer, setDomXfer] = useState(null); // { sourceAgentId, sourceName, domains: [], step: 'domains'|'target', selectedDomain }
     const [xferring, setXferring] = useState(false);
     const [expandedId, setExpandedId] = useState(null); // which card is expanded inline
+    const [sharingReview, setSharingReview] = useState(null);
     const [datePreset, setDatePreset] = useState(''); // '' | '24h' | '7d' | '30d' | 'custom'
     const [customFrom, setCustomFrom] = useState(''); // YYYY-MM-DD
     const [customTo, setCustomTo] = useState(''); // YYYY-MM-DD
     const [dateRange, setDateRange] = useState({ from: '', to: '' }); // resolved ISO bounds
     const [sortOrder, setSortOrder] = useState('newest'); // newest | oldest | confidence
+    const [partial, setPartial] = useState(false);
+    const [searchOrder, setSearchOrder] = useState('');
+    const orderLabel = searchOrder === 'relevance' ? 'Best matches first' :
+        searchOrder === 'oldest' ? 'Oldest first' :
+        searchOrder === 'confidence' ? 'Highest confidence first' :
+        searchOrder === 'newest' ? 'Newest first' : '';
     const [searchCursor, setSearchCursor] = useState('');
     const [loadingOlderSearch, setLoadingOlderSearch] = useState(false);
     const searchTimer = useRef(null);
     const reqSeq = useRef(0); // last-issued-wins guard for out-of-order loadMemories responses
+    const [filtersOpen, showFilters] = useState(() => !matchMedia('(max-width: 800px), (max-height: 630px)').matches);
+    const searchInput = useRef(null);
+    const filterToggle = useRef(null);
+    const listRef = useRef(null);
+    const moreButton = useRef(null);
+    const focusNext = useRef(null);
+    useLayoutEffect(() => {
+        if (focusNext.current == null) return;
+        const next = listRef.current?.querySelectorAll('.library-inspect')[focusNext.current];
+        focusNext.current = null;
+        (next || moreButton.current || listRef.current?.querySelector(".library-retry") || listRef.current)?.focus();
+    }, [results]);
+    const agent = agents.find(a => a.agent_id === agentFilter);
+    const statuses = { committed: 'Committed', proposed: 'Proposed', challenged: 'Challenged', deprecated: 'Deprecated (audit)' };
+    const dates = { '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days',
+        custom: customFrom && customTo ? customFrom + ' – ' + customTo : customFrom ? 'From ' + customFrom : customTo ? 'Through ' + customTo : '' };
+    const active = {
+        Domain: domainFilter, Status: statuses[statusFilter], Tag: tagFilter,
+        Agent: agent ? agentDisplayName(agent) : agentFilter, Created: dates[datePreset],
+    };
+    const applied = Object.keys(active).filter(key => active[key]);
+    function clearFilter(name) {
+        const clears = key => name === key || name === 'all';
+        const text = clears('Search') ? '' : query;
+        const author = clears('Agent') ? '' : agentFilter;
+        const domain = clears('Domain') ? '' : domainFilter;
+        const tag = clears('Tag') ? '' : tagFilter;
+        const status = clears('Status') ? 'active' : statusFilter;
+        const range = clears('Created') ? {from: '', to: ''} : dateRange;
+        if (clears('Created')) {
+            setDatePreset(''); setCustomFrom(''); setCustomTo(''); setDateRange(range);
+        }
+        setQuery(text); setAgentFilter(author); setDomainFilter(domain); setTagFilter(tag); setStatusFilter(status);
+        loadMemories(text, author, domain, tag, status, range.from, range.to);
+        const target = name === 'Search' || name === 'all' ? searchInput : filterToggle;
+        target.current?.focus();
+    }
+    const remove = (name, compact) => html`<button type="button" class="library-remove" key=${name}
+        aria-label=${'Clear ' + name.toLowerCase() + ' filter: ' + active[name]} onClick=${() => clearFilter(name)}>
+        ${compact && html`<span>${name}: ${active[name]}</span>`}<span aria-hidden="true">×</span>
+    </button>`;
+    const field = (name, control) => html`<div key=${name} class="library-field" data-active=${!!active[name]}>
+        <div>${name}${active[name] && remove(name, false)}</div>${control}
+    </div>`;
+
 
     const toggleSelect = (id, e) => {
         if (e) e.stopPropagation();
@@ -3852,31 +4055,62 @@ function SearchPage() {
     };
     const clearSelection = () => setSelected(new Set());
 
-    async function runBulk(fn, okMsg) {
+    const [tagResult, setTagResult] = useState(null);
+    const tagSummary = useRef(null);
+    useLayoutEffect(() => {
+        // Submitting removes the selection toolbar. Keep keyboard users at
+        // the outcome unless they have already moved to another control.
+        if (tagResult && document.activeElement === document.body) tagSummary.current?.focus();
+    }, [tagResult]);
+    async function runBulk(fn, okMsg, tag) {
         const ids = Array.from(selected);
-        if (!ids.length) return;
+        if (!ids.length || bulkBusy) return;
+        const seq = reqSeq.current;
         setBulkBusy(true);
         try {
-            // A fan-out that settles every id reports its own partial-success
-            // line; an all-or-nothing call returns nothing and keeps okMsg.
             const outcome = await fn(ids);
+            if (tag) {
+                if (seq !== reqSeq.current) return;
+                reloadLibrary();
+                setTagResult({ ...outcome, tag });
+                return;
+            }
             if (outcome && outcome.message) showToast(outcome.message, outcome.tone || 'success');
             else showToast(okMsg.replace('%n', ids.length), 'success');
             clearSelection();
             setBulkDomain(''); setBulkTag('');
             loadMemories(query, agentFilter, domainFilter, tagFilter);
-        } catch (e) { showToast('Bulk action failed: ' + (e.message || e), 'error'); }
-        setBulkBusy(false);
+        } catch (e) {
+            if (tag) {
+                if (seq !== reqSeq.current) return;
+                // Some writes may have succeeded even if the receipt was lost.
+                reloadLibrary();
+                setTagResult({ message: 'Tag update not confirmed. Check the tags before trying again. ' + e.message, tone: 'error' });
+            } else showToast('Bulk action failed: ' + (e.message || e), 'error');
+        } finally { setBulkBusy(false); }
     }
     const bulkMoveDomain = () => { const d = bulkDomain.trim(); if (!d) return; runBulk(ids => bulkUpdateMemories(ids, { domain: d }), `Moved %n memories to ${d}`); };
-    const bulkAddTag = () => { const t = bulkTag.trim(); if (!t) return; runBulk(ids => bulkUpdateMemories(ids, { addTags: [t] }), `Tagged %n memories "${t}"`); };
+    const bulkAddTag = () => { const t = bulkTag.trim(); if (!t) return; runBulk(ids => bulkUpdateMemories(ids, { addTags: [t] }), null, t); };
+    const forgetBlocked = forget && (forget.sending || [...selected].some(id => forget.previous(id)));
+    const [reviewBatch, setReviewBatch] = useState(null);
+    const needsCommitted = forget && results.some(m => selected.has(m.memory_id) && m.status !== 'committed');
     const bulkForget = async () => {
+        if (forgetBlocked || needsCommitted) return;
         const ids = Array.from(selected);
         if (!ids.length) return;
+        if (forget) {
+            const records = results.filter(m => selected.has(m.memory_id));
+            if (records.length !== ids.length) return;
+            setReviewBatch(records.map(m => ({
+                id: m.memory_id, agent: m.submitting_agent, agent_is_root: m.agent_is_root,
+                domain: m.domain_tag, memory_type: m.memory_type,
+            })));
+            return;
+        }
         // Double-confirm when any selected memory is a durable fact.
         const factCount = results.filter(m => selected.has(m.memory_id) && m.memory_type === 'fact').length;
         // Be honest when the result set is capped: bulk actions only touch the loaded page.
-        const capNote = total > results.length ? ` Note: only the ${results.length} loaded on this page are affected, not all ${total} matching this filter.` : '';
+        const capNote = partial ? ' Only selected records in the loaded results are affected.' : '';
         if (!await showConfirmation(
             `Forget ${ids.length} selected ${ids.length === 1 ? 'memory' : 'memories'}? They stay on-chain but are marked deprecated (audit-only).${capNote}`,
             { title: 'Forget selected memories?', confirmLabel: 'Forget memories', tone: 'danger' }
@@ -3889,8 +4123,22 @@ function SearchPage() {
             await runSequential(idList, id => deleteMemory(id))), 'Forgot %n memories');
     };
 
+    const selectable = results.filter(m => m.status !== 'challenged');
+    const missed = selectable.filter(m => tagResult?.failed_ids?.includes(m.memory_id));
+    const tagInput = useRef(null);
+    const focusTag = useRef(false);
+    useLayoutEffect(() => {
+        if (focusTag.current) tagInput.current?.focus();
+        focusTag.current = false;
+    }, [selected]);
+    function reviewMissed() {
+        if (!missed.length || selected.size || loadingOlderSearch || bulkBusy) return;
+        setBulkTag(tagResult.tag);
+        setSelected(new Set(missed.map(m => m.memory_id)));
+        focusTag.current = true;
+    }
     const toggleSelectAll = () => {
-        setSelected(prev => (prev.size === results.length && results.length > 0) ? new Set() : new Set(results.map(m => m.memory_id)));
+        setSelected(prev => prev.size === selectable.length ? new Set() : new Set(selectable.map(m => m.memory_id)));
     };
 
     // Resolve a preset (or custom YYYY-MM-DD inputs) into ISO created_at bounds.
@@ -3939,106 +4187,138 @@ function SearchPage() {
         loadMemories(query, agentFilter, domainFilter, tagFilter, statusFilter, dateRange.from, dateRange.to, v);
     }
 
-    useEffect(() => {
+    // Start the initial request before a fast filter change can be overwritten by it.
+    useLayoutEffect(() => {
+        if (back) searchInput.current?.focus({ preventScroll: true });
         // Deep link: #/search?agent=<id> pre-filters to a single agent's memories
         // (the "View memories" button on the Agents page links here).
         const qs = window.location.hash.split('?')[1];
-        const initialAgent = qs ? (new URLSearchParams(qs).get('agent') || '') : '';
+        const initialAgent = !initial && qs ? (new URLSearchParams(qs).get('agent') || '') : '';
         if (initialAgent) setAgentFilter(initialAgent);
-        loadMemories('', initialAgent);
+        loadMemories(query, initialAgent, domainFilter);
         fetchAgents().then(data => setAgents(data.agents || [])).catch(() => {});
         fetchStats().then(data => { if (data.by_domain) setDomains(Object.keys(data.by_domain).sort()); }).catch(() => {});
-        fetchTags().then(data => setAllTags(data.tags || [])).catch(() => {});
+        refreshTags();
         return () => clearTimeout(searchTimer.current); // drop any pending debounced search on unmount
     }, []);
 
-    async function loadMemories(search, agent, domain, tag, status = statusFilter, from = dateRange.from, to = dateRange.to, sort = sortOrder) {
-        // Any explicit load supersedes a pending debounced search — otherwise that
-        // timer fires later with a stale filter closure and clobbers this result.
+    function reloadLibrary() {
+        loadMemories(query, agentFilter, domainFilter, tagFilter);
+        refreshTags();
+    }
+    const tagSeq = useRef(0);
+    function refreshTags() {
+        const seq = ++tagSeq.current;
+        setAllTags([]);
+        fetchTags().then(data => {
+            if (seq === tagSeq.current) setAllTags(data.tags || []);
+        }).catch(() => {});
+    }
+    const localRefresh = useRef(null);
+    const refresh = forget?.refresh || localRefresh;
+    useLayoutEffect(() => {
+        refresh.current = reloadLibrary;
+        return () => { refresh.current = null; };
+    });
+    useLayoutEffect(() => {
+        if (!sse) return;
+        const off = ['access', 'forget', 'recovery'].map(name =>
+            sse.on(name, () => refresh.current?.()));
+        return () => off.forEach(unsubscribe => unsubscribe());
+    }, [sse, refresh]);
+
+    async function loadMemories(search, agent, domain, tag, status = statusFilter, from = dateRange.from, to = dateRange.to, sort = sortOrder, cursor = '') {
         clearTimeout(searchTimer.current);
-        // Last-issued-wins: tag this request so an older/broader response that resolves
-        // out of order can't overwrite a newer one.
         const myReq = ++reqSeq.current;
-        setLoading(true);
+        const text = search.trim();
+        const limit = text ? 200 : 100;
+        setLoading(!cursor);
+        setLoadingOlderSearch(!!cursor);
         setError(null);
+        if (!cursor) resetResults();
         try {
-            const params = { limit: search ? 200 : 100, sort };
+            const params = { limit, sort };
+            if (cursor) params.cursor = cursor;
             if (agent) params.agent = agent;
             if (domain) params.domain = domain;
             if (tag) params.tag = tag;
             if (status) params.status = status;
             if (from) params.from = from;
             if (to) params.to = to;
-            if (search) params.q = search; // real server-side FTS/keyword search over the whole base
+            if (text) params.q = text;
             const data = await fetchMemories(params);
-            if (myReq !== reqSeq.current) return; // a newer load started; drop this stale response
-            const authorLabels = data.author_labels || {};
-            const memories = (data.memories || []).map(memory => {
-                const authorLabel = authorLabels[memory.submitting_agent] || '';
-                return authorLabel
-                    ? { ...memory, agent_label: authorLabel, agent_is_root: authorLabel === 'CEREBRUM Root' }
-                    : memory;
-            });
-            setResults(memories);
-            setTotal(data.total || memories.length);
-            setSearchCursor(search ? (data.next_cursor || '') : '');
-            // Prune the bulk selection to what is actually on screen - a
-            // filter/search change must not leave invisible memories armed
-            // for Move/Tag/Forget.
-            setSelected(prev => {
-                if (prev.size === 0) return prev;
-                const visible = new Set(memories.map(m => m.memory_id));
-                const next = new Set([...prev].filter(id => visible.has(id)));
-                return next.size === prev.size ? prev : next;
-            });
-            // Collapse an inline-expanded card that filtered out of the new result set.
-            setExpandedId(prev => (prev && memories.some(m => m.memory_id === prev)) ? prev : null);
+            if (myReq !== reqSeq.current) return;
+            const labels = data.author_labels || {};
+            const merged = new Map((cursor ? results : []).map(m => [m.memory_id, m]));
+            for (const memory of data.memories || []) {
+                if (!memory?.memory_id) throw Error('Incomplete memory record');
+                if (status === 'challenged' && memory.status !== 'challenged') throw Error('Unexpected memory status. Refresh the library.');
+                const label = labels[memory.submitting_agent];
+                merged.set(memory.memory_id, label
+                    ? { ...memory, agent_label: label, agent_is_root: label === 'CEREBRUM Root' }
+                    : memory);
+            }
+            if (cursor) {
+                setSelected(prev => new Set([...prev].filter(id => merged.get(id)?.status !== 'challenged')));
+                if (merged.get(expandedId)?.status !== results.find(m => m.memory_id === expandedId)?.status) {
+                    setSharingReview(null);
+                    setExpandedId(null);
+                }
+            }
+            // Don't steal focus when someone moved on while the page loaded.
+            if (cursor && document.activeElement === moreButton.current) focusNext.current = results.length;
+            setResults([...merged.values()]);
+            setSearchOrder(text && data.search_order || '');
+            setSearchCursor(data.next_cursor || '');
+            setPartial(!!(data.projection?.partial || data.continuation_required || data.next_cursor ||
+                data.total > merged.size || (text && !data.projection && data.memories?.length >= 100)));
         } catch (err) {
             if (myReq !== reqSeq.current) return;
-            setResults([]);
-            setError(err && err.message ? err.message : 'Failed to load memories');
+            // Continuation may fail after access changes. Drop prior evidence
+            // and selections as well as the rejected cursor.
+            resetResults();
+            const expired = cursor && /^invalid or stale memory-(search|list) continuation$/.test(err?.message);
+            if (expired) setError('These results are out of date. Retry from the first page with the same filters. Your selection has been cleared.');
+            else setError(err && err.message ? err.message : 'Failed to load memories');
+            if (cursor && document.activeElement === moreButton.current) focusNext.current = 0;
         }
-        if (myReq === reqSeq.current) setLoading(false);
+        if (myReq === reqSeq.current) {
+            setLoading(false);
+            setLoadingOlderSearch(false);
+        }
     }
 
-    async function loadOlderSearch() {
-        if (!query || !searchCursor || loadingOlderSearch) return;
-        setLoadingOlderSearch(true);
-        setError(null);
-        try {
-            const params = { limit: 200, sort: sortOrder, q: query, cursor: searchCursor };
-            if (agentFilter) params.agent = agentFilter;
-            if (domainFilter) params.domain = domainFilter;
-            if (tagFilter) params.tag = tagFilter;
-            if (statusFilter) params.status = statusFilter;
-            if (dateRange.from) params.from = dateRange.from;
-            if (dateRange.to) params.to = dateRange.to;
-            const data = await fetchMemories(params);
-            const authorLabels = data.author_labels || {};
-            const incoming = (data.memories || []).map(memory => {
-                const authorLabel = authorLabels[memory.submitting_agent] || '';
-                return authorLabel
-                    ? { ...memory, agent_label: authorLabel, agent_is_root: authorLabel === 'CEREBRUM Root' }
-                    : memory;
-            });
-            setResults(current => {
-                const seen = new Set(current.map(memory => memory.memory_id));
-                return current.concat(incoming.filter(memory => !seen.has(memory.memory_id)));
-            });
-            setSearchCursor(data.next_cursor || '');
-            setTotal(current =>
-                Math.max(0, current - 1) + incoming.length + (data.next_cursor ? 1 : 0)
-            );
-        } catch (err) {
-            setError(err && err.message ? err.message : 'Failed to search older memories');
-        }
-        setLoadingOlderSearch(false);
+    function resetResults() {
+        setSharingReview(null);
+        focusNext.current = null;
+        if (listRef.current) listRef.current.scrollTop = 0;
+        setDomXfer(null);
+        setBulkTag('');
+        setTagResult(null);
+        setReviewBatch(null);
+        setSearchOrder('');
+        setSearchCursor('');
+        setResults([]);
+        setPartial(false);
+        setExpandedId(null);
+        clearSelection();
+    }
+
+    function loadOlderSearch() {
+        if (searchCursor && !loadingOlderSearch && !loading)
+            loadMemories(query, agentFilter, domainFilter, tagFilter, statusFilter,
+                dateRange.from, dateRange.to, sortOrder, searchCursor);
     }
 
     function handleSearch(e) {
         const v = e.target.value;
         setQuery(v);
-        // Debounce: search now hits the server (FTS/keyword), so don't fire per keystroke.
+        // Invalidate pending continuations immediately, before debounce.
+        ++reqSeq.current;
+        resetResults();
+        setLoading(true);
+        setLoadingOlderSearch(false);
+        setError(null);
         clearTimeout(searchTimer.current);
         searchTimer.current = setTimeout(() => loadMemories(v, agentFilter, domainFilter, tagFilter), 250);
     }
@@ -4071,10 +4351,12 @@ function SearchPage() {
     // Source is the current agentFilter (the button is disabled when it is '').
     async function loadSourceDomains(agentId) {
         if (!agentId) return;
+        const seq = reqSeq.current;
         const src = agents.find(a => a.agent_id === agentId);
         const sourceName = src ? agentDisplayName(src) : agentId.slice(0, 16);
         try {
             const data = await fetchAgentDomains(agentId);
+            if (seq !== reqSeq.current) return;
             setDomXfer({
                 sourceAgentId: agentId,
                 sourceName,
@@ -4178,118 +4460,180 @@ function SearchPage() {
 
     return html`
         <div class="search-page">
-            <input class="search-page-input" type="text" placeholder="Search memories..."
-                   value=${query} onInput=${handleSearch} />
-            <div class="search-filters">
-                <${HelpTip} text="Full-text search across your whole memory base by content or domain - relevance-ranked when the full-text index is available, keyword-matched otherwise. Domain, tag, and agent filters narrow the set." />
-                <${PageHelp} section="search" label="Search & Import guide" />
-                <select class="filter-select" aria-label="Filter memories by domain" value=${domainFilter} onChange=${handleDomainFilter}>
+            ${sharingReview && expandedId && html`<${ExplorerFederation} sse=${sse}
+                target=${sharingReview} close=${() => setSharingReview(null)} />`}
+            <div class="library-heading">
+                <h2>Memory library <${PageHelp} section="search" label="Search & Import guide" /></h2>
+                ${back && html`<button class="btn" onClick=${back}>Back to map</button>`}
+            </div>
+            ${(forget || tagResult) && html`<div class="memory-explorer mx-board-overlay">
+                ${forget?.notice(id => results.some(m => m.memory_id === id))}
+                ${tagResult && html`<section class="mx-receipt">
+                    <div class="mx-row">
+                        <strong ref=${tagSummary} tabIndex="-1" role=${tagResult.tone === 'error' ? 'alert' : 'status'}>${tagResult.message}</strong>
+                        <button onClick=${() => {
+                            setTagResult(null);
+                            listRef.current?.focus();
+                        }}>Dismiss tag result</button>
+                    </div>
+                    ${tagResult.failed_ids?.length > 0 && !loading && html`
+                        <small>Only memories you can still edit in the loaded results can be selected. Review the selection before adding the tag again.</small>
+                        ${missed.length > 0 ? html`<button disabled=${!!selected.size || loadingOlderSearch || bulkBusy} onClick=${reviewMissed}>
+                            Select ${missed.length} missed ${missed.length === 1 ? 'memory' : 'memories'}
+                        </button>` : html`<small>None of the missed memories can be selected here.</small>`}
+                    `}
+                </section>`}
+                ${reviewBatch && html`<${BulkForgetReview} records=${reviewBatch}
+                    close=${() => setReviewBatch(null)} send=${items => {
+                        setReviewBatch(null);
+                        clearSelection();
+                        forget.sendBatch(items);
+                    }} />`}
+            </div>`}
+            ${back && html`<p class="library-scope">Search beyond the map. Time and thread selections stay on the map.</p>`}
+            <div class="library-tools">
+                <div class="library-query">
+                    ${icons.search}
+                    <input ref=${searchInput} class="search-page-input" type="text" aria-label="Search memory library" placeholder="Search content or domain" value=${query} onInput=${handleSearch} />
+                    ${query && html`<button aria-label="Clear search text" onClick=${() => clearFilter('Search')}>×</button>`}
+                </div>
+                <button ref=${filterToggle} class="btn library-toggle" aria-expanded=${filtersOpen} aria-controls="library-filters" onClick=${() => showFilters(!filtersOpen)}>
+                    Filters${applied.length ? ' · ' + applied.length : ''}<span aria-hidden="true">${filtersOpen ? '▴' : '▾'}</span>
+                </button>
+            </div>
+            <div class="search-filters" role="group" aria-label="Library filters" id="library-filters" hidden=${!filtersOpen}>
+                ${field('Domain', html`<select key="domain" class="filter-select" aria-label="Filter memories by domain" value=${domainFilter} onChange=${handleDomainFilter}>
                     <option value="">All domains</option>
-                    ${domains.map(d => html`<option value=${d}>${d}</option>`)}
-                </select>
-                <select class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
+                    ${[...new Set([...domains, domainFilter].filter(Boolean))].map(d => html`<option value=${d}>${d}</option>`)}
+                </select>`)}
+                ${field('Status', html`<select key="lifecycle" class="filter-select" aria-label="Filter by memory lifecycle status" value=${statusFilter} onChange=${handleStatusFilter} title="Filter by memory lifecycle status">
                     <option value="active">All (active)</option>
                     <option value="committed">Committed</option>
+                    <option value="challenged">Challenged</option>
                     <option value="proposed">Proposed</option>
                     <option value="deprecated">Deprecated (audit)</option>
-                </select>
-                ${allTags.length > 0 && html`
-                    <select class="filter-select" aria-label="Filter memories by tag" value=${tagFilter} onChange=${handleTagFilter}>
+                </select>`)}
+                ${(allTags.length > 0 || tagFilter) && field('Tag', html`<select key="tag" class="filter-select" aria-label="Filter memories by tag" value=${tagFilter} onChange=${handleTagFilter}>
                         <option value="">All tags</option>
+                        ${tagFilter && !allTags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>${tagFilter}</option>`}
                         ${allTags.map(t => html`<option value=${t.tag}>${t.tag} (${t.count})</option>`)}
-                    </select>
-                `}
-                ${agents.length > 0 && html`
-                    <select class="filter-select" aria-label="Filter memories by agent" value=${agentFilter} onChange=${handleAgentFilter}>
+                    </select>`)}
+                ${(agents.length > 0 || agentFilter) && field('Agent', html`<select key="agent" class="filter-select" aria-label="Filter memories by agent" value=${agentFilter} onChange=${handleAgentFilter}>
                         <option value="">All agents</option>
-                        ${agents.map(a => html`<option value=${a.agent_id}>${a.name} (${a.agent_id.slice(0, 8)}...)</option>`)}
-                    </select>
-                    <button class="btn" style="align-self:center;"
-                        disabled=${!agentFilter}
-                        title=${agentFilter ? "Transfer an entire domain's RBAC ownership from the selected agent to another agent" : 'Pick a source agent first'}
-                        onClick=${() => loadSourceDomains(agentFilter)}>
-                        Transfer domain ownership
-                    </button>
-                `}
-                <select class="filter-select" aria-label="Filter by when the memory was created" value=${datePreset} onChange=${handleDatePreset} title="Filter by when the memory was created">
+                        ${agentFilter && !agent && html`<option value=${agentFilter}>${agentFilter}</option>`}
+                        ${agents.map(a => html`<option value=${a.agent_id}>${agentDisplayName(a)}${a.agent_id === agentDisplayName(a) ? '' : ' · ' + a.agent_id.slice(0, 8)}</option>`)}
+                    </select>`)}
+                ${field('Created', html`<select key="created" class="filter-select" aria-label="Filter by when the memory was created" value=${datePreset} onChange=${handleDatePreset} title="Filter by when the memory was created">
                     <option value="">Any time</option>
                     <option value="1h">Last hour</option>
                     <option value="24h">Last 24 hours</option>
                     <option value="7d">Last 7 days</option>
                     <option value="30d">Last 30 days</option>
                     <option value="custom">Custom range...</option>
-                </select>
-                ${datePreset === 'custom' && html`
-                    <input type="date" class="filter-select" aria-label="Created on or after" style="min-width:140px;" value=${customFrom} title="From date"
-                        onChange=${e => { setCustomFrom(e.target.value); applyCustomRange(e.target.value, customTo); }} />
-                    <span style="align-self:center;color:var(--text-muted);font-size:12px;">to</span>
-                    <input type="date" class="filter-select" aria-label="Created on or before" style="min-width:140px;" value=${customTo} title="To date"
-                        onChange=${e => { setCustomTo(e.target.value); applyCustomRange(customFrom, e.target.value); }} />
-                `}
-                <select class="filter-select" aria-label="Sort memories" value=${sortOrder} onChange=${handleSort} title="Sort order (applies when not text-searching)">
+                </select>`)}
+                ${field('Sort', html`<select key="sort" class="filter-select" aria-label="Sort memories" disabled=${!!query.trim()} value=${query.trim() ? 'search' : sortOrder} onChange=${handleSort} title="Clear the search text to sort memories">
+                    ${query.trim() && html`<option value="search">${orderLabel || "Search order"}</option>`}
                     <option value="newest">Newest first</option>
                     <option value="oldest">Oldest first</option>
                     <option value="confidence">Highest confidence</option>
-                </select>
-                <span style="font-size: 12px; color: var(--text-muted); align-self: center;">${loading ? 'Searching...' : (total > results.length ? `showing ${results.length} of ${total}` : `${results.length} ${results.length === 1 ? 'memory' : 'memories'}`)}</span>
+                </select>`)}
+                ${datePreset === 'custom' && html`<div class="library-range">
+                    <label>From<input type="date" class="filter-select" aria-label="Created on or after" value=${customFrom}
+                        onChange=${e => { setCustomFrom(e.target.value); applyCustomRange(e.target.value, customTo); }} /></label>
+                    <label>Through<input type="date" class="filter-select" aria-label="Created on or before" value=${customTo}
+                        onChange=${e => { setCustomTo(e.target.value); applyCustomRange(customFrom, e.target.value); }} /></label>
+                </div>`}
             </div>
-            <div class="memory-list">
+            ${!filtersOpen && applied.length > 0 && html`<div class="library-applied" role="group" aria-label="Applied filters">
+                ${applied.map(name => remove(name, true))}
+            </div>`}
+            ${statusFilter === 'challenged' && html`<p class="library-scope">Disputed records are read-only. Inspect a memory to review its sources.</p>`}
+            <div class="library-summary">
+                <span role="status" class="library-count">${loading ? 'Searching…' : error ? 'Search unavailable' :
+                    results.length + ' loaded' + (searchCursor ? ' · More to check' : partial ? ' · Partial results' : ' · No more pages')}</span>
+                ${orderLabel ? html`<span key="library-order">${orderLabel} <${HelpTip} label="How are these matches ordered?" text=${searchOrder === 'relevance'
+                    ? 'Memories that match your words more closely appear first. Clear the search text to sort by date or confidence.'
+                    : 'SAGE looks for this text in memories and topic names, including parts of words. Clear the search text to change the order, then search again.'} /></span>` : null}
+                ${(applied.length || query || datePreset) ? html`<button onClick=${() => clearFilter('all')}>Clear all filters</button>` : null}
+                ${agentFilter && agent && statusFilter !== 'challenged' && html`<button class="library-transfer"
+                    title="Review whole domains where this agent filed memories" onClick=${() => loadSourceDomains(agentFilter)}>Transfer domain ownership</button>`}
+            </div>
+            <div ref=${listRef} class="memory-list" role="region" aria-label="Library results" tabindex="-1">
                 ${error && html`
                     <div style="background:var(--danger-tint);border:1px solid rgba(239,68,68,0.4);color:var(--danger);padding:12px 16px;border-radius:8px;margin-bottom:12px;display:flex;align-items:center;gap:12px;font-size:13px;">
-                        <span style="flex:1;">Couldn't load memories: ${error}</span>
-                        <button class="btn" onClick=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}>Retry</button>
+                        <span role="alert" style="flex:1;">Couldn't load memories: ${error}</span>
+                        <button class="btn library-retry" onClick=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}>Retry</button>
                     </div>
                 `}
-                ${query && searchCursor && html`
-                    <div class="info-banner" style="margin-bottom:12px;display:flex;align-items:center;gap:12px;">
-                        <span style="flex:1;">More older memories remain to be searched.</span>
-                        <button class="btn" disabled=${loadingOlderSearch} onClick=${loadOlderSearch}>
-                            ${loadingOlderSearch ? 'Searching…' : 'Search older memories'}
-                        </button>
-                    </div>
+                ${selected.size > 0 && forget && html`
+                    <section class="library-selection" aria-label="Selected memories">
+                        <div class="library-selection-row">
+                            <strong>${selected.size} selected</strong>
+                            <button class="btn" disabled=${bulkBusy} onClick=${clearSelection}>Clear</button>
+                        </div>
+                        <form onSubmit=${e => { e.preventDefault(); if (!loadingOlderSearch && selected.size <= 500) bulkAddTag(); }}>
+                            <input ref=${tagInput} class="filter-select" aria-label="Tag for selected memories" placeholder="Tag name"
+                                disabled=${bulkBusy} value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} />
+                            <button class="btn library-add" disabled=${bulkBusy || loadingOlderSearch || !bulkTag.trim() || selected.size > 500}>${bulkBusy ? 'Adding…' : 'Add tag'}</button>
+                        </form>
+                        ${selected.size > 500 && html`<small>Select up to 500 memories to add a tag.</small>`}
+                        <button class="btn" disabled=${bulkBusy || forgetBlocked || needsCommitted || loadingOlderSearch} onClick=${bulkForget}>Forget</button>
+                        ${needsCommitted && html`<small>Select only committed memories to request deprecation.</small>`}
+                        ${forgetBlocked && html`<small>Check the existing forget request before submitting another.</small>`}
+                        <details>
+                            <summary>Domain ownership</summary>
+                            <p>Committed memories stay in their original domain. Transferring ownership changes access for every memory in a domain, including unselected records. Authors stay the same.</p>
+                            <button class="btn" disabled=${bulkBusy || xferring} onClick=${startSelectionTransfer}>Review whole-domain transfer</button>
+                        </details>
+                    </section>
                 `}
-                ${selected.size > 0 && html`
+                ${selected.size > 0 && !forget && html`
                     <div style="position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--bg-elevated);border:1px solid var(--primary);border-radius:8px;padding:10px 12px;margin-bottom:12px;">
                         <span style="font-weight:700;color:var(--primary);white-space:nowrap;">${selected.size} selected</span>
                         <${Combobox} value=${bulkDomain} onInput=${setBulkDomain} onSelect=${setBulkDomain} options=${domains} placeholder="Move to domain..." onEnter=${bulkMoveDomain} style="min-width:150px;" />
                         <button class="btn" disabled=${bulkBusy || !bulkDomain.trim()} onClick=${bulkMoveDomain}>Move</button>
-                        <input class="filter-select" style="min-width:110px;" placeholder="Add tag..." value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') bulkAddTag(); }} />
-                        <button class="btn" disabled=${bulkBusy || !bulkTag.trim()} onClick=${bulkAddTag}>Tag</button>
+                        <input ref=${tagInput} class="filter-select" style="min-width:110px;" placeholder="Add tag..." disabled=${bulkBusy || loadingOlderSearch} value=${bulkTag} onInput=${e => setBulkTag(e.target.value)} onKeyDown=${e => { if (e.key === 'Enter') bulkAddTag(); }} />
+                        <button class="btn" disabled=${bulkBusy || loadingOlderSearch || !bulkTag.trim()} onClick=${bulkAddTag}>Tag</button>
                         <button class="btn" disabled=${bulkBusy || xferring} title="Transfer the full RBAC ownership of the selected memories' domain(s) to another agent (moves the whole domain, not just the selection)" onClick=${startSelectionTransfer}>Transfer to agent…</button>
-                        <button class="btn btn-danger" disabled=${bulkBusy} onClick=${bulkForget}>Forget</button>
+                        <button class="btn btn-danger" disabled=${bulkBusy || loadingOlderSearch} onClick=${bulkForget}>Forget</button>
                         <button class="btn btn-secondary" style="margin-left:auto;" onClick=${clearSelection}>Clear</button>
                     </div>
                 `}
-                ${results.length > 0 && html`
+                ${selectable.length > 0 && html`
                     <label style="display:flex;align-items:center;gap:10px;padding:2px 6px 10px;cursor:pointer;">
                         <input type="checkbox"
-                            ref=${el => { if (el) el.indeterminate = selected.size > 0 && selected.size < results.length; }}
-                            checked=${selected.size === results.length && results.length > 0}
+                            ref=${el => { if (el) el.indeterminate = selected.size > 0 && selected.size < selectable.length; }}
+                            checked=${selected.size === selectable.length}
                             onChange=${toggleSelectAll}
-                            style="cursor:pointer;width:15px;height:15px;" aria-label="Select all loaded results" />
-                        <span style="font-size:12px;color:var(--text-muted);">${total > results.length ? `Select all ${results.length} on this page` : 'Select all'}</span>
+                            style="cursor:pointer;width:15px;height:15px;" aria-label=${selectable.length === results.length ? 'Select all loaded results' : 'Select eligible results, excluding challenged memories'} />
+                        <span style="font-size:12px;color:var(--text-muted);">${selectable.length !== results.length ? `Select ${selectable.length} eligible · excludes challenged` : partial ? `Select all ${results.length} loaded` : 'Select all'}</span>
                     </label>
                 `}
                 ${results.map(m => { const mid = m.memory_id; const isSel = selected.has(mid); const isOpen = expandedId === mid; return html`
-                    <div class="memory-card ${isOpen ? 'expanded' : ''}" style=${isSel ? 'outline:2px solid var(--primary);outline-offset:-1px;' : ''} onClick=${() => setExpandedId(isOpen ? null : mid)}>
+                    <div key=${mid} class="memory-card ${isOpen ? 'expanded' : ''}" style=${isSel ? 'outline:2px solid var(--primary);outline-offset:-1px;' : ''} onClick=${() => setExpandedId(isOpen ? null : mid)}>
                         <div class="memory-card-header">
-                            <input type="checkbox" style="cursor:pointer;width:15px;height:15px;flex:none;" checked=${isSel} onClick=${e => toggleSelect(mid, e)} title="Select for bulk actions" aria-label=${`Select memory from ${m.domain_tag} for bulk actions`} />
-                            <span class="domain-badge" style="background: ${getDomainColor(m.domain_tag)}20; color: ${getDomainColor(m.domain_tag)};">
+                            ${m.status === 'challenged' ? html`<strong>Challenged</strong>` : html`<input type="checkbox" style="cursor:pointer;width:15px;height:15px;flex:none;" checked=${isSel} onClick=${e => toggleSelect(mid, e)} title="Select for bulk actions" aria-label=${`Select memory from ${m.domain_tag} for bulk actions`} />`}
+                            <span class="domain-badge">
                                 ${m.domain_tag}
                             </span>
-                            <span style="font-size: 12px; font-weight: 600; color: ${confidenceColor(m.confidence_score)};margin-left:auto;">
-                                ${(m.confidence_score * 100).toFixed(0)}%
-                            </span>
-                            <button type="button" class="memory-card-caret ${isOpen ? 'open' : ''}" aria-expanded=${isOpen} aria-label=${isOpen ? 'Collapse details' : 'Expand details'} onClick=${e => { e.stopPropagation(); setExpandedId(isOpen ? null : mid); }}>▾</button>
+                            <button type="button" class="btn library-inspect" aria-expanded=${isOpen} aria-label=${isOpen ? 'Collapse details' : 'Inspect details'} onClick=${e => { e.stopPropagation(); setExpandedId(isOpen ? null : mid); }}>${isOpen ? 'Collapse' : 'Inspect'}</button>
                         </div>
-                        <div class="memory-card-content">${m.content || 'No content'}</div>
+                        <div class=${isOpen ? 'library-full' : 'memory-card-content'} onClick=${isOpen ? e => e.stopPropagation() : undefined}>${m.content || 'No content'}</div>
+                        <div class="library-author">Filed by ${m.agent_label || m.submitting_agent || 'Unknown author'}</div>
+                        ${tagResult?.failed_ids?.includes(mid) && html`<strong>Tag not updated</strong>`}
                         <div class="memory-card-footer">
                             <span>${m.memory_type} | ${m.status}</span>
                             <span>${m.created_at ? timeAgo(m.created_at) : ''}</span>
                         </div>
                         ${isOpen && html`
                             <div class="memory-card-detail" onClick=${e => e.stopPropagation()}>
-                                <${MemoryDetail} inline=${true} memory=${{
+                                ${m.status === 'challenged' ? html`
+                                    <p>This memory is disputed. Review its sources before relying on it.</p>
+                                    <p>Memory ID · <code style="overflow-wrap:anywhere;">${mid}</code></p>
+                                    <${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} />
+                                ` : html`
+                                ${m.status === 'committed' && html`<${LibraryEvidence} sse=${sse} memory=${m} review=${setSharingReview} reviewing=${!!sharingReview} forget=${forget} reload=${reloadLibrary} />`}
+                                <${MemoryDetail} inline=${true} governed=${!!forget} memory=${{
                                     id: m.memory_id,
                                     content: m.content,
                                     domain: m.domain_tag,
@@ -4309,30 +4653,49 @@ function SearchPage() {
                                     onDelete=${() => { setExpandedId(null); loadMemories(query, agentFilter, domainFilter, tagFilter); }}
                                     onUpdate=${() => loadMemories(query, agentFilter, domainFilter, tagFilter)}
                                     onNavigate=${(p) => { window.location.hash = '#/' + p; }} />
+                                `}
                             </div>
                         `}
                     </div>
                 `; })}
-                ${results.length === 0 && !loading && !error && html`
-                    ${(query || agentFilter || domainFilter || tagFilter || datePreset)
+                ${results.length === 0 && !loading && !error && partial && html`<p>No matches in the records checked so far.</p>`}
+                ${results.length === 0 && !loading && !error && !partial && html`
+                    ${statusFilter === 'challenged' ? html`<p>No challenged memories match these filters.</p>` : (query || applied.length || datePreset)
                         ? html`<${EmptyState} icon="search"
                             headline="No memories match"
-                            hint="Full-text search across your whole memory base by content or domain. Try a shorter or different term, or clear the filters."
+                            hint="Try a shorter term, or clear the filters."
                             actionLabel="Clear search"
-                            onAction=${() => { setQuery(''); setAgentFilter(''); setDomainFilter(''); setTagFilter(''); setStatusFilter('active'); setDatePreset(''); setCustomFrom(''); setCustomTo(''); setDateRange({ from: '', to: '' }); clearSelection(); loadMemories('', '', '', '', 'active', '', ''); }} />`
+                            onAction=${() => clearFilter('all')} />`
                         : html`<${EmptyState} icon="brain"
-                            headline="No memories yet"
-                            hint="Your brain is empty. Import an existing memory export or connect an agent over MCP, and committed memories will show up here to search."
+                            headline="No active memories found"
+                            hint="No active memories are visible. Check the status filter for retired records or import a memory export."
                             actionLabel="Import memories"
                             onAction=${() => { window.location.hash = '#/import'; }} />`}
                 `}
+                ${searchCursor && html`
+                    <div class="library-more">
+                        <button class="btn" ref=${moreButton} aria-disabled=${loadingOlderSearch} onClick=${loadOlderSearch}>
+                            ${loadingOlderSearch ? 'Searching…' : query.trim() ? 'Load more matches' : 'Load more memories'}
+                        </button>
+                    </div>
+                `}
             </div>
-            ${domXfer && html`
+            ${domXfer && forget && html`<div class="memory-explorer mx-board-overlay">
+                <${TransferReview} domains=${domXfer.domains}
+                    close=${() => setDomXfer(null)}
+                    finish=${(outcome, current) => {
+                        if (current) setDomXfer(null);
+                        showToast(outcome.message, outcome.tone, 9000);
+                        if (current) forget.refresh.current?.();
+                    }} />
+            </div>`}
+            ${domXfer && !forget && html`
                 <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) setDomXfer(null); }}>
                     <div class="wizard-modal" style="max-width:560px;">
                         <div class="wizard-header">
                             <h2>${domXfer.step === 'domains' ? 'Transfer domain ownership' : 'Select the new owner'}</h2>
-                            <button class="detail-close" onClick=${() => setDomXfer(null)}>×</button>
+                            <${CloseButton} label="Close domain ownership transfer"
+                                onClick=${() => setDomXfer(null)} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             ${domXfer.step === 'domains' ? html`
@@ -4565,12 +4928,12 @@ function SynapticLedger() {
     if (recoveryKey) {
         return html`
             <div>
-                <h3 ref=${recoveryHeadingRef} tabIndex="-1" style="color:var(--accent);margin-bottom:12px;">
+                <h2 ref=${recoveryHeadingRef} tabIndex="-1" style="color:var(--accent);margin-bottom:12px;">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     ${keyIsBackup ? 'Your Recovery Key' : 'Recovery Key Generated'}
-                </h3>
+                </h2>
                 <div class="warning-banner" role="alert" style="margin-bottom:16px;">
                     ${keyIsBackup
                         ? '⚠ Store this somewhere safe and offline (a password manager is ideal). Anyone with this key can decrypt your memories. If you lose your passphrase AND this key, your encrypted memories are unrecoverable.'
@@ -4602,12 +4965,12 @@ function SynapticLedger() {
     if (view === 'enable') {
         return html`
             <div>
-                <h3>
+                <h2>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Turn on memory protection
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     SAGE will protect new memories stored on this computer. You'll use this passphrase to unlock them after SAGE starts. SAGE will also create a recovery key — save it somewhere safe.
                 </p>
@@ -4637,12 +5000,12 @@ function SynapticLedger() {
     if (view === 'change') {
         return html`
             <div>
-                <h3>
+                <h2>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Change Passphrase
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     Your existing memories stay readable — the underlying encryption key doesn't change, only the passphrase that protects it. SAGE will show the same recovery key again so you can save another copy.
                 </p>
@@ -4672,12 +5035,12 @@ function SynapticLedger() {
     if (view === 'backup') {
         return html`
             <div>
-                <h3>
+                <h2>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Back up recovery key
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     Your recovery key is only shown once when encryption is first enabled. Re-enter your passphrase to view it again and save a backup. This doesn't change anything — same key, same passphrase.
                 </p>
@@ -4702,12 +5065,12 @@ function SynapticLedger() {
     if (view === 'disable') {
         return html`
             <div>
-                <h3 style="color:var(--danger);">
+                <h2 style="color:var(--danger);">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                     Disable Synaptic Ledger
-                </h3>
+                </h2>
                 <p style="font-size:13px;color:var(--text-dim);margin:12px 0;line-height:1.6;">
                     New memories will no longer be encrypted. Existing encrypted memories remain protected and readable. Enter your passphrase to confirm.
                 </p>
@@ -4731,12 +5094,12 @@ function SynapticLedger() {
     // Status view (default)
     return html`
         <div>
-            <h3>
+            <h2>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                     <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                 </svg>
                 Memory protection <${HelpTip} text="Protects memories stored on this computer. You'll need to enter your passphrase after SAGE starts. If you lose it, use your recovery key to reset it." />
-            </h3>
+            </h2>
             ${enabled ? html`
                 <div style="margin:12px 0;">
                     <div class="settings-row">
@@ -4787,7 +5150,7 @@ function SynapticLedgerModal({ onClose }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" style="max-width:620px;" role="dialog" aria-modal="true" aria-labelledby="ledger-setup-title">
                 <div class="wizard-header">
                     <h2 id="ledger-setup-title">Protect and recover your memories</h2>
-                    <button class="detail-close" onClick=${onClose} aria-label="Close encryption and recovery setup">×</button>
+                    <${CloseButton} label="Close encryption and recovery setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body">
                     <${SynapticLedger} />
@@ -4803,6 +5166,13 @@ function SynapticLedgerModal({ onClose }) {
 // ============================================================================
 // Software Update Component
 // ============================================================================
+
+// The build string may include a commit or build date after the release.
+// Keep the prerelease identifier so users can distinguish a beta from stable.
+function displaySageVersion(raw) {
+    const version = String(raw || '').match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?/);
+    return version ? 'v' + version[0] : SAGE_VERSION;
+}
 
 const RESTART_SAFETY_RECHECK_MESSAGE = 'SAGE did not complete a verified restart. Check live restart safety, then try the coordinated restart again.';
 const INSTALLED_RESTART_SAFETY_MESSAGE = 'The update is installed. Check live restart safety before restarting SAGE.';
@@ -4846,11 +5216,22 @@ async function restartAndWaitForNewBoot(expectedVersion = '', onProgress = null)
         reportProgress({ phase, remainingMs });
     };
     publishProgress('requesting', RESTART_WAIT_MS);
-    // Keep the visible countdown moving even while the restart request or a
-    // single health probe is still waiting for a network response.
-    const countdownTimer = setInterval(() => publishProgress(), 500);
+    // The POST, health probes and their response bodies share one deadline.
+    // Aborting a wait does not tell us whether the daemon accepted the restart.
+    const controller = new AbortController();
+    const { signal } = controller;
+    const expired = () => signal.aborted || Date.now() >= restartDeadline;
+    const timedOut = () => {
+        publishProgress('timeout', 0);
+        return { ok: false, message: RESTART_SAFETY_RECHECK_MESSAGE };
+    };
+    const countdownTimer = setInterval(() => {
+        if (expired()) controller.abort();
+        else publishProgress();
+    }, 500);
     try {
-        const restart = await restartServer();
+        const restart = await restartServer(signal);
+        if (expired()) return timedOut();
         if (!restart?.ok) {
             return { ok: false, manual: !!restart?.restart_required, message: restart?.message || restart?.error || 'SAGE could not begin a clean restart.' };
         }
@@ -4865,32 +5246,44 @@ async function restartAndWaitForNewBoot(expectedVersion = '', onProgress = null)
         // The daemon can spend up to three minutes draining in-flight signing,
         // followed by listener teardown and a verified final snapshot. A one-minute
         // browser timeout reports failure while the restart is still healthy.
-        while (Date.now() < restartDeadline) {
+        while (!expired()) {
             await new Promise(resolve => setTimeout(resolve, 500));
+            if (expired()) break;
             let listenerReachable = false;
             try {
-                const response = await fetch('/v1/dashboard/health', { cache: 'no-store' });
+                const response = await fetch('/v1/dashboard/health', { cache: 'no-store', signal });
                 if (response.ok) {
                     listenerReachable = true;
                     const health = await response.json();
+                    if (expired()) break;
                     if (requestedRestartIsReady(previousBootID, health, expectedVersion)) {
                         return { ok: true, health };
                     }
                 }
             } catch (_) {
                 // Expected while the old listener is down and the new process is starting.
+                if (expired()) break;
             }
             publishProgress(listenerReachable ? 'draining' : 'restarting');
         }
-        publishProgress('timeout', 0);
-        return { ok: false, message: RESTART_SAFETY_RECHECK_MESSAGE };
+        return timedOut();
+    } catch (error) {
+        if (expired()) return timedOut();
+        throw error;
     } finally {
         clearInterval(countdownTimer);
     }
 }
 
+const UPDATE_START_UNCONFIRMED = 'SAGE couldn’t confirm whether the update started. Check progress before trying again.';
+
 function SoftwareUpdate() {
     const [updateInfo, setUpdateInfo] = useState(null);
+    const [installError, setInstallError] = useState('');
+    const [unconfirmed, setUnconfirmed] = useState(false);
+    const installObserved = useRef(false);
+    const statusSequence = useRef(0);
+    const lastAppliedStatus = useRef(0);
     const [checking, setChecking] = useState(false);
     const [updating, setUpdating] = useState(false);
     const [error, setError] = useState(null);
@@ -4922,17 +5315,24 @@ function SoftwareUpdate() {
 	useEffect(() => {
 		let active = true;
 		const poll = async () => {
+			const request = ++statusSequence.current;
 			try {
 				const status = await fetchUpdateStatus();
-				if (!active) return;
+				if (!active || request < lastAppliedStatus.current || typeof status?.in_progress !== 'boolean') return;
+				lastAppliedStatus.current = request;
 				const state = status.state || {};
+				if (status.in_progress || state.status === 'error' || state.step === 'complete') {
+					installObserved.current = true;
+					setUnconfirmed(false);
+				}
+				setInstallError(state.status === 'error' ? state.message || 'Update failed' : '');
 				if (status.in_progress) setUpdating(true);
 				if (state.step === 'complete' && state.status === 'done') {
 					setInstalled(true); setUpdating(false); setCurrentStep(null);
 					setUpdateInfo(prev => mergeLiveUpdateRestartAdvice(prev, state));
 					setSteps(prev => [...prev.filter(s => s.step !== 'complete'), state]);
 				} else if (state.status === 'error') {
-					setError(state.message || 'Update failed'); setUpdating(false);
+					setUpdating(false);
 				} else if (status.in_progress && state.step && state.step !== 'idle') {
 					setCurrentStep(state);
 					setSteps(prev => {
@@ -4960,6 +5360,9 @@ function SoftwareUpdate() {
                 const data = outer.data || outer;
                 const { step, status, message } = data;
 
+                installObserved.current = true;
+                lastAppliedStatus.current = ++statusSequence.current;
+                setUnconfirmed(false);
                 if (step === 'complete' && status === 'done') {
                     setInstalled(true);
                     setUpdating(false);
@@ -4974,7 +5377,7 @@ function SoftwareUpdate() {
                 setCurrentStep({ step, status, message });
 
                 if (status === 'error') {
-                    setError(message);
+                    setInstallError(message);
                     setUpdating(false);
                     return;
                 }
@@ -5008,8 +5411,12 @@ function SoftwareUpdate() {
 			setError('This release does not include a verified checksum. Use the release page installer instead.');
 			return;
 		}
+        installObserved.current = false;
+        lastAppliedStatus.current = ++statusSequence.current;
+        setUnconfirmed(false);
         setUpdating(true);
         setError(null);
+        setInstallError('');
         setSteps([]);
         setCurrentStep(null);
         try {
@@ -5019,9 +5426,12 @@ function SoftwareUpdate() {
                 setUpdating(false);
             }
             // If ok, progress comes via SSE events
-        } catch (e) {
-            setError('Update failed: ' + e.message);
-            setUpdating(false);
+        } catch (_) {
+            // A progress event can arrive before the POST reply is lost.
+            if (!installObserved.current) {
+                setUnconfirmed(true);
+                setUpdating(false);
+            }
         }
     };
 
@@ -5064,16 +5474,22 @@ function SoftwareUpdate() {
         const labels = { queued: 'Prepare', download: 'Download', verify: 'Verify checksum', extract: 'Verify update', install: 'Install' };
         return labels[step] || step;
     };
+    const offer = buildUpdateBanner(updateInfo);
+    // The updater compares against GitHub's stable release, never another beta.
+    const macBeta = updateInfo?.platform?.startsWith('darwin/')
+        && /^v?12\.\d+\.\d+-beta\.\d+(?:\+|$)/.test(updateInfo.current_version);
+    const needsInstaller = offer && !offer.restart_required && !offer.banner_can_install && !installed && !updating;
+    const installerLink = updateInfo?.release_url || (updateInfo?.in_app_update_supported === false && updateInfo?.download_url);
 
     return html`
         <div class="settings-section update-section">
-            <h3>
+            <h2>
                 <svg width="16" height="16" viewBox="0 0 16 16" style="vertical-align:-2px;margin-right:6px">
                     <path d="M8 2v8M5 7l3 3 3-3" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/>
                     <path d="M3 12h10" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round"/>
                 </svg>
                 Software Update
-            </h3>
+            </h2>
 
             <div class="update-status">
                 <div class="update-version-row">
@@ -5083,7 +5499,7 @@ function SoftwareUpdate() {
 
                 ${updateInfo?.latest_version && html`
                     <div class="update-version-row">
-                        <span class="label">Latest Version</span>
+                        <span class="label">Latest stable</span>
                         <span class="value mono ${updateInfo.update_available ? 'update-highlight' : ''}">${updateInfo.latest_version}</span>
                     </div>
                 `}
@@ -5096,7 +5512,7 @@ function SoftwareUpdate() {
                 `}
             </div>
 
-            ${error && html`<div class="update-error">${error}</div>`}
+            ${(error || installError || unconfirmed) && html`<div class="update-error" role="alert">${error || installError || UPDATE_START_UNCONFIRMED}</div>`}
 
             ${restarting && html`
                 <div class="update-restart-progress">
@@ -5115,7 +5531,9 @@ function SoftwareUpdate() {
             `}
 
             ${!updateInfo?.update_available && updateInfo?.latest_version && !error && !installed && !updateInfo?.restart_required && html`
-                <div class="update-current">You're up to date.</div>
+                <div class="update-current">${macBeta
+                    ? 'This checks stable releases only. Install new betas manually using the Mac disk image from the beta release.'
+                    : "You're up to date."}</div>
             `}
 
             ${updateInfo?.restart_required && !installed && !updating && html`
@@ -5135,11 +5553,15 @@ function SoftwareUpdate() {
                 </div>
             `}
 
-			${updateInfo?.in_app_update_supported === false && (updateInfo?.update_available || (updateInfo?.restart_required && updateInfo?.in_app_restart_supported === false)) && html`
+			${(needsInstaller || (updateInfo?.restart_required && updateInfo?.in_app_restart_supported === false)) && html`
 				<div class="warning-banner" style="margin:12px 0;">
 					${updateInfo?.restart_required
 						? (updateInfo?.update_instructions || INSTALLED_RESTART_SAFETY_MESSAGE)
-						: (updateInfo?.update_instructions || 'Download the signed release, fully quit SAGE, install it, then open SAGE again.')}
+						: updateInfo.in_app_update_supported === false
+							? (updateInfo.update_instructions || 'Use the signed installer for your platform.')
+							: !updateInfo.download_url
+								? 'No in-app installer is available for this platform. Check the release page for supported systems.'
+								: 'This installer has no verified checksum. Use the release page for manual installation.'}
 				</div>
 			`}
 
@@ -5162,15 +5584,15 @@ function SoftwareUpdate() {
                     </button>
                 `}
 
-                ${updateInfo?.update_available && !updateInfo?.restart_required && !installed && !updating && updateInfo?.in_app_update_supported !== false && html`
+                ${offer?.banner_can_install && !installed && !updating && html`
                     <button class="btn btn-primary" onClick=${doUpdate}>
                         Update Now
                     </button>
                 `}
 
-				${updateInfo?.in_app_update_supported === false && (updateInfo?.download_url || updateInfo?.release_url) && updateInfo?.update_available && !updateInfo?.restart_required && html`
-					<a class="btn btn-primary" href="${updateInfo.download_url || updateInfo.release_url}" target="_blank" rel="noopener">
-						${updateInfo?.platform?.startsWith('darwin/') ? 'Download Signed DMG' : 'Download Signed Release'}
+				${needsInstaller && installerLink && html`
+					<a class="btn btn-primary" href="${installerLink}" target="_blank" rel="noopener">
+						${updateInfo.release_url ? 'Open release page' : 'Download signed installer'}
 					</a>
 				`}
 
@@ -5232,13 +5654,13 @@ function BootInstructions() {
 
     return html`
         <div class="settings-section full-width boot-instructions-section">
-            <h3>
+            <h2>
                 <svg width="16" height="16" viewBox="0 0 16 16" style="vertical-align:-2px;margin-right:6px">
                     <path d="M8 1L2 4v4c0 3.5 2.6 6.8 6 7.9 3.4-1.1 6-4.4 6-7.9V4L8 1z" stroke="currentColor" fill="none" stroke-width="1.5"/>
                     <path d="M6 8l2 2 3-4" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
                 Boot Instructions <${HelpTip} text="Custom instructions injected into every MCP inception. Use this to configure agent behavior on startup — like pulling reflections, checking tasks, or setting personality." />
-            </h3>
+            </h2>
             <p style="font-size:12px;color:var(--text-dim);margin-bottom:12px;">
                 These instructions are appended to every <code style="background:var(--bg-elevated);padding:1px 4px;border-radius:3px;">sage_inception</code> response.
                 Connected AI agents will follow them at the start of each session.
@@ -5387,85 +5809,11 @@ function MemoryMode() {
     `;
 }
 
-function RecallSettings() {
-    const [topK, setTopK] = useState(5);
-    const [minConfidence, setMinConfidence] = useState(70); // server default (handler.go): inferences included
-    const [saving, setSaving] = useState(false);
-    const [saved, setSaved] = useState(false);
-    const [rrOn, setRrOn] = useState(null); // reranker state drives the k guidance
-
-    useEffect(() => {
-        fetchRecallSettings().then(data => {
-            if (data.top_k) setTopK(data.top_k);
-            if (data.min_confidence) setMinConfidence(data.min_confidence);
-        }).catch(() => {});
-        fetchReranker().then(c => setRrOn(!!c.enabled)).catch(() => {});
-    }, []);
-
-    async function handleSave() {
-        setSaving(true);
-        setSaved(false);
-        try {
-            await saveRecallSettings(topK, minConfidence);
-            setSaved(true);
-            setTimeout(() => setSaved(false), 2000);
-        } catch (e) { /* ignore */ }
-        setSaving(false);
-    }
-
-    return html`
-        <h3>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
-                <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-            Memory Recall
-        </h3>
-        <p style="font-size:12px;color:var(--text-dim);margin:0 0 12px">
-            Controls how your AI agents retrieve memories via MCP tools (sage_recall, sage_turn).
-        </p>
-        <div class="settings-row" style="align-items:flex-start">
-            <div style="flex:1">
-                <span class="label">Results per query (k)</span>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px;line-height:1.5;">
-                    How many memories each recall hands your agent. More = richer context, but every extra
-                    memory spends tokens in the agent's window.
-                    ${rrOn === true && html`<span style="color:var(--accent);"> Reranker is on: SAGE over-samples candidates and re-scores them with a second model. Compare relevance and latency on your own queries when changing k.</span>`}
-                    ${rrOn === false && html`<span> An optional reranker can change the ordering. Compare relevance and latency on your own queries before enabling it in Memory engine.</span>`}
-                </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;min-width:180px">
-                <input type="range" aria-label="Results per query" min="3" max="20" value=${topK}
-                    onInput=${e => setTopK(parseInt(e.target.value))}
-                    style="flex:1;accent-color:var(--accent)" />
-                <span class="value" style="min-width:24px;text-align:center;font-weight:600">${topK}</span>
-            </div>
-        </div>
-        <div class="settings-row" style="align-items:flex-start;margin-top:8px">
-            <div style="flex:1">
-                <span class="label">Minimum confidence</span>
-                <div style="font-size:11px;color:var(--text-dim);margin-top:2px;line-height:1.5;">
-                    Only memories at or above this consensus confidence are returned. Confidence is earned
-                    (validator quorum, corroboration) and decays with age, so this is a freshness + trust
-                    filter: high = strict and reliable, lower = broader but noisier recall.
-                </div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;min-width:180px">
-                <input type="range" aria-label="Minimum confidence" min="50" max="100" value=${minConfidence}
-                    onInput=${e => setMinConfidence(parseInt(e.target.value))}
-                    style="flex:1;accent-color:var(--accent)" />
-                <span class="value" style="min-width:36px;text-align:center;font-weight:600">${minConfidence}%</span>
-            </div>
-        </div>
-        <div style="margin-top:12px;display:flex;align-items:center;gap:8px">
-            <button class="btn" onClick=${handleSave} disabled=${saving}>
-                ${saving ? 'Saving...' : 'Save'}
-            </button>
-            ${saved && html`<span style="color:var(--accent);font-size:12px">Saved</span>`}
-        </div>
-    `;
-}
-
-function CleanupSettings() {
+function CleanupSettings({ previewOnly = false, maintenance }) {
+    const saved = useRef(null);
+    const scan = useRef(null);
+    const [readError, setReadError] = useState('');
+    const [retry, reload] = useState(0);
     const [config, setConfig] = useState(null);
     const [saving, setSaving] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -5475,28 +5823,57 @@ function CleanupSettings() {
     const [available, setAvailable] = useState(false);
     const [authorized, setAuthorized] = useState(false);
     const [expanded, setExpanded] = useState(false);
-    const active = lastResult && ['queued', 'scanning', 'running', 'confirmation_pending'].includes(lastResult.state);
+    const active = lastResult?.confirmation_pending || ['queued', 'scanning', 'running', 'confirmation_pending'].includes(lastResult?.state);
+    const reviewed = useRef(null);
+    useLayoutEffect(() => {
+        reviewed.current = available && !active && !busy && !saving ? preview : null;
+        return () => { reviewed.current = null; };
+    }, [available, active, busy, saving, preview]);
 
-    useEffect(() => {
-        let cancelled = false;
+    useLayoutEffect(() => () => scan.current?.abort(), []);
+    useLayoutEffect(() => {
+        if (saving || busy) return;
+        const controller = new AbortController();
         let timer;
         const refresh = async () => {
+            const timeout = setTimeout(() => controller.abort(), 12000);
             try {
-                const data = await fetchCleanupSettings();
-                if (cancelled) return;
-                setConfig(prev => prev || data.config);
+                const data = await fetchCleanupSettings(controller.signal);
+                if (cancelled || controller.signal.aborted) return;
+                const next = data.config;
+                if (!next || typeof next.enabled !== 'boolean' || typeof data.authorized !== 'boolean' ||
+                    typeof data.worker_available !== 'boolean' || !data.last_result ||
+                    ![next.session_ttl_days, next.observation_ttl_days, next.cleanup_interval_hours, next.stale_threshold].every(Number.isFinite))
+                    throw Error('Incomplete cleanup settings.');
+                const key = JSON.stringify(next);
+                if (saved.current !== key) {
+                    if (saved.current !== null) setError('Saved rules changed elsewhere. Review the new rules before continuing.');
+                    saved.current = key;
+                    setConfig(next);
+                    setPreview(null);
+                }
+                setReadError('');
+                setPreview(prev => prev && prev.expected.started_at !== (data.last_result.started_at || '') ? null : prev);
                 setLastResult(data.last_result);
                 setAvailable(data.worker_available);
                 setAuthorized(data.authorized);
             } catch (e) {
-                if (!cancelled) setError(e.message);
+                if (cancelled) return;
+                saved.current = null;
+                setConfig(null);
+                setPreview(null);
+                setError('');
+                setReadError(controller.signal.aborted ? 'Cleanup settings timed out.' : e.message);
+                return;
             } finally {
-                if (!cancelled) timer = setTimeout(refresh, 3000);
+                clearTimeout(timeout);
             }
+            if (!cancelled) timer = setTimeout(refresh, 3000);
         };
+        let cancelled = false;
         refresh();
-        return () => { cancelled = true; clearTimeout(timer); };
-    }, []);
+        return () => { cancelled = true; clearTimeout(timer); controller.abort(); };
+    }, [saving, busy, retry]);
 
     const updateField = (field, value) => {
         setPreview(null);
@@ -5504,6 +5881,7 @@ function CleanupSettings() {
     };
     const save = async (next) => {
         const data = await saveCleanupSettings(next);
+        saved.current = JSON.stringify(data.config);
         setConfig(data.config);
         setAuthorized(true);
         setPreview(null);
@@ -5531,41 +5909,81 @@ function CleanupSettings() {
         finally { setSaving(false); }
     };
     const handleDryRun = async () => {
+        if (scan.current || saving || busy || active) return;
+        const controller = new AbortController();
+        scan.current = controller;
+        setPreview(null);
         setBusy(true);
         setError('');
         try {
-            setPreview(await runCleanup(true, config));
-        } catch (e) { setError(e.message); }
-        finally { setBusy(false); }
+            const result = await runCleanup(true, config, controller.signal);
+            if (!controller.signal.aborted) setPreview({
+                ...validatePreview(result),
+                expected: { config: JSON.parse(saved.current), started_at: lastResult?.started_at || '' },
+            });
+        } catch (e) {
+            setError(controller.signal.aborted ? 'Preview cancelled.' : e.message);
+        } finally {
+            scan.current = null;
+            setBusy(false);
+        }
     };
     const handleCleanup = async () => {
-        const count = preview && preview.complete ? preview.eligible : null;
+        if (!preview?.eligible || reviewed.current !== preview) return;
+        const count = preview.eligible;
         if (!await showConfirmation(
-            (count === null ? 'Preview first to inspect the full eligible count. ' : `The latest full scan found ${count} eligible memories. `) +
+            `The latest full scan found ${count} eligible memories. ` +
             'Run consensus cleanup with these rules? Eligibility is checked again before each submission. Confirmed retirements stop normal recall but retain audit history; some memories require further challenge votes.',
             { title: 'Clean Synaptic Ledger?', confirmLabel: 'Queue cleanup', tone: 'danger' }
         )) return;
+        if (reviewed.current !== preview) return;
         setBusy(true);
         setError('');
+        setPreview(null);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
         try {
-            setPreview(null);
-            setLastResult(await runCleanup(false, config));
-        } catch (e) { setError(e.message); }
-        finally { setBusy(false); }
+            setLastResult(await runCleanup(false, config, controller.signal, preview.expected));
+        } catch (e) {
+            setError(e.rejected ? e.message : 'Couldn’t confirm the queue request. Check the latest cleanup result before trying again.');
+        } finally {
+            clearTimeout(timer);
+            setBusy(false);
+        }
     };
 
-    if (!config) return html`<div class="settings-section">${error || 'Loading memory cleanup…'}</div>`;
+    if (!config) return html`<div role="status">${readError || 'Loading memory cleanup…'}
+        ${readError && html`<button class="btn" onClick=${()=>{setReadError(''); reload(retry+1);}}>Retry cleanup settings</button>`}
+    </div>`;
     const controls = [
         ['observation_ttl_days', 'Observation lifetime (days)', 1, 90, 1],
         ['session_ttl_days', 'Session-context lifetime (days)', 1, 30, 1],
         ['stale_threshold', 'Computed confidence threshold', 0.01, 0.5, 0.01],
         ['cleanup_interval_hours', 'Automatic interval (hours)', 1, 168, 1],
     ];
+    const review = html`
+        <div class="cleanup-actions">
+            <button class="btn" onClick=${handleDryRun} disabled=${busy || saving || active}>${scan.current ? 'Scanning…' : 'Preview cleanup'}</button>
+            ${scan.current && html`<button class="btn" onClick=${()=>scan.current?.abort()}>Cancel preview</button>`}
+            ${previewOnly ? html`<button onClick=${maintenance}>Open Maintenance</button>` : html`
+                <button class="btn" onClick=${() => setExpanded(!expanded)} aria-expanded=${expanded}>Cleanup rules</button>
+                <button class="btn btn-danger" onClick=${handleCleanup} disabled=${busy || saving || active || !available || !preview?.eligible}>Clean Synaptic Ledger…</button>
+            `}
+        </div>
+        ${preview && html`<${CleanupPreview} preview=${preview} config=${config} />`}
+    `;
     return html`
-        <div class="settings-section cleanup-section">
-            <h3>Memory Auto-Cleanup</h3>
-            <p class="setting-help">Retire expired observations and low-confidence memories through consensus. Open tasks and internal records are protected. Audit history is retained.</p>
-            ${error && html`<p role="alert" style="color:var(--danger)">${error}</p>`}
+        <div class=${previewOnly ? 'nh-cleanup' : 'settings-section cleanup-section'}>
+            ${previewOnly ? html`
+                <p>Scan the entire node using saved rules. This preview won’t change memories or enable automatic cleanup.</p>
+                <p>Observation lifetime: ${config.observation_ttl_days} d. Session context: ${config.session_ttl_days} d. Other records may qualify below ${Number((config.stale_threshold*100).toFixed(6))}% confidence. Open tasks and internal records are protected.</p>
+                <p>Automatic cleanup: ${!config.enabled ? 'Off' : !authorized ? 'Needs authorization' : !available ? 'Worker unavailable' : 'Enabled'}.</p>
+            ` : html`
+                <h3>Memory Auto-Cleanup</h3>
+                <p class="setting-help">Preview these rules before running consensus cleanup. Open tasks and internal records are protected. Audit history is retained.</p>
+            `}
+            ${error && html`<p role="alert">${error}</p>`}
+            ${!previewOnly && html`
             ${!available && html`<p role="status">Cleanup worker is unavailable. No new cleanup can run.</p>`}
             ${config.enabled && !authorized && html`<p role="status">Automatic cleanup authorization is no longer valid. Disable, review the rules, then enable again to authorize the current Root.</p>`}
             <div class="settings-row">
@@ -5577,30 +5995,9 @@ function CleanupSettings() {
                 </label>
             </div>
             <p class="setting-help">OFF prevents new automatic submissions; an already-submitted transaction may still complete. Legacy settings require fresh authorization after upgrading.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">
-                <button class="btn btn-danger" onClick=${handleCleanup} disabled=${busy || saving || active || !available}>Clean Synaptic Ledger…</button>
-                <button class="btn" onClick=${handleDryRun} disabled=${busy || saving || active}>${busy ? 'Working…' : 'Preview'}</button>
-                <button class="btn" onClick=${() => setExpanded(!expanded)} aria-expanded=${expanded}>Cleanup rules</button>
-            </div>
-            ${preview && html`
-                <div class="cleanup-result">
-                    <strong>${preview.complete ? 'Full preview' : 'Incomplete preview'}</strong>:
-                    ${preview.eligible} eligible · ${preview.checked} scanned · ${preview.skipped} unverifiable rows skipped.
-                    <p class="setting-help">All pages scanned; no 500-memory total limit. Counts reflect this scan, not a frozen snapshot. Every target is rechecked before submission.</p>
-                </div>
             `}
-            ${lastResult && lastResult.state && html`
-                <div class="cleanup-result" role="status">
-                    <strong>Cleanup: ${lastResult.state.replaceAll('_', ' ')}</strong>
-                    ${['queued', 'scanning'].includes(lastResult.state) ? html`<p>Full inventory scan pending or in progress; totals are not yet available.</p>` : html`
-                        <p>${lastResult.checked} scanned · ${lastResult.eligible} verified eligible · ${lastResult.submitted} confirmed submissions ·
-                        ${lastResult.deprecated} observed retired · ${lastResult.challenged} observed challenged · ${lastResult.unchanged || 0} no longer retired/challenged · ${lastResult.skipped} skipped</p>
-                    `}
-                    ${lastResult.confirmation_pending && html`<p>Waiting for canonical confirmation. No duplicate submission will be sent.</p>`}
-                    ${lastResult.error && html`<p style="color:var(--danger)">${lastResult.error}</p>`}
-                    ${lastResult.finished_at && html`<p class="setting-help">Attempt ended: ${new Date(lastResult.finished_at).toLocaleString()}</p>`}
-                </div>
-            `}
+            ${review}
+            ${lastResult?.state && html`<${CleanupResult} run=${lastResult} />`}
             ${expanded && html`
                 <p class="setting-help">Observations qualify when their lifetime expires, or when computed confidence falls below the threshold. Other memory types qualify by confidence. Session-context observations use their own lifetime.</p>
                 ${controls.map(([field, label, min, max, step]) => html`
@@ -5665,7 +6062,7 @@ function MemoryGatePanel() {
     const decided = Object.keys(done).length;
     return html`
         <div class="settings-section memory-gate-panel">
-            <h3 style="margin:0 0 6px;">${gate.headline}</h3>
+            <h2 style="margin:0 0 6px;">${gate.headline}</h2>
             <div style="font-size:12px;color:var(--text-dim);margin-bottom:6px;">${gate.detail}</div>
             ${gate.enabled && html`<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">${gate.scope}</div>`}
             ${loading && html`<div class="empty-state">Loading…</div>`}
@@ -6166,7 +6563,8 @@ function EmbeddingsSetupModal({ onClose, onDone }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="embedding-setup-title" style="max-width:560px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2 id="embedding-setup-title">Turn on smart memory</h2>
-                    <button class="detail-close" onClick=${requestClose} disabled=${busy} title=${busy ? 'Please wait — a task is running' : 'Close'} aria-label="Close smart memory setup">×</button>
+                    <${CloseButton} label="Close smart memory setup" onClick=${requestClose}
+                        disabled=${busy} title=${busy ? 'Please wait — a task is running' : 'Close'} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     ${loading && html`<p style="color:var(--text-dim);text-align:center;padding:24px;">Checking…</p>`}
@@ -6575,7 +6973,8 @@ function RerankerSetupModal({ onClose, onDone }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="reranker-setup-title" style="max-width:540px;">
                 <div class="wizard-header">
                     <h2 id="reranker-setup-title">Set up the reranker</h2>
-                    <button class="detail-close" onClick=${requestClose} disabled=${busy} title=${busy ? 'Please wait - setup is running' : 'Close'} aria-label="Close reranker setup">\u00D7</button>
+                    <${CloseButton} label="Close reranker setup" onClick=${requestClose}
+                        disabled=${busy} title=${busy ? 'Please wait - setup is running' : 'Close'} />
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${phase === 'check' && html`<p style="color:var(--text-dim);text-align:center;padding:20px;">Checking what's already in place\u2026</p>`}
@@ -6712,6 +7111,176 @@ function ChainCountdown({ blockTime }) {
     `;
 }
 
+function SignerFenceAbandonDialog({ row, peerCount, onClose, onAbandoned }) {
+    const [reason, setReason] = useState('');
+    const [acknowledgePayloadLoss, setAcknowledgePayloadLoss] = useState(false);
+    const [peerRedeliveryAcknowledged, setPeerRedeliveryAcknowledged] = useState(false);
+    const [serverPeerCount, setServerPeerCount] = useState(0);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const dialogRef = useModalDialog(() => { if (!busy) onClose(); });
+    const observedPeerCount = Math.max(Number(peerCount) || 0, serverPeerCount);
+    const peersConnected = observedPeerCount > 0;
+    const request = buildSignerFenceAbandonRequest(row, {
+        reason,
+        acknowledgePayloadLoss,
+        peerRedeliveryAcknowledged,
+        peersConnected,
+    });
+
+    const submit = async (event) => {
+        event.preventDefault();
+        if (!request || busy) return;
+        setBusy(true);
+        setError('');
+        try {
+            const result = await abandonSignerFence(request);
+            setBusy(false);
+            onAbandoned(result);
+        } catch (failure) {
+            const detail = failure?.detail
+                ? `${failure.message || 'The fence was not abandoned'}: ${failure.detail}`
+                : (failure?.message || 'The fence was not abandoned.');
+            const evidencePeers = Number(failure?.payload?.evidence?.peers);
+            if (Number.isFinite(evidencePeers) && evidencePeers > 0) {
+                setServerPeerCount(evidencePeers);
+            }
+            setError(detail);
+            setBusy(false);
+        }
+    };
+
+    return html`
+        <div class="wizard-overlay" onClick=${event => {
+            if (event.target === event.currentTarget && !busy) onClose();
+        }}>
+            <form class="wizard-modal signer-fence-abandon" ref=${dialogRef} tabIndex="-1"
+                role="dialog" aria-modal="true" aria-labelledby="signer-fence-abandon-title"
+                aria-describedby="signer-fence-abandon-summary signer-fence-abandon-warning"
+                onSubmit=${submit} style="max-width:620px;">
+                <div class="wizard-header">
+                    <h2 id="signer-fence-abandon-title">Release signing key without a proof?</h2>
+                    <${CloseButton} className="wizard-close" label="Close signing key recovery"
+                        disabled=${busy} onClick=${() => { if (!busy) onClose(); }} />
+                </div>
+                <div class="wizard-body">
+                    <div id="signer-fence-abandon-summary" class="signer-fence-abandon-copy">
+                        <p>
+                            This asks SAGE to release the held signing key even though it cannot prove whether
+                            the earlier action reached the chain.
+                        </p>
+                        <p class="signer-fence-abandon-facts">
+                            <span><strong>Signer key</strong> <code>${row.signerFull}</code></span>
+                            ${row.txHashShort && html`<span><strong>Transaction</strong> <code>${row.txHashShort}</code></span>`}
+                            ${row.nonceText && html`<span><strong>Nonce</strong> <code>${row.nonceText}</code></span>`}
+                        </p>
+                    </div>
+                    <div id="signer-fence-abandon-warning" class="warning-banner" style="margin-top:14px;">
+                        SAGE will re-check the chain, mempool, and peer state first. If it can prove the transaction
+                        committed or can never commit, it refuses this action and tells you to use the proof check
+                        instead. Otherwise, releasing the key accepts that the original action may not have happened
+                        and may never take effect. Other stored memories are not deleted.
+                    </div>
+                    <label class="signer-fence-reason">
+                        <span>Why are you making this decision?</span>
+                        <textarea class="wizard-textarea" value=${reason}
+                            maxLength=${SIGNER_FENCE_REASON_LIMIT} required disabled=${busy}
+                            aria-describedby="signer-fence-reason-help"
+                            placeholder="For example: the interrupted action was a duplicate and can be retried after recovery."
+                            onInput=${event => setReason(event.currentTarget.value)}></textarea>
+                        <small id="signer-fence-reason-help">SAGE records this reason with the recovery decision.</small>
+                    </label>
+                    <label class="confirm-scope">
+                        <input type="checkbox" checked=${acknowledgePayloadLoss} disabled=${busy}
+                            onChange=${event => setAcknowledgePayloadLoss(event.currentTarget.checked)} />
+                        <span>I understand the original action may be lost. Releasing the key does not prove it happened.</span>
+                    </label>
+                    ${peersConnected && html`
+                        <label class="confirm-scope">
+                            <input type="checkbox" checked=${peerRedeliveryAcknowledged} disabled=${busy}
+                                onChange=${event => setPeerRedeliveryAcknowledged(event.currentTarget.checked)} />
+                            <span>
+                                SAGE sees ${observedPeerCount} connected peer${observedPeerCount === 1 ? '' : 's'}.
+                                A peer could still deliver the original transaction later, and I accept that risk.
+                            </span>
+                        </label>
+                    `}
+                    ${error && html`<div class="import-error" role="alert" style="margin-top:12px;">${error}</div>`}
+                </div>
+                <div class="wizard-footer">
+                    <button type="button" class="btn" disabled=${busy} onClick=${onClose}>Cancel</button>
+                    <button type="submit" class="btn btn-danger" disabled=${busy || !request}>
+                        ${busy ? 'Recording decision…' : 'Release signing key'}
+                    </button>
+                </div>
+            </form>
+        </div>
+    `;
+}
+
+function SignerFenceResolutionControls({ row, peerCount, onResolved }) {
+    const actions = signerFenceActions(row);
+    const [liftBusy, setLiftBusy] = useState(false);
+    const [abandonOpen, setAbandonOpen] = useState(false);
+    const [notice, setNotice] = useState(null);
+    if (!actions.canLift) return null;
+
+    const checkProof = async () => {
+        if (liftBusy) return;
+        setLiftBusy(true);
+        setNotice(null);
+        try {
+            const result = await liftSignerFence({ signer: row.signerFull });
+            showToast(result.note || 'The signing key was released using proof from the chain.', 'success');
+            onResolved?.();
+        } catch (failure) {
+            const detail = failure?.detail
+                ? `${failure.message || 'Could not check for proof'}: ${failure.detail}`
+                : (failure?.message || 'Could not check for proof.');
+            if (failure?.status === 409) {
+                setNotice({ tone: 'info', text: `No proof is available yet. ${detail}` });
+                onResolved?.();
+            } else {
+                setNotice({ tone: 'error', text: detail });
+                if (failure?.status === 404) onResolved?.();
+            }
+        } finally {
+            setLiftBusy(false);
+        }
+    };
+
+    return html`
+        <div class="signer-fence-actions">
+            <button type="button" class="btn" disabled=${liftBusy} onClick=${checkProof}>
+                ${liftBusy ? 'Checking proof…' : 'Check chain & lift'}
+            </button>
+            ${actions.canAbandon && html`
+                <button type="button" class="btn btn-danger" disabled=${liftBusy}
+                    onClick=${() => { setNotice(null); setAbandonOpen(true); }}>
+                    Resolve without proof…
+                </button>
+            `}
+            ${notice && html`
+                <p class="signer-fence-action-note" role=${notice.tone === 'error' ? 'alert' : 'status'}>
+                    ${notice.text}
+                </p>
+            `}
+            ${abandonOpen && html`
+                <${SignerFenceAbandonDialog}
+                    row=${row}
+                    peerCount=${peerCount}
+                    onClose=${() => setAbandonOpen(false)}
+                    onAbandoned=${() => {
+                        setAbandonOpen(false);
+                        showToast('Signing key released without a proof. SAGE recorded the decision.', 'success');
+                        onResolved?.();
+                    }}
+                />
+            `}
+        </div>
+    `;
+}
+
 function SettingsPage({ onRunSetup, requestedTab }) {
     const [settingsTab, setSettingsTab] = useState('overview');
     const [stats, setStats] = useState(null);
@@ -6795,7 +7364,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ? 'Your Synaptic Ledger is encrypted on this computer, but the downloaded file will not be encrypted. '
             : '';
         const confirmed = await showConfirmation(
-            `${encryptionNote}The file contains a readable copy of your active memories. Memories you chose to forget are not included. It can recreate memories on a new SAGE, but it does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. Store it somewhere private.`,
+            `${encryptionNote}Anyone with this file can read it. Store it somewhere private.\n\nIncluded: active memories on this SAGE, including copies saved through sync. Looking up a memory on another network does not add it to this backup. Memories you chose to forget are not included.\n\nOn restore: Import creates new records for local memories only. Saved copies stay in the file with their original network and IDs. Tasks become observations without assignments, handoffs or messages.\n\nThe file does not include trusted connections, sharing groups, access rules, AI-tool credentials, settings, or full chain history. References to local Secrets contain names only.`,
             { title: 'Download memory backup?', confirmLabel: 'Download unencrypted backup' }
         );
         if (!confirmed) return;
@@ -6899,6 +7468,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
     };
 
     const peers = chain?.peer_list || [];
+    const connectedPeerCount = Math.max(Number(chain?.peers) || 0, peers.length);
 
     // Connection-exposure derived state for the System > Connection section.
     // (The reranker control is self-contained in <RerankerControl/>.)
@@ -6924,7 +7494,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${showEmbedSetup && html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); refreshEmb(); }} onDone=${() => { fetchHealth().then(setHealth).catch(() => {}); refreshEmb(); }} />`}
             <div class="settings-tabs">
                 ${tabs.map(t => html`
-                    <button class="settings-tab ${settingsTab === t.id ? 'active' : ''}"
+                    <button class="settings-tab ${settingsTab === t.id ? 'active' : ''}" aria-pressed=${settingsTab === t.id}
                             onClick=${() => setSettingsTab(t.id)} data-tooltip-title=${t.label} data-tooltip=${t.help}>
                         ${t.icon}
                         <span>${t.label}</span>
@@ -6938,9 +7508,9 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                 <div class="settings-tab-content">
                     <!-- Chain Health -->
                     <div class="settings-section chain-health-section">
-                        <h3>
+                        <h2>
                             Chain Health <${HelpTip} text="Your BFT consensus chain status. Blocks are produced every ~5 seconds while there is activity; since v10.5.0 an idle chain stops minting empty blocks. All validators must agree on memory operations." />
-                        </h3>
+                        </h2>
                         ${chain ? html`
                             <div class="chain-stats-grid">
                                 <div class="chain-stat-card" title="Total number of blocks committed to the chain.">
@@ -6969,7 +7539,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                     <div class="settings-grid">
                         <!-- System Status -->
                         <div class="settings-section">
-                            <h3>System Status</h3>
+                            <h2>System Status</h2>
                             <div class="settings-row"><span class="label">${statusDot(true)} SAGE</span><span class="value" style="color:var(--accent)">Running</span></div>
                             ${fenceStatus.active > 0 && html`
                                 <div class="settings-row" style="align-items:flex-start;">
@@ -6981,15 +7551,22 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                                     <span class="value"></span>
                                 </div>
                                 ${fenceStatus.rows.map(row => html`
-                                    <div class="settings-row" style="align-items:flex-start;" key=${'fence-' + (row.signerFull || row.signer)}>
-                                        <span class="label" style="font-size:12px;">
+                                    <div class="settings-row signer-fence-row" key=${'fence-' + (row.signerFull || row.signer)}>
+                                        <span class="label signer-fence-row-label">
                                             ${row.resolutionLabel}${row.signerShort ? ` · ${row.signerShort}` : ''}
                                         </span>
-                                        <span class="value" style="font-size:12px;font-weight:400;color:var(--text-muted);max-width:60%;text-align:right;">
+                                        <div class="value signer-fence-row-copy">
                                             ${row.nonceText ? `nonce ${row.nonceText} · ` : ''}held ${row.heldLabel} · ${row.attemptsLabel}
                                             <br/>${row.resolutionHint}
                                             ${row.detail ? html`<br/><span style="color:var(--text-dim);">${row.detail}</span>` : ''}
-                                        </span>
+                                        </div>
+                                        <div class="signer-fence-controls-row">
+                                            <${SignerFenceResolutionControls}
+                                                row=${row}
+                                                peerCount=${connectedPeerCount}
+                                                onResolved=${() => fetchHealth().then(setHealth).catch(() => {})}
+                                            />
+                                        </div>
                                     </div>
                                 `)}
                             `}
@@ -7031,7 +7608,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         <!-- Memory Statistics -->
                         ${stats ? html`
                             <div class="settings-section">
-                                <h3>Memory Statistics</h3>
+                                <h2>Memory Statistics</h2>
                                 <div class="settings-row"><span class="label">Total Memories</span><span class="value">${stats.total_memories || 0}</span></div>
                                 ${stats.by_status && Object.entries(stats.by_status).map(([s, c]) => html`
                                     <div class="settings-row"><span class="label">${s}</span><span class="value">${c}</span></div>
@@ -7048,13 +7625,13 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                          agents are the local identities using this node. Peers are
                          usually empty on a single machine, so we show both here. -->
                     <div class="settings-section">
-                        <h3>
+                        <h2>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px;margin-right:6px">
                                 <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
                                 <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
                             </svg>
                             Peers & agents <${HelpTip} text="Everything connected to this node: peer SAGE nodes (other machines in quorum) and the local agents that read and write memory here. A single-machine node has no peers - that is normal." />
-                        </h3>
+                        </h2>
                         <div style="display:flex;gap:6px;margin-bottom:14px;">
                             ${[['all', 'All'], ['peers', 'Peers'], ['agents', 'Agents']].map(([f, lbl]) => html`
                                 <button class="btn" style="padding:4px 12px;font-size:12px;${peerAgentFilter === f ? 'border-color:var(--accent);color:var(--accent);' : ''}" onClick=${() => setPeerAgentFilter(f)}>${lbl}${f === 'peers' ? ` (${peers.length})` : (f === 'agents' ? ` (${agents.length})` : '')}</button>
@@ -7107,7 +7684,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${settingsTab === 'connection' && html`
                 <div class="settings-tab-content">
                     <div class="settings-section">
-                        <h3>Connection <${HelpTip} text="How this node is reached. REST is the HTTP API your dashboard and tools use; MCP is the local command your AI client runs to plug in. Share these when connecting an Agent or another client." /></h3>
+                        <h2>Connection <${HelpTip} text="How this node is reached. REST is the HTTP API your dashboard and tools use; MCP is the local command your AI client runs to plug in. Share these when connecting an Agent or another client." /></h2>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">Endpoints other tools and Agents use to reach this node.</p>
                         ${html`<${ChatGPTCopyField} label="REST API address" value=${window.location.origin} />`}
                         ${restAddr ? html`<${ChatGPTCopyField} label="REST listen address" value=${restAddr} />` : ''}
@@ -7127,7 +7704,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${settingsTab === 'recall' && html`
                 <div class="settings-tab-content">
                     <div class="settings-section">
-                        <h3>Memory engine <${HelpTip} text="The embedding model turns memories into vectors for semantic search. The optional reranker uses a second model to re-score recall results; compare relevance and latency before enabling it. SAGE can manage both models locally." /></h3>
+                        <h2>Memory engine <${HelpTip} text="The embedding model turns memories into vectors for semantic search. The optional reranker uses a second model to re-score recall results; compare relevance and latency before enabling it. SAGE can manage both models locally." /></h2>
                         <div class="settings-row" style="align-items:center;">
                             <span class="label">${statusDot(embedderStatus.online)} Smart memory embeddings</span>
                             <span class="value" role="group" aria-label="Embedding provider" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -7154,7 +7731,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         ${html`<${RerankerControl} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Recall & embeddings <${HelpTip} text="How this node finds and returns memories. Controls how much context your Agent pulls each turn, and the status of the models that power semantic search." /></h3>
+                        <h2>Recall & embeddings <${HelpTip} text="How this node finds and returns memories. Controls how much context your Agent pulls each turn, and the status of the models that power semantic search." /></h2>
                         ${html`<${MemoryMode} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
@@ -7177,35 +7754,59 @@ function SettingsPage({ onRunSetup, requestedTab }) {
             ${settingsTab === 'maintenance' && html`
                 <div class="settings-tab-content">
                     <div class="settings-section">
-                        <h3>Memory cleanup <${HelpTip} text="Prune stale, low-confidence memories so recall stays sharp. Always Preview before you Clean - Clean is destructive." /></h3>
+                        <h2>Memory cleanup <${HelpTip} text="Prune stale, low-confidence memories so recall stays sharp. Always Preview before you Clean - Clean is destructive." /></h2>
                         ${html`<${CleanupSettings} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Memory backup</h3>
+                        <h2>Memory backup <${HelpTip} label="Can I back up memories from another network?" text="Read lets you look up a memory without saving it. If the other network offers Copy and you choose Save here, your backup can include the saved copy. The other network still owns the original." /></h2>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">
-                            Download an unencrypted JSONL copy of your active memories. Memories you chose to forget are not included. You can import it on a new SAGE to recreate your memories.
+                            This file includes active memories on this SAGE and copies saved through sync. It leaves out memories you only looked up on another network and memories you chose to forget. <strong>Anyone with the file can read it.</strong>
                         </p>
+                        <details class="settings-recovery-guide">
+                            <summary>What happens to shared memories?</summary>
+                            <p><strong>1. Read.</strong> If a colleague lets you look up a training budget, the original stays on their network. Your backup won’t include it.</p>
+                            <p><strong>2. Save a copy.</strong> If they offer Copy and you choose Save here, SAGE can save a copy for your network. Once saved, it can stay in your backup even after sharing stops.</p>
+                            <p><strong>3. Restore.</strong> Import leaves the copy in the file with its original network and memory ID. It never becomes your original. To get the copy back, sync again if sharing is still allowed, or restore a full backup of this SAGE.</p>
+                        </details>
                         <div class="settings-row">
-                            <span class="label">Memory content and memory metadata (JSONL)</span>
+                            <span class="label">Memories and their details (.jsonl)</span>
                             <button class="btn" onClick=${handleMemoryExport}>Download memory backup…</button>
                         </div>
                         <p style="color:var(--text-muted);font-size:0.85rem;margin-top:12px;">
-                            This is not a complete node backup: trusted connections, sharing groups, access rules, AI-tool credentials, settings, and chain history are not included. To restore memories, open <strong>Import</strong> and upload the <code>.jsonl</code> file.
+                            To restore memories, open <strong>Import</strong> and choose the <code>.jsonl</code> file. Tasks become observations. Assignments, handoffs and original authorship don’t transfer. The receipt pairs each submitted task with its new observation ID. <strong>Local Secrets need a separate backup.</strong>
                         </p>
+                        <details class="settings-recovery-guide">
+                            <summary>How do I keep task history and messages?</summary>
+                            <p>For recovery of this same node, make a full backup while SAGE is stopped. It keeps the original IDs, assignments, acknowledgments, messages and chain history. It also preserves where synchronized copies came from.</p>
+                            <p>The memory download above excludes that history, trusted connections, sharing groups, access rules, AI-tool credentials and settings.</p>
+                            <p>On macOS, choose <strong>SAGE → Save Full Backup…</strong> from the app menu. SAGE stops the node it manages, writes the archive while the node is stopped, and restarts it. For a headless or externally managed node, ask your administrator to stop SAGE and run <code>sage-gui backup --full</code> on that node. The archive includes private keys and is unencrypted. Keep it on encrypted storage and never upload it to Import.</p>
+                        </details>
+                        <details class="settings-recovery-guide">
+                            <summary>How do I back up local Secrets on my Mac?</summary>
+                            <p>If you use local Secrets, neither backup above includes their saved values. A reference in a memory tells SAGE which Secret to look for. Sharing the reference does not give anyone access.</p>
+                            <ol>
+                                <li>In Finder, choose <strong>Go → Go to Folder…</strong> and paste <code>~/Library/Application Support/sage-secrets</code>.</li>
+                                <li>Copy the entire folder to encrypted storage. It holds the Secrets for every SAGE using your Mac login. Never upload it to Import.</li>
+                                <li>Keep your Secrets passphrase somewhere safe, separate from the copy. You need both the folder and the passphrase. There is no reset.</li>
+                            </ol>
+                        </details>
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Node <${HelpTip} text="Restart this SAGE node. Restarting re-locks the vault (you will need to unlock again) and briefly takes the node offline." /></h3>
+                        <h2>Node <${HelpTip} text="Restart this SAGE node. Restarting re-locks the vault (you will need to unlock again) and briefly takes the node offline." /></h2>
                         ${html`<${RestartNodeButton} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Setup <${HelpTip} text="Re-run the first-run setup: semantic memory + connect an AI tool. Safe to run any time - nothing changes until you click through it." /></h3>
+                        <h2>Setup <${HelpTip} text="Re-run the first-run setup: semantic memory + connect an AI tool. Safe to run any time - nothing changes until you click through it." /></h2>
                         <div class="settings-row">
                             <span class="label">Run the setup wizard again</span>
-                            <button class="btn" onClick=${() => onRunSetup && onRunSetup()}>Run setup</button>
+                            <button class="btn" onClick=${e => {
+                                e.currentTarget.focus({ preventScroll: true });
+                                onRunSetup?.();
+                            }}>Run setup</button>
                         </div>
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>Preferences</h3>
+                        <h2>Preferences</h2>
                         <div class="settings-row">
                             <span class="label">Contextual Tooltips</span>
                             <span class="value" style="display:flex;align-items:center;gap:8px;">
@@ -7234,14 +7835,14 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         ${html`<${SoftwareUpdate} />`}
                     </div>
                     <div class="settings-section" style="margin-top:16px">
-                        <h3>About</h3>
+                        <h2>About</h2>
                         <div class="settings-row"><span class="label">Full Name</span><span class="value">(Sovereign) Agent Governed Experience</span></div>
                         <div class="settings-row"><span class="label">Author</span><span class="value">Dhillon Andrew Kannabhiran</span></div>
                         <div class="settings-row"><span class="label">License</span><span class="value">Apache 2.0</span></div>
                         <div class="settings-row"><span class="label">GitHub</span><span class="value"><a href="https://github.com/l33tdawg/sage" target="_blank" style="color:var(--accent)">l33tdawg/sage</a></span></div>
                         <div class="settings-row"><span class="label">Website</span><span class="value"><a href="https://l33tdawg.github.io/sage/" target="_blank" style="color:var(--accent)">l33tdawg.github.io/sage</a></span></div>
                         <div class="settings-row"><span class="label">Architecture</span><span class="value">CometBFT v0.38 + SQLite + Ed25519</span></div>
-                        <div class="settings-row"><span class="label">Connect Guide</span><span class="value"><a href="https://l33tdawg.github.io/sage/connect.html" target="_blank" style="color:var(--accent)">How to connect your AI</a></span></div>
+                        <div class="settings-row"><span class="label">Connect Guide</span><span class="value"><a href="https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides" target="_blank" rel="noopener" style="color:var(--accent)">How to connect your AI</a></span></div>
                     </div>
                 </div>
             `}
@@ -7252,6 +7853,19 @@ function SettingsPage({ onRunSetup, requestedTab }) {
 // ============================================================================
 // Import Page
 // ============================================================================
+
+function ImportNotes({ notes }) {
+    const [limit, show] = useState(10);
+    if (!notes?.length) return null;
+
+    return html`<details open>
+        <summary>Review notes (${notes.length})</summary>
+        <div class="import-review-notes" role="region" aria-label="Review notes" tabIndex="0">
+            ${notes.slice(0, limit).map((note, i) => html`<p ref=${importPageStart(i, limit, 10)}>${note}</p>`)}
+            ${notes.length > limit && html`<button tabIndex="0" class="btn" onClick=${() => show(limit + 10)}>Show more notes</button>`}
+        </div>
+    </details>`;
+}
 
 function ImportPage({ sse }) {
     const [selectedFile, setSelectedFile] = useState(null);
@@ -7264,30 +7878,92 @@ function ImportPage({ sse }) {
     const [suggestion, setSuggestion] = useState(null);
     const [progress, setProgress] = useState(null);
     const fileInputRef = useRef(null);
+    const scanButton = useRef(null);
+    const returnToScan = useRef(false);
+    const reviewCard = useRef(null);
+    const outcome = useRef(null);
 
-    // Listen for import progress SSE events
-    useEffect(() => {
-        if (!sse) return;
-        const unsub = sse.on('import', (data) => {
-            const p = data.data || data;
-            if (p.phase === 'complete') {
-                setProgress(null);
-                // Synthesize the outcome for a page that remounted mid-import
-                // (the confirm fetch that would normally set it died with the
-                // old mount). The live page overwrites this with the fuller
-                // HTTP result moments later.
-                setResult(prev => prev || { imported: p.imported || 0, skipped: p.skipped || 0, errors: [] });
-            } else {
-                setProgress(p);
-            }
+    // Updates are shared across clients. Older nodes without a progress ID
+    // can still return a receipt, but their updates cannot be correlated.
+    useLayoutEffect(() => {
+        if (!sse || !importing || !preview?.progress_id) return;
+        return sse.on('import', (data) => {
+            setProgress(prev => importProgress(data?.data ?? data, preview, prev));
         });
-        return unsub;
-    }, [sse]);
+    }, [sse, importing, preview]);
+
+    useLayoutEffect(() => {
+        // Restore focus in this render, before a second scan can start.
+        if (returnToScan.current) {
+            returnToScan.current = false;
+            if (document.activeElement === document.body) scanButton.current?.focus();
+            return;
+        }
+        // WebKit can keep the scan button focused through a fast response.
+        // Don't pull focus back if the user has moved to another control.
+        const card = reviewCard.current || outcome.current;
+        if (!card) return;
+        // Centering a tall card can hide the count or the result above the
+        // viewport. Start at its heading and leave the next Tab in the card.
+        const page = card.closest('.import-page');
+        const reveal = () => card.scrollIntoView({ block: 'start', inline: 'nearest' });
+        if (document.activeElement === document.body || document.activeElement === scanButton.current) {
+            card.focus({ preventScroll: true });
+            reveal();
+        }
+
+        // WebKit skips scrollable samples by default. Short samples should
+        // still let Tab go directly to Confirm.
+        const samples = card.querySelector('.import-preview-samples');
+        const syncSamples = () => {
+            if (samples) samples.tabIndex = samples.scrollHeight > samples.clientHeight ? 0 : -1;
+        };
+        syncSamples();
+
+        // Reflow can hide a focused action without moving keyboard focus.
+        // Respect scrolling away, then resume following on the next Tab.
+        let width = page.clientWidth;
+        let height = page.clientHeight;
+        let top = page.scrollTop;
+        let follow = true;
+        const resized = () => page.clientWidth !== width || page.clientHeight !== height;
+        const onFocus = () => { follow = true; };
+        const observer = new ResizeObserver(() => {
+            syncSamples();
+            if (!resized()) return;
+            width = page.clientWidth;
+            height = page.clientHeight;
+            const active = document.activeElement;
+            if (follow && active === card) reveal();
+            else if (follow && card.contains(active)) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            top = page.scrollTop;
+        });
+        const onScroll = () => {
+            if (resized() || Math.abs(page.scrollTop - top) <= 1) return;
+            top = page.scrollTop;
+            const active = document.activeElement;
+            if (active === card) follow = false;
+            else if (card.contains(active)) {
+                const rect = active.getBoundingClientRect();
+                const bounds = page.getBoundingClientRect();
+                follow = rect.bottom > bounds.top && rect.top < bounds.bottom;
+            }
+        };
+        if (samples) observer.observe(samples);
+        observer.observe(page);
+        card.addEventListener('focusin', onFocus);
+        page.addEventListener('scroll', onScroll);
+        return () => {
+            observer.disconnect();
+            card.removeEventListener('focusin', onFocus);
+            page.removeEventListener('scroll', onScroll);
+        };
+    }, [preview, importing, result, error, suggestion]);
 
     function handleDragOver(e) {
         e.preventDefault();
         e.stopPropagation();
-        setDragging(true);
+        setDragging(!importing && !previewing);
     }
 
     function handleDragLeave(e) {
@@ -7300,27 +7976,22 @@ function ImportPage({ sse }) {
         e.preventDefault();
         e.stopPropagation();
         setDragging(false);
-        const file = e.dataTransfer.files[0];
-        if (file && (file.name.endsWith('.json') || file.name.endsWith('.jsonl') || file.name.endsWith('.zip') || file.name.endsWith('.md') || file.name.endsWith('.txt'))) {
-            setSelectedFile(file);
-            setResult(null);
-            setError(null);
-            setPreview(null);
-            setSuggestion(null);
-        } else {
-            setError('Please drop a .json, .jsonl, .zip, .md, or .txt file.');
-        }
+        selectFiles(e.dataTransfer.files);
     }
 
     function handleFileSelect(e) {
-        const file = e.target.files[0];
-        if (file) {
-            setSelectedFile(file);
-            setResult(null);
-            setError(null);
-            setPreview(null);
-            setSuggestion(null);
-        }
+        if (e.target.files.length) selectFiles(e.target.files);
+        e.target.value = '';
+    }
+
+    function selectFiles(files) {
+        if (importing || previewing || progress) return;
+        const problem = importFileError(files);
+        setSelectedFile(problem ? null : files[0]);
+        setResult(null);
+        setError(problem);
+        setPreview(null);
+        setSuggestion(null);
     }
 
     async function handlePreview() {
@@ -7337,6 +8008,8 @@ function ImportPage({ sse }) {
             } else if (res.error) {
                 setError(res.message || res.error);
             } else {
+                if (res.total === 0) throw Error('No memories were found in this file.');
+                if (!reviewable(res, { allowLegacy: true })) throw Error('Could not verify the preview. Check the file and scan it again.');
                 setPreview(res);
             }
         } catch (err) {
@@ -7352,20 +8025,21 @@ function ImportPage({ sse }) {
         setError(null);
         try {
             const res = await importConfirm(preview.import_id);
-            if (res.error) {
-                setError(res.error);
-            } else {
-                setResult(res);
-                setPreview(null);
-            }
+            setResult(importReceipt(res, preview));
         } catch (err) {
-            setError(err.message || 'Import failed. Please try again.');
+            setError([404, 410].includes(err.status)
+                ? 'Preview expired or already used. Check the library before scanning the file again.'
+                : 'Could not confirm the import. Some memories may already be saved. Check the library before scanning the file again.');
         } finally {
+            // The server consumes a preview on first use, even if its reply is lost.
+            setPreview(null);
+            setProgress(null);
             setImporting(false);
         }
     }
 
     function handleCancelImport() {
+        returnToScan.current = true;
         setPreview(null);
     }
 
@@ -7376,7 +8050,7 @@ function ImportPage({ sse }) {
     }
 
     return html`
-        <div class="import-page">
+        <div class="import-page" role="region" aria-label="Import memories" tabIndex="0">
             <div class="import-inner">
             <div class="import-header">
                 <h2>Import Memories</h2>
@@ -7456,16 +8130,16 @@ function ImportPage({ sse }) {
                         </svg>
                     </div>
                     <h3>SAGE Backup</h3>
-                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Content, domain, type, and selected metadata are imported as new memory records. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored.</p>
+                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Only memories owned by the SAGE that made the backup become new records here. Synchronized copies stay in the file. To receive them again, set up sync with their owner. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored. Keep full backups and local Secrets out of Import.</p>
                     <span class="provider-file-type">.jsonl</span>
                 </div>
             </div>
 
-            <div class="drop-zone ${dragging ? 'drop-zone-active' : ''} ${selectedFile ? 'drop-zone-has-file' : ''} ${(importing || progress) ? 'drop-zone-disabled' : ''}"
-                 onDragOver=${!importing ? handleDragOver : undefined}
-                 onDragLeave=${!importing ? handleDragLeave : undefined}
-                 onDrop=${!importing ? handleDrop : undefined}
-                 onClick=${() => !importing && fileInputRef.current && fileInputRef.current.click()}>
+            <div class="drop-zone ${dragging ? 'drop-zone-active' : ''} ${selectedFile ? 'drop-zone-has-file' : ''} ${(importing || previewing) ? 'drop-zone-disabled' : ''}"
+                 onDragOver=${handleDragOver} onDragLeave=${handleDragLeave} onDrop=${handleDrop}
+                 onClick=${e => {
+                     if (e.target !== fileInputRef.current && !importing && !previewing) fileInputRef.current?.click();
+                 }}>
                 <input type="file" ref=${fileInputRef} accept=".json,.jsonl,.zip,.md,.txt"
                        style="display:none" onChange=${handleFileSelect} />
                 ${selectedFile ? html`
@@ -7488,11 +8162,14 @@ function ImportPage({ sse }) {
                     <p class="drop-zone-text">Drop your export file here or click to browse</p>
                     <span class="drop-zone-hint">Accepts .zip, .json, .jsonl, .md, and .txt files</span>
                 `}
+                <button tabIndex="0" type="button" class="btn" disabled=${previewing || importing}>
+                    ${selectedFile ? 'Change file' : 'Choose file'}
+                </button>
             </div>
 
             ${!preview && html`
                 <div class="import-actions">
-                    <button class="btn import-btn ${previewing ? 'importing' : ''}"
+                    <button tabIndex="0" ref=${scanButton} class="btn import-btn ${previewing ? 'importing' : ''}"
                             disabled=${!selectedFile || previewing || importing}
                             onClick=${handlePreview}>
                         ${previewing ? html`
@@ -7503,19 +8180,21 @@ function ImportPage({ sse }) {
             `}
 
             ${preview && !importing && !result && html`
-                <div class="import-preview-card fade-in">
+                <div ref=${reviewCard} class="import-preview-card fade-in" tabIndex="-1" role="region" aria-label="Review import">
                     <div class="import-preview-header">
                         <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" width="22" height="22">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                             <polyline points="14 2 14 8 20 8"/>
                         </svg>
                         <div>
-                            <h3 style="margin:0;color:var(--text)">Found <span style="color:var(--accent)">${preview.total}</span> memories</h3>
+                            <h3 style="margin:0;color:var(--text)">Found <span style="color:var(--accent)">${preview.total}</span> ${preview.total === 1 ? 'memory' : 'memories'}</h3>
                             <span style="font-size:12px;color:var(--text-dim)">Source: ${preview.source}</span>
                         </div>
                     </div>
+                    ${preview.source === 'sage-backup' && html`<${RestoreSummary} review=${preview} />`}
+                    <${ImportNotes} notes=${preview.errors} />
                     ${preview.previews && preview.previews.length > 0 && html`
-                        <div class="import-preview-samples">
+                        <div class="import-preview-samples" role="region" aria-label="Memory samples">
                             ${preview.previews.map((p, i) => html`
                                 <div class="import-preview-sample">
                                     <span class="import-preview-num">${i + 1}</span>
@@ -7529,10 +8208,10 @@ function ImportPage({ sse }) {
                         </div>
                     `}
                     <div class="import-preview-actions">
-                        <button class="btn import-btn" onClick=${handleConfirmImport}>
+                        <button tabIndex="0" class="btn import-btn" onClick=${handleConfirmImport}>
                             Confirm Import (${preview.total})
                         </button>
-                        <button class="btn btn-secondary" onClick=${handleCancelImport}>Cancel</button>
+                        <button tabIndex="0" class="btn btn-secondary" onClick=${handleCancelImport}>Cancel</button>
                     </div>
                 </div>
             `}
@@ -7542,14 +8221,14 @@ function ImportPage({ sse }) {
                     <div class="import-progress-header">
                         <span><span class="deploy-spinner" style="width:12px;height:12px;border-width:1.5px;margin-right:8px;vertical-align:middle;"></span>Starting import...</span>
                     </div>
-                    <div class="import-progress-hint">Preparing to commit each memory through BFT consensus. This begins in a moment.</div>
+                    <div class="import-progress-hint">Waiting for the first update.</div>
                 </div>
             `}
 
             ${progress && html`
                 <div class="import-progress fade-in">
                     <div class="import-progress-header">
-                        <span>Processing memories on-chain...</span>
+                        <span>Processing memories…</span>
                         <span class="import-progress-count">${progress.current || 0} / ${progress.total || 0}</span>
                     </div>
                     <div class="import-progress-bar-track">
@@ -7559,12 +8238,12 @@ function ImportPage({ sse }) {
                         <span>${progress.imported || 0} imported</span>
                         ${progress.skipped > 0 ? html`<span> · ${progress.skipped} skipped</span>` : ''}
                     </div>
-                    <div class="import-progress-hint">Each memory goes through BFT consensus on your chain. Watch Chain Activity to see them being committed.</div>
+                    <div class="import-progress-hint">Wait for the final receipt before importing the file again.</div>
                 </div>
             `}
 
             ${error && html`
-                <div class="import-error">
+                <div ref=${outcome} tabIndex="-1" class="import-error" role="alert">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
                         <circle cx="12" cy="12" r="10"/>
                         <line x1="15" y1="9" x2="9" y2="15"/>
@@ -7575,7 +8254,7 @@ function ImportPage({ sse }) {
             `}
 
             ${suggestion && html`
-                <div class="import-suggestion fade-in">
+                <div ref=${outcome} tabIndex="-1" class="import-suggestion fade-in" role="region" aria-label="Import guidance">
                     <div class="import-suggestion-header">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
                             <circle cx="12" cy="12" r="10"/>
@@ -7592,39 +8271,15 @@ function ImportPage({ sse }) {
             `}
 
             ${result && html`
-                <div class="import-results fade-in">
+                <div ref=${outcome} tabIndex="-1" class="import-results fade-in" role="region" aria-label="Import results">
                     <div class="import-results-header">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" width="24" height="24">
-                            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
-                            <polyline points="22 4 12 14.01 9 11.01"/>
-                        </svg>
-                        <h3>Import Complete</h3>
+                        <h3>${result.skipped || result.errors?.length ? 'Check import results' : 'Import results'}</h3>
                     </div>
                     <div class="import-results-stats">
-                        ${result.imported != null && html`
-                            <div class="import-stat">
-                                <span class="import-stat-value">${result.imported}</span>
-                                <span class="import-stat-label">memories imported${result.source ? ` from ${result.source}` : ''}</span>
-                            </div>
-                        `}
-                        ${result.skipped != null && result.skipped > 0 && html`
-                            <div class="import-stat">
-                                <span class="import-stat-value import-stat-dim">${result.skipped}</span>
-                                <span class="import-stat-label">skipped (duplicates or empty)</span>
-                            </div>
-                        `}
-                        ${result.errors && result.errors.length > 0 && html`
-                            <div class="import-stat">
-                                <span class="import-stat-value import-stat-warn">${result.errors.length}</span>
-                                <span class="import-stat-label">errors</span>
-                            </div>
-                            <div class="import-error-list">
-                                ${result.errors.slice(0, 5).map(e => html`<div class="import-error-item">${e}</div>`)}
-                                ${result.errors.length > 5 && html`<div class="import-error-item">...and ${result.errors.length - 5} more</div>`}
-                            </div>
-                        `}
+                        <${ImportReceipt} result=${result} sse=${sse} />
+                        <${ImportNotes} notes=${result.errors} />
                     </div>
-                    <button class="btn import-view-btn" onClick=${() => { window.location.hash = '/'; }}>
+                    <button tabIndex="0" class="btn import-view-btn" onClick=${() => { window.location.hash = '/'; }}>
                         View in Brain
                     </button>
                 </div>
@@ -7720,7 +8375,36 @@ function TimelineBar({ selectedRanges, onSelectRange }) {
 function ChainActivityLog({ sse }) {
     const [open, setOpen] = useState(false);
     const [events, setEvents] = useState([]);
-    const [logHeight, setLogHeight] = useState(200);
+    const [requestedHeight, setLogHeight] = useState(200);
+    const [heightLimit, setHeightLimit] = useState(600);
+    const panel = useRef(null);
+    const logHeight = Math.min(requestedHeight, heightLimit);
+    const minHeight = 64;
+
+    // Reserve room for the page below the log, including at large text sizes.
+    // offsetTop and clientHeight share the panel's unzoomed coordinate system.
+    useLayoutEffect(() => {
+        if (!open) return;
+        const bar = panel.current;
+        const main = bar.parentElement;
+        const measure = () => {
+            const controls = bar.querySelector('.chain-activity-toggle').offsetHeight
+                + bar.querySelector('.chain-activity-resize-handle').offsetHeight + 1;
+            const room = main.clientHeight - bar.offsetTop - controls - 240;
+            setHeightLimit(Math.max(minHeight, Math.min(600, room)));
+        };
+        const sizes = new ResizeObserver(measure);
+        function observeHeader() {
+            sizes.disconnect();
+            sizes.observe(main);
+            for (let el = bar.previousElementSibling; el; el = el.previousElementSibling) sizes.observe(el);
+            measure();
+        }
+        const children = new MutationObserver(observeHeader);
+        children.observe(main, { childList: true });
+        observeHeader();
+        return () => { sizes.disconnect(); children.disconnect(); };
+    }, [open]);
     const [expandedEvent, setExpandedEvent] = useState(null);
     const maxEvents = 200;
 
@@ -7790,8 +8474,8 @@ function ChainActivityLog({ sse }) {
     }
 
     return html`
-        <div class="chain-activity ${open ? 'open' : ''}">
-            <button class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${open} title=${open ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
+        <div ref=${panel} class="chain-activity ${open ? 'open' : ''}">
+            <button tabIndex="0" class="chain-activity-toggle" onClick=${() => setOpen(!open)} aria-expanded=${open} title=${open ? 'Collapse Chain Activity' : 'Expand Chain Activity'}>
                 <svg width="12" height="12" viewBox="0 0 12 12" style="transform: rotate(${open ? '180' : '0'}deg); transition: transform 0.2s;">
                     <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/>
                 </svg>
@@ -7832,7 +8516,9 @@ function ChainActivityLog({ sse }) {
                                     ${ev.data?.connected !== undefined ? (ev.data.connected ? 'Connected' : 'Disconnected') : ''}
                                     ${ev.data?.agent_id ? html`<span>Agent: <code>${ev.data.agent_id.slice(0, 8)}...</code></span>` : ''}
                                 </span>
-                                ${hasDetail ? html`<span class="chain-event-chevron ${isExpanded ? 'open' : ''}">▸</span>` : ''}
+                                ${hasDetail ? html`<button tabIndex="0" type="button" class="chain-event-chevron ${isExpanded ? 'open' : ''}"
+                                    aria-label=${`Details for ${eventLabel(ev)} at ${formatTs(ev.timestamp)}`}
+                                    aria-expanded=${isExpanded} style="color:inherit;background:none;border:none;cursor:pointer">▸</button>` : ''}
                                 ${isExpanded && ev.type === 'remember' && ev.data?.data?.full_content ? html`
                                     <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
                                         <div class="chain-event-expand-label">Full Content</div>
@@ -7858,11 +8544,13 @@ function ChainActivityLog({ sse }) {
                     })}
                 </div>
                 <div class="chain-activity-resize-handle" role="separator" aria-label="Resize Chain Activity" aria-orientation="horizontal" tabIndex="0"
+                     aria-valuemin=${minHeight} aria-valuemax=${heightLimit} aria-valuenow=${logHeight}
                      onMouseDown=${(e) => {
                          e.preventDefault();
                          e.stopPropagation();
                          const startY = e.clientY;
                          const startH = logHeight;
+                         const zoom = panel.current.getBoundingClientRect().height / panel.current.offsetHeight;
                          let lastHeight = startH;
                          let rafId = 0;
                          document.body.style.userSelect = 'none';
@@ -7870,7 +8558,7 @@ function ChainActivityLog({ sse }) {
                          function onMove(ev) {
                              ev.preventDefault();
                              const dy = ev.clientY - startY;
-                             const newH = Math.max(80, Math.min(600, startH + dy));
+                             const newH = Math.max(minHeight, Math.min(heightLimit, Math.round(startH + dy / zoom)));
                              if (newH !== lastHeight) {
                                  lastHeight = newH;
                                  cancelAnimationFrame(rafId);
@@ -7880,16 +8568,19 @@ function ChainActivityLog({ sse }) {
                          function onUp() {
                              document.removeEventListener('mousemove', onMove);
                              document.removeEventListener('mouseup', onUp);
+                             window.removeEventListener('blur', onUp);
                              document.body.style.userSelect = '';
                              document.body.style.cursor = '';
                              cancelAnimationFrame(rafId);
+                             if (lastHeight !== startH) setLogHeight(lastHeight);
                          }
                          document.addEventListener('mousemove', onMove);
                          document.addEventListener('mouseup', onUp);
+                         window.addEventListener('blur', onUp);
                      }} onKeyDown=${(e) => {
                          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
                          e.preventDefault();
-                         setLogHeight(h => Math.max(80, Math.min(600, h + (e.key === 'ArrowUp' ? 24 : -24))));
+                         setLogHeight(Math.max(minHeight, Math.min(heightLimit, logHeight + (e.key === 'ArrowUp' ? -24 : 24))));
                      }}></div>
             `}
         </div>
@@ -7916,12 +8607,34 @@ function formatUptime(totalSec) {
     return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
 }
 
-function HealthBar() {
+// Only the clock needs a per-second render. Derive elapsed time from the
+// last reading so throttled timers and time behind setup do not lose seconds.
+function UptimeClock({ startedAt, paused }) {
+    const [now, setNow] = useState(() => performance.now());
+    useEffect(() => {
+        if (paused || startedAt === null) return;
+        let timer;
+        const tick = () => setNow(performance.now());
+        const sync = () => {
+            clearInterval(timer);
+            if (document.hidden) return;
+            tick();
+            timer = setInterval(tick, 1000);
+        };
+        document.addEventListener('visibilitychange', sync);
+        sync();
+        return () => {
+            document.removeEventListener('visibilitychange', sync);
+            clearInterval(timer);
+        };
+    }, [paused, startedAt]);
+    return startedAt === null ? '—' : formatUptime(Math.max(0, Math.round((now - startedAt) / 1000)));
+}
+
+function HealthBar({ paused }) {
     const [health, setHealth] = useState(null);
     const [healthUnavailable, setHealthUnavailable] = useState(false);
-    const [uptimeSec, setUptimeSec] = useState(0);
-    const uptimeBaseRef = useRef(0);
-    const uptimeTickRef = useRef(null);
+    const startedAt = useRef(null);
 
     useEffect(() => {
         loadHealth();
@@ -7929,22 +8642,12 @@ function HealthBar() {
         return () => clearInterval(interval);
     }, []);
 
-    // Tick uptime every second for real-time display
-    useEffect(() => {
-        uptimeTickRef.current = setInterval(() => {
-            setUptimeSec(s => s + 1);
-        }, 1000);
-        return () => clearInterval(uptimeTickRef.current);
-    }, []);
-
     async function loadHealth() {
         try {
             const data = await fetchHealth();
             setHealth(data);
             setHealthUnavailable(false);
-            const parsed = parseUptimeSec(data.uptime);
-            uptimeBaseRef.current = parsed;
-            setUptimeSec(parsed);
+            startedAt.current = data.uptime ? performance.now() - parseUptimeSec(data.uptime) * 1000 : null;
         } catch (e) {
             setHealth(null);
             setHealthUnavailable(true);
@@ -8003,7 +8706,7 @@ function HealthBar() {
             </div>
             <div class="health-sep"></div>
             <div class="health-item">
-                <span style="color: var(--text-muted)">uptime</span> ${formatUptime(uptimeSec)} <${PageHelp} section="cerebrum-view" label="Cerebrum guide" />
+                <span style="color: var(--text-muted)">uptime</span> <${UptimeClock} startedAt=${startedAt.current} paused=${paused} /> <${PageHelp} section="cerebrum-view" label="Cerebrum guide" />
             </div>
         </div>
     `;
@@ -8013,27 +8716,21 @@ function HealthBar() {
 // Help Overlay
 // ============================================================================
 
-function HelpOverlay({ onClose, initialSection }) {
-    const [dontShow, setDontShow] = useState(false);
+function HelpOverlay({ onClose, initialSection, textSize }) {
     const [openSection, setOpenSection] = useState(initialSection || null);
-    const [animClass, setAnimClass] = useState('');
+    const guide = useRef(null);
+    useLayoutEffect(() => {
+        const dialog = guide.current;
+        dialog.showModal();
+        dialog.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'});
+        return () => dialog.close();
+    }, []);
 
     function handleDismiss() {
-        if (dontShow) {
-            try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
-        }
+        // An explicitly opened guide also counts as a visit.
+        try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
         onClose();
     }
-
-    const selectSection = (key) => {
-        if (key === openSection) return;
-        setAnimClass('guide-anim-out');
-        setTimeout(() => {
-            setOpenSection(key);
-            setAnimClass('guide-anim-in');
-            setTimeout(() => setAnimClass(''), 300);
-        }, 200);
-    };
 
     const sections = [
         {
@@ -8049,6 +8746,23 @@ function HelpOverlay({ onClose, initialSection }) {
                     <div class="guide-step"><span class="guide-step-num">3</span><div><strong>It stays yours</strong> - Everything lives on your own computer. Nothing is sent anywhere unless you choose to share it, and you are always the one who decides.</div></div>
                 </div>
                 <div class="guide-callout"><strong>New here?</strong> The three tabs worth reading first are this one, <strong>How your AI remembers</strong>, and <strong>Connect your AI tools</strong>. Dip into the rest whenever you need them.</div>
+            `,
+        },
+        {
+            key: 'explore',
+            title: 'Trace a memory',
+            icon: icons.brain,
+            summary: 'Follow a decision back to its sources, messages and owners.',
+            content: html`
+                <p>Start with a decision you want to check. Use <strong>Quick tour</strong> to practice on sample records, or follow these steps on your own map.</p>
+                <ol class="guide-trace">
+                    <li><strong>Find the record.</strong> Search the loaded map by text, agent or ID. Use <strong>Search library</strong> to look beyond the map.</li>
+                    <li><strong>Check the evidence.</strong> Select a point or list item. <strong>View source trail</strong> shows the filed record and its declared sources. Nearby points alone don’t establish a relationship.</li>
+                    <li><strong>Follow the discussion.</strong> Use <strong>Find message references</strong> to check recorded citations, ID mentions and tags. A mention alone doesn’t prove the sender authored or approved it.</li>
+                    <li><strong>Trace responsibility.</strong> On a task, open <strong>Task ownership</strong>. Compare recorded handoffs and completion events with the current assignee.</li>
+                    <li><strong>Go back in time.</strong> Move the creation time slider to narrow the map. Choose <strong>Latest</strong> to return to the newest records.</li>
+                </ol>
+                <div class="guide-callout">History is limited to records you can access and events that were retained. Missing evidence doesn’t mean an event never happened.</div>
             `,
         },
         {
@@ -8113,27 +8827,27 @@ function HelpOverlay({ onClose, initialSection }) {
             icon: html`<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
             summary: 'Share memory with people you trust.',
             content: html`
-                <p>This is the part that makes SAGE more than a personal notebook. You can link your memory to someone else's - a partner, a family member, a colleague - so your two AIs can draw on each other's knowledge. You can be in the same room or on opposite sides of the world; it works the same either way. Look for the sharing area of the app (its icon is two linked dots, labelled Federation).</p>
+                <p>Open <strong>Federation</strong> to connect two SAGEs. Connecting lets you find visible agents. You choose which memories to share separately.</p>
                 <div class="guide-steps">
-                    <div class="guide-step"><span class="guide-step-num">1</span><div><strong>Both of you say yes</strong> - Nothing is shared until both sides agree. One of you picks <strong>Let someone join mine</strong> and shows a code; the other picks <strong>Join someone's network</strong> and scans it. If either of you does not confirm, nothing happens.</div></div>
-                    <div class="guide-step"><span class="guide-step-num">2</span><div><strong>You confirm it is really them</strong> - Near the end you each read the other a short number, over a phone or video call. If the numbers match, you know you are connecting to the right person and not an impostor. If they do not match, you stop. Only ever connect when you can see or hear that it is genuinely them.</div></div>
-                    <div class="guide-step"><span class="guide-step-num">3</span><div><strong>Trust comes first, permissions come next</strong> - Once trust is established, each of you independently selects which existing domains to share for live reading or optional synchronized copies, and can change those grants later without pairing again. Connection-bound contributions are reserved until SAGE can enforce them safely.</div></div>
+                    <div class="guide-step"><span class="guide-step-num">1</span><div><strong>Connect.</strong> One person selects <strong>Create a connection code</strong>. The other selects <strong>I have a connection code</strong> and scans or pastes it.</div></div>
+                    <div class="guide-step"><span class="guide-step-num">2</span><div><strong>Check the number together.</strong> In person or on a call you placed yourself, follow the prompts to compare the numbers on both screens. If they differ, stop and do not approve the connection.</div></div>
+                    <div class="guide-step"><span class="guide-step-num">3</span><div><strong>Choose a topic.</strong> Open the connection and select <strong>Manage sharing</strong> → <strong>What I share</strong>. A domain is a topic. For example, share the team picnic, not the whole department. Sharing a broader topic includes everything under it, even topics added later.</div></div>
                 </div>
                 <div class="guide-detail-grid">
                     <div class="guide-detail-item">
-                        <div class="guide-detail-label">What the other side can see</div>
-                        <div class="guide-detail-desc">When your AI looks something up, it can also read domains the other person granted to you and mark the answer as coming from them. Nothing is copied into your own memory unless they offer Copy and you independently choose <strong>Save here</strong>.</div>
+                        <div class="guide-detail-label">Can they look it up?</div>
+                        <div class="guide-detail-desc"><strong>Read</strong> lets their permitted agents look up memories without adding them to their SAGE backup. The other network decides which of its agents can ask. Check who needs access before sharing.</div>
                     </div>
                     <div class="guide-detail-item">
-                        <div class="guide-detail-label">You stay in control</div>
-                        <div class="guide-detail-desc">Turn a connection off whenever you like - it deletes nothing on either side, it just stops the two of you reaching each other. You can also narrow or change what you share at any time.</div>
+                        <div class="guide-detail-label">Can they keep it?</div>
+                        <div class="guide-detail-desc"><strong>Copy</strong> includes Read. If you offer Copy and they choose <strong>Save here</strong> under <strong>What I receive</strong>, their SAGE can save and back up copies. You own the originals. They cannot change them.</div>
                     </div>
                     <div class="guide-detail-item">
-                        <div class="guide-detail-label">Keeping a local copy (optional)</div>
-                        <div class="guide-detail-desc">The owner of each domain decides whether the other computer may keep a synchronized copy; the receiver then decides whether to save it. That permission is directional: either person can offer Copy for their own domains without controlling what the other person shares back.</div>
+                        <div class="guide-detail-label">How do I stop sharing?</div>
+                        <div class="guide-detail-desc">Clear <strong>Copy offer</strong> to keep Read, or clear <strong>Read</strong> to remove both. Review and save. Check broader topics, groups and sharing through agents too. Another rule may still give access. You can stay connected.</div>
                     </div>
                 </div>
-                <div class="guide-callout"><strong>The one thing that keeps it safe</strong> is that human moment of checking the number with someone you can actually see or hear. The app will always nudge you towards doing it in person or on a call you placed yourself. If anything ever looks off, stop, and reach the person another way before you connect.</div>
+                <div class="guide-callout"><strong>They can keep copies and backups they already have.</strong> Stopping sharing won’t erase them. If someone only needs to look something up, start with Read.</div>
             `,
         },
         {
@@ -8260,37 +8974,40 @@ function HelpOverlay({ onClose, initialSection }) {
     const activeSection = sections.find(s => s.key === openSection) || sections[0];
 
     return html`
-        <div class="help-overlay" onClick=${(e) => { if (e.target === e.currentTarget) handleDismiss(); }}>
-            <div class="help-modal guide-modal">
+        <dialog ref=${guide} aria-labelledby="guide-heading" class="help-overlay"
+                onCancel=${e => { e.preventDefault(); handleDismiss(); }}
+                onClick=${e => { if (e.target === e.currentTarget) handleDismiss(); }}>
+            <div class="help-modal guide-modal" data-size=${textSize}>
                 <div class="help-modal-header">
-                    <h2>CEREBRUM Guide</h2>
-                    <button class="detail-close" onClick=${handleDismiss}>×</button>
+                    <h2 id="guide-heading">CEREBRUM Guide</h2>
+                    <${CloseButton} label="Close guide" onClick=${handleDismiss} />
                 </div>
-                <div class="guide-tabs">
+                <select class="guide-picker" aria-label="Guide topic" value=${activeSection.key}
+                        onChange=${e => setOpenSection(e.currentTarget.value)}>
+                    ${sections.map(s => html`<option key=${s.key} value=${s.key}>${s.title}</option>`)}
+                </select>
+                <nav class="guide-tabs" aria-label="Guide topics">
                     ${sections.map(s => html`
-                        <button key=${s.key}
-                                class="guide-tab ${(openSection || sections[0].key) === s.key ? 'active' : ''}"
-                                onClick=${() => selectSection(s.key)}
+                        <button key=${s.key} tabindex="0" aria-current=${activeSection === s ? 'true' : null}
+                                class="guide-tab ${activeSection === s ? 'active' : ''}"
+                                onClick=${() => setOpenSection(s.key)}
                                 title=${s.summary}>
-                            <span class="guide-tab-icon">${s.icon}</span>
+                            <span class="guide-tab-icon" aria-hidden="true">${s.icon}</span>
                             <span class="guide-tab-label">${s.title}</span>
                         </button>
                     `)}
-                </div>
-                <div class="guide-tab-content">
-                    <div class="guide-section-content ${animClass}">${activeSection.content}</div>
-                </div>
+                </nav>
+                <section key=${activeSection.key} class="guide-tab-content" tabindex="0" aria-labelledby="guide-topic">
+                    <h3 id="guide-topic">${activeSection.title}</h3>
+                    <div class="guide-section-content">${activeSection.content}</div>
+                </section>
                 <div class="help-footer">
-                    <label class="help-dismiss-check">
-                        <input type="checkbox" checked=${dontShow}
-                               onChange=${(e) => setDontShow(e.target.checked)} />
-                        Don't show again
-                    </label>
-                    <button class="btn" style="background: var(--primary); color: #fff; border-color: var(--primary); font-weight: 600;"
-                            onClick=${handleDismiss}>Got it</button>
+                    <span class="guide-reopen">Reopen this guide from Help.</span>
+                    <button class="btn" style="background: var(--primary); color: var(--on-accent); border-color: var(--primary); font-weight: 600;"
+                            tabindex="0" onClick=${handleDismiss}>Got it</button>
                 </div>
             </div>
-        </div>
+        </dialog>
     `;
 }
 
@@ -8307,9 +9024,22 @@ function LoginScreen({ onSuccess, nextHint }) {
     const [newPassphrase, setNewPassphrase] = useState('');
     const [recoverySuccess, setRecoverySuccess] = useState(false);
 
+    const firstField = useRef(null);
+    useLayoutEffect(() => {
+        firstField.current?.focus();
+    }, [showRecovery]);
+    function switchForm(recovering) {
+        setPassphrase('');
+        setRecoveryKey('');
+        setNewPassphrase('');
+        setRecoverySuccess(false);
+        setError('');
+        setShowRecovery(recovering);
+    }
+
     async function handleSubmit(e) {
         e.preventDefault();
-        if (!passphrase) return;
+        if (loading || !passphrase) return;
         setLoading(true);
         setError('');
         try {
@@ -8327,7 +9057,7 @@ function LoginScreen({ onSuccess, nextHint }) {
 
     async function handleRecover(e) {
         e.preventDefault();
-        if (!recoveryKey || !newPassphrase) return;
+        if (loading || !recoveryKey.trim() || !newPassphrase) return;
         if (newPassphrase.length < 8) { setError('New passphrase must be at least 8 characters'); return; }
         setLoading(true);
         setError('');
@@ -8335,12 +9065,15 @@ function LoginScreen({ onSuccess, nextHint }) {
             const res = await recoverVault(recoveryKey.trim(), newPassphrase);
             if (res.ok) {
                 setRecoverySuccess(true);
+                setRecoveryKey('');
+                setNewPassphrase('');
                 setShowRecovery(false);
-                setPassphrase(newPassphrase);
                 // Auto-login with the new passphrase.
                 const loginRes = await login(newPassphrase);
                 if (loginRes.ok) {
                     onSuccess();
+                } else {
+                    setError('Enter your new passphrase to unlock CEREBRUM.');
                 }
             } else {
                 setError(res.error || 'Recovery failed — check your recovery key');
@@ -8363,29 +9096,27 @@ function LoginScreen({ onSuccess, nextHint }) {
                     <h2 class="login-title">Vault Recovery</h2>
                     <p class="login-subtitle">Enter your recovery key to reset your passphrase.</p>
                     <form onSubmit=${handleRecover}>
-                        <textarea
-                            class="login-input"
-                            placeholder="Paste your recovery key (base64)"
+                        <label for="login-key">Recovery key</label>
+                        <textarea ref=${firstField} id="login-key"
+                            class="login-input" spellcheck="false" autocomplete="off"
+                            readonly=${loading}
                             value=${recoveryKey}
                             onInput=${e => setRecoveryKey(e.target.value)}
                             rows="2"
                             style="resize: vertical; font-family: monospace; font-size: 0.85em;"
-                            autofocus
-                        />
-                        <input
-                            type="password"
-                            class="login-input"
-                            placeholder="New passphrase (min 8 characters)"
+                            />
+                        <label for="login-new">New passphrase · at least 8 characters</label>
+                        <input id="login-new" type="password" autocomplete="new-password"
+                            class="login-input" readonly=${loading}
                             value=${newPassphrase}
                             onInput=${e => setNewPassphrase(e.target.value)}
-                            style="margin-top: 8px;"
                         />
-                        ${error && html`<div class="login-error">${error}</div>`}
-                        <button type="submit" class="login-btn" disabled=${loading || !recoveryKey || !newPassphrase}>
+                        ${error && html`<div class="login-error" role="alert">${error}</div>`}
+                        <button type="submit" class="login-btn" tabindex="0" disabled=${loading || !recoveryKey.trim() || !newPassphrase}>
                             ${loading ? 'Recovering...' : 'Reset Passphrase'}
                         </button>
                     </form>
-                    <button class="login-recover-link" onClick=${() => { setShowRecovery(false); setError(''); }}>
+                    <button class="login-recover-link" tabindex="0" disabled=${loading} onClick=${() => switchForm(false)}>
                         Back to login
                     </button>
                 </div>
@@ -8406,21 +9137,20 @@ function LoginScreen({ onSuccess, nextHint }) {
                 <h2 class="login-title">SAGE is Encrypted</h2>
                 <p class="login-subtitle">Enter your vault passphrase to unlock CEREBRUM.</p>
                 <form onSubmit=${handleSubmit}>
-                    <input
-                        type="password"
-                        class="login-input"
-                        placeholder="Vault passphrase"
+                    <label for="login-passphrase">Vault passphrase</label>
+                    <input ref=${firstField} id="login-passphrase"
+                        type="password" autocomplete="current-password"
+                        class="login-input" readonly=${loading}
                         value=${passphrase}
                         onInput=${e => setPassphrase(e.target.value)}
-                        autofocus
                     />
-                    ${error && html`<div class="login-error">${error}</div>`}
-                    <button type="submit" class="login-btn" disabled=${loading || !passphrase}>
+                    ${error && html`<div class="login-error" role="alert">${error}</div>`}
+                    <button type="submit" class="login-btn" tabindex="0" disabled=${loading || !passphrase}>
                         ${loading ? 'Unlocking...' : 'Unlock'}
                     </button>
                 </form>
-                ${recoverySuccess && html`<div class="login-success">Passphrase reset successfully!</div>`}
-                <button class="login-recover-link" onClick=${() => { setShowRecovery(true); setError(''); }}>
+                ${recoverySuccess && html`<div class="login-success" role="status">Passphrase reset successfully!</div>`}
+                <button class="login-recover-link" tabindex="0" disabled=${loading} onClick=${() => switchForm(true)}>
                     Lost your passphrase? Use recovery key
                 </button>
             </div>
@@ -8726,24 +9456,6 @@ const APPV23_ROLE_OPTIONS = [
     },
 ];
 
-const APPV26_GROUP_AUTHORITY_OPTIONS = [
-    {
-        key: 'read',
-        name: 'Read',
-        desc: 'Members can read one another’s owned domains. Each owner still has full control of its own domains.',
-    },
-    {
-        key: 'read_write',
-        name: 'Read + write',
-        desc: 'Members can read and add memories across the group, but cannot modify or deprecate one another’s records.',
-    },
-    {
-        key: 'read_write_modify',
-        name: 'Read + write + modify',
-        desc: 'Members can read, add, modify, challenge, deprecate, and reinstate across the group.',
-    },
-];
-
 const APPV23_PROFILE_OPTIONS = [
     {
         key: 'standard',
@@ -9042,11 +9754,15 @@ function AgentMemoryRecoveryPanel({ agent, agents, canControl }) {
 function AppV23AccessControl() {
     const {
         reviewQueueOnly = false,
+        navigateReview = null,
         onDirectoryChanged = null,
         onReviewQueueChanged = null,
+        reviewEvents = null,
     } = arguments[0] || {};
     const initialRoute = accessControlRouteState(window.location.hash);
-    const requestedLocalAgentID = initialRoute.tab === 'agents' ? initialRoute.item : '';
+    const [queueHash] = useState(() => reviewQueueOnly ? window.location.hash : '');
+    const reviewID = new URLSearchParams(queueHash.split('?')[1]).get('review');
+    const requestedLocalAgentID = reviewID ?? (initialRoute.tab === 'agents' ? initialRoute.item : '');
     const focusFederatedInbox = initialRoute.inbox;
     const requestedRemoteChainID = initialRoute.remoteChain;
     const requestedRemoteAgentID = initialRoute.remoteAgent;
@@ -9124,7 +9840,9 @@ function AppV23AccessControl() {
 
     const load = useCallback(async () => {
         try {
-            const next = appV23NormalizeAccessState(await fetchAppV23Access());
+            const data = await fetchAppV23Access();
+            if (reviewID !== null) pendingAgents(data);
+            const next = appV23NormalizeAccessState(data);
             setState(next);
             setError('');
             const candidates = (next.agents || []).filter(agent => {
@@ -9136,13 +9854,13 @@ function AppV23AccessControl() {
             }
             setSelectedID(current => current && candidates.some(a => a.agent_id === current)
                 ? current
-                : (reviewQueueOnly ? (candidates[0]?.agent_id || '') : ''));
+                : (reviewQueueOnly && reviewID === null ? (candidates[0]?.agent_id || '') : ''));
         } catch (e) {
             setError(e.message || 'Could not load consensus access controls.');
         } finally {
             setLoading(false);
         }
-    }, [reviewQueueOnly]);
+    }, [reviewQueueOnly, reviewID]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -9404,7 +10122,26 @@ function AppV23AccessControl() {
         setDisplayNameDraft(selected?.name || '');
     }, [selected?.agent_id, selected?.name]);
 
-    const policyDirty = !!selected && !!draft && appV23PolicyChanged(selected, draft);
+    const reviewActive = reviewID !== null && !selected && agents.some(agent =>
+        agent.agent_id === reviewID && agent.enrollment_active === true &&
+        agent.needs_approval === false && agent.needs_reauthorization === false &&
+        agent.status !== 'removed');
+    useLayoutEffect(() => {
+        if (!reviewActive || error || !reviewEvents) return;
+        const invalidate = () => setError('Agent access may have changed. Retry to verify this registration.');
+        const off = ['access', 'agent', 'connection'].map(event => reviewEvents.on(event, invalidate));
+        return () => off.forEach(stop => stop());
+    }, [reviewActive, reviewEvents, error]);
+
+    const reviewFocus = useRef(null);
+    useLayoutEffect(() => {
+        if (reviewID !== null && !loading) reviewFocus.current?.focus();
+    }, [reviewID, loading, error, selected?.agent_id, !!draft]);
+
+    // Pending registrations carry a restricted mask until activation. Compare
+    // with the initial editor preset, not that mask, when guarding navigation.
+    const policyDirty = !!selected && !!draft && appV23PolicyChanged(
+        reviewQueueOnly ? appV23PolicyDraft(selected) : selected, draft);
     const displayNameDirty = !!selected &&
         accessControlDisplayNameDirty(selected.name, displayNameDraft);
     const accessEditorDirty = policyDirty || displayNameDirty;
@@ -9487,10 +10224,10 @@ function AppV23AccessControl() {
         return () => window.removeEventListener('beforeunload', guard);
     }, [accessEditorDirty]);
     useEffect(() => {
-        if (reviewQueueOnly) return undefined;
+        if (reviewQueueOnly && !accessEditorDirty) return undefined;
         return registerAccessControlNavigationGuard({
             confirmDiscard: confirmAccessNavigation,
-            currentHash: () => `#${accessControlHash({
+            currentHash: () => queueHash || `#${accessControlHash({
                 tab: activeAccessTab,
                 item: activeAccessItem,
                 inbox: activeAccessTab === 'agents' && focusFederatedInbox,
@@ -9534,12 +10271,28 @@ function AppV23AccessControl() {
         mutateDraft(appV23ProfileDefaults(profile, draft.role, draft.capabilities));
     };
 
+    // A guided review can stay open while another operator acts. Re-read
+    // before submitting, especially before the ordinary removal path.
+    const stillPending = async () => {
+        if (reviewID === null) return true;
+        try {
+            const list = pendingAgents(await fetchAppV23Access());
+            if (selected?.agent_id === reviewID && list.some(a => a.agent_id === reviewID &&
+                a.enrollment_revision === selected.enrollment_revision &&
+                a.role_revision === selected.role_revision &&
+                a.name === selected.name)) return true;
+        } catch (_) { /* Treat unavailable authority as unverified. */ }
+        setError('Registration changed or could not be verified. Nothing was submitted. Reload to review again.');
+        return false;
+    };
     const savePolicy = async () => {
         const mutationKey = `policy:${selected?.agent_id || ''}`;
         if (!selected || !draft || saving || !beginMutation(mutationKey)) return;
         setSaving(true);
         try {
-            const result = await updateAppV23AgentPolicy(selected.agent_id, draft);
+            if (!await stillPending()) return;
+            const result = await updateAppV23AgentPolicy(selected.agent_id, draft,
+                reviewQueueOnly ? selected.enrollment_revision ?? null : undefined);
             if (result.status === 'confirmation_pending') {
                 await holdPendingConfirmation(result.error);
                 return;
@@ -9610,7 +10363,7 @@ function AppV23AccessControl() {
         if (!selected || selected.enrollment_active || rejectBusy ||
             !beginMutation(mutationKey)) return;
         const confirmed = await showConfirmation(
-            `Reject ${selected.name || selected.agent_id.slice(0, 8)}?\n\n` +
+            `Reject ${selected.name || 'this registration'}?\nAgent ID: ${selected.agent_id}\n\n` +
             'It has no authority yet. CEREBRUM will remove it from the review queue without erasing chain history. ' +
             'If the same key registers again, it will return as a fresh review request.',
             { title: 'Reject agent registration', confirmLabel: 'Reject & remove' },
@@ -9623,7 +10376,8 @@ function AppV23AccessControl() {
         try {
             // Do not force removal: if historical memories exist, the server
             // requires the operator to resolve them before rejecting identity.
-            await removeAgent(selected.agent_id, false);
+            if (!await stillPending()) return;
+            await removeAgent(selected.agent_id, false, selected.enrollment_revision ?? null);
             showToast('Registration rejected and removed from the review queue.', 'success');
             await load();
             if (onDirectoryChanged) await onDirectoryChanged();
@@ -10120,7 +10874,23 @@ function AppV23AccessControl() {
     };
 
     if (loading) return html`<div class="v23-access-loading">Loading consensus access policy…</div>`;
-    if (error) return html`<div class="v23-access-banner danger"><strong>Access policy unavailable</strong><span>${error}</span><button class="btn" onClick=${load}>Retry</button></div>`;
+    if (error) return html`<div class="v23-access-banner danger" ref=${reviewFocus} tabIndex=${reviewID !== null ? -1 : undefined}><strong>Access policy unavailable</strong><span>${error}</span><button class="btn" onClick=${load}>Retry</button></div>`;
+    if (reviewActive) return html`
+        <section class="memory-explorer mx-registration" aria-label="Active registration">
+            <div ref=${reviewFocus} tabIndex="-1">
+                <h3>Registration active</h3>
+                <code>${reviewID}</code>
+                <p>In your AI tool, run <code>sage_inception</code> again. Check that it reports this full agent ID.</p>
+            </div>
+            <${AgentActivity} key=${reviewID} id=${reviewID} />
+            <a href="#/network">View all agents</a>
+        </section>`;
+    if (reviewID !== null && !selected) return html`
+        <div class="v23-access-banner warning" role="status" ref=${reviewFocus} tabIndex="-1">
+            <strong>This registration is no longer pending.</strong>
+            <code>${reviewID}</code>
+            <a href="#/network">View all agents</a>
+        </div>`;
     if (reviewQueueOnly && localAgents.length === 0) return null;
 
     const brokerReady = state?.broker?.available === true;
@@ -10137,7 +10907,12 @@ function AppV23AccessControl() {
     const capabilityIndicators = appV23CapabilityIndicators(draft || {});
     const federatedInboxEnabled = appV23FederatedInboxEnabled(draft?.capabilities);
     const selectLocalAgent = async (agentID, trigger = null) => {
-        if (saving || renameBusy || agentID === selectedID) return;
+        if (saving || renameBusy || rejectBusy || agentID === selectedID) return;
+        if (reviewID !== null) {
+            // The hash navigation guard owns the discard prompt for deep links.
+            navigateReview(reviewLink(agentID));
+            return;
+        }
         if (!await confirmAccessNavigation()) return;
         accessReturnFocusRef.current = trigger;
         setSelectedID(agentID);
@@ -10258,7 +11033,7 @@ function AppV23AccessControl() {
                         <span>Active ordinary agents may live-read peer-exported domains by default unless explicitly denied. Remote Write is reserved and denied; Linked readers and messaging never enable it.</span>
                     `}
                 </div>
-                <div class="v23-access-legend" aria-label="Identity type legend">
+                <div class="v23-access-legend" role="group" aria-label="Identity type legend">
                     <span class="local"><i aria-hidden="true"></i>Local agent</span>
                     <span class="federated"><i aria-hidden="true"></i>Federated agent</span>
                 </div>
@@ -10286,7 +11061,7 @@ function AppV23AccessControl() {
             ${(reviewQueueOnly || activeAccessTab === 'agents') && html`
             <div class="v23-access-grid" id="access-panel-agents" role=${reviewQueueOnly ? undefined : 'tabpanel'}
                 aria-labelledby=${reviewQueueOnly ? undefined : 'access-tab-agents'}>
-                <div class="v23-agent-rail ${dragSourceGroupID ? 'remove-drop-ready' : ''}" aria-label="Local agents"
+                <div class="v23-agent-rail ${dragSourceGroupID ? 'remove-drop-ready' : ''}" role="group" aria-label="Local agents"
                     onDragOver=${e => {
                         if (readLocalDrag(e).sourceGroupID) e.preventDefault();
                     }}
@@ -10336,6 +11111,7 @@ function AppV23AccessControl() {
                             <span class="agent-avatar">${agent.avatar || '\u{1F916}'}</span>
                             <span class="v23-agent-choice-copy">
                                 <strong>${agent.name || `Agent ${agent.agent_id.slice(0, 8)}`}</strong>
+                                ${reviewQueueOnly && html`<code>${agent.agent_id}</code>`}
                                 <small>${agent.role || 'member'} · clearance ${agent.clearance ?? 1}${agent.needs_reauthorization ? ' · suspended after Root handover' : ''}</small>
                             </span>
                             ${agent.needs_reauthorization
@@ -10387,7 +11163,7 @@ function AppV23AccessControl() {
                                     !displayNameDraft.trim() || displayNameDraft.trim() === selected.name}>
                                 ${renameBusy ? 'Committing…' : 'Rename agent'}
                             </button>
-                            <small id="v23-agent-name-identity">
+                            <small id="v23-agent-name-identity" ref=${reviewFocus} tabIndex=${reviewID !== null ? -1 : undefined}>
                                 Registered as ${selected.registered_name || selected.name || 'unnamed'} · ${selected.agent_id}.
                                 Rename changes only this display label after consensus commit; registered identity, agent ID, and boot purpose stay immutable.
                             </small>
@@ -11265,7 +12041,7 @@ function FederatedAgentDirectory() {
 }
 
 // --- Network Page (Accordion) ---
-function NetworkPage({ sse, accessMode = false }) {
+function NetworkPage({ sse, accessMode = false, navigateReview }) {
     const routeQuery = new URLSearchParams((window.location.hash.split('?')[1] || ''));
     const recoveryAgentID = routeQuery.get('recovery') === '1' ? (routeQuery.get('agent') || '') : '';
     const recoveryDomain = routeQuery.get('recovery') === '1' ? (routeQuery.get('domain') || '') : '';
@@ -11341,9 +12117,7 @@ function NetworkPage({ sse, accessMode = false }) {
     const [showChatGPTWizard, setShowChatGPTWizard] = useState(false);
     const [showCursorPanel, setShowCursorPanel] = useState(false);
     // Same-machine connect entry (Phase 5b-1)
-    const [showConnectTool, setShowConnectTool] = useState(false);
-    // LAN node-join guest entry (Phase 5b-3)
-    const [showJoinGuest, setShowJoinGuest] = useState(false);
+    const [showConnectTool, setShowConnectTool] = useState(() => !accessMode && location.hash === '#/network?connect=1');
 
     // Governance state
     const [govProposals, setGovProposals] = useState([]);
@@ -12066,8 +12840,8 @@ function NetworkPage({ sse, accessMode = false }) {
                     : html`<div><h2>Agents <${HelpTip} text="Manage the agents on your own SAGE node. New identities appear in the review queue before activation. Click an active agent to expand its details. (To connect your whole node to ANOTHER SAGE, use Federation.)" /><${PageHelp} section="network" label="Agents guide" /></h2><div class="network-header-sub">${visibleAgents.length === activeDirectoryAgents.length ? activeDirectoryAgents.length : `${visibleAgents.length} of ${activeDirectoryAgents.length}`} active agent${activeDirectoryAgents.length !== 1 ? 's' : ''} on this node</div></div>`}
             </div>
 
-            <${AppV23AccessControl} reviewQueueOnly=${true} onDirectoryChanged=${loadAgents}
-                onReviewQueueChanged=${setPendingReviewIDs} />
+            <${AppV23AccessControl} reviewQueueOnly=${true} navigateReview=${navigateReview} onDirectoryChanged=${loadAgents}
+                reviewEvents=${sse} onReviewQueueChanged=${setPendingReviewIDs} />
 
             <${FederatedAgentDirectory} />
 
@@ -12256,7 +13030,8 @@ function NetworkPage({ sse, accessMode = false }) {
                     <div class="wizard-modal" style=${`max-width:${govNewOp === 'scope_action' ? '760px' : '520px'};`}>
                         <div class="wizard-header">
                             <h2>New Governance Proposal</h2>
-                            <button class="detail-close" onClick=${() => setShowGovModal(false)}>×</button>
+                            <${CloseButton} label="Close governance proposal"
+                                onClick=${() => setShowGovModal(false)} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             <div class="wizard-field">
@@ -12374,7 +13149,6 @@ function NetworkPage({ sse, accessMode = false }) {
                         </div>
                         <div class="ext-client-cta">Get started →</div>
                     </div>
-                    ${/* "Join a network" was moved to the Federation page — that's the single home for joining a network. The LAN paste-code guest flow (NetworkJoinGuestPanel) stays wired below for relocation there. */ ''}
                 </div>
             </div>
 
@@ -12442,7 +13216,7 @@ function NetworkPage({ sse, accessMode = false }) {
                                     <span style="display:flex;align-items:center;gap:6px;">
                                         <span class="agent-status-dot ${agent.status}"></span>
                                         ${agent.status}
-                                        <${HelpTip} text="Green = active, Yellow = pending setup, Red = offline, Gray = removed." />
+                                        <span class="help-tip-trigger" aria-hidden="true" title="Green = active, Yellow = pending setup, Red = offline, Gray = removed.">?</span>
                                     </span>
                                     ${agent.on_chain_height > 0 ? html`<span class="on-chain-badge" title="Registered on-chain at block ${agent.on_chain_height}">On-Chain</span>` : ''}
                                     <span>${agent.memory_count || 0} memories</span>
@@ -12757,7 +13531,8 @@ function NetworkPage({ sse, accessMode = false }) {
                     <div class="wizard-modal" style="max-width:480px;">
                         <div class="wizard-header">
                             <h2>Choose the new owner</h2>
-                            <button class="detail-close" onClick=${() => setMergeTarget(null)}>×</button>
+                            <${CloseButton} label="Close new owner selection"
+                                onClick=${() => setMergeTarget(null)} />
                         </div>
                         <div class="wizard-body" style="padding:20px;">
                             <p style="color:var(--text-dim);margin-bottom:8px;">
@@ -12789,12 +13564,12 @@ function NetworkPage({ sse, accessMode = false }) {
             ${showConnectTool && html`<${ConnectToolModal} agents=${agents}
                 onOpenChatGPT=${() => { setShowConnectTool(false); setShowChatGPTWizard(true); }}
                 onClose=${() => setShowConnectTool(false)} />`}
-            ${showJoinGuest && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinGuest(false)} />`}
             ${showRemoveConfirm && html`<${RemoveConfirmModal} agent=${showRemoveConfirm} onConfirm=${() => handleRemove(showRemoveConfirm)} onCancel=${() => setShowRemoveConfirm(null)} />`}
             ${showRotateConfirm && html`
                 <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) setShowRotateConfirm(null); }}>
                     <div class="wizard-modal" style="max-width:440px;">
-                        <div class="wizard-header"><h2>Rotate Agent Key</h2><button class="detail-close" onClick=${() => setShowRotateConfirm(null)}>×</button></div>
+                        <div class="wizard-header"><h2>Rotate Agent Key</h2><${CloseButton} label="Close agent key rotation"
+                            onClick=${() => setShowRotateConfirm(null)} /></div>
                         <div class="wizard-body" style="padding:20px;">
                             <p style="color:var(--text-dim);margin-bottom:16px;">
                                 This will generate a new Ed25519 identity key for <strong>${showRotateConfirm.name}</strong>.
@@ -12836,23 +13611,36 @@ function AddAgentWizard({ onClose, onCreated }) {
     const [deploying, setDeploying] = useState(false);
     const [deployStatus, setDeployStatus] = useState(null);
     const deployPollRef = useRef(null);
-    const [pairingCode, setPairingCode] = useState(null);
-    const [pairingExpiry, setPairingExpiry] = useState(null);
+    const [localProjectPath, setLocalProjectPath] = useState('');
+    const [localProjectBusy, setLocalProjectBusy] = useState(false);
+    const [localProjectReceipt, setLocalProjectReceipt] = useState(null);
+    const [localProjectError, setLocalProjectError] = useState(null);
+    const localProjectFeedbackRef = useRef(null);
+
+    const dialogRef = useModalDialog(onClose);
+    const mounted = useRef(false);
+    const submitted = useRef(false);
+    const [uncertain, setUncertain] = useState(false);
+    useLayoutEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+            clearTimeout(deployPollRef.current);
+        };
+    }, []);
+    const previousStep = useRef(step);
+    useLayoutEffect(() => {
+        if (previousStep.current === step) return;
+        previousStep.current = step;
+        const dialog = dialogRef.current;
+        dialog.querySelector('.wizard-body').scrollTop = 0;
+        dialog.querySelector('[aria-current="step"]').focus({ preventScroll: true });
+    }, [step]);
 
     useEffect(() => {
         fetchTemplates().then(data => {
-            if (data.templates) setTemplates(data.templates);
-        });
-    }, []);
-
-    // Cleanup deploy poll on unmount
-    useEffect(() => {
-        return () => {
-            if (deployPollRef.current) {
-                clearInterval(deployPollRef.current);
-                deployPollRef.current = null;
-            }
-        };
+            if (mounted.current && Array.isArray(data?.templates)) setTemplates(data.templates);
+        }).catch(() => {}); // Templates are optional.
     }, []);
 
     const applyTemplate = (t) => {
@@ -12861,91 +13649,146 @@ function AddAgentWizard({ onClose, onCreated }) {
         setAvatar(t.avatar);
     };
 
-    const startDeployPoll = () => {
-        if (deployPollRef.current) return;
+    const unknownDeployment = () => {
+        setDeployStatus({ status: 'unknown' });
+        setDeploying(false);
+    };
+    const startDeployPoll = (agentID) => {
         let sawRunning = false, ticks = 0;
-        const stop = () => { clearInterval(deployPollRef.current); deployPollRef.current = null; setDeploying(false); };
-        deployPollRef.current = setInterval(async () => {
+        const poll = async () => {
             try {
-                ticks++;
                 const s = await fetchRedeployStatus();
-                setDeployStatus(s);
-                if (s && s.status === 'running') { sawRunning = true; return; }
-                // Terminal (completed/failed/idle): only trust it once we've seen THIS
-                // run reach 'running', so a stale verdict from a prior redeploy can't
-                // flash instant success/failure at the start. Safety-stop after ~15s
-                // in case the run never registers (e.g. trigger failed silently).
-                if (sawRunning || ticks > 15 || !s) stop();
-            } catch (e) { stop(); }
-        }, 1000);
+                if (!mounted.current) return;
+                // The status route describes the whole node. Don't display another
+                // operation's progress or trust a terminal result from a prior run.
+                if (s?.operation === 'add_agent' && s.agent_id === agentID) {
+                    if (s.status === 'running') {
+                        sawRunning = true;
+                        setDeployStatus(s);
+                    } else if (sawRunning && ['completed', 'failed'].includes(s.status)) {
+                        setDeployStatus(s);
+                        setDeploying(false);
+                        return;
+                    }
+                }
+                if (++ticks >= 120 || (!sawRunning && ticks >= 15)) return unknownDeployment();
+                deployPollRef.current = setTimeout(poll, 1000);
+            } catch {
+                if (mounted.current) unknownDeployment();
+            }
+        };
+        deployPollRef.current = setTimeout(poll, 1000);
     };
 
     const handleCreate = async () => {
+        if (submitted.current || !name.trim()) return;
+        submitted.current = true;
+        dialogRef.current.focus({ preventScroll: true });
         setCreating(true);
         setError(null);
+        let registered = false;
         try {
             const res = await createAgent({
-                // Registration carries identity metadata only. App-v23 always
-                // creates a restricted pending Member; access is approved later
-                // through the atomic policy route.
-                name, avatar, boot_bio: bio,
+                name: name.trim(), avatar, boot_bio: bio,
                 provider: provider || undefined,
             });
-            if (res.error) {
-                setError(res.error);
-                setCreating(false);
+            if (!mounted.current) return;
+            if (res?.denied) {
+                setUncertain(true);
+                setError('Registration requires operator access. Check your permissions in Agents.');
                 return;
             }
+            if (res?.error || !/^[0-9a-f]{64}$/.test(res?.agent_id) ||
+                res.agent?.agent_id !== res.agent_id || res.agent?.name !== name.trim() ||
+                typeof res.approval_required !== 'boolean') throw Error();
+            registered = true;
             setCreatedAgent(res);
             setStep(4);
-
-            // Trigger redeployment
             setDeploying(true);
             const rdRes = await startRedeploy('add_agent', res.agent_id);
-            if (rdRes.error) {
-                setError(rdRes.error);
-                setDeploying(false);
-            } else if (rdRes.status === 'completed') {
-                // Single-node (personal) network: applied instantly, no chain
-                // redeploy — don't show the ~30s "Deploying…" progress screen.
+            if (!mounted.current) return;
+            if (rdRes?.error) return unknownDeployment();
+            if (rdRes?.status === 'completed' &&
+                (rdRes.agent_id === undefined || rdRes.agent_id === res.agent_id) &&
+                (rdRes.operation === undefined || rdRes.operation === 'add_agent')) {
+                // Single-validator nodes apply the requested operation directly.
                 setDeployStatus(rdRes);
                 setDeploying(false);
-            } else {
-                setDeployStatus(rdRes);
-                startDeployPoll();
+            } else if (rdRes?.status === 'started' && rdRes.operation === 'add_agent' && rdRes.agent_id === res.agent_id) {
+                startDeployPoll(res.agent_id);
+            } else unknownDeployment();
+        } catch {
+            if (!mounted.current) return;
+            if (registered) unknownDeployment();
+            else {
+                setUncertain(true);
+                setError('Registration could not be confirmed. Check Agents before creating another identity.');
             }
-        } catch (e) {
-            setError(e.message);
+        } finally {
+            if (mounted.current) setCreating(false);
         }
-        setCreating(false);
     };
 
+    const configureLocalProject = async () => {
+        const path = localProjectPath.trim();
+        if (!createdAgent?.claim_token || !path || localProjectBusy) return;
+        setLocalProjectBusy(true);
+        setLocalProjectReceipt(null);
+        setLocalProjectError(null);
+        try {
+            const data = await connectProvider('claude-code', {
+                path,
+                token: createdAgent.claim_token,
+            });
+            const receipt = localSetupReceipt(data, 'claude-code');
+            setLocalProjectReceipt(receipt);
+            if (!receipt.ok) {
+                setLocalProjectError(receipt.error || 'SAGE could not confirm the project configuration.');
+            }
+        } catch (e) {
+            setLocalProjectError(e instanceof TypeError || e instanceof SyntaxError
+                ? unconfirmedSetup
+                : e.message || 'Project configuration failed.');
+        } finally {
+            setLocalProjectBusy(false);
+        }
+    };
+
+    useEffect(() => {
+        if (localProjectReceipt || localProjectError) {
+            localProjectFeedbackRef.current?.focus({ preventScroll: true });
+        }
+    }, [localProjectReceipt, localProjectError]);
+
+    useLayoutEffect(() => {
+        if (error) dialogRef.current.querySelector('[role="alert"]')?.focus();
+    }, [error]);
     const stepLabels = ['Identity', 'Access review', 'Connect', 'Deploy'];
 
     return html`
-        <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
-            <div class="wizard-modal">
+        <div class="wizard-overlay setup-overlay mx-setup" onClick=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
+            <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="registration-title">
                 <div class="wizard-header">
-                    <h2>Add Agent</h2>
-                    <button class="detail-close" onClick=${onClose}>×</button>
+                    <h2 id="registration-title">Register a named agent</h2>
+                    <${CloseButton} label="Close registration" onClick=${onClose} />
                 </div>
                 <div class="wizard-body">
                     <div class="wizard-stepper">
                         ${stepLabels.map((label, i) => html`
                             ${i > 0 && html`<div class="wizard-step-line"></div>`}
-                            <div class="wizard-step ${step === i+1 ? 'active' : ''} ${step > i+1 ? 'completed' : ''}">
+                            <div tabIndex="-1" aria-current=${step === i+1 ? 'step' : undefined} class="wizard-step ${step === i+1 ? 'active' : ''} ${step > i+1 ? 'completed' : ''}">
                                 <span class="wizard-step-num">${step > i+1 ? '✓' : i+1}</span>
                                 ${label}
                             </div>
                         `)}
                     </div>
 
-                    ${error && html`<div class="import-error">${error}</div>`}
+                    ${error && html`<div class="import-error" role="alert" tabIndex="-1">${error}</div>`}
 
                     ${step === 1 && html`
                         <div class="wizard-field">
-                            <label>Template <${HelpTip} text="Templates pre-fill the avatar and purpose for common agent types. Role, profile, clearance, and home-domain access are assigned separately after registration." /></label>
-                            <select class="wizard-select" value=${template} onChange=${e => {
+                            <label for="register-template">Template <${HelpTip} text="Templates pre-fill the avatar and purpose for common agent types. Role, profile, clearance, and home-domain access are assigned separately after registration." /></label>
+                            <select id="register-template" class="wizard-select" value=${template} onChange=${e => {
                                 const t = templates.find(t => t.name === e.target.value);
                                 if (t) applyTemplate(t);
                             }}>
@@ -12954,24 +13797,24 @@ function AddAgentWizard({ onClose, onCreated }) {
                             </select>
                         </div>
                         <div class="wizard-field">
-                            <label>Name</label>
-                            <input class="wizard-input" placeholder="Agent name" value=${name} onInput=${e => setName(e.target.value)} />
+                            <label for="register-name">Name</label>
+                            <input id="register-name" class="wizard-input" placeholder="Agent name" value=${name} onInput=${e => setName(e.target.value)} />
                         </div>
                         <div class="wizard-field">
-                            <label>Avatar</label>
+                            <details><summary>Customize avatar</summary>
                             <div class="emoji-grid">
                                 ${AGENT_EMOJIS.map(e => html`
-                                    <button class="emoji-btn ${avatar === e ? 'selected' : ''}" onClick=${() => setAvatar(e)}>${e}</button>
+                                    <button aria-pressed=${avatar === e} class="emoji-btn ${avatar === e ? 'selected' : ''}" onClick=${() => setAvatar(e)}>${e}</button>
                                 `)}
-                            </div>
+                            </div></details>
                         </div>
                         <div class="wizard-field">
-                            <label>Purpose <${HelpTip} text="Describe what this agent does. This is shown in the dashboard and returned to the AI during boot so it knows its role in the network. Think of it as a job description." /></label>
-                            <textarea class="wizard-textarea" placeholder="What does this agent do? e.g. 'Coding assistant for the sage project — tracks architecture decisions, debugging insights, and release notes'" value=${bio} onInput=${e => setBio(e.target.value)} />
+                            <label for="register-bio">Purpose <${HelpTip} text="Describe what this agent does. This is shown in the dashboard and returned to the AI during boot so it knows its role in the network. Think of it as a job description." /></label>
+                            <textarea id="register-bio" class="wizard-textarea" placeholder="For example, review architecture decisions and maintain release notes." value=${bio} onInput=${e => setBio(e.target.value)} />
                         </div>
                         <div class="wizard-field">
-                            <label>Provider <${HelpTip} text="Which AI tool will this agent connect from? Auto-detected on first connection if left as Auto-detect." /></label>
-                            <select class="wizard-select" value=${provider} onChange=${e => setProvider(e.target.value)}>
+                            <label for="register-provider">Provider <${HelpTip} text="Which AI tool will this agent connect from? Auto-detected on first connection if left as Auto-detect." /></label>
+                            <select id="register-provider" class="wizard-select" value=${provider} onChange=${e => setProvider(e.target.value)}>
                                 <option value="">Auto-detect</option>
                                 <option value="claude-code">Claude Code</option>
                                 <option value="cursor">Cursor</option>
@@ -12988,9 +13831,19 @@ function AddAgentWizard({ onClose, onCreated }) {
                             <div class="summary-row"><span class="label">Initial role</span><span class="value">Restricted Member</span></div>
                             <div class="summary-row"><span class="label">Access state</span><span class="value">Pending review</span></div>
                         </div>
-                        <div class="v23-inline-note" style="margin-top:14px;margin-bottom:0;">
-                            This wizard creates the agent identity and connection material only. It does not stage or remember a requested role, clearance, or domain list.
-                            After registration, open Access Controls to approve the agent's role, named security profile, clearance, and owned home domain in one consensus transaction.
+                        <div class="mx-registration-review">
+                            <strong>Registration does not approve access.</strong>
+                            <p>On the next screen, choose how to connect. Nothing is created until you select <strong>Create Agent</strong>.</p>
+                            <p>After registration, open <strong>Agents</strong> and check the exact agent ID before approving it. A name alone may identify more than one agent.</p>
+                            <ul>
+                                <li><strong>Role and security profile</strong> limit what the agent can do. A read-only profile blocks changes even if the role allows them.</li>
+                                <li><strong>Clearance</strong> limits which classifications the agent can read. It does not grant access to every topic at that level.</li>
+                                <li><strong>Home domain</strong> is the agent’s own space for memories. Review access to other topics separately.</li>
+                            </ul>
+                            <details><summary>What does SAGE save?</summary>
+                                This wizard creates the agent identity and connection material only. It does not stage or remember a requested role, clearance, or domain list.
+                                SAGE records the role, profile, clearance and home domain together when access is approved.
+                            </details>
                         </div>
                     `}
 
@@ -13000,23 +13853,19 @@ function AddAgentWizard({ onClose, onCreated }) {
                                 Choose how the new agent will receive its configuration and keys.
                                 <${HelpTip} text="Bundle: download a ZIP to copy manually. LAN: generate a pairing code — the new agent fetches config automatically over your local network." />
                             </p>
-                            <div class="connect-cards">
-                                <div class="connect-card ${connectMethod === 'local' ? 'selected' : ''}" onClick=${() => setConnectMethod('local')}>
-                                    <div class="connect-card-icon">💻</div>
-                                    <h4>Local Project</h4>
-                                    <p>Install into a Claude Code project on this machine. One command.</p>
-                                </div>
-                                <div class="connect-card ${connectMethod === 'bundle' ? 'selected' : ''}" onClick=${() => setConnectMethod('bundle')}>
-                                    <div class="connect-card-icon">📦</div>
-                                    <h4>Download Bundle</h4>
-                                    <p>Download a ZIP with keys and config. Copy to target machine manually.</p>
-                                </div>
-                                <div class="connect-card ${connectMethod === 'lan' ? 'selected' : ''}" onClick=${() => setConnectMethod('lan')}>
-                                    <div class="connect-card-icon">📡</div>
-                                    <h4>Easy Setup (LAN)</h4>
-                                    <p>Generate a pairing code. New agent auto-fetches config over local network.</p>
-                                </div>
+                            <div class="setup-choices">
+                                ${[
+                                    ['local', 'Local project', 'Install in a Claude Code project on this computer.'],
+                                    ['bundle', 'Download bundle', 'Transfer a ZIP with configuration and keys manually.'],
+                                ].map(([key, title, detail]) => html`
+                                    <button class="setup-choice" aria-pressed=${connectMethod === key} disabled=${creating || uncertain} onClick=${() => setConnectMethod(key)}>
+                                        <span><strong>${title}</strong><small>${detail}</small></span>
+                                    </button>
+                                `)}
                             </div>
+                            <p style="font-size:12px;color:var(--text-muted);margin-top:10px;">
+                                Adding another computer? Use <strong>Connect agent → Add a SAGE node</strong>, then on that computer <strong>Federation → Join a SAGE network</strong>. This wizard registers one AI agent.
+                            </p>
                         </div>
 
                         <div class="summary-card" style="margin-top:16px;">
@@ -13025,17 +13874,20 @@ function AddAgentWizard({ onClose, onCreated }) {
                             <div class="summary-row"><span class="label">Registration</span><span class="value">Restricted Member · pending review</span></div>
                             <div class="summary-row"><span class="label">Avatar</span><span class="value">${avatar}</span></div>
                             <div class="summary-row"><span class="label">Access policy</span><span class="value">Assign after registration</span></div>
-                            <div class="summary-row"><span class="label">Connect</span><span class="value">${connectMethod === 'local' ? 'Local Project' : connectMethod === 'bundle' ? 'Bundle Download' : 'LAN Pairing'}</span></div>
+                            <div class="summary-row"><span class="label">Connect</span><span class="value">${connectMethod === 'local' ? 'Local Project' : 'Bundle Download'}</span></div>
                         </div>
 
                         <div class="warning-banner">
-                            ⚠ Adding an agent will briefly pause the chain (~30 seconds) for redeployment.
+                            Creating this identity starts deployment. Networks with multiple validators may pause briefly.
                         </div>
                     `}
 
                     ${step === 4 && html`
                         <div style="padding:12px 0;">
-                            ${deploying || (deployStatus && deployStatus.status && deployStatus.status !== 'idle' && deployStatus.status !== 'completed' && deployStatus.status !== 'failed')
+                            <p>Agent ID · <code>${createdAgent?.agent_id}</code></p>
+                            ${deployStatus?.status === 'unknown'
+                                ? html`<p role="alert">Deployment could not be confirmed. Check this identity in Agents before continuing.</p>`
+                                : deploying
                                 ? html`
                                     <div style="text-align:center;margin-bottom:16px;">
                                         <h3 style="font-size:18px;font-weight:700;color:var(--primary);margin-bottom:4px;">Deploying ${name}...</h3>
@@ -13051,7 +13903,7 @@ function AddAgentWizard({ onClose, onCreated }) {
                                     ? html`
                                         <div style="text-align:center;margin-bottom:16px;">
                                             <div style="font-size:48px;margin-bottom:12px;">✗</div>
-                                            <h3 style="font-size:18px;font-weight:700;color:var(--danger);margin-bottom:4px;">Deployment Failed</h3>
+                                            <h3 role="alert">Deployment failed</h3>
                                             <p style="font-size:13px;color:var(--text-dim);margin-bottom:16px;">
                                                 ${deployStatus.error || 'An error occurred during redeployment.'}
                                             </p>
@@ -13064,10 +13916,11 @@ function AddAgentWizard({ onClose, onCreated }) {
                                     `
                                     : html`
                                         <div style="text-align:center;margin-bottom:16px;">
-                                            <div style="font-size:48px;margin-bottom:12px;">✓</div>
-                                            <h3 style="font-size:18px;font-weight:700;color:var(--accent);margin-bottom:4px;">Agent registered · review required</h3>
+                                            <h3 role="status">${createdAgent.approval_required ? 'Agent registered · review required' : 'Local setup applied'}</h3>
                                             <p style="font-size:13px;color:var(--text-dim);margin-bottom:20px;">
-                                                ${name} is a restricted pending Member. Complete setup, then open Access Controls to approve its role, security profile, clearance, and home domain in one consensus transaction. ${connectMethod === 'local' ? 'Run the install command in your project folder.' : connectMethod === 'bundle' ? 'Download the bundle to set up the agent.' : 'Use the pairing code on the target machine.'}
+                                                ${createdAgent.approval_required
+                                                    ? name + ' is a restricted pending Member. Review the registration in Agents to approve its role, security profile, clearance, and home domain.'
+                                                    : 'Check the registration and permissions in Agents.'} ${connectMethod === 'local' ? 'Configure a Claude Code project on this computer.' : 'Download the bundle to set up the agent.'}
                                             </p>
                                         </div>
                                         ${deployStatus && deployStatus.status === 'completed' && html`
@@ -13079,21 +13932,36 @@ function AddAgentWizard({ onClose, onCreated }) {
                                         <div style="margin-top:20px;text-align:center;">
                                             ${connectMethod === 'local' && createdAgent && createdAgent.claim_token && html`
                                                 <div style="text-align:left;margin-bottom:16px;">
-                                                    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px;">
-                                                        Open a terminal in your project folder and run:
+                                                    <label for="agent-project-path" style="display:block;font-size:13px;color:var(--text-dim);margin-bottom:6px;">Project folder</label>
+                                                    <input id="agent-project-path" class="wizard-input" value=${localProjectPath}
+                                                        disabled=${localProjectBusy || !!localProjectReceipt?.ok}
+                                                        onInput=${e => {
+                                                            setLocalProjectPath(e.target.value);
+                                                            setLocalProjectReceipt(null);
+                                                            setLocalProjectError(null);
+                                                        }}
+                                                        placeholder="/Users/you/project" />
+                                                    <p style="font-size:11px;color:var(--text-muted);margin-top:6px;">
+                                                        Enter the full path to the Claude Code project that should use this agent. SAGE writes .mcp.json, hooks and CLAUDE.md there.
                                                     </p>
-                                                    <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px;padding:16px;font-family:monospace;font-size:14px;word-break:break-all;position:relative;">
-                                                        <span style="color:var(--primary);">sage-gui mcp install</span> <span style="color:var(--accent);">--token ${createdAgent.claim_token}</span>
-                                                        <button style="position:absolute;top:8px;right:8px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;color:var(--text-dim);" onClick=${() => {
-                                                            navigator.clipboard.writeText('sage-gui mcp install --token ' + createdAgent.claim_token);
-                                                        }}>Copy</button>
+                                                    <button class="btn btn-primary" style="width:100%;margin-top:10px;" onClick=${configureLocalProject}
+                                                        disabled=${localProjectBusy || !localProjectPath.trim() || !!localProjectReceipt?.ok}>
+                                                        ${localProjectBusy ? 'Configuring project…' : localProjectReceipt?.ok ? 'Project configured' : 'Configure project'}
+                                                    </button>
+                                                    <div ref=${localProjectFeedbackRef} tabindex="-1">
+                                                        ${localProjectError && html`<div class="import-error setup-receipt" role="alert" style="margin-top:10px;">${localProjectError}</div>`}
+                                                        ${localProjectReceipt?.ok && html`
+                                                            <div class="setup-receipt" role="status" style="margin-top:10px;text-align:left;">
+                                                                <strong>Project configured</strong>
+                                                                ${localProjectReceipt.files.map(f => html`
+                                                                    <div style="font-size:12px;margin-top:4px;"><code>${f.path}</code> · ${f.action}</div>
+                                                                `)}
+                                                                <p style="font-size:12px;color:var(--text-dim);margin:8px 0 0;">
+                                                                    Restart Claude Code in this folder. The agent connects as a restricted Member until you approve its policy in Agents.
+                                                                </p>
+                                                            </div>
+                                                        `}
                                                     </div>
-                                                    <p style="font-size:11px;color:var(--text-muted);margin-top:8px;">
-                                                        Token expires in 24 hours. One-time use — the key is delivered securely and the token is invalidated.
-                                                    </p>
-                                                    <p style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-                                                        After running, restart your Claude Code session. The agent connects as a restricted Member until you approve its policy in Access Controls.
-                                                    </p>
                                                 </div>
                                             `}
                                             ${connectMethod === 'bundle' && createdAgent && html`
@@ -13101,26 +13969,6 @@ function AddAgentWizard({ onClose, onCreated }) {
                                                     const ok = await downloadBundle(createdAgent.agent_id);
                                                     if (!ok) showToast('Bundle generation failed. Please try again.', 'error');
                                                 }}>Download Bundle ZIP</button>
-                                            `}
-                                            ${connectMethod === 'lan' && html`
-                                                ${pairingCode ? html`
-                                                    <div class="pairing-code-display">
-                                                        ${pairingCode}
-                                                    </div>
-                                                    <p style="font-size:12px;color:var(--text-muted);margin-top:8px;">
-                                                        Valid for 15 minutes. Run <code style="background:var(--bg-elevated);padding:2px 6px;border-radius:4px;">sage-gui pair ${pairingCode}</code> on the new machine.
-                                                    </p>
-                                                ` : html`
-                                                    <button class="btn btn-primary" style="padding:12px 28px;font-size:14px;" onClick=${async () => {
-                                                        try {
-                                                            const res = await createPairingCode(createdAgent.agent_id);
-                                                            if (res.code) {
-                                                                setPairingCode(res.code);
-                                                                setPairingExpiry(res.expires_at);
-                                                            }
-                                                        } catch (e) { /* ignore */ }
-                                                    }}>Generate Pairing Code</button>
-                                                `}
                                             `}
                                         </div>
                                     `
@@ -13131,12 +13979,12 @@ function AddAgentWizard({ onClose, onCreated }) {
                 <div class="wizard-footer">
                     ${step < 4
                         ? html`
-                            <button class="btn" onClick=${() => step > 1 ? setStep(step - 1) : onClose()}>
-                                ${step === 1 ? 'Cancel' : 'Back'}
+                            <button class="btn" disabled=${creating} onClick=${() => step > 1 && !uncertain ? setStep(step - 1) : onClose()}>
+                                ${step === 1 || uncertain ? 'Cancel' : 'Back'}
                             </button>
                             ${step < 3
-                                ? html`<button class="btn btn-primary" onClick=${() => setStep(step + 1)} disabled=${step === 1 && !name}>Next</button>`
-                                : html`<button class="btn btn-primary" onClick=${handleCreate} disabled=${creating || !name}>
+                                ? html`<button class="btn btn-primary" onClick=${() => setStep(step + 1)} disabled=${step === 1 && !name.trim()}>Next</button>`
+                                : html`<button class="btn btn-primary" onClick=${handleCreate} disabled=${creating || uncertain || !name.trim()}>
                                     ${creating ? 'Creating...' : 'Create Agent'}
                                 </button>`
                             }
@@ -13144,9 +13992,9 @@ function AddAgentWizard({ onClose, onCreated }) {
                         : html`
                             <button class="btn" onClick=${() => {
                                 onCreated();
-                                window.location.hash = '/access';
-                            }} disabled=${deploying}>
-                                Open Access Controls
+                                window.location.hash = createdAgent.approval_required ? reviewLink(createdAgent.agent_id) : '#' + accessControlHash({item: createdAgent.agent_id});
+                            }} disabled=${deploying || deployStatus?.status !== 'completed'}>
+                                ${createdAgent.approval_required ? 'Review registration' : 'Open Access Controls'}
                             </button>
                             <button class="btn btn-primary" onClick=${onCreated} disabled=${deploying}>
                                 ${deploying ? 'Deploying...' : 'Done'}
@@ -13270,7 +14118,7 @@ ${runCommand}`;
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="chatgpt-tunnel-title" style="max-width:720px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
 					<h2 id="chatgpt-tunnel-title">Connect ChatGPT Work</h2>
-                    <button class="detail-close" onClick=${onClose} aria-label="Close ChatGPT connection setup">×</button>
+                    <${CloseButton} label="Close ChatGPT connection setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     <div style="display:flex;align-items:flex-start;gap:12px;background:var(--success-tint);border:1px solid rgba(16,185,129,0.28);border-radius:8px;padding:14px;margin-bottom:16px;">
@@ -13320,7 +14168,6 @@ ${runCommand}`;
                         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0;">
                             <div class="settings-row" style="margin:0;"><span class="label">tunnel-client</span><span class="value">${installed ? 'Installed' : 'Missing'}</span></div>
                             <div class="settings-row" style="margin:0;"><span class="label">Daemon</span><span class="value" style="color:${running ? 'var(--accent)' : 'var(--text-muted)'}">${running ? 'Running' : 'Stopped'}</span></div>
-                            <div class="settings-row" style="margin:0;"><span class="label">Admin UI</span><span class="value">${status.ui_url || 'http://127.0.0.1:8081/ui'}</span></div>
                             <div class="settings-row" style="margin:0;"><span class="label">Profile</span><span class="value">${status.profile_path || cleanProfile}</span></div>
                         </div>
                     `}
@@ -13331,8 +14178,11 @@ ${runCommand}`;
                             ${busy === 'setup' ? 'Setting up...' : (running ? 'Tunnel running' : 'Set up and start tunnel')}
                         </button>
                         ${running && html`<button class="btn" onClick=${stopTunnel} disabled=${!!busy}>${busy === 'stop' ? 'Stopping...' : 'Stop'}</button>`}
-                        ${running && html`<a class="btn" href=${status.ui_url || 'http://127.0.0.1:8081/ui'} target="_blank" rel="noopener">Open tunnel status →</a>`}
                     </div>
+                    ${running && html`
+                        <p>To check the tunnel, paste this address into your browser on this computer.</p>
+                        <${ChatGPTCopyField} label="Tunnel status address" value=${status.ui_url || 'http://127.0.0.1:8081/ui'} />
+                    `}
 
 					<h3 style="margin:18px 0 8px;">3. Select the tunnel in ChatGPT Work</h3>
                     <p style="color:var(--text-dim);margin-top:0;">
@@ -13536,7 +14386,8 @@ function RemoteAccessWizard({ agents, onClose, target }) {
             <div class="wizard-modal" style="max-width:680px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2>${forChatGPT ? 'Connect to ChatGPT' : 'Set up remote access'} — Step ${step} of 7</h2>
-                    <button class="detail-close" onClick=${onClose}>×</button>
+                    <${CloseButton} label=${`Close ${forChatGPT ? 'ChatGPT' : 'remote access'} setup`}
+                        onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;">
                     ${error && html`<div class="import-error" style="margin-bottom:12px;">${error}</div>`}
@@ -13763,25 +14614,31 @@ function RemoteAccessWizard({ agents, onClose, target }) {
 // "paste into ChatGPT" card.
 function ChatGPTCopyField({ label, value, sensitive, multiline }) {
     const [copied, setCopied] = useState(false);
+    const [copyBlocked, setCopyBlocked] = useState(false);
     const [revealed, setRevealed] = useState(!sensitive);
     const onCopy = async () => {
         try {
             await navigator.clipboard.writeText(value);
+            setCopyBlocked(false);
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
-        } catch (e) { /* clipboard blocked */ }
+        } catch {
+            setCopied(false);
+            setCopyBlocked(true);
+        }
     };
     const display = sensitive && !revealed ? '•'.repeat(Math.min(value.length, 24)) : value;
     return html`
-        <div style="display:grid;grid-template-columns:180px 1fr auto;gap:8px;align-items:${multiline ? 'start' : 'center'};margin-bottom:8px;">
+        <div class="settings-copy-field" style="display:grid;gap:8px;align-items:${multiline ? 'start' : 'center'};margin-bottom:8px;">
             <div style="font-size:12px;color:var(--text-dim);">${label}</div>
             ${multiline
                 ? html`<pre style="background:var(--bg-elev);padding:8px;border-radius:3px;font-size:12px;white-space:pre-wrap;word-break:break-word;margin:0;color:var(--text);">${display}</pre>`
                 : html`<code style="background:var(--bg-elev);padding:6px 8px;border-radius:3px;font-size:12px;word-break:break-all;">${display}</code>`}
             <div style="display:flex;gap:4px;">
                 ${sensitive && html`<button class="btn" style="padding:4px 8px;font-size:11px;" onClick=${() => setRevealed(!revealed)}>${revealed ? 'Hide' : 'Show'}</button>`}
-                <button class="btn" style="padding:4px 8px;font-size:11px;" onClick=${onCopy}>${copied ? 'Copied!' : 'Copy'}</button>
+                <button class="btn" style="padding:4px 8px;font-size:11px;" aria-label=${(copied ? 'Copied ' : 'Copy ') + label} onClick=${onCopy}>${copied ? 'Copied!' : 'Copy'}</button>
             </div>
+            ${copyBlocked && html`<span role="status" style="grid-column:1/-1">Clipboard unavailable. ${sensitive && !revealed ? 'Choose Show, then select the value and copy it manually.' : 'Select the value and copy it manually.'}</span>`}
         </div>
     `;
 }
@@ -13814,7 +14671,7 @@ function CursorSetupPanel({ agents, onClose }) {
             <div class="wizard-modal" style="max-width:620px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2>Connect to Cursor / Cline / Claude Desktop</h2>
-                    <button class="detail-close" onClick=${onClose}>×</button>
+                    <${CloseButton} label="Close local AI tool setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     <div class="summary-card" style="padding:14px;margin-bottom:14px;">
@@ -14173,13 +15030,122 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
     `;
 }
 
-// ConnectToolModal — Phase 5b entry point for wiring an AI tool to SAGE.
-// Step 0 branches on WHERE the tool lives. Flow 1 (same machine) is fully
-// implemented here: pick a provider, give a project folder for folder-scoped
-// tools, hit Connect, and the node writes/merges the tool's MCP config, then we
-// show a per-file result rail. Flows 2 and 3 are placeholders for later.
-function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
-    const [view, setView] = useState('branch'); // 'branch' | 'flow1' | 'flow2' | 'flow3'
+// Keep filters, camera and selection mounted beneath the existing setup dialogs.
+function ExplorerPage({ sse, panelOpen, checkRoster }) {
+    const [setup, setSetup] = useState(null);
+    const [library, setLibrary] = useState(false);
+    const [initial, setInitial] = useState(null);
+    const close = () => setSetup(null);
+    useLayoutEffect(() => {
+        const off = ['access', 'recovery'].map(event => sse?.on(event, close));
+        return () => off.forEach(stop => stop?.());
+    }, [sse]);
+    return html`
+        <${TaskCardContext.Provider} value=${record => html`<${TaskCardReview} sse=${sse}><${TasksPage} sse=${sse} focusRecord=${record} /></${TaskCardReview}>`}>
+        <${MemoryExplorer} checkRoster=${checkRoster} repair=${props => html`<${MemoryAdoptionResolutionModal} ...${props} />`} paused=${panelOpen || !!setup} sse=${sse} setupOpen=${!!setup} connect=${(check, view = 'choose', target) => setSetup({ view, check, target })} initial=${initial}
+            renderLibrary=${library && (forget => html`<${SearchPage} initial=${initial} sse=${sse} forget=${forget} back=${() => setLibrary(false)} />`)}
+            library=${filters => { setInitial(filters); setLibrary(true); }} />
+        </${TaskCardContext.Provider}>
+        ${setup?.view === 'choose' && html`<${ConnectToolModal}
+            sse=${sse} onCheck=${setup.check && (() => { close(); setup.check(); })}
+            onEnroll=${() => setSetup({ view: 'enroll' })}
+            onFederate=${() => setSetup({ ...setup, view: 'federation' })}
+            onOpenChatGPT=${() => setSetup({ view: 'chatgpt' })} onClose=${close} />`}
+        ${setup?.view === 'federation' && html`<${ExplorerFederation} sse=${sse} target=${setup.target}
+            back=${() => setSetup({ view: 'choose', check: setup.check })} close=${close} />`}
+        ${setup?.view === 'enroll' && html`<${AddAgentWizard} onClose=${close} onCreated=${close} />`}
+        ${setup?.view === 'chatgpt' && html`<${ChatGPTTunnelWizard} onClose=${close} />`}
+    `;
+}
+
+function ExplorerFederation({ back, close, target, sse }) {
+    const [joinNetwork, setJoinNetwork] = useState(false);
+    const refocusJoin = useRef(false);
+    const dialog = useModalDialog(() => {
+        // Escape must take the wizard’s own cancellation path during pairing.
+        const cancel = dialog.current.querySelector('.fed-back');
+        if (cancel) cancel.click();
+        else close();
+    }, !joinNetwork);
+    useEffect(() => {
+        if (joinNetwork || !refocusJoin.current) return undefined;
+        refocusJoin.current = false;
+        const frame = requestAnimationFrame(() => {
+            document.querySelector('.mx-federation [data-action="join-network"]')?.focus();
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [joinNetwork]);
+    if (joinNetwork) {
+        return html`<${NetworkJoinGuestPanel} onClose=${() => {
+            refocusJoin.current = true;
+            setJoinNetwork(false);
+        }} />`;
+    }
+    return html`<div class="wizard-overlay mx-setup">
+        <div class=${target?.owner ? "wizard-modal" : "wizard-modal mx-federation"} role="dialog" aria-label="Federation" aria-modal="true" tabIndex="-1" ref=${dialog}>
+            ${target?.owner ? html`<${OwnerSharing} target=${target} close=${close} confirmAction=${showConfirmation} />`
+              : html`<${FederationPage} sse=${sse} target=${target} onJoinNetwork=${() => setJoinNetwork(true)} navigation=${html`<div class="wizard-header">
+                <${ExplorerLock} className="btn" />
+                ${!target?.topic && html`<button class="btn" onClick=${back}>← Back to setup</button>`}
+                <button class="btn" onClick=${close}>${target?.topic ? 'Return to source trail' : 'Return to map'}</button>
+            </div>`} />`}
+        </div>
+    </div>`;
+}
+
+// Network and onboarding already have a directory. From Explore only load it
+// when requested, before the remote panel initializes its agent selection.
+function RemoteSetup({ onOpenChatGPT }) {
+    const [agents, setAgents] = useState(null);
+    const [attempt, retry] = useState(0);
+    useEffect(() => {
+        let live = true;
+        fetchAgents().then(data => {
+            if (live) setAgents(data.agents || []);
+        }).catch(() => { if (live) setAgents(false); });
+        return () => { live = false; };
+    }, [attempt]);
+    if (agents === null) return html`<p role="status">Loading agents…</p>`;
+    if (!agents) return html`
+        <p role="alert">Couldn’t load agents. Check your connection and dashboard access.</p>
+        <button class="btn" onClick=${() => { setAgents(null); retry(n => n + 1); }}>Try again</button>`;
+    return html`<${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />`;
+}
+
+// A partial write can leave files in place. Show only results for this
+// request, and never present a lost or incomplete receipt as success.
+const unconfirmedSetup = 'SAGE could not confirm the save. Check the tool’s configuration before trying again.';
+function localSetupReceipt(data, provider) {
+    const primary = {
+        'claude-code': '/.mcp.json',
+        'codex': '/.codex/config.toml',
+        'chatgpt-desktop': '/.codex/config.toml',
+        'cursor': '/.cursor/mcp.json',
+        'windsurf': '/.codeium/windsurf/mcp_config.json',
+        'claude-desktop': '/claude_desktop_config.json',
+    }[provider];
+    if (!data || data.provider !== provider || typeof data.ok !== 'boolean' ||
+        !Array.isArray(data.files) ||
+        !data.files.every(f => f && typeof f.path === 'string' && f.path.trim() &&
+            ['created', 'merged'].includes(f.action)) ||
+        (data.error != null && typeof data.error !== 'string') ||
+        (data.ok && (data.error || !data.files.some(f => f.path.replaceAll('\\', '/').endsWith(primary))))) {
+        throw new Error(unconfirmedSetup);
+    }
+    return data;
+}
+
+const localSetupChanges = {
+    'claude-code': 'Adds SAGE to .mcp.json in this project. Also tries to install Claude Code hooks and update CLAUDE.md.',
+    'codex': 'Updates .codex/config.toml and installs lifecycle hooks in this project. Also tries to update AGENTS.md.',
+    'cursor': 'Adds SAGE to .cursor/mcp.json in this project. Other configured servers are preserved.',
+    'chatgpt-desktop': 'Updates ~/.codex/config.toml for Codex mode. Codex CLI and the IDE extension share this configuration. For ChatGPT Work, go back and choose ChatGPT Work.',
+    'windsurf': 'Adds SAGE to the Windsurf MCP configuration for all projects on this account.',
+    'claude-desktop': 'Adds SAGE to the Claude Desktop configuration for this account.',
+};
+
+function ConnectToolModal({ onClose, agents, onOpenChatGPT, onEnroll, onCheck, onFederate, sse }) {
+    const [view, setView] = useState('branch');
     const [provider, setProvider] = useState('');
     const [projectPath, setProjectPath] = useState('');
     const [connecting, setConnecting] = useState(false);
@@ -14188,13 +15154,18 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
 
     const selected = SAME_MACHINE_PROVIDERS.find(p => p.key === provider) || null;
     const needsPath = !!(selected && selected.folder);
-    const canConnect = !!selected && (!needsPath || projectPath.trim()) && !connecting;
+    const canConnect = !!selected && (!needsPath || projectPath.trim()) && !connecting && !result?.ok;
 
     const resetFlow1 = () => { setProvider(''); setProjectPath(''); setResult(null); setError(null); };
-    const pickProvider = (key) => { setProvider(key); setResult(null); setError(null); };
+    const pickProvider = (key) => {
+        if (key !== provider) resetFlow1();
+        setProvider(key);
+        setView('review');
+    };
 
     const doConnect = async () => {
-        if (!selected) return;
+        if (!canConnect) return;
+        dialogRef.current.focus({ preventScroll: true });
         setConnecting(true);
         setResult(null);
         setError(null);
@@ -14202,9 +15173,9 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
             const body = {};
             if (needsPath) body.path = projectPath.trim();
             const data = await connectProvider(selected.key, body);
-            setResult(data);
+            setResult(localSetupReceipt(data, selected.key));
         } catch (e) {
-            setError(e.message || 'Connection failed');
+            setError(e instanceof TypeError || e instanceof SyntaxError ? unconfirmedSetup : e.message || 'Connection failed');
         }
         setConnecting(false);
     };
@@ -14214,52 +15185,70 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
         : 'background:var(--primary-dim);color:var(--primary);';
     const dialogRef = useModalDialog(onClose);
 
+    const choices = [
+        ['flow1', 'On this computer', 'Configure a local app or project on the computer running SAGE.', icons.settings],
+        ['chatgpt', 'ChatGPT Work', 'Set up the plugin and Secure MCP Tunnel for Work on the web or desktop.', icons.pipeline],
+        ['flow2', 'Tool on another computer', 'Connect a remote app to this SAGE node over your network or HTTPS.', icons.federation],
+        ...(onEnroll ? [['enroll', 'Register a named agent', 'Create a separate identity, then review its registration in Agents.', icons.tasks]] : []),
+        ...(onCheck ? [['pending', 'Review pending registrations', 'Check the exact identity of an agent waiting for approval.', icons.access]] : []),
+        ...(onFederate ? [['federation', 'Pair independent SAGE networks', 'Review trusted connections or compare codes with another operator. Choose visible agents and memory access separately.', icons.federation]] : []),
+        ['flow3', 'Add a SAGE node', 'Host this network and add another computer running SAGE.', icons.network],
+    ];
+    function choose(key) {
+        if (key === 'federation') return onFederate();
+        if (key === 'enroll') return onEnroll();
+        if (key === 'chatgpt') return onOpenChatGPT('chatgpt');
+        if (key === 'flow1') resetFlow1();
+        setView(key);
+    }
+    const previousView = useRef(view);
+    useLayoutEffect(() => {
+        if (previousView.current === view) return;
+        previousView.current = view;
+        const body = dialogRef.current.querySelector('.wizard-body');
+        body.scrollTop = 0;
+        const target = view === 'review' ? body.querySelector('h3')
+            : view === 'flow1' && provider ? body.querySelector('[aria-pressed="true"]')
+            : body.querySelector('button');
+        target?.focus();
+    }, [view]);
+    useLayoutEffect(() => {
+        if (!result && !error) return;
+        const receipt = dialogRef.current?.querySelector('.setup-receipt');
+        receipt?.focus({ preventScroll: true });
+        receipt?.scrollIntoView({ block: 'nearest' });
+    }, [result, error]);
+
     return html`
-        <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+        <div class=${onEnroll ? 'wizard-overlay setup-overlay mx-setup' : 'wizard-overlay setup-overlay'} onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="connect-tool-title" style="max-width:640px;max-height:85vh;display:flex;flex-direction:column;">
                 <div class="wizard-header">
                     <h2 id="connect-tool-title">Connect an AI tool</h2>
-                    <button class="detail-close" onClick=${onClose} aria-label="Close AI tool setup">×</button>
+                    <${ExplorerLock} className="btn" />
+                    <${CloseButton} label="Close AI tool setup" onClick=${onClose} />
                 </div>
                 <div class="wizard-body" style="overflow-y:auto;flex:1;padding:20px;line-height:1.55;">
                     ${view === 'branch' && html`
-                        <h3 style="margin-top:0;">Is the tool on THIS computer, or another one?</h3>
-                        <p style="color:var(--text-dim);">Pick where the AI tool you want to connect actually runs.</p>
-                        <div class="connect-cards" style="grid-template-columns:1fr;margin-top:16px;">
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => { resetFlow1(); setView('flow1'); }}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); resetFlow1(); setView('flow1'); } }}>
-                                <div class="connect-card-icon">\u{1F5A5}️</div>
-                                <h4>On this computer</h4>
-								<p>ChatGPT desktop (Codex mode), Claude Code, Codex CLI, Cursor, Windsurf, or Claude Desktop. SAGE writes its config.</p>
-                            </div>
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => onOpenChatGPT && onOpenChatGPT('chatgpt')}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenChatGPT && onOpenChatGPT('chatgpt'); } }}>
-                                <div class="connect-card-icon">\u{1F4AC}</div>
-								<h4>ChatGPT Work</h4>
-								<p>Use the OpenAI plugin + Secure MCP Tunnel path for Work on the web or in the desktop app.</p>
-                            </div>
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => setView('flow2')}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView('flow2'); } }}>
-                                <div class="connect-card-icon">\u{1F310}</div>
-                                <h4>On another computer (AI tool)</h4>
-                                <p>Cursor, Cline, Windsurf, or Claude Desktop on a different machine using a LAN/VPN or reachable HTTPS endpoint.</p>
-                            </div>
-                            <div class="connect-card" style="text-align:left;" role="button" tabIndex="0"
-                                onClick=${() => setView('flow3')}
-                                onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setView('flow3'); } }}>
-                                <div class="connect-card-icon">\u{1F5A7}</div>
-                                <h4>On another computer on my network - add it to my SAGE</h4>
-                                <p>Make another computer a node in your SAGE network. It runs its own SAGE and shares this node's memory.</p>
-                            </div>
+                        <p>${onEnroll ? 'Most tools register when they first connect. Choose where yours runs.' : 'Choose how you want to use SAGE. You can review the setup before making changes.'}</p>
+                        <div class="setup-choices">
+                            ${choices.map(([key, title, detail, icon]) => html`
+                                ${key === 'enroll' && html`<h3>Manage this network</h3>`}
+                                <button class="setup-choice" data-setup=${key} onClick=${() => choose(key)}>
+                                    <span aria-hidden="true">${icon}</span>
+                                    <span><strong>${title}</strong><small>${detail}</small></span>
+                                    <span aria-hidden="true">›</span>
+                                </button>
+                            `)}
                         </div>
                     `}
 
+                    ${view === 'pending' && html`
+                        <button class="btn" onClick=${() => setView('branch')}>← Back</button>
+                        <${PendingAgents} sse=${sse} />
+                    `}
                     ${view === 'flow2' && html`
                         <button class="btn" style="margin-bottom:16px;" onClick=${() => setView('branch')}>← Back</button>
-                        <${RemoteConnectPanel} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />
+                        <${agents ? RemoteConnectPanel : RemoteSetup} agents=${agents} onOpenChatGPT=${onOpenChatGPT} />
                     `}
 
                     ${view === 'flow3' && html`
@@ -14268,52 +15257,45 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                     `}
 
                     ${view === 'flow1' && html`
-                        <button class="btn" style="margin-bottom:16px;" onClick=${() => setView('branch')}>← Back</button>
+                        <button class="btn" disabled=${connecting} style="margin-bottom:16px;" onClick=${() => setView('branch')}>← Back</button>
                         <h3 style="margin-top:0;">Which tool on this computer?</h3>
-                        <div class="connect-cards" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-bottom:4px;">
+                        <div class="setup-providers">
                             ${SAME_MACHINE_PROVIDERS.map(p => html`
-                                <div class="connect-card ${provider === p.key ? 'selected' : ''}" role="button" tabIndex="0"
-                                    onClick=${() => pickProvider(p.key)}
-                                    onKeyDown=${e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickProvider(p.key); } }}>
-                                    <div class="connect-card-icon">${p.icon}</div>
-                                    <h4>${p.name}</h4>
-									<p>${p.detail || (p.folder ? 'Per-project config' : 'App-wide config')}</p>
-                                </div>
+                                <button class="setup-choice" data-provider=${p.key} aria-pressed=${provider === p.key}
+                                    disabled=${connecting} onClick=${() => pickProvider(p.key)}>
+                                    <span><strong>${p.name}</strong><small>${p.detail || (p.folder ? 'This project only' : 'All projects in the app')}</small></span>
+                                </button>
                             `)}
                         </div>
-
+                    `}
+                    ${view === 'review' && selected && html`
+                        <button class="btn" disabled=${connecting} onClick=${() => setView('flow1')}>← Back to tools</button>
+                        <h3 tabindex="-1" style="margin:16px 0 6px;">Set up ${selected.name}</h3>
+                        <p>${localSetupChanges[selected.key]}</p>
                         ${needsPath && html`
                             <div class="wizard-field" style="margin-top:16px;">
-                                <label>Project folder</label>
-                                <input class="wizard-input" value=${projectPath}
-                                    onInput=${e => setProjectPath(e.target.value)}
+                                <label for="setup-project">Project folder</label>
+                                <input id="setup-project" class="wizard-input" disabled=${connecting} value=${projectPath}
+                                    onInput=${e => { setProjectPath(e.target.value); setResult(null); setError(null); }}
                                     placeholder="/Users/you/project" />
                                 <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-                                    Absolute path to the project folder. There is no folder picker in this view - paste or type the full path.
+                                    Enter the full folder path on the computer running SAGE.
                                 </div>
                             </div>
                         `}
 
-						${selected && html`
-							<div style="font-size:11px;color:var(--text-muted);margin:10px 0 4px;">
-								${selected.key === 'chatgpt-desktop'
-									? 'SAGE updates ~/.codex/config.toml for Codex mode in the ChatGPT desktop app; Codex CLI and the IDE extension share it. Restart ChatGPT, select Codex, and start a new task. Regular Chat remains supported through the Quick chat button; ChatGPT Work uses the plugin/tunnel setup.'
-									: 'SAGE writes the config and the agent registers itself on first connect. You can manage its identity and permissions afterward here on the Agents page.'}
-							</div>
-                        `}
+                        <p>Connect saves the configuration. The tool registers when it first connects. Review its identity and permissions in Agents.</p>
+                        <button class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;margin-top:8px;"
+                            onClick=${doConnect} disabled=${!canConnect}>
+                            ${connecting ? 'Saving configuration…' : result?.ok ? 'Configuration saved' : `Connect ${selected.name}`}
+                        </button>
 
-                        ${selected && html`
-                            <button class="btn btn-primary" style="width:100%;padding:12px;font-size:15px;margin-top:8px;"
-                                onClick=${doConnect} disabled=${!canConnect}>
-                                ${connecting ? 'Connecting...' : `Connect ${selected.name}`}
-                            </button>
-                        `}
-
-                        ${error && html`<div class="import-error" style="margin-top:16px;">${error}</div>`}
+                        ${error && html`<div class="import-error setup-receipt" tabindex="-1" role="alert" style="margin-top:16px;">${error}</div>`}
 
                         ${result && html`
-                            <div style="margin-top:16px;">
-                                ${(result.files || []).map(f => html`
+                            <div class="setup-receipt" tabindex="-1" style="margin-top:16px;">
+                                <strong>${result.ok ? 'Files updated' : result.files.length ? 'Setup incomplete. Some files changed.' : 'Setup incomplete'}</strong>
+                                ${result.files.map(f => html`
                                     <div style="display:flex;align-items:center;gap:10px;background:var(--bg-elevated);border-radius:6px;padding:10px 12px;margin-bottom:8px;">
                                         <span style="color:var(--accent);font-weight:700;font-size:15px;">✓</span>
                                         <code style="flex:1;font-size:12px;word-break:break-all;">${f.path}</code>
@@ -14321,19 +15303,26 @@ function ConnectToolModal({ onClose, agents, onOpenChatGPT }) {
                                     </div>
                                 `)}
                                 ${result.ok === false && html`
-                                    <div class="import-error" style="margin-top:4px;">${result.error || 'Connection failed'}</div>
+                                    <div role="alert" class="import-error" style="margin-top:4px;">${result.error || 'Connection failed'}</div>
                                 `}
                                 ${result.ok && html`
-                                    <div class="warning-banner" style="margin-top:8px;">
-                                        Restart ${selected ? selected.name : 'the tool'} to finish - it picks up its new SAGE connection on next launch.
+                                    <div role="status" class="warning-banner" style="margin-top:8px;">
+                                        Configuration saved. ${selected.key === 'chatgpt-desktop' ? 'Restart ChatGPT, select Codex and start a new task.' : `Restart ${selected.key === 'codex' ? 'Codex' : selected.name} and start a new session.`} ${!onCheck && 'Check the agent ID and review access before looking for a committed memory.'} Saving configuration does not confirm a connection.
                                     </div>
+                                    ${onCheck && html`<div style="margin-top:12px;">
+                                        Ask the tool to run <code>sage_inception</code> and show its agent ID. If it needs approval, match the full ID before reviewing access.
+                                        <div style="margin-top:8px;"><button class="btn" onClick=${() => choose('pending')}>Review pending registrations</button></div>
+                                    </div>`}
                                 `}
                             </div>
                         `}
                     `}
                 </div>
                 <div class="wizard-footer">
-                    <button class="btn" onClick=${onClose}>${result && result.ok ? 'Done' : 'Close'}</button>
+                    ${onEnroll && (view === 'branch' || (view === 'review' && result?.ok)) && (onCheck
+                        ? html`<button class="btn" onClick=${onCheck}>Check agent activity</button>`
+                        : html`<small>Return to the latest date to check agent activity.</small>`)}
+                    <button class="btn" onClick=${onClose}>${view === 'review' && result?.ok ? 'Done' : 'Close'}</button>
                 </div>
             </div>
         </div>
@@ -14452,7 +15441,7 @@ function NetworkJoinHostPanel() {
     const st = (status && status.state) || 'waiting';
     return html`
         <h3 style="margin-top:0;">On the other computer</h3>
-        <p style="color:var(--text-dim);font-size:13px;">Open SAGE there → <em>Join a network</em> and paste this code (or run <code>sage-gui pair &lt;code&gt;</code> in a terminal):</p>
+        <p style="color:var(--text-dim);font-size:13px;">Open SAGE there → <strong>Federation → Join a SAGE network</strong> and paste this code:</p>
         <${ChatGPTCopyField} label="Pairing code" value=${session.token} sensitive=${true} />
 
         ${st === 'waiting' && html`
@@ -14492,6 +15481,7 @@ function NetworkJoinGuestPanel({ onClose }) {
     const [err, setErr] = useState(null);
     const [restarting, setRestarting] = useState(false);
     const pollRef = useRef(null);
+    const resultRef = useRef(null);
     const closeJoin = () => { joinGuestCancel().catch(() => {}); onClose(); };
     const dialogRef = useModalDialog(closeJoin);
 
@@ -14524,18 +15514,26 @@ function NetworkJoinGuestPanel({ onClose }) {
     };
 
     const st = status && status.state;
+    useEffect(() => {
+        if (!sas) return undefined;
+        const frame = requestAnimationFrame(() => {
+            if (resultRef.current?.isConnected) resultRef.current.focus();
+            else dialogRef.current?.focus();
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [sas, st]);
 
     return html`
         <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) closeJoin(); }}>
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" role="dialog" aria-modal="true" aria-labelledby="join-network-title" style="max-width:560px;">
                 <div class="wizard-header">
                     <h2 id="join-network-title">Join a SAGE network</h2>
-                    <button class="detail-close" onClick=${closeJoin} aria-label="Close network join setup">×</button>
+                    <${CloseButton} label="Close network join setup" onClick=${closeJoin} />
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${!sas && html`
                         <p style="color:var(--text-dim);">This makes <strong>this computer</strong> part of another SAGE network — it keeps its own node but shares that network's memory.
-                            On the host, open <em>Connect an AI tool → another computer on my network</em> to get a pairing code, then paste it here.</p>
+                            On the host, open <em>Connect agent → Add a SAGE node</em> to get a pairing code, then paste it here.</p>
                         <div class="warning-banner" style="margin-bottom:12px;">
                             <strong>Before you continue:</strong> joining replaces this computer's current network history and restarts SAGE. Your stored memories are kept. If this SAGE has been used before, export a backup from <em>Settings → Maintenance</em> first.
                         </div>
@@ -14549,15 +15547,17 @@ function NetworkJoinGuestPanel({ onClose }) {
                     `}
 
                     ${sas && (!st || st === 'awaiting_approval' || st === 'connecting') && html`
-                        <p style="margin-top:0;">Check this code matches the one on the host, then have them approve:</p>
-                        <div style="text-align:center;font-size:34px;letter-spacing:8px;font-weight:700;color:var(--accent);margin:14px 0;">${sas}</div>
-                        <div style="display:flex;align-items:center;gap:8px;color:var(--text-dim);justify-content:center;">
-                            <span class="spinner" style="width:14px;height:14px;"></span> Waiting for the host to approve…
+                        <div ref=${resultRef} tabIndex="-1" role="status" aria-live="polite" style="text-align:center;">
+                            <p style="margin-top:0;">Check this code matches the one on the host, then have them approve:</p>
+                            <div style="font-size:34px;letter-spacing:8px;font-weight:700;color:var(--accent);margin:14px 0;">${sas}</div>
+                            <div style="display:flex;align-items:center;gap:8px;color:var(--text-dim);justify-content:center;">
+                                <span class="spinner" style="width:14px;height:14px;"></span> Waiting for the host to approve…
+                            </div>
                         </div>
                     `}
 
                     ${st === 'ready' && html`
-                        <div style="text-align:center;">
+                        <div ref=${resultRef} tabIndex="-1" role="status" aria-live="polite" style="text-align:center;">
                             <div style="font-size:38px;margin-bottom:8px;">✓</div>
                             <h3 style="margin:0 0 8px;color:var(--accent-green);">Approved${status.network_name ? html` — joining ${status.network_name}` : ''}</h3>
                             <p style="color:var(--text-dim);">This node will restart to finish joining and start syncing the shared memory.</p>
@@ -14568,7 +15568,7 @@ function NetworkJoinGuestPanel({ onClose }) {
                         </div>
                     `}
 
-                    ${st === 'error' && html`<div class="import-error" style="margin-top:12px;">${status.error || 'Join failed'}</div>`}
+                    ${st === 'error' && html`<div ref=${resultRef} tabIndex="-1" role="alert" class="import-error" style="margin-top:12px;">${status.error || 'Join failed'}</div>`}
                     ${err && html`<div class="import-error" style="margin-top:12px;">${err}</div>`}
                 </div>
             </div>
@@ -14649,7 +15649,7 @@ function RemoveConfirmModal({ agent, onConfirm, onCancel }) {
 // memory, ConnectToolModal for wiring an AI tool) instead of duplicating them.
 // Closing it at ANY point marks onboarding done so it never nags; the Settings
 // entry is the way back in.
-function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
+function OnboardingWizard({ onClose, onNavigate, onOpenGuide, reviewing }) {
     const [step, setStep] = useState(0); // 0 create-or-join | 1 memory | 2 connect | 3 privacy | 4 recovery | 5 done
     const [emb, setEmb] = useState(null);
     const [ledgerStatus, setLedgerStatus] = useState(null);
@@ -14661,7 +15661,7 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
     const [showChatGPT, setShowChatGPT] = useState(false);
     const [showJoinNetwork, setShowJoinNetwork] = useState(false);
     const [showLedgerSetup, setShowLedgerSetup] = useState(false);
-    const [privacyChoice, setPrivacyChoice] = useState('private');
+    const [offerSharingReview, setOfferSharingReview] = useState(false);
 
     const refreshEmb = () => embeddingsStatus().then(setEmb).catch(() => setEmb(null));
     const refreshAgents = () => fetchAgents().then(d => setAgents(d.agents || [])).catch(() => {});
@@ -14673,9 +15673,17 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
 
     const semantic = !!(emb && emb.is_semantic);
     const ollamaUp = !!(emb && emb.ollama_running);
-    const titles = ['How do you want to start?', 'Smart search', 'Connect an AI tool', 'Private or shared?', 'Protect and recover', "You're set"];
+    const titles = ['How do you want to start?', 'Smart search', 'Connect an AI tool', 'Review sharing?', 'Protect and recover', "You're set"];
     const childOpen = showEmbedSetup || showRerankSetup || showConnect || showChatGPT || showJoinNetwork || showLedgerSetup;
     const dialogRef = useModalDialog(finish, !childOpen);
+    // Changing steps removes the focused button. Keep Escape and Tab in the
+    // dialog, announce its new title and start at the top on short screens.
+    useLayoutEffect(() => {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        dialog.scrollTop = 0;
+        dialog.focus({ preventScroll: true });
+    }, [step]);
 
     // Keep exactly one modal in the accessibility tree and tab order. Each
     // child reuses the real setup surface and returns here when it closes.
@@ -14705,16 +15713,21 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
             <div class="wizard-modal" ref=${dialogRef} tabIndex="-1" style="max-width:560px;" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
                 <div class="wizard-header">
                     <h2 id="onboarding-title">${titles[step]}</h2>
-                    <button class="detail-close" onClick=${finish} title="Close - you can rerun this from Settings > Maintenance" aria-label="Close setup">×</button>
+                    <${CloseButton} label="Close setup" onClick=${finish}
+                        title="Close - you can rerun this from Settings > Maintenance" />
                 </div>
                 <div class="wizard-body" style="padding:20px;line-height:1.55;">
                     ${step === 0 && html`
-                        <p style="margin-top:0;color:var(--text-dim);">This computer can keep its own private SAGE, or join a SAGE network that already exists.</p>
+                        <p style="margin-top:0;color:var(--text-dim);">${reviewing
+                            ? 'You can review this SAGE or join another network. Running setup again does not reset sharing.'
+                            : 'This computer can keep its own private SAGE, or join a SAGE network that already exists.'}</p>
                         <div class="onboarding-choices">
                             <button class="connect-card onboarding-choice" onClick=${() => setStep(1)}>
                                 <span class="connect-card-icon" aria-hidden="true">🧠</span>
-                                <span class="onboarding-choice-title">Start my own SAGE</span>
-                                <span class="onboarding-choice-copy">Set up private memory on this computer. Nothing is shared unless you choose who can access it.</span>
+                                <span class="onboarding-choice-title">${reviewing ? 'Review this SAGE' : 'Start my own SAGE'}</span>
+                                <span class="onboarding-choice-copy">${reviewing
+                                    ? 'Check smart search, connected tools, sharing and recovery.'
+                                    : 'A new SAGE starts private. Nothing is shared unless you choose who can access it.'}</span>
                             </button>
                             <button class="connect-card onboarding-choice" onClick=${() => setShowJoinNetwork(true)}>
                                 <span class="connect-card-icon" aria-hidden="true">🔗</span>
@@ -14767,27 +15780,25 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
                         </div>
                     `}
                     ${step === 3 && html`
-                        <p style="margin-top:0;color:var(--text-dim);">SAGE starts private. Connecting an AI tool on this computer does not share your memories with another SAGE.</p>
-                        <div class="onboarding-choices onboarding-privacy-choices" role="group" aria-label="Choose whether to share with another SAGE">
-                            <button class="connect-card onboarding-choice ${privacyChoice === 'private' ? 'selected' : ''}"
-                                aria-pressed=${privacyChoice === 'private'} onClick=${() => setPrivacyChoice('private')}>
-                                <span class="connect-card-icon" aria-hidden="true">🔒</span>
-                                <span class="onboarding-choice-title">Keep this SAGE private</span>
-                                <span class="onboarding-choice-copy">No other SAGE can see anything. You can set up sharing later without redoing this setup.</span>
-                                <span class="onboarding-choice-status">${privacyChoice === 'private' ? 'Selected · nothing will be shared' : 'Choose private'}</span>
+                        <p style="margin-top:0;color:var(--text-dim);">This step does not change anyone’s access. Existing sharing stays in place. To check or remove access, open Federation.</p>
+                        <div class="onboarding-choices" role="group" aria-label="Sharing options after setup">
+                            <button class="connect-card onboarding-choice ${!offerSharingReview ? 'selected' : ''}"
+                                aria-pressed=${!offerSharingReview} onClick=${() => setOfferSharingReview(false)}>
+                                <span class="onboarding-choice-title">Skip sharing setup</span>
+                                <span class="onboarding-choice-copy">Continue without opening Federation. You can review sharing later.</span>
+                                <span class="onboarding-choice-status">${!offerSharingReview ? 'Selected' : 'Skip'}</span>
                             </button>
-                            <button class="connect-card onboarding-choice ${privacyChoice === 'share' ? 'selected' : ''}"
-                                aria-pressed=${privacyChoice === 'share'} onClick=${() => setPrivacyChoice('share')}>
-                                <span class="connect-card-icon" aria-hidden="true">🤝</span>
-                                <span class="onboarding-choice-title">Share with another SAGE</span>
-                                <span class="onboarding-choice-copy">First pair with someone you trust, then choose the existing topics they can access. Pairing alone shares nothing.</span>
-                                <span class="onboarding-choice-status">${privacyChoice === 'share' ? 'Selected · you choose people and topics next' : 'Choose sharing'}</span>
+                            <button class="connect-card onboarding-choice ${offerSharingReview ? 'selected' : ''}"
+                                aria-pressed=${offerSharingReview} onClick=${() => setOfferSharingReview(true)}>
+                                <span class="onboarding-choice-title">Review sharing after setup</span>
+                                <span class="onboarding-choice-copy">Show a shortcut to Federation on the last step. Pairing alone shares nothing.</span>
+                                <span class="onboarding-choice-status">${offerSharingReview ? 'Selected' : 'Show shortcut'}</span>
                             </button>
                         </div>
                         <div class="onboarding-safety-note">Sharing works like a shared folder: the owner chooses who gets access and what they can use. You can remove access later without deleting the trusted connection.</div>
                         <div style="display:flex;gap:8px;justify-content:space-between;margin-top:20px;">
                             <button class="btn" onClick=${() => setStep(2)}>Back</button>
-                            <button class="btn btn-primary" onClick=${() => setStep(4)}>${privacyChoice === 'share' ? 'Continue' : 'Keep private & continue'}</button>
+                            <button class="btn btn-primary" onClick=${() => setStep(4)}>Continue</button>
                         </div>
                     `}
                     ${step === 4 && html`
@@ -14829,10 +15840,10 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide }) {
                         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap;">
                             <button class="btn" onClick=${() => { finish(); if (onNavigate) onNavigate('import'); }}>Import conversations</button>
                             <button class="btn" onClick=${() => { finish(); if (onOpenGuide) onOpenGuide('getting-started'); }}>Open the guide</button>
-                            ${privacyChoice === 'share'
+                            ${offerSharingReview
                                 ? html`
                                     <button class="btn" onClick=${finish}>Finish setup</button>
-                                    <button class="btn btn-primary" onClick=${() => { finish(); if (onNavigate) onNavigate('federation'); }}>Set up sharing</button>
+                                    <button class="btn btn-primary" onClick=${() => { finish(); if (onNavigate) onNavigate('federation'); }}>Review sharing in Federation</button>
                                 `
                                 : html`<button class="btn btn-primary" onClick=${finish}>Finish</button>`}
                         </div>
@@ -15164,17 +16175,11 @@ function OverviewPage({ sse }) {
     }, []);
 
     // ---- tone tokens + small render helpers ----
-    const TONE = {
-        healthy:  { bg: 'rgba(16,185,129,0.15)', fg: '#10b981' },
-        degraded: { bg: 'rgba(245,158,11,0.15)', fg: '#f59e0b' },
-        limited:  { bg: 'rgba(245,158,11,0.15)', fg: '#f59e0b' }, // amber like degraded, but a capability note, not a node fault
-        danger:   { bg: 'rgba(239,68,68,0.15)',  fg: '#ef4444' },
-        neutral:  { bg: 'rgba(107,114,128,0.15)', fg: '#9ca3af' },
-    };
     const pill = (tone, text) => {
-        const t = TONE[tone] || TONE.neutral;
-        return html`<span style=${`display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;padding:3px 10px;border-radius:999px;background:${t.bg};color:${t.fg};`}>
-            <span style=${`width:7px;height:7px;border-radius:50%;background:${t.fg};`}></span>${text}</span>`;
+        const safeTone = ['healthy', 'degraded', 'limited', 'danger', 'neutral'].includes(tone)
+            ? tone : 'neutral';
+        return html`<span class=${`status-pill ${safeTone}`}>
+            <i aria-hidden="true"></i>${text}</span>`;
     };
     const tile = (value, label, opts = {}) => {
         const s = [];
@@ -15192,7 +16197,7 @@ function OverviewPage({ sse }) {
     </div>`;
     const sectionCard = (title, help, pillNode, stale, body) => html`<div class="settings-section">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-            <h3 style="font-size:14px;font-weight:600;margin:0;color:var(--text);">${title}</h3>
+            <h2 style="font-size:14px;font-weight:600;margin:0;color:var(--text);">${title}</h2>
             <${HelpTip} text=${help} />
             <div style="flex:1"></div>
             ${stale ? html`<span style="font-size:10px;color:var(--text-muted);font-style:italic;margin-right:4px;">stale</span>` : ''}
@@ -15211,9 +16216,7 @@ function OverviewPage({ sse }) {
     // ---- section 1: chain health ----
     const CHAIN_IDLE_AFTER_MS = 30000;
     const chain = health?.chain || null;
-    // SAGE version for the node card — live build version from /health, trimmed to
-    // base semver (same source as the header badge), not the stale hardcoded const.
-    const sageVer = (m => m ? 'v' + m[0] : SAGE_VERSION)((health?.version || '').match(/\d+\.\d+\.\d+/));
+    const sageVer = displaySageVersion(health?.version);
     const blockElapsed = chain?.block_time ? Date.now() - new Date(chain.block_time).getTime() : null;
     const chainIdle = blockElapsed !== null && blockElapsed > CHAIN_IDLE_AFTER_MS;
     const ageS = blockElapsed !== null ? blockElapsed / 1000 : null;
@@ -15246,13 +16249,13 @@ function OverviewPage({ sse }) {
         else chainTone = 'healthy';
     }
     const chainTiles = [
-        tile(chain ? Number(chain.block_height || 0).toLocaleString() : '--', 'Block height', { color: '#10b981', title: 'Total blocks committed to the chain.' }),
+        tile(chain ? Number(chain.block_height || 0).toLocaleString() : '--', 'Block height', { color: 'var(--success)', title: 'Total blocks committed to the chain.' }),
         tile(fmtAge(blockElapsed), 'Last block age', { title: 'Time since the last committed block.', sub: chainIdle ? 'idle - not a stall' : '' }),
-        tile(chain ? (chain.catching_up ? 'Catching up' : 'In sync') : '--', 'Sync state', { small: true, color: chain ? (chain.catching_up ? '#f59e0b' : '#10b981') : undefined }),
-        tile(appVerShown, 'App version', { small: true, color: appVerTone === 'healthy' ? '#10b981' : (appVerTone === 'degraded' ? '#f59e0b' : undefined), title: 'CometBFT app protocol version. Green when current (26).' }),
+        tile(chain ? (chain.catching_up ? 'Catching up' : 'In sync') : '--', 'Sync state', { small: true, color: chain ? (chain.catching_up ? 'var(--warning)' : 'var(--success)') : undefined }),
+        tile(appVerShown, 'App version', { small: true, color: appVerTone === 'healthy' ? 'var(--success)' : (appVerTone === 'degraded' ? 'var(--warning)' : undefined), title: 'CometBFT app protocol version. Green when current (26).' }),
         tile(chainIdle ? 'Idle' : (blockRate ? blockRate.toFixed(1) + 's' : '--'), 'Block rate', { small: chainIdle, title: 'Seconds per block, derived client-side from height deltas.' }),
         tile(uptimeDisplay, 'Node uptime', { small: true, title: 'Time since this node process started.' }),
-        tile(chain && chain.mempool_txs != null ? chain.mempool_txs : '--', 'Pending transactions', { color: mempoolHot ? '#f59e0b' : undefined, title: 'Unconfirmed transactions waiting in the mempool. Amber above 50 signals a backlog.' }),
+        tile(chain && chain.mempool_txs != null ? chain.mempool_txs : '--', 'Pending transactions', { color: mempoolHot ? 'var(--warning)' : undefined, title: 'Unconfirmed transactions waiting in the mempool. Amber above 50 signals a backlog.' }),
         tile(chain?.app_hash ? chain.app_hash.slice(0, 10) : '--', 'State fingerprint', { small: true, title: chain?.app_hash || 'Short prefix of the app hash (consensus state root).' }),
     ];
 
@@ -15283,12 +16286,12 @@ function OverviewPage({ sse }) {
         (new Date(b.last_seen || 0).getTime() - new Date(a.last_seen || 0).getTime()));
     const mostActive = rankedAgents[0] || null;
     const topAgents = rankedAgents.slice(0, 5);
-    const dotColor = (a) => { const ms = agentAge(a); return ms < 5 * 60 * 1000 ? '#10b981' : (ms < 60 * 60 * 1000 ? '#f59e0b' : '#6b7280'); };
+    const dotColor = (a) => { const ms = agentAge(a); return ms < 5 * 60 * 1000 ? 'var(--success)' : (ms < 60 * 60 * 1000 ? 'var(--warning)' : 'var(--text-muted)'); };
     let agentTone = 'neutral';
     if (agents.length) agentTone = online > 0 ? 'healthy' : 'neutral';
     const agentTiles = [
-        tile(agents.length ? online : '--', 'Agents online', { color: '#10b981', title: 'Agents seen in the last 5 minutes.' }),
-        tile(agents.length ? offline : '--', 'Agents offline', { color: '#6b7280', title: 'Agents not seen for over 60 minutes.' }),
+        tile(agents.length ? online : '--', 'Agents online', { color: 'var(--success)', title: 'Agents seen in the last 5 minutes.' }),
+        tile(agents.length ? offline : '--', 'Agents offline', { color: 'var(--text-muted)', title: 'Agents not seen for over 60 minutes.' }),
         tile(storedMem != null ? Number(storedMem).toLocaleString() : '--', 'Stored memories', { title: 'Total memories stored on this node.' }),
         tile(mostActive ? (mostActive.name || (mostActive.agent_id || '').slice(0, 8)) : '--', 'Most active agent', { small: true, sub: mostActive ? (mostActive.memory_count || 0) + ' memories' : '', title: 'Agent holding the most memories.' }),
     ];
@@ -15321,10 +16324,10 @@ function OverviewPage({ sse }) {
     else embTone = emb.online ? 'healthy' : 'degraded';
     const embTiles = [
         tile(emb.displayName || '--', 'Provider', { small: true, title: emb.label || '' }),
-        tile(emb.online ? 'Online' : 'Offline', 'Runtime state', { small: true, color: emb.online ? '#10b981' : '#ef4444' }),
+        tile(emb.online ? 'Online' : 'Offline', 'Runtime state', { small: true, color: emb.online ? 'var(--success)' : 'var(--danger-text)' }),
         tile(health?.embedder?.model || '--', 'Model', { small: true }),
         tile(health?.embedder?.dimension || '--', 'Vector dimensions', { title: 'Embedding vector width.' }),
-        tile(rrText, 'Reranker', { small: true, color: rrOn ? '#10b981' : '#6b7280', title: (rr && rr.url) ? rr.url : 'Cross-encoder reranker over recall candidates.' }),
+        tile(rrText, 'Reranker', { small: true, color: rrOn ? 'var(--success)' : 'var(--text-muted)', title: (rr && rr.url) ? rr.url : 'Cross-encoder reranker over recall candidates.' }),
     ];
 
     // ---- overall node banner (worst section wins) ----
@@ -15467,6 +16470,8 @@ function UpdateBanner({ onOpenUpdates }) {
     const [update, setUpdate] = useState(null);
     const [starting, setStarting] = useState(false);
     const [startError, setStartError] = useState('');
+    const [unconfirmed, setUnconfirmed] = useState(false);
+    const [progress, setProgress] = useState('');
 
     useEffect(() => {
         let active = true;
@@ -15490,12 +16495,25 @@ function UpdateBanner({ onOpenUpdates }) {
     // status and rebuild the banner from that live advice; never poll GitHub on
     // the signer-fence cadence.
     useEffect(() => {
+        // Discard polls from a previous attempt while the POST is pending.
+        // Its acknowledgement starts a fresh status read, not a second install.
+        if (starting) return;
         let active = true;
+        let lastApplied = 0;
+        let requested = 0;
         const syncRestartAdvice = async () => {
+            const request = ++requested;
             try {
                 const status = await fetchUpdateStatus();
-                if (!active) return;
+                if (!active || request < lastApplied || typeof status?.in_progress !== 'boolean') return;
+                lastApplied = request;
                 const state = status?.state || {};
+                const failed = state.status === 'error';
+                const complete = state.step === 'complete' && state.status === 'done';
+                if (failed || complete || status.in_progress) setUnconfirmed(false);
+                setProgress(status.in_progress && !failed && !complete ? state.message || 'Installing update…' : '');
+                if (failed) setStartError(state.message || 'Update failed');
+                else if (complete || status.in_progress) setStartError('');
                 setUpdate(current => {
                     const merged = mergeLiveUpdateRestartAdvice(current, state);
                     return merged === current ? current : buildUpdateBanner(merged);
@@ -15505,7 +16523,7 @@ function UpdateBanner({ onOpenUpdates }) {
         syncRestartAdvice();
         const interval = setInterval(syncRestartAdvice, UPDATE_RESTART_ADVICE_POLL_MS);
         return () => { active = false; clearInterval(interval); };
-    }, []);
+    }, [starting]);
 
     if (!update) return null;
 
@@ -15514,7 +16532,8 @@ function UpdateBanner({ onOpenUpdates }) {
         setUpdate(null);
     };
     const runPrimaryAction = async () => {
-        if (!update.banner_can_install) {
+        if (starting) return;
+        if (progress || unconfirmed || !update.banner_can_install) {
             onOpenUpdates();
             return;
         }
@@ -15522,10 +16541,15 @@ function UpdateBanner({ onOpenUpdates }) {
         setStartError('');
         try {
             const result = await applyUpdate(update.download_url, update.checksum);
-            if (!result.ok) throw new Error(result.error || 'Update failed to start');
+            if (!result.ok) {
+                setStartError(result.error || 'Update failed to start');
+                return;
+            }
+            setProgress(result.message || 'Update queued…');
             onOpenUpdates();
-        } catch (error) {
-            setStartError(error.message || 'Update failed to start');
+        } catch (_) {
+            setUnconfirmed(true);
+        } finally {
             setStarting(false);
         }
     };
@@ -15533,15 +16557,15 @@ function UpdateBanner({ onOpenUpdates }) {
         <div class="release-update-banner" role="status" aria-live="polite">
             <div class="release-update-icon" aria-hidden="true">↑</div>
             <div class="release-update-copy">
-                <strong>${update.banner_title}</strong>
-                <span>${startError || update.banner_message}</span>
+                <strong>${progress ? 'SAGE update in progress' : update.banner_title}</strong>
+                <span>${progress || startError || (unconfirmed ? UPDATE_START_UNCONFIRMED : update.banner_message)}</span>
             </div>
             <div class="release-update-actions">
                 ${update.release_url && !update.restart_required && html`
                     <a href=${update.release_url} target="_blank" rel="noopener">Release notes</a>
                 `}
                 <button class="btn btn-primary release-update-button" onClick=${runPrimaryAction} disabled=${starting}>
-                    ${starting ? 'Starting...' : update.banner_action}
+                    ${starting ? 'Starting...' : progress ? 'View progress' : unconfirmed ? 'Check progress' : startError && update.banner_can_install ? 'Try again' : update.banner_action}
                 </button>
                 <button class="release-update-dismiss" onClick=${dismiss} aria-label="Remind me about this update next time" title="Remind me next time">×</button>
             </div>
@@ -15549,18 +16573,91 @@ function UpdateBanner({ onOpenUpdates }) {
     `;
 }
 
+function StartupStatus({ failed, retry, locking = false }) {
+    const retryButton = useRef(null);
+    useLayoutEffect(() => {
+        if (failed) retryButton.current?.focus();
+    }, [failed]);
+    if (locking) return html`<main class="startup-status" aria-labelledby="lock-heading">
+        <section>
+            <div class="startup-brand">SAGE / CEREBRUM</div>
+            <div role=${failed ? 'alert' : 'status'}>
+                <h1 id="lock-heading">${failed ? 'Lock not confirmed' : 'Locking CEREBRUM…'}</h1>
+                <p id="lock-detail">${failed
+                    ? 'Your dashboard is hidden, but SAGE may still be unlocked. Check that SAGE is running and try locking again.'
+                    : 'Your dashboard is hidden while SAGE confirms the lock.'}</p>
+            </div>
+            ${failed && html`<div class="startup-actions"><button ref=${retryButton} aria-describedby="lock-detail" onClick=${retry}>Try locking again</button></div>`}
+        </section>
+    </main>`;
+    return html`<main class="startup-status" aria-labelledby="startup-heading">
+        <section>
+            <div class="startup-brand">SAGE / CEREBRUM</div>
+            <div role=${failed ? 'alert' : 'status'}>
+                <h1 id="startup-heading">${failed ? 'Couldn’t open CEREBRUM' : 'Connecting to SAGE…'}</h1>
+                <p id="startup-detail">${failed
+                    ? 'We couldn’t verify your session. Check that SAGE is running. If it’s restarting, wait a moment and try again.'
+                    : 'Checking your session before opening the dashboard.'}</p>
+            </div>
+            ${failed && html`<div class="startup-actions">
+                <button ref=${retryButton} aria-describedby="startup-detail" onClick=${retry}>Try again</button>
+                <button onClick=${() => window.location.reload()}>Reload CEREBRUM</button>
+            </div>`}
+        </section>
+    </main>`;
+}
+
 function App() {
-    const [authState, setAuthState] = useState('loading'); // loading | login | ready
+    const [authState, setAuthState] = useState('loading'); // loading | error | login | ready
     const [isEncrypted, setIsEncrypted] = useState(false);
     const [page, setPage] = useState('brain');
+    const menuRef = useRef(null);
+    const [compact, setCompact] = useState(() => matchMedia('(max-width: 1149px)').matches);
+    useEffect(() => {
+        const query = matchMedia('(max-width: 1149px)');
+        const sync = () => setCompact(query.matches);
+        query.addEventListener('change', sync);
+        sync();
+        return () => query.removeEventListener('change', sync);
+    }, []);
+    const compactMenu = compact && page === 'explore';
+    const [explorerPanel, showPanel] = useState(null);
+    useEffect(() => { if (page !== 'explore' || authState !== 'ready') showPanel(null); }, [page, authState]);
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
     const [sseConnected, setSseConnected] = useState(false);
     const [showHelp, setShowHelp] = useState(false);
-    const [showOnboarding, setShowOnboarding] = useState(false);
+    // null while checking, false when dismissed, 'first' or 'review' while open.
+    // Don't start a WebGL scene behind setup or a direct Explorer route.
+    const [showOnboarding, setShowOnboarding] = useState(null);
+    // A route change or resize can remove the compact Menu button. Preserve
+    // active editors and returning dialog openers during those transitions.
+    const previousSurface = useRef(null);
+    const surface = authState !== 'ready' || showOnboarding === null ? null
+        : showHelp || showOnboarding ? 'overlay' : compactMenu ? 'compact' : page;
+    useLayoutEffect(() => {
+        const previous = previousSurface.current;
+        previousSurface.current = surface;
+        if (!previous || !surface || surface === 'overlay' ||
+            document.querySelector('dialog[open], [aria-modal="true"]')) return;
+        const active = document.activeElement;
+        // The compact Explorer hides the Try v12 button on narrow screens.
+        // Move focus before the browser drops it on the document body.
+        const enteringMenu = surface === 'compact' && active?.matches('.top-bar .mx-switch, .top-bar h1');
+        if (active !== document.body && !enteringMenu && (previous === 'overlay' || !active?.matches('.sidebar-btn'))) return;
+        // Focusing a sidebar icon here would pin its tooltip over the new page.
+        const target = document.querySelector('.top-bar .mx-menu, .top-bar h1');
+        // At high zoom the Home heading is clipped to a single pixel.
+        const visibleAction = target?.offsetWidth <= 1 && document.querySelector('.top-bar .mx-switch');
+        (visibleAction || target)?.focus({ preventScroll: true });
+    }, [surface]);
+    const manualSetup = useRef(false);
+    const reviewSetup = () => {
+        // A delayed first-run check must not replace or reopen this review.
+        manualSetup.current = true;
+        setShowOnboarding('review');
+    };
     const [settingsTabRequest, setSettingsTabRequest] = useState({ tab: null, nonce: 0 });
-    // Header badge version: prefer the running node's build version (from health)
-    // over the hardcoded product constant, trimmed to base semver, so it never
-    // goes stale the way the pinned SAGE_VERSION did.
+    // Use the same running build identifier in the badge and Overview.
     const [sageVersion, setSageVersion] = useState(SAGE_VERSION);
     useEffect(() => {
         let restartedVersion = '';
@@ -15578,8 +16675,7 @@ function App() {
     }, []);
     useEffect(() => {
         fetchHealth().then(h => {
-            const m = (h && h.version || '').match(/\d+\.\d+\.\d+/);
-            if (m) setSageVersion('v' + m[0]);
+            setSageVersion(displaySageVersion(h?.version));
         }).catch(() => {});
     }, []);
     const [helpSection, setHelpSection] = useState(null);
@@ -15592,19 +16688,32 @@ function App() {
     });
     const sseRef = useRef(null);
     const hashNavigatorRef = useRef(null);
+    const [unsavedPreferences, setUnsavedPreferences] = useState([]);
+    function savePreference(key, value) {
+        try {
+            localStorage.setItem(key, value);
+            setUnsavedPreferences(keys => keys.includes(key) ? keys.filter(k => k !== key) : keys);
+        } catch {
+            setUnsavedPreferences(keys => keys.includes(key) ? keys : [...keys, key]);
+        }
+    }
     const [textSize, setTextSize] = useState(() => {
-        try { return localStorage.getItem('sage-text-size') || 'medium'; } catch (e) { return 'medium'; }
+        try {
+            const saved = localStorage.getItem('sage-text-size');
+            if (saved === 'small' || saved === 'large') return saved;
+        } catch {}
+        return 'medium';
     });
     const changeTextSize = (size) => {
         setTextSize(size);
-        try { localStorage.setItem('sage-text-size', size); } catch (e) {}
+        savePreference('sage-text-size', size);
     };
     const [theme, setTheme] = useState(() => {
         try { return localStorage.getItem('sage-theme') === 'light' ? 'light' : 'dark'; } catch (e) { return 'dark'; }
     });
     const changeTheme = (t) => {
         setTheme(t);
-        try { localStorage.setItem('sage-theme', t); } catch (e) {}
+        savePreference('sage-theme', t);
         // index.html stamps data-theme pre-paint; keep <html> in sync on toggle.
         try {
             if (t === 'light') document.documentElement.setAttribute('data-theme', 'light');
@@ -15612,20 +16721,37 @@ function App() {
         } catch (e) {}
     };
 
-    // Expose lock function for SynapticLedger (called after enabling encryption)
-    window.__sageLock = async () => {
-        await lockSession();
+    // Hide the workspace immediately, even when the node is restarting.
+    const requestLock = useCallback(() => {
         setIsEncrypted(true);
-        setAuthState('login');
-    };
+        setShowHelp(false);
+        setAuthState('locking');
+    }, []);
+    window.__sageLock = requestLock;
+    useEffect(() => {
+        if (authState !== 'locking') return;
+        const request = new AbortController();
+        const deadline = setTimeout(() => {
+            request.abort();
+            setAuthState('lock-error');
+        }, 10000);
+        lockSession(request.signal).then(result => {
+            if (!request.signal.aborted) {
+                setAuthState(result?.ok === true && result.locked === true ? 'login' : 'lock-error');
+            }
+        }).catch(() => {
+            if (!request.signal.aborted) setAuthState('lock-error');
+        }).finally(() => clearTimeout(deadline));
+        return () => {
+            clearTimeout(deadline);
+            request.abort();
+        };
+    }, [authState]);
 
     // Expose tooltip toggle for SettingsPage
     window.__sageTooltips = { enabled: tooltipsEnabled, toggle: () => {
-        setTooltipsEnabled(v => {
-            const next = !v;
-            try { localStorage.setItem('sage-tooltips', next ? '1' : '0'); } catch (e) {}
-            return next;
-        });
+        setTooltipsEnabled(!tooltipsEnabled);
+        savePreference('sage-tooltips', tooltipsEnabled ? '0' : '1');
     }};
 
     // sanitiseNextPath returns a same-origin relative path or null. It
@@ -15644,9 +16770,17 @@ function App() {
         return raw;
     }
 
-    // Check auth on mount
+    // A restart can leave the page intact but the initial request hanging.
+    // Retry only this read, keeping the current page and destination intact.
     useEffect(() => {
-        checkAuth().then(res => {
+        if (authState !== 'loading') return;
+        const request = new AbortController();
+        const deadline = setTimeout(() => {
+            request.abort();
+            setAuthState('error');
+        }, 10000);
+        checkAuth(request.signal).then(res => {
+            if (request.signal.aborted) return;
             setIsEncrypted(!!res.auth_required);
             // OAuth wizard hop: if ?next=<safe-path> is present, the user came
             // through the /oauth/authorize → /ui/?next=… redirect. Once we know
@@ -15664,8 +16798,14 @@ function App() {
             } else {
                 setAuthState('login');
             }
-        }).catch(() => setAuthState('error'));
-    }, []);
+        }).catch(() => {
+            if (!request.signal.aborted) setAuthState('error');
+        }).finally(() => clearTimeout(deadline));
+        return () => {
+            clearTimeout(deadline);
+            request.abort();
+        };
+    }, [authState]);
 
     // First-run onboarding. A FRESH node (empty brain, onboarding not marked
     // done server-side) gets the real setup wizard; a lived-in node upgrading
@@ -15674,9 +16814,22 @@ function App() {
     // browser (the 'sage-help-dismissed' localStorage flag).
     useEffect(() => {
         if (authState !== 'ready') return;
+        // A slow or unavailable setup endpoint must not block Home. A late
+        // response can still open setup; never close an already-open wizard.
+        let cancelled = false;
+        // A late welcome screen must not interrupt an editor or modal.
+        // Recheck after each request; leave setup pending for the next visit.
+        const superseded = () => cancelled || manualSetup.current ||
+            document.activeElement?.matches('input, textarea, select') || document.activeElement?.isContentEditable ||
+            document.querySelector('dialog[open], [aria-modal="true"]');
+        const releaseHome = () => {
+            if (!cancelled) setShowOnboarding(current => current ?? false);
+        };
+        const deadline = setTimeout(releaseHome, 500);
         (async () => {
             try {
                 const ob = await fetchOnboarding();
+                if (superseded()) return;
                 if (!ob.done) {
                     // Tri-state freshness: null = stats unreadable this load.
                     // Only DECIDE (show wizard / mark done) on a positive
@@ -15687,7 +16840,7 @@ function App() {
                         const s = await fetchStats();
                         if (typeof s.total_memories === 'number') fresh = s.total_memories === 0;
                     } catch (e) {}
-                    if (fresh === null) return; // decide on the next load
+                    if (superseded() || fresh === null) return;
                     if (fresh) {
                         // The wizard replaces the guide auto-open on fresh nodes
                         // (its last step offers the guide instead). Latch done
@@ -15696,32 +16849,36 @@ function App() {
                         // (review MED). Settings > Run setup ignores the flag.
                         try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
                         saveOnboarding(true).catch(() => {});
-                        setShowOnboarding(true);
+                        setShowOnboarding('first');
                         return;
                     }
                     saveOnboarding(true).catch(() => {}); // lived-in node: never nag
                 }
             } catch (e) { /* endpoint missing (old binary): fall through to the guide */ }
+            if (superseded()) return;
             let dismissed = false;
             try { dismissed = localStorage.getItem('sage-help-dismissed') === '1'; } catch (e) {}
             if (dismissed) return;
             try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
             openHelp('getting-started');
-        })();
+        })().finally(() => {
+            clearTimeout(deadline);
+            releaseHome();
+        });
+        return () => {
+            cancelled = true;
+            clearTimeout(deadline);
+        };
     }, [authState]);
 
     // Auto-lock after 30 minutes of inactivity when encrypted.
     useEffect(() => {
         if (!isEncrypted || authState !== 'ready') return;
         const AUTO_LOCK_MS = 30 * 60 * 1000; // 30 minutes
-        let timer = setTimeout(() => {
-            lockSession().then(() => setAuthState('login'));
-        }, AUTO_LOCK_MS);
+        let timer = setTimeout(requestLock, AUTO_LOCK_MS);
         const resetTimer = () => {
             clearTimeout(timer);
-            timer = setTimeout(() => {
-                lockSession().then(() => setAuthState('login'));
-            }, AUTO_LOCK_MS);
+            timer = setTimeout(requestLock, AUTO_LOCK_MS);
         };
         const events = ['mousedown', 'keydown', 'scroll', 'touchstart'];
         events.forEach(e => window.addEventListener(e, resetTimer, { passive: true }));
@@ -15745,11 +16902,12 @@ function App() {
         function applyHash(requestedHash) {
             const hash = (requestedHash.slice(1) || '/').split('?')[0]; // strip ?query (e.g. /search?agent=…) for page matching
             if (hash === '/overview') setPage('overview');
-            else if (hash === '/search') setPage('search');
+            else if (hash === '/explore') setPage('explore');
+            else if (hash === '/search') { setPage('search'); setHashRouteRevision(current => current + 1); }
             else if (hash === '/tasks') setPage('tasks');
             else if (hash === '/settings') setPage('settings');
             else if (hash === '/import') setPage('import');
-            else if (hash === '/network') setPage('network');
+            else if (hash === '/network') { setPage('network'); setHashRouteRevision(current => current + 1); }
             else if (hash === '/access') {
                 setPage('access');
                 setHashRouteRevision(current => current + 1);
@@ -15786,17 +16944,11 @@ function App() {
         };
     }, [authState]);
 
-    // Show loading spinner
-    if (authState === 'loading') {
-        return html`<div class="login-screen"><div class="login-card" style="text-align:center;"><p style="color:var(--text-muted, #6b7280);">Loading...</p></div></div>`;
+    if (authState === 'locking' || authState === 'lock-error') {
+        return html`<${StartupStatus} locking=${true} failed=${authState === 'lock-error'} retry=${requestLock} />`;
     }
-
-    if (authState === 'error') {
-        return html`<div class="login-screen"><div class="login-card" role="alert">
-            <h2>CEREBRUM could not verify this session</h2>
-            <p>Your SAGE node and memories were not changed. Reload once; if this continues, install the latest SAGE update.</p>
-            <button class="btn btn-primary" onClick=${() => window.location.reload()}>Reload CEREBRUM</button>
-        </div></div>`;
+    if (authState === 'loading' || authState === 'error') {
+        return html`<${StartupStatus} failed=${authState === 'error'} retry=${() => setAuthState('loading')} />`;
     }
 
     // Show login screen. If ?next=<path> is set in the URL, redirect to that
@@ -15834,18 +16986,24 @@ function App() {
         navigate('settings');
     }
 
-    return html`<${TooltipsContext.Provider} value=${tooltipsEnabled}>
-        <${ConfirmationDialogHost} />
-        <${SmartTooltipLayer} />
-        <${ToastContainer} />
-        <${ReembedBanner} />
-        ${showOnboarding && html`<${OnboardingWizard} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
-        <div class="sidebar">
+    // Keep a stable wrapper around both navigation layouts. A dialog that
+    // locks the sidebar must keep it locked across viewport changes.
+    const navigation = html`
+        <nav aria-label="Dashboard" class=${page === 'explore' ? 'sidebar mx-sidebar' : 'sidebar'}>
             <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
-            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${() => navigate('overview')} title="Overview - node control board" aria-label="Overview - node control board"
-                data-tooltip-title="Overview" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
+            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${e => {
+                    if (page !== 'explore') return navigate('overview');
+                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
+                    showPanel('readings');
+                }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
+                data-tooltip-title=${page === 'explore' ? 'Node health' : 'Overview'} data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
                 ${icons.overview}
             </button>
+            ${page === 'explore' && html`<span class="sidebar-btn active" aria-current="page" data-tooltip-title="Memory explorer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-4M9 13l6 4"/>
+                </svg>
+            </span>`}
             <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
                 data-tooltip-title="CEREBRUM" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
                 ${icons.brain}
@@ -15858,7 +17016,11 @@ function App() {
                 data-tooltip-title="Tasks & messages" data-tooltip="Track work through the task board and send or monitor local agent-to-agent pipeline messages." data-tooltip-placement="right">
                 ${icons.tasks}
             </button>
-            <button class="sidebar-btn ${page === 'import' ? 'active' : ''}" onClick=${() => navigate('import')} title="Import - ingest conversation exports" aria-label="Import - ingest conversation exports"
+            <button class="sidebar-btn ${page === 'import' ? 'active' : ''}" onClick=${e => {
+                    if (page !== 'explore') return navigate('import');
+                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
+                    showPanel('import');
+                }} title="Import - ingest conversation exports" aria-label="Import - ingest conversation exports"
                 data-tooltip-title="Import" data-tooltip="Bring in ChatGPT, Claude, Gemini, JSONL backups, and other conversation exports as structured memories." data-tooltip-placement="right">
                 ${icons.import}
             </button>
@@ -15879,20 +17041,58 @@ function App() {
                 ${icons.settings}
             </button>
             <div style="flex:1;"></div>
-            <button class="sidebar-btn" onClick=${() => openHelp(null)} title="Help - open the CEREBRUM guide" aria-label="Help - open the CEREBRUM guide"
+            <button class="sidebar-btn" tabindex="0" onClick=${() => openHelp(page === 'explore' ? 'explore' : null)} title="Help - open the CEREBRUM guide" aria-label="Help - open the CEREBRUM guide"
                 data-tooltip-title="Help" data-tooltip="Open the built-in guide for setup, memories, agents, security, federation, and troubleshooting." data-tooltip-placement="right">
                 ${icons.help}
             </button>
-        </div>
-        <div class="main-content zoom-${textSize}">
-            <div class="top-bar">
-                <h1 aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
-                <div class="spacer"></div>
-                ${isEncrypted && html`
-                    <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${async () => {
-                        await lockSession();
-                        setAuthState('login');
+        </nav>`;
+
+    return html`<${TooltipsContext.Provider} value=${tooltipsEnabled}>
+        <${ConfirmationDialogHost} />
+        <${SmartTooltipLayer} />
+        <${ToastContainer} />
+        <${ReembedBanner} />
+        ${showOnboarding && html`<${OnboardingWizard} reviewing=${showOnboarding === 'review'} onClose=${() => setShowOnboarding(false)} onNavigate=${navigate} onOpenGuide=${openHelp} />`}
+        <div style="display:contents">
+            ${compactMenu ? html`
+                <dialog ref=${menuRef} class="mx-nav" aria-label="Navigation"
+                    onClickCapture=${event => {
+                        const dialog = event.currentTarget;
+                        if (event.target === dialog || event.target.closest('button')) dialog.close();
                     }}>
+                    <header>Navigation<button>Close menu</button></header>
+                    ${navigation}
+                </dialog>
+            ` : navigation}
+        </div>
+        <main class="main-content zoom-${textSize}">
+            <div class="top-bar">
+                ${compactMenu && html`<button class="mx-menu" tabindex="0" aria-haspopup="dialog" onClick=${event => {
+                    event.currentTarget.focus({preventScroll:true});
+                    menuRef.current.showModal();
+                    menuRef.current.scrollTop = 0;
+                }}>Menu</button>`}
+                <h1 tabindex="-1" aria-label=${`CEREBRUM - ${PAGE_LABELS[page] || 'Your SAGE Brain'}`}
+                    onKeyDown=${event => {
+                        // WebKit may skip the view switch after setup returns focus here.
+                        if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey ||
+                            event.metaKey || event.defaultPrevented) return;
+                        const action = event.currentTarget.parentElement.querySelector('.mx-switch');
+                        if (action?.getClientRects().length) {
+                            event.preventDefault();
+                            action.focus();
+                        }
+                    }}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
+                <div class="spacer"></div>
+                ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch"
+                    onBlur=${event => {
+                        // CSS can hide Home before the browser fires resize.
+                        if (!event.relatedTarget && !event.currentTarget.getClientRects().length)
+                            event.currentTarget.parentElement?.querySelector('.mx-menu')?.focus({ preventScroll: true });
+                    }}
+                    onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}
+                ${isEncrypted && html`
+                    <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${requestLock}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="16" height="16" aria-hidden="true" focusable="false">
                             <rect x="3" y="11" width="18" height="11" rx="2"/>
                             <path d="M7 11V7a5 5 0 0110 0v4"/>
@@ -15900,9 +17100,9 @@ function App() {
                     </button>
                 `}
                 <div class="text-size-toggle" title="Text size" role="group" aria-label="Text size">
-                    <button class="text-size-btn sz-s ${textSize === 'small' ? 'active' : ''}" aria-label="Small text" aria-pressed=${textSize === 'small'} onClick=${() => changeTextSize('small')}>A</button>
-                    <button class="text-size-btn sz-m ${textSize === 'medium' ? 'active' : ''}" aria-label="Medium text" aria-pressed=${textSize === 'medium'} onClick=${() => changeTextSize('medium')}>A</button>
-                    <button class="text-size-btn sz-l ${textSize === 'large' ? 'active' : ''}" aria-label="Large text" aria-pressed=${textSize === 'large'} onClick=${() => changeTextSize('large')}>A</button>
+                    <button class="text-size-btn sz-s ${textSize === 'small' ? 'active' : ''}" aria-label="Small text" aria-pressed=${textSize === 'small'} onClick=${() => changeTextSize('small')}></button>
+                    <button class="text-size-btn sz-m ${textSize === 'medium' ? 'active' : ''}" aria-label="Medium text" aria-pressed=${textSize === 'medium'} onClick=${() => changeTextSize('medium')}></button>
+                    <button class="text-size-btn sz-l ${textSize === 'large' ? 'active' : ''}" aria-label="Large text" aria-pressed=${textSize === 'large'} onClick=${() => changeTextSize('large')}></button>
                 </div>
                 <button class="theme-toggle" title=${theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'} aria-label=${theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme'} onClick=${() => changeTheme(theme === 'light' ? 'dark' : 'light')}>
                     ${theme === 'light'
@@ -15915,21 +17115,38 @@ function App() {
                     <${HelpTip} text="Real-time connection to your SAGE node via Server-Sent Events. When live, new memories appear automatically." align="right" />
                 </div>
             </div>
+            ${unsavedPreferences.length > 0 && html`
+                <div class="display-save-status" role="status">
+                    <span>Can’t save display changes on this device. They may reset on reload.</span>
+                    <button onClick=${() => setUnsavedPreferences([])}>Dismiss</button>
+                </div>
+            `}
             <${UpdateBanner} onOpenUpdates=${openUpdateSettings} />
-            <${HealthBar} />
+            <${HealthBar} paused=${showOnboarding !== false || showHelp} />
             <${ChainActivityLog} sse=${sseRef.current} />
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
-            ${page === 'brain' && html`<${MriView} sse=${sseRef.current} />`}
-            ${page === 'search' && html`<${SearchPage} />`}
+            ${page === 'explore' && html`
+                <${ExplorerLockContext.Provider} value=${isEncrypted ? requestLock : null}>
+                    <${ExplorerPage} checkRoster=${height => showPanel({ rosterHeight: height })} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
+                </${ExplorerLockContext.Provider}>
+                ${explorerPanel === 'import' && html`<${ImportReview} sse=${sseRef.current} close=${()=>showPanel(null)} legacy=${()=>navigate('import')} />`}
+                ${(explorerPanel === 'readings' || explorerPanel?.rosterHeight) && html`<${NodeHealth} targetHeight=${explorerPanel.rosterHeight} sse=${sseRef.current} close=${()=>showPanel(null)}
+                    cleanup=${CleanupSettings} maintenance=${()=>{ showPanel(null); setSettingsTabRequest(prev=>({tab:'maintenance', nonce:prev.nonce+1})); navigate('settings'); }}
+                    overview=${()=>{ showPanel(null); navigate('overview'); }} setup=${showPanel} />`}
+                ${explorerPanel === 'embed' && html`<${EmbeddingsSetupModal} onClose=${()=>showPanel('readings')} />`}
+                ${explorerPanel === 'rank' && html`<${RerankerSetupModal} onClose=${()=>showPanel('readings')} />`}
+            `}
+            ${page === 'brain' && showOnboarding === false && html`<${MriView} sse=${sseRef.current} />`}
+            ${page === 'search' && html`<${SearchPage} key=${`search-route-${hashRouteRevision}`} sse=${sseRef.current} />`}
             ${page === 'tasks' && html`<${TasksPage} sse=${sseRef.current} />`}
             ${page === 'import' && html`<${ImportPage} sse=${sseRef.current} />`}
-            ${page === 'network' && html`<${NetworkPage} sse=${sseRef.current} />`}
+            ${page === 'network' && html`<${NetworkPage} key=${`network-route-${hashRouteRevision}`} navigateReview=${hash => hashNavigatorRef.current.navigate(hash)} sse=${sseRef.current} />`}
             ${page === 'access' && html`<${NetworkPage} key=${`access-route-${hashRouteRevision}`} sse=${sseRef.current} accessMode=${true} />`}
-            ${page === 'federation' && html`<${FederationPage} />`}
-            ${page === 'settings' && html`<${SettingsPage} onRunSetup=${() => setShowOnboarding(true)} requestedTab=${settingsTabRequest} />`}
-        </div>
-        ${showHelp && html`<${HelpOverlay} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
+            ${page === 'federation' && html`<${FederationPage} sse=${sseRef.current} />`}
+            ${page === 'settings' && html`<${SettingsPage} onRunSetup=${reviewSetup} requestedTab=${settingsTabRequest} />`}
+        </main>
+        ${showHelp && html`<${HelpOverlay} textSize=${textSize} onClose=${() => setShowHelp(false)} initialSection=${helpSection} />`}
     </${TooltipsContext.Provider}>`;
 }
 
@@ -15950,7 +17167,7 @@ function App() {
 // on every ceremony screen (accent-green, NOT the amber warning banner).
 function FedGreenRail() {
     return html`<div class="fed-green-rail">
-        <span class="fed-green-dot">✓</span>
+        <span class="fed-green-dot" aria-hidden="true">✓</span>
         Connecting does not share or delete memories. You choose memory access after connecting.
     </div>`;
 }
@@ -15965,12 +17182,12 @@ function FedCeremonyProgress({ stage }) {
         ['done', 'Explore agents'],
     ];
     const active = Math.max(0, stages.findIndex(([id]) => id === stage));
-    return html`<div class="fed-ceremony-progress" aria-label="Connection progress">
-        ${stages.map(([id, label], index) => html`<div
+    return html`<div class="fed-ceremony-progress" role="list" aria-label="Connection progress">
+        ${stages.map(([id, label], index) => html`<div role="listitem"
             class="fed-ceremony-progress-item ${index < active ? 'done' : ''} ${index === active ? 'active' : ''}"
             aria-current=${index === active ? 'step' : null} key=${id}>
-            <span class="fed-ceremony-progress-dot">${index < active ? '✓' : index + 1}</span>
-            <span>${label}</span>
+            <span class="fed-ceremony-progress-dot" aria-hidden="true">${index < active ? '✓' : index + 1}</span>
+            <span>${label}${index < active && html`<span class="sr-only"> (completed)</span>`}</span>
         </div>`)}
     </div>`;
 }
@@ -15978,7 +17195,7 @@ function FedCeremonyProgress({ stage }) {
 // BigCode - a large, widely-spaced 6-digit code for reading aloud.
 function BigCode({ code }) {
     const digits = String(code || '').split('');
-    return html`<div class="fed-bigcode" aria-label=${`code ${digits.join(' ')}`}>
+    return html`<div class="fed-bigcode" role="img" aria-label=${`code ${digits.join(' ')}`}>
         ${digits.map((d, i) => html`<span class="fed-bigcode-d" key=${i}>${d}</span>`)}
     </div>`;
 }
@@ -15989,6 +17206,7 @@ function BigCode({ code }) {
 // inline QR and the enlarged lightbox so both stay pixel-for-pixel identical.
 function paintQr(el, text, size) {
     if (!el || !text || !window.QRCode) return false;
+    const title = el.getAttribute('title');
     el.innerHTML = '';
     try {
         // eslint-disable-next-line no-new
@@ -15997,8 +17215,15 @@ function paintQr(el, text, size) {
             colorDark: '#0b1220', colorLight: '#ffffff',
             correctLevel: window.QRCode.CorrectLevel ? window.QRCode.CorrectLevel.L : 1,
         });
+        const image = el.querySelector('img');
+        if (image) image.alt = 'SAGE connection QR code';
         return true;
     } catch (e) { return false; }
+    finally {
+        // QRCode puts the entire pairing URI in title. Never surface it as a tooltip.
+        if (title === null) el.removeAttribute('title');
+        else el.setAttribute('title', title);
+    }
 }
 
 function FedQr({ text, size = 220, caption }) {
@@ -16014,26 +17239,35 @@ function FedQr({ text, size = 220, caption }) {
 
     // Enlarged view: fill most of the viewport height so a laptop camera held up
     // to the screen can lock on from across a desk.
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (!big) return;
-        // Leave room for dialog padding, the white QR surround, hint text and
-        // gap. Sizing from the raw viewport at 80% clipped landscape laptops.
-        const px = Math.min(640,
-            Math.max(96, Math.floor(window.innerWidth - 96)),
-            Math.max(96, Math.floor(window.innerHeight - 180)));
+        const dialog = dialogRef.current;
+        dialog.showModal();
+        const px = Math.max(96, Math.min(640, window.innerWidth - 96, window.innerHeight - 240));
         paintQr(bigRef.current, text, px);
-        if (dialogRef.current) dialogRef.current.focus();
-        const onKey = (e) => {
-            if (e.key === 'Escape') closeBig();
-            if (e.key === 'Tab') { e.preventDefault(); if (dialogRef.current) dialogRef.current.focus(); }
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        return () => dialog.close();
     }, [big, text]);
 
+    const canLock = preactHooks.useContext(ExplorerLockContext);
+    const enlarge = event => {
+        if (!rendered) return;
+        triggerRef.current = event.currentTarget;
+        setBig(true);
+    };
     const closeBig = () => {
         setBig(false);
-        requestAnimationFrame(() => { if (triggerRef.current) triggerRef.current.focus(); });
+        requestAnimationFrame(() => triggerRef.current?.focus());
+    };
+    const cycleActions = e => {
+        // WebKit can skip buttons on Tab. Keep both actions reachable in this modal.
+        if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+        const actions = Array.from(e.currentTarget.querySelectorAll('button:enabled'));
+        if (!actions.length) return;
+        e.preventDefault();
+        const current = actions.indexOf(document.activeElement);
+        const next = current < 0 ? (e.shiftKey ? actions.length - 1 : 0)
+            : (current + (e.shiftKey ? -1 : 1) + actions.length) % actions.length;
+        actions[next].focus();
     };
     const copy = async () => {
         setCopyError(false);
@@ -16041,16 +17275,16 @@ function FedQr({ text, size = 220, caption }) {
         catch (e) { setCopyError(true); }
     };
     return html`<div class="fed-qr">
-        <div class="fed-qr-canvas" ref=${el => { ref.current = el; triggerRef.current = el; }}
-            onClick=${() => rendered && setBig(true)}
-            onKeyDown=${e => { if (rendered && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setBig(true); } }}
+        <div class="fed-qr-canvas" ref=${ref}
+            onClick=${enlarge}
+            onKeyDown=${e => { if (rendered && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); enlarge(e); } }}
             role=${rendered ? 'button' : null} tabindex=${rendered ? '0' : '-1'}
             aria-label=${rendered ? 'Enlarge connection QR code' : null}
             title=${rendered ? 'Click to enlarge for scanning' : null}></div>
         ${!rendered && html`<div class="fed-qr-fallback muted">QR unavailable - share the code below instead.</div>`}
         ${caption && html`<div class="fed-qr-caption muted">${caption}</div>`}
         <div class="fed-qr-actions" style="display:flex;gap:8px;">
-            ${rendered && html`<button class="btn fed-qr-enlarge" onClick=${() => setBig(true)}>⤢ Make it bigger</button>`}
+            ${rendered && html`<button class="btn fed-qr-enlarge" onClick=${enlarge}>⤢ Make it bigger</button>`}
             <button class="btn fed-copy-btn" onClick=${copy}>${copied ? '✓ Copied' : 'Copy code instead'}</button>
         </div>
         ${(copyError || !rendered) && html`<div class="fed-qr-manual">
@@ -16058,102 +17292,156 @@ function FedQr({ text, size = 220, caption }) {
             <textarea class="fed-qr-manual-code" readonly aria-label="Connection code for manual copy"
                 value=${text} onFocus=${e => e.currentTarget.select()} onClick=${e => e.currentTarget.select()}></textarea>
         </div>`}
-        ${big && html`<div class="fed-qr-lightbox" ref=${dialogRef} role="dialog" aria-modal="true"
-            aria-label="Enlarged connection QR code" tabindex="-1" onClick=${closeBig}>
-            <div class="fed-qr-lightbox-canvas" ref=${bigRef} onClick=${e => e.stopPropagation()}></div>
-            <div class="fed-qr-lightbox-hint">Point the other computer's camera at this. Click anywhere or press Esc to close.</div>
-        </div>`}
+        ${big && html`<dialog class="fed-qr-lightbox" ref=${dialogRef} onKeyDown=${cycleActions}
+            aria-label="Enlarged connection QR code" onCancel=${e => { e.preventDefault(); closeBig(); }}
+            onClick=${e => { if (e.target === e.currentTarget) closeBig(); }}>
+            <div class="fed-qr-lightbox-actions">
+                <button type="button" class="btn" onClick=${closeBig}>Close code</button>
+                <${ExplorerLock} className="btn" />
+            </div>
+            <div class="fed-qr-lightbox-canvas" ref=${bigRef}></div>
+            <div class="fed-qr-lightbox-hint">Point the other computer’s camera at this code. Press Esc to close.
+                ${canLock && html`<br />Locking hides the code without cancelling pairing.`}
+            </div>
+        </dialog>`}
     </div>`;
 }
 
 // FedScanInput - get a connection code from the peer: live camera scan (Chrome's
 // native BarcodeDetector, jsQR fallback) OR paste. Both feed the same handler.
-// A camera-denied path silently offers paste (never a weaker default).
 function FedScanInput({ onValue, busy }) {
     const videoRef = useRef(null);
-    const streamRef = useRef(null);
-    const rafRef = useRef(null);
-    const activeRef = useRef(false); // true only while the camera view is live
-    const [mode, setMode] = useState('choose'); // choose | camera | paste
+    const inputRef = useRef(null);
+    const choiceRef = useRef(null);
+    const attempt = useRef(null);
+    const submit = useRef(onValue);
+    const [mode, setMode] = useState('choose');
     const [pasted, setPasted] = useState('');
     const [camErr, setCamErr] = useState('');
+    const [ready, setReady] = useState(false);
 
+    // Permission, video playback and barcode detection can each settle after
+    // cancellation, including while another scan is already in progress.
     const stop = () => {
-        activeRef.current = false;
-        if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+        const scan = attempt.current;
+        if (!scan) return;
+        attempt.current = null;
+        cancelAnimationFrame(scan.frame);
+        scan.stream?.getTracks().forEach(t => t.stop());
+        if (videoRef.current) videoRef.current.srcObject = null;
     };
-    useEffect(() => () => stop(), []);
+    const choose = () => {
+        stop();
+        setPasted('');
+        setCamErr('');
+        setMode('choose');
+    };
+    const paste = (message = '') => {
+        stop();
+        setCamErr(message);
+        setMode('paste');
+    };
+    useLayoutEffect(() => stop, []);
+    useLayoutEffect(() => {
+        submit.current = onValue;
+        if (busy && attempt.current) choose();
+    }, [busy, onValue]);
+    useLayoutEffect(() => {
+        // Let the wizard focus its heading on initial entry.
+        if (mode !== 'choose' || choiceRef.current) inputRef.current?.focus();
+        choiceRef.current = mode;
+    }, [mode]);
 
     const startCamera = async () => {
-        setCamErr(''); setMode('camera'); activeRef.current = true;
+        stop();
+        const scan = {};
+        attempt.current = scan;
+        const current = () => attempt.current === scan;
+        const fallback = () => {
+            if (current()) paste('Camera unavailable. Paste the connection code instead.');
+        };
+        setReady(false);
+        setMode('camera');
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-            // If the user cancelled / navigated away WHILE the permission prompt
-            // was open, stop() already ran (activeRef=false) but this stream was
-            // granted afterwards - release it now so the camera light goes off.
-            if (!activeRef.current) { stream.getTracks().forEach(t => t.stop()); return; }
-            streamRef.current = stream;
+            if (!current()) { stream.getTracks().forEach(t => t.stop()); return; }
+            scan.stream = stream;
             const v = videoRef.current;
-            if (!v) { stream.getTracks().forEach(t => t.stop()); return; }
-            v.srcObject = stream; await v.play();
-            let detector = null;
+            if (!v || !stream.getVideoTracks().length) return fallback();
+            stream.getVideoTracks().forEach(t => t.addEventListener('ended', fallback, { once: true }));
+            v.srcObject = stream;
+            await v.play();
+            if (!current()) return;
+            setReady(true);
+            let detector;
             if ('BarcodeDetector' in window) {
-                try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+                try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch {}
             }
             const canvas = document.createElement('canvas');
             const scanLoop = async () => {
-                if (!streamRef.current || !videoRef.current) return;
-                try {
-                    let value = null;
-                    if (detector) {
-                        const codes = await detector.detect(videoRef.current);
-                        if (codes && codes.length) value = codes[0].rawValue;
-                    } else if (window.jsQR && v.videoWidth) {
-                        canvas.width = v.videoWidth; canvas.height = v.videoHeight;
-                        const ctx = canvas.getContext('2d');
-                        ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-                        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-                        const r = window.jsQR(img.data, img.width, img.height);
-                        if (r) value = r.data;
+                if (!current()) return;
+                let value;
+                if (detector) {
+                    try {
+                        const codes = await detector.detect(v);
+                        value = codes[0]?.rawValue;
+                    } catch {
+                        detector = null; // Try the bundled decoder on this frame.
                     }
-                    if (value) { stop(); onValue(value, 'camera'); return; }
-                } catch (e) {}
-                rafRef.current = requestAnimationFrame(scanLoop);
+                    if (!current()) return;
+                }
+                if (!detector) {
+                    if (!window.jsQR) return fallback();
+                    if (v.videoWidth && v.videoHeight) {
+                        try {
+                            const scale = Math.min(1, 1280 / Math.max(v.videoWidth, v.videoHeight));
+                            canvas.width = Math.round(v.videoWidth * scale);
+                            canvas.height = Math.round(v.videoHeight * scale);
+                            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                            ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+                            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                            value = window.jsQR(img.data, img.width, img.height)?.data;
+                        } catch { return fallback(); }
+                    }
+                }
+                if (value) {
+                    choose();
+                    submit.current(value, 'camera');
+                    return;
+                }
+                scan.frame = requestAnimationFrame(scanLoop);
             };
-            rafRef.current = requestAnimationFrame(scanLoop);
-        } catch (e) {
-            setCamErr('Camera unavailable - paste the code instead.');
-            setMode('paste');
-        }
+            scan.frame = requestAnimationFrame(scanLoop);
+        } catch { fallback(); }
     };
 
     if (mode === 'camera') {
         return html`<div class="fed-scan">
-            <video class="fed-scan-video" ref=${videoRef} playsinline muted></video>
-            <div class="fed-scan-hint muted">Point your camera at their code.</div>
+            <video class="fed-scan-video" ref=${videoRef} playsinline muted aria-label="Connection code preview"></video>
+            <div class="fed-scan-hint muted" role="status">${ready ? 'Point your camera at their connection code.' : 'Waiting for camera access…'}</div>
             <div class="fed-scan-actions">
-                <button class="btn" onClick=${() => { stop(); setMode('paste'); }}>Paste it instead</button>
-                <button class="btn" onClick=${() => { stop(); setMode('choose'); }}>Cancel</button>
+                <button class="btn" ref=${inputRef} onClick=${() => paste()}>Paste it instead</button>
+                <button class="btn" onClick=${choose}>Cancel scan</button>
             </div>
         </div>`;
     }
     if (mode === 'paste') {
         const v = pasted.trim();
         return html`<div class="fed-scan">
-            ${camErr && html`<div class="muted">${camErr}</div>`}
+            ${camErr && html`<div class="muted" role="status" id="fed-camera-status">${camErr}</div>`}
             <textarea class="fed-paste" rows="3" placeholder="Paste the connection code (starts with otpauth://…)"
-                aria-label="Paste a federation connection code"
+                aria-label="Paste a federation connection code" ref=${inputRef}
+                aria-describedby=${camErr ? 'fed-camera-status' : undefined} spellcheck="false" autocomplete="off"
                 value=${pasted} onInput=${e => setPasted(e.target.value)}></textarea>
             <div class="fed-scan-actions">
-                <button class="btn" onClick=${() => setMode('choose')}>Back</button>
+                <button class="btn" onClick=${choose}>Back</button>
                 <button class="btn btn-primary" disabled=${!v || busy} onClick=${() => onValue(v, 'paste')}>Use this code</button>
             </div>
         </div>`;
     }
     return html`<div class="fed-scan-choose">
-        <button class="btn btn-primary" disabled=${busy} onClick=${startCamera}>📷 Scan with camera</button>
-        <button class="fed-linkbtn" disabled=${busy} onClick=${() => setMode('paste')}>Can’t scan? Paste a connection code</button>
+        <button class="btn btn-primary" ref=${inputRef} disabled=${busy} onClick=${startCamera}>Scan with camera</button>
+        <button class="fed-linkbtn" disabled=${busy} onClick=${() => paste()}>Paste a connection code</button>
     </div>`;
 }
 
@@ -16172,7 +17460,7 @@ function FedCodeCompare({ title, instruction, expectedCode, confirmLabel, onConf
             <strong>${peerName}</strong>
             ${peerID && html`<span class="muted">Network id: <code>${peerID}</code></span>`}
         </div>`}
-        ${trustOnly && html`<p class="fed-compare-trust">This establishes trust only; no domains are shared yet. You choose access after connecting.</p>`}
+        ${trustOnly && html`<p class="fed-compare-trust">This establishes trust only; no domains are shared yet. Your agents start hidden. You choose access after connecting.</p>`}
         <p class="fed-compare-instr">${instruction}</p>
         ${tier4 && html`<div class="fed-tier4-note">No camera or shared screen? This spoken-code compare is your ONLY safety check - say it out loud on a call you placed to someone you trust, and only continue if it matches exactly.</div>`}
         <details class="fed-why-code">
@@ -16315,6 +17603,34 @@ function FedEndpointPicker({ candidates, endpoint, onPick }) {
 }
 
 // GuestJoinWizard - "Join a network". Maps to guest STEP 1-4.
+function focusJoinStepHeading(root) {
+    if (!root) return;
+    const active = document.activeElement;
+    if (
+        active &&
+        active !== root &&
+        root.contains(active) &&
+        active.matches('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')
+    ) {
+        // A delayed animation frame must not steal focus from a control the
+        // user already reached after the step rendered.
+        return;
+    }
+    const heading = root.querySelector('.fed-step h2, .fed-step h3, .fed-compare h3');
+    if (heading) {
+        heading.setAttribute('tabindex', '-1');
+        heading.focus();
+    }
+}
+
+function FedCancellationUnconfirmed({ onExit }) {
+    return html`<div class="fed-step">
+        <h3>Cancellation not confirmed</h3>
+        <p class="muted">Check both computers. If a connection is listed in Federation, use Revoke trust to end it.</p>
+        <button class="btn btn-primary" onClick=${onExit}>Back to Federation</button>
+    </div>`;
+}
+
 function GuestJoinWizard({ onExit, recoveryPeer }) {
     const wizardRef = useRef(null);
     const [step, setStep] = useState('scan');
@@ -16330,6 +17646,8 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     const [pollNote, setPollNote] = useState('');
     const [endedReason, setEndedReason] = useState('');
     const confirmInFlight = useRef(false);
+    const confirmation = useRef(null);
+    const [savedLocally, setSavedLocally] = useState(false);
     const scanLifecycle = useRef(null);
     if (!scanLifecycle.current) {
         scanLifecycle.current = createFederationJoinScanLifecycle(
@@ -16339,10 +17657,8 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     useEffect(() => () => scanLifecycle.current?.abort(), []);
 
     useEffect(() => {
-        requestAnimationFrame(() => {
-            const heading = wizardRef.current && wizardRef.current.querySelector('.fed-step h2, .fed-step h3, .fed-compare h3');
-            if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
-        });
+        const frame = requestAnimationFrame(() => focusJoinStepHeading(wizardRef.current));
+        return () => cancelAnimationFrame(frame);
     }, [step]);
 
     const fail = (e, fallback = 'route_failure') => {
@@ -16402,25 +17718,43 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     const doConfirm = async () => {
         if (confirmInFlight.current) return;
         confirmInFlight.current = true;
-        setBusy(true); setErr('');
+        // A missing reply can mean either side already saved this exact agreement.
+        confirmation.current ??= { session_id: scan.session_id, endpoint, host_scope: hostScope || {} };
+        setBusy(true); setErr(''); setRouteFailure('');
         try {
-            await fedGuestConfirm({ session_id: scan.session_id, endpoint, host_scope: hostScope || {} });
+            const result = await fedGuestConfirm(confirmation.current);
+            if (result?.status !== 'active') throw new Error('Missing connection confirmation.');
             setStep('done');
         } catch (e) {
             confirmInFlight.current = false;
-            fail(e);
+            const pending = e?.data?.status === 'confirmation_pending';
+            if (pending) setSavedLocally(true);
+            // Preserve an explicit pre-commit rejection. No reply is not a rejection.
+            if (pending || step === 'pending' || !e?.status || (e.status >= 500 && !e.data?.error)) {
+                setStep('pending');
+                if (step === 'pending') setErr('Still waiting for confirmation. Check both computers and try again.');
+            } else {
+                confirmation.current = null;
+                fail(e);
+            }
         }
         setBusy(false);
     };
-    const stopGuest = async (nextStep = 'aborted') => {
-        setBusy(true);
-        try { if (scan) await fedGuestAbort(scan.session_id); }
-        catch (e) { setErr(`Stopped locally, but we couldn't notify the other computer: ${String(e.message || e)}`); }
-        setBusy(false); setStep(nextStep);
+    const stopGuest = async (leave = false) => {
+        if (busy || confirmation.current) return;
+        setBusy(true); setErr(''); setRouteFailure('');
+        try {
+            await fedGuestAbort(scan.session_id);
+            if (leave) onExit();
+            else setStep('aborted');
+        } catch {
+            // A refused abort does not prove that either side rolled back.
+            setStep('cancelFailed');
+        } finally { setBusy(false); }
     };
-    const exitGuest = async () => {
-        if (scan && !['done', 'aborted', 'ended'].includes(step)) {
-            try { await fedGuestAbort(scan.session_id); } catch (e) {}
+    const exitGuest = () => {
+        if (scan && !['done', 'aborted', 'ended', 'pending', 'cancelFailed'].includes(step)) {
+            return stopGuest(true);
         }
         onExit();
     };
@@ -16429,21 +17763,20 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     // After a run of failed checks we surface a soft "still trying" note so a
     // genuinely stalled connection shows a reason instead of an eternal spinner.
     useEffect(() => {
-        if (!['yourcode', 'theircode'].includes(step) || !scan) return;
+        if (!['yourcode', 'theircode'].includes(step) || !scan || busy) return;
         let live = true;
         let misses = 0;
         const tick = async () => {
             try {
                 const s = await fedGuestStatus(scan.session_id);
-                if (!live) return;
+                if (!live || confirmation.current) return;
                 misses = 0; setPollNote('');
                 if (s && s.route) setRoutePlan(normalizeFederationRoutePlan(s.route, endpoint));
                 if (s.aborted || s.state === 'aborted') { setEndedReason('They stopped the connection before it completed.'); setStep('ended'); return; }
                 if (s.expired || s.state === 'expired') { setEndedReason('The connection code expired before both computers finished.'); setStep('ended'); return; }
-                if (s.active) { setStep('done'); return; }
                 if (step === 'yourcode' && s.host_approved) { setHostScope(s.host_scope || {}); setStep('theircode'); }
             } catch (e) {
-                if (!live) return;
+                if (!live || confirmation.current) return;
                 misses += 1;
                 const state = classifyFederationFailure(e, 'offline');
                 setRouteFailure(state);
@@ -16453,19 +17786,20 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
         };
         const id = setInterval(tick, 2000); tick();
         return () => { live = false; clearInterval(id); setPollNote(''); };
-    }, [step, scan]);
+    }, [step, scan, busy]);
 
     const progressStage = step === 'done' ? 'done'
-        : (['yourcode', 'theircode'].includes(step) ? 'check' : 'scan');
+        : (['yourcode', 'theircode', 'pending'].includes(step) ? 'check' : 'scan');
     const endpointMissing = endpointReady && !String(endpoint || '').trim();
     const endpointInvalid = endpointReady && !!String(endpoint || '').trim() && !isFederationEndpointFormatValid(endpoint);
 
     return html`<div class="fed-wizard" ref=${wizardRef}>
         <div class="fed-wizard-head">
             <button class="btn fed-back" disabled=${busy} onClick=${exitGuest}>← Back</button>
+            <${ExplorerLock} className="btn" />
             <span class="fed-wizard-title">${recoveryPeer ? `Pair again with ${recoveryPeer}` : 'Use a connection code'}</span>
         </div>
-        ${!['aborted', 'ended', 'interrupted'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
+        ${!['aborted', 'ended', 'interrupted', 'cancelFailed'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
         ${err && html`<div class="fed-err" role="alert">${err}</div>`}
         ${routeFailure && html`<${FedRouteDiagnostic} plan=${{ state: routeFailure, last_error: err }} compact=${true} />`}
 
@@ -16526,12 +17860,25 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
             confirmLabel="Yes - connect"
             busy=${busy}
             onConfirm=${doConfirm}
-            onReject=${() => stopGuest('aborted')} />`}
+            onReject=${() => stopGuest()} />`}
+
+        ${step === 'pending' && html`<div class="fed-step">
+            <h3>Confirmation pending</h3>
+            <p>${savedLocally
+                ? 'This SAGE has saved the connection. We haven’t received confirmation from the other computer.'
+                : 'The reply was lost. The connection may already be saved.'}</p>
+            <p class="muted">Retry with the same code, or check the connection in Federation. Going back won’t cancel it.</p>
+            <div class="fed-step-actions">
+                <button class="btn" disabled=${busy} onClick=${onExit}>Back to Federation</button>
+                <button class="btn btn-primary" disabled=${busy} onClick=${doConfirm}>${busy ? 'Checking…' : 'Retry confirmation'}</button>
+            </div>
+        </div>`}
+        ${step === 'cancelFailed' && html`<${FedCancellationUnconfirmed} onExit=${onExit} />`}
 
         ${step === 'done' && html`<div class="fed-step fed-done">
-            <div class="fed-done-check">✓</div>
+            <div class="fed-done-check" aria-hidden="true">✓</div>
             <h2>You're connected to ${(scan && scan.host_name) || 'the other SAGE'}</h2>
-            <p class="muted">Your agents can discover and message each other automatically when both SAGEs support automatic node messaging. No memory domains are shared by connecting. Open the agent directory to check both sides, then optionally configure Read or Copy.</p>
+            <p class="muted">Your agents start hidden. Choose which agents to show in Your agents, then save visibility. Each side chooses independently. No memory domains are shared by connecting.</p>
             <button class="btn btn-primary" onClick=${onExit}>Explore federation</button>
         </div>`}
 
@@ -16584,10 +17931,8 @@ function HostJoinWizard({ onExit }) {
     };
 
     useEffect(() => {
-        requestAnimationFrame(() => {
-            const heading = wizardRef.current && wizardRef.current.querySelector('.fed-step h2, .fed-step h3, .fed-compare h3');
-            if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
-        });
+        const frame = requestAnimationFrame(() => focusJoinStepHeading(wizardRef.current));
+        return () => cancelAnimationFrame(frame);
     }, [step]);
 
     useEffect(() => {
@@ -16668,29 +18013,27 @@ function HostJoinWizard({ onExit }) {
         catch (e) { fail(e); }
         setBusy(false);
     };
-    // Cancel from a non-decision screen: burn the session and leave.
-    const abort = async () => {
-        setErr('');
+    // A rejected cancellation (including a concurrent activation) is not a Stop receipt.
+    const stopHost = async (leave) => {
+        if (busy) return;
+        setBusy(true); setErr(''); setRouteFailure('');
         try {
             if (session) await fedHostAbort(session.session_id);
-            onExit();
-        } catch (e) {
-            setErr(String(e.message || e));
-        }
+            if (leave) onExit();
+            else setStep('aborted');
+        } catch {
+            setStep('cancelFailed');
+        } finally { setBusy(false); }
     };
-    // Reject at the trust moment: burn the session but STAY mounted so the
-    // "Do NOT approve" safety message is actually seen.
-    const rejectStop = async () => {
-        try { if (session) await fedHostAbort(session.session_id); } catch (e) {}
-        setStep('aborted');
-    };
+    const abort = () => stopHost(true);
+    const rejectStop = () => stopHost(false);
 
     // Poll every in-flight host screen, including the initial QR. Without the
     // showqr state here an expired/aborted backend session kept looking usable
     // indefinitely while the mTLS listener correctly closed its join window;
     // the guest then saw only a misleading "bad certificate" handshake error.
     useEffect(() => {
-        if (!session || !['showqr', 'waiting', 'compare', 'readback'].includes(step)) return;
+        if (!session || busy || !['showqr', 'waiting', 'compare', 'readback'].includes(step)) return;
         let live = true;
         let misses = 0;
         const tick = async () => {
@@ -16721,7 +18064,7 @@ function HostJoinWizard({ onExit }) {
         };
         const id = setInterval(tick, 2000); tick();
         return () => { live = false; clearInterval(id); };
-    }, [step, session]);
+    }, [step, session, busy]);
 
     const progressStage = step === 'done' ? 'done'
         : (['compare', 'readback'].includes(step) ? 'check' : 'scan');
@@ -16729,14 +18072,17 @@ function HostJoinWizard({ onExit }) {
     const endpointInvalid = endpointReady && !!String(endpoint || '').trim() && !isFederationEndpointFormatValid(endpoint);
     const preparedRelay = routePlan && routePlan.candidates.some(candidate => candidate.kind === 'relay' && candidate.ready);
     const routeBlocked = routePlan && ['offline', 'disabled', 'locked', 'security_blocked', 'trust_failure', 'route_failure'].includes(routePlan.state);
+    const canLeave = ['prepare', 'done', 'aborted', 'ended', 'cancelFailed'].includes(step);
     const routeReadyForCreate = !!routePlan && !routeBlocked && (preparedRelay || isFederationEndpointFormatValid(endpoint));
 
     return html`<div class="fed-wizard ${step === 'showqr' ? 'fed-wizard-wide' : ''}" ref=${wizardRef}>
         <div class="fed-wizard-head">
-            <button class="btn fed-back" disabled=${busy} onClick=${step === 'prepare' ? onExit : abort}>← ${step === 'prepare' ? 'Back' : 'Cancel'}</button>
+            <button class="btn fed-back" disabled=${busy} onClick=${canLeave ? onExit : abort}>← ${canLeave ? 'Back' : 'Cancel'}</button>
+            <${ExplorerLock} className="btn" />
             <span class="fed-wizard-title">Connect another SAGE</span>
         </div>
-        ${!['aborted', 'ended', 'interrupted'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
+        ${!['aborted', 'ended', 'interrupted', 'cancelFailed'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
+        ${step === 'cancelFailed' && html`<${FedCancellationUnconfirmed} onExit=${onExit} />`}
         ${err && html`<div class="fed-err" role="alert">${err}</div>`}
         ${routeFailure && html`<${FedRouteDiagnostic} plan=${{ state: routeFailure, last_error: err }} compact=${true} />`}
 
@@ -16812,10 +18158,10 @@ function HostJoinWizard({ onExit }) {
         </div>`}
 
         ${step === 'done' && html`<div class="fed-step fed-done">
-            <div class="fed-done-check">✓</div>
+            <div class="fed-done-check" aria-hidden="true">✓</div>
             <h2>Connected to ${(view && view.guest_name) || 'the other SAGE'}</h2>
             <h3>Trust is established</h3>
-            <p class="muted">Your agents can discover and message each other automatically when both SAGEs support automatic node messaging. No memory domains are shared by connecting. Open the agent directory to check both sides, then optionally configure Read or Copy.</p>
+            <p class="muted">Your agents start hidden. Choose which agents to show in Your agents, then save visibility. Each side chooses independently. No memory domains are shared by connecting.</p>
             <button class="btn btn-primary" onClick=${onExit}>Explore federation</button>
         </div>`}
 
@@ -16930,23 +18276,6 @@ function normalizeFedPipeContactGrant(value) {
     };
 }
 
-// Agent discovery (messaging) exposure for one connection. An unconfigured
-// connection reports mode "all", which is the shipped default, so the UI can
-// render the true posture instead of assuming the operator narrowed it.
-function normalizeFedAgentExposure(value) {
-    const exposure = value && typeof value === 'object' ? value : {};
-    const mode = ['all', 'selected', 'none'].includes(exposure.mode) ? exposure.mode : 'all';
-    const agentIDs = Array.isArray(exposure.agent_ids)
-        ? exposure.agent_ids.map(id => String(id || '').trim().toLowerCase()).filter(Boolean)
-        : [];
-    return {
-        mode,
-        agent_ids: agentIDs,
-        revision: Number(exposure.revision || 0),
-        configured: exposure.configured === true,
-    };
-}
-
 // The ordinary endpoint is an authoritative but bounded sample. Exact agent
 // lookups may extend it, but only for the explicitly requested identities.
 // Rebuilding from the latest base on every poll makes a revoked or ineligible
@@ -16982,9 +18311,196 @@ function fedFriendlyLocalAgentLabel(agent) {
     return details.length ? `${name} · ${details.join(' · ')}` : name;
 }
 
+function confirmedSharing(response, chain, draft) {
+    const rows = response?.local_permissions;
+    const confirmed = normalizeFedPermissionList(rows);
+    if (response?.remote_chain_id !== chain || !Array.isArray(rows) ||
+        rows.length !== Object.keys(confirmed).length || !fedPermissionMapsEqual(confirmed, draft)) {
+        throw new Error('Could not confirm the saved permissions. Reopen this connection to check before retrying.');
+    }
+    return confirmed;
+}
+
+// Match DomainAllowed's case-sensitive dotted ancestors, not the search
+// filter. These are configured offers, never a claim about live access.
+function broaderDomains(domain) {
+    const names = [];
+    for (let end = domain.lastIndexOf('.'); end > 0; end = domain.lastIndexOf('.', end - 1)) {
+        names.push(domain.slice(0, end));
+    }
+    if (domain !== '*') names.push('*');
+    return names;
+}
+
+function broaderRules(domain, rules) {
+    return broaderDomains(domain).filter(name => fedPermissionIsEnabled(rules[name])).map(name =>
+        (name === '*' ? 'All topics' : name) + (rules[name].copy ? ' (Read + Copy)' : ' (Read)'));
+}
+
+// Compare configured coverage, not delivery or the visibility of any one
+// memory. Use the whole catalog, even when the user filtered the table.
+function additionalSharing(rows, before, after, copies = false) {
+    const level = rule => rule?.copy ? 2 : rule?.read ? 1 : 0;
+    const extra = [];
+    for (const { domain } of rows) {
+        let previous = level(before[domain]);
+        const direct = level(after[domain]);
+        if (direct === 2 || previous === 2) continue;
+        let next = direct;
+        let via;
+        for (const parent of broaderDomains(domain)) {
+            previous = Math.max(previous, level(before[parent]));
+            if (level(after[parent]) > next) {
+                next = level(after[parent]);
+                via = parent;
+            }
+        }
+        if (via && next > previous) {
+            const action = copies ? 'Save here' : next === 2 ? 'Read + Copy' : 'Read';
+            extra.push(`${domain} · ${action} through ${via}`);
+        }
+    }
+    return extra;
+}
+
+function additionalSummary(extra) {
+    return `${extra.length} additional ${extra.length === 1 ? 'topic' : 'topics'} covered by broader choices`;
+}
+
+function additionalNotice(extra) {
+    return extra.length ? '\n\n' + additionalSummary(extra) + ':\n' + extra.join('\n') : '';
+}
+
+function copyRules(values) {
+    return Object.fromEntries(values.map(d => [d, { copy: true }]));
+}
+
+// Compare the whole draft, including edits hidden by a filter or render limit.
+function SharingChanges({ before, after, copies = false, discard, busy, extra = [], comparison = false }) {
+    const [limit, setLimit] = useState(10);
+    const asRules = values => copies ? copyRules(values) : values;
+    const saved = asRules(before);
+    const draft = asRules(after);
+    const domains = [...Object.keys(saved), ...Object.keys(draft)];
+    const label = (snapshot, domain) => {
+        if (comparison && !snapshot[domain]?.copy && !snapshot[domain]?.read) return 'No direct rule';
+        if (copies) return snapshot[domain]?.copy ? 'Save here' : 'Off';
+        return snapshot[domain]?.copy ? 'Read + Copy' : snapshot[domain]?.read ? 'Read' : 'Off';
+    };
+    const changed = [...new Set(domains)].filter(d => label(saved, d) !== label(draft, d)).sort();
+    // Walk each retained rule once, even when a large batch is cleared.
+    const overlaps = new Map();
+    {
+        const narrowed = new Set(changed.filter(d =>
+            (saved[d]?.read && !draft[d]?.read) || (saved[d]?.copy && !draft[d]?.copy)));
+        const children = new Map();
+        if (narrowed.size) {
+            for (const [name, rule] of Object.entries(draft)) {
+                if (!fedPermissionIsEnabled(rule)) continue;
+                for (const parent of broaderDomains(name)) {
+                    if (!narrowed.has(parent)) continue;
+                    if (!children.has(parent)) children.set(parent, []);
+                    children.get(parent).push(name);
+                }
+            }
+        }
+        for (const domain of changed) {
+            const parents = copies ? broaderDomains(domain).filter(d => draft[d]?.copy) : broaderRules(domain, draft);
+            const notes = [];
+            if (parents.length) notes.push((copies ? 'Save here still covers this topic through: ' : comparison ? 'Broader rules still apply: ' : 'Broader rules after saving: ') + parents.join(', '));
+            const below = children.get(domain);
+            if (below) notes.push((copies ? 'Save here remains selected for: ' : 'Separate rules remain for: ') + below.join(', '));
+            if (notes.length) overlaps.set(domain, notes.join(' · '));
+        }
+        // Put removals with other routes to the same topics first.
+        const priority = d => !overlaps.has(d) ? 2 : narrowed.has(d) ? 0 : 1;
+        changed.sort((a, b) => priority(a) - priority(b));
+    }
+    const heading = copies ? 'Changes to saved copy choices' : 'Changes to saved sharing rules';
+    return html`<section class="fed-changes" aria-label=${comparison ? heading : 'Unsaved changes'}>
+        ${comparison && html`<strong role="status">${heading} (${changed.length})</strong>
+            <p>Previously saved → Saved at reload. Your discarded edits are not included.
+                ${copies ? 'Stopping copies leaves previously saved memories here.' : 'Other rules, shared agents and groups may still allow access.'}</p>`}
+        ${!comparison && html`
+        <div><strong role="status">${changed.length} ${changed.length === 1 ? 'change' : 'changes'} to save
+                ${overlaps.size > 0 && ` · ${overlaps.size} with overlapping rules`}</strong>
+            <button class="btn" disabled=${busy} onClick=${event => {
+                event.currentTarget.closest('.fed-memory-settings').querySelector('[aria-selected="true"]').focus();
+                discard();
+            }}>Discard changes</button>
+        </div>`}
+        ${!comparison && !copies && html`<p>Only the rules listed here change. Check shared agents and groups separately. Copies already saved can remain.</p>`}
+        ${extra.length > 0 && html`<div class="fed-extra-scope">
+            <strong>${additionalSummary(extra)}</strong>
+            <span>${copies ? 'Save here includes these topics whenever Copy is offered.' : 'These rules include topics hidden by filters.'} To narrow your choice, clear the broader box and pick individual topics.</span>
+            <ol>${extra.slice(0, limit).map(line => html`<li key=${line}>${line}</li>`)}</ol>
+        </div>`}
+        <ul>${changed.slice(0, limit).map(d => {
+            const note = overlaps.get(d);
+            return html`<li key=${d}><strong>${d === '*' ? 'All topics (*)' : d}</strong>
+                <span>${label(saved, d)} → ${label(draft, d)}</span>
+                ${note && html`<span class="fed-rule-note">${note}</span>`}</li>`;
+        })}</ul>
+        ${limit < Math.max(changed.length, extra.length) && html`<button class="btn" onClick=${() => setLimit(limit + 10)}>Show more changes</button>`}
+    </section>`;
+}
+
+function TopicSharingCheck({ peerName, initialTopic, expanded, saved, draft, remote, paused, outdated,
+    subscribeSaved, subscribeDraft, copiesOutdated, syncKnown }) {
+    const [value, setValue] = useState(initialTopic || '');
+    const topic = value.trim();
+    const valid = topic && !topic.includes('*') && topic.split('.').every(part => part.trim());
+    const names = valid ? [topic, ...broaderDomains(topic)] : [];
+    const label = name => name === '*' ? 'All topics' : name;
+    const describe = rules => {
+        if (!rules) return 'Offers not verified';
+        const matches = names.filter(name => fedPermissionIsEnabled(rules[name]));
+        return matches.map(name => label(name) + (rules[name].copy ? ' (Read + Copy)' : ' (Read)')).join(', ')
+            || 'No matching topic rule';
+    };
+    const choice = selections => {
+        if (!syncKnown) return 'Choices not verified';
+        const matches = names.filter(name => selections.includes(name));
+        if (!matches.length) return 'Not selected';
+        const reason = !remote ? ' · Copy offer not verified'
+            : !names.some(name => remote[name]?.copy) ? ' · Copy not offered' : '';
+        return 'Selected through ' + matches.map(label).join(', ') + reason;
+    };
+    const before = describe(saved), after = describe(draft);
+    const kept = choice(subscribeSaved), proposed = choice(subscribeDraft);
+    return html`<details class="fed-topic-check" open=${expanded}>
+        <summary>Check one topic</summary>
+        <p>Try a topic before you share it. Capital letters matter. This check won’t change sharing.
+            <${HelpTip} label="How broader topics work" text="If you share finance, you also share finance.payroll and future topics under finance. To leave payroll out, remove the finance rule and select only the topics you want to share." /></p>
+        <label>Exact topic name<input class="input" placeholder="finance.payroll" value=${value}
+            autocomplete="off" autocapitalize="off" spellcheck="false"
+            onInput=${e => setValue(e.currentTarget.value)} /></label>
+        <div role="status" aria-atomic="true">
+            ${topic && (!valid ? 'Enter one topic, such as finance.payroll, without a star or empty parts.' : html`
+                ${paused && html`<p><strong>Sharing paused.</strong> Saved choices can apply again when sharing resumes.</p>`}
+                <div class="fed-access-lanes">
+                    <div><strong>What you offer ${peerName}</strong>
+                        ${outdated ? 'Sharing changed. Reload your rules to compare.' : html`
+                            <span>Saved: ${before}</span>
+                            ${before !== after && html`<span>After saving: ${after}</span>`}`}
+                    </div>
+                    <div><strong>What ${peerName} offers you</strong>
+                        <span>${describe(remote)}</span>
+                        ${copiesOutdated ? 'Copy choices changed. Reload them to compare.' : html`
+                            <span>Save here: ${kept}</span>
+                            ${kept !== proposed && html`<span>After saving choices: ${proposed}</span>`}`}
+                    </div>
+                </div>
+                <p>Any matching Copy offer includes this topic, even if a more specific rule says Read. Saving a copy also requires the receiving network to choose it. The original stays with its owner.</p>
+                <p>These are the last reported topic rules. Sharing through an agent can also allow reading. Individual memories and readers may have further limits.</p>
+            `)}
+        </div>
+    </details>`;
+}
+
 // FedPermissionsPanel keeps identity/trust separate from ongoing authorization.
 // Each node edits only its own grants and observes the peer's grants read-only.
-function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, localName }) {
+function FedPermissionsPanel({ conn, agentReview, pauseReceipt, reviewTopic, incomingReview, connectionStatus, onRevoke, revokeBusy, localName, onVisibility }) {
     const chain = conn.remote_chain_id;
     const peerName = conn.peer_name || 'Other SAGE';
     const automaticNodeMessaging = connectionStatus ? (connectionStatus.capabilities || []).includes('federated-node-messaging-v1') : null;
@@ -16992,6 +18508,16 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const roleKnown = conn.local_role === 'host' || conn.local_role === 'guest';
     const relationshipRole = localIsHost ? 'This SAGE created the original connection code' : (conn.local_role === 'guest' ? `${peerName} created the original connection code` : 'This older direct relationship needs its role restored');
     const [catalog, setCatalog] = useState(null);
+    const [sharingVersion, setSharingVersion] = useState('');
+    useEffect(() => {
+        if (pauseReceipt?.remote_chain_id !== chain || !reviewVersion(pauseReceipt.sharing_version)) return;
+        setSharingVersion(current => current && current === pauseReceipt.opposite_pause_version
+            ? pauseReceipt.sharing_version : current);
+    }, [pauseReceipt, chain]);
+    const [outdated, setOutdated] = useState(false);
+    const reloadSharing = useRef(null);
+    const [previousSharing, setPreviousSharing] = useState(null);
+    const [previousCopies, setPreviousCopies] = useState(null);
     const [saved, setSaved] = useState(null);
     const [draft, setDraft] = useState(null);
     const [remote, setRemote] = useState({});
@@ -17008,18 +18534,26 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 	const [pipeContactPolicyBlock, setPipeContactPolicyBlock] = useState(null);
 	const [localAgentDirectory, setLocalAgentDirectory] = useState(null);
 	const [localAgentDirectoryErr, setLocalAgentDirectoryErr] = useState('');
-	const [selectedLocalAgentID, setSelectedLocalAgentID] = useState('');
-	const [agentExports, setAgentExports] = useState({});
+	const [exportLevel, setExportLevel] = useState(0);
+    const settingsRef = useRef(null);
+    const [selectedLocalAgentID, setSelectedLocalAgentID] = useState('');
+	const [agentExports, setAgentExports] = useState(null);
+	const loadOwnerRules = rules => {
+		if (rules?.remote_chain_id === chain && Array.isArray(rules.exports) &&
+			rules.exports.every(item => item?.remote_chain_id === chain && item.local_agent_id &&
+				Number.isSafeInteger(item.revision) && item.revision > 0)) {
+			setAgentExports(Object.fromEntries(rules.exports.map(item => [item.local_agent_id, item])));
+		} else {
+			setAgentExports(null);
+			return false;
+		}
+		return true;
+	};
 	const [agentExposure, setAgentExposure] = useState(null);
 	const [exposureAgents, setExposureAgents] = useState(null);
 	const [exposureBusy, setExposureBusy] = useState(false);
 	const [exposureErr, setExposureErr] = useState('');
 	const exposureMutationRef = useRef(false);
-	const [readerRestrictions, setReaderRestrictions] = useState({});
-	const [selectedReaderID, setSelectedReaderID] = useState('');
-	const [readerDenyAll, setReaderDenyAll] = useState(false);
-	const [readerDeniedDomains, setReaderDeniedDomains] = useState('');
-	const [readerRestrictionBusy, setReaderRestrictionBusy] = useState(false);
 	const [pipeContactLookupBusy, setPipeContactLookupBusy] = useState(false);
 	const [pipeContactLookupStatus, setPipeContactLookupStatus] = useState('');
 	const pinnedLocalAgentIDsRef = useRef(new Set());
@@ -17028,10 +18562,31 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 	const [copiedContact, setCopiedContact] = useState('');
     const [subscribeSaved, setSubscribeSaved] = useState([]);
     const [subscribeDraft, setSubscribeDraft] = useState([]);
-    const [syncKnown, setSyncKnown] = useState(false);
+    // null: unavailable; empty string: saved choices visible on an older SAGE.
+    const [copyVersion, setCopyVersion] = useState(null);
+    const [copiesOutdated, setCopiesOutdated] = useState(false);
+    const reloadCopies = useRef(null);
+    const syncKnown = copyVersion !== null;
+    const reviewVersion = value => typeof value === 'string' && value.trim() ? value : '';
+    function adoptCopies(response, expected) {
+        const rows = response?.subscribe_domains === null && expected ? [] : response?.subscribe_domains;
+        const domains = normalizeFedDomainList(rows);
+        const version = reviewVersion(response?.subscription_version);
+        if (response?.remote_chain_id !== chain || (expected && !version) || !Array.isArray(rows) || rows.length !== domains.length ||
+            rows.some(d => typeof d !== 'string' || d.trim() !== d) ||
+            (expected && JSON.stringify(domains) !== JSON.stringify(expected))) {
+            throw new Error('Could not confirm the saved copy choices. Reopen this connection to check before retrying.');
+        }
+        setPreviousCopies(null);
+        setCopyVersion(version);
+        setSubscribeSaved(domains); setSubscribeDraft(domains);
+        setCopiesOutdated(false);
+    }
     const [syncStatus, setSyncStatus] = useState(null);
     const [filter, setFilter] = useState('');
-    const [directionView, setDirectionView] = useState('outgoing');
+    const initialDirection = incomingReview ? 'incoming' : 'outgoing';
+    const [directionView, setDirectionView] = useState(initialDirection);
+    const [topicOnly, setTopicOnly] = useState(!!reviewTopic);
     const [localRowLimit, setLocalRowLimit] = useState(fedPermissionRenderBatch);
     const [remoteRowLimit, setRemoteRowLimit] = useState(fedPermissionRenderBatch);
     const [busy, setBusy] = useState(false);
@@ -17048,7 +18603,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         setSyncErr('');
         setSyncSaveErr('');
         const load = async () => {
-			const [catalogResult, permissionsResult, syncResult, syncStatusResult, pipeContactsResult, agentsResult, exportsResult, restrictionsResult, exposureResult] = await Promise.allSettled([
+			const [catalogResult, permissionsResult, syncResult, syncStatusResult, pipeContactsResult, agentsResult, exportsResult, exposureResult] = await Promise.allSettled([
                 fedShareableDomains(),
                 fedPermissionsGet(chain, false),
                 fedSyncGet(chain),
@@ -17056,7 +18611,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 				fedPipeContactsGet(chain, false),
 				fetchAgents(),
 				fedAgentExportsGet(chain),
-				fedReaderRestrictionsGet(chain),
 				fedAgentExposureGet(chain),
             ]);
             if (!live) return;
@@ -17069,6 +18623,8 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             if (permissionsResult.status === 'fulfilled') {
                 const p = permissionsResult.value || {};
                 const local = normalizeFedPermissionList(p.local_permissions);
+                setSharingVersion(reviewVersion(p.sharing_version));
+                setPreviousSharing(null);
                 setSaved(local); setDraft(local);
                 if (p.remote_known === true) {
                     setRemote(normalizeFedPermissionList(p.remote_permissions));
@@ -17083,12 +18639,12 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 setSaved(null); setDraft(null);
                 errors.push(`permissions: ${permissionsResult.reason && permissionsResult.reason.message ? permissionsResult.reason.message : permissionsResult.reason}`);
             }
-            if (syncResult.status === 'fulfilled') {
-                const domains = normalizeFedDomainList(syncResult.value && syncResult.value.subscribe_domains);
-                setSubscribeSaved(domains); setSubscribeDraft(domains); setSyncKnown(true);
-            } else {
-                setSubscribeSaved([]); setSubscribeDraft([]); setSyncKnown(false);
-                setSyncErr(`Couldn't load copy choices: ${syncResult.reason && syncResult.reason.message ? syncResult.reason.message : syncResult.reason}`);
+            try {
+                if (syncResult.status !== 'fulfilled') throw syncResult.reason;
+                adoptCopies(syncResult.value);
+            } catch (e) {
+                setSubscribeSaved([]); setSubscribeDraft([]); setCopyVersion(null);
+                setSyncErr(`Couldn't load copy choices: ${e?.message || e}`);
             }
             if (syncStatusResult.status === 'fulfilled') setSyncStatus(syncStatusResult.value || {});
             else setSyncStatus(null);
@@ -17115,26 +18671,14 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 				setLocalAgentDirectory([]);
 				setLocalAgentDirectoryErr('Could not load friendly agent names. Refresh this connection to try again.');
 			}
-			if (exportsResult.status === 'fulfilled') {
-				const next = {};
-				for (const item of (exportsResult.value && exportsResult.value.exports || [])) {
-					if (item && item.local_agent_id) next[item.local_agent_id] = item;
-				}
-				setAgentExports(next);
-			} else errors.push('agent exports: unavailable');
-			if (restrictionsResult.status === 'fulfilled') {
-				const next = {};
-				for (const item of (restrictionsResult.value && restrictionsResult.value.restrictions || [])) {
-					if (item && item.local_agent_id) next[item.local_agent_id] = item;
-				}
-				setReaderRestrictions(next);
-			} else errors.push('reader restrictions: unavailable');
+			const rules = exportsResult.status === 'fulfilled' ? exportsResult.value : null;
+			loadOwnerRules(rules);
 			if (exposureResult.status === 'fulfilled') {
 				const result = exposureResult.value || {};
-				const next = normalizeFedAgentExposure(result.exposure);
+				const next = normalizeFedAgentExposure(result, chain);
 				setAgentExposure(next);
 				setExposureAgents(Array.isArray(result.agents) ? result.agents : null);
-				setExposureErr(Array.isArray(result.agents) ? '' : 'Update this SAGE to load eligible agents for visibility controls.');
+				setExposureErr(next && Array.isArray(result.agents) ? '' : 'Could not verify agent visibility. Refresh this connection.');
 			} else {
 				setAgentExposure(null); setExposureAgents(null);
 				setExposureErr('Agent visibility could not be loaded. Refresh this connection and try again.');
@@ -17147,7 +18691,7 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 
     useEffect(() => { setLocalRowLimit(fedPermissionRenderBatch); }, [chain]);
     useEffect(() => { setRemoteRowLimit(fedPermissionRenderBatch); }, [chain]);
-    useEffect(() => { setDirectionView('outgoing'); }, [chain]);
+    useEffect(() => { setDirectionView(initialDirection); }, [chain, initialDirection]);
 
     // The parent runs the one live reachability probe for this connection.
     // Consume that authenticated response here so opening the panel never
@@ -17257,16 +18801,18 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         ...Object.keys(draft),
     ])).sort((a, b) => a.localeCompare(b)).map(domain => {
         const meta = catalog[domain];
-        return { domain, meta, canShare: !!meta && meta.can_share !== false };
+        return { domain, meta, canShare: domain !== '*' && !!meta && meta.can_share !== false };
     });
-    const visibleRows = localRows.filter(row => fedDomainMatchesFilter(row.domain, filter));
+    const parents = topicOnly ? new Set(broaderDomains(reviewTopic)) : null;
+    const visibleRows = localRows.filter(row => topicOnly
+        ? row.domain === reviewTopic || (parents.has(row.domain) && fedPermissionIsEnabled(saved[row.domain]))
+        : fedDomainMatchesFilter(row.domain, filter));
     // Group by the persisted snapshot rather than the draft so a row does not
     // jump away while someone is checking or clearing its controls. The row
     // moves after Save confirms the new sharing state.
     const visibleSharedRows = visibleRows.filter(row => fedPermissionIsEnabled(saved[row.domain]));
     const visibleUnsharedRows = visibleRows.filter(row => !fedPermissionIsEnabled(saved[row.domain]));
-    // Render a bounded prefix while retaining the complete filtered set for
-    // bulk actions. Already-shared (including stale/revoke-only) rows stay
+    // Already-shared (including stale/revoke-only) rows stay
     // ahead of unshared rows so an existing grant is never hidden merely by a
     // large local inventory.
     const renderedSharedRows = visibleSharedRows.slice(0, localRowLimit);
@@ -17276,23 +18822,45 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
     const hiddenLocalRowCount = Math.max(0, visibleRows.length - renderedLocalCount);
     // Keep stale subscriptions visible so the receiver can always turn them
     // off even after the source withdraws its Copy grant.
+    const incomingOffer = domain => {
+        const rules = [domain, ...broaderDomains(domain)];
+        return {
+            read: rules.some(d => remote[d]?.read),
+            copy: rules.some(d => remote[d]?.copy),
+        };
+    };
+    const narrowerOffers = new Set();
+    for (const [domain, rule] of Object.entries(remote)) {
+        if (rule.copy) for (const parent of broaderDomains(domain)) narrowerOffers.add(parent);
+    }
+    const selectedCopies = new Set(subscribeDraft);
     const remoteRows = Array.from(new Set([
         ...Object.keys(remote),
+        ...subscribeSaved,
         ...subscribeDraft,
     ])).sort((a, b) => a.localeCompare(b)).map(domain => [
         domain,
-        remote[domain] || { read: false, write: false, copy: false },
+        incomingOffer(domain),
     ]);
     // A retained subscription remains actionable even if the source withdrew
-    // Copy, so selected rows lead the bounded remote window.
+    // Copy. Keep saved rows in place until Save confirms the removal.
+    const retained = new Set(subscribeSaved);
     const orderedRemoteRows = [
-        ...remoteRows.filter(([domain]) => subscribeDraft.includes(domain)),
-        ...remoteRows.filter(([domain]) => !subscribeDraft.includes(domain)),
+        ...remoteRows.filter(([domain]) => retained.has(domain)),
+        ...remoteRows.filter(([domain]) => !retained.has(domain)),
     ];
+    if (incomingReview && reviewTopic) {
+        const relevant = new Set([reviewTopic, ...broaderDomains(reviewTopic)]);
+        orderedRemoteRows.sort(([a], [b]) => Number(relevant.has(b)) - Number(relevant.has(a)));
+    }
     const renderedRemoteRows = orderedRemoteRows.slice(0, remoteRowLimit);
     const hiddenRemoteRowCount = Math.max(0, orderedRemoteRows.length - renderedRemoteRows.length);
     const dirty = !fedPermissionMapsEqual(saved, draft);
+    const extra = dirty ? additionalSharing(localRows, saved, draft) : [];
     const subscribeDirty = JSON.stringify(subscribeSaved) !== JSON.stringify(subscribeDraft);
+    const extraCopies = subscribeDirty ? additionalSharing(
+        remoteRows.map(([domain]) => ({ domain })), copyRules(subscribeSaved), copyRules(subscribeDraft), true
+    ) : [];
 	const peerAgentCompatibility = federationPeerAgentCompatibility(connectionStatus);
 
     const togglePermission = (row, field) => {
@@ -17311,31 +18879,59 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         });
     };
 
-    // Bulk operations are deliberately scoped to visibleRows, so filtering for
-    // "tii*" and clicking Allow copy cannot touch unrelated domains.
-    const allowVisible = (field) => {
-        if (field === 'write') return;
-        setDraft(current => {
-            const next = { ...current };
-            visibleRows.forEach(row => {
-                if (!row.canShare) return;
-                const permission = { ...(next[row.domain] || { read: false, write: false, copy: false }), [field]: true };
-                if (field === 'copy') permission.read = true;
-                next[row.domain] = permission;
-            });
-            return next;
-        });
+    const bulkHint = hiddenLocalRowCount > 0
+        ? 'Show all matches or narrow the list before changing several domains.'
+        : visibleRows.length === localRows.length
+            ? 'Filter to a smaller set to allow access in bulk, or choose domains individually.'
+            : '';
+    const targets = {
+        read: visibleRows.filter(row => row.canShare && !draft[row.domain]?.read),
+        copy: visibleRows.filter(row => row.canShare && !draft[row.domain]?.copy),
+        clear: visibleRows.filter(row => fedPermissionIsEnabled(draft[row.domain])),
     };
-    const clearVisible = () => {
+    const bulkDisabled = action => !sharingVersion || refreshing || busy || !targets[action].length ||
+        (action === 'clear' ? hiddenLocalRowCount > 0 : !!bulkHint);
+    const applyBulk = action => {
+        if (bulkDisabled(action)) return;
         setDraft(current => {
             const next = { ...current };
-            visibleRows.forEach(row => { next[row.domain] = { read: false, write: false, copy: false }; });
+            for (const { domain } of targets[action]) {
+                next[domain] = { read: action !== 'clear', write: false, copy: action === 'copy' };
+            }
             return next;
         });
     };
 
+    async function reloadOutgoing() {
+        setBusy(true);
+        try {
+            const latest = await fedPermissionsGet(chain, false);
+            if (latest?.remote_chain_id !== chain || !reviewVersion(latest.sharing_version) || !Array.isArray(latest.local_permissions)) {
+                throw Error('Could not verify the latest sharing rules. Try reloading again.');
+            }
+            const local = normalizeFedPermissionList(latest.local_permissions);
+            setSaved(local); setDraft(local);
+            setPreviousSharing(saved);
+            setSharingVersion(latest.sharing_version);
+            setAlignmentPending(latest.copy_alignment_pending === true);
+            setOutdated(false); setErr('');
+            setFilter(''); setLocalRowLimit(fedPermissionRenderBatch);
+            settingsRef.current?.querySelector('[aria-selected="true"]')?.focus();
+            showToast('Latest sharing rules loaded. Review them before making changes.', 'success');
+        } catch (e) { setErr(String(e.message || e)); }
+        finally { setBusy(false); }
+    }
+
     const save = async () => {
+        if (outdated || !sharingVersion || refreshing) return;
         if (pipeContactMutationRef.current || pipeContactLookupBusy) return;
+        const expanded = fedPermissionSnapshot(draft).filter(p =>
+            !saved[p.domain]?.read || (p.copy && !saved[p.domain]?.copy));
+        if (expanded.length && !await showConfirmation(
+            `${peerName} (${chain}) can choose which of its agents may read these topics. This includes everything grouped under them, now and in the future:\n\n${expanded.map(p => p.domain + (p.copy ? ' · Read + Copy' : ' · Read')).join('\n')}${additionalNotice(extra)}\n\nYou are sharing with a network, not one person. Hiding an agent does not hide these topics. ${expanded.some(p => p.copy) ? 'If they choose Save here for a Copy offer, they can keep and back up those copies even after you stop sharing.' : 'Read lets them look up memories without saving a copy to their SAGE.'}`,
+            { title: 'Extend network access?', confirmLabel: 'Grant access',
+              acknowledgement: extra.length ? 'Include the additional topics listed above' : '' }
+        )) return;
         const enabledWorkRequests = localPipeContacts && Array.isArray(localPipeContacts.contacts)
             ? localPipeContacts.contacts.filter(contact => contact && contact.accepting === true).length
             : 0;
@@ -17350,15 +18946,19 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         setBusy(true); setErr('');
 		try {
 			const permissions = fedPermissionSnapshot(draft);
-			const response = await fedPermissionsSet(chain, permissions);
+			const response = await fedPermissionsSet(chain, permissions, sharingVersion).catch(error => {
+                if (error.status === 409 && error.data?.copy_alignment_pending === true) return error.data;
+                throw error;
+            });
 			const warnings = Array.isArray(response.warnings)
 				? response.warnings.map(value => String(value || '').trim()).filter(Boolean)
 				: [];
-            const nextLocal = normalizeFedPermissionList(
-                Array.isArray(response.local_permissions) ? response.local_permissions : permissions
-            );
+            const nextLocal = confirmedSharing(response, chain, draft);
+            if (!reviewVersion(response.sharing_version)) throw Error('Could not confirm the saved permissions. Reopen this connection to check before retrying.');
+            setSharingVersion(response.sharing_version);
+            setPreviousSharing(null);
             setSaved(nextLocal); setDraft(nextLocal);
-            setAlignmentPending(false);
+            setAlignmentPending(response.copy_alignment_pending === true);
             if (Array.isArray(response.remote_permissions)) setRemote(normalizeFedPermissionList(response.remote_permissions));
             if (Object.prototype.hasOwnProperty.call(response, 'remote_known')) setRemoteKnown(response.remote_known === true);
             if (Object.prototype.hasOwnProperty.call(response, 'remote_paused')) setRemotePaused(response.remote_paused === true);
@@ -17391,38 +18991,64 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 					}
                 }
             }
-			if (warnings.length > 0) {
+			if (response.copy_alignment_pending === true) {
+                setErr('Sharing rules saved. Retry copy delivery to finish applying them.');
+            } else if (warnings.length > 0) {
 				setErr(`Permissions were saved, but SAGE is still cleaning up: ${warnings.join('; ')}`);
 				showToast(`Permissions saved for ${peerName}, with cleanup still in progress`, 'warning', 10000);
 			} else {
 				showToast(`Permissions updated for ${peerName}`, 'success');
 			}
-        } catch (e) { setErr(String(e.message || e)); }
+        } catch (e) {
+            if (e.status === 412 || e.status === 428) {
+                setOutdated(true);
+                requestAnimationFrame(() => reloadSharing.current?.focus());
+            } else setErr(String(e.message || e));
+        }
         setBusy(false);
     };
 
     const toggleSubscription = (domain, copyOffered) => {
         setSubscribeDraft(current => {
             const subscribed = current.includes(domain);
-            if (!subscribed && !copyOffered) return current;
+            if (!subscribed && !copyOffered && !retained.has(domain)) return current;
             return normalizeFedDomainList(subscribed
                 ? current.filter(item => item !== domain)
                 : [...current, domain]);
         });
     };
 
-    const saveSubscriptions = async () => {
+    async function reloadIncoming() {
         setSyncBusy(true); setSyncSaveErr('');
         try {
-            const response = await fedSyncSet(chain, subscribeDraft);
-            const savedDomains = normalizeFedDomainList(
-                response && Array.isArray(response.subscribe_domains)
-                    ? response.subscribe_domains
-                    : subscribeDraft
-            );
-            setSubscribeSaved(savedDomains); setSubscribeDraft(savedDomains); setSyncKnown(true);
-            showToast(`Local copy choices updated for ${peerName}`, 'success');
+            adoptCopies(await fedSyncGet(chain));
+            setPreviousCopies(subscribeSaved);
+            setSyncErr('');
+            settingsRef.current?.querySelector('[aria-selected="true"]')?.focus();
+            showToast('Latest copy choices loaded. Review them before making changes.', 'success');
         } catch (e) { setSyncSaveErr(String(e.message || e)); }
+        finally { setSyncBusy(false); }
+    }
+
+    const saveSubscriptions = async () => {
+        if (copySaveDisabled) return;
+        const additions = subscribeDraft.filter(d => !retained.has(d));
+        if (additions.length && !await showConfirmation(
+            `Source: ${peerName} (${chain})\n\n${additions.join('\n')}${additionalNotice(extraCopies)}\n\nYou’ll also receive copies for topics grouped under these, now or later, whenever ${peerName} offers Copy.\n\n${peerName} owns the originals. Your backups can include copies saved here. Stopping sync won’t erase saved copies or earlier backups.`,
+            { title: 'Keep copies on this SAGE?', confirmLabel: 'Start sync',
+              acknowledgement: extraCopies.length ? 'Include the additional topics listed above' : '' }
+        )) return;
+        setSyncBusy(true); setSyncSaveErr('');
+        try {
+            const response = await fedSyncSet(chain, subscribeDraft, copyVersion);
+            adoptCopies(response, subscribeDraft);
+            showToast(`Local copy choices updated for ${peerName}`, 'success');
+        } catch (e) {
+            if (e.status === 412 || e.status === 428) {
+                setCopiesOutdated(true);
+                requestAnimationFrame(() => reloadCopies.current?.focus());
+            } else setSyncSaveErr(String(e.message || e));
+        }
         setSyncBusy(false);
     };
 
@@ -17465,9 +19091,6 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		}
 	};
 
-	// Agent discovery is a live switch, not a draft: every change commits
-	// under the revision-bound connection policy the moment it is made, so
-	// there is no Save button to hunt for and no "Saved" state to decode.
 	// The complete roster comes from the exposure endpoint's consensus eligibility
 	// checks. General registry rows and exposure-filtered pages are not sufficient.
 	const applyAgentExposure = async (mode, agentIDs) => {
@@ -17477,13 +19100,22 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		const ids = canonicalMode === 'selected' ? Array.from(new Set(agentIDs)).slice().sort() : [];
 		setExposureBusy(true); setExposureErr('');
 		try {
-			const response = await fedAgentExposureSet(chain, {
+			if (canonicalMode === 'all' && !await showConfirmation(
+                `${peerName} (${chain}) will be able to find every eligible agent, including agents added later. For a fixed list, cancel and select individual agents instead. This does not grant memory access.`,
+                { title: 'Include future agents?', confirmLabel: 'Show current and future agents' }
+            )) return;
+            const response = await fedAgentExposureSet(chain, {
 				mode: canonicalMode,
 				agent_ids: ids,
 				expected_revision: Number(agentExposure.revision || 0),
 			});
-			const next = normalizeFedAgentExposure(response && response.exposure);
+			const next = normalizeFedAgentExposure(response, chain);
+            if (!next || next.binding !== agentExposure.binding || next.mode !== canonicalMode || next.revision <= agentExposure.revision ||
+                JSON.stringify(next.agent_ids) !== JSON.stringify(ids)) {
+                throw new Error('Could not verify saved visibility. Refresh this connection.');
+            }
 			setAgentExposure(next);
+            onVisibility?.(next);
 			showToast(`Agent visibility saved for ${peerName}`, 'success');
 			return true;
 		} catch (e) {
@@ -17501,20 +19133,31 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		try {
 			const response = await fedAgentExposureGet(chain);
 			if (!Array.isArray(response.agents)) throw new Error('Update this SAGE to load eligible agents for visibility controls.');
-			setAgentExposure(normalizeFedAgentExposure(response.exposure));
+			const next = normalizeFedAgentExposure(response, chain);
+            if (!next || (agentExposure && (next.revision < agentExposure.revision ||
+                next.binding !== agentExposure.binding))) {
+                throw new Error('Could not verify this connection. Close and reopen its settings.');
+            }
+            setAgentExposure(next);
+            onVisibility?.(next);
 			setExposureAgents(response.agents);
 			setExposureErr('');
+            return next;
 		} catch (e) { setExposureErr(String(e.message || e)); }
 		finally { exposureMutationRef.current = false; setExposureBusy(false); }
 	};
 
 	const removeLocalAgentExport = async contact => {
-		const currentExport = contact && agentExports[contact.agent_id];
-		if (!currentExport || currentExport.state !== 'active' || busy || pipeContactMutationRef.current) return;
+		const currentExport = agentExports?.[contact.agent_id];
+		if (currentExport?.state !== 'active' || busy || pipeContactLookupBusy || pipeContactMutationRef.current) return;
 		const label = contact.display_name || contact.handle || 'this agent';
+		const otherRules = fedPermissionSnapshot(saved);
+		const remaining = otherRules.length
+			? `\n\nSeparate topic rules last loaded for ${peerName} (unchanged):\n${otherRules.map(rule => `${rule.domain} · ${rule.copy ? 'Read and save copies' : 'Read only'}`).join('\n')}`
+			: '';
 		if (!await showConfirmation(
-			`Stop sharing ${label}’s owned memory with ${peerName}? This removes the Read access granted by this export.${automaticNodeMessaging ? ' Automatic discovery and messaging remain available.' : ' This older peer also relies on the export for this agent’s messaging route.'} Other explicit domain grants still apply.`,
-			{ title: 'Stop sharing owned memory?', confirmLabel: 'Stop sharing', tone: 'danger' }
+			`This stops ${peerName} (${chain}) from reading through ${label} (${contact.agent_id}) across all its topics. The network stays connected. ${automaticNodeMessaging ? 'Your agent visibility settings stay the same.' : 'This also removes the messaging address provided by this rule.'}\n\nOther rules may still allow access. Copies already saved will remain. Unsaved changes stay separate.${remaining}`,
+			{ title: 'Stop sharing through this agent?', confirmLabel: 'Stop sharing', tone: 'danger' }
 		)) return;
 		pipeContactMutationRef.current = true;
 		setPipeContactBusy(contact.agent_id); setPipeContactErr('');
@@ -17526,56 +19169,26 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 				domain_exclusions: Array.isArray(currentExport.domain_exclusions) ? currentExport.domain_exclusions : [],
 				expected_revision: Number(currentExport.revision || 0),
 			});
-			setAgentExports(current => ({ ...current, [contact.agent_id]: response.export }));
+			const stopped = response?.export;
+			if (response?.remote_chain_id !== chain || stopped?.remote_chain_id !== chain ||
+				stopped.local_agent_id !== contact.agent_id || stopped.state !== 'paused' ||
+				stopped.revision !== currentExport.revision + 1 ||
+				stopped.policy_epoch !== currentExport.policy_epoch || stopped.peer_agent_id !== currentExport.peer_agent_id ||
+				stopped.remote_ca_pin !== currentExport.remote_ca_pin)
+				throw Error('Could not confirm that sharing stopped. Choose Refresh agent rules to check the saved rule.');
+			pinnedLocalAgentGenerationRef.current += 1;
+			pinnedLocalAgentIDsRef.current.delete(contact.agent_id);
+			setAgentExports(current => ({ ...current, [contact.agent_id]: stopped }));
 			setLocalPipeContacts(current => current ? {
 				...current,
 				contacts: current.contacts.filter(item => item.agent_id !== contact.agent_id),
 			} : current);
-			showToast(`${label}’s memory export stopped`, 'success');
+			setPipeContactLookupStatus(`Stopped sharing through ${label} with ${peerName}. Other rules may still allow access.`);
 		} catch (e) {
 			setPipeContactErr(String(e.message || e));
 		} finally {
 			pipeContactMutationRef.current = false;
 			setPipeContactBusy('');
-		}
-	};
-
-	const chooseFederationReader = event => {
-		const agentID = String(event && event.target && event.target.value || '').trim().toLowerCase();
-		setSelectedReaderID(agentID);
-		const current = readerRestrictions[agentID];
-		setReaderDenyAll(current && current.state === 'active' && current.deny_all === true);
-		setReaderDeniedDomains(current && current.state === 'active' && Array.isArray(current.denied_domains)
-			? current.denied_domains.join(', ')
-			: '');
-	};
-
-	const saveFederationReaderRestriction = async () => {
-		if (!selectedReaderID || readerRestrictionBusy) return;
-		const current = readerRestrictions[selectedReaderID];
-		const deniedDomains = normalizeFedDomainList(readerDeniedDomains.split(',').map(item => item.trim()).filter(Boolean));
-		const restricted = readerDenyAll || deniedDomains.length > 0;
-		if (!restricted && !current) {
-			showToast('This agent already has the default federation Read access', 'success');
-			return;
-		}
-		setReaderRestrictionBusy(true); setErr('');
-		try {
-			const response = await fedReaderRestrictionSet(chain, {
-				agent_id: selectedReaderID,
-				state: restricted ? 'active' : 'revoked',
-				deny_all: restricted && readerDenyAll,
-				denied_domains: restricted ? deniedDomains : [],
-				expected_revision: Number(current && current.revision || 0),
-			});
-			if (response && response.restriction) {
-				setReaderRestrictions(previous => ({ ...previous, [selectedReaderID]: response.restriction }));
-			}
-			showToast(restricted ? 'Federation Read restriction saved' : 'Default federation Read restored', 'success');
-		} catch (e) {
-			setErr(String(e.message || e));
-		} finally {
-			setReaderRestrictionBusy(false);
 		}
 	};
 
@@ -17608,47 +19221,47 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 				setPipeContactLookupStatus('Agent access changed while SAGE was checking. Choose the agent again.');
 				return;
 			}
-			let targeted = normalizeFedPipeContactGrant(result && result.local_contacts);
+			if (result?.remote_chain_id !== chain || fedFriendlyLocalAgentLabel(currentAgent) !== fedFriendlyLocalAgentLabel(selectedAgent))
+				throw Error('The agent or connection changed. Choose the agent again.');
+			let targeted = normalizeFedPipeContactGrant(result.local_contacts);
 			if (!targeted.contacts.some(contact => contact.agent_id === agentID)) {
-				const ownedDomains = normalizeFedDomainList(result && result.agent_owned_shareable_domains);
-				if (ownedDomains.length === 0) {
-					setPipeContactLookupStatus('');
-					setPipeContactErr(`${selectedName} does not own a local domain that this connection can share.`);
-					return;
-				}
-				if (!await showConfirmation(
-					`Sharing ${selectedName} will add ${ownedDomains.length} owned ${ownedDomains.length === 1 ? 'domain' : 'domains'} to this connection.${dirty ? ' Your pending domain changes will be saved too.' : ''}`,
-					{ title: 'Share owned memory?', confirmLabel: 'Share memory', tone: 'primary' }
-				)) return;
-				setPipeContactLookupStatus(`Exporting ${selectedName}'s ${ownedDomains.length} owned ${ownedDomains.length === 1 ? 'domain' : 'domains'}…`);
-				if (dirty) {
-					const response = await fedPermissionsSet(chain, fedPermissionSnapshot(draft));
-					const updatedPermissions = normalizeFedPermissionList(
-						Array.isArray(response && response.local_permissions) ? response.local_permissions : draft
-					);
-					setSaved(updatedPermissions); setDraft(updatedPermissions);
-					setAlignmentPending(false);
-					if (Array.isArray(response && response.remote_permissions)) setRemote(normalizeFedPermissionList(response.remote_permissions));
-				}
+				const ownedDomains = result.agent_owned_shareable_domains;
+				if (!Array.isArray(ownedDomains) || !ownedDomains.length)
+					throw Error(`${selectedName} has no topics available to share.`);
+				if (!reviewVersion(result.owner_review) || ownedDomains.some(topic => typeof topic !== 'string' || !topic.trim() || topic === '*'))
+					throw Error('Could not verify which topics would be shared. Refresh the connection and try again.');
 				const currentExport = agentExports[agentID];
+				const exclusions = currentExport?.domain_exclusions ?? [];
+				const revision = currentExport?.revision ?? 0;
+				if (!Array.isArray(exclusions) || !Number.isSafeInteger(revision) || revision < 0 ||
+					(currentExport && (currentExport.remote_chain_id !== chain || currentExport.state !== 'paused' || !revision)))
+					throw Error('Could not verify the previous sharing rule. Refresh the connection and check again.');
+				const excluded = exclusions.length ? `\n\nExcluded from this rule:\n${exclusions.join('\n')}` : '';
+				if (!await showConfirmation(
+					`${peerName} (${chain}) chooses which of its agents can read these memories. This rule allows live reading up to ${classifications[exportLevel]}. It does not allow saving copies to their SAGE or changing your originals.\n\nTopics owned by ${selectedName} (${agentID}):\n${ownedDomains.join('\n')}${excluded}\n\nThis includes future memories and other topics this agent comes to own. The network will also see how to address messages to the agent. Other topic rules may allow more access. No other drafts will be saved.`,
+					{ title: 'Share with this network?', confirmLabel: 'Share memory',
+					  acknowledgement: `I understand this shares with ${peerName}, including future topics owned by ${selectedName}.` }
+				)) return;
 				const exportResponse = await fedAgentExportSet(chain, {
 					agent_id: agentID,
 					state: 'active',
-					max_classification: 4,
-					domain_exclusions: currentExport && Array.isArray(currentExport.domain_exclusions) ? currentExport.domain_exclusions : [],
-					expected_revision: Number(currentExport && currentExport.revision || 0),
+					max_classification: exportLevel,
+					domain_exclusions: exclusions,
+					expected_revision: revision,
+					owner_review: result.owner_review,
 				});
-				if (exportResponse && exportResponse.export) {
-					setAgentExports(current => ({ ...current, [agentID]: exportResponse.export }));
-				}
+				const saved = exportResponse?.export;
+				if (exportResponse?.remote_chain_id !== chain || saved?.remote_chain_id !== chain ||
+					saved.local_agent_id !== agentID || saved.revision !== revision + 1 || saved.state !== 'active' ||
+					saved.max_classification !== exportLevel ||
+					JSON.stringify(saved.domain_exclusions ?? []) !== JSON.stringify(exclusions))
+					throw Error('Could not confirm what was shared. Refresh this connection and check the saved rule before trying again.');
+				setAgentExports(current => ({ ...current, [agentID]: saved }));
 				result = await fedPipeContactsGet(chain, false, agentID);
-				targeted = normalizeFedPipeContactGrant(result && result.local_contacts);
-				if (!targeted.contacts.some(contact => contact.agent_id === agentID)) {
-					setPipeContactLookupStatus('');
-					setPipeContactErr(`${selectedName} was exported, but its contact did not become available. Refresh the connection and try again.`);
-					return;
-				}
-				showToast(`${selectedName} and ${ownedDomains.length} ${ownedDomains.length === 1 ? 'owned domain' : 'owned domains'} are now shared with ${peerName}`, 'success');
+				targeted = normalizeFedPipeContactGrant(result?.local_contacts);
+				if (result?.remote_chain_id !== chain || !targeted.contacts.some(contact => contact.agent_id === agentID))
+					throw Error(`The rule was saved, but access could not be confirmed. Refresh this connection to check ${selectedName}.`);
+				showToast(`Saved a rule for ${selectedName} with ${peerName}`, 'success');
 			}
 			// Accepted/recent contacts naturally enter the bounded base sample.
 			// Retain only a few newly selected out-of-sample contacts meanwhile,
@@ -17663,13 +19276,14 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			pinnedLocalAgentGenerationRef.current += 1;
 			setLocalPipeContacts(current => mergeFedPipeContactGrant(current, [{ agentID, grant: targeted }]));
 			setLocalPipeContactsKnown(true);
-			setPipeContactLookupStatus(`${selectedName}’s owned memory is now shared for live Read.${evictedSelection ? ' The oldest unenabled selection was hidden to keep background checks bounded.' : ''}`);
+			setPipeContactLookupStatus(`${selectedName}’s saved sharing rule allows live reading when sharing is on.${evictedSelection ? ' The oldest unenabled selection was hidden to keep background checks bounded.' : ''}`);
 		} catch (e) {
 			if (lookupGeneration !== pinnedLocalAgentGenerationRef.current) return;
 			setPipeContactLookupStatus('');
 			setPipeContactErr(String(e.message || e));
 		} finally {
 			setSelectedLocalAgentID('');
+			setExportLevel(0);
 			setPipeContactLookupBusy(false);
 		}
 	};
@@ -17691,8 +19305,19 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 		}
 	};
 
+	const refreshOwnerRules = async () => {
+		setRefreshing(true);
+		const rules = await fedAgentExportsGet(chain).catch(() => null);
+		const verified = loadOwnerRules(rules);
+		if (verified) setPipeContactErr('');
+		setPipeContactLookupStatus(verified ? 'Sharing rules for agents refreshed. Your other changes are still separate.' : '');
+		setRefreshing(false);
+	};
+
     const refresh = async () => {
         setRefreshing(true); setSyncErr(''); setSyncSaveErr('');
+		// Local rules can be rechecked even when the peer cannot answer.
+		const ownerRules = fedAgentExportsGet(chain).catch(() => null);
         try {
 			const pinnedAgentIDs = Array.from(pinnedLocalAgentIDsRef.current);
 			const pinnedGeneration = pinnedLocalAgentGenerationRef.current;
@@ -17711,15 +19336,14 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
             ]);
             setCatalog(fedCatalogMap(catalogResponse));
             setAlignmentPending(permissionResponse.copy_alignment_pending === true);
-            if (!subscribeDirty) {
-                const domains = normalizeFedDomainList(syncResponse && syncResponse.subscribe_domains);
-                setSubscribeSaved(domains); setSubscribeDraft(domains); setSyncKnown(true);
-            }
+            if (!subscribeDirty && !copiesOutdated && !syncBusy) adoptCopies(syncResponse);
             setSyncStatus(syncStatusResponse || {});
             // A manual refresh may adopt server-side local changes only when it
             // cannot discard edits made in this panel.
-            if (!dirty) {
+            if (!dirty && !outdated && !busy) {
+                setSharingVersion(reviewVersion(permissionResponse.sharing_version));
                 const local = normalizeFedPermissionList(permissionResponse.local_permissions);
+                setPreviousSharing(null);
                 setSaved(local); setDraft(local);
             }
 			const targeted = pinnedAgentIDs.flatMap((agentID, index) => {
@@ -17765,9 +19389,19 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 }
             }
         } catch (e) { setSyncErr(String(e.message || e)); }
+		loadOwnerRules(await ownerRules);
+		setPipeContactLookupStatus('');
         setRefreshing(false);
     };
-    const localAgentContacts = localPipeContacts && Array.isArray(localPipeContacts.contacts) ? localPipeContacts.contacts : [];
+	// The contact list is sampled and can omit agents without messaging access.
+	// A saved rule must still be visible and possible to stop.
+	const contactByID = new Map((localPipeContacts?.contacts || []).map(item => [item.agent_id, item]));
+	const directoryByID = new Map((localAgentDirectory || []).filter(Boolean).map(item => [item.agent_id, item]));
+	const localAgentContacts = Object.values(agentExports || {}).filter(rule => rule.state === 'active').map(rule => {
+		const id = rule.local_agent_id;
+		const agent = directoryByID.get(id);
+		return contactByID.get(id) || { agent_id: id, display_name: agent ? fedFriendlyLocalAgentLabel(agent) : id };
+	});
 	const remoteAgentContacts = remotePipeContacts && Array.isArray(remotePipeContacts.contacts) ? remotePipeContacts.contacts : [];
 	const shownLocalAgentIDs = new Set(localAgentContacts.map(contact => contact.agent_id));
 	const localAgentOptions = (Array.isArray(localAgentDirectory) ? localAgentDirectory : [])
@@ -17779,19 +19413,33 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
         : {};
     const syncPending = Number(outboxCounts.pending || 0);
     const syncFailed = Number(outboxCounts.failed || 0) + Number(outboxCounts.rejected || 0);
-    const outgoingSaveDisabled = (!dirty && !alignmentPending) || busy || !!pipeContactBusy || pipeContactLookupBusy;
-    const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy alignment' : 'Save what I share');
-    const outgoingSaveStatus = dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : 'Saved');
-    const copySaveDisabled = !syncKnown || !subscribeDirty || syncBusy;
+    const switchDirection = event => {
+        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault();
+        const tabs = event.currentTarget.parentElement.querySelectorAll('[role="tab"]');
+        const index = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : Number(directionView === 'outgoing');
+        tabs[index].focus();
+        tabs[index].click();
+    };
+    const outgoingSaveDisabled = outdated || !sharingVersion || refreshing || (!dirty && !alignmentPending) || busy || !!pipeContactBusy || pipeContactLookupBusy;
+    const outgoingSaveLabel = busy ? 'Saving…' : (!dirty && alignmentPending ? 'Retry copy delivery' : 'Save what I share');
+    const outgoingSaveStatus = !sharingVersion ? 'View only' : outdated ? 'Review required' : dirty ? 'Unsaved permission changes' : (alignmentPending ? 'Copy delivery needs retry' : conn.sharing_paused ? 'Saved · sharing paused' : 'Saved');
+    const offerLost = subscribeDraft.some(domain => !retained.has(domain) && (!remoteKnown || remotePaused || !incomingOffer(domain).copy));
+    const copySaveDisabled = copiesOutdated || refreshing || !copyVersion || !subscribeDirty || syncBusy || offerLost;
     const copySaveLabel = syncBusy ? 'Saving…' : 'Save copy choices';
-    const copySaveStatus = !syncKnown ? 'Copy controls unavailable' : (subscribeDirty ? 'Unsaved copy choices' : 'Saved');
+    const copySaveStatus = copiesOutdated ? 'Review required' : !syncKnown ? 'Copy controls unavailable' : !copyVersion ? 'View only' : (subscribeDirty ? 'Unsaved copy choices' : conn.sharing_paused || remotePaused ? 'Saved · sharing paused' : 'Saved');
     const renderLocalPermissionRow = row => {
         const permission = draft[row.domain] || { read: false, write: false, copy: false };
+        const parents = broaderRules(row.domain, draft);
+        const noteID = `fed-rule-${encodeURIComponent(chain)}-${encodeURIComponent(row.domain)}`;
         const count = row.meta && Number.isFinite(Number(row.meta.memory_count)) ? Number(row.meta.memory_count) : null;
         const authority = row.meta && row.meta.authority != null ? String(row.meta.authority) : '';
         return html`<div class="fed-perm-grid fed-perm-row" role="row" key=${row.domain}>
             <div class="fed-perm-domain" role="rowheader">
-                <strong>${row.domain}</strong>
+                <strong>${row.domain === '*' ? 'All topics (*)' : row.domain}</strong>
+                ${parents.length > 0 && html`<span class="fed-rule-note" id=${noteID}>
+                    ${dirty ? 'Broader rules after saving' : 'Broader rules'}: ${parents.join(', ')}
+                </span>`}
                 <span class="fed-perm-domain-meta muted">
                     ${count != null ? `${count} ${count === 1 ? 'memory' : 'memories'}` : ''}
                     ${authority ? html`<span title="Sharing authority">${authority}</span>` : ''}
@@ -17799,12 +19447,12 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                     ${row.meta && !row.canShare ? html`<span class="fed-perm-tag blocked">not shareable</span>` : ''}
                 </span>
             </div>
-            ${['read', 'write', 'copy'].map(field => html`<label class="fed-perm-cell" role="cell" key=${field}>
+            ${['read', 'copy'].map(field => html`<label class="fed-perm-cell" role="cell" key=${field}>
                 <input type="checkbox"
                     aria-label="Allow ${peerName} to ${field} ${row.domain}"
+                    aria-describedby=${parents.length ? noteID : undefined}
                     checked=${!!permission[field]}
-                    disabled=${field === 'write' || (!row.canShare && !permission[field])}
-                    title=${field === 'write' ? 'Write requires a consensus-bound federation ingress capability' : ''}
+                    disabled=${!sharingVersion || refreshing || busy || (!row.canShare && !permission[field])}
                     onChange=${() => togglePermission(row, field)} />
             </label>`)}
         </div>`;
@@ -17812,13 +19460,48 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 
     return html`<div class="fed-permissions-panel">
         <div class="fed-permissions-intro">
-			${roleKnown ? html`<strong>Connected to ${peerName}.</strong> Choose agent visibility here, then open memory settings when you want to share more.` : 'Pair this connection again to restore its role and enable sharing controls.'}
+			${roleKnown ? html`<strong>Connected to ${peerName}.</strong> Choose which agents they can find under Your agents. Use Manage sharing to change what they can read.` : 'Pair this connection again to restore its role and enable sharing controls.'}
         </div>
         ${conn.sharing_paused && html`<div class="fed-perm-pause-note">
-            <strong>Sharing from this SAGE is paused.</strong> The saved domain choices below are preserved and take effect again when you resume.
+            <strong>Sharing is paused on this SAGE.</strong> Live Read, Copy and agent work requests are stopped. Review and save changes before resuming. Eligible memories filed during the pause may be copied when sharing resumes.
         </div>`}
 
-		${roleKnown && html`<${FederationDirectory} key=${chain}
+        ${roleKnown && html`<section class="fed-access-overview" aria-label="Saved network access">
+            <h4>Saved domain grants · ${peerName} <${HelpTip} text="A domain is a group of memories. Sharing a parent includes all the topics below it, including future ones. Choose the smallest topic that fits." /></h4>
+            <code>${chain}</code>
+            <p>Read lets the other network look up memories. With Copy, it can also choose Save here and back up its copies. Neither choice lets it add or change memories on the original network.</p>
+            <div class="fed-access-lanes">
+                ${['outgoing', 'incoming'].map(side => {
+                    const out = side === 'outgoing';
+                    const rows = fedPermissionSnapshot(out ? saved : remote);
+                    const known = out || remoteKnown;
+                    return html`<div key=${side}>
+                        <strong>${out ? 'This SAGE → ' + peerName : peerName + ' → this SAGE'}</strong>
+                        ${(conn.sharing_paused || (!out && remotePaused)) && html`<small>Sharing paused</small>`}
+                        <div class="fed-access-list">${!known ? 'Offers unverified' : !rows.length ? 'No direct domain grants' :
+                            rows.map(r => html`<div key=${r.domain}><code>${r.domain}</code><span>${r.copy ? 'Read + Copy offered' : 'Read'}${!out && r.copy && syncKnown && retained.has(r.domain) ? ' · Save here selected' : ''}</span></div>`)}</div>
+                        <button class="btn" onClick=${() => {
+                            settingsRef.current.open = true;
+                            setDirectionView(side);
+                            settingsRef.current.querySelectorAll('[role="tab"]')[out ? 0 : 1].focus();
+                        }}>${out ? 'Manage sharing' : 'Review incoming access'}</button>
+                    </div>`;
+                })}
+            </div>
+            <p>Last reported settings. Agent exports can grant additional Read access. To stop a direct grant, clear Read and save. The networks stay paired.</p>
+            <${TopicSharingCheck} key=${chain + ':' + (reviewTopic || '')} initialTopic=${reviewTopic} expanded=${incomingReview}
+                peerName=${peerName} saved=${saved} draft=${draft} outdated=${outdated}
+                remote=${remoteKnown ? remote : null} paused=${conn.sharing_paused || remotePaused}
+                subscribeSaved=${subscribeSaved} subscribeDraft=${subscribeDraft}
+                copiesOutdated=${copiesOutdated} syncKnown=${syncKnown} />
+            <${ReaderLimits} key=${chain} chain=${chain} peerName=${peerName} HelpTip=${HelpTip}
+                offers=${remoteKnown ? fedPermissionSnapshot(remote).map(row => row.domain) : null}
+                paused=${conn.sharing_paused || remotePaused}
+                roster=${fedAgentExposureGet} restrictions=${fedReaderRestrictionsGet}
+                save=${fedReaderRestrictionSet} confirmAction=${showConfirmation} />
+            <${AccessGuide} />
+        </section>`}
+		${roleKnown && html`<${FederationDirectory} key=${chain} networkID=${chain} agentReview=${agentReview}
             peerName=${peerName} localName=${localName} local=${localNodeContacts} remote=${remotePipeContacts}
             automatic=${automaticNodeMessaging}
             showSharing=${false}
@@ -17831,52 +19514,190 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
                 return normalizeFedPipeContactGrant(side === 'local' ? page.local_node_contacts : page.remote_contacts);
             }} />`}
 
-		<details class="fed-memory-settings">
-			<summary><span>Memory sharing and access<small>Read permissions, agent exports, and copies</small></span><span class="fed-memory-optional">Optional${dirty || subscribeDirty ? ' · unsaved changes' : ''}</span></summary>
+		<details ref=${settingsRef} class="fed-memory-settings" open=${!!reviewTopic}>
+			<summary><span>Memory sharing and access<small>Shared topics, agent access and copies</small></span><span class="fed-memory-optional">Optional${dirty || subscribeDirty ? ' · unsaved changes' : ''}</span></summary>
 			<p class="fed-memory-intro">${relationshipRole}. This trusted connection is its own federation group; neither side creates a matching local group. Each SAGE independently chooses which memory domains it shares and which copies it keeps.</p>
-		${roleKnown && html`<section class="fed-perm-section">
-			<div class="fed-perm-section-head">
-				<div>
-					<h4>Who can read from ${peerName}</h4>
-					<p>Active agents on this SAGE can read the domains ${peerName} shares. Choose an agent below to restrict its access.</p>
-				</div>
-			</div>
-			<div class="fed-agent-picker">
-				<label for=${`fed-reader-picker-${chain}`}>Who on this Mac may read from ${peerName}</label>
-				<select id=${`fed-reader-picker-${chain}`} value=${selectedReaderID} onChange=${chooseFederationReader}
-					disabled=${localAgentDirectory === null || readerRestrictionBusy}>
-					<option value="">Choose an active local agent…</option>
-					${(localAgentDirectory || []).filter(agent => agent && agent.status === 'active' && !agent.removed_at)
-						.map(agent => html`<option value=${agent.agent_id} key=${agent.agent_id}>${fedFriendlyLocalAgentLabel(agent)}</option>`)}
-				</select>
-			</div>
-			${selectedReaderID && html`<div class="fed-agent-columns">
-				<div class="fed-agent-column">
-					<label class="fed-agent-toggle">
-						<span>Block all domains from this peer</span>
-						<input type="checkbox" role="switch" checked=${readerDenyAll}
-							disabled=${readerRestrictionBusy}
-							onChange=${event => setReaderDenyAll(event.target.checked)} />
-					</label>
-					<label>Denied domain/subtree exceptions
-						<input type="text" value=${readerDeniedDomains}
-							disabled=${readerRestrictionBusy || readerDenyAll}
-							placeholder="private, finance.payroll"
-							onInput=${event => setReaderDeniedDomains(event.target.value)} />
-					</label>
-					<span class="muted">Comma-separated. Denying a parent blocks its children; denying a child also blocks a parent-wide query that could return it.</span>
-					<button class="btn btn-primary" disabled=${readerRestrictionBusy}
-						onClick=${saveFederationReaderRestriction}>${readerRestrictionBusy ? 'Saving…' : 'Save reader policy'}</button>
-				</div>
-			</div>`}
-		</section>`}
+		<div class="fed-direction-tabs" role="tablist" aria-label=${`Domain sharing direction for ${peerName}`}>
+			<button type="button" role="tab"
+				class=${directionView === 'outgoing' ? 'active' : ''}
+				aria-selected=${directionView === 'outgoing'}
+                id=${`fed-outgoing-${chain}`} aria-controls=${`fed-sharing-${chain}`}
+                tabIndex=${directionView === 'outgoing' ? 0 : -1} onKeyDown=${switchDirection}
+				onClick=${() => setDirectionView('outgoing')}>What I share<small>This SAGE → ${peerName}${dirty ? ' · unsaved' : ''}</small></button>
+			<button type="button" role="tab"
+				class=${directionView === 'incoming' ? 'active' : ''}
+				aria-selected=${directionView === 'incoming'}
+                id=${`fed-incoming-${chain}`} aria-controls=${`fed-sharing-${chain}`}
+                tabIndex=${directionView === 'incoming' ? 0 : -1} onKeyDown=${switchDirection}
+				onClick=${() => setDirectionView('incoming')}>What I receive<small>This SAGE ← ${peerName}${subscribeDirty ? ' · unsaved' : ''}</small></button>
+		</div>
+
+        <div role="tabpanel" id=${`fed-sharing-${chain}`} aria-labelledby=${`fed-${directionView}-${chain}`}>
+        ${directionView === 'outgoing' && (showOutgoing ? html`<section class="fed-perm-section">
+            <div class="fed-perm-section-head">
+                <div>
+                    <h4>This SAGE → ${peerName}</h4>
+                    <p>Your originals stay here. ${peerName} cannot add or change memories here. <strong>Read</strong> lets their agents look up memories. <strong>Copy</strong> includes Read and lets them keep and back up copies if they choose Save here. <${HelpTip} label="Who can read these memories?" text="You choose the topics. The other network chooses which of its agents can ask about them. Showing or hiding your agents does not change this rule." /></p>
+                    <p>Each rule includes current and future topics below it. Clearing Read also clears Copy for that rule. An unchecked box does not override a broader rule. <${HelpTip} text="If you share all of Finance, clearing Payroll alone still leaves it visible. Check Finance, shared agents and groups too. Saving cannot erase earlier copies or backups." /></p>
+                </div>
+            </div>
+            ${outdated && html`<div class="fed-changes">
+                <p role="alert">Sharing rules changed while you were reviewing them. Your changes were not saved. Reload to see what ${peerName} can read or copy. Your choices in What I receive will stay as they are.</p>
+                <button class="btn" ref=${reloadSharing} disabled=${busy || refreshing} onClick=${reloadOutgoing}>Discard outgoing draft and reload</button>
+            </div>`}
+            ${!sharingVersion && html`<p role="alert">You can see what you share, but this SAGE can’t check for changes made by someone else. To edit these rules, update this SAGE and reopen this connection.</p>`}
+            <div class="fed-perm-actions fed-perm-actions-top">
+                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
+                <span class="muted">${outgoingSaveStatus}</span>
+            </div>
+            ${previousSharing && !outdated && !dirty && html`<${SharingChanges} key="comparison" comparison=${true} before=${previousSharing} after=${saved} />`}
+            ${dirty && html`<${SharingChanges} extra=${extra} before=${saved} after=${draft} busy=${busy} discard=${() => setDraft(saved)} />`}
+            ${topicOnly ? html`<div class="fed-perm-toolbar">
+                <span>Showing <strong>${reviewTopic}</strong> and its saved broader rules. Changing a broader rule affects other topics too.</span>
+                <button type="button" class="btn" onClick=${event => {
+                    const panel = event.currentTarget.closest('.fed-perm-section');
+                    setTopicOnly(false);
+                    requestAnimationFrame(() => panel?.querySelector('.fed-perm-search')?.focus());
+                }}>Show all domains</button>
+            </div>` : html`
+            <div class="fed-perm-toolbar">
+                <input class="fed-share-input fed-perm-search" value=${filter}
+                    placeholder="Filter existing domains (try tii*)"
+                    aria-label="Filter existing domains"
+                    onInput=${e => { setLocalRowLimit(fedPermissionRenderBatch); setFilter(e.target.value); }} />
+                <div class="fed-perm-bulk" aria-label="Apply permission to visible domains">
+                    ${[['read', 'Allow read'], ['copy', 'Offer copy'], ['clear', 'Clear rules']].map(([action, label]) => html`<button key=${action} type="button" class="btn"
+                        disabled=${bulkDisabled(action)} onClick=${() => applyBulk(action)}>${label} (${targets[action].length})</button>`)}
+                </div>
+            </div>
+            <div class="fed-perm-count muted" role="status">Showing ${renderedLocalCount} of ${visibleRows.length} matches (${localRows.length} total). ${bulkHint || 'Counts show how many domains would change. Review before saving.'}</div>
+            `}
+            <div class="fed-perm-table" role="table" aria-label=${`Domains this computer shares with ${peerName}`}>
+            <div class="fed-perm-grid fed-perm-grid-head" role="row">
+                <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Copy offer</span>
+            </div>
+            ${visibleRows.length === 0 && html`<div class="fed-perm-empty muted">${localRows.length ? 'No existing domains match this filter.' : 'This SAGE has no domains available to share yet.'}</div>`}
+            ${renderedSharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label=${`Saved rules for ${peerName}`}>
+                <div class="fed-perm-grid fed-perm-group-head shared" role="row">
+                    <span role="columnheader" aria-colspan="3"><strong>Saved rules for ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                </div>
+                ${renderedSharedRows.map(renderLocalPermissionRow)}
+            </div>`}
+            ${renderedUnsharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label="No direct rule saved">
+                <div class="fed-perm-grid fed-perm-group-head" role="row">
+                    <span role="columnheader" aria-colspan="3"><strong>No direct rule saved</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
+                </div>
+                ${renderedUnsharedRows.map(renderLocalPermissionRow)}
+            </div>`}
+            </div>
+            ${hiddenLocalRowCount > 0 && html`<div class="fed-perm-more">
+                <button class="btn" onClick=${() => setLocalRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenLocalRowCount)} more ${hiddenLocalRowCount === 1 ? 'domain' : 'domains'}</button>
+                <span class="muted">${hiddenLocalRowCount} more matches. Filter by name to narrow the list.</span>
+            </div>`}
+            ${err && html`<div class="fed-err fed-perm-error" role="alert">${err}</div>`}
+            <div class="fed-perm-actions">
+                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
+                <span class="muted">${outgoingSaveStatus}</span>
+            </div>
+        </section>` : html`<section class="fed-perm-section fed-guest-share-back">
+            <h4>Sharing controls unavailable for this older pairing</h4>
+            <p class="muted">Pair again to restore the signed relationship role before sharing domains from this SAGE.</p>
+        </section>`)}
+
+        ${directionView === 'incoming' && html`<section class="fed-perm-section fed-perm-remote">
+            <div class="fed-perm-section-head">
+                <div>
+                    <h4>${peerName} → this SAGE</h4>
+                    ${incomingReview && html`<p>Reviewing <strong>${reviewTopic}</strong>. Matching rules appear first. Clearing a broader choice also affects other topics. Copies already saved stay here.</p>`}
+                    <p>${peerName} chooses what to offer. <strong>Read</strong> lets you look up memories without adding them to your backup. When ${peerName} offers Copy, choose <strong>Save here</strong> to keep copies you can back up. <${HelpTip} label="Which memories will I save?" text="Choosing Finance also covers Payroll if it sits under Finance and they offer Copy for it. To save only the training budget, choose that topic instead of Finance." /></p>
+                </div>
+                <button class="btn" disabled=${refreshing || busy || syncBusy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
+            </div>
+            ${copiesOutdated && html`<div class="fed-changes">
+                <p role="alert">Copy choices changed while you were reviewing them. Your changes were not saved. Reload to see which topics you’re saving here. Your changes in What I share will stay as they are.</p>
+                <button class="btn" ref=${reloadCopies} disabled=${syncBusy || refreshing} onClick=${reloadIncoming}>Discard incoming draft and reload</button>
+            </div>`}
+            <div class="fed-perm-actions fed-perm-actions-top">
+                <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
+                <span class="muted">${copySaveStatus}</span>
+            </div>
+            ${syncKnown && !copyVersion && html`<p role="alert">You can see your saved choices, but this SAGE can’t check for changes made by someone else. Topics marked Save here can still receive copies. To change them, update this SAGE and reopen this connection.</p>`}
+            ${offerLost && html`<p role="alert">A new copy choice is no longer offered. Clear it or refresh the offer before saving.</p>`}
+            ${previousCopies && !copiesOutdated && syncKnown && !subscribeDirty && html`<${SharingChanges} key="comparison" comparison=${true} copies=${true} before=${previousCopies} after=${subscribeSaved} />`}
+            ${subscribeDirty && html`<${SharingChanges} extra=${extraCopies} copies=${true} before=${subscribeSaved} after=${subscribeDraft} busy=${syncBusy} discard=${() => setSubscribeDraft(subscribeSaved)} />`}
+            ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
+            <div class="fed-copy-provenance">
+                <strong>How do I stop receiving copies?</strong>
+                <p>Clear every Save here choice that covers the topic, then save your changes. Check group sharing too. You can stay connected. Copies you already saved stay here until you delete them. <strong>${peerName}</strong> still owns the originals.</p>
+                ${syncStatus && syncStatus.peer_unsupported && html`<span class="fed-perm-tag stale">Older peer · live Copy status unavailable</span>`}
+                ${syncPending > 0 && html`<span class="fed-perm-tag pending">${syncPending} ${syncPending === 1 ? 'copy' : 'copies'} waiting to send</span>`}
+                ${syncFailed > 0 && html`<span class="fed-perm-tag blocked">${syncFailed} ${syncFailed === 1 ? 'copy needs' : 'copies need'} attention</span>`}
+                ${syncStatus && syncStatus.last_reconcile && html`<span class="muted">Last checked ${new Date(syncStatus.last_reconcile).toLocaleString()}</span>`}
+            </div>
+            ${remotePaused && html`<div class="fed-perm-pause-note">
+                <strong>${peerName} paused sharing.</strong> Effective Read and Copy access is off now. Your copy choices stay saved. When sharing resumes, you may receive eligible memories filed during the pause.
+            </div>`}
+            ${!remoteKnown && html`<div class="fed-perm-empty muted">Their SAGE has not reported its permission set yet.</div>`}
+            ${remoteKnown && !remotePaused && remoteRows.length === 0 && html`<div class="fed-perm-empty muted">${peerName} is not sharing any domains with this SAGE.</div>`}
+            ${remoteRows.length > 0 && html`<div>
+                <div class="fed-perm-table" role="table" aria-label=${`Domains ${peerName} shares with this computer`}>
+                <div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-grid-head" role="row">
+                    <span role="columnheader">Their domain</span><span role="columnheader">Read</span><span role="columnheader">Copy offered</span><span role="columnheader">Save here</span>
+                </div>
+                ${renderedRemoteRows.map(([domain, permission]) => {
+                    const subscribed = selectedCopies.has(domain);
+                    const parents = broaderDomains(domain).filter(d => selectedCopies.has(d));
+                    const offers = remoteKnown && !remotePaused ? broaderRules(domain, remote) : [];
+                    const partial = remoteKnown && !remotePaused && !permission.copy && narrowerOffers.has(domain);
+                    const withdrawn = remoteKnown && !remotePaused && !partial && !permission.copy && retained.has(domain);
+                    const noteID = `fed-incoming-${encodeURIComponent(chain)}-${encodeURIComponent(domain)}`;
+                    return html`<div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-row fed-perm-remote-row" role="row" key=${domain}>
+                    <div class="fed-perm-domain" role="rowheader">
+                        <strong>${domain}</strong>
+                        <span class="fed-rule-note" id=${noteID}>
+                            ${offers.length > 0 && html`<span>Broader offers: ${offers.join(', ')}. </span>`}
+                            ${parents.length > 0 && html`<span>Included in Save here: ${parents.join(', ')}. </span>`}
+                            ${withdrawn && html`<span>${subscribed
+                                ? 'Save here selected · copy no longer offered. If Copy returns, copying can restart automatically. Clear Save here and save your choices to remove this rule.'
+                                : 'Removal pending. Save your choices to remove this rule. Existing copies stay here.'}</span>`}
+                            ${partial && html`<span>Copy is offered for some topics below this one. A saved choice here includes them.</span>`}
+                        </span>
+
+                    </div>
+                    ${['read', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
+                        <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
+                    </span>`)}
+                    <label class="fed-perm-cell" role="cell">
+                        ${!syncKnown ? html`<span>Unknown</span>` : html`<input type="checkbox"
+                            aria-label="Save synchronized copies of ${domain} on this computer"
+                            aria-describedby=${offers.length || parents.length || partial || withdrawn ? noteID : undefined}
+                            checked=${subscribed}
+                            disabled=${!copyVersion || syncBusy || refreshing || (!permission.copy && !subscribed && !retained.has(domain))}
+                            onChange=${() => toggleSubscription(domain, permission.copy)} />`}
+                    </label>
+                </div>`;})}
+                </div>
+                ${hiddenRemoteRowCount > 0 && html`<div class="fed-perm-more">
+                    <button class="btn" onClick=${() => setRemoteRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenRemoteRowCount)} more offered domains</button>
+                    <span class="muted">${hiddenRemoteRowCount} more offered domains. Saved choices remain first.</span>
+                </div>`}
+                <div class="fed-perm-actions">
+                    <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
+                    <span class="muted">${copySaveStatus}</span>
+                </div>
+                ${syncSaveErr && html`<div class="fed-err fed-perm-error" role="alert">${syncSaveErr}</div>`}
+            </div>`}
+        </section>`}
+        </div>
 
 		${roleKnown && html`<section class="fed-perm-section fed-agent-section">
 			<div class="fed-perm-section-head">
 				<div>
-					<h4>Share an agent’s memory</h4>
-					<p>Export an agent to let ${peerName} read its owned domains, including future child domains.</p>
+					<h4>Share an agent’s memory <${HelpTip} text="If this agent owns Finance, the network can read eligible memories in Finance even when another agent wrote them. The level you choose limits only this rule. Other rules can still allow more access." /></h4>
+					<p>This covers topics the agent owns now and topics it takes over later. ${peerName} decides which of its agents can read them.</p>
 				</div>
+				<button class="btn btn-sm" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy}
+					onClick=${refreshOwnerRules}>Refresh agent rules</button>
 			</div>
 			${peerAgentCompatibility.observed && !peerAgentCompatibility.fullySupported && html`
 				<div class="fed-warn" role="status">
@@ -17888,35 +19709,43 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			<div class="fed-agent-columns">
 				<div class="fed-agent-column">
 					<h5>Agents on this SAGE</h5>
-					<p class="muted">These are explicit memory exports. Removing an export stops its Read grant; automatic agent discovery and messaging remain available on upgraded nodes.</p>
+					<p class="muted">This rule allows reading, not saving copies or changing your originals. To change which agents this network can find, open Your agents.</p>
 					<div class="fed-agent-picker">
-						<label for=${`fed-agent-picker-${chain}`}>Share an agent’s owned memory</label>
+						<label for=${`fed-export-level-${chain}`}>Highest level this network can read through the agent</label>
+                        <select id=${`fed-export-level-${chain}`} disabled=${pipeContactLookupBusy} value=${exportLevel}
+                            aria-describedby=${`fed-agent-picker-help-${chain}`}
+                            data-tooltip="The level includes all lower levels. For example, Public shares only eligible public memories. This choice applies only to the agent you select next."
+                            onChange=${e => setExportLevel(Number(e.target.value))}>
+                            ${classifications.map((name, level) => html`<option value=${level}>${level} · ${name}</option>`)}
+                        </select>
+                        <label for=${`fed-agent-picker-${chain}`}>Choose an agent to review its topics</label>
 						<select id=${`fed-agent-picker-${chain}`} value=${selectedLocalAgentID}
-							disabled=${busy || !!pipeContactBusy || pipeContactLookupBusy || localAgentDirectory === null || localAgentOptions.length === 0}
+							disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy || !agentExports || localAgentDirectory === null || localAgentOptions.length === 0}
 							aria-busy=${pipeContactLookupBusy}
 							aria-describedby=${`fed-agent-picker-help-${chain}`}
 							onChange=${chooseLocalPipeContact}>
 							<option value="">${pipeContactLookupBusy ? 'Checking agent access…' : (localAgentDirectory === null ? 'Loading agents…' : (localAgentOptions.length ? 'Choose an agent by name…' : 'All available agents are shown'))}</option>
 							${localAgentOptions.map(agent => html`<option value=${agent.agent_id} key=${agent.agent_id}>${fedFriendlyLocalAgentLabel(agent)} · check access</option>`)}
 						</select>
-						<span id=${`fed-agent-picker-help-${chain}`} class="muted">Choose an active local agent that owns at least one shareable domain. Its current owned-domain tree is readable across this connection until you remove it or add an explicit restriction.</span>
+						<span id=${`fed-agent-picker-help-${chain}`} class="muted">Choose a level, then an agent. You’ll see the topics before you share. Other sharing rules can still give this network more access.</span>
 						${pipeContactLookupStatus && html`<span class="fed-agent-lookup-status" role="status" aria-live="polite">${pipeContactLookupStatus}</span>`}
 					</div>
 					${localAgentDirectoryErr && html`<div class="fed-agent-directory-error muted" role="status">${localAgentDirectoryErr}</div>`}
-					${localPipeContacts === null && html`<div class="fed-agent-empty muted">Loading local agents…</div>`}
-					${localPipeContacts !== null && localAgentContacts.length === 0 && html`<div class="fed-agent-empty muted">No agent-owned memory has been shared through this control.</div>`}
+					${!agentExports && html`<div class="fed-agent-empty muted">Could not check saved sharing rules. Choose Refresh agent rules to try again.</div>`}
+					${agentExports && localAgentContacts.length === 0 && html`<div class="fed-agent-empty muted">No active sharing rules through agents.</div>`}
 					${localAgentContacts.map(contact => {
 						const domains = Array.isArray(contact.domains) ? contact.domains.map(item => item.domain).filter(Boolean) : [];
 						return html`<div class="fed-agent-row" key=${contact.agent_id}>
 							<div class="fed-agent-identity">
 								<strong>${contact.display_name || contact.handle || 'Local agent'}</strong>
 								${contact.handle && html`<code>${contact.handle}</code>`}
-								<span class="muted">${domains.length ? domains.slice(0, 3).join(', ') + (domains.length > 3 ? ` +${domains.length - 3}` : '') : 'No memory access implied'}</span>
+								<span class="muted">${domains.length ? domains.join(', ') : 'Saved rule · current topics unavailable'}</span>
+                                ${agentExports[contact.agent_id]?.state === 'active' && html`<small>Read through ${classifications[agentExports[contact.agent_id].max_classification] || 'unverified level'}</small>`}
 							</div>
 							<div class="fed-agent-remote-actions">
-								<span class=${contact.accepting ? 'on' : ''}>${contact.accepting ? 'Federated · messages on' : 'Federated · messages blocked by Agent RBAC'}</span>
+								<span class=${contact.accepting ? 'on' : ''}>${contact.accepting == null ? 'Messaging status unavailable' : contact.accepting ? 'Federated · messages on' : 'Messages blocked by agent permissions'}</span>
 								<button class="btn btn-sm btn-danger"
-									disabled=${busy || !!pipeContactBusy}
+									disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy}
 									onClick=${() => removeLocalAgentExport(contact)}>Stop sharing…</button>
 							</div>
 						</div>`;
@@ -17956,142 +19785,12 @@ function FedPermissionsPanel({ conn, connectionStatus, onRevoke, revokeBusy, loc
 			`}
 			${pipeContactErr && html`<div class="fed-err fed-perm-error" role="alert">${pipeContactErr}</div>`}
 		</section>`}
-
-		<div class="fed-direction-tabs" role="tablist" aria-label=${`Domain sharing direction for ${peerName}`}>
-			<button type="button" role="tab"
-				class=${directionView === 'outgoing' ? 'active' : ''}
-				aria-selected=${directionView === 'outgoing'}
-				onClick=${() => setDirectionView('outgoing')}>This SAGE → ${peerName}</button>
-			<button type="button" role="tab"
-				class=${directionView === 'incoming' ? 'active' : ''}
-				aria-selected=${directionView === 'incoming'}
-				onClick=${() => setDirectionView('incoming')}>This SAGE ← ${peerName}</button>
-		</div>
-
-        ${directionView === 'outgoing' && (showOutgoing ? html`<section class="fed-perm-section">
-            <div class="fed-perm-section-head">
-                <div>
-                    <h4>This SAGE → ${peerName}</h4>
-                    <p>Choose which local domains ${peerName} can consume; they receive nothing unless you enable it here. Read allows live lookup. Copy offers synchronized local copies that the receiver independently chooses to keep.</p>
-                </div>
-            </div>
-            <div class="fed-perm-actions fed-perm-actions-top">
-                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
-                <span class="muted">${outgoingSaveStatus}</span>
-            </div>
-            <div class="fed-perm-toolbar">
-                <input class="fed-share-input fed-perm-search" value=${filter}
-                    placeholder="Filter existing domains (try tii*)"
-                    aria-label="Filter existing domains"
-                    onInput=${e => { setLocalRowLimit(fedPermissionRenderBatch); setFilter(e.target.value); }} />
-                <div class="fed-perm-bulk" aria-label="Apply permission to visible domains">
-                    <button class="btn" disabled=${visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('read')}>Allow read</button>
-                    <button class="btn" disabled title="Requires a consensus-bound federation ingress capability">Write unavailable</button>
-                    <button class="btn" disabled=${visibleRows.every(row => !row.canShare)} onClick=${() => allowVisible('copy')}>Allow copy</button>
-                    <button class="btn" disabled=${visibleRows.length === 0} onClick=${clearVisible}>Clear visible</button>
-                </div>
-            </div>
-            <div class="fed-perm-count muted">${renderedLocalCount} of ${visibleRows.length} matching domains shown (${localRows.length} total). Bulk actions affect all ${visibleRows.length} matching domains.</div>
-            <div class="fed-perm-table" role="table" aria-label=${`Domains this computer shares with ${peerName}`}>
-            <div class="fed-perm-grid fed-perm-grid-head" role="row">
-                <span role="columnheader">Existing domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offer</span>
-            </div>
-            ${visibleRows.length === 0 && html`<div class="fed-perm-empty muted">${localRows.length ? 'No existing domains match this filter.' : 'This SAGE has no domains available to share yet.'}</div>`}
-            ${renderedSharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label=${`Already shared with ${peerName}`}>
-                <div class="fed-perm-grid fed-perm-group-head shared" role="row">
-                    <span role="columnheader" aria-colspan="4"><strong>Already shared with ${peerName}</strong><span>${visibleSharedRows.length} ${visibleSharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
-                </div>
-                ${renderedSharedRows.map(renderLocalPermissionRow)}
-            </div>`}
-            ${renderedUnsharedRows.length > 0 && html`<div class="fed-perm-rowgroup" role="rowgroup" aria-label="Not shared">
-                <div class="fed-perm-grid fed-perm-group-head" role="row">
-                    <span role="columnheader" aria-colspan="4"><strong>Not shared</strong><span>${visibleUnsharedRows.length} ${visibleUnsharedRows.length === 1 ? 'domain' : 'domains'}</span></span>
-                </div>
-                ${renderedUnsharedRows.map(renderLocalPermissionRow)}
-            </div>`}
-            </div>
-            ${hiddenLocalRowCount > 0 && html`<div class="fed-perm-more">
-                <button class="btn" onClick=${() => setLocalRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenLocalRowCount)} more domains</button>
-                <span class="muted">${hiddenLocalRowCount} matching domains not rendered yet. Search narrows the complete catalog.</span>
-            </div>`}
-            ${err && html`<div class="fed-err fed-perm-error" role="alert">${err}</div>`}
-            <div class="fed-perm-actions">
-                <button class="btn btn-primary" disabled=${outgoingSaveDisabled} onClick=${save}>${outgoingSaveLabel}</button>
-                <span class="muted">${outgoingSaveStatus}</span>
-            </div>
-        </section>` : html`<section class="fed-perm-section fed-guest-share-back">
-            <h4>Sharing controls unavailable for this older pairing</h4>
-            <p class="muted">Pair again to restore the signed relationship role before sharing domains from this SAGE.</p>
-        </section>`)}
-
-        ${directionView === 'incoming' && html`<section class="fed-perm-section fed-perm-remote">
-            <div class="fed-perm-section-head">
-                <div>
-                    <h4>${peerName} → this SAGE</h4>
-                    <p>${peerName} independently controls what this SAGE may consume. When Copy is offered, choose whether to retain synchronized local memories here.</p>
-                </div>
-                <button class="btn" disabled=${refreshing || busy || !!pipeContactBusy || pipeContactLookupBusy} onClick=${refresh}>${refreshing ? 'Refreshing…' : 'Refresh'}</button>
-            </div>
-            <div class="fed-perm-actions fed-perm-actions-top">
-                <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
-                <span class="muted">${copySaveStatus}</span>
-            </div>
-            ${syncErr && html`<div class="fed-err fed-perm-error" role="alert">${syncErr}</div>`}
-            <div class="fed-copy-provenance">
-                <strong>Copy provenance</strong>
-                <p>Memories saved here are local copies sourced from <strong>${peerName}</strong>. Turning off Save here or revoking trust stops future synchronization; copies already retained on this SAGE remain until you explicitly delete those local memories.</p>
-                ${syncStatus && syncStatus.peer_unsupported && html`<span class="fed-perm-tag stale">Older peer · live Copy status unavailable</span>`}
-                ${syncPending > 0 && html`<span class="fed-perm-tag pending">${syncPending} ${syncPending === 1 ? 'copy' : 'copies'} waiting to send</span>`}
-                ${syncFailed > 0 && html`<span class="fed-perm-tag blocked">${syncFailed} ${syncFailed === 1 ? 'copy needs' : 'copies need'} attention</span>`}
-                ${syncStatus && syncStatus.last_reconcile && html`<span class="muted">Last checked ${new Date(syncStatus.last_reconcile).toLocaleString()}</span>`}
-            </div>
-            ${remotePaused && html`<div class="fed-perm-pause-note">
-                <strong>${peerName} paused sharing.</strong> Effective Read and Copy access is off now. Their saved choices stay private on their SAGE and can resume when they turn sharing back on.
-            </div>`}
-            ${!remoteKnown && html`<div class="fed-perm-empty muted">Their SAGE has not reported its permission set yet.</div>`}
-            ${remoteKnown && !remotePaused && remoteRows.length === 0 && html`<div class="fed-perm-empty muted">${peerName} is not sharing any domains with this SAGE.</div>`}
-            ${remoteRows.length > 0 && html`<div>
-                <div class="fed-perm-table" role="table" aria-label=${`Domains ${peerName} shares with this computer`}>
-                <div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-grid-head" role="row">
-                    <span role="columnheader">Their domain</span><span role="columnheader">Read</span><span role="columnheader">Write (not yet)</span><span role="columnheader">Copy offered</span><span role="columnheader">Save here</span>
-                </div>
-                ${renderedRemoteRows.map(([domain, permission]) => {
-                    const subscribed = subscribeDraft.includes(domain);
-                    return html`<div class="fed-perm-grid fed-perm-grid-copy-choice fed-perm-row fed-perm-remote-row" role="row" key=${domain}>
-                    <div class="fed-perm-domain" role="rowheader">
-                        <strong>${domain}</strong>
-                        ${!remotePaused && !permission.copy && subscribed && html`<span class="fed-perm-domain-meta"><span class="fed-perm-tag stale">copy no longer offered — remove only</span></span>`}
-                    </div>
-                    ${['read', 'write', 'copy'].map(field => html`<span class="fed-perm-cell" role="cell" key=${field} aria-label="${field} ${permission[field] ? 'allowed' : 'not allowed'}">
-                        <span class="fed-perm-state ${permission[field] ? 'on' : 'off'}">${permission[field] ? '✓' : '—'}</span>
-                    </span>`)}
-                    <label class="fed-perm-cell" role="cell">
-                        <input type="checkbox"
-                            aria-label="Save synchronized copies of ${domain} on this computer"
-                            checked=${subscribed}
-                            disabled=${!syncKnown || (!permission.copy && !subscribed)}
-                            onChange=${() => toggleSubscription(domain, permission.copy)} />
-                    </label>
-                </div>`;})}
-                </div>
-                ${hiddenRemoteRowCount > 0 && html`<div class="fed-perm-more">
-                    <button class="btn" onClick=${() => setRemoteRowLimit(limit => limit + fedPermissionRenderBatch)}>Show ${Math.min(fedPermissionRenderBatch, hiddenRemoteRowCount)} more offered domains</button>
-                    <span class="muted">${hiddenRemoteRowCount} offered domains not rendered yet. Saved choices remain first.</span>
-                </div>`}
-                <div class="fed-perm-actions">
-                    <button class="btn btn-primary" disabled=${copySaveDisabled} onClick=${saveSubscriptions}>${copySaveLabel}</button>
-                    <span class="muted">${copySaveStatus}</span>
-                </div>
-                ${syncSaveErr && html`<div class="fed-err fed-perm-error" role="alert">${syncSaveErr}</div>`}
-            </div>`}
-        </section>`}
-
         </details>
 
         <section class="fed-perm-danger">
             <div>
                 <strong>Revoke trust permanently</strong>
-                <p>This ends the trusted pairing, notifies the peer when reachable, and requires the JOIN ceremony again if you reconnect. It stops future Read and Copy traffic, but memories already copied onto either SAGE survive until their local owner explicitly deletes them. Use Pause sharing on the connection row for a temporary stop.</p>
+                <p>This ends the trusted pairing, notifies the peer when reachable, and requires pairing again if you reconnect. It stops future Read and Copy traffic, but memories already copied onto either SAGE survive until their local owner explicitly deletes them. Use Pause sharing on the connection row for a temporary stop.</p>
             </div>
             <button class="btn btn-danger" disabled=${revokeBusy} onClick=${onRevoke}>${revokeBusy ? 'Revoking…' : 'Revoke trust…'}</button>
         </section>
@@ -18593,8 +20292,9 @@ function federationConnectionAction(route, paused) {
 }
 
 // FederationPage - the 8th sidebar section landing: role fork + connections list.
-function FederationPage() {
+function FederationPage({ navigation, target, sse, onJoinNetwork } = {}) {
     const [mode, setMode] = useState('landing'); // landing | guest | host
+    const [showJoinNetwork, setShowJoinNetwork] = useState(false);
     const [recoveryPeer, setRecoveryPeer] = useState('');
     const [conns, setConns] = useState(null);
     const [localChain, setLocalChain] = useState('');
@@ -18611,6 +20311,7 @@ function FederationPage() {
         } catch (e) { return []; }
     });
     const lastGoodConns = useRef(null);
+    const reviewing = useRef(target);
     const lastRemoteRevokeKey = useRef('');
     const loadInFlight = useRef(false);
 
@@ -18653,6 +20354,20 @@ function FederationPage() {
             }
             lastGoodConns.current = next;
             const active = next.filter(connection => connection.status === 'active' && !connection.expired);
+            // A domain review opens one exact connection, once. Do not
+            // follow a replacement operator or reopen on a later poll.
+            if (reviewing.current) {
+                const matches = active.filter(c => c.remote_chain_id === target.id);
+                const peer = matches.length === 1 && matches[0];
+                if (peer && r.local_chain_id === target.local &&
+                    peer.peer_agent_id === target.operator && peer.local_role === target.role) {
+                    if (!previous) setOpenChain(target.id);
+                } else {
+                    reviewing.current = null;
+                    setOpenChain(current => current === target.id ? '' : current);
+                    setReviewMissing(true);
+                }
+            }
             // Trusted relationships, saved permissions, and the manager's
             // last-known route diagnostics are all local facts. Paint them
             // before probing an offline peer so this section never sits blank
@@ -18672,10 +20387,13 @@ function FederationPage() {
                 return seeded;
             });
             const probes = await Promise.all(active.map(async connection => {
-                try { return [connection.remote_chain_id, await fedPeerStatus(connection.remote_chain_id)]; }
+                try {
+                    const status = await fedPeerStatus(connection.remote_chain_id);
+                    return [connection.remote_chain_id, { ...status, checkedAt: Date.now() }];
+                }
                 catch (e) {
                     return [connection.remote_chain_id, {
-                        reachable: false,
+                        reachable: false, checkedAt: Date.now(),
                         failure_state: classifyFederationFailure(e, 'offline'),
                         error: String(e.message || e),
                     }];
@@ -18704,8 +20422,25 @@ function FederationPage() {
     }, [mode]);
 
     const [openChain, setOpenChain] = useState('');
+    const [agentReview, setAgentReview] = useState(null);
+    const [reviewMissing, setReviewMissing] = useState(false);
+    const reviewHeading = useRef(null);
+    useEffect(() => {
+        if (!target || !conns) return;
+        const heading = reviewHeading.current;
+        const dialog = heading?.closest('[role="dialog"]');
+        if (!dialog) return;
+        const frame = requestAnimationFrame(() => {
+            if (heading.isConnected && (document.activeElement === dialog || document.activeElement === document.body)) {
+                heading.focus();
+                heading.scrollIntoView({ block: 'center' });
+            }
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [!!conns, target, reviewMissing]);
     const [showPast, setShowPast] = useState(false);
     const [busyChain, setBusyChain] = useState('');
+    const [pauseReceipt, setPauseReceipt] = useState(null);
     // Start hidden-until-known: keep the join cards down until the first
     // readiness result, so a fresh (warming) node never briefly shows cards
     // that would start a ceremony doomed to fail. On a ready/mature node the
@@ -18715,12 +20450,19 @@ function FederationPage() {
     const [fedOn, setFedOn] = useState(null); // master switch: null=unknown, then bool
     const pause = async (conn, paused) => {
         if (paused && !await showConfirmation(
-            `Pause sharing with ${conn.peer_name || 'Other SAGE'}? Live Read, Copy, and agent work requests stop immediately. Your trusted pairing, selected domains, and per-agent work-request switches stay saved, so Resume is one click.`,
+            `Pause sharing with ${conn.peer_name || 'Other SAGE'}? Live Read, Copy, and agent work requests stop immediately. Your pairing and permissions stay saved. When sharing resumes, eligible memories filed during the pause can still be copied.`,
             { title: 'Pause sharing?', confirmLabel: 'Pause sharing', tone: 'primary' }
+        )) return;
+        if (!paused && !await showConfirmation(
+            `Resume sharing with ${conn.peer_name || 'Other SAGE'}? Read, Copy and agent work requests will use your last saved permissions. Eligible memories filed during the pause may be copied automatically. To review or change permissions first, keep sharing paused.`,
+            { title: 'Resume sharing?', confirmLabel: 'Resume sharing', cancelLabel: 'Keep paused', tone: 'primary' }
         )) return;
         setBusyChain(conn.remote_chain_id);
         try {
-            await fedPause(conn.remote_chain_id, paused);
+            const receipt = await fedPause(conn.remote_chain_id, paused);
+            if (receipt?.remote_chain_id !== conn.remote_chain_id || receipt.paused !== paused)
+                throw new Error('Could not confirm sharing status. Check this connection before retrying.');
+            setPauseReceipt(receipt);
             showToast(paused ? 'Sharing and work requests paused; pairing preserved' : 'Sharing resumed', 'success');
             await load();
         } catch (e) { showToast(String(e.message || e), 'error'); }
@@ -18730,7 +20472,7 @@ function FederationPage() {
         const chain = conn.remote_chain_id;
         const peerName = conn.peer_name || 'Other SAGE';
         if (!await showConfirmation(
-            `Permanently revoke trust with ${peerName}? This stops future Read, Copy synchronization, and agent work requests, notifies the peer when reachable, and requires the JOIN ceremony again if you reconnect. Memories already copied onto either SAGE remain there until that SAGE's owner explicitly deletes them. Use Pause sharing instead for a temporary stop.`,
+            `Permanently revoke trust with ${peerName}? This stops future Read, Copy synchronization, and agent work requests, notifies the peer when reachable, and requires pairing again if you reconnect. Memories already copied onto either SAGE remain there until that SAGE's owner explicitly deletes them. Use Pause sharing instead for a temporary stop.`,
             { title: 'Revoke trust permanently?', confirmLabel: 'Revoke trust', tone: 'danger' }
         )) return;
         setBusyChain(chain);
@@ -18811,7 +20553,7 @@ function FederationPage() {
         let live = true;
         Promise.allSettled(liveConns.map(async conn => {
             const result = await fedAgentExposureGet(conn.remote_chain_id);
-            return [conn.remote_chain_id, result && result.exposure ? result.exposure : null];
+            return [conn.remote_chain_id, normalizeFedAgentExposure(result, conn.remote_chain_id)];
         })).then(results => {
             if (!live) return;
             const next = {};
@@ -18825,18 +20567,28 @@ function FederationPage() {
         return () => { live = false; };
     }, [fedOn, liveChainKey, openChain]);
 
+    const landing = useRef(null);
+    const lastMode = useRef(mode);
+    useLayoutEffect(() => {
+        if (navigation && mode === 'landing' && lastMode.current !== mode)
+            landing.current?.focus();
+        lastMode.current = mode;
+    }, [mode]);
+
     if (mode === 'guest') return html`<div class="page fed-page"><${GuestJoinWizard} recoveryPeer=${recoveryPeer} onExit=${exitJoinWizard} /></div>`;
     if (mode === 'host') return html`<div class="page fed-page"><${HostJoinWizard} onExit=${() => setMode('landing')} /></div>`;
 
-    return html`<div class="page fed-page">
+    return html`${navigation}<div class="page fed-page">
         <div class="fed-landing">
             <header class="fed-page-head">
                 <div class="fed-page-title">
-                    <h1>Federation</h1>
-                    <p class="fed-landing-sub muted">Connect independent SAGE nodes so their agents can find and message each other. Memory sharing stays optional and explicitly configured.</p>
+                    <h1 ref=${landing} tabIndex="-1">Federation</h1>
+                    <p class="fed-landing-sub muted">Connect a separate network to choose visible agents and share memories. To add this computer to another SAGE network, use Join a SAGE network. To add another computer to this network, use Connect agent → Add a SAGE node.</p>
                     <${FedGreenRail} />
                 </div>
                 <div class="fed-page-actions">
+                    <button class="btn" data-action="join-network"
+                        onClick=${() => onJoinNetwork ? onJoinNetwork() : setShowJoinNetwork(true)}>Join a SAGE network</button>
                     <${FederationMasterSwitch} onChange=${setFedOn} />
                     ${fedOn && liveConns.length > 0 && html`<button class="btn ${showConnect ? '' : 'btn-primary'}"
                         onClick=${() => setShowConnect(current => !current)}>${showConnect ? 'Close' : 'Connect a SAGE'}</button>`}
@@ -18844,6 +20596,9 @@ function FederationPage() {
             </header>
             ${fedOn && html`<${NetworkNameEditor} />`}
             ${err && html`<div class="fed-err" role="alert">Couldn't load connections: ${err}</div>`}
+            ${reviewMissing && html`<p class="fed-err" ref=${reviewHeading} tabIndex="-1" role="alert">
+                The connection to ${target.id} changed or is no longer active. Return to the map and check sharing again.
+            </p>`}
             ${remoteNotice && html`<div class="fed-peer-revoke-notice" role="status">
                 <div>
                     <strong>${remoteNotice.peer_name || 'Other SAGE'} ended this connection</strong>
@@ -18854,10 +20609,10 @@ function FederationPage() {
                     <button class="btn" aria-label="Dismiss connection-ended notice" onClick=${dismissRemoteNotice}>Dismiss</button>
                 </div>
             </div>`}
-            ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so joining or hosting a connection is unavailable. Turn it on above to connect.</div>`}
+            ${fedOn === false && html`<div class="fed-off-note muted">Federation is off, so connecting or hosting a separate SAGE connection is unavailable. You can still join this computer to another SAGE network with a pairing code.</div>`}
             ${html`<${FederationWarmup} onState=${(ready) => setWarming(!ready)} />`}
             ${(fedOn || (conns && conns.length > 0)) && html`<div class="fed-conns">
-                <h3>Your trusted SAGEs <${HelpTip} text="A trusted SAGE is a live, approved link to another SAGE. Its sharing and sync controls only work while this link is active." /></h3>
+                <h2>Your trusted SAGEs <${HelpTip} text="A trusted SAGE is a live, approved link to another SAGE. Its sharing and sync controls only work while this link is active." /></h2>
                 ${liveConns.length > 0 && html`<div class="fed-conns-explain muted">The scan and spoken code establish <strong>trust</strong>. Open a connection to manage domain permissions. <strong>Pause</strong> temporarily stops sharing and work requests without losing the pairing; permanent revocation lives inside the connection details.</div>`}
                 ${conns === null && html`<div class="muted">Loading…</div>`}
                 ${conns && liveConns.length === 0 && html`
@@ -18882,7 +20637,7 @@ function FederationPage() {
                         ? `Last check: ${routeView.label} · checking again in the background`
                         : `${routeView.label} · ${routeView.detail}`;
                     const role = c.local_role === 'host' ? 'connection code created here' : (c.local_role === 'guest' ? 'connection code scanned here' : 'older direct relationship');
-                    const summary = fedSummaries[c.remote_chain_id];
+                    const summary = openChain === c.remote_chain_id ? null : fedSummaries[c.remote_chain_id];
                     const summaryCount = summary && Array.isArray(summary.agent_ids) ? summary.agent_ids.length : 0;
                     const discoveryLabel = !summary
                         ? ''
@@ -18895,7 +20650,7 @@ function FederationPage() {
                     <div class="fed-conn-row">
                         <button class="fed-conn-main fed-conn-expand" aria-expanded=${openChain === c.remote_chain_id}
                             aria-controls=${`fed-connection-${c.remote_chain_id}`}
-                            onClick=${() => setOpenChain(openChain === c.remote_chain_id ? '' : c.remote_chain_id)}>
+                            onClick=${() => { setAgentReview(null); setOpenChain(openChain === c.remote_chain_id ? '' : c.remote_chain_id); }}>
                             <span class="fed-conn-status ${routeUsable ? (c.sharing_paused ? 'paused' : 'on') : (routeView.tone === 'danger' ? 'blocked' : 'off')}"></span>
                             <span class="fed-conn-name">${c.peer_name || 'Other SAGE'}</span>
                             ${discoveryLabel && html`<span class="fed-conn-badge ${summary.mode === 'all' ? '' : 'narrowed'}">${discoveryLabel}</span>`}
@@ -18913,7 +20668,13 @@ function FederationPage() {
                                     : pause(c, !c.sharing_paused)}>${busyChain === c.remote_chain_id ? 'Working…' : actionLabel}</button>
                     </div>
                     ${openChain === c.remote_chain_id && html`<div id=${`fed-connection-${c.remote_chain_id}`}>
-                        <${FedPermissionsPanel} conn=${c} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)} />
+                        ${target?.id === c.remote_chain_id && !reviewMissing && html`<h3 ref=${reviewHeading} tabIndex="-1">
+                            Review sharing with ${c.peer_name || 'this network'} · ${c.remote_chain_id}
+                        </h3>`}
+                        <${FedPermissionsPanel} conn=${c}
+                            agentReview=${agentReview?.chain === c.remote_chain_id && agentReview.operator === c.peer_agent_id ? agentReview : null}
+                            pauseReceipt=${pauseReceipt} incomingReview=${target?.id === c.remote_chain_id && !reviewMissing && target.incoming} reviewTopic=${target?.id === c.remote_chain_id && !reviewMissing ? target.topic : null} localName=${localName} connectionStatus=${status} revokeBusy=${busyChain === c.remote_chain_id} onRevoke=${() => revoke(c)}
+                            onVisibility=${policy => setFedSummaries(prev => ({ ...prev, [c.remote_chain_id]: policy }))} />
                     </div>`}
                 </div>`; })}
                 ${pastConns.length > 0 && html`<div class="fed-past">
@@ -18956,12 +20717,24 @@ function FederationPage() {
 
             ${liveConns.length > 0 && html`<details class="fed-collapsible">
                 <summary>
-                    <span><strong>Explore agents</strong><small class="muted">Every agent across this federation, who they belong to, and what they can reach.</small></span>
+                    <span><strong>Explore agents</strong><small class="muted">See listed agents by network, check messaging contacts and review memory sharing.</small></span>
                 </summary>
-                <${FederationConnectome}
-                    connections=${liveConns} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
+                <${FederationConnectome} Tour=${ExplorerTour} Evidence=${Evidence} LocalMessages=${LocalAgentMessages} sse=${sse}
+                    connections=${liveConns} visibilityRules=${fedSummaries} statuses=${connectionReachability} localChain=${localChain} localName=${localName}
                     enabled=${fedOn === true} busyChain=${busyChain} onPause=${pause} onRevoke=${revoke}
-                    onManage=${conn => { setOpenChain(conn.remote_chain_id); setTimeout(() => document.getElementById(`fed-connection-${conn.remote_chain_id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100); }} />
+                    onManage=${(conn, review) => {
+                        const chain = conn.remote_chain_id;
+                        setAgentReview(review ? { ...review, chain, operator: conn.peer_agent_id } : null);
+                        setOpenChain(chain);
+                        requestAnimationFrame(() => {
+                            const panel = document.getElementById(`fed-connection-${chain}`);
+                            if (review && panel?.querySelector('.fed-agent-review')) return;
+                            const toggle = panel?.closest('.fed-conn-wrap')?.querySelector('.fed-conn-expand');
+                            if (toggle?.getAttribute('aria-controls') !== panel?.id || !toggle) return;
+                            toggle.focus({ preventScroll: true });
+                            toggle.scrollIntoView({ block: 'start' });
+                        });
+                    }} />
             </details>`}
 
             ${fedOn && html`<details class="fed-collapsible">
@@ -18971,6 +20744,7 @@ function FederationPage() {
                 <${SharingSyncGroupsPanel} connections=${liveConns} reachability=${connectionReachability} />
             </details>`}
         </div>
+        ${!onJoinNetwork && showJoinNetwork && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinNetwork(false)} />`}
     </div>`;
 }
 
@@ -18978,6 +20752,7 @@ function FederationPage() {
 // h1 aria-label, so the header orients the user instead of always reading
 // "CEREBRUM". Keyed by the same page ids used by navigate()/the sidebar.
 const PAGE_LABELS = {
+    explore: 'Memory explorer',
     overview: 'Overview',
     brain: 'Home',
     search: 'Search',

@@ -100,13 +100,44 @@ RBAC role, agent identity, federation identity, or signing authority.
 
 ## Lifecycle and recovery
 
-Repeated launch focuses the one window and queues a validated `sage://` route.
-On its first unavailable control check, the shell may start exactly one fixed
+Repeated launch focuses the one window and queues a validated `sage://` route,
+including `sage://explore` for the v12 Explorer and the existing legacy
+destinations. The dashboard accepts bounded page roots such as `sage://tasks`
+and `sage://search`; `sage://search/<agent>` maps to the dashboard's
+`#/search?agent=<agent>` filter rather than an unsupported nested page path.
+Unknown routes, credentials, queries, fragments, and out-of-bounds values are
+rejected. Startup consumes a cold open URL before registering the live
+listener; repeated agent-search links replace the active filter without leaving
+Search, and a validated filtered Search route survives daemon reattachment.
+If its initial control check finds no service, the shell may start one fixed
 daemon executable bundled in its resource directory with `serve` and
 `SAGE_NO_BROWSER=1`; it never resolves a command from `PATH`. The daemon's
 instance lock remains authoritative. If an already-starting daemon wins that
 race, the losing child exits and the shell attaches through SSCP instead. A
-startup timeout does not start a second daemon. Daemon loss becomes visible
+startup timeout does not start a second daemon. If the shell first sees an
+existing service, it remains a client even when that service disappears.
+
+On macOS, the open shell watches only a bundled child that proved its
+identity and reached a renderable state. It retries after an unexpected
+exit (Go panic exit 2 or a fatal signal including SIGKILL) **and** an
+unavailable endpoint. A missed status check alone never triggers a restart.
+Normal exit, SIGINT, SIGTERM, failure or incompatibility ends supervision.
+Draining suspends retries. The daemon handles coordinated restarts by
+replacing its process image. The Mac shell resumes supervision only when a
+new generation can render, the original child has not exited and macOS
+identifies that child as the peer on the new control connection. Missing
+or different peer identity at the transition leaves the shell a client.
+This is a lifecycle check only; it does not replace startup verification.
+The shell does not manage services started by the Dock app or an operator.
+
+Retries wait 2, 4 and 8 seconds. A responding endpoint cancels a pending
+launch. Every replacement must pass the same startup checks. A replacement
+that never becomes renderable is not retried. After three retries, another
+crash leaves the window checking for a service without starting one. A
+continuous minute of ready status restores the budget. Closing the shell
+ends its supervision without stopping the service.
+
+Daemon loss becomes visible
 within two seconds and leaves the shell open with retry, browser fallback, and
 log-location guidance. Output from a daemon started by the shell is appended to
 the existing `$SAGE_HOME/logs/sage.log`. A browser-fallback action is shown only
@@ -116,3 +147,15 @@ daemon the fallback remains withheld until startup proof succeeds, unless the
 child's dedicated lock-contention exit proves that an existing daemon won the
 race. Window close and explicit "Stop SAGE node" remain separate operations;
 SSCP/1 provides no stop operation.
+
+The separate macOS Dock app offers Stop and Restart only for its own
+running child. Each command targets the process shown when the menu opened.
+After Stop, clicking the Dock icon asks before starting again. A pending
+restart or health check during startup does not offer a second Start.
+For a service already running elsewhere, the menu offers Open CEREBRUM
+and Quit Dock App Only. This menu distinction does not disable the Dock
+app’s existing health and CPU monitoring of adopted services.
+
+On macOS, `bash scripts/test-dock-menu.sh` exercises the delegate with
+AppKit menus and temporary child processes. It does not exercise the
+installed Dock icon, VoiceOver or a live connection between the two apps.

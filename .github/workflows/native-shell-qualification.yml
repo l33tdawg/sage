@@ -1,0 +1,123 @@
+name: Native shell macOS qualification package
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Exact v12.0.x candidate tag bound to the committed evidence
+        required: true
+        type: string
+      kind:
+        description: Qualification family to verify and upload
+        required: true
+        type: choice
+        options:
+          - performance
+          - offline
+          - accessibility
+      evidence_commit:
+        description: Protected main commit containing desktop/cerebrum-v12/qualification/<tag>/<kind>
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-shell-macos-qualification-${{ inputs.release_tag }}-${{ inputs.kind }}
+  cancel-in-progress: false
+
+jobs:
+  package-qualification:
+    name: Verify and upload ${{ inputs.kind }} qualification evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Validate protected main, tag, and evidence commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          KIND: ${{ inputs.kind }}
+          EVIDENCE_COMMIT: ${{ inputs.evidence_commit }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF}" = refs/heads/main
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          test "${GITHUB_SHA}" = "$(git rev-parse refs/remotes/origin/main)"
+          [[ "${RELEASE_TAG}" =~ ^v12\.0\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]
+          case "${KIND}" in
+            performance|offline|accessibility) ;;
+            *)
+              echo "::error::Unsupported qualification family: ${KIND}"
+              exit 1
+              ;;
+          esac
+          [[ "${EVIDENCE_COMMIT}" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "${EVIDENCE_COMMIT}^{commit}"
+          git merge-base --is-ancestor "${EVIDENCE_COMMIT}" refs/remotes/origin/main
+          tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          git merge-base --is-ancestor "${tag_commit}" refs/remotes/origin/main
+          git merge-base --is-ancestor "${tag_commit}" "${EVIDENCE_COMMIT}"
+
+      - name: Extract committed evidence and reject symlinks
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          KIND: ${{ inputs.kind }}
+          EVIDENCE_COMMIT: ${{ inputs.evidence_commit }}
+        run: |
+          set -euo pipefail
+          evidence_dir="desktop/cerebrum-v12/qualification/${RELEASE_TAG}/${KIND}"
+          incoming="${RUNNER_TEMP}/qualification-input"
+          archive="${RUNNER_TEMP}/qualification-evidence.tar"
+          mkdir -p "${incoming}"
+          git archive --format=tar --output="${archive}" "${EVIDENCE_COMMIT}" "${evidence_dir}"
+          tar -xf "${archive}" -C "${incoming}" --no-same-owner --no-same-permissions
+          evidence_root="${incoming}/${evidence_dir}"
+          test -d "${evidence_root}" && test ! -L "${evidence_root}"
+          symlink=$(find "${evidence_root}" -type l -print -quit)
+          if [ -n "${symlink}" ]; then
+            echo "::error::Qualification evidence must not contain symlinks"
+            exit 1
+          fi
+          test -s "${evidence_root}/qualification.json"
+
+      - name: Re-run the qualification verifier on the committed evidence
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          set -euo pipefail
+          evidence_root="${RUNNER_TEMP}/qualification-input/desktop/cerebrum-v12/qualification/${RELEASE_TAG}/${KIND}"
+          verification="${RUNNER_TEMP}/qualification-verification.json"
+          case "${KIND}" in
+            performance)
+              python3 scripts/evaluate-native-shell-macos-performance.py \
+                "${evidence_root}" "${verification}" "${RELEASE_TAG}"
+              ;;
+            offline)
+              python3 scripts/verify-native-shell-macos-offline.py \
+                "${evidence_root}" "${verification}" "${RELEASE_TAG}"
+              ;;
+            accessibility)
+              python3 scripts/verify-native-shell-macos-accessibility.py \
+                "${evidence_root}" "${verification}" "${RELEASE_TAG}"
+              ;;
+          esac
+          test -s "${verification}"
+
+      - name: Upload verified qualification artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-shell-macos-${{ inputs.kind }}-qualification-${{ inputs.release_tag }}
+          path: ${{ runner.temp }}/qualification-input/desktop/cerebrum-v12/qualification/${{ inputs.release_tag }}/${{ inputs.kind }}
+          if-no-files-found: error
+          retention-days: 30

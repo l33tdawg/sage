@@ -46,6 +46,7 @@ pub enum StatusError {
     Unavailable(String),
     Incompatible {
         message: String,
+        version_mismatch: bool,
         browser_origin: Option<Box<url::Url>>,
         startup_proof: Option<String>,
     },
@@ -80,9 +81,12 @@ impl std::fmt::Display for StatusError {
     }
 }
 
-pub fn status(sage_home: &std::path::Path) -> Result<Status, StatusError> {
+pub fn status(sage_home: &std::path::Path) -> Result<(Status, Option<u32>), StatusError> {
     let request = br#"{"control_protocol":1,"shell_protocol":1,"operation":"status"}"#;
     let mut stream = connect(sage_home).map_err(StatusError::Unavailable)?;
+    // The server closes this one-request socket as soon as it writes the
+    // response. Query the live connection before sending any bytes.
+    let peer = stream.peer_pid();
     stream
         .set_timeouts(Duration::from_secs(1))
         .map_err(|error| StatusError::Unavailable(error.to_string()))?;
@@ -91,20 +95,28 @@ pub fn status(sage_home: &std::path::Path) -> Result<Status, StatusError> {
     let status: Status =
         serde_json::from_slice(&response).map_err(|error| StatusError::Incompatible {
             message: error.to_string(),
+            version_mismatch: false,
             browser_origin: None,
             startup_proof: None,
         })?;
-    if let Err(message) = validate(&status) {
-        let browser_origin = browser_fallback_origin(&status).map(Box::new);
-        let startup_proof =
-            valid_startup_proof(&status.startup_proof).then(|| status.startup_proof.clone());
-        return Err(StatusError::Incompatible {
-            message,
-            browser_origin,
-            startup_proof,
-        });
+    validate(&status)?;
+    Ok((status, peer))
+}
+
+fn validate(status: &Status) -> Result<(), StatusError> {
+    let contract = validate_contract(status);
+    if contract.is_ok() && supported_daemon_version(&status.daemon_version) {
+        return Ok(());
     }
-    Ok(status)
+    Err(StatusError::Incompatible {
+        version_mismatch: contract.is_ok(),
+        message: contract
+            .err()
+            .unwrap_or_else(|| "unsupported SAGE daemon version".into()),
+        browser_origin: browser_fallback_origin(status).map(Box::new),
+        startup_proof: valid_startup_proof(&status.startup_proof)
+            .then(|| status.startup_proof.clone()),
+    })
 }
 
 fn browser_fallback_origin(status: &Status) -> Option<url::Url> {
@@ -115,14 +127,13 @@ fn browser_fallback_origin(status: &Status) -> Option<url::Url> {
     }
 }
 
-fn validate(status: &Status) -> Result<(), String> {
+fn validate_contract(status: &Status) -> Result<(), String> {
     if status.control_protocol != 1
         || status.api_schema != 1
         || status.min_shell_protocol > 1
         || status.max_shell_protocol < 1
         || status.min_shell_protocol > status.max_shell_protocol
         || !valid_generation(&status.instance_generation)
-        || !supported_daemon_version(&status.daemon_version)
     {
         return Err("incompatible SAGE daemon control response".into());
     }
@@ -170,6 +181,10 @@ fn supported_daemon_version(value: &str) -> bool {
     if cfg!(debug_assertions) && value == "dev" {
         return true;
     }
+    compatible_release(value, env!("CARGO_PKG_VERSION"))
+}
+
+fn compatible_release(value: &str, shell: &str) -> bool {
     let value = value.strip_prefix('v').unwrap_or(value);
     let (without_build, build) = value
         .split_once('+')
@@ -189,7 +204,9 @@ fn supported_daemon_version(value: &str) -> bool {
     }
     let major = parts[0].parse::<u64>().ok();
     let minor = parts[1].parse::<u64>().ok();
-    major == Some(11) && matches!(minor, Some(10..=26))
+    // Keep v11 bridge compatibility, but only qualify exact v12.0 pairs.
+    (major == Some(11) && matches!(minor, Some(10..=26)))
+        || (major == Some(12) && minor == Some(0) && value == shell)
 }
 
 fn valid_semver_number(value: &str) -> bool {
@@ -209,7 +226,8 @@ fn valid_semver_identifiers(value: &str) -> bool {
 
 pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(raw).map_err(|error| error.to_string())?;
-    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"));
+    // Url::host_str retains brackets around an IPv6 literal.
+    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     if parsed.scheme() != "http"
         || !loopback
         || parsed.port().is_none()
@@ -224,21 +242,81 @@ pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
     Ok(parsed)
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn local_peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let size = std::mem::size_of_val(&pid) as libc::socklen_t;
+    let mut len = size;
+    // SAFETY: the connected stream owns this fd for the call and both
+    // output pointers have the sizes required by LOCAL_PEERPID.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            std::ptr::addr_of_mut!(pid).cast(),
+            &mut len,
+        )
+    };
+    (result == 0 && len == size && pid > 0).then_some(pid as u32)
+}
+
 trait ControlStream: Send {
+    fn peer_pid(&self) -> Option<u32> {
+        None
+    }
     fn set_timeouts(&mut self, duration: Duration) -> std::io::Result<()>;
     fn write_all(&mut self, payload: &[u8]) -> std::io::Result<()>;
     fn read_exact(&mut self, payload: &mut [u8]) -> std::io::Result<()>;
 }
 
 #[cfg(unix)]
-impl ControlStream for std::os::unix::net::UnixStream {
+struct UnixControlStream {
+    socket: std::os::unix::net::UnixStream,
+    deadline: std::time::Instant,
+}
+
+#[cfg(unix)]
+impl Read for UnixControlStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // A socket timeout applies per read. Keep one deadline for the
+        // status response, including a fragmented header and body.
+        let remaining = remaining_timeout(self.deadline)?;
+        let timeout = self.socket.set_read_timeout(Some(remaining));
+        #[cfg(target_os = "macos")]
+        let timeout = timeout.or_else(|err| {
+            // A peer may already have closed after sending its response.
+            // macOS then rejects SO_RCVTIMEO with EINVAL even when the
+            // frame is buffered. Never wait without a deadline; EOF still
+            // rejects a truncated frame.
+            if err.raw_os_error() == Some(libc::EINVAL) {
+                self.socket.set_nonblocking(true)
+            } else {
+                Err(err)
+            }
+        });
+        timeout?;
+        let count = self.socket.read(buf)?;
+        remaining_timeout(self.deadline)?;
+        Ok(count)
+    }
+}
+
+#[cfg(unix)]
+impl ControlStream for UnixControlStream {
+    #[cfg(target_os = "macos")]
+    fn peer_pid(&self) -> Option<u32> {
+        local_peer_pid(&self.socket)
+    }
+
     fn set_timeouts(&mut self, duration: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(duration))?;
-        self.set_write_timeout(Some(duration))
+        self.deadline = std::time::Instant::now() + duration;
+        self.socket.set_write_timeout(Some(duration))
     }
 
     fn write_all(&mut self, payload: &[u8]) -> std::io::Result<()> {
-        Write::write_all(self, payload)
+        self.socket.write_all(payload)
     }
 
     fn read_exact(&mut self, payload: &mut [u8]) -> std::io::Result<()> {
@@ -268,7 +346,12 @@ fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String
         return Err("unsafe SAGE control socket".into());
     }
     std::os::unix::net::UnixStream::connect(endpoint)
-        .map(|stream| Box::new(stream) as Box<dyn ControlStream>)
+        .map(|socket| {
+            Box::new(UnixControlStream {
+                socket,
+                deadline: std::time::Instant::now(),
+            }) as Box<dyn ControlStream>
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -393,7 +476,7 @@ impl WindowsPipe {
                 }
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    "SAGE control pipe operation timed out",
+                    "SAGE control operation timed out",
                 ));
             }
             if wait != WAIT_OBJECT_0 {
@@ -454,13 +537,12 @@ fn timeout_millis(duration: Duration) -> u32 {
     duration.as_millis().min(u128::from(u32::MAX)) as u32
 }
 
-#[cfg(windows)]
 fn remaining_timeout(deadline: std::time::Instant) -> std::io::Result<Duration> {
     let remaining = deadline.saturating_duration_since(std::time::Instant::now());
     if remaining.is_zero() {
         Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
-            "SAGE control pipe operation timed out",
+            "SAGE control operation timed out",
         ))
     } else {
         Ok(remaining)
@@ -605,6 +687,81 @@ fn read_frame(stream: &mut dyn ControlStream) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_peer_may_leave_a_complete_status_frame_buffered() {
+        use std::os::unix::net::UnixStream;
+        for payload in [b"done".as_slice(), b"don"] {
+            let (socket, mut peer) = UnixStream::pair().unwrap();
+            let mut stream = UnixControlStream {
+                socket,
+                deadline: std::time::Instant::now(),
+            };
+            stream.set_timeouts(Duration::from_secs(1)).unwrap();
+            Write::write_all(&mut peer, &4u32.to_be_bytes()).unwrap();
+            Write::write_all(&mut peer, payload).unwrap();
+            // The daemon closes immediately after sending its one response.
+            drop(peer);
+            let result = read_frame(&mut stream);
+            if payload.len() == 4 {
+                assert_eq!(result.unwrap(), payload);
+            } else {
+                assert!(result.is_err(), "truncated reply accepted");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn partial_status_cannot_extend_the_response_deadline() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        use std::os::unix::net::UnixListener;
+        use std::thread;
+
+        let mut id = [0u8; 8];
+        getrandom::fill(&mut id).unwrap();
+        let home = std::env::temp_dir().join(format!("ss-{:x}", u64::from_ne_bytes(id)));
+        let run = home.join("run");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&run)
+            .unwrap();
+        let socket = run.join("shell-control.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let server = thread::spawn(move || {
+            let reply = format!(
+                r#"{{"control_protocol":1,"daemon_version":"{}","api_schema":1,"min_shell_protocol":1,"max_shell_protocol":1,"instance_generation":"{}","state":"starting"}}"#,
+                env!("CARGO_PKG_VERSION"),
+                "A".repeat(43)
+            );
+            for delay in [600, 5] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut size = [0; 4];
+                Read::read_exact(&mut socket, &mut size).unwrap();
+                let mut request = vec![0; u32::from_be_bytes(size) as usize];
+                Read::read_exact(&mut socket, &mut request).unwrap();
+                let header = (reply.len() as u32).to_be_bytes();
+                Write::write_all(&mut socket, &header[..2]).unwrap();
+                thread::sleep(Duration::from_millis(delay));
+                if Write::write_all(&mut socket, &header[2..]).is_err()
+                    || Write::write_all(&mut socket, &reply.as_bytes()[..1]).is_err()
+                {
+                    continue;
+                }
+                thread::sleep(Duration::from_millis(delay));
+                let _ = Write::write_all(&mut socket, &reply.as_bytes()[1..]);
+            }
+        });
+        let slow = status(&home);
+        let fast = status(&home);
+        server.join().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(matches!(slow, Err(StatusError::Unavailable(_))), "{slow:?}");
+        assert_eq!(fast.unwrap().0.state, DaemonState::Starting);
+    }
+
     #[test]
     fn origin_is_exact_loopback_http() {
         assert!(validate_origin("http://127.0.0.1:8080").is_ok());
@@ -665,6 +822,7 @@ mod tests {
         assert!(supported_daemon_version("11.25.0"));
         assert!(supported_daemon_version("v11.25.1-rc.1+build.7"));
         assert!(supported_daemon_version("11.26.0"));
+        assert!(supported_daemon_version("11.26.2"));
         assert!(!supported_daemon_version("11.27.0"));
         assert!(!supported_daemon_version("eleven"));
         assert!(valid_generation(&"A".repeat(43)));
@@ -673,10 +831,24 @@ mod tests {
     }
 
     #[test]
-    fn release_11_26_preserves_protocol_validation() {
+    fn v12_requires_an_exact_supported_pair() {
+        let shell = "12.0.0-rc.1";
+        assert!(compatible_release("v12.0.0-rc.1", shell));
+        assert!(compatible_release("12.0.0", "12.0.0"));
+        assert!(compatible_release("11.26.1", shell));
+        assert!(compatible_release("11.26.2", shell));
+        assert!(!compatible_release(shell, "11.26.1"));
+        assert!(!compatible_release("12.0.0", shell));
+        assert!(!compatible_release("12.0.0-rc.2", shell));
+        assert!(!compatible_release("12.1.0", "12.1.0"));
+        assert!(!compatible_release("12.0.01", "12.0.01"));
+    }
+
+    #[test]
+    fn packaged_release_preserves_protocol_validation() {
         let status = || Status {
             control_protocol: 1,
-            daemon_version: "11.26.0".into(),
+            daemon_version: env!("CARGO_PKG_VERSION").into(),
             api_schema: 1,
             min_shell_protocol: 1,
             max_shell_protocol: 1,
@@ -686,6 +858,16 @@ mod tests {
             startup_proof: String::new(),
         };
         assert!(validate(&status()).is_ok());
+        assert!(matches!(
+            validate(&Status {
+                daemon_version: "11.27.0".into(),
+                ..status()
+            }),
+            Err(StatusError::Incompatible {
+                version_mismatch: true,
+                ..
+            })
+        ));
         for incompatible in [
             Status {
                 control_protocol: 2,
@@ -706,10 +888,17 @@ mod tests {
             },
             Status {
                 daemon_version: "11.27.0".into(),
+                api_schema: 2,
                 ..status()
             },
         ] {
-            assert!(validate(&incompatible).is_err());
+            assert!(matches!(
+                validate(&incompatible),
+                Err(StatusError::Incompatible {
+                    version_mismatch: false,
+                    ..
+                })
+            ));
         }
     }
 

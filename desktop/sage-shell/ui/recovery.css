@@ -24,6 +24,32 @@
   }
 }
 
+@media (prefers-contrast: more) {
+  :root {
+    background: #ffffff;
+    color: #000000;
+    --background: #ffffff;
+    --foreground: #000000;
+    --muted: #1f2937;
+    --accent: #004c66;
+    --border: #475569;
+    --panel: #ffffff;
+  }
+}
+
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root {
+    background: #000000;
+    color: #ffffff;
+    --background: #000000;
+    --foreground: #ffffff;
+    --muted: #e2e8f0;
+    --accent: #67e8f9;
+    --border: #cbd5e1;
+    --panel: #000000;
+  }
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 
@@ -32,49 +58,62 @@ body {
   margin: 0;
   display: grid;
   place-items: center;
-  background:
-    radial-gradient(circle at 20% 10%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 34rem),
-    var(--background);
 }
 
-main { width: min(44rem, calc(100vw - 3rem)); padding: 2rem 0; }
+main {
+  width: min(40rem, calc(100% - 2rem));
+  padding: 1.5rem 0;
+  overflow-wrap: anywhere;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  margin-bottom: 1rem;
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 600;
+}
 .mark {
-  width: 3.5rem; height: 3.5rem; display: grid; place-items: center;
-  border: 1px solid var(--accent); border-radius: 1rem; color: var(--accent);
-  font: 700 1.5rem ui-monospace, monospace;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--accent);
+  border-radius: .625rem;
+  color: var(--accent);
+  font-size: 1.25rem;
 }
-.eyebrow { margin-top: 2rem; color: var(--accent); letter-spacing: .12em; text-transform: uppercase; font-size: .75rem; }
-h1 { margin: .4rem 0 1.25rem; font-size: clamp(2rem, 5vw, 3.5rem); line-height: 1.05; }
-h2 { margin: 0; font-size: 1.05rem; }
-p { color: var(--muted); line-height: 1.6; }
-code { color: var(--foreground); }
-a { color: var(--accent); text-underline-offset: .2em; }
-a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: .15rem; }
-
 .state, aside {
-  padding: 1.25rem 1.5rem;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
+  padding: clamp(1rem, 4vw, 1.5rem);
   background: var(--panel);
+  border: 1px solid var(--border);
 }
-.state { display: none; }
-#starting { display: block; }
-.state:target { display: block; }
+.state { display: none; border-radius: 1rem 1rem 0 0; }
+#starting, .state:target { display: block; }
 body:has(.state:target) #starting:not(:target) { display: none; }
-.state p:last-child, aside p:last-child { margin-bottom: 0; }
-
-.pulse {
-  width: 100%; height: 2px; margin: 2rem 0;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  animation: breathe 1.6s ease-in-out infinite;
+body:has(:is(#locked, #draining, #incompatible, #version-mismatch, #retrying):target) #support { display: none; }
+body:has(:is(#dashboard-delayed, #slow-start, #failed, #exhausted):target) #support p:first-of-type { display: none; }
+aside { border-radius: 0 0 1rem 1rem; border-top: 0; font-size: .9375rem; }
+h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2rem); line-height: 1.18; }
+h2 { margin: 0; font-size: 1.05rem; }
+p, li { color: var(--muted); line-height: 1.55; }
+p:last-child { margin-bottom: 0; }
+ol { padding-inline-start: 1.4rem; }
+li + li { margin-top: .5rem; }
+code { user-select: all; }
+code, strong { color: var(--foreground); }
+a, summary {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+  text-underline-offset: .2em;
+  line-height: 1.5;
+  padding-block: .375rem;
 }
-@keyframes breathe { 0%, 100% { opacity: .28; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: .7; } }
+a { display: inline-block; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: .15rem; }
 @media (forced-colors: active) {
-  .mark, .state, aside { border: 1px solid CanvasText; }
-  a:focus-visible { outline-color: Highlight; }
-}
-@media (max-width: 32rem) {
-  main { width: min(100% - 2rem, 44rem); }
-  .state, aside { padding: 1rem; }
+  .mark, .state, aside { border-color: CanvasText; }
+  :focus-visible { outline-color: Highlight; }
 }

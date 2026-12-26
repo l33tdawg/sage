@@ -79,4 +79,87 @@ if python3 "${EVAL}" "${WORK}/multi.txt" 204800 "${WORK}/multi.json" 14.8 23J ar
   exit 1
 fi
 
+# Keep startup in the full-run metric and distinguish later idle samples.
+{
+  printf '7.200\tshell\t100\t1\t120000\t19.0\n'
+  printf '10.300\tshell\t100\t1\t120000\t0.2\n'
+  printf '10.300\tshell\t101\t100\t10000\t0.1\n'
+} > "${WORK}/startup.txt"
+python3 "${EVAL}" "${WORK}/startup.txt" 204800 "${WORK}/startup.json" 14.8 23J arm64 11.11.0 >/dev/null
+python3 - "${WORK}/startup.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["shell_idle_cpu_percent"]["p95"] == 19
+assert r["shell_cpu_windows"] == [
+    {"start_seconds": 0, "samples": 1, "p95_percent": 19},
+    {"start_seconds": 3, "samples": 1, "p95_percent": 0.3},
+]
+PY
+printf '11.500\tdaemon\t200\t100\t70000\t1.1\n' >> "${WORK}/startup.txt"
+if python3 "${EVAL}" "${WORK}/startup.txt" 204800 "${WORK}/lost.json" 14.8 23J arm64 11.11.0 >/dev/null 2>&1; then
+  echo "lost shell was counted as idle" >&2
+  exit 1
+fi
+
+# Long gaps and late starts must not turn a partial observation into an
+# apparent sustained idle result, even when the remaining samples are quiet.
+python3 - "${WORK}" <<'PY'
+import pathlib, sys
+for mode in ("full", "gap", "short"):
+    with (pathlib.Path(sys.argv[1]) / (mode + ".txt")).open("w") as samples:
+        for i in range(120):
+            if (mode == "gap" and 40 <= i < 46) or (mode == "short" and i < 8):
+                continue
+            print(i / 4, "shell", 100, 1, 120000, 1.3 if i >= 110 else 0.2,
+                  sep="\t", file=samples)
+PY
+for partial in gap short; do
+  if python3 "${EVAL}" "${WORK}/${partial}.txt" 204800 "${WORK}/${partial}.json" 14.8 23J arm64 11.11.0 --sustained >"${WORK}/${partial}.out" 2>&1; then
+    echo "incomplete sustained sample passed: ${partial}" >&2
+    exit 1
+  fi
+  grep -Fq "incomplete sustained observation" "${WORK}/${partial}.out"
+done
+python3 "${EVAL}" "${WORK}/full.txt" 204800 "${WORK}/full.json" 14.8 23J arm64 11.11.0 --sustained >/dev/null
+python3 - "${WORK}/full.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r["window"] == "sustained" and r["span_seconds"] == 29.75
+assert r["max_gap_seconds"] == 0.25 and r["shell_idle_cpu_percent"]["p95"] == 1.3
+PY
+
+# The same sustained workload must fail on a named baseline, with its
+# diagnostic report preserved. Startup must never qualify as idle.
+baseline() {
+  python3 "${EVAL}" "${WORK}/$1.txt" 204800 "${WORK}/$1-baseline.json" 14.8 23J arm64 12.0.0 "${@:2}"
+}
+if baseline full --sustained --baseline lab-mac >"${WORK}/cpu.out" 2>&1; then
+  echo "sustained p95 above 1% passed" >&2
+  exit 1
+fi
+grep -Fq "exceeds the 1% ceiling" "${WORK}/cpu.out"
+if baseline under --baseline lab-mac >/dev/null 2>&1 || baseline full --sustained --baseline "  " >/dev/null 2>&1; then
+  echo "invalid baseline accepted" >&2
+  exit 1
+fi
+python3 - "${WORK}" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+assert not json.loads((root / "full.json").read_text())["budgets"]["idle_cpu_enforced"]
+failed = json.loads((root / "full-baseline.json").read_text())
+assert failed["baseline_machine"] == "lab-mac" and failed["budgets"]["idle_cpu_enforced"]
+for mode, cpu in (("limit", 0.6), ("sum", 0.7), ("invalid", "NaN")):
+    with (root / (mode + ".txt")).open("w") as out:
+        for i in range(120):
+            for role, pid, value in (("shell", 100, 0.4), ("shell", 101, cpu), ("daemon", 200, 35)):
+                print(i / 4, role, pid, 1, 70000, value, sep="\t", file=out)
+PY
+baseline limit --sustained --baseline lab-mac >/dev/null
+for mode in sum invalid; do
+  if baseline "$mode" --sustained --baseline lab-mac >/dev/null 2>&1; then
+    echo "incorrect CPU pass: $mode" >&2
+    exit 1
+  fi
+done
+
 echo "native-shell performance evaluator tests passed"

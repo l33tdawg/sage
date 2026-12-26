@@ -20,9 +20,26 @@ trap cleanup_test_binary EXIT INT TERM
 
 cd "${REPO_ROOT}"
 
+node --test scripts/offline-pack-pins.test.mjs
+node --test scripts/native-shell-production.test.mjs
+scripts/native-shell-macos-host.test.sh
+scripts/macos-hdiutil.test.sh
+python3 scripts/verify-native-shell-macos-promotion.test.py
+python3 scripts/record-native-shell-macos-production-rollout-stage.test.py
+python3 scripts/verify-native-shell-macos-release-handoff.test.py
+python3 scripts/evaluate-native-shell-macos-performance.test.py
+python3 scripts/record-native-shell-macos-performance-qualification.test.py
+python3 scripts/verify-native-shell-macos-offline.test.py
+python3 scripts/record-native-shell-macos-offline-qualification.test.py
+python3 scripts/verify-native-shell-macos-accessibility.test.py
+python3 scripts/record-native-shell-macos-accessibility-qualification.test.py
 env GOCACHE="${SHELL_GOCACHE}" go test ./internal/shellcontrol -count=1
 env GOCACHE="${SHELL_GOCACHE}" go test ./cmd/sage-gui \
   -run 'Test(LocalAgentKeyResolver|ShellStartupProof)' -count=1
+if [ "$(uname -s)" = "Darwin" ]; then
+  env GOCACHE="${SHELL_GOCACHE}" go test ./web -count=1 \
+    -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestExternalUpdateHelper|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
+fi
 env GOCACHE="${SHELL_GOCACHE}" go test -c ./cmd/sage-gui -o "${SAGE_GUI_TEST_BIN}"
 scripts/acceptance-endpoint-guard.sh "${SAGE_GUI_TEST_BIN}" \
   -test.run '^TestSelfHealKnownMCPConfigs_' -test.count=1
@@ -37,6 +54,13 @@ cargo build --locked --release --manifest-path "${MANIFEST}"
 # in the working tree, while CI's package job exercises the real bundle path.
 scripts/stage-native-shell-daemon.sh "$(rustc -vV | sed -n 's/^host: //p')"
 scripts/verify-native-shell-bundle.test.sh
+scripts/native-shell-macos-blank-idle.test.sh
+scripts/native-shell-macos-launchservices-smoke.test.sh
+if [ "$(uname -s)" = "Darwin" ]; then
+  scripts/package-native-shell-macos-production.test.sh
+  scripts/package-macos-offline-pack.test.sh
+  scripts/verify-macos-offline-pack.test.sh
+fi
 scripts/prepare-tauri-appimage-tools.test.sh
 
 bash -n scripts/acceptance-endpoint-guard.sh

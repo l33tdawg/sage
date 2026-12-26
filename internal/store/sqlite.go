@@ -935,6 +935,12 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 		return fmt.Errorf("migrate task assignment notifications: %w", err)
 	}
 
+	for _, stmt := range []string{sqliteTaskChanges, taskChangesIndex, sqliteTaskReplacements} {
+		if _, err := s.writeExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate task changes: %w", err)
+		}
+	}
+
 	// Migration: add embedding_provider column. MUST run AFTER migrateTaskSupport,
 	// which recreates the memories table from a fixed schema (and would otherwise
 	// drop a column added before it).
@@ -989,6 +995,12 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 
 	// Migration: add pipeline_messages table.
 	s.migratePipeline(ctx)
+	if _, err := s.writeExecContext(ctx, sqliteMessageCitations); err != nil {
+		return fmt.Errorf("message citations: %w", err)
+	}
+	if _, err := s.writeExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_pipeline_history ON pipeline_messages(`+pipelineHistoryTime+` DESC,pipe_id DESC)`); err != nil {
+		return fmt.Errorf("index message history: %w", err)
+	}
 	if err := s.migratePipelineTerminalRetention(ctx); err != nil {
 		return fmt.Errorf("migrate pipeline terminal retention: %w", err)
 	}
@@ -1008,6 +1020,10 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 		return fmt.Errorf("migrate federated agent exposure: %w", err)
 	}
 	s.migratePipelineTransport(ctx)
+	if err := s.addSQLiteColumnIfMissing(ctx, "pipeline_transport_outbox", "retry_kind",
+		`ALTER TABLE pipeline_transport_outbox ADD COLUMN retry_kind TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("migrate pipeline retry policy: %w", err)
+	}
 	// Extend retention for pending canonical SENDS that v11.17.8 stamped with the
 	// old pipeline TTL (ttl_minutes is documented as 0 durable, else 1-1440), so an
 	// upgrade does not drop work the peer never received.
@@ -1023,13 +1039,17 @@ func (s *SQLiteStore) initSchema(ctx context.Context) error {
 	// 24 days off the sentinel and made every retry invalid — defeating the very
 	// rescue it performed.
 	//
+	// Only rescue the old default and the earlier calendar-year stamp. An
+	// explicit 1440 minutes shares the old default's stamp; the delivery worker
+	// can disambiguate these once the encrypted proof becomes available.
 	// expires_at doubles as the retry deadline, so an over-extended row also loses
 	// its give-up path (ListPendingPipelineTransport, recordPipelineDeliveryError,
 	// PurgeExpiredPipelineTransport): it retries until it happens to reach the peer
 	// and collect the permanent 400.
 	if _, err := s.writeExecContext(ctx, `UPDATE pipeline_transport_outbox
 		SET expires_at=strftime('%Y-%m-%dT%H:%M:%fZ',created_at,'+36500 days')
-		WHERE event_kind='send' AND pipe_id LIKE 'msg-%' AND state='pending'`); err != nil {
+		WHERE event_kind='send' AND pipe_id LIKE 'msg-%' AND state='pending'
+		  AND strftime('%s',expires_at) IN (strftime('%s',created_at,'+24 hours'),strftime('%s',created_at,'+100 years'))`); err != nil {
 		return fmt.Errorf("extend canonical message transport retention: %w", err)
 	}
 	// Repair rows an earlier build already extended through that over-broad
@@ -2165,6 +2185,10 @@ func (s *SQLiteStore) QuerySimilar(ctx context.Context, embedding []float32, opt
 		committed_at, deprecated_at, COALESCE(task_status, '')
 	FROM memories WHERE embedding IS NOT NULL`
 	var args []any
+	if opts.LocalOriginalsOnly {
+		query += ` AND NOT EXISTS (SELECT 1 FROM sync_origin WHERE local_memory_id <> '' AND local_memory_id = memories.memory_id)
+			AND NOT EXISTS (SELECT 1 FROM sync_origin_pending WHERE local_memory_id = memories.memory_id)`
+	}
 	if opts.VectorProvider != "" {
 		query += " AND embedding_provider = ?"
 		args = append(args, opts.VectorProvider)
@@ -2372,6 +2396,14 @@ func (s *SQLiteStore) SearchByText(ctx context.Context, query string, opts Query
 		WHERE memories_fts MATCH ?`
 	args := []any{escapedQuery}
 
+	if opts.LocalOriginalsOnly {
+		sqlStr += ` AND NOT EXISTS (SELECT 1 FROM sync_origin WHERE local_memory_id <> '' AND local_memory_id = m.memory_id)
+			AND NOT EXISTS (SELECT 1 FROM sync_origin_pending WHERE local_memory_id = m.memory_id)`
+	}
+	if opts.TextAuthor != "" {
+		sqlStr += " AND m.submitting_agent = ?"
+		args = append(args, opts.TextAuthor)
+	}
 	if opts.DomainTag != "" {
 		sqlStr += " AND f.domain_tag = ?"
 		args = append(args, opts.DomainTag)
@@ -2544,25 +2576,53 @@ func (s *SQLiteStore) SearchByText(ctx context.Context, query string, opts Query
 	// request force unbounded SQL + live-policy work.
 	const candidatePageSize = 128
 	results := make([]*memory.MemoryRecord, 0)
-	for offset := 0; len(results) < opts.TopK; offset += candidatePageSize {
-		if offset >= CandidateFilterScanBudget {
+	start, batchSize := 0, candidatePageSize
+	if opts.TextPage != nil {
+		start = opts.TextPage.Offset
+		opts.TextPage.Next = 0
+		batchSize++ // one lookahead row, never returned without a fresh check
+	}
+	for scanned := 0; len(results) < opts.TopK; scanned += candidatePageSize {
+		offset := start + scanned
+		if scanned >= CandidateFilterScanBudget {
+			if opts.TextPage != nil {
+				opts.TextPage.Next = offset
+				break
+			}
 			return nil, ErrCandidateFilterScanBudgetExceeded
 		}
-		page, fetchErr := fetchPage(candidatePageSize, offset)
+		page, fetchErr := fetchPage(batchSize, offset)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
 		rawCount := len(page)
+		var raw []*memory.MemoryRecord
+		if opts.TextPage != nil {
+			// A filter may compact the slice in place. Keep the raw order
+			// so omitted rows don't shift a continuation past a visible hit.
+			page = page[:min(rawCount, candidatePageSize)]
+			raw = append(raw, page...)
+		}
 		page, fetchErr = filterPage(page)
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
 		remaining := opts.TopK - len(results)
+		if opts.TextPage != nil && len(page) >= remaining {
+			for i, rec := range raw {
+				if rec.MemoryID == page[remaining-1].MemoryID {
+					if i+1 < rawCount {
+						opts.TextPage.Next = offset + i + 1
+					}
+					break
+				}
+			}
+		}
 		if len(page) > remaining {
 			page = page[:remaining]
 		}
 		results = append(results, page...)
-		if rawCount < candidatePageSize {
+		if rawCount < batchSize {
 			break
 		}
 	}
@@ -4853,6 +4913,25 @@ func (s *SQLiteStore) UpdateAgentStatus(ctx context.Context, agentID, status str
 
 func (s *SQLiteStore) UpdateAgentLastSeen(ctx context.Context, agentID string, lastSeen time.Time) error {
 	ts := lastSeen.UTC().Format("2006-01-02T15:04:05.000Z")
+	// Ordinary activity is not part of the frozen contact snapshot. Keep the
+	// active/nonremoved check and the timestamp write atomic so local recalls
+	// can finish while a delivery waits for an offline peer. Transaction
+	// clones and availability changes still need the contact mutation gate.
+	if s.db != nil {
+		result, err := s.writeExecContext(ctx, `
+			UPDATE network_agents SET last_seen=?
+			WHERE agent_id=? AND status='active' AND removed_at IS NULL`, ts, agentID)
+		if err != nil {
+			return fmt.Errorf("update active agent last seen: %w", err)
+		}
+		updated, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check active agent last seen: %w", err)
+		}
+		if updated == 1 {
+			return nil
+		}
+	}
 	return s.withAgentContactMutation(func() error {
 		_, err := s.writeExecContext(ctx, `UPDATE network_agents SET last_seen=?, status='active' WHERE agent_id=?`, ts, agentID)
 		if err != nil {
@@ -5402,7 +5481,7 @@ func (s *SQLiteStore) ClaimProjectionBatch(ctx context.Context, height int64, ap
 
 // LockAgentContactRead holds the agent identity, display label, and availability
 // inputs used by the peer-scoped contact projection stable through one bounded
-// federation side effect. The write side wraps every agent mutation.
+// federation side effect. The write side wraps every change to those inputs.
 func (s *SQLiteStore) LockAgentContactRead() func() {
 	if s == nil || s.agentContactGate == nil {
 		return func() {}
@@ -5643,12 +5722,11 @@ func (s *SQLiteStore) scanMemoryRow(rows *sql.Rows) (*memory.MemoryRecord, error
 
 // UpdateTaskStatus updates the task_status of a task memory.
 func (s *SQLiteStore) UpdateTaskStatus(ctx context.Context, memoryID string, taskStatus memory.TaskStatus) error {
+	return changeTask(ctx, s, memoryID, "board_status", "", func(tx OffchainStore) error { return tx.(*SQLiteStore).updateTaskStatus(ctx, memoryID, taskStatus) })
+}
+
+func (s *SQLiteStore) updateTaskStatus(ctx context.Context, memoryID string, taskStatus memory.TaskStatus) error {
 	terminal := taskStatus == memory.TaskStatusDone || taskStatus == memory.TaskStatusDropped
-	if terminal && s.db != nil {
-		return s.RunInTx(ctx, func(tx OffchainStore) error {
-			return tx.(*SQLiteStore).UpdateTaskStatus(ctx, memoryID, taskStatus)
-		})
-	}
 	query := `UPDATE memories
 		SET task_requires_handoff = CASE
 		      WHEN task_status IN ('done','dropped') THEN 1 ELSE task_requires_handoff END,
@@ -5960,7 +6038,7 @@ func (s *SQLiteStore) GetAllTasks(ctx context.Context, domain string, limit int)
 		WHEN 'dropped' THEN 4
 		ELSE 0 END,
 		CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
-		task_board_position ASC, created_at DESC LIMIT ?`
+		task_board_position ASC, created_at DESC, memory_id ASC LIMIT ?`
 	args = append(args, limit)
 
 	rows, err := s.conn.QueryContext(ctx, query, args...)
@@ -5991,28 +6069,30 @@ func (s *SQLiteStore) GetAllTasks(ctx context.Context, domain string, limit int)
 // Cards not present in orderedIDs retain their relative order after the supplied
 // cards, which keeps a bounded UI request from losing older history.
 func (s *SQLiteStore) ReorderTasks(ctx context.Context, taskStatus memory.TaskStatus, orderedIDs []string) error {
+	return s.ReorderTaskSlots(ctx, taskStatus, nil, orderedIDs)
+}
+
+func (s *SQLiteStore) ReorderTaskSlots(ctx context.Context, taskStatus memory.TaskStatus, expected, orderedIDs []string) error {
 	if s.db != nil {
 		return s.RunInTx(ctx, func(tx OffchainStore) error {
-			return tx.(*SQLiteStore).ReorderTasks(ctx, taskStatus, orderedIDs)
+			return tx.(*SQLiteStore).ReorderTaskSlots(ctx, taskStatus, expected, orderedIDs)
 		})
 	}
-	rows, err := s.conn.QueryContext(ctx, `SELECT memory_id FROM memories
+	rows, queryErr := s.conn.QueryContext(ctx, `SELECT memory_id FROM memories
 		WHERE memory_type = 'task' AND status != 'deprecated' AND task_status = ?
 		ORDER BY CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
-		         task_board_position ASC, created_at DESC`, string(taskStatus))
-	if err != nil {
-		return fmt.Errorf("read task board order: %w", err)
+		         task_board_position ASC, created_at DESC, memory_id ASC`, string(taskStatus))
+	if queryErr != nil {
+		return fmt.Errorf("read task board order: %w", queryErr)
 	}
 	defer func() { _ = rows.Close() }()
 	all := make([]string, 0)
-	valid := make(map[string]struct{})
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return fmt.Errorf("scan task board order: %w", err)
 		}
 		all = append(all, id)
-		valid[id] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read task board order: %w", err)
@@ -6020,22 +6100,9 @@ func (s *SQLiteStore) ReorderTasks(ctx context.Context, taskStatus memory.TaskSt
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("close task board order rows: %w", err)
 	}
-	seen := make(map[string]struct{}, len(orderedIDs))
-	final := make([]string, 0, len(all))
-	for _, id := range orderedIDs {
-		if _, ok := valid[id]; !ok {
-			return fmt.Errorf("task %s is not a board card in %s", id, taskStatus)
-		}
-		if _, duplicate := seen[id]; duplicate {
-			return fmt.Errorf("duplicate task in board order: %s", id)
-		}
-		seen[id] = struct{}{}
-		final = append(final, id)
-	}
-	for _, id := range all {
-		if _, included := seen[id]; !included {
-			final = append(final, id)
-		}
+	final, err := taskSlotOrder(all, expected, orderedIDs, taskStatus)
+	if err != nil {
+		return err
 	}
 	for i, id := range final {
 		if _, err := s.conn.ExecContext(ctx, `UPDATE memories SET task_board_position = ? WHERE memory_id = ?`, i+1, id); err != nil {
@@ -6102,6 +6169,19 @@ func (s *SQLiteStore) populateTaskAssignees(ctx context.Context, records []*memo
 // are never reopened by agent pickup. First pickup evidence is preserved on
 // retries.
 func (s *SQLiteStore) ClaimTask(ctx context.Context, memoryID, agentID string) (bool, error) {
+	var out bool
+	err := changeTask(ctx, s, memoryID, "pickup", agentID, func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*SQLiteStore).claimTask(ctx, memoryID, agentID)
+		return e
+	})
+	if err == ErrMemoryNotFound {
+		return false, nil
+	}
+	return out && err == nil, err
+}
+
+func (s *SQLiteStore) claimTask(ctx context.Context, memoryID, agentID string) (bool, error) {
 	res, err := s.writeExecContext(ctx,
 		`UPDATE memories
 		 SET assignee = ?, task_status = 'in_progress',
@@ -6134,17 +6214,21 @@ func (s *SQLiteStore) ClaimTask(ctx context.Context, memoryID, agentID string) (
 // advances the assignment generation, and retires unread notices in
 // the same transaction.
 func (s *SQLiteStore) CompleteTaskAsAgent(ctx context.Context, memoryID, agentID string, status memory.TaskStatus) (bool, error) {
+	var out bool
+	err := changeTask(ctx, s, memoryID, "agent_status", agentID, func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*SQLiteStore).completeTaskAsAgent(ctx, memoryID, agentID, status)
+		return e
+	})
+	if err == ErrMemoryNotFound {
+		return false, nil
+	}
+	return out && err == nil, err
+}
+
+func (s *SQLiteStore) completeTaskAsAgent(ctx context.Context, memoryID, agentID string, status memory.TaskStatus) (bool, error) {
 	if status != memory.TaskStatusDone && status != memory.TaskStatusDropped {
 		return false, fmt.Errorf("agent terminal status must be done or dropped")
-	}
-	if s.db != nil {
-		var completed bool
-		err := s.RunInTx(ctx, func(tx OffchainStore) error {
-			var innerErr error
-			completed, innerErr = tx.(*SQLiteStore).CompleteTaskAsAgent(ctx, memoryID, agentID, status)
-			return innerErr
-		})
-		return completed, err
 	}
 	result, err := s.conn.ExecContext(ctx,
 		`UPDATE memories
@@ -6175,6 +6259,10 @@ func (s *SQLiteStore) CompleteTaskAsAgent(ctx context.Context, memoryID, agentID
 // SetTaskAssignee assigns a task to (or claims it for) an agent. Empty assignee
 // clears the assignment. Only affects task-type memories.
 func (s *SQLiteStore) SetTaskAssignee(ctx context.Context, memoryID, assignee string) error {
+	return changeTask(ctx, s, memoryID, "set_assignee", "", func(tx OffchainStore) error { return tx.(*SQLiteStore).setTaskAssignee(ctx, memoryID, assignee) })
+}
+
+func (s *SQLiteStore) setTaskAssignee(ctx context.Context, memoryID, assignee string) error {
 	res, err := s.writeExecContext(ctx,
 		`UPDATE memories
 		 SET assignee = ?, task_picked_up_by = '', task_picked_up_at = NULL
@@ -6193,15 +6281,19 @@ func (s *SQLiteStore) SetTaskAssignee(ctx context.Context, memoryID, assignee st
 // authenticated pickup evidence. A monotonic generation makes A->B->A a new,
 // independently deliverable event while stale notices are superseded.
 func (s *SQLiteStore) AssignTaskAndNotify(ctx context.Context, memoryID, assignee string) (*TaskAssignmentResult, error) {
-	if s.db != nil {
-		var out *TaskAssignmentResult
-		err := s.RunInTx(ctx, func(tx OffchainStore) error {
-			var innerErr error
-			out, innerErr = tx.(*SQLiteStore).AssignTaskAndNotify(ctx, memoryID, assignee)
-			return innerErr
-		})
-		return out, err
+	var out *TaskAssignmentResult
+	err := changeTask(ctx, s, memoryID, "assignment", "", func(tx OffchainStore) error {
+		var e error
+		out, e = tx.(*SQLiteStore).assignTaskAndNotify(ctx, memoryID, assignee)
+		return e
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
+}
+
+func (s *SQLiteStore) assignTaskAndNotify(ctx context.Context, memoryID, assignee string) (*TaskAssignmentResult, error) {
 
 	var current, domain, taskStatus, memoryStatus string
 	var version int64
@@ -7250,26 +7342,192 @@ func (s *SQLiteStore) ListPipelines(ctx context.Context, status string, limit in
 	if limit <= 0 {
 		limit = 50
 	}
+	items, _, err := s.pipelinePage(ctx, status, limit, "", nil, nil)
+	return items, err
+}
+
+// Pipeline timestamps are UTC. Pad RFC3339Nano fractions before comparing:
+// lexically ".1Z" would otherwise sort after ".11Z" and before "Z".
+const pipelineHistoryTime = `(substr(created_at,1,19)||'.'||substr(rtrim(substr(created_at,21),'Z')||'000000000',1,9)||'Z')`
+
+// PipelineHistoryReader is a passive operator view. Visibility is checked before
+// decryption and before selecting the continuation, including the lookahead row.
+type PipelineHistoryReader interface {
+	ReadPipelineHistory(context.Context, int, string, func(string, string) bool, *PipelineParticipant, string) ([]*PipelineMessage, string, error)
+	VisiblePipelineStats(context.Context, func(string, string) bool) (map[string]int, error)
+}
+
+var ErrPipelineHistoryCursor = errors.New("invalid message history cursor")
+
+func (s *SQLiteStore) ListPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool) ([]*PipelineMessage, string, error) {
+	return s.ReadPipelineHistory(ctx, limit, cursor, visible, nil, "")
+}
+
+type PipelineParticipant struct {
+	ActivityID    string `json:"activity_id,omitempty"`
+	ActivityFlow  string `json:"activity_flow,omitempty"`
+	ActivityKind  string `json:"activity_kind,omitempty"`
+	RemoteChainID string `json:"remote_chain_id,omitempty"`
+	AgentID       string `json:"agent_id"`
+	Direction     string `json:"direction"`
+	PeerID        string `json:"peer_id,omitempty"`
+	SentFrom      string `json:"sent_from,omitempty"`
+	SentBefore    string `json:"sent_before,omitempty"`
+}
+
+// Both ends are required. A missing or inverted bound must not widen a
+// time-limited conversation to all retained messages.
+func (p PipelineParticipant) sentRange() (time.Time, time.Time, bool) {
+	from, errFrom := time.Parse(time.RFC3339Nano, p.SentFrom)
+	before, errBefore := time.Parse(time.RFC3339Nano, p.SentBefore)
+	return from.UTC(), before.UTC(), errFrom == nil && errBefore == nil && from.Before(before)
+}
+
+// Valid keeps a missing conversation endpoint from widening into one-agent history.
+func (p PipelineParticipant) Valid() bool {
+	if p.ActivityID != "" || p.ActivityFlow != "" || p.ActivityKind != "" {
+		if p.ActivityFlow == "inbound" && p.ActivityKind == "result" &&
+			(!strings.HasPrefix(p.ActivityID, "reply:") || p.ActivityID == "reply:") {
+			return false
+		}
+		if p.Direction != "network" || strings.TrimSpace(p.ActivityID) == "" || len(p.ActivityID) > 1024 ||
+			(p.ActivityFlow != "inbound" && p.ActivityFlow != "outbound") ||
+			(p.ActivityKind != "send" && p.ActivityKind != "result") {
+			return false
+		}
+	}
+	if p.SentFrom != "" || p.SentBefore != "" {
+		if _, _, ok := p.sentRange(); !ok || (p.Direction != "local" && p.Direction != "conversation") {
+			return false
+		}
+	}
+	if strings.TrimSpace(p.AgentID) == "" {
+		return false
+	}
+	if p.Direction == "network" {
+		return strings.TrimSpace(p.RemoteChainID) != "" && strings.TrimSpace(p.PeerID) != ""
+	}
+	if p.RemoteChainID != "" {
+		return false
+	}
+	switch p.Direction {
+	case "sent", "received", "local":
+		return p.PeerID == ""
+	case "conversation":
+		return strings.TrimSpace(p.PeerID) != "" && p.AgentID != p.PeerID
+	default:
+		return false
+	}
+}
+
+func (s *SQLiteStore) ListAgentPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool, participant PipelineParticipant) ([]*PipelineMessage, string, error) {
+	return s.ReadPipelineHistory(ctx, limit, cursor, visible, &participant, "")
+}
+
+// ReadPipelineHistory applies delivery and local endpoint filters before paging.
+func (s *SQLiteStore) ReadPipelineHistory(ctx context.Context, limit int, cursor string, visible func(string, string) bool, participant *PipelineParticipant, status string) ([]*PipelineMessage, string, error) {
+	if limit < 1 || limit > 100 || visible == nil || (participant != nil && !participant.Valid()) {
+		return nil, "", errors.New("invalid message history request")
+	}
+	return s.pipelinePage(ctx, status, limit, cursor, visible, participant)
+}
+
+func (s *SQLiteStore) pipelinePage(ctx context.Context, status string, limit int, cursor string, visible func(string, string) bool, participant *PipelineParticipant) ([]*PipelineMessage, string, error) {
 	query := `SELECT pipe_id, from_agent, from_provider, to_agent, to_provider, intent, payload,
 		                 COALESCE(result, ''), status, created_at, claimed_at, completed_at, expires_at, COALESCE(journal_id, ''),
 		                 source_chain_id, source_pipe_id, destination_chain_id, federation_policy_epoch, federation_agreement_id, federation_contact_id, federation_contact_revision,
 		                 federation_authorization_mode, federation_linked_relation, CASE WHEN EXISTS (SELECT 1 FROM message_closures c WHERE c.message_id=pipeline_messages.pipe_id) THEN 'closed_without_reply' ELSE '' END
-	          FROM pipeline_messages`
+	          FROM pipeline_messages WHERE 1=1`
 	var args []any
 	if status != "" {
-		query += ` WHERE status = ?`
+		query += ` AND status = ?`
 		args = append(args, status)
 	}
-	query += ` ORDER BY created_at DESC LIMIT ?`
-	args = append(args, limit)
+	// Scope the local endpoint only. Imported work can be received here;
+	// outbound work can be sent here, even if a remote ID collides locally.
+	if participant != nil {
+		if participant.SentFrom != "" {
+			from, before, ok := participant.sentRange()
+			if !ok {
+				return nil, "", errors.New("invalid message history period")
+			}
+			const stamp = "2006-01-02T15:04:05.000000000Z"
+			query += ` AND ` + pipelineHistoryTime + ` >= ? AND ` + pipelineHistoryTime + ` < ?`
+			args = append(args, from.Format(stamp), before.Format(stamp))
+		}
+		id, peer := participant.AgentID, participant.PeerID
+		switch participant.Direction {
+		case "network":
+			query += ` AND ((from_agent = ? AND to_agent = ? AND destination_chain_id = ? AND source_chain_id = '' AND source_pipe_id = '')
+                        OR (to_agent = ? AND from_agent = ? AND source_chain_id = ? AND destination_chain_id = ''))`
+			args = append(args, id, peer, participant.RemoteChainID, id, peer, participant.RemoteChainID)
+			// Mirror RecentFederationActivity. A reply travels in the
+			// opposite direction to the original retained message.
+			if participant.ActivityID != "" {
+				outbound := participant.ActivityFlow == "outbound"
+				reply := participant.ActivityKind == "result"
+				if outbound != reply {
+					query += ` AND destination_chain_id != ''`
+				} else {
+					query += ` AND source_chain_id != ''`
+				}
+				if outbound {
+					query += ` AND pipe_id = (SELECT pipe_id FROM pipeline_transport_outbox
+						WHERE event_id = ? AND event_kind = ? AND remote_chain_id = ?
+						AND source_agent_id = ? AND target_agent_id = ?)`
+					args = append(args, participant.ActivityID, participant.ActivityKind, participant.RemoteChainID, id, peer)
+				} else if reply {
+					query += ` AND status = 'completed' AND completed_at IS NOT NULL AND pipe_id = ?`
+					args = append(args, strings.TrimPrefix(participant.ActivityID, "reply:"))
+				} else {
+					query += ` AND pipe_id = ?`
+					args = append(args, participant.ActivityID)
+				}
+			}
+		case "sent":
+			query += ` AND from_agent = ? AND source_chain_id = '' AND source_pipe_id = ''`
+			args = append(args, id)
+		case "received":
+			query += ` AND to_agent = ? AND destination_chain_id = '' AND (source_pipe_id = '' OR source_chain_id != '')`
+			args = append(args, id)
+		case "local", "conversation":
+			query += ` AND source_chain_id = '' AND source_pipe_id = '' AND destination_chain_id = ''`
+			if participant.Direction == "conversation" {
+				query += ` AND ((from_agent = ? AND to_agent = ?) OR (from_agent = ? AND to_agent = ?))`
+				args = append(args, id, peer, peer, id)
+			} else {
+				query += ` AND (from_agent = ? OR to_agent = ?)`
+				args = append(args, id, id)
+			}
+		}
+	}
+	if cursor != "" {
+		if len(cursor) > 1024 {
+			return nil, "", ErrPipelineHistoryCursor
+		}
+		data, err := base64.RawURLEncoding.DecodeString(cursor)
+		stamp, id, ok := strings.Cut(string(data), "|")
+		at, parseErr := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil || parseErr != nil || !ok || id == "" || len(id) > 512 {
+			return nil, "", ErrPipelineHistoryCursor
+		}
+		query += ` AND (` + pipelineHistoryTime + `,pipe_id)<(?,?)`
+		args = append(args, at.UTC().Format("2006-01-02T15:04:05.000000000Z"), id)
+	}
+	query += ` ORDER BY ` + pipelineHistoryTime + ` DESC,pipe_id DESC`
+	if visible == nil {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
 
 	rows, err := s.conn.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = rows.Close() }()
 
 	var items []*PipelineMessage
+	var last string
 	for rows.Next() {
 		var m PipelineMessage
 		var createdAt, expiresAt string
@@ -7279,18 +7537,53 @@ func (s *SQLiteStore) ListPipelines(ctx context.Context, status string, limit in
 			&expiresAt, &m.JournalID, &m.SourceChainID, &m.SourcePipeID, &m.DestinationChainID,
 			&m.FederationPolicyEpoch, &m.FederationAgreementID, &m.FederationContactID, &m.FederationContactRevision,
 			&m.FederationAuthorizationMode, &m.FederationLinkedRelation, &m.CompletionKind); err != nil {
-			return nil, err
+			return nil, "", err
+		}
+		if visible != nil {
+			if !visible(m.FromAgent, m.ToAgent) {
+				continue
+			}
+			if len(items) == limit {
+				return items, base64.RawURLEncoding.EncodeToString([]byte(last)), nil
+			}
+			last = createdAt + "|" + m.PipeID
 		}
 		m.CreatedAt = parseTime(createdAt)
 		m.ExpiresAt = parseTime(expiresAt)
 		m.ClaimedAt = parseTimePtr(claimedAt)
 		m.CompletedAt = parseTimePtr(completedAt)
 		if err := s.decryptPipelineFields(&m); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		items = append(items, &m)
 	}
-	return items, nil
+	return items, "", rows.Err()
+}
+
+// VisiblePipelineStats counts retained traffic without reading message bodies.
+// Keep the endpoints until after the dashboard's history visibility check.
+func (s *SQLiteStore) VisiblePipelineStats(ctx context.Context, visible func(string, string) bool) (map[string]int, error) {
+	if visible == nil {
+		return nil, errors.New("missing history visibility check")
+	}
+	rows, err := s.conn.QueryContext(ctx, `SELECT from_agent, to_agent, status, COUNT(*)
+		FROM pipeline_messages GROUP BY from_agent, to_agent, status`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	stats := make(map[string]int)
+	for rows.Next() {
+		var from, to, status string
+		var count int
+		if err := rows.Scan(&from, &to, &status, &count); err != nil {
+			return nil, err
+		}
+		if visible(from, to) {
+			stats[status] += count
+		}
+	}
+	return stats, rows.Err()
 }
 
 func (s *SQLiteStore) PipelineStats(ctx context.Context) (map[string]int, error) {
