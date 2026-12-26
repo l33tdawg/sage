@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
@@ -172,6 +173,18 @@ test('macOS native CI gates updater mount retries and rollback mutations', () =>
   assert.match(nativeShellQuality, /if \[ "\$\(uname -s\)" = "Darwin" \]; then/);
   assert.match(nativeShellQuality, /TestDarwinUpdateDMGAttach\|TestExternalUpdateHelper\|TestPending/);
   assert.match(nativeShellQuality, /TestPreparedPending\|TestActivationFailure/);
+});
+
+test('candidate tag must match the release metadata before signing', () => {
+  const check = productionWorkflow.match(/^          source_version=.*?^          fi$/ms)?.[0];
+  assert.ok(check && productionWorkflow.indexOf(check) < productionWorkflow.indexOf('secrets.APPLE_CERTIFICATE_BASE64'));
+  for (const [tag, expected] of [[`v${server.version}`, 0], [`v${server.version}-different`, 1]]) {
+    const result = spawnSync('bash', ['-euc', check], {
+      cwd: root, env: { PATH: process.env.PATH, RELEASE_TAG: tag }, encoding: 'utf8',
+    });
+    assert.equal(result.status, expected, result.stderr);
+    if (expected) assert.match(result.stdout, /Candidate tag does not match/);
+  }
 });
 
 test('signed production workflow is manual, private, Apple-Silicon-only, and publish-free', () => {

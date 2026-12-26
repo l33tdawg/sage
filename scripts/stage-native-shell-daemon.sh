@@ -39,7 +39,10 @@ case "${TARGET_TRIPLE}" in
     ;;
 esac
 
-VERSION=${SAGE_DAEMON_VERSION:-$(git -C "${REPO_ROOT}" describe --tags --always)}
+# A branch can still describe itself as v11 after the shell moves to v12.
+# Use the crate version unless the caller is explicitly staging a bridge.
+SHELL_VERSION=$(sed -nE 's/^version = "([^"]+)"$/\1/p' "${REPO_ROOT}/desktop/sage-shell/Cargo.toml" | head -1)
+VERSION=${SAGE_DAEMON_VERSION:-${SHELL_VERSION}}
 COMMIT=$(git -C "${REPO_ROOT}" rev-parse --short HEAD)
 BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 OUTPUT_DIR=${REPO_ROOT}/desktop/sage-shell/binaries
@@ -51,11 +54,12 @@ if [[ ! "${VERSION_CORE}" =~ ${SEMVER_PATTERN} ]]; then
   exit 2
 fi
 if [[ "${VERSION_CORE}" == 12.* ]]; then
-  if [ "${TARGET_TRIPLE}" != aarch64-apple-darwin ]; then
+  # The Apple Silicon restriction applies to Mac bundles. Linux and Windows
+  # still stage version-matched daemons for their private CI smoke tests.
+  if [ "${GO_OS}" = darwin ] && [ "${GO_ARCH}" != arm64 ]; then
     echo "v12 macOS native shell supports Apple Silicon (aarch64-apple-darwin) only" >&2
     exit 2
   fi
-  SHELL_VERSION=$(sed -nE 's/^version = "([^"]+)"$/\1/p' "${REPO_ROOT}/desktop/sage-shell/Cargo.toml" | head -1)
   if [ "${VERSION_CORE}" != "${SHELL_VERSION}" ]; then
     echo "v12.0.x daemon must match the shell version: ${SHELL_VERSION}" >&2
     exit 2
@@ -68,7 +72,7 @@ fi
 
 rm -rf -- "${OUTPUT_DIR}"
 mkdir -p "${OUTPUT_DIR}"
-if [[ "${VERSION_CORE}" == 12.* ]]; then
+if [[ "${VERSION_CORE}" == 12.* && "${GO_OS}" == darwin ]]; then
   env CGO_ENABLED=1 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
     MACOSX_DEPLOYMENT_TARGET=26.0 \
     CGO_CFLAGS=-mmacosx-version-min=26.0 \

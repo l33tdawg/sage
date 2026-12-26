@@ -68,6 +68,11 @@ jobs:
           test "${GITHUB_SHA}" = "${tag_commit}"
           test "$(git rev-parse HEAD)" = "${tag_commit}"
           test "$(git describe --exact-match --tags HEAD)" = "${RELEASE_TAG}"
+          source_version=$(node -p "require('./server.json').version")
+          if [ "v${source_version}" != "${RELEASE_TAG}" ]; then
+            echo "::error::Candidate tag does not match the checked-in SAGE version"
+            exit 1
+          fi
           test "$(uname -m)" = "${HOST_ARCH}"
           host_macos_major=$(sw_vers -productVersion | awk -F. '{print $1}')
           test "${host_macos_major}" -ge "${HOST_MACOS_MAJOR}"
@@ -80,7 +85,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-19
         with:
           targets: ${{ matrix.rust-target }}
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 2026-07-19
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: desktop/sage-shell
       - name: Install pinned Tauri packager

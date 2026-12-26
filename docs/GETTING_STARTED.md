@@ -14,6 +14,14 @@ And because SAGE uses real consensus infrastructure (not just a JSON file), your
 
 ## Quick Install
 
+### Mac desktop candidate
+
+On a supported Apple Silicon Mac running macOS 26 or later, open the signed
+v12 DMG, drag **SAGE** to **Applications**, and open **SAGE** there.
+Choose **Start my own SAGE** to create a new personal node. If you already
+use SAGE, follow the [v11 upgrade steps](UPGRADING.md#moving-from-v11-to-v12-on-mac)
+before replacing the app. The public release is still v11.26.8.
+
 ### From Source (Go 1.26.12+)
 
 ```bash
@@ -27,7 +35,7 @@ sudo mv sage-gui /usr/local/bin/  # or add to your PATH
 
 ```bash
 sage-gui version
-# sage-gui v11.26.8
+# sage-gui v12.0.0
 ```
 
 ---
@@ -211,7 +219,7 @@ sage-gui setup
 
 ### 3. Start using it
 
-Just chat normally. SAGE v11.26.8 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
+Just chat normally. SAGE v12.0.0 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
 
 | Tool | What it does |
 |------|-------------|

@@ -1,7 +1,7 @@
 # Upgrading SAGE
 
 This is the procedure for moving an **existing SAGE node** to a newer release,
-including the long jump from v10.x to current v11.
+including the long jump from v10.x to v11 and the v11 to v12 Mac app change.
 
 Your chain advances **in place**. SAGE does not reset, rebuild, or re-genesis a
 lived-in node during an upgrade, and no supported procedure asks you to export
@@ -17,9 +17,36 @@ differently.
 
 ---
 
+## Moving from v11 to v12 on Mac
+
+The first upgrade from the tray app to the native window uses a **signed DMG**.
+The v11 update banner cannot switch app layouts. The v12.0.0 candidate is in
+testing. Use the [public v11 release](https://github.com/l33tdawg/sage/releases/tag/v11.26.8)
+until v12 is published unless you are testing the approved candidate.
+
+1. Check the [Mac requirements](design/macos-production-bundle.md#decision).
+   The v12 app requires Apple Silicon and macOS 26 or later. Stay on v11 on
+   Intel or older macOS versions.
+2. Fully quit the v11 app and stop its node. Keep a
+   [full backup of the stopped node](#step-2--stop-the-node-and-take-a-real-backup)
+   and a separate [local Secrets backup](reference/secrets.md#storage-and-recovery)
+   if you use Secrets.
+3. Open the verified `SAGE-v12.0.0-macOS-arm64.dmg`. Drag **SAGE** to
+   **Applications** and replace the old app. If macOS refuses to verify the
+   app, stop and check the download against the release.
+4. Open **SAGE** from **Applications**. Check your existing agents, memories,
+   and sharing settings. If you see an unexpected first-run screen, stop and
+   check which SAGE home you opened before creating anything.
+
+The app uses the existing SAGE home. If an MCP client points directly to
+`/Applications/SAGE.app/Contents/MacOS/sage-gui`, update that path to
+`/Applications/SAGE.app/Contents/Resources/binaries/sage-gui` and restart the
+client. Keep the existing client arguments and agent identity.
+
 ## TL;DR for a personal (single-node) install
 
-Accept the update in SAGE, including the v11.19.3 to v11.19.4 update. The
+For updates within the same desktop layout, accept the update in SAGE,
+including the v11.19.3 to v11.19.4 update. The
 updater checks canonical governance state, captures and verifies a recovery
 snapshot, coordinates shutdown, captures the final stopped application state,
 installs the new release, rolls back automatically if the final safety gate
@@ -267,6 +294,7 @@ Use this to work out how far your chain has to climb.
 | v11.26.6 | Maintenance release: go dependencies move to x/crypto 0.61.0, x/text 0.45.0 (IDNA CheckJoiners infinite-loop fix), and x/tools 0.54.0; CodeQL Action moves to 4.39.7 for GHSA-r4rr-x8p7-qv2x while the audited CLI bundle remains pinned at 2.26.1; Playwright moves to 1.66.0. App-v30, consensus behavior, storage and configuration are unchanged; no migration. |
 | v11.26.7 | Ollama backpressure: each client allows four simultaneous embedding operations by default. REST writes and dashboard tasks wait up to five seconds for an optional Ollama vector. Semantic search can miss a committed memory until repair runs. If automatic repair is disabled, queued vectors remain pending. Use the final Ollama URL: redirects to another origin are refused. See [embedding settings](reference/environment-variables.md#embeddings). No model change, chain reset or migration; app-v30 is unchanged. |
 | v11.26.8 | Maintenance release: root and `natter` modules move to `go-libp2p` 0.54.0; the root module also moves to `klauspost/compress` 1.21.0 and `x/crypto` 0.62.0, with `quic-go` 0.66.0 and `webtransport-go` 0.14.0 pulled transitively. CI moves `golangci-lint-action` to 10.0.0, refreshes the pinned `rust-cache` action, and moves Playwright to 1.66.1. The open-access edition of *Between Sessions* is published in `book/`. App-v30, SAGE protocol, consensus behavior, storage and configuration are unchanged; no migration. |
+| v12.0.0 | Native macOS app: use the [signed DMG for the first upgrade](#moving-from-v11-to-v12-on-mac). App-v30 remains the automatic ceiling. No chain reset. |
 
 ### v11.18.3 — the signer fence, and what it does *not* cover
 

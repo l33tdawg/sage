@@ -56,9 +56,12 @@ app name, bundle identifier, version strings, executable name and URL schemes
 against the shell configuration. It checks both single-architecture Mach-O
 executable headers and requires Go build metadata without running the daemon.
 The bundle verifier retains `x86_64-apple-darwin` parsing for historical v11
-preview evidence. The daemon stager rejects x86_64 for v12, and v12 production
-CI and distribution accept only `aarch64-apple-darwin` with a macOS 26.0
-minimum. Use separate checkouts: staging replaces the shared binaries
+preview evidence. The v12 Mac builds reject Intel and use macOS 26.0 as
+the minimum for both the preview and production app. The Mac CI jobs that
+run those binaries use `macos-26`. Windows and Linux still build matching
+daemons for private CI checks. The stager defaults to the shell crate
+version; use `SAGE_DAEMON_VERSION` for an explicit v11 bridge test.
+Use separate checkouts: staging replaces the shared binaries
 directory. Matching a preview configuration does not approve an upgrade
 identity, signing team, minimum OS or production URL handler. The frozen
 production identity, arm64 bundle layout, and v11-to-v12 migration path are

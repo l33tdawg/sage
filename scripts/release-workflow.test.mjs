@@ -332,6 +332,8 @@ test('native daemon staging rejects unsupported pairs before replacing resources
     });
     assert.equal(result.status, status, version + ': ' + result.stderr);
   }
+  stage(undefined, 0);
+  assert.match(readFileSync(join(cwd, 'go-args.txt'), 'utf8'), /-X main\.version=12\.0\.0-rc\.1 /);
   for (const version of ['11.10.0', '11.26.1', '11.26.2', 'v12.0.0-rc.1']) {
     stage(version, 0);
     assert.equal(readFileSync(resource, 'utf8').trim(), version);
@@ -350,6 +352,18 @@ test('native daemon staging rejects unsupported pairs before replacing resources
   assert.match(v12GoArgs, /^CGO_LDFLAGS=-mmacosx-version-min=26\.0$/m);
   assert.match(v12GoArgs, /-linkmode=external/);
   assert.match(v12GoArgs, /-extldflags=-mmacosx-version-min=26\.0/);
+  for (const [target, platform, executable] of [
+    ['x86_64-pc-windows-msvc', 'windows/amd64', 'sage-gui.exe'],
+    ['x86_64-unknown-linux-gnu', 'linux/amd64', 'sage-gui'],
+  ]) {
+    stage('v12.0.0-rc.1', 0, target);
+    assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), platform);
+    const args = readFileSync(join(cwd, 'go-args.txt'), 'utf8');
+    assert.match(args, /^CGO_ENABLED=0$/m);
+    assert.doesNotMatch(args, /mmacosx-version-min|-linkmode=external/);
+    stage('v12.0.0-rc.2', 2, target);
+    assert.equal(readFileSync(join(cwd, 'desktop/sage-shell/binaries', executable), 'utf8').trim(), 'v12.0.0-rc.1');
+  }
   for (const version of ['11.27.0', '12.0.0-rc.2', '12.0.0', '12.1.0', '12.0.01']) {
     stage(version, 2);
     assert.equal(readFileSync(resource, 'utf8').trim(), 'v12.0.0-rc.1');
@@ -393,10 +407,11 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(evidence, /id: macos-arm64/);
   assert.match(evidence, /id: windows-x64/);
   assert.match(evidence, /id: macos-arm64\n\s+os: macos-15/);
-  assert.match(nativeShellWorkflow, /- os: macos-15/);
+  const preview = JSON.parse(readFileSync(new URL('../desktop/sage-shell/tauri.conf.json', import.meta.url)));
+  assert.equal(preview.bundle.macOS.minimumSystemVersion, '26.0');
   assert.match(
     nativeShellWorkflow,
-    /- os: macos-15\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/,
+    /- os: macos-26\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/,
   );
   assert.doesNotMatch(nativeShellWorkflow, /macos-15-intel|x86_64-apple-darwin/);
   assert.match(nativeShellWorkflow, /uname -m.*matrix\.host-arch/);
@@ -525,6 +540,7 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(publication, /sha256sum -c SHA256SUMS/);
   assert.match(publication, /native-shell-\$\{evidence_id\}\.cdx\.json/);
 
+  assert.match(stagedVerifier, /runs-on: macos-26/);
   assert.match(stagedVerifier, /actions: read/);
   assert.match(stagedVerifier, /name: release-evidence-native-shell-production/);
   assert.match(stagedVerifier, /NATIVE_SHELL_RELEASE_CLASS:.*native_shell_release_class/);

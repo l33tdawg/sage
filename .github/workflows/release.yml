@@ -1633,7 +1633,8 @@ jobs:
 
   verify-staged-macos-release:
     name: Verify Staged macOS Release Assets
-    runs-on: macos-latest
+    # The smoke check executes the downloaded daemon, linked for macOS 26.
+    runs-on: macos-26
     needs: [stage-github-release, release-metadata]
     permissions:
       # Draft releases are visible only to callers with push access. Keep the
