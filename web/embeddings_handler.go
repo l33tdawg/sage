@@ -83,10 +83,6 @@ func (h *DashboardHandler) handleEmbeddingsStatus(w http.ResponseWriter, r *http
 		writeError(w, http.StatusInternalServerError, "count memories: "+err.Error())
 		return
 	}
-	total := 0
-	for _, n := range counts {
-		total += n
-	}
 	current := currentEmbedProvider(h.embedder)
 	activeSemantic := false
 	targetSpace := embedProviderOllama
@@ -100,8 +96,19 @@ func (h *DashboardHandler) handleEmbeddingsStatus(w http.ResponseWriter, r *http
 			model = modeled.Model()
 		}
 	}
-	needOllama := 0
+	total, onHash, needOllama := 0, 0, 0
 	for provider, n := range counts {
+		total += n
+		// SpaceID stamps the default as "hash" and other dimensions as
+		// "hash:<width>". Aggregate only for display; migration and recall
+		// still require an exact vector-space match.
+		if provider == "hash" {
+			onHash += n
+		} else if width, ok := strings.CutPrefix(provider, "hash:"); ok {
+			if d, err := strconv.Atoi(width); err == nil && d > 0 && strconv.Itoa(d) == width {
+				onHash += n
+			}
+		}
 		if provider != targetSpace && provider != "skipped" && provider != "error" {
 			needOllama += n
 		}
@@ -159,7 +166,7 @@ func (h *DashboardHandler) handleEmbeddingsStatus(w http.ResponseWriter, r *http
 		"total_memories": total,
 		"need_reembed":   needOllama, // rows outside the Ollama vector space (blank/hash/other)
 		"on_ollama":      counts[targetSpace],
-		"on_hash":        counts["hash"],
+		"on_hash":        onHash,
 		"unreadable":     counts["skipped"], // undecryptable/empty — deprecation candidates
 		"errored":        counts["error"],   // readable but embed failed — retryable
 		"vault_locked":   h.VaultLocked.Load(),

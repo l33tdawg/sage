@@ -182,6 +182,34 @@ func TestAutomaticRepairUsesActiveCustomSemanticProvider(t *testing.T) {
 	require.Equal(t, 1, counts["openai-compatible:gte-small:3"])
 }
 
+func TestEmbeddingStatusIncludesHashVectorsAtCustomDimensions(t *testing.T) {
+	h, s := newTestHandler(t)
+	h.SetEmbedder(&fakeEmbedder{name: "ollama", model: "nomic-embed-text", dimension: 768, ready: true, semantic: true})
+	ctx := context.Background()
+	for _, dimension := range []int{64, 768} {
+		p := embedding.NewHashProvider(dimension)
+		id := fmt.Sprintf("task-%d", dimension)
+		insertTestMemory(t, s, id, "test")
+		vector, err := p.Embed(ctx, "Offline persistence check")
+		require.NoError(t, err)
+		require.NoError(t, s.UpdateMemoryEmbedding(ctx, id, vector, embedding.SpaceID(p)))
+	}
+	insertTestMemory(t, s, "untagged", "test")
+	insertTestMemory(t, s, "unknown", "test")
+	require.NoError(t, s.UpdateMemoryEmbedding(ctx, "unknown", []float32{1}, "hash:unknown"))
+	insertTestMemory(t, s, "semantic", "test")
+	require.NoError(t, s.UpdateMemoryEmbedding(ctx, "semantic", make([]float32, 768), "ollama"))
+
+	rr := httptest.NewRecorder()
+	testRouter(h).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/dashboard/embeddings/status", nil))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &body))
+	require.Equal(t, float64(2), body["on_hash"])
+	require.Equal(t, float64(1), body["on_ollama"])
+	require.Equal(t, float64(4), body["need_reembed"])
+}
+
 func TestEmbeddingStatusRecognizesOpenAICompatibleAsSemantic(t *testing.T) {
 	h, s := newTestHandler(t)
 	insertTestMemory(t, s, "openai", "test")

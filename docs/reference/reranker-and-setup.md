@@ -215,7 +215,7 @@ browser tab must not be able to drive them.
 ### `GET /v1/dashboard/embeddings/status`
 
 Reports the active embedder, migration counts, and managed-Ollama setup state
-(`handleEmbeddingsStatus`, `web/embeddings_handler.go`):
+(`handleEmbeddingsStatus`, `web/embeddings_handler.go:80`):
 
 ```json
 {
@@ -248,8 +248,11 @@ Reports the active embedder, migration counts, and managed-Ollama setup state
 `ollama_running` is a live `/api/tags` probe, not a pid check. `model_available`
 requires a real embedding probe through the Ollama API and a 768-dimensional vector,
 so the UI does not declare setup complete merely because `/api/tags` listed a model.
-`need_reembed` counts every active row outside the Ollama vector space (including
-explicit `hash` provenance and legacy blank provenance), not only missing vectors.
+`on_hash` includes the default `hash` stamp and custom dimensions such as
+`hash:64`. This count is for display. Recall still matches the exact vector
+space. `need_reembed` counts active rows outside the target space, including
+hash vectors and legacy blank provenance. Skipped and errored rows have
+separate counts.
 
 ### `POST /v1/dashboard/embeddings/provider`
 
@@ -790,11 +793,11 @@ produced its vector - distinct from `provider`, which is the submitting agent's 
 identity (`internal/memory/model.go:65-68`). The default legacy-compatible spaces are
 `ollama` (`nomic-embed-text`, 768 dimensions) and `hash` (768 dimensions); other
 model/dimension combinations use `provider:model:dimension` (or
-`provider:dimension`) via `embedding.SpaceID` (`internal/embedding/provider.go:53`).
+`provider:dimension`) via `embedding.SpaceID` (`internal/embedding/provider.go:92`).
 Empty string means no/unknown vector. The dashboard migration selects every row whose
 stamp differs from the target, while `QueryOptions.VectorProvider` makes vector reads
-admit only the exact active stamp (`internal/store/store.go:74-77`,
-`internal/store/sqlite.go:1378-1393`).
+admit only the exact active stamp (`internal/store/store.go:107-110`,
+`internal/store/sqlite.go:2184-2186`).
 
 **Why it is stamped at insert (v11 fix):** the off-chain record is stamped at insert
 time via `SupplementaryData.EmbeddingProvider` (`internal/memory/model.go:119-123`).
@@ -808,7 +811,7 @@ would forever count it as "needs re-embed" even though its vector is already sem
   records the exact `SpaceID`; `""` is reserved for a provider outage/no vector. The successful submit response reports
   `embedding_provider`, or `embedding_queued=true` when automatic repair is needed.
 - **Where it is applied:** on the submit and co-commit paths
-  (`api/rest/memory_handler.go:402-460`, `api/rest/cocommit_handler.go:88-211`).
+  (`api/rest/memory_handler.go:1519`, `api/rest/cocommit_handler.go:242`).
 - **Direct-ingest paths:** CEREBRUM task creation and imports stamp vectors with
   the same semantic-provider rule, while pipeline auto-journals generate and
   stamp their vector before the off-chain insert. These paths do not traverse
@@ -816,11 +819,11 @@ would forever count it as "needs re-embed" even though its vector is already sem
   Settings repair count grow again after a successful repair
   (`web/handler.go`, `web/import.go`, `api/rest/pipe_handler.go`).
 - **Where it is persisted:** `SQLiteStore.InsertMemory` writes the
-  `embedding_provider` column (`internal/store/sqlite.go:1011-1053`). The upsert uses
+  `embedding_provider` column (`internal/store/sqlite.go:1713-1754`). The upsert uses
   `COALESCE(NULLIF(excluded.embedding_provider, ''), memories.embedding_provider)`
-  (`sqlite.go:1047`) so a re-insert that omits the stamp never clobbers an existing one.
+  (`sqlite.go:1749`) so a re-insert that omits the stamp never clobbers an existing one.
   The column is added by an idempotent migration with a supporting index
-  (`sqlite.go:692-695`). PostgreSQL uses the same exact-space filter and repair
+  (`sqlite.go:1366-1373`). PostgreSQL uses the same exact-space filter and repair
   operations. Pre-v11.7.4 pgvector rows remain deliberately unstamped because
   older REST clients could supply an arbitrary vector; amid's lifecycle repair
   regenerates them through the active provider instead of guessing and risking
@@ -828,8 +831,8 @@ would forever count it as "needs re-embed" even though its vector is already sem
 
 The same column carries the re-embed lifecycle states the embeddings-setup flow uses:
 `''` (no vector), `'skipped'` (undecryptable under the current vault, hidden from
-views), and `'error'` (`internal/store/sqlite.go:1213-1229`). The provider-targeted
-backfill (`sqlite.go:1152-1178`, `web/embeddings_handler.go:435-608`) is node-local
+views), and `'error'` (`internal/store/sqlite.go:1957-1977`). The provider-targeted
+backfill (`sqlite.go:1905-1916`, `web/embeddings_handler.go:489`) is node-local
 and off-consensus. A lifecycle-owned provider watchdog retries it after late startup
 or transient outages; for the on-chain lifecycle a record
 moves through (submit -> proposed -> committed / deprecated) see

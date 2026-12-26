@@ -1153,9 +1153,6 @@ elif stage == "verify":
         ):
             raise SystemExit("semantic hybrid recall order changed after supervised restart")
         if offline_pack:
-            saved_state["verified_after_restart"] = True
-            with open(state_path, "w") as handle:
-                json.dump(saved_state, handle, sort_keys=True, indent=2)
             print(
                 "offline pack managed embeddings, hybrid recall and reranker survived supervised restart: "
                 + saved_state["task_memory_id"],
@@ -1179,6 +1176,11 @@ elif stage == "verify":
             + saved_state["task_memory_id"],
             flush=True,
         )
+    # Keep the backup receipt for every mode, including hash-only CI. Do
+    # not mark a restart verified until its embedding/recall checks finish.
+    saved_state["verified_after_restart"] = True
+    with open(state_path, "w") as handle:
+        json.dump(saved_state, handle, sort_keys=True, indent=2)
 else:
     raise SystemExit(f"unknown offline workflow stage: {stage}")
 PY

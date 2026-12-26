@@ -107,6 +107,65 @@ fi
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-offline-fixture.XXXXXX")
 trap 'rm -rf "${fixture}"' EXIT INT TERM
 
+# Run the same seed/verify workflow used on hosted Macs without a GUI or
+# network. A successful download alone is not a successful restart.
+python3 - "${HARNESS}" "${fixture}/workflow.json" <<'PY'
+import hashlib
+import io
+import json
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+source, state = map(Path, sys.argv[1:])
+workflow = source.read_text().split("run_offline_workflow() {", 1)[1].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+task_id = "55555555-aaaa-4444-9999-111111111111"
+record = {"memory_id": task_id}
+task = dict(record, domain_tag="general", task_status="planned", memory_status="committed",
+            content="[TASK] Offline persistence check")
+payload = json.dumps(record).encode() + b"\n"
+embeddings = {"provider": "hash", "on_hash": 1, "unreadable": 0, "errored": 0}
+
+
+def respond(req, timeout):
+    path = req.selector.split("?")[0].split("/v1/dashboard/")[1]
+    body = {"tasks": record if req.get_method() == "POST" else {"tasks": [task]},
+            "settings/onboarding": {"done": True}, "embeddings/status": embeddings,
+            "export": None}[path]
+    response = io.BytesIO(payload if path == "export" else json.dumps(body).encode())
+    response.status = 201 if body is record else 200
+    response.headers = {"Content-Length": str(len(payload)), "X-SAGE-Backup-Format": "origin-aware-v1"}
+    return response
+
+
+def run(stage):
+    args = ["-", "http://127.0.0.1:1", stage, str(state), "", "", "hash"]
+    with patch("urllib.request.build_opener") as opener, patch.object(sys, "argv", args):
+        opener.return_value.open.side_effect = respond
+        exec(workflow, {})
+
+
+run("seed")
+seed = state.read_bytes()
+run("verify")
+saved = json.loads(state.read_text())
+assert saved.get("verified_after_restart") is True, "missing hash-mode restart evidence"
+assert saved["portable_backup"] == {
+    "format": "origin-aware-v1", "content_length": len(payload), "received_bytes": len(payload),
+    "sha256": hashlib.sha256(payload).hexdigest(), "record_count": 1,
+    "record_ids_sha256": hashlib.sha256(task_id.encode()).hexdigest(),
+}
+state.write_bytes(seed)
+embeddings["errored"] = 1
+try:
+    run("verify")
+except SystemExit as error:
+    assert "unreadable or errored" in str(error), error
+else:
+    raise AssertionError("a failed post-download embedding check passed")
+assert state.read_bytes() == seed, "a failed restart must not persist a success receipt"
+PY
+
 # Run the real post-ready settle/cleanup section with harmless owned children.
 # No app, daemon, socket, or GUI is launched. In particular, a ready daemon must
 # not let a shell that exits during settle turn into a successful offline smoke.
