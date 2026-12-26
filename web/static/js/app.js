@@ -17117,6 +17117,7 @@ function BigCode({ code }) {
 // inline QR and the enlarged lightbox so both stay pixel-for-pixel identical.
 function paintQr(el, text, size) {
     if (!el || !text || !window.QRCode) return false;
+    const title = el.getAttribute('title');
     el.innerHTML = '';
     try {
         // eslint-disable-next-line no-new
@@ -17127,6 +17128,11 @@ function paintQr(el, text, size) {
         });
         return true;
     } catch (e) { return false; }
+    finally {
+        // QRCode puts the entire pairing URI in title. Never surface it as a tooltip.
+        if (title === null) el.removeAttribute('title');
+        else el.setAttribute('title', title);
+    }
 }
 
 function FedQr({ text, size = 220, caption }) {
@@ -17161,6 +17167,17 @@ function FedQr({ text, size = 220, caption }) {
         setBig(false);
         requestAnimationFrame(() => triggerRef.current?.focus());
     };
+    const cycleActions = e => {
+        // WebKit can skip buttons on Tab. Keep both actions reachable in this modal.
+        if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+        const actions = Array.from(e.currentTarget.querySelectorAll('button:enabled'));
+        if (!actions.length) return;
+        e.preventDefault();
+        const current = actions.indexOf(document.activeElement);
+        const next = current < 0 ? (e.shiftKey ? actions.length - 1 : 0)
+            : (current + (e.shiftKey ? -1 : 1) + actions.length) % actions.length;
+        actions[next].focus();
+    };
     const copy = async () => {
         setCopyError(false);
         try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }
@@ -17184,7 +17201,7 @@ function FedQr({ text, size = 220, caption }) {
             <textarea class="fed-qr-manual-code" readonly aria-label="Connection code for manual copy"
                 value=${text} onFocus=${e => e.currentTarget.select()} onClick=${e => e.currentTarget.select()}></textarea>
         </div>`}
-        ${big && html`<dialog class="fed-qr-lightbox" ref=${dialogRef}
+        ${big && html`<dialog class="fed-qr-lightbox" ref=${dialogRef} onKeyDown=${cycleActions}
             aria-label="Enlarged connection QR code" onCancel=${e => { e.preventDefault(); closeBig(); }}
             onClick=${e => { if (e.target === e.currentTarget) closeBig(); }}>
             <div class="fed-qr-lightbox-actions">

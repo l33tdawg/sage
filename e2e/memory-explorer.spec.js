@@ -7814,7 +7814,27 @@ test("locking from the enlarged federation code hides it without confirming or c
   await button("Show connection code").click();
   await button("Enlarge connection QR code").click();
   const code = page.getByRole("dialog", { name: "Enlarged connection QR code" });
-  await expect(code.locator("canvas")).toBeInViewport({ ratio: 1 });
+  // QRCode replaces the visible canvas with a PNG asynchronously.
+  const symbol = code.locator(".fed-qr-lightbox-canvas img[src]");
+  await symbol.evaluate((image) => image.decode());
+  await expect(symbol).toBeInViewport({ ratio: 1 });
+  const payload = await symbol.evaluate((image) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return window.jsQR(pixels.data, pixels.width, pixels.height)?.data;
+  });
+  expect(payload).toBe("fixture-code");
+  await symbol.hover();
+  await expect(page.locator('.fed-qr [title="fixture-code"]')).toHaveCount(0);
+  await expect(page.getByRole("tooltip").filter({ hasText: "fixture-code" })).toHaveCount(0);
+  await expect(code.getByRole("button", { name: "Close code" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(code.getByRole("button", { name: "Lock CEREBRUM" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(code.getByRole("button", { name: "Close code" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(code.getByRole("button", { name: "Lock CEREBRUM" })).toBeFocused();
