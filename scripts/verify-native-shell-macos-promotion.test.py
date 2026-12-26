@@ -82,8 +82,13 @@ def write_performance_fixture(
         write(
             run / "warm-focus.json",
             {
+                "schema": "dev.sage.native-shell.macos-warm-focus/v1",
+                "version": version,
+                "shell_sha256": shell_sha,
+                "daemon_sha256": daemon_sha,
+                "run_id": str(index) * 42 + "A",
                 "background": {
-                    "samples_ms": [100.0] * 20,
+                    "samples_ms": [100.0 - index] + [100.0] * 19,
                     "p50_ms": 100.0,
                     "p95_ms": 100.0,
                 },
@@ -334,6 +339,10 @@ def write_offline_fixture(
         root / "offline-pack-repair.json",
         {
             "passed": True,
+            "isolated_runtime_repairs": {
+                "ollama_runtime": {"truncated_bytes": 1, "restored_sha256": runtime_sha},
+                "reranker_runtime": {"truncated_bytes": 1, "restored_sha256": reranker_sha},
+            },
             "ollama_runtime_removed": True,
             "embedding_blob_removed": True,
             "reranker_runtime_truncated_bytes": 1,
@@ -838,15 +847,17 @@ class PromotionEvidenceTest(unittest.TestCase):
         self.reject("performance qualification failed: warm_focus_p95_ms")
 
     def test_performance_evidence_must_bind_exact_candidate_hashes(self) -> None:
-        path = self.performance / "qualification.json"
-        document = read_json(path)
-        document["candidate"]["shell_sha256"] = "0" * 64
-        write(path, document)
+        # Keep the raw reports internally consistent while testing the
+        # separate promotion check against the actual signed candidate.
+        arm = self.evidence["arm64"]
+        write_performance_fixture(
+            self.performance, VERSION, "0" * 64, arm["bundled_daemon"]["sha256"]
+        )
         self.reject("performance shell hash does not match the signed candidate")
 
-        document["candidate"]["shell_sha256"] = self.evidence["arm64"]["shell_executable"]["sha256"]
-        document["candidate"]["daemon_sha256"] = "0" * 64
-        write(path, document)
+        write_performance_fixture(
+            self.performance, VERSION, arm["shell_executable"]["sha256"], "0" * 64
+        )
         self.reject("performance daemon hash does not match the signed candidate")
 
     def test_missing_or_failing_offline_evidence_is_rejected(self) -> None:

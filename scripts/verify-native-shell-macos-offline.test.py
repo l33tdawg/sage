@@ -190,6 +190,10 @@ class OfflineQualificationTest(unittest.TestCase):
             self.root / "offline-pack-repair.json",
             {
                 "passed": True,
+                "isolated_runtime_repairs": {
+                    "ollama_runtime": {"truncated_bytes": 1, "restored_sha256": runtime_sha},
+                    "reranker_runtime": {"truncated_bytes": 1, "restored_sha256": reranker_sha},
+                },
                 "ollama_runtime_removed": True,
                 "embedding_blob_removed": True,
                 "reranker_runtime_truncated_bytes": 1,
@@ -347,6 +351,12 @@ class OfflineQualificationTest(unittest.TestCase):
             document["passed"] = False
             write_json(path, document)
 
+        def isolated_repair_missing() -> None:
+            path = self.root / "offline-pack-repair.json"
+            document = read_json(path)
+            del document["isolated_runtime_repairs"]["reranker_runtime"]
+            write_json(path, document)
+
         def ablation_no_change() -> None:
             path = self.root / "offline-workflow.json"
             document = read_json(path)
@@ -367,6 +377,7 @@ class OfflineQualificationTest(unittest.TestCase):
             ("restart did not replace the instance generation", restart_not_distinct),
             ("SHA-256 does not match the shared pin", pack_hash_mismatch),
             ("pack artifact repair did not pass", repair_failed),
+            ("no verified isolated repair of reranker_runtime", isolated_repair_missing),
             ("reranker ablation did not change the candidate order", ablation_no_change),
         ]
         for marker, mutate in cases:

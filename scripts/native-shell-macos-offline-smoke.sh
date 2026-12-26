@@ -1526,159 +1526,118 @@ WORKFLOW_STATE="${DIAGNOSTICS}/offline-workflow.json"
 run_offline_workflow seed "${WORKFLOW_STATE}"
 require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after offline task commit'
 
-if [ "${OFFLINE_PACK_MODE}" = true ]; then
-  # Prove supervised recovery repairs installed outputs from the still-local
-  # pack. Stop both exact home-contained sidecars, delete the Ollama weight
-  # blob, and truncate the reranker weights before killing the daemon.
-  stop_managed_sidecar_file "${SAGE_SMOKE_HOME}/rerankd.pid"
-  stop_managed_sidecar_file "${SAGE_SMOKE_HOME}/ollamad.pid"
-  python3 - "${SAGE_SMOKE_HOME}" "${DIAGNOSTICS}/offline-pack-repair.json" <<'PY'
-import hashlib
-import json
-import os
-import sys
-
-home, output_path = sys.argv[1], sys.argv[2]
-ollama_runtime = os.path.join(home, "ollama", "ollama")
-reranker_runtime = os.path.join(home, "llama.cpp", "llama-server")
-blob = os.path.join(
-    home,
-    "ollama-models",
-    "blobs",
-    "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
-)
-reranker = os.path.join(home, "models", "bge-reranker-v2-m3-Q8_0.gguf")
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-if not os.path.isfile(ollama_runtime) or os.path.getsize(ollama_runtime) == 0:
-    raise SystemExit("managed Ollama runtime was not intact before repair rehearsal")
-if not os.path.isfile(reranker_runtime) or os.path.getsize(reranker_runtime) == 0:
-    raise SystemExit("managed reranker runtime was not intact before repair rehearsal")
-if not os.path.isfile(blob) or os.path.getsize(blob) != 274290656:
-    raise SystemExit("managed Ollama embedding blob was not intact before repair rehearsal")
-if not os.path.isfile(reranker) or os.path.getsize(reranker) != 635676416:
-    raise SystemExit("managed reranker model was not intact before repair rehearsal")
-ollama_runtime_sha256 = sha256(ollama_runtime)
-reranker_runtime_sha256 = sha256(reranker_runtime)
-os.remove(ollama_runtime)
-with open(reranker_runtime, "r+b") as handle:
-    handle.truncate(1)
-os.remove(blob)
-with open(reranker, "r+b") as handle:
-    handle.truncate(1)
-with open(output_path, "w") as handle:
-    json.dump(
-        {
-            "ollama_runtime_removed": True,
-            "ollama_runtime_sha256": ollama_runtime_sha256,
-            "embedding_blob_removed": True,
-            "embedding_blob_sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
-            "reranker_runtime_truncated_bytes": 1,
-            "reranker_runtime_sha256": reranker_runtime_sha256,
-            "reranker_model_truncated_bytes": 1,
-            "reranker_model_sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
-        },
-        handle,
-        sort_keys=True,
-        indent=2,
-    )
-PY
-fi
-
-ACTUAL_DAEMON_PATH=$(process_path "${DAEMON_PID}")
-if [ "${ACTUAL_DAEMON_PATH}" != "${BUNDLED_DAEMON}" ]; then
-  echo "refusing to restart pid ${DAEMON_PID}: expected ${BUNDLED_DAEMON}, found ${ACTUAL_DAEMON_PATH:-<missing>}" >&2
-  exit 1
-fi
-kill -KILL "${DAEMON_PID}"
-RESTART_TIMEOUT=90
-if [ "${OFFLINE_PACK_MODE}" = true ]; then
-  RESTART_TIMEOUT=180
-fi
-RESTARTED_STATUS=$(query_status "${DAEMON_PID}" "${INSTANCE_GENERATION}" "${RESTART_TIMEOUT}")
-printf '%s\n' "${RESTARTED_STATUS}" > "${DIAGNOSTICS}/offline-status-after-restart.json"
-NEW_DAEMON_PID=$(printf '%s\n' "${RESTARTED_STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon_pid"])')
-ACTUAL_DAEMON_PATH=$(process_path "${NEW_DAEMON_PID}")
-if [ "${NEW_DAEMON_PID}" = "${DAEMON_PID}" ] || [ "${ACTUAL_DAEMON_PATH}" != "${BUNDLED_DAEMON}" ]; then
-  echo "supervised offline restart did not produce a new bundled daemon (old ${DAEMON_PID}, new ${NEW_DAEMON_PID}, path ${ACTUAL_DAEMON_PATH:-<missing>})" >&2
-  exit 1
-fi
-track_pid "${NEW_DAEMON_PID}"
-
-if [ "${OFFLINE_PACK_MODE}" = true ]; then
-  python3 - "${SAGE_SMOKE_HOME}" "${DIAGNOSTICS}/offline-pack-repair.json" <<'PY'
-import hashlib
-import json
-import os
-import sys
-
-home, repair_path = sys.argv[1], sys.argv[2]
-ollama_runtime = os.path.join(home, "ollama", "ollama")
-reranker_runtime = os.path.join(home, "llama.cpp", "llama-server")
-blob = os.path.join(
-    home,
-    "ollama-models",
-    "blobs",
-    "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
-)
-reranker = os.path.join(home, "models", "bge-reranker-v2-m3-Q8_0.gguf")
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-with open(repair_path) as handle:
-    receipt = json.load(handle)
-expected_keys = (
-    "ollama_runtime_sha256",
-    "embedding_blob_sha256",
-    "reranker_runtime_sha256",
-    "reranker_model_sha256",
-)
-expected = {key: receipt[key] for key in expected_keys}
-if not os.path.isfile(ollama_runtime) or os.path.getsize(ollama_runtime) == 0:
-    raise SystemExit("recovery did not restore the managed Ollama runtime")
-if not os.path.isfile(reranker_runtime) or os.path.getsize(reranker_runtime) == 0:
-    raise SystemExit("recovery did not restore the managed reranker runtime")
-if not os.path.isfile(blob) or os.path.getsize(blob) != 274290656:
-    raise SystemExit("recovery did not restore the managed Ollama embedding blob")
-if not os.path.isfile(reranker) or os.path.getsize(reranker) != 635676416:
-    raise SystemExit("recovery did not restore the managed reranker model")
-actual = {
-    "ollama_runtime_sha256": sha256(ollama_runtime),
-    "embedding_blob_sha256": sha256(blob),
-    "reranker_runtime_sha256": sha256(reranker_runtime),
-    "reranker_model_sha256": sha256(reranker),
+restart_offline_daemon() {
+  ACTUAL_DAEMON_PATH=$(process_path "${DAEMON_PID}")
+  if [ "${ACTUAL_DAEMON_PATH}" != "${BUNDLED_DAEMON}" ]; then
+    echo "refusing to restart pid ${DAEMON_PID}: expected ${BUNDLED_DAEMON}, found ${ACTUAL_DAEMON_PATH:-<missing>}" >&2
+    exit 1
+  fi
+  kill -KILL "${DAEMON_PID}"
+  RESTART_TIMEOUT=90
+  if [ "${OFFLINE_PACK_MODE}" = true ]; then
+    RESTART_TIMEOUT=180
+  fi
+  RESTARTED_STATUS=$(query_status "${DAEMON_PID}" "${INSTANCE_GENERATION}" "${RESTART_TIMEOUT}")
+  NEW_DAEMON_PID=$(printf '%s\n' "${RESTARTED_STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon_pid"])')
+  ACTUAL_DAEMON_PATH=$(process_path "${NEW_DAEMON_PID}")
+  if [ "${NEW_DAEMON_PID}" = "${DAEMON_PID}" ] || [ "${ACTUAL_DAEMON_PATH}" != "${BUNDLED_DAEMON}" ]; then
+    echo "supervised offline restart did not produce a new bundled daemon (old ${DAEMON_PID}, new ${NEW_DAEMON_PID}, path ${ACTUAL_DAEMON_PATH:-<missing>})" >&2
+    exit 1
+  fi
+  track_pid "${NEW_DAEMON_PID}"
+  DAEMON_PID="${NEW_DAEMON_PID}"
+  INSTANCE_GENERATION=$(printf '%s\n' "${RESTARTED_STATUS}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"]["instance_generation"])')
 }
-if actual != expected:
-    raise SystemExit(f"recovered installed artifacts do not match pinned hashes: {actual!r}")
-receipt.update(
-    {
-        "ollama_runtime_restored": True,
-        "embedding_blob_restored": True,
-        "reranker_runtime_restored": True,
-        "reranker_model_restored": True,
-        "recovered_sha256": actual,
-        "passed": True,
-    }
+
+check_pack_repair() {
+  python3 - "${SAGE_SMOKE_HOME}" "${DIAGNOSTICS}/offline-pack-repair.json" "$1" "$2" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+home, output_path, fault, phase = sys.argv[1:]
+ollama_runtime = os.path.join(home, "ollama", "ollama")
+reranker_runtime = os.path.join(home, "llama.cpp", "llama-server")
+blob = os.path.join(
+    home,
+    "ollama-models",
+    "blobs",
+    "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
 )
-with open(repair_path, "w") as handle:
+reranker = os.path.join(home, "models", "bge-reranker-v2-m3-Q8_0.gguf")
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+runtimes = {"ollama_runtime": ollama_runtime, "reranker_runtime": reranker_runtime}
+files = {**runtimes, "embedding_blob": blob, "reranker_model": reranker}
+for name, path in files.items():
+    if (not os.path.isfile(path) or os.path.realpath(path) != path
+            or os.stat(path).st_nlink != 1 or not os.path.getsize(path)):
+        raise SystemExit(f"expected a private regular file for {name} {phase} {fault}")
+    if name in runtimes and not os.access(path, os.X_OK):
+        raise SystemExit(f"managed {name} was not executable {phase} {fault}")
+if os.path.getsize(blob) != 274290656 or os.path.getsize(reranker) != 635676416:
+    raise SystemExit(f"managed model sizes were incorrect {phase} {fault}")
+
+actual = {name + "_sha256": sha256(path) for name, path in files.items()}
+if fault == "ollama_runtime" and phase == "before":
+    receipt = {
+        **actual,
+        "embedding_blob_sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
+        "reranker_model_sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
+        "isolated_runtime_repairs": {},
+    }
+else:
+    with open(output_path) as handle:
+        receipt = json.load(handle)
+if actual != {key: receipt[key] for key in actual}:
+    raise SystemExit(f"installed hashes mismatch {phase} {fault}: {actual!r}")
+
+if phase == "before":
+    if fault == "combined":
+        os.remove(ollama_runtime)
+        os.remove(blob)
+        for path in (reranker_runtime, reranker):
+            os.truncate(path, 1)
+        receipt.update(ollama_runtime_removed=True, embedding_blob_removed=True,
+                       reranker_runtime_truncated_bytes=1, reranker_model_truncated_bytes=1)
+    else:
+        os.truncate(runtimes[fault], 1)
+elif fault == "combined":
+    receipt.update({name + "_restored": True for name in files})
+    receipt.update(recovered_sha256=actual, passed=True)
+else:
+    receipt["isolated_runtime_repairs"][fault] = {
+        "truncated_bytes": 1, "restored_sha256": actual[fault + "_sha256"],
+    }
+    print(f"verified supervised repair of {fault} alone")
+with open(output_path, "w") as handle:
     json.dump(receipt, handle, sort_keys=True, indent=2)
 PY
+}
+
+if [ "${OFFLINE_PACK_MODE}" = true ]; then
+  # Missing weights alone force reprovisioning. Prove each runtime independently
+  # triggers it before exercising the combined failure on the third restart.
+  for fault in ollama_runtime reranker_runtime combined; do
+    stop_managed_sidecar_file "${SAGE_SMOKE_HOME}/rerankd.pid"
+    stop_managed_sidecar_file "${SAGE_SMOKE_HOME}/ollamad.pid"
+    check_pack_repair "${fault}" before
+    restart_offline_daemon
+    check_pack_repair "${fault}" after
+  done
+else
+  restart_offline_daemon
 fi
+printf '%s\n' "${RESTARTED_STATUS}" > "${DIAGNOSTICS}/offline-status-after-restart.json"
 
 python3 - "${DIAGNOSTICS}/offline-status.json" "${DIAGNOSTICS}/offline-status-after-restart.json" "${SHELL_PID}" "${DIAGNOSTICS}/offline-restart.json" <<'PY'
 import json
@@ -1709,7 +1668,6 @@ with open(sys.argv[4], "w") as handle:
     )
 PY
 
-DAEMON_PID="${NEW_DAEMON_PID}"
 run_offline_workflow verify "${WORKFLOW_STATE}"
 require_shell_running "${SHELL_PID}" "${SHELL_EXECUTABLE}" 'after offline daemon restart'
 

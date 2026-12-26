@@ -178,12 +178,17 @@ fn main() {
         .plugin(tauri_plugin_deep_link::init());
     #[cfg(target_os = "macos")]
     let builder = builder
-        .menu(build_app_menu)
+        // Tauri builds the default menu before the single-instance plugin runs.
+        // Only the process that owns the window needs to initialize it.
+        .enable_macos_default_menu(false)
         .on_menu_event(handle_menu_event);
     builder
         .setup({
             let session = Arc::clone(&session);
             move |app| {
+                #[cfg(target_os = "macos")]
+                app.set_menu(build_app_menu(app.handle())?)?;
+
                 // SSCP negotiation and daemon launch are control-plane work. Keep
                 // them independent of WebView construction: on Windows the
                 // renderer can transiently stall during initialization, but that
@@ -929,6 +934,9 @@ const OFFLINE_PACK_EMBEDDING_SHA256: &str =
     "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6";
 const OFFLINE_PACK_EMBEDDING_BYTES: u64 = 274_290_656;
 const OFFLINE_PACK_RERANKER_BYTES: u64 = 635_676_416;
+// Unpacked binaries, matching DarwinARM64ExecutableBytes in ollamad and rerankd.
+const MAC_ARM64_OLLAMA_BYTES: u64 = 66_986_864;
+const MAC_ARM64_LLAMA_SERVER_BYTES: u64 = 33_472;
 
 fn regular_file_with_len(path: &Path, want: Option<u64>) -> bool {
     match std::fs::metadata(path) {
@@ -939,6 +947,27 @@ fn regular_file_with_len(path: &Path, want: Option<u64>) -> bool {
         }
         Err(_) => false,
     }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn offline_pack_engine_intact(candidates: &[PathBuf], expected: u64) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Use the first non-directory candidate, just like ollamad.managedBinaryPath.
+    candidates
+        .iter()
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .find(|st| !st.is_dir())
+        .is_some_and(|st| {
+            st.is_file() && st.len() == expected && st.permissions().mode() & 0o100 != 0
+        })
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+fn offline_pack_engine_intact(candidates: &[PathBuf], _expected: u64) -> bool {
+    candidates
+        .iter()
+        .any(|path| regular_file_with_len(path, None))
 }
 
 // A matching source fingerprint is not enough to skip repair: the managed
@@ -957,10 +986,7 @@ fn offline_pack_installed_artifacts_intact(sage_home: &Path) -> bool {
             .join("ollama")
             .join(format!("ollama{exe}")),
     ];
-    if !ollama_candidates
-        .iter()
-        .any(|path| regular_file_with_len(path, None))
-    {
+    if !offline_pack_engine_intact(&ollama_candidates, MAC_ARM64_OLLAMA_BYTES) {
         return false;
     }
     let embedding_blob = sage_home
@@ -980,11 +1006,11 @@ fn offline_pack_installed_artifacts_intact(sage_home: &Path) -> bool {
     if !regular_file_with_len(&embedding_manifest, None) {
         return false;
     }
-    if !regular_file_with_len(
-        &sage_home
+    if !offline_pack_engine_intact(
+        &[sage_home
             .join("llama.cpp")
-            .join(format!("llama-server{exe}")),
-        None,
+            .join(format!("llama-server{exe}"))],
+        MAC_ARM64_LLAMA_SERVER_BYTES,
     ) {
         return false;
     }
@@ -2050,6 +2076,18 @@ mod tests {
                 .expect("create artifact parent");
             std::fs::write(path, b"installed").expect("write installed artifact");
         }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        for (name, size) in [
+            ("ollama/ollama", MAC_ARM64_OLLAMA_BYTES),
+            ("llama.cpp/llama-server", MAC_ARM64_LLAMA_SERVER_BYTES),
+        ] {
+            use std::os::unix::fs::PermissionsExt;
+
+            let file = std::fs::File::create(home.join(name)).expect("create runtime");
+            file.set_len(size).expect("size runtime");
+            file.set_permissions(std::fs::Permissions::from_mode(0o755))
+                .expect("make runtime executable");
+        }
         let embedding_blob = home
             .join("ollama-models")
             .join("blobs")
@@ -2476,6 +2514,25 @@ mod tests {
                 .trim(),
             "3"
         );
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        for name in ["ollama/ollama", "llama.cpp/llama-server"] {
+            let path = home.join(name);
+            write_installed_offline_pack_artifacts(&home);
+            assert!(!provision_offline_pack_with_daemon(&daemon, &home).expect("intact skip"));
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .expect("open runtime")
+                .set_len(1)
+                .expect("truncate runtime");
+            assert!(provision_offline_pack_with_daemon(&daemon, &home).expect("repair truncation"));
+
+            write_installed_offline_pack_artifacts(&home);
+            assert!(!provision_offline_pack_with_daemon(&daemon, &home).expect("intact skip"));
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+                .expect("strip runtime execute bits");
+            assert!(provision_offline_pack_with_daemon(&daemon, &home).expect("repair mode"));
+        }
         std::fs::remove_dir_all(home).expect("remove repair fixture");
     }
 

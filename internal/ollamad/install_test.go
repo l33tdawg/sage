@@ -86,8 +86,13 @@ func TestInstallEngineFromFileRepairsUnusableInstalledBinary(t *testing.T) {
 	archive := testTarGz(t, map[string]string{
 		"bin/ollama": "#!/bin/sh\nexit 0\n",
 	})
-	restore := stubEngineAsset(t, archive, "tar.gz")
-	defer restore()
+	// This is a local archive test: no download server or external runtime.
+	sum := sha256.Sum256(archive)
+	previous := engineAssetFor
+	engineAssetFor = func() (engineAsset, bool) {
+		return engineAsset{name: "test.tar.gz", sha256: hex.EncodeToString(sum[:]), size: int64(len(archive)), format: "tar.gz"}, true
+	}
+	t.Cleanup(func() { engineAssetFor = previous })
 	archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
 	require.NoError(t, os.WriteFile(archivePath, archive, 0o600))
 
@@ -101,6 +106,28 @@ func TestInstallEngineFromFileRepairsUnusableInstalledBinary(t *testing.T) {
 	repaired, err := os.ReadFile(m.managedBinaryPath())
 	require.NoError(t, err)
 	assert.Equal(t, original, repaired)
+
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		return
+	}
+	path := m.managedBinaryPath()
+	for _, fault := range []string{"wrong size but runnable", "not executable"} {
+		t.Run(fault, func(t *testing.T) {
+			if fault == "wrong size but runnable" {
+				require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n# stale\n"), 0o755))
+				require.True(t, m.installedRuntimeRuns(context.Background()))
+			} else {
+				require.NoError(t, os.Truncate(path, DarwinARM64ExecutableBytes))
+				require.True(t, m.OfflineEngineIntact())
+				require.NoError(t, os.Chmod(path, 0o644))
+			}
+			require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, original, got)
+			require.True(t, m.installedRuntimeRuns(context.Background()))
+		})
+	}
 }
 
 func TestInstallEngineFromFileRefusesWrongSizeOrChecksum(t *testing.T) {

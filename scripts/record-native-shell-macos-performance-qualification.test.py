@@ -214,6 +214,13 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
         self.assertIn("must not be a symlink", symlink_output)
         self.assertFalse(self.output.exists())
 
+    def test_recorder_cannot_relabel_focus_results_for_a_rebuilt_candidate(self) -> None:
+        write_json(self.candidate, candidate_evidence(shell_sha="c" * 64))
+        code, output = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("warm-focus shell_sha256 mismatch", output)
+        self.assertFalse(self.output.exists())
+
     def test_budget_breach_does_not_publish_partial_output(self) -> None:
         path = self.runs_root / "run-2" / "warm-focus.json"
         report = read_json(path)

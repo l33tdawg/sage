@@ -9,7 +9,7 @@ complete runs. Each run references raw outputs from the existing harnesses:
 
   process-samples.txt  native-shell-macos-perf-smoke.sh raw ps samples
   sustained.json       native-shell-perf-evaluate.py sustained report
-  warm-focus.json      native-shell-macos-explorer.swift focus report
+  warm-focus.json      native-shell-macos-runtime-smoke.sh bound focus report
   recovery.json        recovery-outage.mjs run(s), including startingMs and
                        interruptions[].lossToHelpMs
   startup.json         atlas-native.mjs returning/populated result
@@ -36,6 +36,8 @@ from collections import defaultdict
 
 QUALIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-qualification/v1"
 VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-verification/v1"
+WARM_FOCUS_SCHEMA = "dev.sage.native-shell.macos-warm-focus/v1"
+GENERATION_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 PRESENTED_SCHEMA = "dev.sage.native-shell.presented-frames/v1"
 ARCHES = {"arm64"}
 MIN_RUNS = 3
@@ -260,9 +262,19 @@ def evaluate_process_samples(
     }
 
 
-def evaluate_warm_focus(path: pathlib.Path) -> dict:
+def evaluate_warm_focus(path: pathlib.Path, version: str, candidate: dict) -> tuple[dict, tuple]:
     report = read_json_file(path)
+    require(report.get("schema") == WARM_FOCUS_SCHEMA, f"{path}: unsupported warm-focus schema")
+    require(report.get("version") == version, f"{path}: warm-focus version mismatch")
+    for key in ("shell_sha256", "daemon_sha256"):
+        require(report.get(key) == candidate[key], f"{path}: warm-focus {key} mismatch")
+    run_id = report.get("run_id")
+    require(
+        isinstance(run_id, str) and GENERATION_RE.fullmatch(run_id) is not None,
+        f"{path}: warm-focus run_id must be the first-install SSCP generation",
+    )
     cases = {}
+    observations = []
     for name in ("background", "minimized"):
         case = report.get(name)
         require(isinstance(case, dict), f"{path}: missing {name} focus case")
@@ -275,6 +287,7 @@ def evaluate_warm_focus(path: pathlib.Path) -> dict:
             finite_number(value, f"{path}: {name} sample")
             for value in samples
         ]
+        observations.append(tuple(numeric))
         # Match the Swift warm-focus probe: the 10th and 19th fastest of
         # 20, or the same nearest-rank rule for larger sample sets.
         cases[name] = {
@@ -283,10 +296,11 @@ def evaluate_warm_focus(path: pathlib.Path) -> dict:
             "p95_ms": percentile_nearest_rank(numeric, 95),
         }
     return {
+        "run_id": run_id,
         "background": cases["background"],
         "minimized": cases["minimized"],
         "worst_p95_ms": max(cases["background"]["p95_ms"], cases["minimized"]["p95_ms"]),
-    }
+    }, tuple(observations)
 
 
 def recovery_records(document: dict, path: pathlib.Path) -> list[dict]:
@@ -576,6 +590,8 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "qualification.json": sha256_file(qualification_path),
     }
     seen_runs = set()
+    focus_ids = set()
+    focus_observations = set()
     for index, run in enumerate(runs, start=1):
         require(isinstance(run, dict), f"run {index}: must be an object")
         process = resolve_reference(root, run.get("process"), f"run {index} process")
@@ -613,7 +629,14 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         process_results.append(
             evaluate_process_samples(process, sustained, version, arch, baseline_name)
         )
-        focus_results.append(evaluate_warm_focus(focus))
+        # A second path or a new label on the same timings is not another run.
+        focus_result, observations = evaluate_warm_focus(focus, version, candidate)
+        run_id = focus_result["run_id"]
+        require(run_id not in focus_ids, f"run {index} repeats warm-focus run_id")
+        require(observations not in focus_observations, f"run {index} repeats warm-focus samples")
+        focus_ids.add(run_id)
+        focus_observations.add(observations)
+        focus_results.append(focus_result)
         recovery_document = read_json_file(recovery)
         for record in recovery_records(recovery_document, recovery):
             if "startingMs" in record:

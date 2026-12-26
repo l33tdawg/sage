@@ -28,6 +28,9 @@ import (
 
 const engineRelease = "b9870"
 
+// DarwinARM64ExecutableBytes is the unpacked llama-server in the pinned Mac archive.
+const DarwinARM64ExecutableBytes int64 = 33_472
+
 type engineAsset struct {
 	name   string
 	sha256 string
@@ -86,6 +89,18 @@ func (m *Manager) EngineInstalled() bool {
 	return err == nil && !st.IsDir()
 }
 
+// OfflineEngineIntact checks the managed server without starting it.
+func (m *Manager) OfflineEngineIntact() bool {
+	st, err := os.Stat(m.managedBinaryPath())
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return false
+	}
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		return st.Size() == DarwinARM64ExecutableBytes && st.Mode()&0o100 != 0
+	}
+	return true
+}
+
 // InstallSupported reports whether a pinned release asset exists for this
 // platform (when false, the UI falls back to manual-install guidance).
 func (m *Manager) InstallSupported() bool {
@@ -136,7 +151,7 @@ func (m *Manager) beginEngineInstall() (func(), error) {
 	}, nil
 }
 
-func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engineAsset, archive []byte) error {
+func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engineAsset, archive []byte, installed func() bool) error {
 	// Extract into a temp dir, then atomically move into place.
 	tmpDir := m.engineDir() + ".part"
 	_ = os.RemoveAll(tmpDir)
@@ -159,7 +174,7 @@ func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engine
 	}
 	// Belt-and-braces: if another install won the race while we were extracting,
 	// leave its engine in place rather than RemoveAll/Rename over it.
-	if m.EngineInstalled() {
+	if installed() {
 		if err := m.preflightEngine(ctx); err != nil {
 			return err
 		}
@@ -237,14 +252,18 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 		return fmt.Errorf("engine checksum mismatch (got %s) - refusing to install it", sum)
 	}
 
-	return m.installVerifiedEngineArchive(ctx, asset, buf.Bytes())
+	return m.installVerifiedEngineArchive(ctx, asset, buf.Bytes(), m.EngineInstalled)
 }
 
 // InstallEngineFromFile installs the pinned llama.cpp archive from local disk
 // after verifying its exact size and SHA-256. It never uses the network and
 // shares the same extraction and preflight checks as InstallEngine.
 func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string, progress func(done, total int64)) error {
-	if m.EngineInstalled() {
+	installed := m.EngineInstalled
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		installed = m.OfflineEngineIntact
+	}
+	if installed() {
 		if err := m.preflightEngine(ctx); err != nil {
 			return err
 		}
@@ -306,7 +325,7 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != asset.sha256 {
 		return fmt.Errorf("engine checksum mismatch (got %s) - refusing to install it", sum)
 	}
-	return m.installVerifiedEngineArchive(ctx, asset, archive.Bytes())
+	return m.installVerifiedEngineArchive(ctx, asset, archive.Bytes(), installed)
 }
 
 // EngineIncompatibleError means the managed engine downloaded and extracted

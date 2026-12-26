@@ -683,6 +683,24 @@ if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
     tee "${DIAGNOSTICS}/explorer-ax-install.log"
 fi
 
+# Bind the probe output here, while the installed pair and its verified
+# first-install SSCP generation are known. The probe writes raw timings before
+# exiting on a budget miss; pipefail preserves that failure after recording.
+record_warm_focus() {
+  ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" focus ) |
+    python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+report.update(
+    schema="dev.sage.native-shell.macos-warm-focus/v1",
+    version=sys.argv[1], shell_sha256=sys.argv[2], daemon_sha256=sys.argv[3],
+    run_id=sys.argv[4],
+)
+json.dump(report, sys.stdout, allow_nan=False)
+' "${EXPECTED_VERSION}" "${SHELL_HASH}" "${DAEMON_HASH}" "${FIRST_GENERATION}" \
+      > "${DIAGNOSTICS}/warm-focus.json"
+}
+
 check_explorer install
 if [ "${SAGE_CHECK_WARM_FOCUS:-0}" = 1 ] || [ "${SAGE_COMPARE_RESTORE:-0}" = 1 ]; then
   test -z "${BRIDGE_APP}"
@@ -692,8 +710,7 @@ if [ "${SAGE_CHECK_WARM_FOCUS:-0}" = 1 ] || [ "${SAGE_COMPARE_RESTORE:-0}" = 1 ]
   fi
 fi
 if [ "${SAGE_CHECK_WARM_FOCUS:-0}" = 1 ]; then
-  ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" focus ) \
-    > "${DIAGNOSTICS}/warm-focus.json"
+  record_warm_focus
 fi
 launch_shell "${INSTALLED_EXECUTABLE}"
 require_relaunch_exit "${LAUNCHED_PID}"

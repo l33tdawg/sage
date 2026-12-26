@@ -119,8 +119,13 @@ class PerformanceQualificationTest(unittest.TestCase):
             write_json(
                 run_dir / "warm-focus.json",
                 {
+                    "schema": "dev.sage.native-shell.macos-warm-focus/v1",
+                    "version": VERSION,
+                    "shell_sha256": SHELL_SHA,
+                    "daemon_sha256": DAEMON_SHA,
+                    "run_id": str(index) * 42 + "A",
                     "background": {
-                        "samples_ms": [100.0] * 20,
+                        "samples_ms": [100.0 - index] + [100.0] * 19,
                         "p50_ms": 100.0,
                         "p95_ms": 100.0,
                     },
@@ -267,6 +272,40 @@ class PerformanceQualificationTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("warm_focus_p95_ms", receipt["failed_budgets"])
         self.assertEqual(receipt["budgets"]["warm_focus_p95_ms"]["observed"], 600.0)
+
+    def test_warm_focus_requires_the_measured_pair_version_and_generation(self) -> None:
+        path = self.root / "run-2" / "warm-focus.json"
+        original = read_json(path)
+        for field, value in (
+            ("schema", None),
+            ("version", "12.0.0-beta.4"),
+            ("shell_sha256", "0" * 64),
+            ("daemon_sha256", "0" * 64),
+            ("run_id", None),
+            ("run_id", "A" * 42 + "B"),  # Noncanonical base64url last digit.
+        ):
+            with self.subTest(field=field, value=value):
+                write_json(path, {**original, field: value})
+                code, output, receipt = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn(field, output)
+                self.assertIsNone(receipt)
+
+    def test_reusing_focus_evidence_under_another_path_is_rejected(self) -> None:
+        source = read_json(self.root / "run-1" / "warm-focus.json")
+        path = self.root / "run-3" / "warm-focus.json"
+        original = read_json(path)
+        for report in (
+            source,
+            {**original, "run_id": source["run_id"]},
+            {**source, "run_id": original["run_id"]},
+        ):
+            with self.subTest(run_id=report["run_id"]):
+                write_json(path, report)
+                code, output, receipt = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("repeats warm-focus", output)
+                self.assertIsNone(receipt)
 
     def test_each_budget_breach_fails_but_preserves_receipt(self) -> None:
         cases = []

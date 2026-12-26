@@ -349,6 +349,17 @@ def validate_repair(
     }
     for field, value in expected.items():
         sha256_text(value, f"{path}: {field}")
+    isolated = repair.get("isolated_runtime_repairs")
+    require(isinstance(isolated, dict), f"{path}: missing isolated runtime repairs")
+    for name in ("ollama_runtime", "reranker_runtime"):
+        trial = isolated.get(name)
+        require(
+            isinstance(trial, dict)
+            and type(trial.get("truncated_bytes")) is int
+            and trial["truncated_bytes"] == 1
+            and trial.get("restored_sha256") == expected[name + "_sha256"],
+            f"{path}: no verified isolated repair of {name}",
+        )
     recovered = repair.get("recovered_sha256")
     require(isinstance(recovered, dict), f"{path}: recovered hashes are missing")
     for field, value in expected.items():

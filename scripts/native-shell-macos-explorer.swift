@@ -240,6 +240,30 @@ if comparing || args[3] == "focus" {
     exit(0)
 }
 
+// Secondary launches should skip menu creation. The primary must still expose
+// both native maintenance actions, including after a fresh install from disk.
+func checkMaintenanceMenu() {
+    func children(_ item: AXUIElement) -> [AXUIElement] {
+        attribute(item, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+    guard let bar = attribute(root, kAXMenuBarAttribute),
+          CFGetTypeID(bar) == AXUIElementGetTypeID() else { fail("Missing application menu bar") }
+    let menus = children(bar as! AXUIElement).flatMap(children)
+    let required: Set<String> = ["Install Offline Model Pack…", "Save Full Backup…"]
+    for menu in menus {
+        let actions = children(menu).compactMap { item -> String? in
+            guard attribute(item, kAXRoleAttribute) as? String == kAXMenuItemRole,
+                  attribute(item, kAXEnabledAttribute) as? Bool == true else { return nil }
+            return attribute(item, kAXTitleAttribute) as? String
+        }
+        if required.isSubset(of: actions) {
+            print("Verified offline install and backup menu actions")
+            return
+        }
+    }
+    fail("Missing or disabled offline install or backup action")
+}
+
 var roles = Set<String>()
 var observations = Set<String>()
 func find(_ names: [String], includeDisabled: Bool = false) -> (String, AXUIElement)? {
@@ -452,6 +476,7 @@ if args[3] == "reinstall", ProcessInfo.processInfo.environment["SAGE_CHECK_EXPLO
     press("Try v12", dismissWelcome: true)
 }
 checkEnabled("Quick tour")
+checkMaintenanceMenu()
 if args[3] == "reinstall" {
     checkEnabled("Switch to dark theme")
     checkEnabled("Large text", pressed: true)

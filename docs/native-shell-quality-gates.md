@@ -1403,6 +1403,16 @@ This remains unsigned preview-shell recovery evidence and does not replace the
 signed installed candidate, native Intel, rendered UI, or human acceptance
 gates.
 
+**Independent runtime repair (December 26, 2026).** The combined fault above
+can conceal an unusable executable because the missing model forces repair
+on its own. With the Apple Silicon pack, truncate only Ollama to one byte,
+restart the supervised daemon, then repeat with only `llama-server` damaged.
+On each restart verify both executable permissions and all four installed
+hashes. The third restart covers the original combined failure. A qualification
+receipt must include both `isolated_runtime_repairs` entries in addition to
+the combined repair. Recheck unpacked sizes in the Go installers and Rust
+shell when updating either pinned Mac runtime archive.
+
 **Distributable offline model pack (December 16, 2026).**
 `scripts/package-macos-offline-pack.sh` turns the four pinned host files into a
 transferable archive without downloading model artifacts. It rejects missing or
@@ -1821,10 +1831,19 @@ After both batches the helper restores the minimized window 20 times
 directly via Accessibility, without launching another process. This control
 times the restore request through the first non-minimized reading. It
 excludes subsequent activation and does not count toward the budget.
-The diagnostics file `warm-focus.json` stores raw observations and nearest-rank
-focus p50/p95 for each relaunch case. Either p95 above 500 ms fails the run
-before uninstall. This measures direct executable relaunch, not Dock clicks,
-first paint or a user input response.
+The runtime harness writes `warm-focus.json` with raw observations and
+nearest-rank focus p50/p95 for each relaunch case. Either p95 above 500 ms
+fails the run before uninstall and leaves the report available for diagnosis.
+This measures direct executable relaunch, not Dock clicks, first paint or a
+user input response.
+
+For qualification, use the harness report with top-level `schema`
+`dev.sage.native-shell.macos-warm-focus/v1`. Its `version`, `shell_sha256`
+and `daemon_sha256` must match the signed candidate. The harness uses the
+first installed daemon's verified SSCP `instance_generation` as `run_id`.
+Each run needs a fresh installation session. Reusing an ID or both raw
+focus sample sequences under a different name fails verification. Older
+reports and standalone Swift output lack this binding and are diagnostic only.
 
 **December 13, 2026 · failed rehearsal.** On the M5 Max running macOS
 27.2.1, the unsigned arm64 12.0.0 rehearsal from `ff4f0e34` restored the

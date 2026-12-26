@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -169,26 +168,11 @@ func regularSize(path string, want int64) bool {
 }
 
 // installedArtifactsIntact distinguishes a completed install from a stale
-// source marker. Checking the final paths and pinned model sizes keeps the
+// source marker. Checking the final paths and pinned sizes keeps the
 // common startup path cheap while letting missing or truncated outputs trigger
 // an idempotent repair from the still-local pack.
 func installedArtifactsIntact(sageHome string) bool {
-	exe := ""
-	if runtime.GOOS == "windows" {
-		exe = ".exe"
-	}
-	ollamaInstalled := false
-	for _, candidate := range []string{
-		filepath.Join(sageHome, "ollama", "ollama"+exe),
-		filepath.Join(sageHome, "ollama", "bin", "ollama"+exe),
-		filepath.Join(sageHome, "ollama", "ollama", "ollama"+exe),
-	} {
-		if regularNonEmpty(candidate) {
-			ollamaInstalled = true
-			break
-		}
-	}
-	if !ollamaInstalled {
+	if !ollamad.New(sageHome).OfflineEngineIntact() || !rerankd.New(sageHome).OfflineEngineIntact() {
 		return false
 	}
 	embeddingBlob := filepath.Join(
@@ -212,9 +196,6 @@ func installedArtifactsIntact(sageHome string) bool {
 	if !regularNonEmpty(embeddingManifest) {
 		return false
 	}
-	if !regularNonEmpty(filepath.Join(sageHome, "llama.cpp", "llama-server"+exe)) {
-		return false
-	}
 	return regularSize(
 		filepath.Join(sageHome, "models", rerankd.ModelFilename()),
 		installedRerankerBytes,
@@ -223,7 +204,7 @@ func installedArtifactsIntact(sageHome string) bool {
 
 // NeedsProvisioning reports whether the configured pack/daemon fingerprint
 // differs from the last successfully installed marker, or whether any pinned
-// output it should represent is missing or truncated.
+// output it should represent is missing, truncated, or unusable.
 func NeedsProvisioning(sageHome, daemonPath string) (bool, string, error) {
 	packDir, ok, err := ResolveDirectory(sageHome)
 	if err != nil || !ok {

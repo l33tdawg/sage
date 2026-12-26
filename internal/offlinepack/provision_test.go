@@ -4,9 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/ollamad"
+	"github.com/l33tdawg/sage/internal/rerankd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -47,6 +50,15 @@ func writeInstalledArtifacts(t *testing.T, home string) {
 	} {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte("installed"), 0o600))
+	}
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		for path, size := range map[string]int64{
+			filepath.Join(home, "ollama", "ollama"):          ollamad.DarwinARM64ExecutableBytes,
+			filepath.Join(home, "llama.cpp", "llama-server"): rerankd.DarwinARM64ExecutableBytes,
+		} {
+			require.NoError(t, os.Truncate(path, size))
+			require.NoError(t, os.Chmod(path, 0o755))
+		}
 	}
 	require.NoError(t, os.Truncate(
 		filepath.Join(home, "ollama-models", "blobs", "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"),
@@ -170,12 +182,65 @@ func TestNeedsProvisioningRepairsMissingOrTruncatedInstalledArtifacts(t *testing
 	assert.True(t, changed)
 	assert.Len(t, calls, 8)
 
+	writeInstalledArtifacts(t, home) // The fake installer doesn't restore the model.
 	blobPath := filepath.Join(home, "ollama-models", "blobs", "sha256-970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6")
 	require.NoError(t, os.Remove(blobPath))
 	needed, _, err = NeedsProvisioning(home, daemon)
 	require.NoError(t, err)
 	assert.True(t, needed)
 	assert.False(t, installedArtifactsIntact(home))
+}
+
+func TestNeedsProvisioningDetectsSingleDamagedMacRuntime(t *testing.T) {
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		t.Skip("Apple Silicon offline runtime pins")
+	}
+	useSmallInstalledSizes(t)
+	home := t.TempDir()
+	pack := filepath.Join(home, packFolderName)
+	writePinnedPack(t, pack)
+	daemon := filepath.Join(home, "sage-gui")
+	require.NoError(t, os.WriteFile(daemon, []byte("daemon"), 0o755))
+	fingerprint, err := PackFingerprint(pack, daemon)
+	require.NoError(t, err)
+	require.NoError(t, MarkProvisioned(home, fingerprint))
+
+	for _, runtimePath := range []string{"ollama/ollama", "llama.cpp/llama-server"} {
+		for _, fault := range []string{"truncated", "not executable"} {
+			t.Run(runtimePath+"/"+fault, func(t *testing.T) {
+				writeInstalledArtifacts(t, home)
+				needed, _, err := NeedsProvisioning(home, daemon)
+				require.NoError(t, err)
+				require.False(t, needed)
+
+				path := filepath.Join(home, runtimePath)
+				if fault == "truncated" {
+					require.NoError(t, os.Truncate(path, 1))
+				} else {
+					require.NoError(t, os.Chmod(path, 0o644))
+				}
+				needed, _, err = NeedsProvisioning(home, daemon)
+				require.NoError(t, err)
+				require.True(t, needed)
+			})
+		}
+	}
+
+	t.Run("Ollama selects the first existing binary", func(t *testing.T) {
+		writeInstalledArtifacts(t, home)
+		primary := filepath.Join(home, "ollama", "ollama")
+		alternate := filepath.Join(home, "ollama", "bin", "ollama")
+		require.NoError(t, os.MkdirAll(filepath.Dir(alternate), 0o755))
+		require.NoError(t, os.Rename(primary, alternate))
+		needed, _, err := NeedsProvisioning(home, daemon)
+		require.NoError(t, err)
+		require.False(t, needed, "a valid bin/ollama alone is supported")
+
+		require.NoError(t, os.WriteFile(primary, []byte{1}, 0o755))
+		needed, _, err = NeedsProvisioning(home, daemon)
+		require.NoError(t, err)
+		require.True(t, needed, "bin/ollama must not mask a truncated primary")
+	})
 }
 
 func TestResolveDirectoryRejectsUnavailableSelectedFolder(t *testing.T) {

@@ -90,6 +90,43 @@ fi
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-macos-fixture.XXXXXX")
 trap 'rm -rf "${fixture}"' EXIT INT TERM
+
+# A failing probe still reports all of its observations. Recording the tested
+# pair must neither lose those timings nor turn the failing exit into success.
+(
+  eval "$(sed -n '/^record_warm_focus() {/,/^}/p' "${HARNESS}")"
+  SMOKE_ROOT=$fixture
+  DIAGNOSTICS=$fixture
+  INSTALLED_SHELL_PID=123
+  INSTALLED_EXECUTABLE=/fixture/sage-shell
+  EXPECTED_VERSION=12.0.0-beta.4
+  SHELL_HASH=$(printf '%064d' 1)
+  DAEMON_HASH=$(printf '%064d' 2)
+  FIRST_GENERATION=$(printf '%042dA' 3)
+  with_shell_env() {
+    printf '%s\n' '{"background":{"samples_ms":[45.5]},"minimized":{"samples_ms":[597.374]},"direct_restore_ms":[542.92]}'
+    return 1
+  }
+  if record_warm_focus; then
+    echo "failed warm-focus probe was accepted" >&2
+    exit 1
+  fi
+  python3 - "${fixture}/warm-focus.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    assert json.load(stream) == {
+        "schema": "dev.sage.native-shell.macos-warm-focus/v1",
+        "version": "12.0.0-beta.4",
+        "shell_sha256": "1".zfill(64),
+        "daemon_sha256": "2".zfill(64),
+        "run_id": "3".zfill(42) + "A",
+        "background": {"samples_ms": [45.5]},
+        "minimized": {"samples_ms": [597.374]},
+        "direct_restore_ms": [542.92],
+    }
+PY
+)
+
 mkdir -p "${fixture}/SAGE.app/Contents/MacOS"
 printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-shell"
 printf '#!/bin/sh\nexit 0\n' > "${fixture}/SAGE.app/Contents/MacOS/sage-update-helper"

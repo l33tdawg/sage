@@ -21,6 +21,9 @@ import (
 
 const engineRelease = "v0.31.1"
 
+// DarwinARM64ExecutableBytes is the unpacked ollama in the pinned Mac archive.
+const DarwinARM64ExecutableBytes int64 = 66_986_864
+
 type engineAsset struct {
 	name   string
 	sha256 string
@@ -70,13 +73,29 @@ func (m *Manager) EngineSizeBytes() int64 {
 	return a.size
 }
 
+// OfflineEngineIntact checks the installed binary without starting it. On
+// Apple Silicon check the same candidate that managedBinaryPath will launch:
+// a second copy must not hide a broken higher-priority executable.
+func (m *Manager) OfflineEngineIntact() bool {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		st, err := os.Stat(m.managedBinaryPath())
+		return err == nil && st.Mode().IsRegular() && st.Size() == DarwinARM64ExecutableBytes && st.Mode()&0o100 != 0
+	}
+	for _, path := range m.managedBinaryCandidates() {
+		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) installedRuntimeRuns(ctx context.Context) bool {
 	cmd := exec.CommandContext(ctx, m.managedBinaryPath(), "--version")
 	cmd.Env = m.childEnv()
 	return cmd.Run() == nil
 }
 
-func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engineAsset, archivePath string) error {
+func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engineAsset, archivePath string, installed func() bool) error {
 	tmpDir := m.engineDir() + ".part"
 	_ = os.RemoveAll(tmpDir)
 	if mkdirErr := os.MkdirAll(tmpDir, 0o755); mkdirErr != nil {
@@ -100,7 +119,7 @@ func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engine
 	if !binaryExistsIn(tmpDir) {
 		return fmt.Errorf("ollama runtime archive did not contain %s", binaryName)
 	}
-	if m.EngineInstalled() && m.installedRuntimeRuns(ctx) {
+	if installed() && m.installedRuntimeRuns(ctx) {
 		return nil
 	}
 	_ = os.RemoveAll(m.engineDir())
@@ -194,17 +213,19 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 		return fmt.Errorf("close runtime archive: %w", closeErr)
 	}
 
-	return m.installVerifiedEngineArchive(ctx, asset, tmpArchive)
+	return m.installVerifiedEngineArchive(ctx, asset, tmpArchive, m.EngineInstalled)
 }
 
 // InstallEngineFromFile installs the pinned Ollama runtime archive from local
 // storage after verifying its exact size and SHA-256. It never uses the
 // network and never changes the node's model directory.
 func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string, progress func(done, total int64)) error {
-	if m.EngineInstalled() {
-		if m.installedRuntimeRuns(ctx) {
-			return nil
-		}
+	installed := m.EngineInstalled
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		installed = m.OfflineEngineIntact
+	}
+	if installed() && m.installedRuntimeRuns(ctx) {
+		return nil
 	}
 	m.dlMu.Lock()
 	if m.installing {
@@ -269,7 +290,7 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != asset.sha256 {
 		return fmt.Errorf("ollama runtime checksum mismatch (got %s) - refusing to install it", sum)
 	}
-	return m.installVerifiedEngineArchive(ctx, asset, archivePath)
+	return m.installVerifiedEngineArchive(ctx, asset, archivePath, installed)
 }
 
 func binaryExistsIn(root string) bool {
