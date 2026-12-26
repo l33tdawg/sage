@@ -16561,9 +16561,15 @@ function App() {
         if (!previous || !surface || surface === 'overlay' ||
             document.querySelector('dialog[open], [aria-modal="true"]')) return;
         const active = document.activeElement;
-        if (active !== document.body && (previous === 'overlay' || !active?.matches('.sidebar-btn'))) return;
+        // The compact Explorer hides the Try v12 button on narrow screens.
+        // Move focus before the browser drops it on the document body.
+        const enteringMenu = surface === 'compact' && active?.matches('.top-bar .mx-switch, .top-bar h1');
+        if (active !== document.body && !enteringMenu && (previous === 'overlay' || !active?.matches('.sidebar-btn'))) return;
         // Focusing a sidebar icon here would pin its tooltip over the new page.
-        document.querySelector('.top-bar .mx-menu, .top-bar h1')?.focus({ preventScroll: true });
+        const target = document.querySelector('.top-bar .mx-menu, .top-bar h1');
+        // At high zoom the Home heading is clipped to a single pixel.
+        const visibleAction = target?.offsetWidth <= 1 && document.querySelector('.top-bar .mx-switch');
+        (visibleAction || target)?.focus({ preventScroll: true });
     }, [surface]);
     const manualSetup = useRef(false);
     const reviewSetup = () => {

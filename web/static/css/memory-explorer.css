@@ -1464,7 +1464,7 @@
   border: 1px solid var(--line);
   border-radius: 18px;
   box-shadow: 0 18px 58px #00193042;
-  padding: 18px 22px 20px;
+  padding: 18px 22px 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -1505,7 +1505,8 @@
 .mx-coach > .mx-row:last-child {
   position: sticky;
   bottom: 0;
-  padding-top: 5px;
+  /* Include the bottom inset so scrolling text stays behind the buttons. */
+  padding: 5px 0 20px;
   background: var(--bg-elevated);
 }
 .memory-explorer .mx-coach p {
@@ -1532,8 +1533,11 @@
 }
 @media (max-width: 480px), (max-height: 540px) {
   .mx-coach {
-    padding: 10px 14px;
+    padding: 10px 14px 0;
     font-size: 13px;
+  }
+  .mx-coach > .mx-row:last-child {
+    padding-bottom: 10px;
   }
   .mx-coach h2 {
     font-size: 17px;
@@ -1544,6 +1548,25 @@
   .mx-coach button.mx-try {
     font-size: 12px;
     margin-bottom: 6px;
+  }
+}
+/* Keep the focused title clear of the sticky buttons at high zoom.
+   The step count remains visible in the header. */
+@media (max-height: 480px) {
+  .mx-coach {
+    padding-top: 6px;
+  }
+  .mx-coach > .mx-row:last-child {
+    padding: 3px 0 6px;
+  }
+  .mx-coach .mx-track {
+    display: none;
+  }
+  .mx-coach h2 {
+    line-height: 1.2;
+  }
+  .memory-explorer .mx-coach p {
+    margin-top: 3px;
   }
 }
 .mx-thread {

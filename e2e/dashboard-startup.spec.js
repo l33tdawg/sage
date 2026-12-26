@@ -153,6 +153,57 @@ test("fresh setup keeps keyboard focus through a step change and Escape closes i
   await expect(page.locator(".mrib")).toBeVisible();
 });
 
+test("leaving setup by keyboard keeps focus visible through compact Explorer and back", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "", (r) => r.fulfill({ json: { done: false } }));
+  await expect(page.getByRole("dialog")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".top-bar h1")).toBeFocused();
+  await page.keyboard.press("Tab");
+  const explore = page.getByRole("button", { name: "Try v12" });
+  await expect(explore).toBeFocused();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  // At 200% zoom the page heading is only visible to assistive technology.
+  await page.setViewportSize({ width: 360, height: 260 });
+  await page.goBack();
+  await expect(explore).toBeFocused();
+  await expect(explore).toBeInViewport({ ratio: 1 });
+});
+
+test("a short window keeps the empty Explorer tour heading above its navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 346 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await page.route("**/dashboard/memory/graph?*", (r) => r.fulfill({ json: { nodes: [], edges: [] } }));
+  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "No committed memories loaded" })).toBeVisible();
+  const tour = page.getByRole("button", { name: "Quick tour" });
+  await tour.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Start with a memory");
+  const heading = dialog.getByRole("heading");
+  const next = dialog.getByRole("button", { name: "Next", exact: true });
+  for (let step = 0; step < 10 && (await heading.innerText()) !== "Watch this SAGE"; step++)
+    await page.keyboard.press("ArrowRight");
+  await expect(dialog).toHaveAccessibleName("Watch this SAGE");
+  await expect(heading).toBeFocused();
+  await expect(next).toBeInViewport({ ratio: 1 });
+  // A sticky navigation row can cover text even inside the viewport.
+  const title = await heading.boundingBox();
+  expect(title.y + title.height).toBeLessThanOrEqual((await next.boundingBox()).y);
+  await page.keyboard.press("PageDown");
+  await expect.poll(() => dialog.locator(".mx-coach").evaluate((card) => card.scrollTop)).toBeGreaterThan(0);
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(tour).toBeFocused();
+});
+
 test("rerunning setup offers a Federation shortcut without changing access", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 520 });
   const pending = Promise.withResolvers();
