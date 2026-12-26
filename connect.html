@@ -178,6 +178,9 @@ body {
   transition: all 0.2s;
 }
 .tab:hover { color: var(--text); }
+.mac-layout { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; margin:24px 0; font-size:.9rem; scroll-margin-top:130px; }
+.mac-layout select { color:#f6f3ff; background:#170f27; border:1px solid #756293; border-radius:7px; padding:9px 12px; font:inherit; }
+.mac-layout p { margin:0; flex-basis:100%; color:#c2b4dc; font-size:.86rem; }
 .tab.active {
   color: var(--accent);
   border-bottom-color: var(--accent);
@@ -417,7 +420,15 @@ p code, li code {
   </div>
 
   <!-- Provider Tabs -->
-  <div class="tabs" id="client-guides" aria-label="Client guides">
+  <div class="mac-layout" id="client-guides">
+    <label for="mac-version">Mac app in the examples</label>
+    <select id="mac-version" aria-describedby="mac-path-help">
+      <option value="v11">v11 · Tray app</option>
+      <option value="v12">v12 beta · Native window</option>
+    </select>
+    <p id="mac-path-help">Choose the version installed on your Mac. When upgrading, change only the command path. Keep your existing arguments and agent identity, then restart your AI client.</p>
+  </div>
+  <div class="tabs" aria-label="Client guides">
     <button class="tab active" onclick="showTab('claude-desktop', this)">Claude Desktop <span class="tab-badge popular">Popular</span></button>
     <button class="tab" onclick="showTab('claude-code', this)">Claude Code</button>
     <button class="tab" onclick="showTab('other', this)">Other MCP Clients <span class="tab-badge new">MCP</span></button>
@@ -440,7 +451,7 @@ p code, li code {
       <pre><code>{
   "mcpServers": {
     "sage": {
-      "command": "/Applications/SAGE.app/Contents/MacOS/sage-gui",
+      "command": "<span data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</span>",
       "args": ["mcp"],
       "env": {
         "SAGE_HOME": "~/.sage",
@@ -478,11 +489,10 @@ p code, li code {
       <span class="step-num">1</span>
       <h3>Run the installer in your project</h3>
       <p>Open a terminal in your project directory and run:</p>
-      <pre><code># macOS (DMG install):
-/Applications/SAGE.app/Contents/MacOS/sage-gui mcp install
-
-# Built from source / Linux:
-sage-gui mcp install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+      <p>macOS (DMG install):</p>
+      <pre><code><span data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</span> mcp install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
+      <p>Built from source or Linux:</p>
+      <pre><code>sage-gui mcp install</code><button class="copy-btn" onclick="copyCode(this)">Copy</button></pre>
       <p>This creates a <code>.mcp.json</code> in your project, installs Claude Code hooks for reliable memory persistence, and sets up tool permissions automatically.</p>
       <div class="info-box">
         <strong>Tip:</strong> Run this in each project where you want SAGE memory. Each project gets its own agent identity with isolated permissions.
@@ -597,7 +607,7 @@ sage-gui mcp install</code><button class="copy-btn" onclick="copyCode(this)">Cop
       <span class="step-num">2</span>
       <h3>Add SAGE in the extension</h3>
       <p>Open the extension sidebar and add a new MCP server:</p>
-      <pre><code>Command: /Applications/SAGE.app/Contents/MacOS/sage-gui
+      <pre><code>Command: <span data-mac-path>/Applications/SAGE.app/Contents/MacOS/sage-gui</span>
 Arguments: mcp
 Environment:
   SAGE_HOME=~/.sage
@@ -696,6 +706,23 @@ Environment:
 <footer class="brand-site-footer"><div class="container"><div class="brand-footer-links"><a href="./">Home</a><a href="connect.html">Connection guide</a><a href="privacy.html">Privacy details</a><a href="https://github.com/l33tdawg/sage">GitHub</a><a href="https://sage-foundation.net/">SAGE Foundation</a></div><p>SAGE &middot; Persistent memory for AI agents &middot; Apache 2.0</p></div></footer>
 
 <script>
+const macVersion = document.getElementById('mac-version');
+function setMacPaths() {
+  const path = macVersion.value === 'v12'
+    ? '/Applications/SAGE.app/Contents/Resources/binaries/sage-gui'
+    : '/Applications/SAGE.app/Contents/MacOS/sage-gui';
+  document.querySelectorAll('[data-mac-path]').forEach(el => { el.textContent = path; });
+}
+macVersion.value = new URLSearchParams(location.search).get('mac') === 'v12' ? 'v12' : 'v11';
+setMacPaths();
+macVersion.addEventListener('change', () => {
+  setMacPaths();
+  const url = new URL(location.href);
+  if (macVersion.value === 'v12') url.searchParams.set('mac', 'v12');
+  else url.searchParams.delete('mac');
+  history.replaceState(null, '', url);
+});
+
 function showTab(id, btn) {
   document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(el => el.classList.remove('active'));

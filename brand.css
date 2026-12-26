@@ -72,6 +72,14 @@ nav { background: rgba(6,2,14,.95); border-bottom-color: rgba(167,139,250,.15); 
 .brand-release .cta-count strong { font-size: inherit; }
 .brand-release .cta-count > span { color: inherit; }
 .brand-release .cta-version { font-size: .76rem; }
+.mac-preview { display:flex; align-items:center; justify-content:space-between; gap:18px 36px; flex-wrap:wrap; padding-block:24px; border-block:1px solid rgba(167,139,250,.2); }
+.mac-preview h2 { display:flex; align-items:center; gap:12px; font-size:1.24rem; font-weight:600; color:var(--bright); }
+.mac-preview h2 span { border:1px solid #69528e; border-radius:5px; color:#d7c0ff; padding:3px 7px; font-size:.7rem; letter-spacing:.04em; text-transform:uppercase; }
+.mac-preview p { font-size:.92rem; line-height:1.55; margin:7px 0 0; color:#d2c8e3; }
+.mac-preview p + p { font-size:.8rem; color:#b7a9d0; }
+.mac-preview-links { display:grid; gap:8px; font-size:.86rem; }
+.mac-preview-links a { color:#cdb4f9; text-underline-offset:3px; }
+.mac-preview-links a:first-child { font-weight:600; color:#e9ddff; }
 .brand-release .cta-fineprint { flex-basis: 100%; justify-content: flex-start; margin: 0; text-align: left; font-size: .65rem; color: #a99abf; }
 .brand-release .download-badges { display: flex; gap: 17px; margin: 0; }
 .brand-release .badge-link { border: 0; padding: 0; background: none; font-size: .76rem; color: #c2b4dc; }
