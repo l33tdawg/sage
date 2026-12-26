@@ -36,8 +36,8 @@ func waitUntil(_ deadline: Date, _ condition: () -> Bool) -> Bool {
 }
 
 let args = CommandLine.arguments
-guard args.count >= 4, ["route", "warm"].contains(args[1]), let pid = pid_t(args[2]), pid > 0 else {
-    fail("usage: launchservices-ax route|warm <pid> <executable> ...")
+guard args.count >= 4, ["route", "warm", "reopen"].contains(args[1]), let pid = pid_t(args[2]), pid > 0 else {
+    fail("usage: launchservices-ax route|warm|reopen <pid> <executable> ...")
 }
 let executable = URL(fileURLWithPath: args[3]).resolvingSymlinksInPath()
 guard executable.path.contains("/sage-native-shell-macos-runtime."),
@@ -186,13 +186,34 @@ if args[1] == "route" {
     exit(0)
 }
 
-guard args.count == 8 else {
-    fail("usage: launchservices-ax warm <pid> <executable> <bundle> <url> <heading> <agent|->")
+let reopen = args[1] == "reopen"
+guard args.count == (reopen ? 7 : 8) else {
+    fail("usage: launchservices-ax warm|reopen <pid> <executable> <bundle> [url] <heading> <agent|->")
 }
 let bundle = URL(fileURLWithPath: args[4])
-let url = args[5]
-let heading = args[6]
-let filter = expectedAgent(args[7])
+let url = reopen ? "" : args[5]
+let heading = args[args.count - 2]
+let filter = expectedAgent(args.last)
+
+// A normal Dock/Finder reopen has no URL and may never launch a second
+// executable. Require the original minimized window and its existing route.
+func focusedWindow() -> AXUIElement? {
+    guard let raw = attribute(root, kAXFocusedWindowAttribute),
+          CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
+    return (raw as! AXUIElement)
+}
+var original: AXUIElement?
+if reopen {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+          let window = focusedWindow(),
+          attribute(window, kAXMinimizedAttribute) as? Bool == false,
+          pageHeading() == heading, filter == nil || agentFilter() == filter,
+          AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success,
+          waitUntil(Date().addingTimeInterval(5), {
+              attribute(window, kAXMinimizedAttribute) as? Bool == true
+          }) else { fail("Could not minimize the focused window on the expected route") }
+    original = window
+}
 
 let helper = NSApplication.shared
 helper.setActivationPolicy(.accessory)
@@ -223,13 +244,19 @@ guard waitUntil(focusDeadline, {
 }) else {
     fail("Could not establish a neutral focus owner before LaunchServices handoff")
 }
-guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid else {
-    fail("Disposable shell was already frontmost before the warm launch")
+if let original {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+    guard attribute(original, kAXMinimizedAttribute) as? Bool == true, !app.isHidden else {
+        fail("Expected the original window to remain minimized before reopen")
+    }
+}
+guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(), panel.isKeyWindow else {
+    fail("Lost the neutral focus owner before the warm launch")
 }
 
 let open = Process()
 open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-open.arguments = ["-a", bundle.path, "-u", url]
+open.arguments = reopen ? ["-a", bundle.path] : ["-a", bundle.path, "-u", url]
 let start = ProcessInfo.processInfo.systemUptime
 do {
     try open.run()
@@ -247,8 +274,12 @@ var lastHeading = ""
 var lastFilter = ""
 let deadline = Date().addingTimeInterval(15)
 repeat {
+    var active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    if active, let original {
+        active = attribute(original, kAXMinimizedAttribute) as? Bool == false
+            && focusedWindow().map { CFEqual(original, $0) } == true
+    }
     let now = ProcessInfo.processInfo.systemUptime
-    let active = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     if active, focusedAt == nil {
         focusedAt = (now - start) * 1_000
     }
@@ -269,7 +300,7 @@ guard let focusedAt, let matchedAt else {
     )
 }
 writeJSON([
-    "mode": "warm",
+    "mode": args[1],
     "pid": pid,
     "url": url,
     "heading": heading,

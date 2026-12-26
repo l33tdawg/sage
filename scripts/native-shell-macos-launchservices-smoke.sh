@@ -369,6 +369,8 @@ fi
   > "${DIAGNOSTICS}/warm-search.json"
 "${AX_HELPER}" warm "${SHELL_PID}" "${SHELL_EXE}" "${APP}" "sage://search/agent-warm-2" "CEREBRUM - Search" "agent-warm-2" \
   > "${DIAGNOSTICS}/warm-search-replace.json"
+"${AX_HELPER}" reopen "${SHELL_PID}" "${SHELL_EXE}" "${APP}" "CEREBRUM - Search" "agent-warm-2" \
+  > "${DIAGNOSTICS}/reopen-minimized.json"
 "${AX_HELPER}" warm "${SHELL_PID}" "${SHELL_EXE}" "${APP}" "sage://explore" "CEREBRUM - Memory explorer" - \
   > "${DIAGNOSTICS}/warm-explore.json"
 "${AX_HELPER}" warm "${SHELL_PID}" "${SHELL_EXE}" "${APP}" "sage://search/agent-restart" "CEREBRUM - Search" "agent-restart" \
@@ -422,6 +424,7 @@ names = [
     "invalid-route.json",
     "warm-search.json",
     "warm-search-replace.json",
+    "reopen-minimized.json",
     "warm-explore.json",
     "warm-search-restart.json",
     "route-restart.json",
