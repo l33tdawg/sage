@@ -379,7 +379,7 @@ def validate_workflow(
     workflow: dict,
     path: pathlib.Path,
     pins: list[dict],
-) -> None:
+) -> dict:
     require(workflow.get("model_backed") is True, f"{path}: offline workflow was not model-backed")
     require(workflow.get("model_mode") == "offline-pack", f"{path}: workflow was not offline-pack mode")
     require(workflow.get("onboarding_done") is True, f"{path}: onboarding did not persist")
@@ -399,8 +399,9 @@ def validate_workflow(
     require(
         isinstance(memory_ids, list)
         and len(memory_ids) == 4
+        and all(isinstance(item, str) and UUID_RE.fullmatch(item) is not None for item in memory_ids)
         and len(set(memory_ids)) == 4
-        and all(isinstance(item, str) and UUID_RE.fullmatch(item) is not None for item in memory_ids),
+        and workflow["task_memory_id"] not in memory_ids,
         f"{path}: memory_ids are incomplete or duplicated",
     )
     with_order = workflow.get("with_reranker_order")
@@ -459,6 +460,27 @@ def validate_workflow(
         and ORIGIN_RE.fullmatch(after["reranker_url"]) is not None,
         f"{path}: post-restart reranker URL is not loopback",
     )
+    backup = workflow.get("portable_backup")
+    label = f"{path}: portable backup"
+    require(isinstance(backup, dict), f"{label} receipt is missing")
+    require(backup.get("format") == "origin-aware-v1", f"{label} format mismatch")
+    declared = positive_int(backup.get("content_length"), f"{label} content_length")
+    received = positive_int(backup.get("received_bytes"), f"{label} received_bytes")
+    require(received == declared, f"{label} byte count does not match Content-Length")
+    digest = sha256_text(backup.get("sha256"), f"{label} sha256")
+    ids = sorted([workflow["task_memory_id"], *memory_ids])
+    count = positive_int(backup.get("record_count"), f"{label} record_count")
+    require(count == len(ids), f"{label} record count mismatch")
+    ids_digest = hashlib.sha256("\n".join(ids).encode()).hexdigest()
+    require(backup.get("record_ids_sha256") == ids_digest, f"{label} committed IDs mismatch")
+    return {
+        "format": backup["format"],
+        "content_length": declared,
+        "received_bytes": received,
+        "sha256": digest,
+        "record_count": count,
+        "record_ids_sha256": ids_digest,
+    }
 
 
 def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
@@ -594,7 +616,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "restart after_generation mismatch",
     )
 
-    validate_workflow(read_json_file(paths["workflow"]), paths["workflow"], pins)
+    backup = validate_workflow(read_json_file(paths["workflow"]), paths["workflow"], pins)
     pack_runtime = read_json_file(paths["pack_runtime"])
     validate_pack_artifacts(pack_runtime, paths["pack_runtime"], pins)
     validate_repair(
@@ -653,6 +675,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
             "model_backed": True,
             "offline_pack": True,
             "restart_distinct": True,
+            "portable_backup": backup,
             "reranker_ablation_changed_order": True,
             "artifact_loss_repair_passed": True,
             **socket_summary,

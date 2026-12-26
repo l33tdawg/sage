@@ -25,6 +25,12 @@ A11Y_SPEC = importlib.util.spec_from_file_location("macos_accessibility_test", A
 A11Y_TEST = importlib.util.module_from_spec(A11Y_SPEC)
 assert A11Y_SPEC is not None and A11Y_SPEC.loader is not None
 A11Y_SPEC.loader.exec_module(A11Y_TEST)
+OFFLINE_SPEC = importlib.util.spec_from_file_location(
+    "macos_offline_test", pathlib.Path(__file__).with_name("verify-native-shell-macos-offline.test.py")
+)
+assert OFFLINE_SPEC is not None and OFFLINE_SPEC.loader is not None
+OFFLINE_TEST = importlib.util.module_from_spec(OFFLINE_SPEC)
+OFFLINE_SPEC.loader.exec_module(OFFLINE_TEST)
 
 VERSION = "12.0.0-rc.1"
 ARCHES = {
@@ -34,12 +40,7 @@ PHASES = ("flow", "focus", "spin", "drag", "zoom", "playback")
 PINS = json.loads(
     (pathlib.Path(__file__).with_name("macos-offline-pack-pins.json")).read_text()
 )["architectures"]["arm64"]
-OFFLINE_MEMORY_IDS = [
-    "11111111-1111-4111-8111-111111111111",
-    "22222222-2222-4222-8222-222222222222",
-    "33333333-3333-4333-8333-333333333333",
-    "44444444-4444-4444-8444-444444444444",
-]
+OFFLINE_MEMORY_IDS = OFFLINE_TEST.MEMORY_IDS
 
 
 def write(path: pathlib.Path, value: dict) -> None:
@@ -295,7 +296,8 @@ def write_offline_fixture(
                 },
             },
             "onboarding_done": True,
-            "task_memory_id": "55555555-5555-4555-8555-555555555555",
+            "task_memory_id": OFFLINE_TEST.TASK_ID,
+            "portable_backup": OFFLINE_TEST.portable_backup_fixture(),
             "task_status": "planned",
             "vector_space": "ollama",
             "verified_after_restart": True,

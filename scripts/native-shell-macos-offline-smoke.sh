@@ -489,6 +489,7 @@ run_offline_workflow() {
   local stage=$1 state=$2
   python3 - "${EXPECTED_UI_ORIGIN}" "${stage}" "${state}" \
     "${SAGE_SMOKE_HOME}" "${BUNDLED_DAEMON}" "${MODEL_MODE}" <<'PY'
+import hashlib
 import json
 import os
 import re
@@ -1086,13 +1087,25 @@ elif stage == "verify":
     )
     with opener.open(export, timeout=15) as response:
         payload = response.read()
-        if (response.status != 200 or response.headers.get("X-SAGE-Backup-Format") != "origin-aware-v1"
-                or response.headers.get("Content-Length") != str(len(payload))):
+        backup_format = response.headers.get("X-SAGE-Backup-Format")
+        declared = response.headers.get("Content-Length")
+        if (response.status != 200 or backup_format != "origin-aware-v1"
+                or declared != str(len(payload))):
             raise SystemExit("incomplete offline portable backup")
-    exported = {json.loads(line)["memory_id"] for line in payload.splitlines()}
-    expected_ids = {saved_state["task_memory_id"], *saved_state.get("memory_ids", [])}
-    if not expected_ids.issubset(exported):
-        raise SystemExit("offline portable backup omitted committed records")
+    exported = [json.loads(line)["memory_id"] for line in payload.splitlines()]
+    expected_ids = [saved_state["task_memory_id"], *saved_state.get("memory_ids", [])]
+    if len(set(exported)) != len(exported) or sorted(exported) != sorted(expected_ids):
+        raise SystemExit("offline portable backup does not match the committed records")
+    # Bind the exact byte stream and the unordered fixture inventory without
+    # retaining the plaintext export or adding record IDs to the receipt.
+    saved_state["portable_backup"] = {
+        "format": backup_format,
+        "content_length": int(declared),
+        "received_bytes": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "record_count": len(exported),
+        "record_ids_sha256": hashlib.sha256("\n".join(sorted(exported)).encode()).hexdigest(),
+    }
     print(f"verified offline portable backup: {len(payload)} bytes, {len(exported)} records", flush=True)
     if saved_state.get("model_backed") is True:
         if not model_backed:

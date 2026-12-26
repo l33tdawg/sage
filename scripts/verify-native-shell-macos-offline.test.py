@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import subprocess
@@ -22,6 +23,23 @@ MEMORY_IDS = [
     "33333333-3333-4333-8333-333333333333",
     "44444444-4444-4444-8444-444444444444",
 ]
+TASK_ID = "55555555-5555-4555-8555-555555555555"
+
+
+def portable_backup_fixture() -> dict:
+    ids = [TASK_ID, *MEMORY_IDS]
+    payload = "".join(
+        json.dumps({"memory_id": key, "content": "Synthetic café record " + key}, ensure_ascii=False)
+        + "\n" for key in ids
+    ).encode()
+    return {
+        "format": "origin-aware-v1",
+        "content_length": len(payload),
+        "received_bytes": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "record_count": len(ids),
+        "record_ids_sha256": hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest(),
+    }
 
 
 def write_json(path: pathlib.Path, value: dict) -> None:
@@ -144,7 +162,8 @@ class OfflineQualificationTest(unittest.TestCase):
                     },
                 },
                 "onboarding_done": True,
-                "task_memory_id": "55555555-5555-4555-8555-555555555555",
+                "task_memory_id": TASK_ID,
+                "portable_backup": portable_backup_fixture(),
                 "task_status": "planned",
                 "vector_space": "ollama",
                 "verified_after_restart": True,
@@ -287,8 +306,33 @@ class OfflineQualificationTest(unittest.TestCase):
         self.assertTrue(receipt["checks"]["webkit_content_rule_confinement"])
         self.assertTrue(receipt["checks"]["webkit_proxy_confinement"])
         self.assertTrue(receipt["checks"]["artifact_loss_repair_passed"])
+        self.assertEqual(receipt["checks"]["portable_backup"], portable_backup_fixture())
         self.assertEqual(len(receipt["evidence_files"]), 11)
         self.assertEqual(len(receipt["measurement_limits"]), 2)
+
+    def test_portable_backup_must_cover_this_complete_offline_fixture(self) -> None:
+        path = self.root / "offline-workflow.json"
+        workflow = read_json(path)
+        backup = workflow.pop("portable_backup")
+        for marker, change in (
+            ("receipt is missing", None),
+            ("format mismatch", {"format": "legacy"}),
+            ("byte count", {"received_bytes": 512}),
+            ("content_length", {"content_length": True, "received_bytes": 1}),
+            ("received_bytes", {"received_bytes": float(backup["content_length"])}),
+            ("sha256", {"sha256": "x" * 64}),
+            ("record count", {"record_count": 4}),
+            ("committed IDs", {"record_ids_sha256": "0" * 64}),
+        ):
+            with self.subTest(marker=marker):
+                document = dict(workflow)
+                if change is not None:
+                    document["portable_backup"] = {**backup, **change}
+                write_json(path, document)
+                code, output, receipt = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("portable backup " + marker, output)
+                self.assertIsNone(receipt)
 
     def test_each_containment_and_offline_proof_breach_is_rejected(self) -> None:
         cases = []
