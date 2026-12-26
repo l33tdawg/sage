@@ -21,11 +21,10 @@ is recorded, your configuration and the agent's use of its tools.
 [Connect your AI](https://l33tdawg.github.io/sage/connect.html) ·
 [Developer quickstart](https://l33tdawg.github.io/sage/#developers)
 
-**Testing v12 on Mac?** [Beta 2 and upgrade instructions](https://github.com/l33tdawg/sage/releases/tag/v12.0.0-beta.2)
-are for Apple Silicon Macs running macOS 26 or later. The new CEREBRUM window lets
-you inspect a memory’s sources and follow task handoffs. Use a test Mac:
-the beta replaces the v11 app and opens the same data folder. Back up the stopped
-node first. [Report a beta issue](https://github.com/l33tdawg/sage/issues/new?template=mac-beta.yml).
+**SAGE v12 for Mac is in testing.** The native app requires Apple Silicon and
+macOS 26 or later. Use stable v11 for new installs. Beta 2 can freeze after setup.
+Already testing v12? It opens the same data folder as v11. Stop the node and back it up before
+changing versions. [Report a beta issue](https://github.com/l33tdawg/sage/issues/new?template=mac-beta.yml).
 
 [Why SAGE](#why-sage) · [Quick Start](#quick-start) · [For Developers](#for-developers) · [Architecture](#architecture) ·
 [Capabilities](#current-capabilities) · [Dashboard](#cerebrum-dashboard) ·
