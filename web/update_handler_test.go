@@ -218,6 +218,78 @@ func TestHandleRestartNewVersionRequiresVerifiedSnapshot(t *testing.T) {
 	})
 }
 
+func TestHandleRestartRecoveryFollowsDrainDecision(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("in-process restart is unsupported on Windows")
+	}
+	execPath := filepath.Join(t.TempDir(), "sage-gui")
+	require.NoError(t, os.WriteFile(execPath, []byte("#!/bin/sh\necho sage-gui 12.0.0 '(max-app-v30)'\n"), 0o755))
+	for _, tc := range []struct {
+		name        string
+		reject      bool
+		abortOnSend bool
+		veto        bool
+	}{
+		{name: "committed after queue acceptance"},
+		{name: "signing veto after queue acceptance", veto: true},
+		{name: "queue full", reject: true},
+		{name: "binary preservation already aborted", reject: true, abortOnSend: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []string
+			record := func(event string) func() { return func() { events = append(events, event) } }
+			var release, commit, abort func()
+			h := &DashboardHandler{
+				Version: "12.0.0-beta.4", ExecPath: execPath,
+				RequestRestart: func() error { return nil },
+				PrepareRestartDrain: func(context.Context) (func(), func(), error) {
+					return record("commit drain"), record("abort drain"), nil
+				},
+				PrepareVersionTransition: func(context.Context, string, uint64) (func(), error) {
+					return record("release"), nil
+				},
+				RequestRestartPrepared: func(unlock, accept, cancel func()) error {
+					if tc.abortOnSend {
+						cancel()
+					}
+					if tc.reject {
+						return errors.New("restart rejected")
+					}
+					release, commit, abort = unlock, accept, cancel
+					return nil
+				},
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/settings/update/restart", nil)
+			markUnencryptedLoopbackCEREBRUM(req)
+			w := httptest.NewRecorder()
+			h.handleRestartWithRecovery(w, req, func(path string) (func(), func(), error) {
+				require.Equal(t, execPath, path)
+				return record("commit helper"), record("abort helper"), nil
+			})
+			aborted := []string{"abort helper", "abort drain", "release"}
+			if tc.reject {
+				require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+				require.Equal(t, aborted, events)
+				return
+			}
+			require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
+			require.Empty(t, events, "queued restarts can still be vetoed")
+			if tc.veto {
+				abort()
+				release()
+				require.Equal(t, aborted, events)
+				return
+			}
+			commit()
+			commit() // shutdown re-adopts the prepared request
+			abort()  // final deferred cleanup must not kill the helper
+			require.Equal(t, []string{"commit drain", "commit helper"}, events)
+			release()
+			require.Equal(t, []string{"commit drain", "commit helper", "release"}, events)
+		})
+	}
+}
+
 func TestHandleRestartFailsClosedWhenDiskVersionIsUnknown(t *testing.T) {
 	var restartCalls atomic.Int32
 	path := filepath.Join(t.TempDir(), "sage-gui")

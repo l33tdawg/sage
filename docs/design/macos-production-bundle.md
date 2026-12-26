@@ -78,6 +78,18 @@ cannot masquerade as a still-running updater and strand rollback. Invocations
 from an older updater without `--pid-start` remain accepted and begin
 identity checking from the helper's first observation.
 
+The watcher also keeps the exact pending marker open through the handoff. A
+retry with the same version is a different update. The installer retires the
+previous startup proof before publishing a new marker. Restart retries never
+clear a proof, and a restart veto cancels the helper with the prepared drain.
+
+A nonblocking lock on that marker serializes startup, activation, confirmation
+and the final rollback exchange across profiles. A launch that loses the lock
+must stop before serving. The helper prepares the rollback copy outside the
+lock, then checks the marker, both bundle identities and absence of startup
+again under the lock. The daemon captures the marker and version before
+probing readiness, so an old health response cannot clear a later backup.
+
 `desktop/sage-shell/Cargo.toml` keeps the final release shell stripped while
 setting `[profile.release.build-override] strip = false`. This leaves host
 proc-macro dylibs intact for clean Rust 1.97.1/macOS 27 builds; stripping them

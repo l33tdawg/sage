@@ -641,10 +641,29 @@ func installPendingAppBundleWithVerifier(execPath, stagedBundle, version, rollba
 		return errors.Join(fmt.Errorf("encode pending app update: %w", err), cleanupErr)
 	}
 	markerData = append(markerData, '\n')
-	if err := writeFileAtomicDurable(markerPath, markerData, 0600); err != nil {
+	// Only a new installation, never a restart retry, retires the previous
+	// startup proof. No new recovery watch can attach before marker creation.
+	if err = removeFileDurable(pendingAppStartupMarker(execPath)); err != nil {
+		return errors.Join(fmt.Errorf("clear prior update startup guard: %w", err), removeAppBundleDurable(backupPath))
+	}
+	if err = writeFileAtomicDurable(markerPath, markerData, 0600); err != nil {
 		_ = os.RemoveAll(activationDir)
 		cleanupErr := cleanupPendingAppRecovery(markerPath, backupPath)
 		return errors.Join(fmt.Errorf("record pending app update: %w", err), cleanupErr)
+	}
+	// An unrelated profile may launch this app while we verify the new
+	// installation. Keep startup outside the entire provisional exchange,
+	// including any emergency restore before verification succeeds.
+	attempt, err := OpenPendingAppRecovery(execPath)
+	if err != nil {
+		return fmt.Errorf("pin app activation: %w", err)
+	}
+	defer func() { _ = attempt.Close() }()
+	if err = attempt.lock(); err != nil {
+		return fmt.Errorf("lock app activation: %w", err)
+	}
+	if err = attempt.canRestore(execPath); err != nil {
+		return fmt.Errorf("check app activation: %w", err)
 	}
 	// RENAME_SWAP keeps an app at destination throughout activation. The old app
 	// moves into activationBundle while backupPath retains its durable copy.
@@ -657,7 +676,7 @@ func installPendingAppBundleWithVerifier(execPath, stagedBundle, version, rollba
 		if verifyErr := verifyInstalled(destination); verifyErr != nil {
 			// Restore through another unvalidated fresh inode. Swapping the already
 			// verified backup vnode directly would recreate the same path-cache bug.
-			if rollbackErr := restoreFreshAppBundle(destination, backupPath, rollbackVersion, verifyRollback); rollbackErr != nil {
+			if rollbackErr := restoreFreshAppBundle(destination, backupPath, rollbackVersion, verifyRollback, func() error { return attempt.canRestore(execPath) }); rollbackErr != nil {
 				return fmt.Errorf("verify activated app: %w; restore previous app: %v", verifyErr, rollbackErr)
 			}
 			if cleanupErr := cleanupPendingAppRecovery(markerPath, backupPath); cleanupErr != nil {
@@ -770,7 +789,7 @@ func syncAppBundleTree(root string) error {
 	return nil
 }
 
-func restoreFreshAppBundle(destination, backupPath, expectedVersion string, verifyRestored func(string) error) error {
+func restoreFreshAppBundle(destination, backupPath, expectedVersion string, verifyRestored func(string) error, beforeSwap func() error) error {
 	if err := requireRealDirectory(backupPath, "app rollback bundle"); err != nil {
 		return err
 	}
@@ -798,6 +817,11 @@ func restoreFreshAppBundle(destination, backupPath, expectedVersion string, veri
 	restoreBundle := filepath.Join(restoreDir, filepath.Base(destination))
 	if err = copyFreshAppBundle(backupPath, restoreBundle); err != nil {
 		return fmt.Errorf("prepare fresh rollback copy: %w", err)
+	}
+	if beforeSwap != nil {
+		if err = beforeSwap(); err != nil {
+			return err
+		}
 	}
 	if err = unix.RenamexNp(restoreBundle, destination, unix.RENAME_SWAP); err != nil {
 		return fmt.Errorf("atomically restore fresh rollback copy: %w", err)
@@ -965,6 +989,12 @@ func reconcilePreparedAppWithVerifier(execPath, runningVersion string, verify fu
 			return false, fmt.Errorf("unexpected prepared app recovery file at %s", path)
 		}
 	}
+	if err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return false, fmt.Errorf("lock prepared app marker: %w", err)
+	}
+	if latest, statErr := os.Lstat(marker); statErr != nil || !samePendingMarker(latest, markerInfo) {
+		return false, errors.New("prepared app marker changed before cleanup")
+	}
 	if err := cleanupPendingAppRecovery(marker, backup); err != nil {
 		return false, err
 	}
@@ -972,26 +1002,28 @@ func reconcilePreparedAppWithVerifier(execPath, runningVersion string, verify fu
 }
 
 func rollbackPendingAppBundle(execPath string) (bool, bool, error) {
-	return rollbackPendingAppBundleWithVerifier(execPath, func(appPath string) error {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		verifySignature := verifySignedSAGEApp
-		if strings.HasSuffix(appPath, ".update-old") {
-			verifySignature = verifySignedSAGEAppCryptographic
-		}
-		if err := verifySignature(ctx, appPath); err != nil {
-			return err
-		}
-		bundlePaths, layoutErr := macOSBundleAt(appPath)
-		if layoutErr != nil {
-			return layoutErr
-		}
-		version := diskBinaryVersion(ctx, bundlePaths.Daemon)
-		if version == "" || version == "dev" {
-			return fmt.Errorf("restored app does not contain a runnable release binary")
-		}
-		return nil
-	})
+	return rollbackPendingAppBundleWithVerifier(execPath, verifyAppForRollback)
+}
+
+func verifyAppForRollback(appPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	verifySignature := verifySignedSAGEApp
+	if strings.HasSuffix(appPath, ".update-old") {
+		verifySignature = verifySignedSAGEAppCryptographic
+	}
+	if err := verifySignature(ctx, appPath); err != nil {
+		return err
+	}
+	bundlePaths, layoutErr := macOSBundleAt(appPath)
+	if layoutErr != nil {
+		return layoutErr
+	}
+	version := diskBinaryVersion(ctx, bundlePaths.Daemon)
+	if version == "" || version == "dev" {
+		return fmt.Errorf("restored app does not contain a runnable release binary")
+	}
+	return nil
 }
 
 func rollbackPendingAppBundleWithVerifier(execPath string, verifyRollback func(string) error) (bool, bool, error) {
@@ -999,34 +1031,63 @@ func rollbackPendingAppBundleWithVerifier(execPath string, verifyRollback func(s
 	if destination == "" || platformPendingUpdateMarker(execPath) == execPath+pendingUpdateSuffix {
 		return false, false, nil
 	}
-	markerPath := platformPendingUpdateMarker(execPath)
-	markerInfo, err := os.Lstat(markerPath)
+	pending, err := OpenPendingAppRecovery(execPath)
+	if os.IsNotExist(err) {
+		// A legacy executable-sibling marker belongs to binary recovery.
+		return false, false, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			// A pre-app-updater executable-sibling marker belongs to the generic
-			// binary recovery path below RollbackPendingUpdate.
-			return false, false, nil
-		}
-		return true, false, fmt.Errorf("inspect pending app marker: %w", err)
-	}
-	if markerInfo.Mode()&os.ModeSymlink != 0 || !markerInfo.Mode().IsRegular() {
-		return true, false, fmt.Errorf("pending app marker must be a real regular file")
-	}
-	if markerInfo.Size() <= 0 || markerInfo.Size() > 4096 {
-		return true, false, fmt.Errorf("pending app marker has an invalid size")
-	}
-	backupPath := destination + ".update-old"
-	if err = requireRealDirectory(backupPath, "pending app rollback bundle"); err != nil {
 		return true, false, err
 	}
-	markerData, err := os.ReadFile(markerPath) //nolint:gosec // Marker was Lstat-verified above.
-	if err != nil {
-		return true, false, fmt.Errorf("read pending app update marker: %w", err)
-	}
-	pendingRecord := decodePendingUpdateRecord(markerData)
+	defer func() { _ = pending.Close() }()
+	rolledBack, err := pending.rollback(execPath, verifyRollback)
+	return true, rolledBack, err
+}
+
+func (p *PendingAppRecovery) rollback(execPath string, verifyRollback func(string) error) (rolledBack bool, retErr error) {
+	destination := macOSAppBundleForExecutable(execPath)
+	markerPath := p.marker.Name()
+	backupPath := destination + ".update-old"
+	pendingRecord := p.record
 	pendingVersion := pendingRecord.Version
-	if pendingVersion == "" {
-		return true, false, fmt.Errorf("pending app update marker is empty or unreadable")
+	committing := false
+	defer func() {
+		// Confirmation or another recovery can retire the backup while an
+		// external verifier or ditto is still reading it. That is a lost race,
+		// not a failed restore. Never suppress errors after taking ownership.
+		if !committing && retErr != nil && (errors.Is(retErr, errAppRecoverySuperseded) ||
+			errors.Is(p.canRestore(execPath), errAppRecoverySuperseded)) {
+			rolledBack, retErr = false, nil
+		}
+	}()
+	if err := p.canRestore(execPath); err != nil {
+		return false, err
+	}
+	original := make(map[string]os.FileInfo, 2)
+	for _, path := range []string{destination, backupPath} {
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			return false, fmt.Errorf("pending app recovery path must be a real directory: %s", path)
+		}
+		original[path] = info
+	}
+	// Do not hold the interprocess lock during slow signature verification
+	// and copying: a delayed replacement must still be able to mark startup.
+	commit := func() error {
+		if err := p.lock(); err != nil {
+			return err
+		}
+		if err := p.canRestore(execPath); err != nil {
+			return err
+		}
+		for path, before := range original {
+			after, err := os.Lstat(path)
+			if err != nil || !os.SameFile(before, after) {
+				return fmt.Errorf("app recovery path changed: %s", path)
+			}
+		}
+		committing = true
+		return nil
 	}
 	installedVersion := diskBinaryVersion(context.Background(), execPath)
 	if installedVersion != "" && !sameReleaseVersion(installedVersion, pendingVersion) {
@@ -1034,56 +1095,57 @@ func rollbackPendingAppBundleWithVerifier(execPath string, verifyRollback func(s
 		// exchange. The installed app is still the old one; discard the staged
 		// bundle and clear the pending state without swapping anything.
 		if pendingRecord.RollbackVersion != "" && !sameReleaseVersion(installedVersion, pendingRecord.RollbackVersion) {
-			return true, false, fmt.Errorf(
+			return false, fmt.Errorf(
 				"installed app reports %s; pending update expected either %s or rollback %s",
 				installedVersion, pendingVersion, pendingRecord.RollbackVersion,
 			)
 		}
 		if verifyRollback != nil {
 			if err := verifyRollback(destination); err != nil {
-				return true, false, fmt.Errorf("verify installed app before clearing prepared update: %w", err)
+				return false, fmt.Errorf("verify installed app before clearing prepared update: %w", err)
 			}
 		}
-		if err := cleanupPendingAppRecovery(markerPath, backupPath); err != nil {
-			return true, false, fmt.Errorf("clear prepared app update: %w", err)
+		if err := commit(); err != nil {
+			return false, err
 		}
-		return true, false, nil
+		if err := cleanupPendingAppRecovery(markerPath, backupPath); err != nil {
+			return false, fmt.Errorf("clear prepared app update: %w", err)
+		}
+		return false, nil
 	}
 	// Keep SAGE.app present throughout rollback while ensuring the restored app
 	// receives a fresh vnode at its final launch path.
 	// An unreadable installed version is treated as a failed activation, not as
 	// a reason to strand the known rollback copy. That is the recovery path's
 	// most important case.
-	if err := restoreFreshAppBundle(destination, backupPath, pendingRecord.RollbackVersion, verifyRollback); err != nil {
-		return true, false, fmt.Errorf("restore previous app: %w", err)
+	if err := restoreFreshAppBundle(destination, backupPath, pendingRecord.RollbackVersion, verifyRollback, commit); err != nil {
+		return false, fmt.Errorf("restore previous app: %w", err)
 	}
 	if err := cleanupPendingAppRecovery(markerPath, backupPath); err != nil {
-		return true, true, fmt.Errorf("app rollback restored but recovery cleanup failed: %w", err)
+		return true, fmt.Errorf("app rollback restored but recovery cleanup failed: %w", err)
 	}
-	return true, true, nil
+	return true, nil
 }
 
-func confirmPendingAppBundle(execPath string) (bool, error) {
+func confirmPendingAppBundle(execPath string, expected os.FileInfo) error {
 	destination := macOSAppBundleForExecutable(execPath)
 	if destination == "" || platformPendingUpdateMarker(execPath) == execPath+pendingUpdateSuffix {
-		return false, nil
+		return nil
 	}
 	markerPath := platformPendingUpdateMarker(execPath)
-	markerInfo, err := os.Lstat(markerPath)
+	pending, err := OpenPendingAppRecovery(execPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			// Let the generic confirmer handle a legacy executable-sibling marker.
-			return false, nil
-		}
-		return true, fmt.Errorf("inspect confirmed app update marker: %w", err)
+		return fmt.Errorf("inspect confirmed app update marker: %w", err)
 	}
-	if markerInfo.Mode()&os.ModeSymlink != 0 || !markerInfo.Mode().IsRegular() ||
-		markerInfo.Size() <= 0 || markerInfo.Size() > 4096 {
-		return true, fmt.Errorf("confirmed app update marker must be a real regular file with a valid size")
+	defer func() { _ = pending.Close() }()
+	if err := pending.lock(); err != nil {
+		return err
 	}
-	markerData, err := os.ReadFile(markerPath) //nolint:gosec // Lstat-verified app sibling.
-	if err != nil || decodePendingUpdateRecord(markerData).Version == "" {
-		return true, fmt.Errorf("confirmed app update marker is unreadable")
+	if !samePendingMarker(pending.info, expected) {
+		return errors.New("pending app update changed during confirmation")
 	}
 	// Remove the legacy executable-sibling marker first and the canonical
 	// bundle-sibling marker last. Recovery keys off the canonical marker, so a
@@ -1095,27 +1157,27 @@ func confirmPendingAppBundle(execPath string) (bool, error) {
 				// Keep the known-good rollback app until the pending marker is
 				// definitely gone. A crash or permission failure must never leave a
 				// marker that names an update after deleting its only rollback copy.
-				return true, fmt.Errorf("clear confirmed legacy app update marker: %w", removeErr)
+				return fmt.Errorf("clear confirmed legacy app update marker: %w", removeErr)
 			}
 		} else if !os.IsNotExist(err) {
 			// Keep the known-good rollback app until the pending marker is
 			// definitely gone. A crash or permission failure must never leave a
 			// marker that names an update after deleting its only rollback copy.
-			return true, fmt.Errorf("inspect confirmed legacy app update marker: %w", err)
+			return fmt.Errorf("inspect confirmed legacy app update marker: %w", err)
 		}
 	}
 	if err := removeFileDurable(markerPath); err != nil {
-		return true, fmt.Errorf("clear confirmed app update marker: %w", err)
+		return fmt.Errorf("clear confirmed app update marker: %w", err)
 	}
 	if err := removeAppBundleDurable(destination + ".update-old"); err != nil {
-		return true, fmt.Errorf("remove confirmed app rollback: %w", err)
+		return fmt.Errorf("remove confirmed app rollback: %w", err)
 	}
 	// Keep the startup marker until the next update attempt clears it. The
 	// external helper may still be between polls while this process confirms the
 	// swap; deleting both signals here could make it miss the successful startup
 	// and restore the old app after the new process is already running.
 	if err := removeFileDurable(pendingAppExternalHelper(execPath)); err != nil && !os.IsNotExist(err) {
-		return true, fmt.Errorf("remove confirmed app recovery helper: %w", err)
+		return fmt.Errorf("remove confirmed app recovery helper: %w", err)
 	}
-	return true, nil
+	return nil
 }

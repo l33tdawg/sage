@@ -5,6 +5,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"os"
 )
 
 func platformPendingUpdateMarker(execPath string) string {
@@ -23,6 +24,6 @@ func rollbackPendingAppBundle(string) (bool, bool, error) {
 	return false, false, nil
 }
 
-func confirmPendingAppBundle(string) (bool, error) {
-	return false, nil
+func confirmPendingAppBundle(string, os.FileInfo) error {
+	return nil
 }

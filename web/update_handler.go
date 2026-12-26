@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -1033,6 +1034,11 @@ func syncDirectory(dir string) error {
 
 // PendingUpdateVersion reports the release awaiting boot confirmation.
 func PendingUpdateVersion(execPath string) string {
+	version, _, _ := pendingUpdateSnapshot(execPath)
+	return version
+}
+
+func pendingUpdateSnapshot(execPath string) (string, string, os.FileInfo) {
 	paths := []string{platformPendingUpdateMarker(execPath), execPath + pendingUpdateSuffix}
 	for i, path := range paths {
 		if i > 0 && path == paths[0] {
@@ -1046,11 +1052,11 @@ func PendingUpdateVersion(execPath string) string {
 		data, readErr := os.ReadFile(path) //nolint:gosec // Lstat-verified executable/app sibling.
 		if readErr == nil {
 			if version := decodePendingUpdateRecord(data).Version; version != "" {
-				return version
+				return version, path, info
 			}
 		}
 	}
-	return ""
+	return "", "", nil
 }
 
 type pendingUpdateRecord struct {
@@ -1078,30 +1084,49 @@ func decodePendingUpdateRecord(data []byte) pendingUpdateRecord {
 	return pendingUpdateRecord{Version: trimmed}
 }
 
-// ConfirmPendingUpdate removes rollback state only after the replacement node
-// has served a new, matching boot identity and version.
-func ConfirmPendingUpdate(execPath string) error {
-	if handled, err := confirmPendingAppBundle(execPath); handled {
-		return err
-	}
-	if PendingUpdateVersion(execPath) == "" {
-		return nil
-	}
-	// Make the installed executable + rollback copy durable before committing.
-	// Keep .old as a one-generation recovery artifact; the next update replaces
-	// it only after confirming no update is currently pending.
-	if err := syncDirectory(filepath.Dir(execPath)); err != nil {
-		return err
-	}
-	for _, path := range []string{platformPendingUpdateMarker(execPath), execPath + pendingUpdateSuffix} {
+// PendingUpdateConfirmation captures the attempt before the readiness probe.
+// A second profile may finish it and install another update (even the same
+// version) while the probe is outstanding. Never retire the new backup.
+func PendingUpdateConfirmation(execPath string) (string, func() error) {
+	version, path, expected := pendingUpdateSnapshot(execPath)
+	return version, func() error {
+		if expected == nil {
+			return nil
+		}
+		if path != execPath+pendingUpdateSuffix {
+			return confirmPendingAppBundle(execPath, expected)
+		}
+		// Legacy binary updates own only the executable-sibling marker.
+		if err := syncDirectory(filepath.Dir(execPath)); err != nil {
+			return err
+		}
+		current, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !samePendingMarker(current, expected) {
+			return fmt.Errorf("pending binary update changed during confirmation")
+		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		_ = syncDirectory(filepath.Dir(execPath))
+		return nil
 	}
-	// A post-unlink fsync failure is not a boot failure: the replacement already
-	// proved healthy, and a crash may at worst leave the marker to reconfirm.
-	_ = syncDirectory(filepath.Dir(execPath))
-	return nil
+}
+
+func samePendingMarker(current, expected os.FileInfo) bool {
+	return os.SameFile(current, expected) && current.Size() == expected.Size() && current.ModTime().Equal(expected.ModTime())
+}
+
+// ConfirmPendingUpdate removes rollback state after boot confirmation.
+// Callers performing an asynchronous check should use PendingUpdateConfirmation.
+func ConfirmPendingUpdate(execPath string) error {
+	_, confirm := PendingUpdateConfirmation(execPath)
+	return confirm()
 }
 
 // RollbackPendingUpdate atomically restores the previous executable after an
@@ -1196,6 +1221,10 @@ func RollbackPendingUpdate(execPath string) (bool, error) {
 // never execs from an HTTP goroutine: that skipped defers and could leave
 // consensus, stores, listeners, and sidecars in an indeterminate state.
 func (h *DashboardHandler) handleRestart(w http.ResponseWriter, r *http.Request) {
+	h.handleRestartWithRecovery(w, r, startPendingUpdateRecovery)
+}
+
+func (h *DashboardHandler) handleRestartWithRecovery(w http.ResponseWriter, r *http.Request, startRecovery func(string) (func(), func(), error)) {
 	if !h.isCEREBRUMReadRequest(r) {
 		writeCEREBRUMOperatorForbidden(w, "Restarting SAGE requires operator authority.")
 		return
@@ -1267,9 +1296,13 @@ func (h *DashboardHandler) handleRestart(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	preparedOwned := true
+	var release func()
 	defer func() {
 		if preparedOwned {
 			abortDrain()
+			if release != nil {
+				release()
+			}
 		}
 	}()
 	if restartRequired(h.Version, diskVersion) {
@@ -1282,39 +1315,41 @@ func (h *DashboardHandler) handleRestart(w http.ResponseWriter, r *http.Request)
 			writeError(w, http.StatusServiceUnavailable, "SAGE could not verify the installed replacement binary capability; restart was not requested: "+capabilityErr.Error())
 			return
 		}
-		release, err := h.PrepareVersionTransition(r.Context(), diskVersion, replacementMaxAppVersion)
+		unlock, err := h.PrepareVersionTransition(r.Context(), diskVersion, replacementMaxAppVersion)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "SAGE could not verify a pre-update recovery snapshot; restart was not requested: "+err.Error())
 			return
 		}
-		if release == nil {
-			if release != nil {
-				release()
-			}
+		if unlock == nil {
 			writeError(w, http.StatusServiceUnavailable, "SAGE cannot preserve the recovery boundary through restart; restart was not requested")
 			return
 		}
-		commitHelper, abortHelper, helperErr := startPendingUpdateRecovery(h.ExecPath)
+		release = sync.OnceFunc(unlock)
+		commitHelper, abortHelper, helperErr := startRecovery(h.ExecPath)
 		if helperErr != nil {
-			release()
 			writeError(w, http.StatusServiceUnavailable, "SAGE could not start the external update recovery helper; restart was not requested: "+helperErr.Error())
 			return
 		}
-		if err := h.RequestRestartPrepared(release, commitDrain, abortDrain); err != nil {
-			abortHelper()
-			release()
-			writeError(w, http.StatusServiceUnavailable, "SAGE could not begin a clean restart: "+err.Error())
-			return
+
+		// Queue acceptance can still be vetoed by the signing drain. Keep the
+		// helper reversible until the node commits, and share one decision
+		// across enqueue failures, shutdown adoption and deferred cleanup.
+		var decision sync.Once
+		commit, abort := commitDrain, abortDrain
+		commitDrain = func() {
+			decision.Do(func() {
+				commit()
+				commitHelper()
+			})
 		}
-		commitHelper()
-		preparedOwned = false
-		writeJSONResp(w, http.StatusAccepted, map[string]any{
-			"ok": true, "status": "draining", "boot_id": h.BootID,
-			"message": "SAGE is closing cleanly, then restarting…",
-		})
-		return
+		abortDrain = func() {
+			decision.Do(func() {
+				abortHelper()
+				abort()
+			})
+		}
 	}
-	if err := h.RequestRestartPrepared(nil, commitDrain, abortDrain); err != nil {
+	if err := h.RequestRestartPrepared(release, commitDrain, abortDrain); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "SAGE could not begin a clean restart: "+err.Error())
 		return
 	}

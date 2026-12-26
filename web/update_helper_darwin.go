@@ -34,9 +34,22 @@ func pendingAppExternalHelper(execPath string) string {
 }
 
 func markPendingUpdateStartup(execPath string) error {
-	version := PendingUpdateVersion(execPath)
+	version, path, expected := pendingUpdateSnapshot(execPath)
 	if version == "" {
 		return nil
+	}
+	if path != execPath+pendingUpdateSuffix {
+		pending, err := OpenPendingAppRecovery(execPath)
+		if err != nil {
+			return fmt.Errorf("bind pending app startup: %w", err)
+		}
+		defer func() { _ = pending.Close() }()
+		if err = pending.lock(); err != nil {
+			return err
+		}
+		if !samePendingMarker(pending.info, expected) {
+			return errAppRecoverySuperseded
+		}
 	}
 	return writeFileAtomicDurable(pendingAppStartupMarker(execPath), []byte(version+"\n"), 0600)
 }
@@ -66,8 +79,12 @@ func platformStartPendingUpdateRecovery(execPath string) (func(), func(), error)
 	if err != nil {
 		return nil, nil, fmt.Errorf("record updater process start identity: %w", err)
 	}
-	if err := removeFileDurable(pendingAppStartupMarker(execPath)); err != nil && !os.IsNotExist(err) {
-		return nil, nil, fmt.Errorf("clear prior update startup guard: %w", err)
+	// A retry must never erase another profile's startup proof for this
+	// attempt. The installer retires old proofs before publishing the marker.
+	if _, err := os.Lstat(pendingAppStartupMarker(execPath)); err == nil {
+		return func() {}, func() {}, nil
+	} else if !os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("inspect update startup guard: %w", err)
 	}
 	// Deliberately not exec.CommandContext: the helper is setsid-detached so it
 	// survives the node it is about to replace. A context here would cancel the

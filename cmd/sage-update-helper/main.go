@@ -73,6 +73,14 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	recovery, err := web.OpenPendingAppRecovery(*execPath)
+	if os.IsNotExist(err) {
+		return // Confirmation already retired this attempt.
+	}
+	if err != nil {
+		os.Exit(1)
+	}
+	defer func() { _ = recovery.Close() }()
 	startupMarker := bundle + ".update-started"
 	watcher := updateWatcher{
 		pid:           *pid,
@@ -83,7 +91,7 @@ func main() {
 		grace:         replacementStartupGrace,
 		poll:          helperPollInterval,
 		lookup:        updateprocess.Lookup,
-		rollback:      web.RollbackPendingUpdate,
+		rollback:      recovery.Rollback,
 		relaunch: func(bundle string) error {
 			// Deliberately not exec.CommandContext: this launcher must outlive the
 			// caller, which is exiting precisely so the bundle can be replaced.

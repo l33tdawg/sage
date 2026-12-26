@@ -2587,7 +2587,7 @@ func runServe(startupProof string) (rerr error) {
 			if resolved, resolveErr := filepath.EvalSymlinks(execPath); resolveErr == nil {
 				execPath = resolved
 			}
-			pendingVersion := web.PendingUpdateVersion(execPath)
+			pendingVersion, confirmUpdate := web.PendingUpdateConfirmation(execPath)
 			if pendingVersion == "" {
 				execPath = ""
 			} else if !pendingUpdateMatchesRunningVersion(pendingVersion, version) {
@@ -2603,7 +2603,7 @@ func runServe(startupProof string) (rerr error) {
 			}
 			if execPath != "" {
 				readyCtx, cancelReady := context.WithTimeout(ctx, 15*time.Second)
-				startupErr = confirmPendingUpdateAfterReady(readyCtx, restBaseURL(cfg.RESTAddr), dashboard.BootID, execPath)
+				startupErr = confirmPendingUpdateAfterReady(readyCtx, restBaseURL(cfg.RESTAddr), dashboard.BootID, pendingVersion)
 				cancelReady()
 				if startupErr == nil {
 					select {
@@ -2613,7 +2613,7 @@ func runServe(startupProof string) (rerr error) {
 					}
 				}
 				if startupErr == nil {
-					if confirmErr := web.ConfirmPendingUpdate(execPath); confirmErr != nil {
+					if confirmErr := confirmUpdate(); confirmErr != nil {
 						// The replacement already proved healthy; a failed marker
 						// cleanup (transient fsync/unlink error) must not roll a
 						// good update back. Leave the marker — the next boot
@@ -2957,8 +2957,7 @@ func stateSyncRecoveryActionName(action statesync.RecoveryAction) string {
 	}
 }
 
-func confirmPendingUpdateAfterReady(ctx context.Context, baseURL, bootID, execPath string) error {
-	expectedVersion := web.PendingUpdateVersion(execPath)
+func confirmPendingUpdateAfterReady(ctx context.Context, baseURL, bootID, expectedVersion string) error {
 	if expectedVersion == "" {
 		return nil
 	}
