@@ -204,12 +204,31 @@ test("Home import keeps restored task IDs and long labels readable at large text
     outcomes: { local: 0, committed: 0, proposed: 1, other: 0, rejected: 0, unknown: 0 },
   } }));
   await scan("a".repeat(150) + ".jsonl");
-  await expect(page.locator(".import-preview-header")).toBeInViewport({ ratio: 1 });
-  const fits = el => el.scrollWidth <= el.clientWidth;
   const main = page.getByRole("region", { name: "Import memories" });
+  // A fast scan can finish before the file area and card finish animating.
+  const settled = () => main.evaluate(async el => {
+    const animations = el.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations !== Infinity);
+    await Promise.allSettled(animations.map(a => a.finished));
+  });
+  await settled();
+  const header = page.locator(".import-preview-header");
+  await expect(header).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(header).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 520 });
+  await expect(header).toBeInViewport({ ratio: 1 });
+  // Widening the window after scrolling down must not jump back to the top.
+  await main.evaluate(el => el.scrollBy(0, 190));
+  await expect(header).not.toBeInViewport();
+  await page.setViewportSize({ width: 400, height: 520 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(header).not.toBeInViewport();
+  await page.setViewportSize({ width: 390, height: 520 });
+  const fits = el => el.scrollWidth <= el.clientWidth;
   expect(await main.evaluate(fits)).toBe(true);
   expect(await page.locator(".import-preview-samples").evaluate(fits)).toBe(true);
   await button("Confirm Import (1)").press("Enter");
+  await settled();
   await expect(page.locator(".import-results-header")).toBeInViewport({ ratio: 1 });
   await expect(page.getByText("Awaiting a vote", { exact: true })).toBeInViewport({ ratio: 1 });
   const receipt = page.locator(".mi-task-ids");

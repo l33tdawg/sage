@@ -7902,7 +7902,29 @@ function ImportPage({ sse }) {
         // Centering a tall card can hide the count or the result above the
         // viewport. Start at its heading and leave the next Tab in the card.
         card.focus({ preventScroll: true });
-        card.scrollIntoView({ block: 'start', inline: 'nearest' });
+        const page = card.closest('.import-page');
+        const reveal = () => card.scrollIntoView({ block: 'start', inline: 'nearest' });
+        reveal();
+
+        // WebKit doesn't anchor the focused card when the provider grid above
+        // it reflows. Follow only width changes until the reader scrolls away.
+        let width = page.clientWidth;
+        let top = page.scrollTop;
+        const observer = new ResizeObserver(() => {
+            if (page.clientWidth === width || document.activeElement !== card) return;
+            width = page.clientWidth;
+            reveal();
+            top = page.scrollTop;
+        });
+        const onScroll = () => {
+            if (page.clientWidth === width && Math.abs(page.scrollTop - top) > 1) observer.disconnect();
+        };
+        observer.observe(page);
+        page.addEventListener('scroll', onScroll);
+        return () => {
+            observer.disconnect();
+            page.removeEventListener('scroll', onScroll);
+        };
     }, [preview, importing, result, error, suggestion]);
 
     function handleDragOver(e) {

@@ -2387,7 +2387,8 @@ body {
     padding: 48px 24px;
     text-align: center;
     cursor: pointer;
-    transition: all 0.2s;
+    /* Changing padding during a fast scan shifts the focused review off screen. */
+    transition: border-color 0.2s, background-color 0.2s, opacity 0.2s;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2619,6 +2620,10 @@ body {
 }
 
 /* Import preview card */
+.import-inner > :is(.import-preview-card, .import-results, .import-suggestion, .import-error) {
+    /* Leave room for the focus ring and the end of the entry animation. */
+    scroll-margin-top: 12px;
+}
 .import-preview-card {
     margin-top: 16px;
     padding: 16px;
