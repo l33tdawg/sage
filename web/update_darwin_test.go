@@ -566,6 +566,139 @@ func TestPendingAppBundleRejectsPostVerificationMutationAndRollsBack(t *testing.
 	require.NoDirExists(t, destination+".update-old")
 }
 
+func TestReconcilePreparedNativeAppAfterInterruptedSwap(t *testing.T) {
+	const old, next = "12.0.0-beta.4", "12.0.0"
+	prepare := func(t *testing.T) (app, daemon, marker, backup string) {
+		t.Helper()
+		app = filepath.Join(t.TempDir(), "SAGE.app")
+		daemon = writeFakeNativeShellAppBundle(t, app, old)
+		backup = app + ".update-old"
+		writeFakeNativeShellAppBundle(t, backup, old)
+		marker = app + pendingUpdateSuffix
+		data, err := json.Marshal(pendingUpdateRecord{Version: next, RollbackVersion: "v" + old})
+		require.NoError(t, err)
+		require.NoError(t, writeFileAtomicDurable(marker, append(data, '\n'), 0600))
+		require.NoError(t, os.WriteFile(pendingAppExternalHelper(daemon), []byte("fixture"), 0700))
+		require.NoError(t, MarkPendingUpdateStartup(daemon))
+		return
+	}
+
+	t.Run("old app stays in place and update can be retried", func(t *testing.T) {
+		app, daemon, marker, backup := prepare(t)
+		before, err := os.Stat(daemon)
+		require.NoError(t, err)
+		require.Error(t, ensureNoPendingAppUpdate(daemon))
+		cleared, err := reconcilePreparedAppWithVerifier(daemon, old, func(current, saved macOSBundlePaths) error {
+			require.Equal(t, app, current.Root)
+			require.Equal(t, backup, saved.Root)
+			return nil
+		})
+		require.NoError(t, err)
+		require.True(t, cleared)
+		after, err := os.Stat(daemon)
+		require.NoError(t, err)
+		require.True(t, os.SameFile(before, after), "reconciliation must never exchange the installed app")
+		require.NoFileExists(t, marker)
+		require.NoDirExists(t, backup)
+		require.NoFileExists(t, pendingAppExternalHelper(daemon))
+		require.NoFileExists(t, pendingAppStartupMarker(daemon))
+		require.NoError(t, ensureNoPendingAppUpdate(daemon))
+	})
+	t.Run("production verifier refuses unsigned files", func(t *testing.T) {
+		_, daemon, marker, backup := prepare(t)
+		cleared, err := ReconcilePreparedPendingUpdate(daemon, old)
+		require.ErrorContains(t, err, "verify installed app")
+		require.False(t, cleared)
+		require.FileExists(t, marker)
+		require.DirExists(t, backup)
+	})
+	t.Run("activated app must await health confirmation", func(t *testing.T) {
+		app, daemon, marker, backup := prepare(t)
+		writeFakeNativeShellAppBundle(t, app, next)
+		cleared, err := ReconcilePreparedPendingUpdate(daemon, next)
+		require.NoError(t, err)
+		require.False(t, cleared)
+		require.FileExists(t, marker)
+		require.DirExists(t, backup)
+		require.Equal(t, next, diskBinaryVersion(context.Background(), daemon))
+	})
+
+	for _, fault := range []string{"live updater", "mismatched running release", "unknown running release",
+		"installed changed", "saved changed", "bad signature", "legacy marker", "ambiguous marker", "linked marker",
+		"linked backup", "linked daemon", "linked helper", "marker exchanged during verification"} {
+		t.Run(fault, func(t *testing.T) {
+			app, daemon, marker, backup := prepare(t)
+			running := old
+			switch fault {
+			case "live updater":
+				guard, err := lockPreparedAppCopy(backup)
+				require.NoError(t, err)
+				defer func() { _ = guard.Close() }()
+			case "mismatched running release":
+				running = "12.0.0-beta.3"
+			case "unknown running release":
+				running = "dev"
+			case "installed changed":
+				writeFakeNativeShellAppBundle(t, app, next)
+			case "saved changed":
+				writeFakeNativeShellAppBundle(t, backup, "12.0.0-beta.3")
+			case "legacy marker":
+				require.NoError(t, os.WriteFile(marker, []byte(next+"\n"), 0600))
+			case "ambiguous marker":
+				require.NoError(t, os.WriteFile(marker, []byte(`{"version":"dev","version":"12.0.0","rollback_version":"12.0.0-beta.4"}`), 0600))
+			case "linked marker", "linked backup", "linked daemon", "linked helper":
+				path := map[string]string{"linked marker": marker, "linked backup": backup, "linked daemon": daemon, "linked helper": pendingAppExternalHelper(daemon)}[fault]
+				require.NoError(t, os.Rename(path, path+".original"))
+				require.NoError(t, os.Symlink(path+".original", path))
+			}
+			cleared, err := reconcilePreparedAppWithVerifier(daemon, running, func(_, _ macOSBundlePaths) error {
+				switch fault {
+				case "bad signature":
+					return errors.New("untrusted recovery copy")
+				case "marker exchanged during verification":
+					data, err := os.ReadFile(marker)
+					require.NoError(t, err)
+					return writeFileAtomicDurable(marker, data, 0600)
+				}
+				return nil
+			})
+			if fault != "legacy marker" {
+				require.Error(t, err)
+			}
+			require.False(t, cleared)
+			require.FileExists(t, marker)
+			if fault == "linked backup" {
+				target, err := os.Readlink(backup)
+				require.NoError(t, err)
+				require.Equal(t, backup+".original", target)
+				require.DirExists(t, target)
+			} else {
+				require.DirExists(t, backup)
+			}
+			require.FileExists(t, daemon)
+			require.FileExists(t, pendingAppExternalHelper(daemon))
+		})
+	}
+}
+
+func TestPreparedDaemonIdentityChecksRunningAndSavedCode(t *testing.T) {
+	// Use this go test executable and a private, differently ad-hoc signed
+	// copy. No installed SAGE app or production signing identity is needed.
+	self, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	other := filepath.Join(t.TempDir(), "other")
+	require.NoError(t, copyFileDurable(self, other, 0o755))
+	require.NoError(t, verifyPreparedCodeIdentity(ctx, self, other, true))
+	output, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--force", "--sign", "-", "--identifier", "dev.sage.fixture", other).CombinedOutput()
+	require.NoError(t, err, string(output))
+	require.ErrorContains(t, verifyPreparedCodeIdentity(ctx, self, other, true), "does not match installed code")
+	require.ErrorContains(t, verifyPreparedCodeIdentity(ctx, other, other, true), "does not match installed code")
+	require.NoError(t, verifyPreparedCodeIdentity(ctx, other, other, false))
+	require.ErrorContains(t, verifyPreparedCodeIdentity(ctx, self, other, false), "does not match installed code")
+}
+
 func TestPreparedPendingAppUpdateDoesNotRollForwardDuringRecovery(t *testing.T) {
 	root := t.TempDir()
 	destination := filepath.Join(root, "SAGE.app")

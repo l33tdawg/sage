@@ -84,7 +84,7 @@ func main() {
 					err = fmt.Errorf("record replacement startup boundary: %w", startupMarkErr)
 				}
 				if err == nil {
-					if _, reconcileErr := web.ReconcilePreparedPendingBinaryUpdate(execPath); reconcileErr != nil {
+					if _, reconcileErr := web.ReconcilePreparedPendingUpdate(execPath, version); reconcileErr != nil {
 						// Update metadata must never brick an otherwise runnable node. Keep
 						// the evidence in place, boot the installed binary, and surface an
 						// actionable warning for the operator.

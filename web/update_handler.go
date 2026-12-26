@@ -881,6 +881,16 @@ func existingPendingUpdateMarker(execPath string) (string, bool, error) {
 	return "", false, nil
 }
 
+// ReconcilePreparedPendingUpdate runs under the node's instance lock, after
+// signalling startup to any detached helper. A prepared Mac bundle needs the
+// running release identity as well as the versions on disk.
+func ReconcilePreparedPendingUpdate(execPath, runningVersion string) (bool, error) {
+	if platformPendingUpdateMarker(execPath) != execPath+pendingUpdateSuffix {
+		return reconcilePreparedPendingAppUpdate(execPath, runningVersion)
+	}
+	return ReconcilePreparedPendingBinaryUpdate(execPath)
+}
+
 // ReconcilePreparedPendingBinaryUpdate handles the only crash window in which
 // the durable marker exists but the atomic executable rename did not happen.
 // It never rolls a binary backward. Exact pending/rollback versions plus the

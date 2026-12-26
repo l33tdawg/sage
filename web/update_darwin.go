@@ -3,16 +3,21 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"golang.org/x/mod/semver"
 	"golang.org/x/sys/unix"
 )
 
@@ -264,7 +269,7 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	}
 	defer func() { _ = os.RemoveAll(mountDir) }()
 
-	if err := mountDarwinUpdateDMG(ctx, mountDir, dmgPath); err != nil {
+	if err = mountDarwinUpdateDMG(ctx, mountDir, dmgPath); err != nil {
 		return "", err
 	}
 	defer func() {
@@ -603,6 +608,13 @@ func installPendingAppBundleWithVerifier(execPath, stagedBundle, version, rollba
 	if err := copyFreshAppBundle(destination, backupPath); err != nil {
 		return fmt.Errorf("prepare app rollback copy: %w", err)
 	}
+	// Different SAGE_HOME profiles can share this app. Don't let startup
+	// mistake a live prepare/activate interval for an interrupted update.
+	guard, err := lockPreparedAppCopy(backupPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = guard.Close() }()
 	activationDir, err := os.MkdirTemp(filepath.Dir(destination), ".sage-app-activate-*")
 	if err != nil {
 		_ = os.RemoveAll(backupPath)
@@ -655,6 +667,18 @@ func installPendingAppBundleWithVerifier(execPath, stagedBundle, version, rollba
 		}
 	}
 	return syncDirectory(filepath.Dir(destination))
+}
+
+func lockPreparedAppCopy(path string) (*os.File, error) {
+	dir, err := os.OpenFile(path, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open prepared rollback directory: %w", err)
+	}
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = dir.Close()
+		return nil, fmt.Errorf("lock prepared rollback directory: %w", err)
+	}
+	return dir, nil
 }
 
 func removeAppBundleDurable(path string) error {
@@ -793,6 +817,158 @@ func restoreFreshAppBundle(destination, backupPath, expectedVersion string, veri
 		}
 	}
 	return syncDirectory(filepath.Dir(destination))
+}
+
+// A path can be replaced underneath the running process. Bind the saved
+// executable, and for the daemon our PID, to the verified app's code directory.
+func verifyPreparedCodeIdentity(ctx context.Context, installed, saved string, running bool) error {
+	details := exec.CommandContext(ctx, "/usr/bin/codesign", "-dv", "--verbose=4", installed) // #nosec G204 -- verified installed SAGE executable
+	out, err := details.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("read installed executable identity: %w", err)
+	}
+	var hash string
+	for _, line := range strings.Split(string(out), "\n") {
+		if value, ok := strings.CutPrefix(line, "CDHash="); ok {
+			hash = value
+			break
+		}
+	}
+	if _, err := hex.DecodeString(hash); err != nil || len(hash) != 40 {
+		return errors.New("installed executable has no valid code directory hash")
+	}
+	requirement := "=cdhash H\"" + hash + "\""
+	args := []string{"--verify", "--verbose=2", "-R", requirement, saved}
+	if running {
+		args = append(args, strconv.Itoa(os.Getpid()))
+	}
+	check := exec.CommandContext(ctx, "/usr/bin/codesign", args...) // #nosec G204 -- self and verified rollback executable
+	if out, err := check.CombinedOutput(); err != nil {
+		return fmt.Errorf("running or saved %s does not match installed code: %w (%s)", filepath.Base(installed), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func reconcilePreparedPendingAppUpdate(execPath, runningVersion string) (bool, error) {
+	return reconcilePreparedAppWithVerifier(execPath, runningVersion, func(installed, saved macOSBundlePaths) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := verifySignedSAGEApp(ctx, installed.Root); err != nil {
+			return fmt.Errorf("verify installed app: %w", err)
+		}
+		if err := verifySignedSAGEAppCryptographic(ctx, saved.Root); err != nil {
+			return fmt.Errorf("verify prepared rollback copy: %w", err)
+		}
+		if err := verifyPreparedCodeIdentity(ctx, installed.Launcher, saved.Launcher, false); err != nil {
+			return err
+		}
+		if err := verifyPreparedCodeIdentity(ctx, filepath.Join(installed.Root, "Contents", "MacOS", sageUpdateHelperName),
+			filepath.Join(saved.Root, "Contents", "MacOS", sageUpdateHelperName), false); err != nil {
+			return err
+		}
+		return verifyPreparedCodeIdentity(ctx, installed.Daemon, saved.Daemon, true)
+	})
+}
+
+// The marker is durable before RENAME_SWAP. If the updater died between
+// those operations, no restart helper was launched and the old app is still
+// installed. Only clear that exact state; this path must never swap apps.
+func reconcilePreparedAppWithVerifier(execPath, runningVersion string, verify func(macOSBundlePaths, macOSBundlePaths) error) (bool, error) {
+	installed, ok := macOSBundleForExecutable(execPath)
+	if !ok {
+		return false, nil
+	}
+	marker, exists, err := existingPendingUpdateMarker(execPath)
+	if err != nil || !exists || marker != installed.Root+pendingUpdateSuffix {
+		return false, err
+	}
+	file, err := os.OpenFile(marker, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = file.Close() }()
+	markerInfo, err := file.Stat()
+	if err != nil || !markerInfo.Mode().IsRegular() || markerInfo.Size() <= 0 || markerInfo.Size() > 4096 {
+		return false, errors.New("invalid prepared app marker")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 4097))
+	if err != nil || int64(len(data)) != markerInfo.Size() {
+		return false, errors.New("cannot read prepared app marker")
+	}
+	record := decodePendingUpdateRecord(data)
+	if record.RollbackVersion == "" || sameReleaseVersion(record.Version, runningVersion) {
+		// Legacy markers have no rollback identity. An activated replacement
+		// must retain recovery ownership until it passes the readiness proof.
+		return false, nil
+	}
+	canonical, err := json.Marshal(record)
+	if err != nil || !bytes.Equal(bytes.TrimSpace(data), canonical) {
+		return false, errors.New("unrecognized prepared app update marker")
+	}
+	next := "v" + strings.TrimPrefix(record.Version, "v")
+	old := "v" + strings.TrimPrefix(record.RollbackVersion, "v")
+	if semver.Canonical(next) != next || semver.Canonical(old) != old || semver.Compare(next, old) <= 0 ||
+		!sameReleaseVersion(old, runningVersion) {
+		return false, errors.New("prepared app update does not identify the running release")
+	}
+
+	backup := installed.Root + ".update-old"
+	guard, err := lockPreparedAppCopy(backup)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = guard.Close() }()
+	backupInfo, err := guard.Stat()
+	if err != nil {
+		return false, err
+	}
+	saved, err := macOSBundleAtForLayout(backup, installed.Layout)
+	if err != nil {
+		return false, err
+	}
+	if _, err := macOSBundleAtForLayout(installed.Root, installed.Layout); err != nil {
+		return false, err
+	}
+	// Verification and version probes run external tools. If a profile or
+	// installer replaced any recovery input in the meantime, leave it alone.
+	identities := map[string]os.FileInfo{marker: markerInfo, backup: backupInfo}
+	for _, path := range []string{installed.Root, installed.Daemon, saved.Daemon, installed.Launcher, saved.Launcher,
+		filepath.Join(installed.Root, "Contents", "MacOS", sageUpdateHelperName),
+		filepath.Join(saved.Root, "Contents", "MacOS", sageUpdateHelperName)} {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("cannot establish prepared app identity at %s", path)
+		}
+		identities[path] = info
+	}
+	if err := verify(installed, saved); err != nil {
+		return false, err
+	}
+	for _, path := range []string{installed.Daemon, saved.Daemon} {
+		if !sameReleaseVersion(diskBinaryVersion(context.Background(), path), old) {
+			return false, fmt.Errorf("prepared app daemon does not report %s: %s", old, path)
+		}
+	}
+	for path, before := range identities {
+		after, err := os.Lstat(path)
+		if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() ||
+			before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+			return false, fmt.Errorf("prepared app identity changed at %s", path)
+		}
+	}
+	for _, path := range []string{pendingAppExternalHelper(execPath), pendingAppStartupMarker(execPath)} {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return false, fmt.Errorf("unexpected prepared app recovery file at %s", path)
+		}
+	}
+	if err := cleanupPendingAppRecovery(marker, backup); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func rollbackPendingAppBundle(execPath string) (bool, bool, error) {
