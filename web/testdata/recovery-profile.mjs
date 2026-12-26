@@ -185,8 +185,9 @@ async function restart() {
     throw Error(label + " " + innerWidth + "x" + innerHeight +
       " present=" + present + " modal=" + modal);
   };
-  // Use the dashboard's own navigation, including its history state, before
-  // restarting. Setting the hash directly races the initial Explorer route.
+  // A compact Explorer keeps the sidebar inside a closed navigation dialog.
+  // Follow the visible controls for both layouts, including on small CI displays.
+  if (document.querySelector(".mx-menu")) await click(".mx-menu", "Menu");
   await click(".sidebar-btn", "Settings - node configuration");
   await click(".settings-tab", "Maintenance");
   await click(".settings-row button", "Restart…");
