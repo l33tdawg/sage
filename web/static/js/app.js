@@ -1316,7 +1316,7 @@ function MriView({ sse }) {
                 headline=${hasSharedDomains ? 'No memories stored locally' : 'Your brain is empty'}
                 hint=${hasSharedDomains
                     ? `${inventory.sharedDomains.length} shared ${inventory.sharedDomains.length === 1 ? 'domain is' : 'domains are'} available from other SAGE nodes. They remain remote unless you enable Copy.`
-                    : 'Import a conversation or ask a connected AI tool to remember something. Your memories will appear here.'}
+                    : 'Import a conversation or ask a connected AI to remember something.'}
                 actionLabel=${hasSharedDomains ? 'View federation' : 'Import memories'}
                 onAction=${() => { window.location.hash = hasSharedDomains ? '#/federation' : '#/import'; }} />
         </div>`}

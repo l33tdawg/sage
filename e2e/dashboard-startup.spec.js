@@ -92,6 +92,10 @@ test("resizing Chain Activity leaves Home and Import usable at large text", asyn
   await page.setViewportSize({ width: 720, height: 520 });
   const action = page.getByRole("button", { name: "Import memories", exact: true });
   await expect(action).toBeInViewport({ ratio: 1 });
+  // Wider fallback fonts wrap the hint onto another line on some platforms.
+  // Assert the full button fits before Playwright can scroll it into view.
+  await page.addStyleTag({ content: ".brain-empty-overlay { font-family: monospace }" });
+  await expect(action).toBeInViewport({ ratio: 1 });
   await page.getByRole("button", { name: "Hide domain sources" }).click({ trial: true });
   await action.click();
   const imports = page.locator(".import-page");
