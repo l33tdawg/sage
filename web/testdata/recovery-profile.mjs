@@ -152,10 +152,12 @@ function observe() {
 // isolated loopback address. Exercise the real confirmation, not an API stub.
 async function restart() {
   const click = async (selector, label) => {
-    for (let i = 0; i < 300; i++) {
+    const deadline = performance.now() + 10000;
+    while (performance.now() < deadline) {
       await new Promise((resume) => requestAnimationFrame(resume));
       const el = [...document.querySelectorAll(selector)].find(
-        (node) => !node.disabled && node.textContent.trim() === label,
+        (node) => !node.disabled &&
+          (node.getAttribute("aria-label") === label || node.textContent.trim() === label),
       );
       if (!el) continue;
       el.scrollIntoView({ block: "center" });
@@ -174,7 +176,9 @@ async function restart() {
     }
     throw Error(label);
   };
-  location.hash = "#/settings";
+  // Use the dashboard's own navigation, including its history state, before
+  // restarting. Setting the hash directly races the initial Explorer route.
+  await click(".sidebar-btn", "Settings - node configuration");
   await click(".settings-tab", "Maintenance");
   await click(".settings-row button", "Restart…");
   await click(".cerebrum-confirm-actions button", "Restart SAGE");

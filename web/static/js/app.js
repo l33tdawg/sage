@@ -319,7 +319,10 @@ function useModalDialog(onRequestClose, active = true, dialogOwnsOverlay = false
         const focusable = () => Array.from(dialog.querySelectorAll(
             'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
         ));
-        const frame = requestAnimationFrame(() => dialog.focus());
+        const frame = requestAnimationFrame(() => {
+            // Keyboard navigation can reach a choice before the first paint.
+            if (!dialog.contains(document.activeElement)) dialog.focus();
+        });
         const onKeyDown = event => {
             // A higher-priority alertdialog may be open above this setup modal.
             // Only the dialog that currently owns focus handles Escape/Tab.
@@ -16420,7 +16423,7 @@ function App() {
     }, []);
     useEffect(() => {
         fetchHealth().then(h => {
-            const m = (h && h.version || '').match(/\d+\.\d+\.\d+/);
+            const m = (h && h.version || '').match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?/);
             if (m) setSageVersion('v' + m[0]);
         }).catch(() => {});
     }, []);

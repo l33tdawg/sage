@@ -803,8 +803,8 @@ test('onboarding setup dialogs own and restore keyboard focus', () => {
     const connect = appSource.slice(appSource.indexOf('function ConnectToolModal('), appSource.indexOf('function NetworkJoinHostPanel('));
     const join = appSource.slice(appSource.indexOf('function NetworkJoinGuestPanel('), appSource.indexOf('function RemoveConfirmModal('));
 
-    assert.match(modalHook, /requestAnimationFrame\(\(\) => dialog\.focus\(\)\)/,
-        'a modal must receive focus when it opens');
+    assert.match(modalHook, /if \(!dialog\.contains\(document\.activeElement\)\) dialog\.focus\(\)/,
+        'initial focus belongs in the modal without moving it off a selected action');
     assert.match(modalHook, /event\.key !== 'Tab'/);
     assert.match(modalHook, /event\.key === 'Escape'/);
     assert.match(modalHook, /dialog\.contains\(document\.activeElement\)/,

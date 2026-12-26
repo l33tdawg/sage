@@ -9407,6 +9407,24 @@ async function pendingSetup(page, activated = null) {
     },
   };
 }
+test("opening setup keeps keyboard focus on an immediately selected action", async ({ page }) => {
+  await liveShell(page, (r) => r.fulfill({ json: graph }));
+  const trigger = page.getByRole("button", { name: "Connect agent", exact: true });
+  // Move focus as soon as the action appears, before the dialog's first paint.
+  await trigger.evaluate((button) => new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      const choice = document.querySelector('[data-setup="pending"]');
+      if (!choice) return;
+      observer.disconnect();
+      choice.focus();
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    button.click();
+  }));
+  await expect(page.getByRole("button", { name: /Review pending registrations/ })).toBeFocused();
+});
+
 test("pending setup lists exact identities, clears stale data and respects denial", async ({
   page,
 }) => {
