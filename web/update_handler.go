@@ -1305,7 +1305,8 @@ func (h *DashboardHandler) handleRestartWithRecovery(w http.ResponseWriter, r *h
 			}
 		}
 	}()
-	if restartRequired(h.Version, diskVersion) {
+	versionTransition := restartRequired(h.Version, diskVersion)
+	if versionTransition {
 		if h.PrepareVersionTransition == nil {
 			writeError(w, http.StatusServiceUnavailable, "SAGE cannot verify a pre-update recovery snapshot; restart was not requested")
 			return
@@ -1354,10 +1355,14 @@ func (h *DashboardHandler) handleRestartWithRecovery(w http.ResponseWriter, r *h
 		return
 	}
 	preparedOwned = false
-	writeJSONResp(w, http.StatusAccepted, map[string]any{
+	response := map[string]any{
 		"ok": true, "status": "draining", "boot_id": h.BootID,
 		"message": "SAGE is closing cleanly, then restarting…",
-	})
+	}
+	if versionTransition {
+		response["update_version"] = diskVersion
+	}
+	writeJSONResp(w, http.StatusAccepted, response)
 }
 
 // isPermissionDenied reports whether err is a permission-style failure

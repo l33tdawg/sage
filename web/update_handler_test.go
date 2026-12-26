@@ -131,6 +131,7 @@ func TestHandleRestartQueuesCoordinatedLifecycle(t *testing.T) {
 	require.Equal(t, int32(1), calls.Load())
 	assert.Contains(t, w.Body.String(), `"status":"draining"`)
 	assert.Contains(t, w.Body.String(), `"boot_id":"boot-a"`)
+	assert.NotContains(t, w.Body.String(), `"update_version"`)
 }
 
 func TestHandleRestartNewVersionRequiresVerifiedSnapshot(t *testing.T) {
@@ -210,6 +211,7 @@ func TestHandleRestartNewVersionRequiresVerifiedSnapshot(t *testing.T) {
 		h.handleRestart(w, req)
 		require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
 		require.Equal(t, "v11.17.0", target)
+		require.Contains(t, w.Body.String(), `"update_version":"v11.17.0"`)
 		require.Equal(t, int32(1), restartCalls.Load())
 		require.Zero(t, releaseCalls.Load(), "handler must transfer, not release, the restart fence")
 		require.NotNil(t, transferred)

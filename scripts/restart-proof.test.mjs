@@ -101,7 +101,7 @@ test('restart countdown keeps moving while the restart request is pending', asyn
   let clearedTimer;
   const updates = [];
 
-  const restartPromise = restartAndWaitForNewBoot('', update => updates.push(update));
+  const restartPromise = restartAndWaitForNewBoot({ onProgress: update => updates.push(update) });
   assert.deepEqual(updates[0], { phase: 'requesting', remainingMs: RESTART_WAIT_MS });
   assert.equal(typeof countdownCallback, 'function');
 
@@ -125,7 +125,7 @@ test('restart waits through the three-minute signing drain and proves a replacem
   let clock = 0;
   let probes = 0;
   const run = restartFlow({
-    restart: async () => ({ ok: true, boot_id: 'original' }),
+    restart: async () => ({ ok: true, boot_id: 'original', update_version: 'v12.0.0' }),
     now: () => clock,
     startCountdown: () => {},
     stopCountdown: () => {},
@@ -137,7 +137,7 @@ test('restart waits through the three-minute signing drain and proves a replacem
       return { ok: true, json: async () => ({ boot_id, sage: 'running', version: '12.0.0' }) };
     },
   });
-  const result = await run('12.0.0');
+  const result = await run({ applyUpdate: true });
   assert.equal(result.ok, true);
   assert.equal(result.health.boot_id, 'replacement');
   assert.ok(probes > 1);
@@ -174,7 +174,7 @@ for (const stalled of ['restart request', 'restart body', 'health request', 'hea
       delay: callback => callback(),
       fetch: request,
     });
-    const result = run('', update => updates.push(update));
+    const result = run({ onProgress: update => updates.push(update) });
     await new Promise(setImmediate);
     assert.ok(pending instanceof AbortSignal, 'the blocked fetch must share the restart deadline');
     clock = RESTART_WAIT_MS - 1;
@@ -250,5 +250,38 @@ test('an accepted coordinated restart that is later vetoed never recommends the 
     'Hash embeddings were saved. Fully quit',
   ]) {
     assert.equal(appSource.includes(unsafe), false, `manual restart fallback survived: ${unsafe}`);
+  }
+});
+
+test('update restarts require the version accepted by the local daemon on a new boot', async t => {
+  for (const [name, target, current, ok] of [
+    ['rolled back', 'v12.0.0', '12.0.0-beta.4', false],
+    ['missing target', undefined, '12.0.0', false],
+    ['no version from health', 'v12.0.0', undefined, false],
+    ['verified offline', 'v12.0.0', '12.0.0', true],
+  ]) {
+    await t.test(name, async () => {
+      let posts = 0;
+      let clock = 0;
+      const run = restartFlow({
+        restart: async () => {
+          posts++;
+          return { ok: true, boot_id: 'old', update_version: target };
+        },
+        now: () => clock,
+        startCountdown: () => {},
+        stopCountdown: () => {},
+        delay: callback => { clock += 500; callback(); },
+        fetch: async () => ({
+          ok: true,
+          json: async () => ({ boot_id: clock === 500 ? 'old' : 'new', sage: 'running', version: current }),
+        }),
+      });
+      const result = await run({ applyUpdate: true });
+      assert.equal(result.ok, ok);
+      if (!ok) assert.match(result.message, /update could not be verified/);
+      assert.equal(clock, 1000);
+      assert.equal(posts, 1);
+    });
   }
 });

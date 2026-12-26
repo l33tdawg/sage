@@ -43,3 +43,12 @@ func TestLookupTreatsZombieProcessAsGone(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestLookupTreatsFullyReapedProcessAsGone(t *testing.T) {
+	// launchd normally reaps the old updater before the helper's next poll.
+	// This is a different kernel result from a not-yet-reaped zombie.
+	command := exec.Command("/usr/bin/true")
+	require.NoError(t, command.Run())
+	_, err := Lookup(command.Process.Pid)
+	require.ErrorIs(t, err, ErrGone)
+}

@@ -5215,7 +5215,7 @@ function neutralizeCheckedRestartAdvice(data) {
     return { ...data, update_instructions: INSTALLED_RESTART_SAFETY_MESSAGE };
 }
 
-async function restartAndWaitForNewBoot(expectedVersion = '', onProgress = null) {
+async function restartAndWaitForNewBoot({ applyUpdate = false, onProgress = null } = {}) {
     const reportProgress = progress => {
         if (typeof onProgress !== 'function') return;
         try { onProgress(progress); } catch (_) {}
@@ -5249,6 +5249,9 @@ async function restartAndWaitForNewBoot(expectedVersion = '', onProgress = null)
         // The process that accepted POST /restart is the process we must observe
         // leaving. A health preflight can race with some other restart (A health,
         // B accepts POST); using A would incorrectly accept still-running B.
+        // Only the accepting daemon probed the executable it is about to
+        // start. Release listings may be stale or unavailable when offline.
+        const updateVersion = typeof restart.update_version === 'string' ? restart.update_version.trim() : '';
         const previousBootID = restartBaselineBootID(restart);
         if (!previousBootID) {
             return { ok: false, message: RESTART_SAFETY_RECHECK_MESSAGE };
@@ -5267,7 +5270,10 @@ async function restartAndWaitForNewBoot(expectedVersion = '', onProgress = null)
                     listenerReachable = true;
                     const health = await response.json();
                     if (expired()) break;
-                    if (requestedRestartIsReady(previousBootID, health, expectedVersion)) {
+                    if (requestedRestartIsReady(previousBootID, health)) {
+                        if (applyUpdate && (!updateVersion || !requestedRestartIsReady(previousBootID, health, updateVersion))) {
+                            return { ok: false, message: 'SAGE restarted, but the update could not be verified. Check the running version in Settings before trying again.' };
+                        }
                         return { ok: true, health };
                     }
                 }
@@ -5451,12 +5457,9 @@ function SoftwareUpdate() {
 		setError(null);
 		setRestartProgress({ phase: 'requesting', remainingMs: RESTART_WAIT_MS });
 		try {
-			const result = await restartAndWaitForNewBoot(
-				updateInfo?.disk_version || updateInfo?.latest_version || '',
-				setRestartProgress,
-			);
+			const result = await restartAndWaitForNewBoot({ applyUpdate: true, onProgress: setRestartProgress });
 			if (result.ok) {
-				try { sessionStorage.setItem('sage-update-restarted', result.health?.version || 'updated'); } catch (_) {}
+				try { sessionStorage.setItem('sage-update-restarted', result.health.version); } catch (_) {}
 				window.location.reload();
 				return;
 			}

@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 // Serve only local dashboard assets and synthetic API responses. Never call
 // the installed node, release service, updater or restart endpoint.
 async function updateFixture(page, release = {}) {
-  const info = {
+  const info = release.error ? release : {
     current_version: "12.0.0-beta.17",
     latest_version: "12.0.0",
     update_available: true,
@@ -119,6 +119,71 @@ test("update banner tracks the install through progress, failure, retry and rest
   await expect(panel.getByRole("button", { name: "Restart to Apply" })).toBeEnabled();
   expect(fixture.posts).toHaveLength(2);
 });
+
+// A completed install survives a failed release check. Use the version the
+// local daemon accepted for this restart, even when GitHub is unreachable.
+async function installedOffline(page, { updateVersion, runningVersion, refuseFirst = false }) {
+  const oldVersion = "12.0.0-beta.17";
+  const fixture = await updateFixture(page, { current_version: oldVersion, error: "could not reach GitHub: offline" });
+  fixture.status = { in_progress: false, state: {
+    step: "complete", status: "done", message: "Update installed — restart SAGE to apply",
+  } };
+  let restarted = false;
+  const requests = [];
+  await page.route("**/v1/dashboard/settings/update/restart", route => {
+    requests.push(route.request().method());
+    if (refuseFirst && requests.length === 1)
+      return route.fulfill({ status: 503, json: {
+        error: "SAGE could not start the external update recovery helper; restart was not requested",
+      } });
+    restarted = true;
+    fixture.status = { in_progress: false, state: {} };
+    return route.fulfill({ status: 202, json: {
+      ok: true, status: "draining", boot_id: "original", update_version: updateVersion,
+    } });
+  });
+  await page.route("**/v1/dashboard/health", route => route.fulfill({ json: {
+    sage: "running", boot_id: restarted ? "replacement" : "original",
+    version: restarted ? runningVersion : oldVersion,
+  } }));
+  await page.getByRole("button", { name: "Settings - node configuration" }).click();
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const section = page.locator(".update-section");
+  await expect(section.getByRole("alert")).toContainText("could not reach GitHub");
+  const restart = section.getByRole("button", { name: "Restart to Apply" });
+  await restart.click();
+  return { restart, requests, alert: section.getByRole("alert"), installs: fixture.posts };
+}
+
+for (const [scenario, updateVersion, runningVersion] of [
+  ["a restart with no target version", undefined, "12.0.0"],
+  ["a rollback to the previous version", "12.0.0", "12.0.0-beta.17"],
+]) {
+  test("offline update does not claim success after " + scenario, async ({ page }) => {
+    const { alert, requests, installs } = await installedOffline(page, { updateVersion, runningVersion });
+    await expect(alert).toContainText("SAGE restarted, but the update could not be verified.");
+    await expect(page.locator(".toast-container").filter({ hasText: "restarted cleanly" })).toHaveCount(0);
+    expect(requests).toEqual(["POST"]);
+    expect(installs).toEqual([]);
+  });
+}
+
+for (const refuseFirst of [false, true]) {
+  test("offline update verifies the new boot" + (refuseFirst ? " after explicit retry" : ""), async ({ page }) => {
+    const { restart, alert, requests, installs } = await installedOffline(page, {
+      updateVersion: "12.0.0", runningVersion: "12.0.0", refuseFirst,
+    });
+    if (refuseFirst) {
+      await expect(alert).toContainText("recovery helper; restart was not requested");
+      await expect(restart).toBeEnabled();
+      expect(requests).toEqual(["POST"]);
+      await restart.click();
+    }
+    await expect(page.locator(".toast-container")).toContainText("SAGE 12.0.0 restarted cleanly.");
+    expect(requests).toEqual(refuseFirst ? ["POST", "POST"] : ["POST"]);
+    expect(installs).toEqual([]);
+  });
+}
 
 test("a lost install acknowledgement recovers progress without a second POST", async ({ page }) => {
   await page.clock.install();
