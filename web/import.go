@@ -2,7 +2,6 @@ package web
 
 import (
 	"archive/zip"
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -12,9 +11,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -615,51 +617,63 @@ type chatGPTContent struct {
 	Parts       []interface{} `json:"parts"`
 }
 
+var chatGPTPart = regexp.MustCompile("(?i)^conversations(?:[-_]?[0-9]+)?[.]json$")
+
 func parseChatGPTZip(data []byte) ([]*memory.MemoryRecord, []string, error) {
+	return parseChatGPTZipLimited(data, maxImportSize)
+}
+
+func parseChatGPTZipLimited(data []byte, remaining int64) ([]*memory.MemoryRecord, []string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid zip: %w", err)
 	}
 
-	// Look for conversations.json (case-insensitive)
+	// Split exports can include unrelated profile and settings JSON. Only
+	// try arbitrary JSON filenames for older archives without a named part.
+	named := slices.ContainsFunc(zr.File, func(f *zip.File) bool {
+		return !f.FileInfo().IsDir() && chatGPTPart.MatchString(path.Base(f.Name))
+	})
+	var records []*memory.MemoryRecord
+	var notes []string
+	tooLarge := fmt.Errorf("uncompressed conversation files exceed the %d MB import limit", maxImportSize>>20)
 	for _, f := range zr.File {
-		base := f.Name
-		if idx := strings.LastIndex(base, "/"); idx >= 0 {
-			base = base[idx+1:]
+		if f.FileInfo().IsDir() || !strings.EqualFold(path.Ext(f.Name), ".json") ||
+			(named && !chatGPTPart.MatchString(path.Base(f.Name))) {
+			continue
 		}
-		if strings.EqualFold(base, "conversations.json") {
-			rc, err := f.Open()
-			if err != nil {
-				return nil, nil, fmt.Errorf("open conversations.json: %w", err)
-			}
-			defer rc.Close()
-			jsonData, err := io.ReadAll(rc)
-			if err != nil {
-				return nil, nil, fmt.Errorf("read conversations.json: %w", err)
-			}
-			return parseChatGPTJSON(jsonData)
+		// Limit actual decompression as well as the advertised size. A broken
+		// or oversized part must never yield a confirmable partial import.
+		if f.UncompressedSize64 > uint64(remaining) {
+			return nil, nil, tooLarge
 		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, nil, fmt.Errorf("open conversation file: %w", err)
+		}
+		jsonData, err := io.ReadAll(io.LimitReader(rc, remaining+1))
+		_ = rc.Close()
+		if err != nil {
+			return nil, nil, fmt.Errorf("read conversation file: %w", err)
+		}
+		remaining -= int64(len(jsonData))
+		if remaining < 0 {
+			return nil, nil, tooLarge
+		}
+		part, warnings, err := parseChatGPTJSON(jsonData)
+		if !named && (err != nil || len(part) == 0) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		records = append(records, part...)
+		notes = append(notes, warnings...)
 	}
-
-	// Fallback: try any .json file in the zip
-	for _, f := range zr.File {
-		if strings.HasSuffix(strings.ToLower(f.Name), ".json") {
-			rc, err := f.Open()
-			if err != nil {
-				continue
-			}
-			jsonData, readErr := io.ReadAll(rc)
-			rc.Close()
-			if readErr != nil {
-				continue
-			}
-			recs, errs, parseErr := parseChatGPTJSON(jsonData)
-			if parseErr == nil && len(recs) > 0 {
-				return recs, errs, nil
-			}
-		}
+	if !named && len(records) == 0 {
+		return nil, nil, fmt.Errorf("no conversations.json found in zip")
 	}
-	return nil, nil, fmt.Errorf("no conversations.json found in zip")
+	return records, notes, nil
 }
 
 func parseChatGPTJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
@@ -668,6 +682,9 @@ func parseChatGPTJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 		return nil, nil, fmt.Errorf("invalid ChatGPT JSON: %w", err)
 	}
 
+	if convos == nil {
+		return nil, nil, fmt.Errorf("invalid ChatGPT JSON: expected an array of conversations")
+	}
 	records := make([]*memory.MemoryRecord, 0, len(convos))
 	var errors []string
 
@@ -683,7 +700,7 @@ func parseChatGPTJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 			continue
 		}
 
-		content := formatConversation(conv.Title, messages)
+		content := formatConversation(conv.Title, messages, &errors)
 		createdAt := time.Unix(int64(conv.CreateTime), 0)
 		if conv.CreateTime == 0 {
 			createdAt = time.Now()
@@ -705,38 +722,35 @@ func walkChatGPTTree(conv chatGPTConversation) []conversationTurn {
 		return nil
 	}
 
-	// Find root node (no parent)
-	var rootID string
-	for id, node := range conv.Mapping {
-		if node.Parent == nil {
-			rootID = id
-			break
-		}
-	}
-	if rootID == "" {
-		// Fallback: find node whose parent doesn't exist in mapping
+	// An export with edits or regenerated responses describes the selected
+	// conversation by its current node, not by the order of siblings.
+	current := conv.CurrentNode
+	active := current != ""
+	if !active {
+		// Preserve legacy exports without a selection or with a missing root.
+		var orphan string
 		for id, node := range conv.Mapping {
-			if node.Parent != nil {
-				if _, exists := conv.Mapping[*node.Parent]; !exists {
-					rootID = id
-					break
+			if node.Parent == nil {
+				if current == "" || id < current {
+					current = id
 				}
+			} else if _, ok := conv.Mapping[*node.Parent]; !ok && (orphan == "" || id < orphan) {
+				orphan = id
 			}
 		}
+		if current == "" {
+			current = orphan
+		}
 	}
-
-	// Walk from root to current_node (or deepest child)
 	var turns []conversationTurn
 	visited := make(map[string]bool)
-	current := rootID
-
-	for current != "" && !visited[current] {
-		visited[current] = true
+	for current != "" {
 		node, ok := conv.Mapping[current]
-		if !ok {
-			break
+		if !ok || visited[current] {
+			// Never switch to a discarded branch for a damaged selection.
+			return nil
 		}
-
+		visited[current] = true
 		if node.Message != nil {
 			role := node.Message.Author.Role
 			if role == "user" || role == "assistant" {
@@ -747,14 +761,20 @@ func walkChatGPTTree(conv chatGPTConversation) []conversationTurn {
 			}
 		}
 
-		// Follow first child (main branch)
-		if len(node.Children) > 0 {
+		if active {
+			if node.Parent == nil {
+				break
+			}
+			current = *node.Parent
+		} else if len(node.Children) > 0 {
 			current = node.Children[0]
 		} else {
 			break
 		}
 	}
-
+	if active {
+		slices.Reverse(turns)
+	}
 	return turns
 }
 
@@ -773,7 +793,38 @@ func extractParts(parts []interface{}) string {
 	return strings.Join(texts, "\n")
 }
 
-func formatConversation(title string, turns []conversationTurn) string {
+// A partial UTF-8 sequence is rewritten during JSON transport. Cut only at
+// rune boundaries so the displayed bytes still match the record's content hash.
+func importPrefix(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
+}
+
+func importChatTitle(first string) string {
+	if len(first) > 60 {
+		return importPrefix(first, 57) + "..."
+	}
+	return first
+}
+
+// Preview samples show at most 120 characters from the first ten records.
+// Report loss even if the shortening itself lies outside those samples.
+func limitImportContent(content string, omittedTurns bool, notes *[]string) string {
+	if omittedTurns || len(content) > maxMemoryContent {
+		const note = "Some entries were shortened to fit the 2,000-byte memory limit. Only the shortened text will be imported."
+		if len(*notes) == 0 || (*notes)[0] != note {
+			*notes = append([]string{note}, (*notes)...)
+		}
+	}
+	return importPrefix(content, maxMemoryContent)
+}
+
+func formatConversation(title string, turns []conversationTurn, notes *[]string) string {
 	var sb strings.Builder
 	sb.WriteString("[" + title + "]\n")
 
@@ -818,11 +869,7 @@ func formatConversation(title string, turns []conversationTurn) string {
 		}
 	}
 
-	result := sb.String()
-	if len(result) > maxMemoryContent {
-		result = result[:maxMemoryContent]
-	}
-	return result
+	return limitImportContent(sb.String(), firstFewEnd != 0, notes)
 }
 
 // ---- Gemini parser ----
@@ -903,9 +950,7 @@ func parseGeminiJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 			createdAt = time.Now()
 		}
 
-		if len(content) > maxMemoryContent {
-			content = content[:maxMemoryContent]
-		}
+		content = limitImportContent(content, false, &errors)
 
 		records = append(records, makeRecord(content, "gemini-history", 0.80, createdAt))
 	}
@@ -988,7 +1033,7 @@ func parseClaudeJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 			continue
 		}
 
-		content := formatConversation(title, turns)
+		content := formatConversation(title, turns, &errors)
 
 		createdAt, err := time.Parse(time.RFC3339, conv.CreatedAt)
 		if err != nil {
@@ -1019,29 +1064,15 @@ func parseOpenAIMessagesJSON(data []byte) ([]*memory.MemoryRecord, []string, err
 	for i, msgs := range conversations {
 		var turns []conversationTurn
 		for _, msg := range msgs {
-			role, _ := msg["role"].(string)
-			content := extractMessageContent(msg)
-			if content == "" || role == "system" || role == "tool" {
-				continue
-			}
-			turns = append(turns, conversationTurn{Role: role, Content: content})
+			turns = appendChatTurn(turns, msg)
 		}
 		if len(turns) == 0 {
 			errors = append(errors, fmt.Sprintf("conversation %d: no user/assistant messages", i+1))
 			continue
 		}
 
-		title := fmt.Sprintf("Conversation %d", i+1)
-		// Try to extract a title from the first user message
-		if len(turns) > 0 {
-			first := turns[0].Content
-			if len(first) > 60 {
-				first = first[:57] + "..."
-			}
-			title = first
-		}
-
-		content := formatConversation(title, turns)
+		title := importChatTitle(turns[0].Content)
+		content := formatConversation(title, turns, &errors)
 
 		// Try to extract timestamp
 		createdAt := time.Now()
@@ -1147,6 +1178,12 @@ func extractMessageContent(msg map[string]any) string {
 		var parts []string
 		for _, block := range arr {
 			if m, ok := block.(map[string]any); ok {
+				// A Claude Code turn can carry both a tool result and a
+				// user follow-up. Exclude the tool block, not the whole turn.
+				switch m["type"] {
+				case "tool_result", "tool_use", "thinking", "redacted_thinking":
+					continue
+				}
 				if t, ok := m["text"].(string); ok && t != "" {
 					parts = append(parts, t)
 				}
@@ -1171,9 +1208,12 @@ func parseJSONLWithTasks(data []byte, taskIDs map[int]string) ([]*memory.MemoryR
 		return records, "sage-backup", notes, err
 	}
 
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024) // 1MB line buffer
-
+	// Walk the already bounded upload directly. A large tool-result line
+	// must not stop processing of all later sessions or conversations.
+	var records []*memory.MemoryRecord
+	var notes []string
+	var plain []conversationTurn
+	var wrapped bool
 	type sessionEntry struct {
 		Role      string
 		Content   string
@@ -1182,32 +1222,53 @@ func parseJSONLWithTasks(data []byte, taskIDs map[int]string) ([]*memory.MemoryR
 
 	sessions := make(map[string][]sessionEntry)
 	var sessionOrder []string
-	isFinetuning := false
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	lineNum := 0
+	for raw := range bytes.Lines(data) {
+		lineNum++
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 {
 			continue
 		}
-
 		var obj map[string]any
-		if json.Unmarshal([]byte(line), &obj) != nil {
+		if json.Unmarshal(line, &obj) != nil || obj == nil {
+			return nil, "", nil, fmt.Errorf("cannot read JSONL record on line %d", lineNum)
+		}
+
+		_, hasID := obj["memory_id"]
+		_, hasDomain := obj["domain_tag"]
+		if (hasID && hasDomain) || obj["record_type"] == "sage_backup_manifest" {
+			return nil, "", nil, fmt.Errorf("mixed JSONL formats; keep SAGE backups in a separate file")
+		}
+		// A messages wrapper is one conversation per line. Plain role/content
+		// lines are successive turns in a single conversation.
+		if value, ok := obj["messages"]; ok {
+			msgs, ok := value.([]any)
+			if !ok {
+				return nil, "", nil, fmt.Errorf("expected a messages array on JSONL line %d", lineNum)
+			}
+			wrapped = true
+			var turns []conversationTurn
+			for _, item := range msgs {
+				msg, ok := item.(map[string]any)
+				if !ok {
+					return nil, "", nil, fmt.Errorf("invalid message on JSONL line %d", lineNum)
+				}
+				turns = appendChatTurn(turns, msg)
+			}
+			if len(turns) > 0 {
+				records = append(records, jsonlRecord(turns, "chat-import", time.Now(), &notes))
+			}
 			continue
 		}
-
-		// Check for JSONL fine-tuning format: {"messages": [...]}
-		if _, hasMessages := obj["messages"]; hasMessages {
-			isFinetuning = true
-			continue // will handle below
+		if _, hasRole := obj["role"]; hasRole {
+			if _, hasContent := obj["content"]; hasContent {
+				plain = appendChatTurn(plain, obj)
+				continue
+			}
 		}
-
 		sessionID, _ := obj["sessionId"].(string)
 		if sessionID == "" {
 			sessionID = "default"
-		}
-
-		if _, seen := sessions[sessionID]; !seen {
-			sessionOrder = append(sessionOrder, sessionID)
 		}
 
 		msgType, _ := obj["type"].(string)
@@ -1222,22 +1283,13 @@ func parseJSONLWithTasks(data []byte, taskIDs map[int]string) ([]*memory.MemoryR
 		role, _ := msgObj["role"].(string)
 		content := extractMessageContent(msgObj)
 
-		// Skip tool results and empty messages
 		if content == "" || msgType == "" {
 			continue
 		}
-		if role == "user" {
-			// Check if this is a tool_result (not a real user message)
-			if c, ok := msgObj["content"].([]any); ok && len(c) > 0 {
-				if m, ok := c[0].(map[string]any); ok {
-					if m["type"] == "tool_result" {
-						continue
-					}
-				}
-			}
-		}
-
 		if role == "user" || role == "assistant" {
+			if _, seen := sessions[sessionID]; !seen {
+				sessionOrder = append(sessionOrder, sessionID)
+			}
 			sessions[sessionID] = append(sessions[sessionID], sessionEntry{
 				Role:      role,
 				Content:   content,
@@ -1246,13 +1298,15 @@ func parseJSONLWithTasks(data []byte, taskIDs map[int]string) ([]*memory.MemoryR
 		}
 	}
 
-	// If this is fine-tuning JSONL, re-parse as OpenAI messages format
-	if isFinetuning {
-		return parseFinetuningJSONL(data)
+	if wrapped || len(plain) > 0 {
+		if len(sessions) > 0 || (wrapped && len(plain) > 0) {
+			return nil, "", nil, fmt.Errorf("mixed JSONL formats; choose a separate file for each format")
+		}
+		if len(plain) > 0 {
+			records = append(records, jsonlRecord(plain, "chat-import", time.Now(), &notes))
+		}
+		return records, "jsonl", notes, nil
 	}
-
-	records := make([]*memory.MemoryRecord, 0, len(sessionOrder))
-	var errors []string
 
 	for _, sid := range sessionOrder {
 		entries := sessions[sid]
@@ -1265,17 +1319,6 @@ func parseJSONLWithTasks(data []byte, taskIDs map[int]string) ([]*memory.MemoryR
 			turns = append(turns, conversationTurn{Role: e.Role, Content: e.Content})
 		}
 
-		title := "Claude Code Session"
-		if len(turns) > 0 {
-			first := turns[0].Content
-			if len(first) > 60 {
-				first = first[:57] + "..."
-			}
-			title = first
-		}
-
-		content := formatConversation(title, turns)
-
 		createdAt := time.Now()
 		if entries[0].Timestamp != "" {
 			if t, err := time.Parse(time.RFC3339, entries[0].Timestamp); err == nil {
@@ -1287,14 +1330,14 @@ func parseJSONLWithTasks(data []byte, taskIDs map[int]string) ([]*memory.MemoryR
 			}
 		}
 
-		records = append(records, makeRecord(content, "claude-code-history", 0.85, createdAt))
+		records = append(records, jsonlRecord(turns, "claude-code-history", createdAt, &notes))
 	}
 
 	if len(records) == 0 {
-		errors = append(errors, "no Claude Code sessions found in JSONL")
+		notes = append(notes, "no Claude Code sessions found in JSONL")
 	}
 
-	return records, "claude-code", errors, nil
+	return records, "claude-code", notes, nil
 }
 
 // ---- SAGE backup JSONL parser ----
@@ -1315,9 +1358,6 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 			return nil, nil, false, nil
 		}
 		if obj["record_type"] == "sage_backup_manifest" {
-			if _, hasVersion := obj["sage_backup_version"]; !hasVersion {
-				return nil, nil, false, nil
-			}
 			recognized = true
 			break
 		}
@@ -1339,7 +1379,7 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 	var records []*memory.MemoryRecord
 	var errors []string
 	lineNum := 0
-	deprecatedSkipped, syncedSkipped := 0, 0
+	deprecatedSkipped, syncedSkipped, blankSkipped := 0, 0, 0
 
 	for raw := range bytes.Lines(data) {
 		line := bytes.TrimSpace(raw)
@@ -1350,8 +1390,12 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 
 		var row struct {
 			memory.MemoryRecord
-			Origin json.RawMessage `json:"copy_origin"`
-			Copy   json.RawMessage `json:"synced_copy"`
+			// Distinguish an explicitly empty legacy field from a missing one.
+			Text    *string         `json:"content"`
+			Type    string          `json:"record_type"`
+			Version int             `json:"sage_backup_version"`
+			Origin  json.RawMessage `json:"copy_origin"`
+			Copy    json.RawMessage `json:"synced_copy"`
 		}
 		if err := json.Unmarshal(line, &row); err != nil {
 			return nil, nil, true, fmt.Errorf("cannot read SAGE backup record %d. Check the original file before restoring", lineNum)
@@ -1362,15 +1406,27 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 			syncedSkipped++
 			continue
 		}
-		rec := row.MemoryRecord
-		if rec.Content == "" {
+		if row.Type == "sage_backup_manifest" {
+			if lineNum != 1 || row.Version != 1 || row.Text != nil {
+				return nil, nil, true, fmt.Errorf("unsupported or misplaced SAGE backup manifest at record %d", lineNum)
+			}
 			continue
 		}
+		rec := row.MemoryRecord
 		// Forgetting a memory makes it audit-only. Older SAGE backups included
 		// those rows, so skip them here instead of silently making forgotten
 		// content recallable again under a new ID.
 		if rec.Status == memory.StatusDeprecated {
 			deprecatedSkipped++
+			continue
+		}
+
+		if row.Text == nil || strings.TrimSpace(rec.MemoryID) == "" || strings.TrimSpace(rec.DomainTag) == "" {
+			return nil, nil, true, fmt.Errorf("incomplete SAGE backup record %d. Check the original file before restoring", lineNum)
+		}
+		rec.Content = *row.Text
+		if strings.TrimSpace(rec.Content) == "" {
+			blankSkipped++
 			continue
 		}
 
@@ -1396,6 +1452,9 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 		records = append(records, &rec)
 	}
 
+	if blankSkipped > 0 {
+		errors = append(errors, fmt.Sprintf("Skipped %d blank backup record(s).", blankSkipped))
+	}
 	if syncedSkipped > 0 {
 		errors = append(errors, fmt.Sprintf("Synchronized copies kept in the file: %d. These belong to another network. To recover them, sync again with that network or restore the full node.", syncedSkipped))
 	}
@@ -1418,68 +1477,20 @@ func generateMemoryID() string {
 	return fmt.Sprintf("%x", b)
 }
 
-// parseFinetuningJSONL handles JSONL where each line is {"messages": [...]}.
-func parseFinetuningJSONL(data []byte) ([]*memory.MemoryRecord, string, []string, error) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
-
-	var records []*memory.MemoryRecord
-	var errors []string
-	idx := 0
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-
-		var obj map[string]json.RawMessage
-		if json.Unmarshal([]byte(line), &obj) != nil {
-			continue
-		}
-		msgRaw, ok := obj["messages"]
-		if !ok {
-			continue
-		}
-
-		var msgs []map[string]any
-		if json.Unmarshal(msgRaw, &msgs) != nil {
-			continue
-		}
-
-		idx++
-		var turns []conversationTurn
-		for _, msg := range msgs {
-			role, _ := msg["role"].(string)
-			content := extractMessageContent(msg)
-			if content == "" || role == "system" || role == "tool" {
-				continue
-			}
-			turns = append(turns, conversationTurn{Role: role, Content: content})
-		}
-
-		if len(turns) == 0 {
-			continue
-		}
-
-		title := fmt.Sprintf("Conversation %d", idx)
-		if len(turns) > 0 {
-			first := turns[0].Content
-			if len(first) > 60 {
-				first = first[:57] + "..."
-			}
-			title = first
-		}
-
-		content := formatConversation(title, turns)
-		records = append(records, makeRecord(content, "chat-import", 0.85, time.Now()))
+func appendChatTurn(turns []conversationTurn, msg map[string]any) []conversationTurn {
+	role, _ := msg["role"].(string)
+	if role == "" || role == "system" || role == "tool" {
+		return turns
 	}
-
-	if len(records) == 0 {
-		errors = append(errors, "no conversations found in JSONL")
+	if content := extractMessageContent(msg); content != "" {
+		turns = append(turns, conversationTurn{Role: role, Content: content})
 	}
+	return turns
+}
 
-	return records, "jsonl", errors, nil
+func jsonlRecord(turns []conversationTurn, domain string, createdAt time.Time, notes *[]string) *memory.MemoryRecord {
+	title := importChatTitle(turns[0].Content)
+	return makeRecord(formatConversation(title, turns, notes), domain, 0.85, createdAt)
 }
 
 // ---- Grok parser ----
@@ -1544,7 +1555,7 @@ func parseGrokJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 			}
 
 			for _, resp := range entry.Responses {
-				if resp.Response.Message == "" {
+				if resp.Response.Message == "" || resp.Response.Sender == "system" || resp.Response.Sender == "tool" {
 					continue
 				}
 				role := resp.Response.Sender
@@ -1568,12 +1579,7 @@ func parseGrokJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 			}
 
 			for _, msg := range entry.Messages {
-				role, _ := msg["role"].(string)
-				content := extractMessageContent(msg)
-				if content == "" || role == "system" {
-					continue
-				}
-				turns = append(turns, conversationTurn{Role: role, Content: content})
+				turns = appendChatTurn(turns, msg)
 			}
 
 			createdAt = time.Now()
@@ -1595,7 +1601,7 @@ func parseGrokJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 			continue
 		}
 
-		content := formatConversation(title, turns)
+		content := formatConversation(title, turns, &errors)
 		records = append(records, makeRecord(content, "grok-history", 0.85, createdAt))
 	}
 
@@ -1630,12 +1636,7 @@ func parseGeminiExtensionJSON(data []byte) ([]*memory.MemoryRecord, []string, er
 
 			var turns []conversationTurn
 			for _, msg := range chat.Messages {
-				role, _ := msg["role"].(string)
-				content, _ := msg["content"].(string)
-				if content == "" || role == "" {
-					continue
-				}
-				turns = append(turns, conversationTurn{Role: role, Content: content})
+				turns = appendChatTurn(turns, msg)
 			}
 
 			if len(turns) == 0 {
@@ -1643,7 +1644,7 @@ func parseGeminiExtensionJSON(data []byte) ([]*memory.MemoryRecord, []string, er
 				continue
 			}
 
-			content := formatConversation(title, turns)
+			content := formatConversation(title, turns, &errors)
 			records = append(records, makeRecord(content, "gemini-history", 0.85, time.Now()))
 		}
 
@@ -1663,17 +1664,13 @@ func parseGeminiExtensionJSON(data []byte) ([]*memory.MemoryRecord, []string, er
 
 		var turns []conversationTurn
 		for _, msg := range single.Messages {
-			role, _ := msg["role"].(string)
-			content, _ := msg["content"].(string)
-			if content == "" || role == "" {
-				continue
-			}
-			turns = append(turns, conversationTurn{Role: role, Content: content})
+			turns = appendChatTurn(turns, msg)
 		}
 
 		if len(turns) > 0 {
-			content := formatConversation(title, turns)
-			return []*memory.MemoryRecord{makeRecord(content, "gemini-history", 0.85, time.Now())}, nil, nil
+			var notes []string
+			content := formatConversation(title, turns, &notes)
+			return []*memory.MemoryRecord{makeRecord(content, "gemini-history", 0.85, time.Now())}, notes, nil
 		}
 	}
 
@@ -1703,9 +1700,7 @@ func parseGenericJSON(data []byte) ([]*memory.MemoryRecord, []string, error) {
 		if text == "" {
 			continue
 		}
-		if len(text) > maxMemoryContent {
-			text = text[:maxMemoryContent]
-		}
+		text = limitImportContent(text, false, &errors)
 
 		createdAt := time.Now()
 		for _, key := range []string{"time", "created_at", "timestamp", "date", "updated_at"} {
@@ -1807,24 +1802,15 @@ func detectAndParseJSON(data []byte) ([]*memory.MemoryRecord, string, []string, 
 		return recs, "claude", errs, err
 	}
 
-	// Check for OpenAI messages format: array of {"role":"...","content":"..."}
-	if _, hasRole := peek["role"]; hasRole {
-		if _, hasContent := peek["content"]; hasContent {
-			if recs, errs, err := parseOpenAIMessagesJSON(data); err == nil && len(recs) > 0 {
-				return recs, "openai-messages", errs, nil
-			}
-		}
+	// A recognized chat containing only system/tool turns is empty.
+	// Do not retry it as generic content and reintroduce those turns.
+	_, hasRole := peek["role"]
+	_, hasMessages := peek["messages"]
+	if hasRole || hasMessages {
+		recs, errs, err := parseOpenAIMessagesJSON(data)
+		return recs, "openai-messages", errs, err
 	}
-
-	// Check for array of conversations with "messages" key (extensions, tools)
-	if _, hasMessages := peek["messages"]; hasMessages {
-		if recs, errs, err := parseOpenAIMessagesJSON(data); err == nil && len(recs) > 0 {
-			return recs, "openai-messages", errs, nil
-		}
-	}
-
-	// Fallback: try OpenAI messages format on the full data (catches nested wrappers)
-	if recs, errs, err := parseOpenAIMessagesJSON(data); err == nil && len(recs) > 0 {
+	if recs, errs, err := parseOpenAIMessagesJSON(data); err == nil {
 		return recs, "openai-messages", errs, nil
 	}
 
@@ -1848,13 +1834,16 @@ func parseMarkdownImport(text string) ([]*memory.MemoryRecord, []string) {
 	var records []*memory.MemoryRecord
 	var errors []string
 
-	scanner := bufio.NewScanner(strings.NewReader(text))
 	var current strings.Builder
 	var currentHeading string
+	var tooShort int
 
 	flush := func() {
 		content := strings.TrimSpace(current.String())
 		if len(content) < minChunkLen {
+			if content != "" {
+				tooShort++
+			}
 			current.Reset()
 			return
 		}
@@ -1869,8 +1858,8 @@ func parseMarkdownImport(text string) ([]*memory.MemoryRecord, []string) {
 		current.Reset()
 	}
 
-	for scanner.Scan() {
-		line := scanner.Text()
+	for raw := range strings.Lines(text) {
+		line := strings.TrimSuffix(strings.TrimSuffix(raw, "\n"), "\r")
 		if strings.HasPrefix(line, "## ") {
 			flush()
 			currentHeading = strings.TrimPrefix(line, "## ")
@@ -1888,7 +1877,9 @@ func parseMarkdownImport(text string) ([]*memory.MemoryRecord, []string) {
 	records = mergeSmallRecords(records)
 
 	if len(records) == 0 {
-		errors = append(errors, "no sections with enough content found (minimum 20 characters per section)")
+		errors = append(errors, "no sections with enough content found (minimum 20 bytes per section)")
+	} else if tooShort > 0 {
+		errors = append(errors, fmt.Sprintf("Sections skipped because they contained less than %d bytes of text: %d.", minChunkLen, tooShort))
 	}
 
 	return records, errors
@@ -1937,6 +1928,7 @@ func chunkContent(content string) []string {
 
 // splitAtSentences splits text at sentence boundaries (. ! ?) to stay under maxLen.
 func splitAtSentences(text string, maxLen int) []string {
+	maxLen = max(maxLen, utf8.UTFMax) // Always leave room for at least one rune.
 	var chunks []string
 	for len(text) > maxLen {
 		// Find the last sentence boundary before maxLen
@@ -1947,10 +1939,13 @@ func splitAtSentences(text string, maxLen int) []string {
 				break
 			}
 		}
+		cutPoint = len(importPrefix(text, cutPoint))
 		chunks = append(chunks, strings.TrimSpace(text[:cutPoint]))
 		text = strings.TrimSpace(text[cutPoint:])
 	}
-	if len(text) >= minChunkLen {
+	// The section already met the minimum. A short final fragment still
+	// belongs to it, particularly when a rune straddled the byte limit.
+	if text != "" {
 		chunks = append(chunks, text)
 	}
 	return chunks

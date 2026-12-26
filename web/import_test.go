@@ -726,7 +726,9 @@ func TestImport_FormatConversation_AllTurnsFit(t *testing.T) {
 		{Role: "assistant", Content: "Hi there"},
 	}
 
-	result := formatConversation("My Chat", turns)
+	var notes []string
+	result := formatConversation("My Chat", turns, &notes)
+	assert.Empty(t, notes)
 	assert.Contains(t, result, "[My Chat]")
 	assert.Contains(t, result, "user: Hello")
 	assert.Contains(t, result, "assistant: Hi there")
@@ -747,7 +749,10 @@ func TestImport_FormatConversation_Truncation(t *testing.T) {
 		})
 	}
 
-	result := formatConversation("Long Chat", turns)
+	var notes []string
+	result := formatConversation("Long Chat", turns, &notes)
+	require.Len(t, notes, 1)
+	assert.Contains(t, notes[0], "shortened")
 	assert.LessOrEqual(t, len(result), maxMemoryContent)
 	assert.Contains(t, result, "[...truncated...]")
 	assert.Contains(t, result, "[Long Chat]")
@@ -758,7 +763,9 @@ func TestImport_FormatConversation_SingleTurn(t *testing.T) {
 		{Role: "user", Content: "Solo message"},
 	}
 
-	result := formatConversation("Solo", turns)
+	var notes []string
+	result := formatConversation("Solo", turns, &notes)
+	assert.Empty(t, notes)
 	assert.Equal(t, "[Solo]\nuser: Solo message\n", result)
 }
 
