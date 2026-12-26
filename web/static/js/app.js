@@ -4,8 +4,8 @@ import { AccessGuide, classifications } from "./access-guide.js";
 import { CleanupPreview, CleanupResult, validatePreview } from './cleanup-preview.js?v=1';
 import {
     ImportReview, RestoreSummary, ImportReceipt,
-    reviewable, importProgress, importReceipt, importFileError,
-} from './import-review.js?v=4';
+    reviewable, importProgress, importReceipt, importFileError, importPageStart,
+} from './import-review.js?v=5';
 import { matchesRecoveryPage } from './historical-repair.js?v=1';
 import { RecallSettings } from './recall-settings.js?v=1';
 import { NodeHealth } from './node-health.js?v=1';
@@ -7856,7 +7856,7 @@ function ImportNotes({ notes }) {
     return html`<details open>
         <summary>Review notes (${notes.length})</summary>
         <div class="import-review-notes" role="region" aria-label="Review notes" tabIndex="0">
-            ${notes.slice(0, limit).map(note => html`<p>${note}</p>`)}
+            ${notes.slice(0, limit).map((note, i) => html`<p ref=${importPageStart(i, limit, 10)}>${note}</p>`)}
             ${notes.length > limit && html`<button tabIndex="0" class="btn" onClick=${() => show(limit + 10)}>Show more notes</button>`}
         </div>
     </details>`;
@@ -7907,6 +7907,14 @@ function ImportPage({ sse }) {
             reveal();
         }
 
+        // WebKit skips scrollable samples by default. Short samples should
+        // still let Tab go directly to Confirm.
+        const samples = card.querySelector('.import-preview-samples');
+        const syncSamples = () => {
+            if (samples) samples.tabIndex = samples.scrollHeight > samples.clientHeight ? 0 : -1;
+        };
+        syncSamples();
+
         // Reflow can hide a focused action without moving keyboard focus.
         // Respect scrolling away, then resume following on the next Tab.
         let width = page.clientWidth;
@@ -7916,6 +7924,7 @@ function ImportPage({ sse }) {
         const resized = () => page.clientWidth !== width || page.clientHeight !== height;
         const onFocus = () => { follow = true; };
         const observer = new ResizeObserver(() => {
+            syncSamples();
             if (!resized()) return;
             width = page.clientWidth;
             height = page.clientHeight;
@@ -7935,6 +7944,7 @@ function ImportPage({ sse }) {
                 follow = rect.bottom > bounds.top && rect.top < bounds.bottom;
             }
         };
+        if (samples) observer.observe(samples);
         observer.observe(page);
         card.addEventListener('focusin', onFocus);
         page.addEventListener('scroll', onScroll);
@@ -8179,7 +8189,7 @@ function ImportPage({ sse }) {
                     ${preview.source === 'sage-backup' && html`<${RestoreSummary} review=${preview} />`}
                     <${ImportNotes} notes=${preview.errors} />
                     ${preview.previews && preview.previews.length > 0 && html`
-                        <div class="import-preview-samples">
+                        <div class="import-preview-samples" role="region" aria-label="Memory samples">
                             ${preview.previews.map((p, i) => html`
                                 <div class="import-preview-sample">
                                     <span class="import-preview-num">${i + 1}</span>

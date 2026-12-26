@@ -2692,7 +2692,7 @@ body {
     padding: 4px;
 }
 /* Leave the entire focus outline inside the scroller after zoom or resize. */
-.import-page :is(button, summary, [tabindex="0"]) {
+.import-page :is(button, summary, [tabindex="0"], .import-review-notes p, .mi-task-ids > div) {
     scroll-margin-block: 8px;
 }
 .import-preview-actions {

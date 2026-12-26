@@ -209,6 +209,18 @@ function RestoredObservation({ link, sse, trigger }) {
     }
   </div>`;
 }
+
+// The More button moves below the scroller or disappears. A stable ref
+// focuses the first added item once, not on subsequent progress renders.
+function revealImportItem(item) {
+  if (!item) return;
+  item.tabIndex = -1;
+  item.focus();
+}
+export function importPageStart(index, limit, size) {
+  return index > 0 && index === limit - size ? revealImportItem : null;
+}
+
 function TaskReceipt({ result, sse }) {
   const links = result.task_restores;
   const [limit, show] = useState(20);
@@ -254,7 +266,7 @@ function TaskReceipt({ result, sse }) {
     <p>Copy any pairs you need before closing this receipt.</p>
     ${links.slice(0, limit).map(
       (link, i) =>
-        html`<div key=${link.observation_id}>
+        html`<div key=${link.observation_id} ref=${importPageStart(i, limit, 20)}>
           <dl>
             <dt>Task in file</dt>
             <dd>${link.file_id || "ID unavailable"}</dd>
@@ -557,7 +569,8 @@ export function ImportReview({ sse, close, legacy }) {
         issues?.length > 0 &&
         html`<details open>
           <summary>Review notes (${issues.length})</summary>
-          ${issues.slice(0, limit).map((i) => html`<p>${i}</p>`)}${issues.length > limit && html`<button onClick=${() => show(limit + 50)}>Show more notes</button>`}
+          ${issues.slice(0, limit).map((note, i) => html`<p ref=${importPageStart(i, limit, 50)}>${note}</p>`)}
+          ${issues.length > limit && html`<button tabIndex="0" onClick=${() => show(limit + 50)}>Show more notes</button>`}
         </details>`
       }
     </div>

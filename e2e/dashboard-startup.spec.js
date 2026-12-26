@@ -304,6 +304,75 @@ test("Home import shows why a batch stopped before earlier review notes", async 
   expect(await notes.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
+for (const width of [720, 390]) {
+  test(`Home import reads paged notes, samples and restored task IDs by keyboard at ${width}px`, async ({ page }) => {
+    const { scan, button } = await homeImport(page);
+    await page.setViewportSize({ width, height: 520 });
+    const errors = Array.from({ length: 22 }, (_, i) => `Skipped item ${i + 1}: the record was empty.`);
+    const previews = Array.from({ length: 10 }, (_, i) => ({
+      domain: "work", content: "Sample " + (i + 1) + ": " + "A longer memory. ".repeat(6),
+    }));
+    const tasks = Array.from({ length: 21 }, (_, i) => ({
+      file_id: "task-" + (i + 1), observation_id: String(i + 1).padStart(32, "0"), content_hash: "c".repeat(64),
+    }));
+    const shared = { source: "sage-backup", progress_id: "this-file", errors };
+    await page.route("**/import/preview", route => route.fulfill({ json: {
+      ...shared, import_id: "one-use", total: 21, previews,
+      restore: { facts: 0, inferences: 0, observations: 21, tasks_as_observations: 21 },
+    } }));
+    await page.route("**/import/confirm", route => route.fulfill({ json: {
+      ...shared, imported: 21, skipped: 0, task_restores: tasks,
+      outcomes: { local: 21, committed: 0, proposed: 0, other: 0, rejected: 0, unknown: 0 },
+    } }));
+    await scan("backup.jsonl");
+
+    const tab = () => page.keyboard.press("Tab");
+    const enter = () => page.keyboard.press("Enter");
+    const readNotes = async () => {
+      const notes = page.getByRole("region", { name: "Review notes" });
+      await tab(); // Disclosure
+      await tab();
+      await expect(notes).toBeFocused();
+      for (const start of [10, 20]) {
+        await tab();
+        await expect(button("Show more notes")).toBeFocused();
+        await enter();
+        const firstNew = notes.locator("p").nth(start);
+        await expect(firstNew).toBeFocused();
+        await expect(firstNew).toBeInViewport({ ratio: 1 });
+      }
+      await tab();
+      // WebKit may also stop on the scroll region when leaving its last child.
+      if (await notes.evaluate(el => el === document.activeElement)) await tab();
+    };
+
+    await readNotes();
+    const samples = page.getByRole("region", { name: "Memory samples" });
+    await expect(samples).toBeFocused();
+    const last = samples.getByText(/^Sample 10:/);
+    await expect(last).not.toBeInViewport();
+    await page.keyboard.press("End");
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await tab();
+    await expect(button("Confirm Import (21)")).toBeFocused();
+    await enter();
+    await expect(page.getByRole("region", { name: "Import results" })).toBeFocused();
+    await tab();
+    await expect(page.locator(".mi-task-ids summary")).toBeFocused();
+    await enter();
+    await button("Check restored memory 20").press("Tab");
+    await expect(button("Show more task IDs")).toBeFocused();
+    await enter();
+    const next = page.getByText("task-21", { exact: true });
+    await expect(page.locator(".mi-task-ids :focus")).toContainText("task-21");
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await tab();
+    await expect(button("Check restored memory 21")).toBeFocused();
+    await readNotes();
+    await expect(button("View in Brain")).toBeFocused();
+  });
+}
+
 test("Home import brings document guidance into view and respects later focus changes", async ({ page }) => {
   const { scan, button } = await homeImport(page);
   await page.setViewportSize({ width: 390, height: 520 });

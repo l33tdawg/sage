@@ -7375,6 +7375,41 @@ async function importPanel(page) {
   };
   return { panel, trigger, upload, send };
 }
+for (const width of [720, 390]) {
+  test(`explorer import keeps the next note in focus on review and receipt at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 520 });
+    const { panel, upload } = await importPanel(page);
+    const errors = Array.from({ length: 102 }, (_, i) => `Warning number ${i}.`);
+    await page.route("**/dashboard/import/preview", route =>
+      route.fulfill({ json: { ...importSample, errors } }),
+    );
+    await page.route("**/dashboard/import/confirm", route =>
+      route.fulfill({ json: {
+        source: "sage-backup", progress_id: "batch", imported: 2, skipped: 0, errors,
+        outcomes: { local: 2, committed: 0, proposed: 0, other: 0, rejected: 0, unknown: 0 },
+      } }),
+    );
+    await upload();
+    const checkNotes = async () => {
+      const more = panel.getByRole("button", { name: "Show more notes" });
+      for (const i of [50, 100]) {
+        await more.press("Enter");
+        const next = panel.getByText(errors[i], { exact: true });
+        await expect(next).toBeFocused();
+        await expect(next).toBeInViewport({ ratio: 1 });
+        expect(await next.evaluate(el =>
+          el.getBoundingClientRect().top >= el.closest("dialog").querySelector("header").getBoundingClientRect().bottom,
+        )).toBe(true);
+      }
+    };
+    await checkNotes();
+    await panel.locator(".mi-confirm").press("Enter");
+    await expect(panel.locator("h2")).toHaveText("Check import results");
+    await expect(panel.locator("h2")).toBeFocused();
+    await checkNotes();
+  });
+}
+
 test("explorer import explains separate backups before upload in both views", async ({
   page,
 }) => {
