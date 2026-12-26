@@ -8607,12 +8607,34 @@ function formatUptime(totalSec) {
     return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
 }
 
-function HealthBar() {
+// Only the clock needs a per-second render. Derive elapsed time from the
+// last reading so throttled timers and time behind setup do not lose seconds.
+function UptimeClock({ startedAt, paused }) {
+    const [now, setNow] = useState(() => performance.now());
+    useEffect(() => {
+        if (paused || startedAt === null) return;
+        let timer;
+        const tick = () => setNow(performance.now());
+        const sync = () => {
+            clearInterval(timer);
+            if (document.hidden) return;
+            tick();
+            timer = setInterval(tick, 1000);
+        };
+        document.addEventListener('visibilitychange', sync);
+        sync();
+        return () => {
+            document.removeEventListener('visibilitychange', sync);
+            clearInterval(timer);
+        };
+    }, [paused, startedAt]);
+    return startedAt === null ? '—' : formatUptime(Math.max(0, Math.round((now - startedAt) / 1000)));
+}
+
+function HealthBar({ paused }) {
     const [health, setHealth] = useState(null);
     const [healthUnavailable, setHealthUnavailable] = useState(false);
-    const [uptimeSec, setUptimeSec] = useState(0);
-    const uptimeBaseRef = useRef(0);
-    const uptimeTickRef = useRef(null);
+    const startedAt = useRef(null);
 
     useEffect(() => {
         loadHealth();
@@ -8620,22 +8642,12 @@ function HealthBar() {
         return () => clearInterval(interval);
     }, []);
 
-    // Tick uptime every second for real-time display
-    useEffect(() => {
-        uptimeTickRef.current = setInterval(() => {
-            setUptimeSec(s => s + 1);
-        }, 1000);
-        return () => clearInterval(uptimeTickRef.current);
-    }, []);
-
     async function loadHealth() {
         try {
             const data = await fetchHealth();
             setHealth(data);
             setHealthUnavailable(false);
-            const parsed = parseUptimeSec(data.uptime);
-            uptimeBaseRef.current = parsed;
-            setUptimeSec(parsed);
+            startedAt.current = data.uptime ? performance.now() - parseUptimeSec(data.uptime) * 1000 : null;
         } catch (e) {
             setHealth(null);
             setHealthUnavailable(true);
@@ -8694,7 +8706,7 @@ function HealthBar() {
             </div>
             <div class="health-sep"></div>
             <div class="health-item">
-                <span style="color: var(--text-muted)">uptime</span> ${formatUptime(uptimeSec)} <${PageHelp} section="cerebrum-view" label="Cerebrum guide" />
+                <span style="color: var(--text-muted)">uptime</span> <${UptimeClock} startedAt=${startedAt.current} paused=${paused} /> <${PageHelp} section="cerebrum-view" label="Cerebrum guide" />
             </div>
         </div>
     `;
@@ -17110,7 +17122,7 @@ function App() {
                 </div>
             `}
             <${UpdateBanner} onOpenUpdates=${openUpdateSettings} />
-            <${HealthBar} />
+            <${HealthBar} paused=${showOnboarding !== false || showHelp} />
             <${ChainActivityLog} sse=${sseRef.current} />
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}

@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { graph } from "../web/testdata/explorer-scene.mjs";
 
-async function open(page, hash, onboarding, check, allowGuide = false) {
+async function open(page, hash, onboarding, check, allowGuide = false, health = null) {
   await page.addInitScript((allowGuide) => {
     if (!allowGuide) localStorage.setItem("sage-help-dismissed", "1");
     window.homeMounts = 0;
@@ -27,6 +27,8 @@ async function open(page, hash, onboarding, check, allowGuide = false) {
         return route.request().method() === "GET"
           ? onboarding(route)
           : json({});
+      case "/v1/dashboard/health":
+        return health ? json(health) : route.abort();
       case "/v1/dashboard/stats":
         return json({ total_memories: 0, by_domain: {} });
       case "/v1/dashboard/memory/graph":
@@ -39,6 +41,21 @@ async function open(page, hash, onboarding, check, allowGuide = false) {
     waitUntil: "domcontentloaded",
   });
 }
+
+test("setup pauses the uptime display and closing it restores elapsed time", async ({ page }) => {
+  await page.clock.install();
+  await open(page, "", r => r.fulfill({ json: { done: false } }), null, false, { uptime: "1h0m0s" });
+  const close = page.getByRole("button", { name: "Close setup" });
+  const uptime = page.locator(".health-bar .health-item").filter({ hasText: "uptime" });
+  await expect(close).toBeVisible();
+  await expect(uptime).toContainText("01:00:00");
+  await page.clock.fastForward(6000);
+  await expect(uptime).toContainText("01:00:00");
+  await close.click();
+  await expect(uptime).toContainText(/01:00:0[67]/);
+  await page.clock.fastForward(3000);
+  await expect(uptime).toContainText(/01:00:(09|10)/);
+});
 
 test("first setup leaves Home dormant until the wizard closes", async ({
   page,

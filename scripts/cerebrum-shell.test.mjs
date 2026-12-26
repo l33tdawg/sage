@@ -202,8 +202,8 @@ test('static JavaScript gate rejects the v11.15 nested-template failure under mo
 
 test('global health bar surfaces projection unavailability instead of disappearing', () => {
     const healthBar = appSource.slice(
-        appSource.indexOf('function HealthBar()'),
-        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar()')),
+        appSource.indexOf('function HealthBar('),
+        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar(')),
     );
     assert.match(healthBar, /setHealthUnavailable\(true\)/);
     assert.match(healthBar, /health-bar health-bar-unavailable/);
@@ -222,8 +222,8 @@ test('CEREBRUM labels a partial canonical projection and never calls it an empty
         appSource.indexOf('// Global tooltips state'),
     );
     const healthBar = appSource.slice(
-        appSource.indexOf('function HealthBar()'),
-        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar()')),
+        appSource.indexOf('function HealthBar('),
+        appSource.indexOf('// ============================================================================', appSource.indexOf('function HealthBar(')),
     );
 
     assert.match(inventory, /projection\?\.partial === true/);
