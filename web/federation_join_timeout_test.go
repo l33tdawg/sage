@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -136,4 +137,52 @@ func TestFedGuestConfirmUsesFullJoinOperationDeadline(t *testing.T) {
 	require.LessOrEqual(t, driver.remaining, want)
 	require.Greater(t, driver.remaining, want-time.Second,
 		"final confirmation inherited the ordinary call deadline instead of the two-commit operation budget")
+}
+
+type joinConfirmResultDriver struct {
+	FederationJoinDriver
+	hash string
+	err  error
+}
+
+func (d *joinConfirmResultDriver) GuestConfirm(context.Context, string, string, federation.ScopeWire) (string, error) {
+	return d.hash, d.err
+}
+
+func (d *joinConfirmResultDriver) GuestConfirmAs(context.Context, string, string, string, federation.ScopeWire) (string, error) {
+	return d.hash, d.err
+}
+
+func TestFedGuestConfirmOnlyReportsPendingAfterLocalCommit(t *testing.T) {
+	fixture := newAppV23AccessFixture(t)
+	for name, h := range map[string]*DashboardHandler{
+		"legacy":  NewDashboardHandler(nil, "test"),
+		"app-v23": appV23AccessTestHandler(fixture, "", nil),
+	} {
+		for _, tc := range []struct {
+			name string
+			hash string
+			err  error
+			code int
+			body string
+		}{
+			{"before commit", "", errors.New("timeout"), http.StatusBadGateway,
+				`{"error":"timeout"}`},
+			{"waiting for host", "local-receipt", errors.New("timeout"), http.StatusBadGateway,
+				`{"error":"timeout","status":"confirmation_pending"}`},
+			{"confirmed", "local-receipt", nil, http.StatusOK,
+				`{"session_id":"session","status":"active","tx_hash":"local-receipt"}`},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				h.Federation = &joinConfirmResultDriver{hash: tc.hash, err: tc.err}
+				req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/federation/join/guest/confirm",
+					bytes.NewBufferString(`{"session_id":"session","endpoint":"https://127.0.0.1:18444",
+						"host_scope":{"max_clearance":4,"allowed_domains":[],"mode":"exchange","direction":"both"}}`))
+				rr := httptest.NewRecorder()
+				h.handleFedGuestConfirm(rr, appV23AccessAs(req, fixture.rootID))
+				require.Equal(t, tc.code, rr.Code, rr.Body.String())
+				require.JSONEq(t, tc.body, rr.Body.String())
+			})
+		}
+	}
 }

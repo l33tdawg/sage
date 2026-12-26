@@ -125,6 +125,7 @@
   "docs/reference/reranker-and-setup.md|handleSaveOnboarding|web/onboarding_handler.go#0": "decl",
   "docs/reference/reranker-and-setup.md|handleGetRecallSettings|web/handler.go#0": "lead",
   "docs/reference/reranker-and-setup.md|handleSaveRecallSettings|web/handler.go#0": "lead",
+  "docs/reference/reranker-and-setup.md|handleEmbeddingsStatus|web/embeddings_handler.go#0": "decl",
   "docs/reference/reranker-and-setup.md|handleGetReranker|web/handler_reranker.go#0": "decl",
   "docs/reference/reranker-and-setup.md|handleSaveReranker|web/handler_reranker.go#0": "decl",
   "docs/reference/reranker-and-setup.md|handleTestReranker|web/handler_reranker.go#0": "decl",
@@ -168,5 +169,7 @@
   "docs/reference/rest-api.md|TaskHandoffWriteAccess|api/rest/task_handoff_preview.go#0": "decl",
   "docs/reference/rest-api.md|AssignReviewedTask|internal/store/task_handoff.go#0": "decl",
   "docs/reference/rest-api.md|handlePipeResult|api/rest/pipe_handler.go#0": "interior",
-  "docs/reference/rest-api.md|CompletePipeline|sqlite.go#0": "decl"
+  "docs/reference/rest-api.md|CompletePipeline|sqlite.go#0": "decl",
+  "docs/reference/rest-api.md|bindEmbeddingSpaceHealth|cmd/sage-gui/node.go#0": "decl",
+  "docs/reference/rest-api.md|embeddingRepairCounts|web/embeddings_handler.go#0": "decl"
 }

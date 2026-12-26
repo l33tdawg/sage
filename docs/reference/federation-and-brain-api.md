@@ -454,7 +454,7 @@ Accepts a peer's Mode-2 `CommitReceipt` push and anchors it via `TxTypeCoCommitA
 
 ### JOIN ceremony routes (behind `joinAuth`)
 
-`joinAuth` (`internal/federation/join_routes.go:237-273`) requires a client cert
+`joinAuth` (`internal/federation/join_routes.go:240-275`) requires a client cert
 but NOT an active agreement; it rate-limits on the direct TCP peer (never
 `X-Forwarded-For`), caps the body at 64 KB (`joinBodyCap`), and threads the
 client-cert leaf SPKI into context for per-session binding. Nothing here is on
@@ -484,9 +484,9 @@ timeout does not silently recreate a shorter HTTP deadline
 
 | Method + path | Handler | Purpose |
 |---|---|---|
-| `GET /fed/v1/join/ca?session_id=…` | `handleJoinCA` (`join_routes.go:286-302`) | Serves the host's own CA PEM to a scanning guest (guest authenticates it by the scanned pin, not the transport). Returns `{chain_id, ca_pem}` (`JoinCAResp`). `404` if no live session. |
+| `GET /fed/v1/join/ca?session_id=…` | `handleJoinCA` (`join_routes.go:289-301`) | Serves the host's own CA PEM to a scanning guest (guest authenticates it by the scanned pin, not the transport). Returns `{chain_id, ca_pem}` (`JoinCAResp`). `404` if no live session. |
 | `POST /fed/v1/join/request` | `handleJoinRequest` (`join_routes.go`) | Guest -> host. Rejects non-trust-only scope, exact host/guest endpoint drift from either scanned card, binds the guest to the session, asserts the presented guest CA SPKI equals the scanned anchor pin, verifies the TLS client cert chains to that CA, and stages (does not commit) the guest CA. |
-| `GET /fed/v1/join/status?session_id=…` | `handleJoinStatus` (`join_routes.go:434-470`) | Guest polls state flags; once the host approves, also returns the fixed compatibility scope. Only the bound client cert may read. |
+| `GET /fed/v1/join/status?session_id=…` | `handleJoinStatus` (`join_routes.go:437-468`) | Guest polls state flags; once the host approves, also returns the fixed compatibility scope. Only the bound client cert may read. |
 | `POST /fed/v1/join/abort` | `handleJoinAbort` (`join_routes.go`) | A bound guest propagates Stop to the host. The exact bound client-cert SPKI is required; active connections must use permanent revoke instead. |
 | `POST /fed/v1/join/confirm` | `handleJoinConfirm` (`join_routes.go`) | Guest -> host approval #2. Verifies the guest's signatures over the frozen attestation E, then the host broadcasts its tx-33, commits the staged CA + seed, and marks ACTIVE. An identical confirm from the same bound certificate replays the stored activation result after a lost HTTP response without a second broadcast; changed certificates/signatures still fail. |
 
@@ -580,7 +580,7 @@ intact and retry rather than being mistaken for revocation. CEREBRUM reports
 whether the live peer was notified and retains a local `revoked_locally` /
 `revoked_by_peer` explanation for the collapsed past-connections audit row.
 
-**`JoinRequestWire`** (guest -> host, `internal/federation/join_routes.go:105-119`):
+**`JoinRequestWire`** (guest -> host, `internal/federation/join_routes.go:129-140`):
 `session_id`, `guest_chain`, `guest_agent_id` (hex ed25519), `guest_nonce`
 (hex 16B), `guest_pin` (hex 32B SPKI = scanned anchor), `guest_ca_pem`,
 `guest_endpoint`, optional `expected_host_endpoint`, and the compatibility `scope` shape
@@ -596,15 +596,16 @@ host rejects a rewritten code before staging; every guest also verifies the
 anchored host's response echo. Endpoint drift therefore fails before either
 tx-33 rather than creating a one-sided agreement.
 
-**`JoinRequestResp`** (`join_routes.go:121-129`): `host_chain`, `host_agent_id`, `host_nonce` (hex 16B), `confirm_step`, `host_pin` (echo), `host_endpoint`.
+**`JoinRequestResp`** (`join_routes.go:143-150`): `host_chain`, `host_agent_id`, `host_nonce` (hex 16B), `confirm_step`, `host_pin` (echo), `host_endpoint`.
 
-**`JoinStatusResp`** (`join_routes.go:131-141`): `state`, `host_approved`, `aborted`, `expired`, `active`, and (once approved) `host_scope` + `host_endpoint`.
+**`JoinStatusResp`** (`join_routes.go:154-162`): `state`, `host_approved`, `aborted`, `expired`, `active`, and (once approved) `host_scope` + `host_endpoint`.
 
-**`JoinConfirmWire`** (`join_routes.go:143-150`): `session_id`, `guest_sig`
+**`JoinConfirmWire`** (`join_routes.go:166-171`): `session_id`, `guest_sig`
 (hex ed25519 over E), `guest_ack_sig` (hex ed25519 over E), and the signed
-pairwise group invite proof. **`JoinConfirmResp`** (`join_routes.go:152-159`):
+pairwise group invite proof. **`JoinConfirmResp`** (`join_routes.go:181-187`):
 `status`, `host_chain`, `tx_hash`, plus optional sync-group bootstrap fields.
-ACTIVE sessions retain the original activation hash for their bounded cleanup
+The guest requires an active status and the scanned host chain before it marks
+the connection complete. ACTIVE sessions retain the original activation hash for their bounded cleanup
 grace so an authenticated identical confirmation can recover a lost response.
 
 ---
@@ -790,7 +791,7 @@ Every route 501s when the transport is not wired (`fedReady`,
 | `POST /v1/dashboard/federation/join/guest/request` | `handleFedGuestRequest` (`web/federation_join.go:1278`) | Guest request |
 | `GET /v1/dashboard/federation/join/guest/{session_id}/status` | `handleFedGuestStatus` (`web/federation_join.go:1309`) | Guest poll host approval |
 | `POST /v1/dashboard/federation/join/guest/{session_id}/abort` | `handleFedGuestAbort` (`web/federation_join.go`) | Propagate a guest-side Stop and zeroize the local draft |
-| `POST /v1/dashboard/federation/join/guest/confirm` | `handleFedGuestConfirm` (`web/federation_join.go:1343`) | Guest approval #2 |
+| `POST /v1/dashboard/federation/join/guest/confirm` | `handleFedGuestConfirm` (`web/federation_join.go:1343`) | Guest approval #2. A dropped reply can trigger one identical retry within the same peer deadline. HTTP 502 with `status: "confirmation_pending"` means the local agreement committed but the host reply is missing. Retry with the original session, endpoint and scope. Going back does not undo the agreement. |
 
 (JOIN handlers live in `web/federation_join.go`.) The dashboard owns automatic
 route intent and the fixed trust-only compatibility scope; the remaining join

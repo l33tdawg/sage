@@ -17532,6 +17532,14 @@ function focusJoinStepHeading(root) {
     }
 }
 
+function FedCancellationUnconfirmed({ onExit }) {
+    return html`<div class="fed-step">
+        <h3>Cancellation not confirmed</h3>
+        <p class="muted">Check both computers. If a connection is listed in Federation, use Revoke trust to end it.</p>
+        <button class="btn btn-primary" onClick=${onExit}>Back to Federation</button>
+    </div>`;
+}
+
 function GuestJoinWizard({ onExit, recoveryPeer }) {
     const wizardRef = useRef(null);
     const [step, setStep] = useState('scan');
@@ -17547,6 +17555,8 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     const [pollNote, setPollNote] = useState('');
     const [endedReason, setEndedReason] = useState('');
     const confirmInFlight = useRef(false);
+    const confirmation = useRef(null);
+    const [savedLocally, setSavedLocally] = useState(false);
     const scanLifecycle = useRef(null);
     if (!scanLifecycle.current) {
         scanLifecycle.current = createFederationJoinScanLifecycle(
@@ -17617,25 +17627,43 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     const doConfirm = async () => {
         if (confirmInFlight.current) return;
         confirmInFlight.current = true;
-        setBusy(true); setErr('');
+        // A missing reply can mean either side already saved this exact agreement.
+        confirmation.current ??= { session_id: scan.session_id, endpoint, host_scope: hostScope || {} };
+        setBusy(true); setErr(''); setRouteFailure('');
         try {
-            await fedGuestConfirm({ session_id: scan.session_id, endpoint, host_scope: hostScope || {} });
+            const result = await fedGuestConfirm(confirmation.current);
+            if (result?.status !== 'active') throw new Error('Missing connection confirmation.');
             setStep('done');
         } catch (e) {
             confirmInFlight.current = false;
-            fail(e);
+            const pending = e?.data?.status === 'confirmation_pending';
+            if (pending) setSavedLocally(true);
+            // Preserve an explicit pre-commit rejection. No reply is not a rejection.
+            if (pending || step === 'pending' || !e?.status || (e.status >= 500 && !e.data?.error)) {
+                setStep('pending');
+                if (step === 'pending') setErr('Still waiting for confirmation. Check both computers and try again.');
+            } else {
+                confirmation.current = null;
+                fail(e);
+            }
         }
         setBusy(false);
     };
-    const stopGuest = async (nextStep = 'aborted') => {
-        setBusy(true);
-        try { if (scan) await fedGuestAbort(scan.session_id); }
-        catch (e) { setErr(`Stopped locally, but we couldn't notify the other computer: ${String(e.message || e)}`); }
-        setBusy(false); setStep(nextStep);
+    const stopGuest = async (leave = false) => {
+        if (busy || confirmation.current) return;
+        setBusy(true); setErr(''); setRouteFailure('');
+        try {
+            await fedGuestAbort(scan.session_id);
+            if (leave) onExit();
+            else setStep('aborted');
+        } catch {
+            // A refused abort does not prove that either side rolled back.
+            setStep('cancelFailed');
+        } finally { setBusy(false); }
     };
-    const exitGuest = async () => {
-        if (scan && !['done', 'aborted', 'ended'].includes(step)) {
-            try { await fedGuestAbort(scan.session_id); } catch (e) {}
+    const exitGuest = () => {
+        if (scan && !['done', 'aborted', 'ended', 'pending', 'cancelFailed'].includes(step)) {
+            return stopGuest(true);
         }
         onExit();
     };
@@ -17644,21 +17672,20 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
     // After a run of failed checks we surface a soft "still trying" note so a
     // genuinely stalled connection shows a reason instead of an eternal spinner.
     useEffect(() => {
-        if (!['yourcode', 'theircode'].includes(step) || !scan) return;
+        if (!['yourcode', 'theircode'].includes(step) || !scan || busy) return;
         let live = true;
         let misses = 0;
         const tick = async () => {
             try {
                 const s = await fedGuestStatus(scan.session_id);
-                if (!live) return;
+                if (!live || confirmation.current) return;
                 misses = 0; setPollNote('');
                 if (s && s.route) setRoutePlan(normalizeFederationRoutePlan(s.route, endpoint));
                 if (s.aborted || s.state === 'aborted') { setEndedReason('They stopped the connection before it completed.'); setStep('ended'); return; }
                 if (s.expired || s.state === 'expired') { setEndedReason('The connection code expired before both computers finished.'); setStep('ended'); return; }
-                if (s.active) { setStep('done'); return; }
                 if (step === 'yourcode' && s.host_approved) { setHostScope(s.host_scope || {}); setStep('theircode'); }
             } catch (e) {
-                if (!live) return;
+                if (!live || confirmation.current) return;
                 misses += 1;
                 const state = classifyFederationFailure(e, 'offline');
                 setRouteFailure(state);
@@ -17668,10 +17695,10 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
         };
         const id = setInterval(tick, 2000); tick();
         return () => { live = false; clearInterval(id); setPollNote(''); };
-    }, [step, scan]);
+    }, [step, scan, busy]);
 
     const progressStage = step === 'done' ? 'done'
-        : (['yourcode', 'theircode'].includes(step) ? 'check' : 'scan');
+        : (['yourcode', 'theircode', 'pending'].includes(step) ? 'check' : 'scan');
     const endpointMissing = endpointReady && !String(endpoint || '').trim();
     const endpointInvalid = endpointReady && !!String(endpoint || '').trim() && !isFederationEndpointFormatValid(endpoint);
 
@@ -17681,7 +17708,7 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
             <${ExplorerLock} className="btn" />
             <span class="fed-wizard-title">${recoveryPeer ? `Pair again with ${recoveryPeer}` : 'Use a connection code'}</span>
         </div>
-        ${!['aborted', 'ended', 'interrupted'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
+        ${!['aborted', 'ended', 'interrupted', 'cancelFailed'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
         ${err && html`<div class="fed-err" role="alert">${err}</div>`}
         ${routeFailure && html`<${FedRouteDiagnostic} plan=${{ state: routeFailure, last_error: err }} compact=${true} />`}
 
@@ -17742,7 +17769,20 @@ function GuestJoinWizard({ onExit, recoveryPeer }) {
             confirmLabel="Yes - connect"
             busy=${busy}
             onConfirm=${doConfirm}
-            onReject=${() => stopGuest('aborted')} />`}
+            onReject=${() => stopGuest()} />`}
+
+        ${step === 'pending' && html`<div class="fed-step">
+            <h3>Confirmation pending</h3>
+            <p>${savedLocally
+                ? 'This SAGE has saved the connection. We haven’t received confirmation from the other computer.'
+                : 'The reply was lost. The connection may already be saved.'}</p>
+            <p class="muted">Retry with the same code, or check the connection in Federation. Going back won’t cancel it.</p>
+            <div class="fed-step-actions">
+                <button class="btn" disabled=${busy} onClick=${onExit}>Back to Federation</button>
+                <button class="btn btn-primary" disabled=${busy} onClick=${doConfirm}>${busy ? 'Checking…' : 'Retry confirmation'}</button>
+            </div>
+        </div>`}
+        ${step === 'cancelFailed' && html`<${FedCancellationUnconfirmed} onExit=${onExit} />`}
 
         ${step === 'done' && html`<div class="fed-step fed-done">
             <div class="fed-done-check">✓</div>
@@ -17882,29 +17922,27 @@ function HostJoinWizard({ onExit }) {
         catch (e) { fail(e); }
         setBusy(false);
     };
-    // Cancel from a non-decision screen: burn the session and leave.
-    const abort = async () => {
-        setErr('');
+    // A rejected cancellation (including a concurrent activation) is not a Stop receipt.
+    const stopHost = async (leave) => {
+        if (busy) return;
+        setBusy(true); setErr(''); setRouteFailure('');
         try {
             if (session) await fedHostAbort(session.session_id);
-            onExit();
-        } catch (e) {
-            setErr(String(e.message || e));
-        }
+            if (leave) onExit();
+            else setStep('aborted');
+        } catch {
+            setStep('cancelFailed');
+        } finally { setBusy(false); }
     };
-    // Reject at the trust moment: burn the session but STAY mounted so the
-    // "Do NOT approve" safety message is actually seen.
-    const rejectStop = async () => {
-        try { if (session) await fedHostAbort(session.session_id); } catch (e) {}
-        setStep('aborted');
-    };
+    const abort = () => stopHost(true);
+    const rejectStop = () => stopHost(false);
 
     // Poll every in-flight host screen, including the initial QR. Without the
     // showqr state here an expired/aborted backend session kept looking usable
     // indefinitely while the mTLS listener correctly closed its join window;
     // the guest then saw only a misleading "bad certificate" handshake error.
     useEffect(() => {
-        if (!session || !['showqr', 'waiting', 'compare', 'readback'].includes(step)) return;
+        if (!session || busy || !['showqr', 'waiting', 'compare', 'readback'].includes(step)) return;
         let live = true;
         let misses = 0;
         const tick = async () => {
@@ -17935,7 +17973,7 @@ function HostJoinWizard({ onExit }) {
         };
         const id = setInterval(tick, 2000); tick();
         return () => { live = false; clearInterval(id); };
-    }, [step, session]);
+    }, [step, session, busy]);
 
     const progressStage = step === 'done' ? 'done'
         : (['compare', 'readback'].includes(step) ? 'check' : 'scan');
@@ -17943,7 +17981,7 @@ function HostJoinWizard({ onExit }) {
     const endpointInvalid = endpointReady && !!String(endpoint || '').trim() && !isFederationEndpointFormatValid(endpoint);
     const preparedRelay = routePlan && routePlan.candidates.some(candidate => candidate.kind === 'relay' && candidate.ready);
     const routeBlocked = routePlan && ['offline', 'disabled', 'locked', 'security_blocked', 'trust_failure', 'route_failure'].includes(routePlan.state);
-    const canLeave = ['prepare', 'done', 'aborted', 'ended'].includes(step);
+    const canLeave = ['prepare', 'done', 'aborted', 'ended', 'cancelFailed'].includes(step);
     const routeReadyForCreate = !!routePlan && !routeBlocked && (preparedRelay || isFederationEndpointFormatValid(endpoint));
 
     return html`<div class="fed-wizard ${step === 'showqr' ? 'fed-wizard-wide' : ''}" ref=${wizardRef}>
@@ -17952,7 +17990,8 @@ function HostJoinWizard({ onExit }) {
             <${ExplorerLock} className="btn" />
             <span class="fed-wizard-title">Connect another SAGE</span>
         </div>
-        ${!['aborted', 'ended', 'interrupted'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
+        ${!['aborted', 'ended', 'interrupted', 'cancelFailed'].includes(step) && html`<${FedCeremonyProgress} stage=${progressStage} />`}
+        ${step === 'cancelFailed' && html`<${FedCancellationUnconfirmed} onExit=${onExit} />`}
         ${err && html`<div class="fed-err" role="alert">${err}</div>`}
         ${routeFailure && html`<${FedRouteDiagnostic} plan=${{ state: routeFailure, last_error: err }} compact=${true} />`}
 

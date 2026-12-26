@@ -3708,7 +3708,8 @@ Status semantics:
   during embedding repair. The worker checks again after migration, including
   partial runs. A failed recount leaves the previous snapshot in place until
   the next successful check. Probing readiness does not rescan the store
-  (`cmd/sage-gui/node.go:4053`, `web/embeddings_handler.go:487`).
+  (see `bindEmbeddingSpaceHealth` in `cmd/sage-gui/node.go:4053` and
+  `embeddingRepairCounts` in `web/embeddings_handler.go:487`).
 - `ready` → **HTTP 200**: everything healthy. A hash (non-semantic) provider is
   `ready` — non-semantic is a capability, not a fault. An embedder not yet probed is
   also `ready`.

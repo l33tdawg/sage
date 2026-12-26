@@ -17,10 +17,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -1642,12 +1645,20 @@ func (m *Manager) GuestConfirmAs(
 		GuestAckSig:      hex.EncodeToString(guestAckSig),
 		GroupInviteProof: "",
 	}
-	var confirmResp JoinConfirmResp
-	confirmErr := m.guestCallWithTimeout(ctx, d, http.MethodPost, "/fed/v1/join/confirm", confirmBody, &confirmResp, JoinConfirmationPeerTimeout())
+	confirmErr := sendJoinConfirmation(ctx, func(attemptCtx context.Context) error {
+		var confirmResp JoinConfirmResp
+		if err := m.guestCallOnce(attemptCtx, d, http.MethodPost, "/fed/v1/join/confirm", confirmBody, &confirmResp); err != nil {
+			return err
+		}
+		if confirmResp.Status != "active" || confirmResp.HostChain != d.hostChain {
+			return errors.New("host did not confirm activation for the scanned network")
+		}
+		return nil
+	})
 	if confirmErr != nil {
-		// Our side is active; the host's is not yet. Safe one-sided window -
-		// peerAuth rejects host->guest until the host's tx lands; retry confirm.
-		m.logger.Warn().Err(confirmErr).Str("host", d.hostChain).Msg("guest active but host confirm failed (one-sided window)")
+		// Our side is active. The host may also have activated before its
+		// reply was lost; keep the same local-active draft for a manual retry.
+		m.logger.Warn().Err(confirmErr).Str("host", d.hostChain).Msg("guest active but host confirmation unavailable")
 		return txHash, fmt.Errorf("your side is connected but the host has not confirmed yet: %w", confirmErr)
 	}
 	confirmed = true
@@ -2055,16 +2066,36 @@ func (m *Manager) fetchHostCA(ctx context.Context, hostEndpoint, sessionID strin
 // guestCall performs a signed-by-mTLS ceremony call to the host, verifying the
 // host's server cert against the fetched+pinned host CA.
 func (m *Manager) guestCall(ctx context.Context, d *guestDraft, method, path string, body, out any) error {
-	return m.guestCallWithTimeout(ctx, d, method, path, body, out, joinCallTimeout)
+	reqCtx, cancel := context.WithTimeout(ctx, joinCallTimeout)
+	defer cancel()
+	return m.guestCallOnce(reqCtx, d, method, path, body, out)
 }
 
-func (m *Manager) guestCallWithTimeout(ctx context.Context, d *guestDraft, method, path string, body, out any, timeout time.Duration) error {
+// Only the final, already signed confirmation is replayable: CheckConfirm
+// authenticates an ACTIVE replay and returns the original host receipt. Both
+// attempts run under the same agreement lease and share one peer deadline.
+func sendJoinConfirmation(ctx context.Context, send func(context.Context) error) error {
+	peerCtx, cancel := context.WithTimeout(ctx, JoinConfirmationPeerTimeout())
+	defer cancel()
+	// A dropped TLS handshake can also surface as EOF. Only retry after the
+	// transport obtained an authenticated connection for the HTTP exchange.
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	err := send(httptrace.WithClientTrace(peerCtx, trace))
+	if err == nil || peerCtx.Err() != nil || !connected.Load() || isSecurityTransportError(err) {
+		return err
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+		return send(peerCtx)
+	}
+	return err
+}
+
+func (m *Manager) guestCallOnce(reqCtx context.Context, d *guestDraft, method, path string, body, out any) error {
 	tlsCfg, err := m.joinClientTLS(d.hostCAPEM, d.hostPin)
 	if err != nil {
 		return err
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	base, err := netguard.LocalLANHTTPBase(d.hostEndpoint, "https")
 	if err != nil {
 		return err
@@ -2106,11 +2137,15 @@ func (m *Manager) guestCallWithTimeout(ctx context.Context, d *guestDraft, metho
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, joinBodyCap))
+	if resp.StatusCode != http.StatusOK {
+		if err != nil {
+			// An explicit rejection is final even if its body was cut short.
+			return fmt.Errorf("host returned %d with an incomplete response", resp.StatusCode)
+		}
+		return fmt.Errorf("host returned %d: %s", resp.StatusCode, truncate(raw, 200))
+	}
 	if err != nil {
 		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("host returned %d: %s", resp.StatusCode, truncate(raw, 200))
 	}
 	return json.Unmarshal(raw, out)
 }

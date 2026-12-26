@@ -1392,7 +1392,13 @@ func (h *DashboardHandler) handleFedGuestConfirm(w http.ResponseWriter, r *http.
 		)
 	}
 	if err != nil {
-		fedWriteErr(w, http.StatusBadGateway, err.Error())
+		response := map[string]string{"error": err.Error()}
+		// A receipt means the local agreement committed before host confirmation
+		// failed. The UI needs that distinction, not the receipt itself.
+		if txHash != "" {
+			response["status"] = "confirmation_pending"
+		}
+		fedWriteJSON(w, http.StatusBadGateway, response)
 		return
 	}
 	fedWriteJSON(w, http.StatusOK, map[string]string{"session_id": body.SessionID, "status": "active", "tx_hash": txHash})

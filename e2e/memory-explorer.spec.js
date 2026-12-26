@@ -7847,6 +7847,105 @@ test("locking from the enlarged federation code hides it without confirming or c
   expect(errors).toEqual([]);
 });
 
+test("Federation host does not claim cancellation when activation has started", async ({ page }) => {
+  const { writes, errors } = await pairingShell(page);
+  await page.route("**/join/host/test-host/abort", route => {
+    writes.push("join/host/test-host/abort");
+    return route.fulfill({ status: 409, json: { error: "confirmation in progress" } });
+  });
+  const button = name => page.getByRole("button", { name });
+  await button(/^Connect agent$/).click();
+  await button(/Pair independent SAGE networks/).click();
+  await button(/Create a connection code/).click();
+  await button("Show connection code").click();
+  await button("Paste a connection code").click();
+  await page.getByLabel("Paste a federation connection code").fill("fixture-return");
+  await button("Use this code").click();
+  await button("No - stop").click();
+  await expect(page.getByRole("heading", { name: "Cancellation not confirmed" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button(/Create a connection code/)).toBeVisible();
+  expect(writes).toEqual(["join/host/create", "join/host/scan-return", "join/host/test-host/abort"]);
+  expect(errors).toEqual([]);
+});
+
+for (const outcome of ["pending confirmation", "lost response", "failed cancellation"]) {
+  test(`Federation guest recovers from ${outcome}`, async ({ page }) => {
+    const { writes, errors } = await pairingShell(page);
+    const agreement = {
+      session_id: "guest-1",
+      endpoint: "https://north.example:9443",
+      host_scope: { max_clearance: 4, allowed_domains: [], mode: "exchange", direction: "both" },
+    };
+    const first = Promise.withResolvers();
+    const confirmations = [];
+    await page.route("**/dashboard/federation/join/guest/**", (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname.split("/guest/")[1];
+      if (request.method() === "POST") writes.push(path);
+      if (path === "scan") return route.fulfill({
+        json: { session_id: "guest-1", host_name: "Research laptop", return_uri: "fixture-return" },
+      });
+      if (path === "request") return route.fulfill({ json: { code_g: "123456", code_h: "654321" } });
+      if (path === "guest-1/status") return route.fulfill({
+        // A host status alone can't complete the guest's own agreement.
+        json: { host_approved: true, host_scope: agreement.host_scope, active: outcome === "pending confirmation" },
+      });
+      if (path === "confirm") {
+        confirmations.push(request.postDataJSON());
+        if (confirmations.length === 1) return first.resolve(route);
+        return route.fulfill({ json: { status: "active" } });
+      }
+      if (path === "guest-1/abort") return route.fulfill({ status: 502, json: { error: "dropped" } });
+      return route.fallback();
+    });
+
+    const button = (name) => page.getByRole("button", { name });
+    await button(/^Connect agent$/).click();
+    await button(/Pair independent SAGE networks/).click();
+    await button(/I have a connection code/).click();
+    const panel = page.getByRole("dialog", { name: "Federation", exact: true });
+    await button("Paste a connection code").click();
+    await panel.getByLabel("Paste a federation connection code").fill("fixture-host");
+    await button("Use this code").click();
+    await button(/They used my code/).click();
+    await panel.getByLabel("Type the number on their screen").fill("654321");
+    const stop = button("No - stop");
+    if (outcome === "failed cancellation") {
+      await stop.click();
+      await expect(panel.getByRole("heading", { level: 3, name: "Cancellation not confirmed" })).toBeFocused();
+      await expect(panel).not.toContainText(/nothing was changed|nothing was shared|stopped locally/i);
+      expect(writes).toEqual(["scan", "request", "guest-1/abort"]);
+    } else {
+      await button("Yes - connect").dblclick();
+      const reply = await first.promise;
+      if (outcome === "lost response") await reply.abort();
+      else await reply.fulfill({ status: 502, json: { status: "confirmation_pending", error: "dropped" } });
+      await expect(panel.getByRole("heading", { level: 3, name: "Confirmation pending" })).toBeFocused();
+      await expect(stop).toHaveCount(0);
+      await expect(panel).not.toContainText("You're connected");
+      const retry = button("Retry confirmation");
+      await expect(retry).toBeEnabled();
+      expect(confirmations).toEqual([agreement]);
+      if (outcome === "lost response") {
+        await expect(panel).toContainText("The connection may already be saved");
+        await expect(panel).not.toContainText("This SAGE has saved the connection");
+        await button("Back to Federation").click();
+        await expect(button(/I have a connection code/)).toBeVisible();
+        expect(writes).toEqual(["scan", "request", "confirm"]);
+      } else {
+        await expect(panel).toContainText("This SAGE has saved the connection");
+        await retry.click();
+        await expect(panel.getByRole("heading", { name: "You're connected to Research laptop" })).toBeVisible();
+        await expect(panel).not.toContainText(/Confirmation pending|has saved the connection|dropped/);
+        expect(confirmations).toEqual([agreement, agreement]);
+        expect(writes).toEqual(["scan", "request", "confirm", "confirm"]);
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 test("Explorer federation setup preserves the selected memory through code review and cancellation", async ({
   page,
 }) => {
