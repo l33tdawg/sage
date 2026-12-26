@@ -149,6 +149,14 @@ printf 'codesign %s\n' "$*" >> "${SAGE_TEST_COMMAND_LOG}"
 last=
 for arg in "$@"; do last=$arg; done
 case " $* " in
+  *" --sign "*)
+    # Real codesigning changes executable bytes. Pre-signing hashes must
+    # never be published as the installed binary identities.
+    case "${last}" in
+      *.app) printf 'fixture-signature' >> "${last}/Contents/MacOS/sage-shell" ;;
+      */sage-update-helper|*/sage-gui) printf 'fixture-signature' >> "${last}" ;;
+    esac
+    ;;
   *" -dv "*)
     case "${last}" in
       */sage-update-helper) identifier=sage-update-helper ;;
@@ -240,12 +248,20 @@ case "${operation}" in
     done
     test -d "${mount}"
     test -d "${dmg}.payload"
+    if [ -e "${SAGE_TEST_ATTACH_COUNT_FILE}.mounted" ]; then
+      echo 'hdiutil: attach failed - Resource busy' >&2
+      exit 1
+    fi
+    printf '%s\n' "${mount}" > "${SAGE_TEST_ATTACH_COUNT_FILE}.mounted"
     /usr/bin/ditto "${dmg}.payload" "${mount}"
     if [ "${SAGE_TEST_CORRUPT_ATTACH:-0}" = 1 ]; then
       printf 'corrupt' >> "${mount}/SAGE.app/Contents/Info.plist"
     fi
     ;;
-  detach) ;;
+  detach)
+    test "$(cat "${SAGE_TEST_ATTACH_COUNT_FILE}.mounted")" = "$1"
+    rm "${SAGE_TEST_ATTACH_COUNT_FILE}.mounted"
+    ;;
   *) echo "unexpected hdiutil invocation: ${operation}" >&2; exit 1 ;;
 esac
 SH
@@ -347,6 +363,8 @@ assert evidence["verified"]["writable_copy"] is True
 for name in ("release-pair-app.json", "release-pair-dmg.json"):
     pair = json.loads((out / name).read_text())
     assert pair["schema"] == "dev.sage.native-shell.release-pair/v1"
+    signed = "shell_executable" if name == "release-pair-app.json" else "shell_artifact"
+    assert pair["shell_artifact"]["sha256"] == evidence[signed]["sha256"]
     assert pair["bundled_daemon"]["sha256"] == evidence["bundled_daemon"]["sha256"]
     assert pair["update_helper"]["sha256"] == evidence["update_helper"]["sha256"]
 PY

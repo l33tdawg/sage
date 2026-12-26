@@ -184,7 +184,7 @@ DMG_EVIDENCE_ROOT="${WORK_ROOT}/dmg-evidence"
 PAIR_DMG_EVIDENCE="${WORK_ROOT}/production-release-pair-dmg.json"
 SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${OVERLAY}" \
   SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1 \
-  "${VERIFY}" "${TARGET_TRIPLE}" "${BUNDLE_ROOT}" "${VERSION}" "${PAIR_APP_EVIDENCE}" app
+  "${VERIFY}" "${TARGET_TRIPLE}" "${BUNDLE_ROOT}" "${VERSION}" "${WORK_ROOT}/unsigned-app.json" app
 
 echo "==> Signing bundled executables and application"
 codesign --force --options runtime --timestamp \
@@ -231,6 +231,12 @@ verify_signatures() {
   done
 }
 verify_signatures "${APP_PATH}"
+
+# Signing rewrites the Mach-O files. Bind the release receipt to the exact
+# signed shell, daemon and helper that will be copied into the disk image.
+SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${OVERLAY}" \
+  SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1 \
+  "${VERIFY}" "${TARGET_TRIPLE}" "${BUNDLE_ROOT}" "${VERSION}" "${PAIR_APP_EVIDENCE}" app
 
 echo "==> Creating and signing ${DMG_NAME}"
 DMG_STAGE="${WORK_ROOT}/dmg-stage"
@@ -292,12 +298,14 @@ diff -u "${WORK_ROOT}/built.manifest" "${WORK_ROOT}/mounted.manifest" ||
 diff -u "${WORK_ROOT}/mounted.manifest" "${WORK_ROOT}/copied.manifest" ||
   die "writable app copy differs from the mounted signed app"
 
+# The independent verifier mounts this image itself. macOS refuses a
+# second concurrent attach even if the two mount points are different.
+hdiutil detach "${DMG_MOUNT}" >/dev/null
+DMG_MOUNT=
+
 SAGE_NATIVE_SHELL_CONFIG_OVERLAY="${OVERLAY}" \
   SAGE_REQUIRE_NATIVE_UPDATE_HELPER=1 \
   "${VERIFY}" "${TARGET_TRIPLE}" "${DMG_EVIDENCE_ROOT}" "${VERSION}" "${PAIR_DMG_EVIDENCE}" dmg
-
-hdiutil detach "${DMG_MOUNT}" >/dev/null
-DMG_MOUNT=
 
 echo "==> Publishing local production evidence"
 mkdir -p "${OUTPUT_DIR}"
