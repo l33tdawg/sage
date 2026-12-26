@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -89,9 +90,15 @@ func restoreDarwinTrees(archive string, targets []string, stamp string, manifest
 		if err := rename(staging[i], targets[i], flags[i]); err != nil {
 			if i == 0 && len(targets) == 2 {
 				if undoErr := rename(targets[1], staging[1], flags[1]); undoErr != nil {
-					return fmt.Errorf("home swap failed: %w; cannot undo data installation at %s: %v; preserve %s for recovery", err, targets[1], undoErr, staging[1])
+					return fmt.Errorf("home swap at %s failed: %w; cannot undo data installation at %s: %w. "+
+						"Keep SAGE stopped and preserve %s for recovery", targets[0], err, targets[1], undoErr, staging[1])
 				}
 				cleanup = true // rollback put both incoming trees back in staging
+			}
+			if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
+				return fmt.Errorf("atomic restore of %s failed: %w. "+
+					"This destination does not support the required atomic directory rename. "+
+					"Use an APFS volume for the restore destination", targets[i], err)
 			}
 			return fmt.Errorf("atomic restore of %s failed: %w", targets[i], err)
 		}

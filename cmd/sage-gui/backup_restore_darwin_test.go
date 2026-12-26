@@ -120,6 +120,47 @@ func TestRestoreDarwinRefusesStagedLockSymlink(t *testing.T) {
 	require.NoError(t, requireStoppedNode(targets[0]))
 }
 
+func TestRestoreDarwinDestinationFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		cause       error
+		unsupported bool
+	}{
+		{"unsupported swap", unix.ENOTSUP, true},
+		{"unsupported operation", unix.EOPNOTSUPP, true},
+		{"no space", unix.ENOSPC, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive, targets, manifest := macRestoreFixture(t, false)
+			home := targets[0]
+			guard, err := lockForRestore(home)
+			require.NoError(t, err)
+			defer guard.Close()
+			var staged string
+			swap := func(from, to string, flags uint32) error {
+				require.Empty(t, staged, "a refused swap must not fall back to a second rename")
+				require.Equal(t, home, to)
+				require.EqualValues(t, unix.RENAME_SWAP, flags)
+				staged = from
+				requireRestoreFile(t, staged, "generation", "new")
+				return &os.LinkError{Op: "rename", Old: from, New: to, Err: tc.cause}
+			}
+			err = restoreDarwinTrees(archive, targets, "test", manifest, swap)
+			require.ErrorIs(t, err, tc.cause)
+			require.ErrorContains(t, err, home)
+			if tc.unsupported {
+				require.ErrorContains(t, err, "atomic directory rename")
+				require.ErrorContains(t, err, "APFS")
+			} else {
+				require.NotContains(t, err.Error(), "APFS")
+			}
+			requireRestoreFile(t, home, "generation", "old")
+			require.NoDirExists(t, staged)
+			require.NoDirExists(t, home+".pre-restore-test")
+		})
+	}
+}
+
 func TestRestoreDarwinSwapFailureReversesSeparateData(t *testing.T) {
 	archive, targets, manifest := macRestoreFixture(t, true)
 	guard, err := lockForRestore(targets[0])
@@ -134,6 +175,7 @@ func TestRestoreDarwinSwapFailureReversesSeparateData(t *testing.T) {
 	}
 	err = restoreDarwinTrees(archive, targets, "test", manifest, swap)
 	require.ErrorIs(t, err, unix.ENOTSUP)
+	require.ErrorContains(t, err, "APFS")
 	requireRestoreFile(t, targets[0], "generation", "old")
 	requireRestoreFile(t, targets[1], "block", "original")
 }
@@ -183,6 +225,10 @@ func TestRestoreDarwinFailedUndoRetainsOriginalData(t *testing.T) {
 	}
 	err = restoreDarwinTrees(archive, targets, "test", manifest, swap)
 	require.ErrorIs(t, err, unix.ENOTSUP)
+	require.ErrorIs(t, err, unix.EIO)
+	require.ErrorContains(t, err, "Keep SAGE stopped")
+	require.NotContains(t, err.Error(), "APFS")
+	requireRestoreFile(t, targets[1], "block", "restored")
 	require.NotEmpty(t, retained)
 	require.ErrorContains(t, err, retained)
 	requireRestoreFile(t, targets[0], "generation", "old")

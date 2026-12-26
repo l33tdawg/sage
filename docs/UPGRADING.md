@@ -443,7 +443,11 @@ the move-aside. The existing tree is renamed to
 unpacked into a staging directory first.
 
 On macOS, restore locks the existing and incoming homes and swaps each
-directory into place. If your data is outside the SAGE home, a power loss
+directory into place. The destination volume must support atomic directory
+swaps. Use APFS for `SAGE_HOME` and any separate data directory. The archive
+itself can be on another volume, including exFAT.
+
+If your data is outside the SAGE home, a power loss
 between the two swaps can leave the home and data from different points in
 time. If restore is interrupted, keep SAGE stopped. Preserve the backup and
 any staging and pre-restore folders. Verify that the restored configuration
