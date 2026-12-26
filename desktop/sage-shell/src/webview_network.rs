@@ -3,8 +3,8 @@ use objc2::available;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSDate, NSError, NSObjectNSKeyValueCoding, NSRunLoop, NSString,
-    ns_string,
+    MainThreadMarker, NSArray, NSDate, NSDefaultRunLoopMode, NSError, NSObjectNSKeyValueCoding,
+    NSRunLoop, NSString, ns_string,
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebViewConfiguration,
@@ -237,20 +237,28 @@ fn content_rule_list(mtm: MainThreadMarker) -> io::Result<Retained<WKContentRule
         );
     }
     let run_loop = NSRunLoop::currentRunLoop();
+    // SAFETY: Foundation exports a process-lifetime constant for the default mode.
+    let mode = unsafe { NSDefaultRunLoopMode };
     let deadline = Instant::now() + CONTENT_RULE_TIMEOUT;
     loop {
         if let Some(result) = compiled.borrow_mut().take() {
             return result;
         }
-        if Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "timed out compiling WebKit egress content rule",
             ));
         }
-        run_loop.runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(
-            CONTENT_RULE_POLL_INTERVAL,
-        ));
+        // runUntilDate keeps waiting even after WebKit delivers its result.
+        // Process one source, then check completion and the original deadline.
+        let wait = remaining.as_secs_f64().min(CONTENT_RULE_POLL_INTERVAL);
+        let until = NSDate::dateWithTimeIntervalSinceNow(wait);
+        if !run_loop.runMode_beforeDate(mode, &until) {
+            // A mode without input sources returns immediately. Avoid a busy loop.
+            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        }
     }
 }
 
