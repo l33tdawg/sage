@@ -230,7 +230,11 @@ jobs:
             PRERELEASE=true
           fi
           MAC_BETA_ONLY=false
-          if [[ "$RELEASE_TAG" == v12.0.*-[bB][eE][tT][aA]* ]]; then
+          # PEP 440 also accepts b4, B.4, b-4 and bare b before post/dev suffixes.
+          # Only the canonical spelling below may proceed, even for the same wheel version.
+          channel_tag=$(printf '%s' "$RELEASE_TAG" | tr '[:upper:]' '[:lower:]')
+          if [[ "$channel_tag" == v12.0.*-beta* ||
+                "$channel_tag" =~ ^v12\.0\.[0-9]+-b(post|rev|r)?(dev)?([.0-9-]|$) ]]; then
             [[ "$RELEASE_TAG" =~ ^v12\.0\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*$ ]] || exit 1
             test "$NATIVE_SHELL_RELEASE_CLASS" = production-promoted
             test "$PRERELEASE" = true
