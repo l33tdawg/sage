@@ -1296,3 +1296,44 @@ test("Home brain controls follow document order in both directions", async ({ pa
   await page.keyboard.press("Shift+Tab");
   await expect(rotation).toBeFocused();
 });
+
+test("Home drops the old domain and pending graph when access changes", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() { super(); window.stream = this; }
+      close() {}
+    };
+  });
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
+  const initialGraph = Promise.withResolvers();
+  let revoked = false;
+  const filters = [];
+  await page.route("**/dashboard/stats", route => revoked
+    ? route.fulfill({ status: 403, json: { error: "No longer available" } })
+    : route.fulfill({ json: { total_memories: 3, by_domain: { "old.team": 3 } } }));
+  await page.route("**/dashboard/memory/graph?**", route => {
+    if (!revoked) return initialGraph.resolve(route);
+    filters.push(new URL(route.request().url()).searchParams.get("domain"));
+    return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+  });
+  await page.goto("http://startup.test/ui/#/brain");
+  const first = await initialGraph.promise;
+  const inventory = page.locator(".brain-domain-inventory");
+  await inventory.getByRole("button", { name: /old\.team/ }).click();
+  await expect(inventory.getByRole("button", { name: "Show whole brain" })).toBeVisible();
+
+  revoked = true;
+  await page.evaluate(() => window.stream.dispatchEvent(
+    new MessageEvent("access", { data: JSON.stringify({ by_domain: { "injected.team": 5 } }) }),
+  ));
+  await expect(inventory).toContainText("Memory view temporarily unavailable");
+  await expect(page.locator(".brain-empty-overlay")).toContainText("Memory view temporarily unavailable");
+  const complete = page.waitForResponse(r => r.url() === first.request().url() && r.status() === 200);
+  await first.fulfill({ json: graph });
+  await (await complete).finished();
+  // Wait for the native refresh retry, not an arbitrary delay.
+  await expect.poll(() => filters.length).toBeGreaterThanOrEqual(2);
+  expect(filters.every(filter => filter === null)).toBe(true);
+  await expect(page.locator(".mri-wrap")).not.toContainText(/old\.team|injected\.team/);
+  await expect(page.locator(".brain-empty-overlay")).toContainText("Memory view temporarily unavailable");
+});

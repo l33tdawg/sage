@@ -1251,6 +1251,17 @@ function MriView({ sse }) {
     const [graphAvailability, setGraphAvailability] = useState('loading');
     const [mriMode, setMriMode] = useState('memory');
     const [selectedDomain, setSelectedDomain] = useState('');
+    const [inventoryRevision, setInventoryRevision] = useState(0);
+    useEffect(() => {
+        // Drop both the parent summary and the sidebar's filter, peer names
+        // and in-flight reads before fetching the newly authorized inventory.
+        return sse?.on('access', () => {
+            setInventory(null);
+            setProjectionAvailability('loading');
+            setSelectedDomain('');
+            setInventoryRevision(value => value + 1);
+        });
+    }, [sse]);
     useEffect(() => {
         if (!ref.current) return;
         const element = ref.current;
@@ -1300,7 +1311,7 @@ function MriView({ sse }) {
     const showingMemoryView = mriMode === 'memory';
     return html`<div class=${docked ? 'mri-wrap mri-with-notice' : 'mri-wrap'}>
         <div class="mri-stage" ref=${ref}></div>
-        <${BrainDomainInventory} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
+        <${BrainDomainInventory} key=${inventoryRevision} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
             selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} docked=${docked} />
         ${showingMemoryView && memoryViewUnavailable && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"

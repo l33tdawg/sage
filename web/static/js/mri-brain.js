@@ -824,6 +824,8 @@ export function mountMriBrain(container, opts = {}) {
   // Mode-aware source: the memory graph (domain-drillable) or the connectome.
   const fetchActive = requestMode => requestMode === 'connectome' ? loadSynapses(SYNAPSE_URL) : loadGraph(urlFor());
   const graphLoads = createGraphLoadCoordinator();
+  // Card requests have their own ordering. They must not cancel a graph reload.
+  const relatedLoads = createGraphLoadCoordinator();
   const bloomLoads = createEngramBloomCoordinator();
   let rendered = null;   // last graph data handed to ForceGraph (for neuron focus)
   // A failed live refresh must not make an already-rendered, verified snapshot
@@ -833,6 +835,7 @@ export function mountMriBrain(container, opts = {}) {
   // snapshot (or vice versa) after a failed mode switch.
   let renderedMode = null;
   const subs = [];
+  let reloadAfterAccess = acquireInitialGraph;
   let graphRetryTimer = null;
   let graphRetryDelay = 2000;
   let graphLoadInFlight = false;
@@ -1202,6 +1205,7 @@ export function mountMriBrain(container, opts = {}) {
   function load(fromConnectomeTick = false){
     if (fromConnectomeTick) connectomeReloadIntent.requestTick();
     if (graphLoadInFlight) {
+      if (mode === 'memory') hideExplorePanel();
       graphReloadPending = true;
       return;
     }
@@ -1221,6 +1225,9 @@ export function mountMriBrain(container, opts = {}) {
       resolveConnectomeLinks(d);
       markConnectomeFiring(d, tickAware, connectomeReloadIntent.isPending(request.mode) && !tickAware);
       markConnectomeBirths(d);
+      // A selection made on the previous snapshot while this load was pending
+      // cannot stay attached to nodes in the replacement graph.
+      if (request.mode === 'memory' && focusId) leaveFocusForGraphReplacement();
       Graph.graphData(d);
       rendered = d;
       renderedMode = request.mode;
@@ -1301,6 +1308,8 @@ export function mountMriBrain(container, opts = {}) {
   }
 
   function exitFocus(){
+    // The first selection may still be loading and have no focusId yet.
+    hideExplorePanel();
     if (!focusId && !selectedAgentID) return;
     bloomLoads.invalidate();
     focusId = null; focusSet = null;
@@ -1309,20 +1318,22 @@ export function mountMriBrain(container, opts = {}) {
       Graph.graphData(stripBloom(Graph.graphData()));
       Graph.nodeColor(nodeColorRGBA);
     }
-    hideExplorePanel();
     clearAgentSelection(true);
     zoomOut();
   }
 
   async function exploreNode(n){
-    if (!Graph) return;
+    if (disposed || !Graph || mode !== 'memory' || renderedMode !== mode) return;
+    const snapshot = rendered;
+    const request = relatedLoads.begin(mode);
     let data;
     try {
       const resp = await fetch(relatedBase + encodeURIComponent(n.id) + '/related?k=50', { credentials: 'same-origin' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       data = await resp.json();
     } catch (e) { console.warn('[mri] related fetch failed:', e.message); return; }
-    if (disposed) return;
+    // Ignore late replies after Back, a newer choice, or a graph replacement.
+    if (disposed || rendered !== snapshot || !relatedLoads.isCurrent(request, mode)) return;
     const relatedAll = (data && Array.isArray(data.related)) ? data.related : [];
     // Second re-rank pass over the similarity results: raw similarity mixes
     // unrelated tags, so scope the train of thought to the clicked memory's
@@ -1499,7 +1510,14 @@ export function mountMriBrain(container, opts = {}) {
   // cleanContent strips the leading [DO]/[DON'T]/[TAG] bracket (shown by the
   // column) so cards read cleanly.
   function cleanContent(s){ return String(s||'').replace(/^\s*\[[^\]]{1,24}\]\s*/, '').trim() || String(s||''); }
-  function hideExplorePanel(){ const p = $('.explore'); if (p) p.style.display = 'none'; }
+  function hideExplorePanel(){
+    relatedLoads.invalidate();
+    const panel = $('.explore');
+    if (!panel) return;
+    const returnFocus = panel.contains(document.activeElement);
+    panel.remove();
+    if (returnFocus) $('.b-rot').focus({ preventScroll: true });
+  }
 
   function initializeGraph(data) {
     if (disposed) return;
@@ -1725,6 +1743,17 @@ export function mountMriBrain(container, opts = {}) {
         // hiding cached content. Its response must never repaint revoked nodes
         // while the fresh authorized load is queued.
         graphLoads.invalidate();
+        if (mode === 'memory') {
+          leaveFocusForGraphReplacement();
+          hideTip();
+          const empty = { nodes: [], links: [] };
+          Graph.graphData(empty);
+          rendered = empty;
+          renderedMode = null;
+          refreshCounts(empty);
+          $('.flag').textContent = '';
+          buildLobes(empty);
+        }
         if(mode==='connectome'&&selectedAgentID){
           bloomLoads.invalidate(); clearBloom(); hideTip();
           focusId=null; focusSet=null; clearFocusMarker();
@@ -1738,7 +1767,7 @@ export function mountMriBrain(container, opts = {}) {
         if(returnFocus){ const picker=$('.ai-select'); if(picker) picker.focus(); }
         load();
       };
-      subs.push(opts.sse.on('access',reauthorize));
+      reloadAfterAccess = reauthorize;
 
       // LIVE CONNECTOME FIRING. The tick carries nothing, so the data comes
       // from re-fetching the AUTHORIZED snapshot through the existing load
@@ -1806,6 +1835,18 @@ export function mountMriBrain(container, opts = {}) {
       if (boot) boot.textContent = '◉ MEMORY GRAPH TEMPORARILY UNAVAILABLE — RETRYING…';
       scheduleGraphRetry(acquireInitialGraph);
     });
+  }
+  // Listen before the first graph request too: an access change must
+  // supersede a slow initial result even when there is no canvas yet.
+  if (typeof opts.sse?.on === 'function') {
+    subs.push(opts.sse.on('access', () => {
+      currentDomain = null;
+      clearTimeout(deepLinkTimer);
+      clearTimeout(graphRetryTimer);
+      hideTip();
+      $('.tip').replaceChildren();
+      reloadAfterAccess();
+    }));
   }
   acquireInitialGraph();
 

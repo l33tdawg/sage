@@ -6,6 +6,7 @@ import {
   agentNodeID,
   applyEngramBloom,
   createEngramBloomCoordinator,
+  createGraphLoadCoordinator,
   engramNodeID,
   mapConnectome,
   mapEngrams,
@@ -207,6 +208,61 @@ test('stale bloom responses are rejected before mapping, rendering, or replacing
   assert.match(body,
     /focusId = current\.id; focusSet = composed\.focusSet;[\s\S]*setFocusMarkerNode\(current\)/,
     'every accepted replacement must move both graph focus and marker to the rebound node');
+});
+
+test('a late related-memory response cannot replace a newer card or undo Back', async () => {
+  // Exercise the renderer with delayed JSON reads, without requiring a GPU.
+  const changes = [];
+  let onRead;
+  const fetch = async () => ({
+    ok: true,
+    json: () => new Promise(resolve => onRead(resolve)),
+  });
+  const makeInspector = new Function('fetch', 'changes', 'createGraphLoadCoordinator', 'stripBloom', `
+    const mode = 'memory', renderedMode = mode, disposed = false, relatedBase = '/memory/';
+    const relatedLoads = createGraphLoadCoordinator(), bloomLoads = createGraphLoadCoordinator();
+    const rendered = { nodes: [], links: [] };
+    let focusId = null, focusSet = null, selectedAgentID = null;
+    const Graph = {
+      graphData(value) { if (value) changes.push('graph'); return rendered; },
+      nodeColor() {}, cameraPosition() { changes.push('camera'); },
+    };
+    const $ = () => null;
+    function nodeColorRGBA() {}
+    function setFocusMarkerNode() {}
+    function clearFocusMarker() {}
+    function clearAgentSelection() {}
+    function zoomOut() {}
+    function renderExplorePanel(data) { changes.push(data.content); }
+    function hideExplorePanel() { ${functionBody(mriSource, 'hideExplorePanel')} }
+    function exitFocus() { ${functionBody(mriSource, 'exitFocus')} }
+    async function exploreNode(n) { ${functionBody(mriSource, 'exploreNode')} }
+    return { exploreNode, exitFocus };
+  `);
+  const ui = makeInspector(fetch, changes, createGraphLoadCoordinator, stripBloom);
+  async function select(id) {
+    const reading = new Promise(resolve => { onRead = resolve; });
+    const done = ui.exploreNode({ id, x: 1, y: 1, z: 1 });
+    const respond = await reading;
+    return content => { respond({ content, related: [] }); return done; };
+  }
+
+  const first = await select('alpha');
+  ui.exitFocus(); // Back before any panel exists.
+  await first('cancelled');
+  assert.deepEqual(changes, []);
+
+  const older = await select('beta');
+  const latest = await select('gamma');
+  await latest('newer');
+  await older('outdated');
+  assert.deepEqual(changes, ['graph', 'newer', 'camera']);
+
+  const closed = await select('beta');
+  ui.exitFocus();
+  changes.length = 0;
+  await closed('closed');
+  assert.deepEqual(changes, [], 'must not reopen, move the camera or add links');
 });
 
 test('every renderer focus-exit path strips bridges and invalidates in-flight blooms', () => {
