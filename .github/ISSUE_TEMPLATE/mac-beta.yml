@@ -22,7 +22,7 @@ body:
     id: versions
     attributes:
       label: SAGE version and previous version, if any
-      placeholder: "Example: 12.0.0-beta.1, upgraded from 11.26.8"
+      placeholder: "Example: 12.0.0-beta.2, upgraded from 11.26.8"
     validations:
       required: true
   - type: input
