@@ -93,9 +93,10 @@ func (f *guestJoinFixture) request(action, id string) *httptest.ResponseRecorder
 	if id != "" {
 		body["attempt_id"] = id
 	}
-	if action == "start" {
+	switch action {
+	case "start":
 		body["token"] = f.token
-	} else if action == "status" {
+	case "status":
 		method, action = http.MethodGet, "status?attempt_id="+id
 	}
 	var data []byte

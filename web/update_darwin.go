@@ -989,8 +989,8 @@ func reconcilePreparedAppWithVerifier(execPath, runningVersion string, verify fu
 			return false, fmt.Errorf("unexpected prepared app recovery file at %s", path)
 		}
 	}
-	if err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return false, fmt.Errorf("lock prepared app marker: %w", err)
+	if lockErr := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); lockErr != nil {
+		return false, fmt.Errorf("lock prepared app marker: %w", lockErr)
 	}
 	if latest, statErr := os.Lstat(marker); statErr != nil || !samePendingMarker(latest, markerInfo) {
 		return false, errors.New("prepared app marker changed before cleanup")

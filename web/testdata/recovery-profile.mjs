@@ -1,5 +1,6 @@
 // Build instrumentation only in a disposable copy of the native shell.
-import { readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 
 // Runs before the bundled recovery document or the daemon's embedded UI.
@@ -198,13 +199,43 @@ const dir = resolve(process.argv[2] || "");
 if (!/^\/private\/tmp\/sage-outage\.[\w-]+\/desktop\/sage-shell$/.test(dir))
   throw Error("Expected a disposable sage-outage checkout");
 
-async function cleanSource(path) {
-  if ((await realpath(path)) !== path || (await stat(path)).nlink !== 1)
+// Pin both inputs before inspecting or instrumenting them. Never reopen a
+// checked pathname for writing, even if a checkout entry is replaced.
+async function checkSource({ path, file }) {
+  const held = await file.stat({ bigint: true });
+  const named = await lstat(path, { bigint: true });
+  if (!held.isFile() || held.nlink !== 1n ||
+      held.dev !== named.dev || held.ino !== named.ino ||
+      (await realpath(path)) !== path)
     throw Error("Expected an unshared source in the disposable checkout");
-  const source = await readFile(path, "utf8");
-  if (source.includes("PROFILE:") || source.includes("profile_mark("))
-    throw Error("Expected clean shell sources");
-  return source;
+}
+
+async function updateSources() {
+  const inputs = [];
+  try {
+    for (const name of ["main.rs", "webview_network.rs"]) {
+      const path = dir + "/src/" + name;
+      const file = await open(path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const input = { path, file };
+      inputs.push(input);
+      await checkSource(input);
+      input.source = await file.readFile("utf8");
+      if (input.source.includes("PROFILE:") || input.source.includes("profile_mark("))
+        throw Error("Expected clean shell sources");
+    }
+
+    // Validate every profiling anchor and both files before the first write.
+    const result = instrument(inputs[0].source, inputs[1].source);
+    for (const input of inputs) await checkSource(input);
+    for (const [index, { file }] of inputs.entries()) {
+      const data = Buffer.from(result[index]);
+      const { bytesWritten } = await file.write(data, 0, data.length, 0);
+      if (bytesWritten !== data.length) throw Error("Incomplete profiling write");
+      await file.truncate(data.length);
+    }
+  } finally {
+    await Promise.all(inputs.map(({ file }) => file.close()));
+  }
 }
 
 function once(source, anchor, replacement) {
@@ -213,16 +244,10 @@ function once(source, anchor, replacement) {
   return source.replace(anchor, () => replacement);
 }
 
-const mainPath = dir + "/src/main.rs";
-const networkPath = dir + "/src/webview_network.rs";
-let [main, network] = await Promise.all([
-  cleanSource(mainPath),
-  cleanSource(networkPath),
-]);
-
-// Only native code emits these clocks. They share an origin in main, not
-// the runner's pre-spawn origin. The WebKit compile is inside configuration.
-main = once(main, "fn main() {", `
+function instrument(main, network) {
+  // Only native code emits these clocks. They share an origin in main, not
+  // the runner's pre-spawn origin. The WebKit compile is inside configuration.
+  main = once(main, "fn main() {", `
 fn profile_mark(phase: &'static str) {
     static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let us = CLOCK.get_or_init(Instant::now).elapsed().as_micros();
@@ -231,26 +256,26 @@ fn profile_mark(phase: &'static str) {
 
 fn main() {
     profile_mark("main");`);
-for (const [anchor, before, after] of [
-  ["let context = tauri::generate_context!();", null, "context"],
-  ["app.set_menu(build_app_menu(app.handle())?)?;", null, "menu"],
-  ["let nav_session = Arc::clone(&session);", "supervisorReady"],
-  ["let confinement = webview_network::configuration()?;", "configuration", "confined"],
-  ["window.build()?;", "windowBuild", "windowBuilt"],
-]) {
-  const mark = (name) => name && `profile_mark("${name}");`;
-  const indent = main.slice(0, main.indexOf(anchor)).split("\n").at(-1);
-  const lines = [mark(before), anchor, mark(after)].filter(Boolean);
-  main = once(main, anchor, lines.join("\n" + indent));
-}
-const compile = "store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(";
-network = once(network, compile, 'crate::profile_mark("compile");\n        ' + compile);
-const compiled = "if let Some(result) = compiled.borrow_mut().take() {";
-network = once(network, compiled, compiled + '\n            crate::profile_mark("compiled");');
+  for (const [anchor, before, after] of [
+    ["let context = tauri::generate_context!();", null, "context"],
+    ["app.set_menu(build_app_menu(app.handle())?)?;", null, "menu"],
+    ["let nav_session = Arc::clone(&session);", "supervisorReady"],
+    ["let confinement = webview_network::configuration()?;", "configuration", "confined"],
+    ["window.build()?;", "windowBuild", "windowBuilt"],
+  ]) {
+    const mark = (name) => name && `profile_mark("${name}");`;
+    const indent = main.slice(0, main.indexOf(anchor)).split("\n").at(-1);
+    const lines = [mark(before), anchor, mark(after)].filter(Boolean);
+    main = once(main, anchor, lines.join("\n" + indent));
+  }
+  const compile = "store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(";
+  network = once(network, compile, 'crate::profile_mark("compile");\n        ' + compile);
+  const compiled = "if let Some(result) = compiled.borrow_mut().take() {";
+  network = once(network, compiled, compiled + '\n            crate::profile_mark("compiled");');
 
-// Do not fill a missing initial load with a later retry or dashboard page.
-const load = ".on_page_load(move |_, page| {";
-main = once(main, load, load + `
+  // Do not fill a missing initial load with a later retry or dashboard page.
+  const load = ".on_page_load(move |_, page| {";
+  main = once(main, load, load + `
                         let url = page.url();
                         if bundled_asset_url(url) && matches!(url.path(), "/" | "/index.html")
                             && url.fragment().is_none() && url.query().is_none() {
@@ -261,13 +286,13 @@ main = once(main, load, load + `
                             }
                         }`);
 
-// A plain page title cannot forge the initial focused-help observation.
-// Only the injected observer knows this per-launch marker before reporting it.
-const builder = "let window = window::dashboard(webview_builder)";
-main = once(main, builder, `let starting_marker = format!("PROFILE:starting-{:016x}",
+  // A plain page title cannot forge the initial focused-help observation.
+  // Only the injected observer knows this per-launch marker before reporting it.
+  const builder = "let window = window::dashboard(webview_builder)";
+  main = once(main, builder, `let starting_marker = format!("PROFILE:starting-{:016x}",
                     getrandom::u64().expect("profile marker"));
                 ${builder}`);
-main = once(main, '.title("SAGE")', `.title("SAGE")
+  main = once(main, '.title("SAGE")', `.title("SAGE")
   .initialization_script(r###"(${observe})("__STARTING__");"###.replace("__STARTING__", &starting_marker))
   .on_document_title_changed(move |window, title| {
       if title == starting_marker {
@@ -310,7 +335,7 @@ main = once(main, '.title("SAGE")', `.title("SAGE")
           _ => (),
       }
   })`);
+  return [main, network];
+}
 
-// Finish checking every anchor before writing either file.
-await writeFile(mainPath, main);
-await writeFile(networkPath, network);
+await updateSources();
