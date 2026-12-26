@@ -2432,6 +2432,10 @@ func runServe(startupProof string) (rerr error) {
 		logger.Warn().Msg("federation.enabled set but transport unavailable (missing agent key or chain_id)")
 	}
 
+	// The shell can request a stopped backup as soon as the listener publishes
+	// Ready. Buffer SIGTERM even while the pending-update proof is still running.
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	if restListener != nil {
 		startListener(func() {
 			if nativeControl != nil {
@@ -2624,9 +2628,6 @@ func runServe(startupProof string) (rerr error) {
 		}
 	}
 
-	// Wait for shutdown
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	// Start only after graceful shutdown can receive the orphan signal.
 	startParentWatchdog()
 	restarting := false

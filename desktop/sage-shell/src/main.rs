@@ -730,6 +730,20 @@ fn handle_full_backup_request<R: tauri::Runtime>(
         );
         return;
     }
+    // A picker can outlive the daemon generation observed by the last poll.
+    // Require fresh proof of the exact owned, renderable service before TERM.
+    #[cfg(target_os = "macos")]
+    if !control::status(sage_home).is_ok_and(|(status, peer)| {
+        supervisor.backup_source_matches(&status.instance_generation, status.state, peer)
+    }) {
+        show_backup_alert(
+            app,
+            sage_home,
+            "Full backup wasn’t started",
+            "This app can only back up a running node it started. Wait for SAGE to reconnect. If another app started the node, use that app to stop it before reopening SAGE.",
+        );
+        return;
+    }
     let (backup_result, relaunch_result) = match coordinate_full_backup(
         supervisor,
         destination,
@@ -2181,16 +2195,27 @@ mod tests {
         std::fs::remove_dir_all(home).expect("remove installed artifact fixture");
     }
 
-    // Wait for the handler to be installed before signaling. The child blocks
-    // on its open stdin; there is no sleep, detached process or real SAGE home.
+    // The same Python interpreter as the Mac smoke tests, with no user
+    // startup hooks. Install TERM handling before the handshake; shell traps
+    // can be deferred while a blocking builtin waits for stdin.
     #[cfg(target_os = "macos")]
     fn backup_child(on_term: &str) -> Child {
         use std::io::Read;
-        let mut child = Command::new("/bin/sh")
+        let mut child = Command::new("python3")
             .args([
+                "-I",
+                "-B",
+                "-S",
                 "-c",
-                r#"trap "$1" TERM; echo ready; read -r line; exit 1"#,
-                "fixture",
+                r#"import os, signal, sys
+mode = sys.argv[1]
+def stop(*_):
+    os._exit(int(mode))
+signal.signal(signal.SIGTERM, signal.SIG_IGN if mode == "drain" else stop)
+os.write(1, b"ready\n")
+os.read(0, 1)
+os._exit(0 if mode == "drain" else 3)
+"#,
                 on_term,
             ])
             .stdin(Stdio::piped())
@@ -2212,7 +2237,7 @@ mod tests {
     #[test]
     fn full_backup_coordination_stops_backs_up_then_relaunches() {
         let _fixture_guard = lock_test_exec_fixture();
-        let child = backup_child("exit 0");
+        let child = backup_child("0");
         let mut supervisor = restart::Supervisor::default();
         supervisor.track("fixture".into(), child);
         let destination = std::env::temp_dir().join("sage-shell-full-backup-test.tar.gz");
@@ -2233,7 +2258,7 @@ mod tests {
             },
         )
         .expect("coordinate full backup");
-        assert!(backup.is_ok());
+        backup.expect("owned daemon must exit cleanly before backup");
         assert_eq!(relaunch.expect("relaunch"), "restarted");
         assert!(backup_called);
         assert!(relaunch_called);
@@ -2241,22 +2266,95 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn full_backup_skips_archive_but_relaunches_after_failure_or_forced_stop() {
+    fn full_backup_skips_archive_but_relaunches_after_nonzero_exit() {
         let _fixture_guard = lock_test_exec_fixture();
-        for (on_term, timeout) in [("exit 1", Duration::from_secs(5)), ("", Duration::ZERO)] {
-            let mut supervisor = restart::Supervisor::default();
-            supervisor.track("fixture".into(), backup_child(on_term));
-            let (backup, relaunch) = coordinate_full_backup(
-                &mut supervisor,
-                Path::new("unused.tar.gz"),
-                timeout,
-                |_| panic!("must not archive after unclean shutdown"),
-                || Ok("restarted"),
-            )
-            .expect("stop owned daemon");
-            assert!(backup.unwrap_err().contains("did not stop cleanly"));
-            assert_eq!(relaunch.unwrap(), "restarted");
+        let mut supervisor = restart::Supervisor::default();
+        supervisor.track("fixture".into(), backup_child("1"));
+        let (backup, relaunch) = coordinate_full_backup(
+            &mut supervisor,
+            Path::new("unused.tar.gz"),
+            Duration::from_secs(5),
+            |_| panic!("must not archive after unclean shutdown"),
+            || Ok("restarted"),
+        )
+        .expect("stop owned daemon");
+        assert!(backup.unwrap_err().contains("did not stop cleanly"));
+        assert_eq!(relaunch.unwrap(), "restarted");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_backup_timeout_leaves_drain_alive_until_observed_exit() {
+        let _fixture_guard = lock_test_exec_fixture();
+        let mut child = backup_child("drain");
+        let pid = child.id();
+        let release = child.stdin.take().unwrap();
+        let mut supervisor = restart::Supervisor::default();
+        supervisor.track("fixture".into(), child);
+        supervisor.contact(
+            "fixture",
+            control::DaemonState::Ready,
+            Some(pid),
+            Instant::now(),
+        );
+        let err = coordinate_full_backup(
+            &mut supervisor,
+            Path::new("unused.tar.gz"),
+            Duration::ZERO,
+            |_| panic!("must not archive an active daemon"),
+            || -> Result<(), String> { panic!("must not start a second daemon") },
+        )
+        .expect_err("still draining");
+        assert!(err.contains("still stopping"), "{err}");
+        assert_eq!(
+            supervisor.unavailable(Instant::now()),
+            restart::Action::Offline
+        );
+        assert!(supervisor.stop_owned_for_backup(Duration::ZERO).is_err());
+        drop(release);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while supervisor.unavailable(Instant::now()) != restart::Action::Launch {
+            assert!(Instant::now() < deadline, "late stop was not observed");
+            thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(
+            supervisor.unavailable(Instant::now()),
+            restart::Action::Offline
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_backup_requires_the_current_owner_and_does_not_follow_a_restart() {
+        use control::DaemonState::{Degraded, Draining, Ready, Starting};
+        let _fixture_guard = lock_test_exec_fixture();
+        let mut child = backup_child("drain");
+        let pid = child.id();
+        let release = child.stdin.take().unwrap();
+        let mut supervisor = restart::Supervisor::default();
+        supervisor.track("before".into(), child);
+        let now = Instant::now();
+        supervisor.contact("before", Ready, Some(pid), now);
+        assert!(supervisor.backup_source_matches("before", Ready, Some(pid)));
+        assert!(!supervisor.backup_source_matches("before", Ready, None));
+        assert!(!supervisor.backup_source_matches("before", Ready, Some(pid + 1)));
+        assert!(!supervisor.backup_source_matches("after", Ready, Some(pid)));
+        assert!(!supervisor.backup_source_matches("before", Draining, Some(pid)));
+        supervisor
+            .stop_owned_for_backup(Duration::ZERO)
+            .expect_err("still draining");
+        assert!(!supervisor.backup_source_matches("before", Ready, Some(pid)));
+        supervisor.contact("before", Draining, Some(pid), now);
+        supervisor.contact("after", Starting, Some(pid), now);
+        assert!(supervisor.stop_owned_for_backup(Duration::ZERO).is_err());
+        supervisor.contact("after", Degraded, Some(pid), now);
+        assert!(supervisor.backup_source_matches("after", Degraded, Some(pid)));
+        drop(release);
+        // A deliberate exit of the replacement must remain a stop.
+        supervisor.contact("after", Draining, Some(pid), now);
+        assert!(supervisor.stop_owned_for_backup(Duration::ZERO).is_err());
+        assert!(!supervisor.backup_source_matches("after", Ready, Some(pid)));
+        supervisor.incompatible();
     }
 
     #[cfg(target_os = "macos")]

@@ -7,6 +7,7 @@ struct Owner {
     pid: u32,
     generation: String,
     suspended: bool,
+    backup_pending: bool,
     child: Option<Child>,
     status: Option<ExitStatus>,
 }
@@ -102,109 +103,82 @@ impl Supervisor {
     // Called only after this child has proved its identity and become renderable.
     pub fn track(&mut self, generation: String, child: Child) {
         let pid = child.id();
+        self.observed = true;
         self.owner = Some(Owner {
             pid,
             generation,
             suspended: false,
+            backup_pending: false,
             child: Some(child),
             status: None,
         });
     }
 
-    // Stop only a daemon this shell launched (or adopted from its own previous
-    // generation). The Go daemon handles SIGTERM, drains the node and exits 0
-    // on success. A signal or nonzero exit is not a clean stop, even if we
-    // observed the exit before the menu request. Never signal another owner.
+    #[cfg(target_os = "macos")]
+    pub fn backup_source_matches(
+        &self,
+        generation: &str,
+        state: DaemonState,
+        peer: Option<u32>,
+    ) -> bool {
+        state.can_render()
+            && self.owner.as_ref().is_some_and(|owner| {
+                owner.child.is_some()
+                    && !owner.suspended
+                    && !owner.backup_pending
+                    && owner.generation == generation
+                    && peer == Some(owner.pid)
+            })
+    }
+
+    // Only a clean exit permits an archive. The retained child cannot have
+    // its PID reused before poll observes its exit. Never escalate to SIGKILL:
+    // a slow drain or an in-place update can still be using the same PID.
     #[cfg(target_os = "macos")]
     pub fn stop_owned_for_backup(&mut self, timeout: Duration) -> Result<bool, String> {
-        if self.owner.is_none() {
-            return Err(
-                "SAGE is not running as a child of this app; a full backup cannot stop it safely"
-                    .into(),
-            );
+        let owner = self.owner.as_mut().ok_or_else(|| {
+            "SAGE is not running as a child of this app; a full backup cannot stop it safely"
+                .to_owned()
+        })?;
+        if owner.suspended || owner.backup_pending {
+            return Err("SAGE is already stopping or restarting. Wait for the dashboard to reconnect before trying again.".into());
         }
-        // The child remains unreaped until poll() observes it, so its PID cannot
-        // be reused between this check and either stop signal.
-        match self.owner.as_mut().expect("owner was checked above").poll() {
-            Ok(Some(status)) => {
-                self.owner = None;
-                self.ready_since = None;
-                self.retry_at = None;
-                self.retries = 0;
-                return Ok(status.success());
-            }
+        match owner.poll() {
+            Ok(Some(status)) => return Ok(self.finish_backup_stop(status)),
             Ok(None) => {}
             Err(error) => {
                 self.detach_owner();
                 return Err(format!("inspect SAGE before full backup: {error}"));
             }
         }
-        let pid = self.owner.as_ref().expect("owner was checked above").pid as i32;
-        let signal = unsafe { libc::kill(pid, libc::SIGTERM) };
-        if signal != 0 {
+        // SAFETY: the PID belongs to the live, unreaped child checked above.
+        if unsafe { libc::kill(owner.pid as i32, libc::SIGTERM) } != 0 {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() != Some(libc::ESRCH) {
                 return Err(format!("stop SAGE before full backup: {error}"));
             }
-            match self.owner.as_mut().expect("owner was checked above").poll() {
-                Ok(Some(status)) => {
-                    self.owner = None;
-                    self.ready_since = None;
-                    self.retry_at = None;
-                    self.retries = 0;
-                    return Ok(status.success());
-                }
-                Ok(None) | Err(_) => {
-                    self.detach_owner();
-                    return Ok(false);
-                }
-            }
         }
-        let mut owner = self.owner.take().expect("owner was checked above");
+        owner.backup_pending = true;
         let deadline = Instant::now() + timeout;
         loop {
             match owner.poll() {
-                Ok(Some(status)) => {
-                    self.ready_since = None;
-                    self.retry_at = None;
-                    self.retries = 0;
-                    return Ok(status.success());
-                }
+                Ok(Some(status)) => return Ok(self.finish_backup_stop(status)),
                 Ok(None) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                Ok(None) => break,
-                Err(error) => {
-                    self.owner = Some(owner);
-                    return Err(format!(
-                        "inspect SAGE while stopping for full backup: {error}"
-                    ));
-                }
+                Ok(None) => return Err("SAGE is still stopping. No backup was saved. Wait for the dashboard to reconnect before trying again.".into()),
+                Err(error) => return Err(format!("inspect SAGE while stopping for full backup: {error}")),
             }
         }
-        if let Some(child) = owner.child.as_mut() {
-            let _ = child.kill();
-        }
-        let kill_deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < kill_deadline {
-            match owner.poll() {
-                Ok(Some(_)) => {
-                    self.ready_since = None;
-                    self.retry_at = None;
-                    self.retries = 0;
-                    return Ok(false);
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                Err(error) => {
-                    self.owner = Some(owner);
-                    return Err(format!(
-                        "inspect SAGE after stopping for full backup: {error}"
-                    ));
-                }
-            }
-        }
-        self.owner = Some(owner);
-        Err("SAGE could not be stopped for a full backup".into())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn finish_backup_stop(&mut self, status: ExitStatus) -> bool {
+        self.owner = None;
+        self.ready_since = None;
+        self.retry_at = None;
+        self.retries = 0;
+        status.success()
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -235,6 +209,9 @@ impl Supervisor {
             if state == DaemonState::Failed || peer.is_some_and(|pid| pid != owner.pid) {
                 detach = true;
             } else if owner.generation != generation {
+                // A restart won the race. Never carry a late backup relaunch
+                // over to the replacement, even if it retained the PID.
+                owner.backup_pending = false;
                 self.ready_since = None;
                 if peer != Some(owner.pid) || exited {
                     detach = true;
@@ -268,11 +245,6 @@ impl Supervisor {
             return Action::Launch;
         }
         if self.owner.is_some() {
-            let suspended = self
-                .owner
-                .as_ref()
-                .expect("owner was checked above")
-                .suspended;
             let polled = self.owner.as_mut().expect("owner was checked above").poll();
             let exit = match polled {
                 Ok(Some(exit)) => exit,
@@ -282,8 +254,18 @@ impl Supervisor {
                     return Action::Offline;
                 }
             };
-            self.owner = None;
-            if !suspended && crashed(&exit) {
+            let owner = self
+                .owner
+                .take()
+                .expect("the polled child is still tracked");
+            if owner.backup_pending {
+                // The backup deadline expired, but the original daemon has
+                // now exited. Resume service once, without saving an archive.
+                self.retries = 0;
+                self.retry_at = None;
+                return Action::Launch;
+            }
+            if !owner.suspended && crashed(&exit) {
                 self.retries += 1;
                 if self.retries <= 3 {
                     self.retry_at = Some(now + Duration::from_secs(1 << self.retries));
@@ -313,6 +295,7 @@ mod tests {
                 pid: 42,
                 generation: "mine".into(),
                 suspended: false,
+                backup_pending: false,
                 child: None,
                 status: Some(ExitStatus::from_raw(raw)),
             }),
@@ -350,6 +333,7 @@ mod tests {
             pid: 42,
             generation: "mine".into(),
             suspended: false,
+            backup_pending: false,
             child: None,
             status: None,
         });
@@ -378,6 +362,7 @@ mod tests {
                     pid: 42,
                     generation: "before".into(),
                     suspended: false,
+                    backup_pending: false,
                     child: None,
                     status: None,
                 }),
@@ -459,6 +444,7 @@ mod tests {
                 pid: unrelated.id(),
                 generation: "already-exited".into(),
                 suspended: false,
+                backup_pending: false,
                 child: None,
                 status: Some(ExitStatus::from_raw(libc::SIGKILL)),
             }),

@@ -1690,6 +1690,16 @@ stop→backup→relaunch ordering. The installed signed-app menu interaction and
 keyboard/VoiceOver acceptance remain part of v12/06 and v12/08. Raw details:
 [`mac-native-full-backup-6187395d.json`](../desktop/cerebrum-v12/mac-native-full-backup-6187395d.json).
 
+**Full backup during startup or restart (December 27, 2026).** The daemon
+registers for graceful shutdown before publishing Ready. After the file picker
+closes, the Mac shell rechecks the live control socket, process ID, generation
+and state before asking its child to stop. An unknown or changing owner cannot
+be stopped for backup. After 30 seconds, a pending stop cancels the archive,
+without force-killing the daemon. The shell waits for the original child to
+exit before relaunching once. A new generation cancels that pending relaunch.
+Check the alert and retry after the dashboard reconnects. Verify this on the
+installed signed app before release.
+
 ## Supported matrix
 
 | Platform | Build/install floor | Required package evidence |
@@ -2510,7 +2520,7 @@ Gatekeeper update/rollback acceptance on arm64/macOS 26+.
 changes shell supervision to retain the `Child` handle and cache its exit
 status until observed instead of reaping it asynchronously while a raw PID
 remains available for a later signal. The macOS full-backup stop path now
-checks that retained child before sending `SIGTERM` or `SIGKILL`, and a
+checks that retained child before sending a stop signal, and a
 relinquished owner is detached with a reaper thread without any further
 signaling. A regression test represents an already-observed exit whose PID now
 belongs to an unrelated live process; `stop_owned_for_backup` reports the clean
