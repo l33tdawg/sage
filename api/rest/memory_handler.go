@@ -1654,15 +1654,15 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 		if citations == nil {
 			return
 		}
-		if err := citations.ClaimMessageCitation(r.Context(), req.MessageCitationID, agentID, memoryID, contentHash[:], s.citationVisible); err != nil {
+		if claimErr := citations.ClaimMessageCitation(r.Context(), req.MessageCitationID, agentID, memoryID, contentHash[:], s.citationVisible); claimErr != nil {
 			writeProblem(w, 400, "Citation unavailable", "Cannot attach this message citation.")
 			return
 		}
 	}
 	releaseCitation := func() {
 		if citations != nil {
-			if err := citations.ReleaseMessageCitation(context.Background(), req.MessageCitationID, memoryID); err != nil {
-				s.logger.Warn().Err(err).Msg("release unsent citation")
+			if releaseErr := citations.ReleaseMessageCitation(context.Background(), req.MessageCitationID, memoryID); releaseErr != nil {
+				s.logger.Warn().Err(releaseErr).Msg("release unsent citation")
 			}
 		}
 	}

@@ -29,6 +29,23 @@ import (
 	"github.com/l33tdawg/sage/internal/tx"
 )
 
+func TestSealedDashboardResponseKeepsMemoryContentAsJSON(t *testing.T) {
+	sealed := newSealedDashboardResponse()
+	writeError(sealed, http.StatusConflict, "review <b>draft</b>")
+	sealed.Header().Set("Content-Type", "text/html")
+	sealed.Header().Set("Cache-Control", "no-store")
+
+	out := httptest.NewRecorder()
+	writeSealedDashboardResponse(out, sealed)
+	resp := out.Result()
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusConflict, resp.StatusCode)
+	require.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+	require.Equal(t, "nosniff", resp.Header.Get("X-Content-Type-Options"))
+	require.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	require.JSONEq(t, `{"error":"review <b>draft</b>"}`, out.Body.String())
+}
+
 func newTestHandler(t *testing.T) (*DashboardHandler, *store.SQLiteStore) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "test.db")
@@ -1165,7 +1182,7 @@ func TestTaskBoardSlotMovePreservesHiddenRanks(t *testing.T) {
 	require.Equal(t, 409, move(`["b","a"]`))
 	rows, err := s.GetAllTasks(ctx, "", 10)
 	require.NoError(t, err)
-	var ids []string
+	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
 		ids = append(ids, row.MemoryID)
 	}

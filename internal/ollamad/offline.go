@@ -58,8 +58,8 @@ func (m *Manager) managedRuntimeRunning() bool {
 	return pidLooksLikeOllama(pid)
 }
 
-func reserveLoopbackPort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+func reserveLoopbackPort(ctx context.Context) (int, error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, fmt.Errorf("reserve local Ollama provisioning port: %w", err)
 	}
@@ -86,7 +86,12 @@ func ollamaAPIReachable(ctx context.Context, baseURL string) bool {
 }
 
 func (m *Manager) copyPinnedGGUF(ctx context.Context, sourcePath string, progress func(done, total int64)) (string, error) {
-	info, err := os.Stat(sourcePath)
+	source, err := os.Open(sourcePath) //nolint:gosec // operator-supplied local model is size-checked and hashed before use
+	if err != nil {
+		return "", fmt.Errorf("open embedding model: %w", err)
+	}
+	defer func() { _ = source.Close() }()
+	info, err := source.Stat()
 	if err != nil {
 		return "", fmt.Errorf("inspect embedding model: %w", err)
 	}
@@ -96,8 +101,8 @@ func (m *Manager) copyPinnedGGUF(ctx context.Context, sourcePath string, progres
 	if info.Size() != offlineModelWantSize {
 		return "", fmt.Errorf("embedding model size mismatch (got %d, expected %d) - refusing it", info.Size(), offlineModelWantSize)
 	}
-	if err := os.MkdirAll(m.modelDir(), 0o755); err != nil {
-		return "", fmt.Errorf("create Ollama model dir: %w", err)
+	if mkdirErr := os.MkdirAll(m.modelDir(), 0o755); mkdirErr != nil {
+		return "", fmt.Errorf("create Ollama model dir: %w", mkdirErr)
 	}
 	tmpDir, err := os.MkdirTemp(m.modelDir(), ".offline-model-*")
 	if err != nil {
@@ -109,11 +114,6 @@ func (m *Manager) copyPinnedGGUF(ctx context.Context, sourcePath string, progres
 			_ = os.RemoveAll(tmpDir)
 		}
 	}()
-	source, err := os.Open(sourcePath) //nolint:gosec // operator-supplied local model is size-checked and hashed before use
-	if err != nil {
-		return "", fmt.Errorf("open embedding model: %w", err)
-	}
-	defer func() { _ = source.Close() }()
 	destination := filepath.Join(tmpDir, defaultModelGGUFFilename)
 	target, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -196,7 +196,7 @@ func (m *Manager) ImportModelFromGGUF(ctx context.Context, ggufPath string, stat
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	port, err := reserveLoopbackPort()
+	port, err := reserveLoopbackPort(ctx)
 	if err != nil {
 		return err
 	}

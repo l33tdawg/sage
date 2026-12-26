@@ -6051,12 +6051,12 @@ func (s *SQLiteStore) ReorderTaskSlots(ctx context.Context, taskStatus memory.Ta
 			return tx.(*SQLiteStore).ReorderTaskSlots(ctx, taskStatus, expected, orderedIDs)
 		})
 	}
-	rows, err := s.conn.QueryContext(ctx, `SELECT memory_id FROM memories
+	rows, queryErr := s.conn.QueryContext(ctx, `SELECT memory_id FROM memories
 		WHERE memory_type = 'task' AND status != 'deprecated' AND task_status = ?
 		ORDER BY CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
 		         task_board_position ASC, created_at DESC, memory_id ASC`, string(taskStatus))
-	if err != nil {
-		return fmt.Errorf("read task board order: %w", err)
+	if queryErr != nil {
+		return fmt.Errorf("read task board order: %w", queryErr)
 	}
 	defer func() { _ = rows.Close() }()
 	all := make([]string, 0)

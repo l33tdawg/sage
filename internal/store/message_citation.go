@@ -155,7 +155,7 @@ func (s *SQLiteStore) MessageCitationCandidates(ctx context.Context, id string, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []string
 	for rows.Next() {
 		var key string

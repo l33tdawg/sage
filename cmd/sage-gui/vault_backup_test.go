@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +19,23 @@ import (
 	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
 )
+
+func TestVaultRequestsDoNotForwardSignedHeadersOnRedirect(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/dashboard/export" {
+			t.Error("signed export followed a redirect")
+			return
+		}
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	_, key, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	resp, err := signedVaultResponse(server.URL, key, http.MethodGet, "/v1/dashboard/export", nil)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
+}
 
 func TestVaultArchiveSeparatesSynchronizedCopies(t *testing.T) {
 	local, copies, err := readVaultBackup(strings.NewReader(`{"memory_id":"mine","content":"local"}

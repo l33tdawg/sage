@@ -44,9 +44,9 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 	bootstrap := &VendoredAgentBootstrapConfig{HomeDomain: "private-home", Clearance: 1}
 	doc := cmttypes.GenesisDoc{ChainID: "dashboard-quorum", GenesisTime: time.Now().UTC(), ConsensusParams: cmttypes.DefaultConsensusParams()}
 	doc.ConsensusParams.Version.App = sageabci.MaxSupportedAppVersion()
-	var roster []sageabci.FreshGenesisValidator
-	var validators []*cmttypes.Validator
 	var homes [4]string
+	roster := make([]sageabci.FreshGenesisValidator, 0, len(homes))
+	validators := make([]*cmttypes.Validator, 0, len(homes))
 	for i := range homes {
 		home := t.TempDir()
 		homes[i] = home
@@ -75,9 +75,9 @@ func TestDashboardBlocksQuorumRestart(t *testing.T) {
 		}
 		return set
 	}
-	var peers []string
-	var nodes []*SageNodeController
-	var projections []*store.SQLiteStore
+	peers := make([]string, 0, len(homes))
+	nodes := make([]*SageNodeController, 0, len(homes))
+	projections := make([]*store.SQLiteStore, 0, len(homes))
 	var dashboard *web.DashboardHandler
 	browserMode := os.Getenv("SAGE_QUORUM_BROWSER")
 	browser := browserMode != ""

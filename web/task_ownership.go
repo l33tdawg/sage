@@ -208,7 +208,8 @@ func (h *DashboardHandler) applyTaskReview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var seq int64
-	if action == "replace" {
+	switch action {
+	case "replace":
 		if body.ReplacementID == "" || body.ReplacementID == id || len(body.ReplacementReview) != 64 {
 			writeError(w, http.StatusBadRequest, "Review both tasks")
 			return
@@ -219,9 +220,9 @@ func (h *DashboardHandler) applyTaskReview(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		seq, err = store.ReplaceReviewedTask(ctx, db, task, next, body.Review, body.ReplacementReview)
-	} else if action == "transition" {
+	case "transition":
 		seq, err = store.SetReviewedTaskStatus(ctx, db, task, body.StatusReview, target)
-	} else {
+	default:
 		if body.ReplacementID != "" || body.ReplacementReview != "" {
 			writeError(w, http.StatusBadRequest, "Use the replacement action")
 			return

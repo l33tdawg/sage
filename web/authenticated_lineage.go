@@ -164,8 +164,8 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 		if ref.SourceChainID != chain || ref.MemoryID == id {
 			continue
 		}
-		m, err := h.lineageMemory(ctx, ref.MemoryID)
-		if err != nil {
+		m, parentErr := h.lineageMemory(ctx, ref.MemoryID)
+		if parentErr != nil {
 			failed()
 			return
 		}
@@ -180,8 +180,8 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 		}
 		// Reverse rows are lookup hints. Confirm the complete immutable tuple in
 		// the child's forward assertion before showing a relationship.
-		refs, err := b.GetMemoryLineage(child)
-		if err != nil {
+		refs, refsErr := b.GetMemoryLineage(child)
+		if refsErr != nil {
 			failed()
 			return
 		}
@@ -189,8 +189,8 @@ func (h *DashboardHandler) handleMemoryLineage(w http.ResponseWriter, r *http.Re
 			if ref != self {
 				continue
 			}
-			m, err := h.lineageMemory(ctx, child)
-			if err != nil {
+			m, childErr := h.lineageMemory(ctx, child)
+			if childErr != nil {
 				failed()
 				return
 			}
@@ -349,14 +349,14 @@ func (h *DashboardHandler) handleMemoryReadPreview(w http.ResponseWriter, r *htt
 			if !currentLocalAgent(reader, req.Agent) {
 				return false, errors.New("agent unavailable")
 			}
-			enrollment, err := reader.GetAppV23Enrollment(req.Agent)
-			if err != nil || enrollment == nil || canonical.Classification > uint8(store.ClearanceTopSecret) {
+			enrollment, enrollErr := reader.GetAppV23Enrollment(req.Agent)
+			if enrollErr != nil || enrollment == nil || canonical.Classification > uint8(store.ClearanceTopSecret) {
 				return false, errors.New("access levels unavailable")
 			}
 			classification, clearance = canonical.Classification, enrollment.Clearance
-			read, err := localRecordReadPolicy(reader, canonical, record, req.Agent, at)
-			if err != nil {
-				return false, err
+			read, policyErr := localRecordReadPolicy(reader, canonical, record, req.Agent, at)
+			if policyErr != nil {
+				return false, policyErr
 			}
 			topic = record.DomainTag
 			if canonical.DomainRecorded {

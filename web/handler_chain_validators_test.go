@@ -123,6 +123,25 @@ func TestChainValidatorsRequiresCompleteSnapshot(t *testing.T) {
 	}
 }
 
+func TestChainValidatorsKeepsRequestsOnConfiguredRPC(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("validator lookup followed a redirect")
+	}))
+	defer other.Close()
+	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/validators", r.URL.Path)
+		assert.Equal(t, "7", r.URL.Query().Get("height"))
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer rpc.Close()
+
+	h := &DashboardHandler{CometBFTRPC: rpc.URL}
+	rr := httptest.NewRecorder()
+	h.handleChainValidators(rr, httptest.NewRequest(http.MethodGet, "/v1/dashboard/chain/validators?height=7", nil))
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Contains(t, rr.Body.String(), "invalid validator page")
+}
+
 func TestChainValidatorsAtExactHeight(t *testing.T) {
 	const requested = "9007199254740993"
 	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

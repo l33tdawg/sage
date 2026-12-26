@@ -139,7 +139,8 @@ func (s *SQLiteStore) scanProjection(rows *sql.Rows, extra ...any) (*memory.Memo
 		taskStatus                        string
 		parentHash, committed, deprecated *string
 	)
-	columns := []any{
+	columns := make([]any, 0, 14+len(extra))
+	columns = append(columns,
 		&record.MemoryID,
 		&record.SubmittingAgent,
 		&record.Content,
@@ -154,7 +155,7 @@ func (s *SQLiteStore) scanProjection(rows *sql.Rows, extra ...any) (*memory.Memo
 		&committed,
 		&deprecated,
 		&taskStatus,
-	}
+	)
 	if err := rows.Scan(append(columns, extra...)...); err != nil {
 		return nil, "",
 			fmt.Errorf("scan memory projection page: %w", err)
@@ -190,7 +191,7 @@ func (s *SQLiteStore) ListSyncCopyProjectionPage(ctx context.Context, afterChain
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var records []*memory.MemoryRecord
 	var origins []SyncOrigin
 	for rows.Next() {
@@ -368,7 +369,7 @@ func (s *SQLiteStore) ExportSyncOrigins(ctx context.Context, ids []string) (map[
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	origins := make(map[string]SyncOrigin)
 	for rows.Next() {
 		var o SyncOrigin

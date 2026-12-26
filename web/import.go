@@ -1354,7 +1354,7 @@ func tryParseSAGEBackup(data []byte, taskIDs map[int]string) ([]*memory.MemoryRe
 			Copy   json.RawMessage `json:"synced_copy"`
 		}
 		if err := json.Unmarshal(line, &row); err != nil {
-			return nil, nil, true, fmt.Errorf("Cannot read SAGE backup record %d. Check the original file before restoring", lineNum)
+			return nil, nil, true, fmt.Errorf("cannot read SAGE backup record %d. Check the original file before restoring", lineNum)
 		}
 		// A portable file cannot establish another network's authority. Never
 		// resubmit a marked copy, even if the line also has top-level content.

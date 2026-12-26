@@ -927,9 +927,9 @@ func (h *DashboardHandler) spoolDashboardExport(
 	ctx context.Context, canonical bool,
 	opts store.ListOptions,
 ) (*os.File, int64, error) {
-	snapshot, err := os.CreateTemp("", "sage-appv23-export-*.jsonl")
-	if err != nil {
-		return nil, 0, fmt.Errorf("create app-v23 export snapshot: %w", err)
+	snapshot, createErr := os.CreateTemp("", "sage-appv23-export-*.jsonl")
+	if createErr != nil {
+		return nil, 0, fmt.Errorf("create app-v23 export snapshot: %w", createErr)
 	}
 	keepSnapshot := false
 	defer func() {
@@ -1008,9 +1008,9 @@ func (h *DashboardHandler) spoolDashboardExport(
 		opts.Limit = 500
 		opts.StablePaging = true
 		for {
-			records, _, err := h.store.ListMemories(ctx, opts)
-			if err != nil {
-				return nil, 0, err
+			records, _, listErr := h.store.ListMemories(ctx, opts)
+			if listErr != nil {
+				return nil, 0, listErr
 			}
 			if len(records) == 0 {
 				break

@@ -57,11 +57,14 @@ func ResolveDirectory(sageHome string) (string, bool, error) {
 	if !filepath.IsAbs(selected) {
 		return "", false, fmt.Errorf("offline model pack path must be absolute")
 	}
-	info, err := os.Stat(selected)
-	if err != nil || !info.IsDir() {
+	// The native picker supports external drives, so the selected folder
+	// can be outside the SAGE home. Require an accessible directory.
+	folder, err := os.OpenRoot(selected)
+	if err != nil {
 		return "", false, fmt.Errorf("configured offline model pack folder is unavailable: %s", selected)
 	}
-	canonical, err := canonicalDirectory(selected)
+	defer func() { _ = folder.Close() }()
+	canonical, err := canonicalDirectory(folder.Name())
 	if err != nil {
 		return "", false, err
 	}

@@ -50,16 +50,16 @@ func (h *DashboardHandler) handlePipelineCitations(w http.ResponseWriter, r *htt
 	var records []*memory.MemoryRecord
 	parts := make(map[string]string)
 	for _, key := range ids {
-		rec, err := h.lineageMemory(ctx, key)
-		if err != nil {
+		rec, readErr := h.lineageMemory(ctx, key)
+		if readErr != nil {
 			failed()
 			return
 		}
 		if rec == nil {
 			continue
 		}
-		link, err := reader.ReadMessageCitation(ctx, key, rec.SubmittingAgent, rec.ContentHash, visible)
-		if err != nil || link == nil || link.MessageID != id {
+		link, citationErr := reader.ReadMessageCitation(ctx, key, rec.SubmittingAgent, rec.ContentHash, visible)
+		if citationErr != nil || link == nil || link.MessageID != id {
 			continue
 		}
 		// Compare the particular part to the same snapshot the operator sees.

@@ -189,7 +189,7 @@ func TestImportModelFromGGUFRejectsWrongModelOrBadSource(t *testing.T) {
 	payload := []byte("local embedding gguf bytes")
 	withFakeOfflineModel(t, payload)
 	m := New(t.TempDir())
-	port, err := reserveLoopbackPort()
+	port, err := reserveLoopbackPort(t.Context())
 	require.NoError(t, err)
 	m.port = port
 	installFakeOllama(t, m)
@@ -216,7 +216,7 @@ func TestImportModelFromGGUFRealOllama(t *testing.T) {
 		t.Skip("set SAGE_TEST_OLLAMA_GGUF to a local pinned nomic-embed-text GGUF")
 	}
 	m := New(t.TempDir())
-	port, err := reserveLoopbackPort()
+	port, err := reserveLoopbackPort(t.Context())
 	require.NoError(t, err)
 	m.port = port
 	if _, ok := m.BinaryPath(); !ok {

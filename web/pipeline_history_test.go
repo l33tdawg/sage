@@ -165,7 +165,7 @@ func TestPipelineNoteRecipientsUseCurrentEnrollment(t *testing.T) {
 	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	var body struct{ Agents []noteRecipient }
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-	var ids []string
+	ids := make([]string, 0, len(body.Agents))
 	for _, a := range body.Agents {
 		ids = append(ids, a.ID)
 	}

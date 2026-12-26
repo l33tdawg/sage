@@ -3137,12 +3137,12 @@ func (s *PostgresStore) ReorderTaskSlots(ctx context.Context, taskStatus memory.
 			return tx.(*PostgresStore).ReorderTaskSlots(ctx, taskStatus, expected, orderedIDs)
 		})
 	}
-	rows, err := s.db.Query(ctx, `SELECT memory_id::text FROM (SELECT memory_id, task_board_position, created_at FROM memories
+	rows, queryErr := s.db.Query(ctx, `SELECT memory_id::text FROM (SELECT memory_id, task_board_position, created_at FROM memories
 		WHERE memory_type = 'task' AND status != 'deprecated' AND task_status = $1 ORDER BY memory_id FOR UPDATE) AS locked_cards
 		ORDER BY CASE WHEN COALESCE(task_board_position, 0) = 0 THEN 0 ELSE 1 END,
 		         task_board_position ASC, created_at DESC, memory_id ASC`, string(taskStatus))
-	if err != nil {
-		return fmt.Errorf("read task board order: %w", err)
+	if queryErr != nil {
+		return fmt.Errorf("read task board order: %w", queryErr)
 	}
 	defer rows.Close()
 	all := make([]string, 0)

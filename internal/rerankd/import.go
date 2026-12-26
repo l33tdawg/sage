@@ -32,8 +32,8 @@ func (m *Manager) ImportModel(ctx context.Context, sourcePath string, progress f
 	} else if !os.IsNotExist(statErr) {
 		return fmt.Errorf("inspect reranker model destination: %w", statErr)
 	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		return fmt.Errorf("create reranker models dir: %w", err)
+	if mkdirErr := os.MkdirAll(filepath.Dir(destination), 0o755); mkdirErr != nil {
+		return fmt.Errorf("create reranker models dir: %w", mkdirErr)
 	}
 	source, err := os.Open(sourcePath) //nolint:gosec // operator-supplied local model is size-checked and hashed before use
 	if err != nil {

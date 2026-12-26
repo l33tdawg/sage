@@ -297,7 +297,7 @@ func runImport() error {
 	return nil
 }
 
-// doSignedRequest makes an Ed25519-signed HTTP request (shared with seed.go pattern).
+// signedVaultResponse makes an Ed25519-signed HTTP request (shared with seed.go pattern).
 // Signs method + path + body + timestamp to prevent cross-endpoint replay.
 func signedVaultResponse(baseURL string, key ed25519.PrivateKey, method, path string, body []byte) (*http.Response, error) {
 	timestamp := time.Now().Unix()
@@ -330,7 +330,7 @@ func signedVaultResponse(baseURL string, key ed25519.PrivateKey, method, path st
 
 	client := tlsAwareClient(baseURL)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return client.Do(req)
+	return client.Do(req) // #nosec G704 -- CLI-selected SAGE endpoint, fixed API paths, redirects refused above.
 }
 
 func doSignedRequest(baseURL string, key ed25519.PrivateKey, method, path string, body []byte) ([]byte, error) {

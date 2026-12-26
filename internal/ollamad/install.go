@@ -228,10 +228,10 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 		return fmt.Errorf("inspect Ollama runtime archive: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("Ollama runtime archive must be a regular file")
+		return fmt.Errorf("expected a regular file for the Ollama runtime archive")
 	}
 	if info.Size() != asset.size {
-		return fmt.Errorf("Ollama runtime archive size mismatch (got %d, expected %d) - refusing it", info.Size(), asset.size)
+		return fmt.Errorf("local Ollama runtime archive size mismatch (got %d, expected %d) - refusing it", info.Size(), asset.size)
 	}
 	file, err := os.Open(archivePath) //nolint:gosec // operator-supplied local archive is size-checked and hashed before use
 	if err != nil {

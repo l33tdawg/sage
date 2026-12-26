@@ -2236,8 +2236,12 @@ func writeSealedDashboardResponse(w http.ResponseWriter, sealed *sealedDashboard
 	if status == 0 {
 		status = http.StatusOK
 	}
+	// Memory lists and review queues are JSON, including error responses.
+	// Pin the type here where the buffered bytes reach the browser.
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_, _ = w.Write(sealed.body.Bytes()) //nolint:gosec // server-built response
+	_, _ = w.Write(sealed.body.Bytes())
 }
 
 // sealAppV23DashboardSource briefly linearizes an already-built response
@@ -3869,8 +3873,8 @@ func (h *DashboardHandler) handleBulkUpdateMemories(w http.ResponseWriter, r *ht
 				return unavailable
 			}
 			if body.Domain != "" && body.Domain != m.DomainTag {
-				if err := tx.UpdateDomainTag(ctx, id, body.Domain); err != nil {
-					return err
+				if updateErr := tx.UpdateDomainTag(ctx, id, body.Domain); updateErr != nil {
+					return updateErr
 				}
 				changed = true
 			}
@@ -4455,8 +4459,8 @@ func (h *DashboardHandler) assignTask(w http.ResponseWriter, r *http.Request, mo
 			writeError(w, http.StatusNotImplemented, "task assignment is not available on this datastore")
 			return
 		}
-		agent, err := agentStore.GetAgent(r.Context(), assignee)
-		if err != nil || agent == nil || agent.Status != "active" || agent.RemovedAt != nil {
+		agent, agentErr := agentStore.GetAgent(r.Context(), assignee)
+		if agentErr != nil || agent == nil || agent.Status != "active" || agent.RemovedAt != nil {
 			writeError(w, http.StatusBadRequest, "choose an active registered agent")
 			return
 		}
@@ -5444,7 +5448,12 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 		})
 	}
 
-	cometClient := &http.Client{Timeout: 2 * time.Second}
+	cometClient := &http.Client{
+		Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	type cometVal struct {
 		Address string `json:"address"`
 		PubKey  struct {
@@ -5473,16 +5482,17 @@ func (h *DashboardHandler) handleChainValidators(w http.ResponseWriter, r *http.
 		}
 	}
 	for page := 1; page <= 50; page++ {
-		url := cometRPC + "/validators?per_page=100&page=" + strconv.Itoa(page)
-		if height != "" {
-			// A block may commit between pages. Never combine different sets.
-			url += "&height=" + height
-		}
-		req, err := http.NewRequestWithContext(r.Context(), "GET", url, nil)
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, cometRPC+"/validators", nil)
 		if err != nil {
 			fail("invalid validator endpoint")
 			return
 		}
+		params := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}
+		if height != "" {
+			// A block may commit between pages. Never combine different sets.
+			params.Set("height", height)
+		}
+		req.URL.RawQuery = params.Encode()
 		resp, err := cometClient.Do(req)
 		if err != nil {
 			fail("validator page unavailable")
