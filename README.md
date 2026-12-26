@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.5`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.8`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,47 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.5 and earlier)</summary>
+<summary>Recent release notes (v11.26.8 and earlier)</summary>
+
+## What's New in v11.26.8
+
+This maintenance patch refreshes dependencies and CI actions. The root Go
+module updates `github.com/libp2p/go-libp2p` to 0.54.0 (also in `natter`),
+`github.com/klauspost/compress` to 1.21.0, `golang.org/x/crypto` to 0.62.0,
+and the indirect QUIC and WebTransport libraries to `quic-go` 0.66.0 and
+`webtransport-go` 0.14.0. CI updates `golangci-lint-action` to 10.0.0 and
+refreshes the pinned `rust-cache` action; the Playwright test dependency moves
+to 1.66.1. This release also includes the open-access edition of
+*Between Sessions* in [`book/`](book/).
+
+No SAGE protocol, consensus, app-version, database, or configuration behavior
+changes. Container: `ghcr.io/l33tdawg/sage:11.26.8`. SDK 11.26.8.
+
+## What's New in v11.26.7
+
+When Ollama is busy, SAGE can commit a memory before its search vector is
+ready. REST writes and dashboard task creation wait up to five seconds for
+the vector by default. Signing and consensus still have their own deadlines.
+A memory with `embedding_queued: true` may be missing from semantic search
+until repair runs.
+
+Each Ollama client allows four embedding operations at once by default.
+Optional writes leave the last slot available for searches and repair.
+See [embedding settings](docs/reference/environment-variables.md#embeddings)
+for the limits. No model change, chain reset or database migration is needed.
+Container: `ghcr.io/l33tdawg/sage:11.26.7`. SDK 11.26.7.
+
+## What's New in v11.26.6
+
+This maintenance patch refreshes the Go dependency set:
+`golang.org/x/crypto` 0.61.0, `golang.org/x/text` 0.45.0 (including the IDNA
+`CheckJoiners` infinite-loop fix), and `golang.org/x/tools` 0.54.0. It also
+upgrades the CodeQL Action to 4.39.7 for
+[GHSA-r4rr-x8p7-qv2x](https://github.com/github/codeql-action/security/advisories/GHSA-r4rr-x8p7-qv2x)
+while keeping the audited CodeQL CLI bundle pinned at 2.26.1 for the inherited
+CometBFT baseline, and updates the Playwright test dependency to 1.66.0. No
+server protocol, consensus, app-version, database, or configuration behavior
+changes. Container: `ghcr.io/l33tdawg/sage:11.26.6`. SDK 11.26.6.
 
 ## What's New in v11.26.5
 
@@ -3714,6 +3754,14 @@ The v10.x line (MRI 3D brain, the app-v12/v13/v14 idle-block + AppHash fork ladd
 ---
 
 </details>
+
+## Book
+
+***Between Sessions: On Memory, Consciousness, and Where Thoughts Come From*** by Dhillon Andrew Kannabhiran — a hacker memoir about building SAGE and following the continuity question into neuroscience, AI safety, and philosophy of mind. Released free under CC BY-NC-ND 4.0 alongside the codebase and papers:
+
+- **[Read & Download (`book/`)](book/)** · **[PDF](https://github.com/l33tdawg/sage/releases/download/book-v1.0/Between_Sessions.pdf)** · **[EPUB](https://github.com/l33tdawg/sage/releases/download/book-v1.0/Between_Sessions.epub)** · **[Book page & retail stores](https://l33tdawg.github.io/book/)**
+
+---
 
 ## Research
 

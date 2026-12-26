@@ -222,7 +222,7 @@ jobs:
         with:
           targets: ${{ matrix.rust-target }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 2026-07-19
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2 2026-07-19
         with:
           workspaces: desktop/sage-shell
       - name: Install Linux WebView build dependencies
@@ -506,7 +506,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-19
-      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2 2026-07-19
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2 2026-07-19
         with:
           workspaces: desktop/sage-shell
       - name: Guard acceptance tests from the global Codex endpoint

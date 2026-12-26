@@ -51,6 +51,16 @@ func TestOpenAICompatible_ImplementsNamed(t *testing.T) {
 	var _ Named = (*OpenAICompatibleClient)(nil)
 }
 
+func TestOpenAICompatible_WriteKeepsProviderBudget(t *testing.T) {
+	t.Setenv("SAGE_EMBEDDING_SUBMIT_TIMEOUT", "1ns")
+	srv := fakeOAIServer(t, []float64{1, 0, 0}, http.StatusOK, nil, nil)
+	defer srv.Close()
+	provider := NewDefaultCachedProvider(NewOpenAICompatibleClient(srv.URL, "fixture", "", 3))
+	vector, err := EmbedForWrite(context.Background(), provider, "slow-compatible")
+	require.NoError(t, err)
+	require.Equal(t, []float32{1, 0, 0}, vector)
+}
+
 func TestOpenAICompatible_HappyPath(t *testing.T) {
 	emb := make([]float64, 1536)
 	for i := range emb {

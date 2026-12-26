@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v11.26.5. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v11.26.8. Cite file:line when behavior is non-obvious. -->
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -231,10 +231,15 @@ canonical payload is a stable `409`; keyed task creation rejects
 `knowledge_triples` and `linked_memories`, so links must be submitted after
 creation.
 
-If the selected provider is temporarily unavailable, the memory still commits
-without accepting the caller's possibly mismatched vector and the response adds
-`"embedding_queued": true`. The node repairs it automatically once that same
-provider is healthy and the vault is unlocked.
+If the provider is unavailable, the Ollama client is at capacity, or the
+optional Ollama embedding exceeds `SAGE_EMBEDDING_SUBMIT_TIMEOUT` (default 5 seconds),
+the node submits the memory without a vector. It still discards any vector
+supplied by the caller. A committed response with `"embedding_queued": true`
+means the memory is eligible for later indexing. Semantic search may miss it
+until repair runs with a healthy provider and unlocked vault. On `amid`,
+automatic repair can be disabled. The embedding timeout does not bound the
+separate signing and consensus waits (`internal/embedding/http_config.go`, `EmbedForWrite`;
+`api/rest/memory_handler.go`, `handleSubmitMemory`).
 
 Top-level body fields this route does not know are dropped, as before, but the
 response now names them in `"ignored_fields"` (sorted, at most 16 names) and the
@@ -2329,7 +2334,9 @@ and authorization. It is not a separate unsigned browser endpoint.
 {"embedding": [...], "model": "nomic-embed-text", "dimension": 768}
 ```
 
-Returns 503 if embedder not ready.
+Returns 503 if the provider is unavailable or the Ollama client has no free
+slot for a new request. This route needs a vector, so it does not use the
+optional submit timeout or queue work for repair.
 
 ---
 
@@ -3203,7 +3210,7 @@ outlive that window (`api/rest/pipe_handler.go`; `internal/store/sqlite.go`).
 
 `GET /v1/dashboard/tasks?all=true&limit=N` is the local-human CEREBRUM Kanban feed. Ordinary signed Member/Manager agents receive `403` and use the scoped backlog instead; a current Root or eligible current Admin signature may use the CEREBRUM board only through localhost. A current local Admin that is also the exact assignee may separately use the ordinary task feed/status route, while Root never may. The board returns explicit `memory_type=task` records across `planned`, `in_progress`, `done`, and `dropped` on both SQLite and PostgreSQL; ordinary agent conversations/observations are not inferred as tasks. Historical task rows whose older writer did not persist `task_status` are returned with an empty status so CEREBRUM can ask the operator to classify each one—SAGE does not guess that unknown work is Planned or Done. New PostgreSQL inserts persist `TaskStatus`, matching SQLite. Each task also returns `task_status_updated_at`; CEREBRUM uses that lifecycle timestamp—not the task's original `created_at`—to keep Done/Dropped cards visible for seven days after their terminal transition. Manual Clear remains available before that window expires, while older cards can still be revealed with Show all (`web/handler.go:4097`, `web/static/js/app.js:3521`).
 
-The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:5989`; `GetAllTasks`, `internal/store/postgres.go:3049`; `web/static/js/task-board.js`).
+The v12 preview adds `memory_status` to task rows. Both built-in stores can return non-deprecated records that are not committed. The explorer labels those rows separately and only offers ownership for committed records. The local board limit defaults to 100 and caps at 500; `total` counts returned rows, not all stored tasks. Search and filters operate within that window (`GetAllTasks`, `internal/store/sqlite.go:5989`; `GetAllTasks`, `internal/store/postgres.go:3070`; `web/static/js/task-board.js`).
 
 **Dashboard operator authority and localhost boundary (v11.15.0+):** CEREBRUM
 is a same-machine human control plane, not a network administration service.

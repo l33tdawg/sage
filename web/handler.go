@@ -63,9 +63,7 @@ type PreferencesStore interface {
 // let /v1/dashboard/health report which provider is configured and whether
 // it is reachable. Any value satisfying embedding.Provider (Ollama, OpenAI-
 // compatible, Hash) plugs in unchanged via SetEmbedder.
-type Embedder interface {
-	Embed(ctx context.Context, text string) ([]float32, error)
-}
+type Embedder = embedding.Embedder
 
 // embedderProvider is the dashboard-side view of the optional methods an
 // embedding.Provider exposes. handleHealth type-asserts h.embedder to this
@@ -4963,15 +4961,14 @@ func (h *DashboardHandler) handleCreateTaskDashboard(w http.ResponseWriter, r *h
 	}
 
 	taskContent := applyTaskPrefix(body.Content)
-	embeddingInput := embedding.BoundInput(taskContent)
 	memoryID := uuid.New().String()
 
 	// Generate embedding
-	var embedding []float32
+	var vector []float32
 	var embeddingHash []byte
 	if h.embedder != nil {
-		if emb, err := h.embedder.Embed(r.Context(), embeddingInput); err == nil {
-			embedding = emb
+		if emb, err := embedding.EmbedForWrite(r.Context(), h.embedder, taskContent); err == nil {
+			vector = emb
 			eh := sha256.New()
 			for _, v := range emb {
 				fmt.Fprintf(eh, "%f", v)
@@ -4997,8 +4994,8 @@ func (h *DashboardHandler) handleCreateTaskDashboard(w http.ResponseWriter, r *h
 		TaskStatus:        memory.TaskStatusPlanned,
 		Status:            memory.StatusProposed,
 		CreatedAt:         time.Now(),
-		Embedding:         embedding,
-		EmbeddingProvider: embeddingProviderStamp(h.embedder, embedding),
+		Embedding:         vector,
+		EmbeddingProvider: embeddingProviderStamp(h.embedder, vector),
 	}
 
 	// Broadcast on-chain through CometBFT consensus

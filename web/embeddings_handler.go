@@ -15,6 +15,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -748,6 +749,12 @@ func (h *DashboardHandler) runReembed(ctx context.Context) {
 			m := mems[memoryIndex]
 			var tagErr error
 			if embedErrs[i] != nil {
+				// embedBestEffort stops at local saturation. Keep this row and
+				// the unattempted suffix eligible for the next repair pass.
+				if errors.Is(embedErrs[i], embedding.ErrProviderBusy) {
+					fail("embedding provider busy; repair deferred")
+					return
+				}
 				if embedding.IsProviderUnavailable(embedErrs[i]) && outageErr == nil {
 					outageErr = embedErrs[i]
 				}

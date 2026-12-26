@@ -232,3 +232,66 @@ func TestPostgresSharedProjectionBareWinnerThenEnrichedReplay(t *testing.T) {
 	assert.Equal(t, 1, tripleCount)
 	assert.Equal(t, 1, accessLogCount, "receipt replay must never duplicate history")
 }
+
+func TestPostgresProjectionReplayDuringEmbeddingRepair(t *testing.T) {
+	ctx := context.Background()
+	s := setupTestStore(t)
+	const text = "content supplied later by the receiving validator"
+	for _, tc := range []struct {
+		name, content string
+		skipFirst     bool
+		withVector    bool
+		wantProvider  string
+	}{
+		{"skipped then content", text, true, false, ""},
+		{"content then stale skip", text, false, false, ""},
+		{"skipped then vector", text, true, true, "receiver"},
+		{"vector then stale skip", text, false, true, "receiver"},
+		{"still empty", "", true, false, "skipped"},
+		{"still whitespace", "\t\u00a0\n", true, false, "skipped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.NewString()
+			record := &memory.MemoryRecord{
+				MemoryID: id, SubmittingAgent: "replay-test",
+				ContentHash: memory.ComputeContentHash(tc.content),
+				MemoryType:  memory.TypeFact, DomainTag: "research", ConfidenceScore: 0.9,
+				Status: memory.StatusCommitted, CreatedAt: time.Now().UTC(),
+			}
+			require.NoError(t, s.InsertMemory(ctx, record))
+			t.Cleanup(func() {
+				_, _ = s.db.Exec(ctx, `DELETE FROM memories WHERE memory_id = $1`, id)
+			})
+			if tc.skipFirst {
+				require.NoError(t, s.MarkMemoryEmbeddingSkipped(ctx, id))
+			}
+
+			record.Content = tc.content
+			if tc.withVector {
+				record.Embedding = make([]float32, 768)
+				record.Embedding[0] = 0.25
+				hash := sha256.Sum256([]byte("receiver-embedding"))
+				record.EmbeddingHash = hash[:]
+				record.EmbeddingProvider = "receiver"
+			}
+			require.NoError(t, s.RunInTx(ctx, func(tx OffchainStore) error {
+				return tx.(*PostgresStore).MergeProjectionSupplementary(ctx, record)
+			}))
+			if !tc.skipFirst {
+				// The repair worker listed the empty row before enrichment.
+				require.NoError(t, s.MarkMemoryEmbeddingSkipped(ctx, id))
+			}
+
+			var content, provider string
+			var hasVector bool
+			var hash []byte
+			require.NoError(t, s.db.QueryRow(ctx, `SELECT content, embedding_provider,
+				embedding IS NOT NULL, embedding_hash FROM memories WHERE memory_id = $1`,
+				id).Scan(&content, &provider, &hasVector, &hash))
+			require.Equal(t, tc.content, content)
+			require.Equal(t, tc.wantProvider, provider)
+			require.Equal(t, tc.withVector, hasVector)
+			require.Equal(t, record.EmbeddingHash, hash)
+		})
+	}
+}

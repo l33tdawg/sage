@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/l33tdawg/sage/internal/embedding"
 )
 
 func TestEmbeddingProviderEndpointPersistsHashAndRequestsRestart(t *testing.T) {
@@ -70,6 +72,54 @@ func TestAutomaticEmbeddingRepairStopsAfterProviderOutage(t *testing.T) {
 	require.Equal(t, pending, counts["error"])
 	require.Zero(t, counts[""])
 	require.Contains(t, h.reembed.snapshot()["error"], "embedding provider unavailable")
+}
+
+type busySecondBatchEmbedder struct{ outageBatchEmbedder }
+
+func (e *busySecondBatchEmbedder) EmbedBatch(_ context.Context, texts []string) ([][]float32, error) {
+	e.batchCalls++
+	if e.batchCalls == 2 {
+		return nil, fmt.Errorf("busy: %w", embedding.ErrProviderBusy)
+	}
+	vectors := make([][]float32, len(texts))
+	for i := range vectors {
+		vectors[i] = []float32{0.1, 0.2, 0.3}
+	}
+	return vectors, nil
+}
+
+func TestAutomaticEmbeddingRepairDefersBusyRowsWithoutLosingProgress(t *testing.T) {
+	ctx := context.Background()
+	h, s := newTestHandler(t)
+	const pending = 2*embeddingBatchSize + 1
+	for i := 0; i < pending; i++ {
+		insertTestMemory(t, s, fmt.Sprintf("busy-%02d", i), "test")
+	}
+	provider := &busySecondBatchEmbedder{}
+	h.SetEmbedder(provider)
+	h.RunBackground = func(fn func(context.Context)) { fn(ctx) }
+
+	started, err := h.StartEmbeddingRepairIfNeeded(ctx)
+	require.NoError(t, err)
+	require.True(t, started)
+	require.Equal(t, 2, provider.batchCalls)
+	require.Zero(t, provider.scalarCalls)
+	progress := h.reembed.snapshot()
+	require.Contains(t, progress["error"], "busy")
+	require.Equal(t, embeddingBatchSize, progress["done"])
+	require.Zero(t, progress["skipped"])
+	counts, err := s.CountMemoriesByProvider(ctx)
+	require.NoError(t, err)
+	require.Equal(t, embeddingBatchSize, counts[embedding.SpaceID(provider)])
+	require.Equal(t, pending-embeddingBatchSize, counts[""])
+
+	started, err = h.StartEmbeddingRepairIfNeeded(ctx)
+	require.NoError(t, err)
+	require.True(t, started)
+	require.Equal(t, pending-embeddingBatchSize, h.reembed.snapshot()["done"])
+	counts, err = s.CountMemoriesByProvider(ctx)
+	require.NoError(t, err)
+	require.Equal(t, pending, counts[embedding.SpaceID(provider)])
 }
 
 func TestEmbeddingStatusUsesActiveCustomSemanticSpace(t *testing.T) {

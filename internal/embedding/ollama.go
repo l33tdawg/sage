@@ -36,11 +36,12 @@ type Client struct {
 	dimension int
 	// keepAlive is a duration STRING ("30m") or an int64 (seconds; -1 pins in memory,
 	// 0 unloads) — the two forms Ollama's /api/embed keep_alive field accepts.
-	keepAlive  any
-	httpClient *http.Client
-	mu         sync.RWMutex
-	ready      bool
-	circuit    *providerCircuit
+	keepAlive   any
+	httpClient  *http.Client
+	mu          sync.RWMutex
+	ready       bool
+	circuit     *providerCircuit
+	maxInFlight int
 }
 
 // NewClient creates an Ollama embedding client.
@@ -73,9 +74,33 @@ func NewClientWithDimension(baseURL, model string, dimension int) *Client {
 		keepAlive: resolveKeepAlive(),
 		httpClient: &http.Client{
 			Timeout: resolveHTTPTimeout(),
+			// The operator chose the endpoint. Never replay memory text to a
+			// different origin on a redirect, including a scheme downgrade.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				origin := via[0].URL
+				if len(via) >= 10 || req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host {
+					return http.ErrUseLastResponse
+				}
+				return nil
+			},
 		},
-		circuit: newProviderCircuit(),
+		circuit:     newProviderCircuit(),
+		maxInFlight: ollamaMaxInFlight(),
 	}
+}
+
+func ollamaMaxInFlight() int {
+	const defaultLimit = 4
+	raw := os.Getenv("SAGE_OLLAMA_MAX_IN_FLIGHT")
+	if raw == "" {
+		return defaultLimit
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit <= 0 {
+		fmt.Fprintf(os.Stderr, "SAGE: ignoring invalid SAGE_OLLAMA_MAX_IN_FLIGHT=%q (want a positive integer); using %d\n", raw, defaultLimit)
+		return defaultLimit
+	}
+	return limit
 }
 
 // resolveKeepAlive picks the Ollama keep_alive value from OLLAMA_KEEP_ALIVE, defaulting
@@ -144,11 +169,22 @@ func (c *Client) EmbedBatch(ctx context.Context, texts []string) ([][]float32, e
 }
 
 func (c *Client) embedTexts(ctx context.Context, texts []string) (result [][]float32, err error) {
-	texts = BoundInputs(texts)
-	if circuitErr := c.circuit.before(); circuitErr != nil {
+	// Gate the actual operation, below cache coalescing. A caller may stop
+	// waiting while the shared request (including retries) still owns a slot.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	limit := c.maxInFlight
+	if limit > 1 && ctx.Value(optionalWriteKey{}) != nil {
+		// Keep the last slot available for explicit embeds and repair.
+		limit--
+	}
+	generation, circuitErr := c.circuit.before(limit)
+	if circuitErr != nil {
 		return nil, circuitErr
 	}
-	defer func() { c.circuit.settle(err) }()
+	defer func() { c.circuit.settle(generation, err) }()
+	texts = BoundInputs(texts)
 	var lastErr error
 	for attempt := 0; ; attempt++ {
 		vectors, retryable, embedErr := c.embedOnce(ctx, texts)
@@ -190,12 +226,15 @@ func (c *Client) embedOnce(ctx context.Context, texts []string) (result [][]floa
 		return nil, false, fmt.Errorf("marshal embed request: %w", err)
 	}
 
+	// #nosec G704 -- only the configured Ollama endpoint determines the URL.
+	// The memory input is in the JSON body and the request path is fixed.
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/api/embed", bytes.NewReader(body))
 	if err != nil {
 		return nil, false, fmt.Errorf("create embed request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 
+	// #nosec G704 -- operator-selected endpoint above; cross-origin redirects are refused.
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {

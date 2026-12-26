@@ -1509,7 +1509,7 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 	// If the active provider is temporarily unavailable, preserve the observation
 	// without a vector; the repair worker backfills it in the same vector space.
 	if s.embedder != nil {
-		if emb, embedErr := s.embedder.Embed(r.Context(), embedding.BoundInput(req.Content)); embedErr != nil {
+		if emb, embedErr := embedding.EmbedForWrite(r.Context(), s.embedder, req.Content); embedErr != nil {
 			s.logger.Warn().Err(embedErr).Msg("active embedding provider unavailable; memory queued for repair")
 			req.Embedding = nil
 		} else {
@@ -1619,35 +1619,19 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 	// Embed agent's cryptographic proof for on-chain identity verification.
 	s.embedAgentAuth(r.Context(), submitTx)
 
-	// Stage supplementary off-chain data (embedding vector, provider, triples)
-	// in the process-local cache. The ABCI app reads this during FinalizeBlock
-	// and includes it in the pending write that Commit flushes to the store.
-	// This ensures memories only appear in the query layer AFTER consensus.
+	var supplementary *memory.SupplementaryData
 	if s.suppCache != nil {
 		taskAssignee := ""
 		if req.MemoryType == string(memory.TypeTask) {
 			taskAssignee = agentID
 		}
-		supplementary := &memory.SupplementaryData{
+		supplementary = &memory.SupplementaryData{
 			Embedding:         req.Embedding,
 			EmbeddingHash:     embeddingHash,
 			Provider:          req.Provider,
 			Assignee:          taskAssignee,
 			EmbeddingProvider: embeddingProvider,
 			KnowledgeTriples:  req.KnowledgeTriples,
-		}
-		if req.MemoryType == string(memory.TypeTask) {
-			if lifetimeCache, ok := s.suppCache.(SuppCacheLifetimeWriter); ok {
-				lifetimeCache.PutFor(
-					memoryID,
-					supplementary,
-					broadcastTxCommitTimeout()+30*time.Second,
-				)
-			} else {
-				s.suppCache.Put(memoryID, supplementary)
-			}
-		} else {
-			s.suppCache.Put(memoryID, supplementary)
 		}
 	}
 
@@ -1687,6 +1671,7 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stage, err := s.submitConsensusTx(context.Background(), submitTx, func(encoded []byte) error {
+		s.stageSupplementary(memoryID, supplementary)
 		var submitErr error
 		txHash, committedHeight, submitErr = s.broadcastTxCommitWithHeight(encoded)
 		return submitErr

@@ -120,16 +120,20 @@ type batchRecordingRepairEmbedder struct {
 	batchInputs [][]string
 	scalarCalls int
 	vector      []float32
+	err         error
 }
 
 func (e *batchRecordingRepairEmbedder) Embed(_ context.Context, _ string) ([]float32, error) {
 	e.scalarCalls++
-	return e.vector, nil
+	return e.vector, e.err
 }
 
 func (e *batchRecordingRepairEmbedder) EmbedBatch(_ context.Context, texts []string) ([][]float32, error) {
 	input := append([]string(nil), texts...)
 	e.batchInputs = append(e.batchInputs, input)
+	if e.err != nil {
+		return nil, e.err
+	}
 	vectors := make([][]float32, len(texts))
 	for i := range vectors {
 		vectors[i] = e.vector
@@ -142,6 +146,36 @@ func (*batchRecordingRepairEmbedder) Ready() bool                { return true }
 func (*batchRecordingRepairEmbedder) Semantic() bool             { return true }
 func (*batchRecordingRepairEmbedder) Name() string               { return "ollama" }
 func (*batchRecordingRepairEmbedder) Ping(context.Context) error { return nil }
+
+func TestRepairEmbeddingsOnceRetriesBusyRowsOnNextPass(t *testing.T) {
+	for _, rows := range []int{1, embeddingRepairBatchSize + 1} {
+		t.Run(fmt.Sprintf("rows_%d", rows), func(t *testing.T) {
+			ctx := context.Background()
+			s, err := store.NewSQLiteStore(ctx, filepath.Join(t.TempDir(), "busy.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = s.Close() })
+			for i := 0; i < rows; i++ {
+				insertRepairMemory(t, s, fmt.Sprintf("busy-%d", i), fmt.Sprintf("row %d", i), time.Now())
+			}
+			provider := &batchRecordingRepairEmbedder{err: fmt.Errorf("busy: %w", embedding.ErrProviderBusy)}
+			srv := NewServer("", s, s, nil, metrics.NewHealthChecker(), zerolog.Nop(), provider)
+			repaired, err := srv.RepairEmbeddingsOnce(ctx)
+			require.ErrorIs(t, err, embedding.ErrProviderBusy)
+			require.Zero(t, repaired)
+			require.Equal(t, 1, len(provider.batchInputs)+provider.scalarCalls, "no fallback or later batch")
+			counts, err := s.CountMemoriesByProvider(ctx)
+			require.NoError(t, err)
+			require.Equal(t, rows, counts[""])
+
+			// No error reset or delay should be needed after a capacity rejection.
+			provider.err = nil
+			provider.vector = []float32{0.1, 0.2, 0.3}
+			repaired, err = srv.RepairEmbeddingsOnce(ctx)
+			require.NoError(t, err)
+			require.Equal(t, rows, repaired)
+		})
+	}
+}
 
 func TestRepairEmbeddingsOnceBatchesAndBoundsLargeInputs(t *testing.T) {
 	ctx := context.Background()

@@ -679,27 +679,35 @@ func (s *PostgresStore) MergeProjectionSupplementary(ctx context.Context, record
 		v := pgvector.NewVector(record.Embedding)
 		emb = &v
 	}
+	// Repair may have marked an empty projection skipped before the receiving
+	// validator supplied the text. Only that transition reopens a skipped row.
+	// The same UPDATE must accept a complete, hash-bound vector if supplied,
+	// or leave the new text eligible for repair.
+	const reopenSkip = `(embedding_provider = 'skipped' AND content = '' AND $9::boolean)`
+	const missingProvider = `(COALESCE(embedding_provider, '') = '' OR ` + reopenSkip + `)`
 	tag, err := s.db.Exec(ctx, `UPDATE memories SET
 		content = COALESCE(NULLIF(content, ''), NULLIF($2, ''), ''),
 		embedding = CASE
 			WHEN $3::vector IS NOT NULL AND octet_length($4::bytea) > 0 AND NULLIF($6::text, '') IS NOT NULL
-			 AND embedding IS NULL AND COALESCE(embedding_provider, '') = ''
+			 AND embedding IS NULL AND `+missingProvider+`
 			 AND (embedding_hash IS NULL OR octet_length(embedding_hash) = 0 OR embedding_hash = $4)
 			THEN $3 ELSE embedding
 		END,
 		embedding_hash = CASE
 			WHEN $3::vector IS NOT NULL AND octet_length($4::bytea) > 0 AND NULLIF($6::text, '') IS NOT NULL
-			 AND embedding IS NULL AND COALESCE(embedding_provider, '') = ''
+			 AND embedding IS NULL AND `+missingProvider+`
 			 AND (embedding_hash IS NULL OR octet_length(embedding_hash) = 0 OR embedding_hash = $4)
 			THEN $4 ELSE embedding_hash
 		END,
 		provider = COALESCE(NULLIF(provider, ''), NULLIF($5, ''), ''),
 		embedding_provider = CASE
 			WHEN $3::vector IS NOT NULL AND octet_length($4::bytea) > 0 AND NULLIF($6::text, '') IS NOT NULL
-			 AND COALESCE(embedding_provider, '') = ''
+			 AND `+missingProvider+`
 			 AND ((embedding IS NULL AND (embedding_hash IS NULL OR octet_length(embedding_hash) = 0 OR embedding_hash = $4))
 			   OR (embedding IS NOT NULL AND embedding_hash = $4))
-			THEN $6 ELSE embedding_provider
+			THEN $6
+			WHEN `+reopenSkip+` THEN ''
+			ELSE embedding_provider
 		END,
 		assignee = CASE
 			WHEN assignee = '' AND task_assignment_version = 0
@@ -709,7 +717,8 @@ func (s *PostgresStore) MergeProjectionSupplementary(ctx context.Context, record
 		END
 		WHERE memory_id = $1 AND content_hash = $8`,
 		record.MemoryID, record.Content, emb, record.EmbeddingHash,
-		record.Provider, record.EmbeddingProvider, record.Assignee, record.ContentHash)
+		record.Provider, record.EmbeddingProvider, record.Assignee, record.ContentHash,
+		strings.TrimSpace(record.Content) != "")
 	if err != nil {
 		return fmt.Errorf("merge projection supplementary for memory %s: %w", record.MemoryID, err)
 	}
@@ -813,7 +822,19 @@ func (s *PostgresStore) ListMemoriesForReembed(ctx context.Context, targetProvid
 }
 
 func (s *PostgresStore) MarkMemoryEmbeddingSkipped(ctx context.Context, memoryID string) error {
-	_, err := s.db.Exec(ctx, `UPDATE memories SET embedding_provider = 'skipped' WHERE memory_id = $1`, memoryID)
+	// PostgreSQL returns plaintext, so only blank content is unreadable here.
+	// Match the worker's Unicode whitespace test, then compare the exact text
+	// on write in case a replay filled it since either read.
+	var content string
+	err := s.db.QueryRow(ctx, `SELECT content FROM memories WHERE memory_id = $1`, memoryID).Scan(&content)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil || strings.TrimSpace(content) != "" {
+		return err
+	}
+	_, err = s.db.Exec(ctx, `UPDATE memories SET embedding_provider = 'skipped'
+		WHERE memory_id = $1 AND content = $2`, memoryID, content)
 	return err
 }
 

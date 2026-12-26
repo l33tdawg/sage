@@ -1321,6 +1321,32 @@ func TestCreateTaskUncertainCommitPreservesSubmittedID(t *testing.T) {
 	require.NotContains(t, w.Body.String(), "nothing was added")
 }
 
+type deferredTaskEmbedder struct{ fakeEmbedder }
+
+func (*deferredTaskEmbedder) Embed(ctx context.Context, _ string) ([]float32, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(2 * time.Second):
+		return []float32{1, 0, 0}, nil
+	}
+}
+
+func TestCreateTaskDefersSlowOllamaVector(t *testing.T) {
+	t.Setenv("SAGE_EMBEDDING_SUBMIT_TIMEOUT", "10ms")
+	h, s := newTestHandler(t)
+	h.SetEmbedder(&deferredTaskEmbedder{fakeEmbedder{name: "ollama", dimension: 3, semantic: true}})
+	req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/tasks", bytes.NewBufferString(`{"content":"index later","domain":"work"}`))
+	req.Header.Set("Content-Type", "application/json")
+	markLocalCEREBRUM(h, req)
+	w := httptest.NewRecorder()
+	testRouter(h).ServeHTTP(w, req)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	counts, err := s.CountMemoriesByProvider(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, counts[""], "the task must remain eligible for repair")
+}
+
 func TestCreateTaskStandaloneStoresProposedAuthoredTask(t *testing.T) {
 	h, s := newTestHandler(t)
 	h.SetEmbedder(&fakeEmbedder{name: "ollama", dimension: 3, ready: true, semantic: true})

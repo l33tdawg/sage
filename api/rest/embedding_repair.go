@@ -157,6 +157,11 @@ func (s *Server) repairEmbeddingBatch(ctx context.Context, target string, items 
 			texts[i] = embedding.BoundInput(item.Content)
 		}
 		vectors, err := batch.EmbedBatch(ctx, texts)
+		// Local capacity was full. No input failed, so keep the entire batch
+		// eligible for the next pass instead of delaying it as a row error.
+		if errors.Is(err, embedding.ErrProviderBusy) {
+			return 0, err
+		}
 		if err == nil && len(vectors) == len(items) {
 			repaired := 0
 			for i, item := range items {
@@ -185,6 +190,9 @@ func (s *Server) repairEmbeddingBatch(ctx context.Context, target string, items 
 	repaired := 0
 	for _, item := range items {
 		vector, err := s.embedder.Embed(ctx, embedding.BoundInput(item.Content))
+		if errors.Is(err, embedding.ErrProviderBusy) {
+			return repaired, err
+		}
 		if err != nil || len(vector) == 0 {
 			if markErr := s.store.MarkMemoryEmbeddingError(ctx, item.MemoryID); markErr != nil {
 				return repaired, fmt.Errorf("mark memory %s errored: %w", item.MemoryID, markErr)
