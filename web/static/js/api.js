@@ -1242,10 +1242,13 @@ const njPost = (path, body, signal) => njFetch(path, { method: 'POST', headers: 
 
 export const joinHostInterfaces = () => njFetch('/v1/dashboard/network/join/host/interfaces');
 export const enableNetworkMode = () => njPost('/v1/dashboard/network/mode/enable');
-export const joinHostStart = (lanIp) => njPost('/v1/dashboard/network/join/host/start', { lan_ip: lanIp });
-export const joinHostStatus = () => njFetch('/v1/dashboard/network/join/host/status');
-export const joinHostApprove = () => njPost('/v1/dashboard/network/join/host/approve');
-export const joinHostAbort = () => njPost('/v1/dashboard/network/join/host/abort');
+export const joinHostStart = (lanIp) => njPost('/v1/dashboard/network/join/host/start', { lan_ip: lanIp, scoped: true }, AbortSignal.timeout(15000));
+export const joinHostStatus = (id) => njFetch('/v1/dashboard/network/join/host/status?session_id=' + encodeURIComponent(id), { signal: AbortSignal.timeout(10000) });
+export const joinHostApprove = (session_id, guest_node_id, sas) => njPost('/v1/dashboard/network/join/host/approve', { session_id, guest_node_id, sas }, AbortSignal.timeout(10000));
+export const joinHostAbort = (session_id) => njFetch('/v1/dashboard/network/join/host/abort', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id }), keepalive: true, signal: AbortSignal.timeout(10000),
+});
 // Guest side: make THIS node part of another SAGE network.
 export const joinGuestStart = (token, attempt_id) => njPost('/v1/dashboard/network/join/guest/start', { token, attempt_id }, AbortSignal.timeout(15000));
 export const joinGuestStatus = (id) => njFetch('/v1/dashboard/network/join/guest/status' + (id ? '?attempt_id=' + encodeURIComponent(id) : ''), { signal: AbortSignal.timeout(10000) });

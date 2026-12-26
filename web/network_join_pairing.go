@@ -5,14 +5,14 @@ package web
 // TEMPORARY listener that only exists while a pairing is active.
 //
 // Flow:
-//   1. operator POST /host/start {lan_ip}  -> host builds the (secret-free)
+//   1. operator POST /host/start {lan_ip, scoped:true} -> host builds the
 //      bundle, mints a session + secret S, starts the temp LAN listener, and
 //      returns a pairing token (shown as a QR + code). S rides ONLY in the token.
 //   2. guest POST /pair/hello {proof of S, node id, nonce} -> host verifies the
 //      proof, computes the 6-digit SAS, state=connected. Guest shows its SAS.
-//   3. operator compares the two SAS codes and POST /host/approve -> approved.
+//   3. operator compares the two SAS codes and approves that session + guest.
 //   4. guest POST /pair/bundle {proof of S} -> host returns the bundle AES-GCM
-//      encrypted under S. state=consumed, listener torn down.
+//      encrypted under S. Retryable until the host closes it or the TTL expires.
 //
 // The bundle carries the chain genesis (effectively the join credential), so it
 // is encrypted under S — a network attacker who never scanned the QR cannot
@@ -20,6 +20,7 @@ package web
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -37,13 +38,13 @@ const (
 	joinStateWaiting   = "waiting"
 	joinStateConnected = "connected"
 	joinStateApproved  = "approved"
-	joinStateConsumed  = "consumed"
 	joinStateAborted   = "aborted"
 )
 
 // joinSession is a single in-flight pairing. A node pairs one guest at a time.
 type joinSession struct {
 	id          string
+	scoped      bool
 	secret      []byte
 	lanIP       string
 	port        int
@@ -55,6 +56,11 @@ type joinSession struct {
 	sas         string
 	expiresAt   time.Time
 	stopFn      func()
+}
+
+// Only legacy sessions accept requests from clients that omit the ID.
+func (s *joinSession) matches(id string) bool {
+	return s.id == id || (id == "" && !s.scoped)
 }
 
 // NetworkJoinStore holds the one active pairing session and a per-IP rate
@@ -114,7 +120,9 @@ func (s *NetworkJoinStore) getValidLocked() *joinSession {
 	if s.active == nil {
 		return nil
 	}
-	if time.Now().After(s.active.expiresAt) {
+	// The monotonic clock may pause while the computer is asleep.
+	now := time.Now()
+	if !now.Before(s.active.expiresAt) || !now.Before(s.active.expiresAt.Round(0)) {
 		s.abortLocked()
 		return nil
 	}
@@ -129,7 +137,7 @@ func (h *DashboardHandler) RegisterNetworkJoinHostRoutes(r chi.Router) {
 	r.Get("/v1/dashboard/network/join/host/interfaces", h.handleJoinHostInterfaces)
 	r.Post("/v1/dashboard/network/mode/enable", h.handleEnableNetworkMode)
 	r.Post("/v1/dashboard/network/join/host/start", h.handleJoinHostStart)
-	r.Get("/v1/dashboard/network/join/host/status", h.handleJoinHostStatus)
+	r.With(h.cerebrumOperatorGate).Get("/v1/dashboard/network/join/host/status", h.handleJoinHostStatus)
 	r.Post("/v1/dashboard/network/join/host/approve", h.handleJoinHostApprove)
 	r.Post("/v1/dashboard/network/join/host/abort", h.handleJoinHostAbort)
 }
@@ -179,6 +187,29 @@ func (h *DashboardHandler) handleEnableNetworkMode(w http.ResponseWriter, r *htt
 	writeJSONResp(w, http.StatusAccepted, map[string]any{"ok": true, "status": "draining", "message": "Switching to network mode and restarting cleanly…"})
 }
 
+type joinHostRequest struct {
+	sessionID   string
+	guestNodeID string
+	sas         string
+}
+
+// Only {} or an empty body denotes a legacy approve/abort. Decoding directly
+// into a struct would treat null and empty IDs like an omitted ID.
+func readJoinHostRequest(w http.ResponseWriter, r *http.Request) (joinHostRequest, bool) {
+	var fields map[string]string
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	err := dec.Decode(&fields)
+	if err == io.EOF {
+		return joinHostRequest{}, true
+	}
+	if err != nil || fields == nil || dec.Decode(new(any)) != io.EOF ||
+		(len(fields) != 0 && strings.TrimSpace(fields["session_id"]) == "") {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return joinHostRequest{}, false
+	}
+	return joinHostRequest{fields["session_id"], fields["guest_node_id"], fields["sas"]}, true
+}
+
 // handleJoinHostStart begins a pairing: build the bundle, mint a session, start
 // the temp LAN listener, return the pairing token.
 func (h *DashboardHandler) handleJoinHostStart(w http.ResponseWriter, r *http.Request) {
@@ -193,9 +224,12 @@ func (h *DashboardHandler) handleJoinHostStart(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var req struct {
-		LANIP string `json:"lan_ip"`
+		LANIP  string `json:"lan_ip"`
+		Scoped bool   `json:"scoped"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || dec.Decode(new(any)) != io.EOF {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -228,7 +262,17 @@ func (h *DashboardHandler) handleJoinHostStart(w http.ResponseWriter, r *http.Re
 	}
 
 	h.NetworkJoin.mu.Lock()
-	// Only one pairing at a time — tear down any previous one.
+	// Old clients reissued a token by starting over. Never let a tab replace
+	// a different tab's session when either side uses scoped controls.
+	if active := h.NetworkJoin.getValidLocked(); active != nil && (active.scoped || req.Scoped) {
+		h.NetworkJoin.mu.Unlock()
+		writeError(w, http.StatusConflict, "Another pairing is in progress. Close it on the original tab or wait for it to expire.")
+		return
+	}
+	if r.Context().Err() != nil {
+		h.NetworkJoin.mu.Unlock()
+		return
+	}
 	h.NetworkJoin.abortLocked()
 
 	stop, port, listenErr := h.PairingListenerFn(h.guestPairingHandler())
@@ -239,6 +283,7 @@ func (h *DashboardHandler) handleJoinHostStart(w http.ResponseWriter, r *http.Re
 	}
 	sess := &joinSession{
 		id:         sessionID,
+		scoped:     req.Scoped,
 		secret:     secret,
 		lanIP:      lanIP,
 		port:       port,
@@ -248,20 +293,19 @@ func (h *DashboardHandler) handleJoinHostStart(w http.ResponseWriter, r *http.Re
 		stopFn:     stop,
 	}
 	h.NetworkJoin.active = sess
-	h.NetworkJoin.mu.Unlock()
-
-	// Self-expiring teardown: even if the operator walks away and the guest
-	// never fetches, the temp listener is reaped at the TTL.
-	time.AfterFunc(joinSessionTTL, func() { h.NetworkJoin.reap(sessionID) })
-
 	token, err := pairing.EncodeToken(net.JoinHostPort(lanIP, strconv.Itoa(port)), sessionID, secret)
-	if err != nil {
-		h.NetworkJoin.mu.Lock()
+	if err != nil || r.Context().Err() != nil {
 		h.NetworkJoin.abortLocked()
 		h.NetworkJoin.mu.Unlock()
-		writeError(w, http.StatusInternalServerError, "encode token: "+err.Error())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "encode token: "+err.Error())
+		}
 		return
 	}
+	h.NetworkJoin.mu.Unlock()
+
+	// A closed tab may never return to abort its session.
+	time.AfterFunc(joinSessionTTL, func() { h.NetworkJoin.reap(sessionID) })
 
 	writeJSONResp(w, http.StatusOK, map[string]any{
 		"session_id": sessionID,
@@ -279,14 +323,21 @@ func (h *DashboardHandler) handleJoinHostStatus(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusServiceUnavailable, "node join not available")
 		return
 	}
+	id := r.URL.Query().Get("session_id")
 	h.NetworkJoin.mu.Lock()
 	sess := h.NetworkJoin.getValidLocked()
 	if sess == nil {
 		h.NetworkJoin.mu.Unlock()
-		writeJSONResp(w, http.StatusOK, map[string]any{"state": "none"})
+		writeJSONResp(w, http.StatusOK, map[string]any{"state": "none", "session_id": id})
+		return
+	}
+	if !sess.matches(id) {
+		h.NetworkJoin.mu.Unlock()
+		writeError(w, http.StatusConflict, "This pairing is no longer active.")
 		return
 	}
 	resp := map[string]any{
+		"session_id": sess.id,
 		"state":      sess.state,
 		"lan_ip":     sess.lanIP,
 		"expires_at": sess.expiresAt.UTC().Format(time.RFC3339),
@@ -307,11 +358,15 @@ func (h *DashboardHandler) handleJoinHostApprove(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusServiceUnavailable, "node join not available")
 		return
 	}
+	req, ok := readJoinHostRequest(w, r)
+	if !ok {
+		return
+	}
 	h.NetworkJoin.mu.Lock()
 	sess := h.NetworkJoin.getValidLocked()
-	if sess == nil {
+	if sess == nil || !sess.matches(req.sessionID) {
 		h.NetworkJoin.mu.Unlock()
-		writeError(w, http.StatusConflict, "no active pairing")
+		writeError(w, http.StatusConflict, "This pairing is no longer active.")
 		return
 	}
 	if sess.state != joinStateConnected {
@@ -320,9 +375,16 @@ func (h *DashboardHandler) handleJoinHostApprove(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusConflict, "cannot approve in state "+state+" (wait for the guest to connect)")
 		return
 	}
+	// Bind the click to the exact guest and code shown in the operator's tab.
+	if (sess.scoped || req.guestNodeID != "" || req.sas != "") &&
+		(req.guestNodeID != sess.guestNodeID || req.sas != sess.sas) {
+		h.NetworkJoin.mu.Unlock()
+		writeError(w, http.StatusConflict, "The guest or pairing code changed. Compare the codes again before approving.")
+		return
+	}
 	sess.state = joinStateApproved
 	h.NetworkJoin.mu.Unlock()
-	writeJSONResp(w, http.StatusOK, map[string]any{"state": joinStateApproved})
+	writeJSONResp(w, http.StatusOK, map[string]any{"state": joinStateApproved, "session_id": sess.id})
 }
 
 // handleJoinHostAbort cancels the pairing and tears down the listener.
@@ -331,10 +393,28 @@ func (h *DashboardHandler) handleJoinHostAbort(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "node join not available")
 		return
 	}
+	req, ok := readJoinHostRequest(w, r)
+	if !ok {
+		return
+	}
 	h.NetworkJoin.mu.Lock()
-	h.NetworkJoin.abortLocked()
+	sess := h.NetworkJoin.getValidLocked()
+	if sess != nil {
+		if !sess.matches(req.sessionID) {
+			h.NetworkJoin.mu.Unlock()
+			writeError(w, http.StatusConflict, "This pairing is no longer active.")
+			return
+		}
+		req.sessionID = sess.id
+		h.NetworkJoin.active = nil
+	}
 	h.NetworkJoin.mu.Unlock()
-	writeJSONResp(w, http.StatusOK, map[string]any{"state": joinStateAborted})
+	// Explicit abort is served by the dashboard, not the temporary server.
+	// Drain the exact detached listener outside mu before acknowledging.
+	if sess != nil && sess.stopFn != nil {
+		sess.stopFn()
+	}
+	writeJSONResp(w, http.StatusOK, map[string]any{"state": joinStateAborted, "session_id": req.sessionID})
 }
 
 // ── guest-facing (temp LAN listener) endpoints ─────────────────────────────
@@ -380,6 +460,16 @@ func (h *DashboardHandler) handlePairHello(w http.ResponseWriter, r *http.Reques
 	expected := pairing.ProofHello(sess.secret, sess.id, req.GuestNonce, req.GuestNodeID)
 	if !pairing.VerifyProof(expected, req.Proof) {
 		h.throttleFail(ip, w, http.StatusForbidden, "invalid proof")
+		return
+	}
+	// Approval is session-wide. Once connected, only the same guest retrying
+	// the same hello can proceed; a second join must use a fresh code.
+	if sess.scoped && (sess.state == joinStateConnected || sess.state == joinStateApproved) {
+		if req.GuestNodeID != sess.guestNodeID || req.GuestNonce != sess.guestNonce {
+			writeError(w, http.StatusConflict, "This code is already in use. Ask the host for a fresh pairing code.")
+			return
+		}
+		writeJSONResp(w, http.StatusOK, map[string]any{"sas": sess.sas})
 		return
 	}
 	if sess.state != joinStateWaiting && sess.state != joinStateConnected {

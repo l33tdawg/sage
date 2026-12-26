@@ -532,6 +532,125 @@ test("closing the AI tool chooser preserves setup, then unlocks Home and Explore
   await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
 });
 
+async function openNetworkHost(page, replies = {}) {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await open(page, "#/explore", r => r.fulfill({ json: { done: true } }));
+  const calls = [];
+  const lan_ip = "192.0.2.9", session_id = "host-1";
+  const session = { lan_ip, session_id, expires_at: new Date(Date.now() + 120000).toISOString() };
+  const guest = { guest_node_id: "other-node", sas: "043211" };
+  const responses = {
+    interfaces: { network_mode: true, candidates: [{ iface: "en0", ip: lan_ip, is_private: true }] },
+    start: { ...session, token: "fixture-code" },
+    status: { ...session, ...guest, state: "connected", guest_name: "Guest" },
+    approve: { session_id, state: "approved" },
+    abort: { session_id, state: "aborted" },
+  };
+  await page.route("**/network/join/host/**", route => {
+    const request = route.request(), url = new URL(request.url());
+    const action = url.pathname.split("/").pop(), method = request.method();
+    const data = method === "GET" ? Object.fromEntries(url.searchParams) : request.postDataJSON();
+    calls.push({ action, method, ...data });
+    if (replies[action]) return replies[action](route, responses[action]);
+    return route.fulfill({ json: responses[action] });
+  });
+  const dialog = page.getByRole("dialog", { name: "Connect an AI tool" });
+  const button = name => dialog.getByRole("button", { name, exact: typeof name === "string" });
+  const show = async () => {
+    await page.getByRole("button", { name: "Connect agent", exact: true }).first().press("Enter");
+    await button(/Add a SAGE node/).press("Enter");
+    await expect(button("Start")).toBeVisible();
+  };
+  await show();
+  return { calls, dialog, show, button, session_id, lan_ip, guest };
+}
+
+test("network host closing an unused panel never aborts another pairing", async ({ page }) => {
+  const { calls, show } = await openNetworkHost(page);
+  await page.keyboard.press("Escape");
+  await show();
+  expect(calls.map(c => c.action)).toEqual(["interfaces", "interfaces"]);
+});
+
+test("network host approval stays scoped and a late poll cannot invite another approval", async ({ page }) => {
+  const pending = Promise.withResolvers();
+  let polls = 0;
+  const { button, calls, dialog, session_id, lan_ip, guest } = await openNetworkHost(page, {
+    status: (route, json) => ++polls === 2 ? pending.resolve({ route, json }) : route.fulfill({ json }),
+  });
+  await button("Start").press("Enter");
+  const copy = button("Copy Pairing code");
+  await expect(dialog.getByRole("heading", { name: "On the other computer" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(button("Show")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(copy).toBeFocused();
+  const approve = button(/the codes match/);
+  await expect(dialog).toContainText(guest.sas);
+  await expect(copy).toBeFocused();
+  const { route, json } = await pending.promise;
+  await page.keyboard.press("Tab");
+  await expect(approve).toBeFocused();
+  await page.keyboard.press("Enter");
+  const approved = dialog.getByRole("status");
+  await expect(approved).toContainText("Keep this window open until the other computer shows Approved");
+  await expect(approved).toBeFocused();
+  await expect(approved.getByRole("heading", { name: /Approved on this computer/ })).toBeInViewport({ ratio: 1 });
+  await expect(approved).toContainText("Restart & finish joining");
+  await expect(dialog).not.toContainText(/You can close this|will restart to sync/i);
+  await expect(copy).toHaveCount(0);
+  expect(calls.filter(c => c.action !== "interfaces")).toEqual([
+    { action: "start", method: "POST", lan_ip, scoped: true },
+    { action: "status", method: "GET", session_id },
+    { action: "status", method: "GET", session_id },
+    { action: "approve", method: "POST", session_id, ...guest },
+  ]);
+  // Deliver the old connected state after approval; give it a chance to render.
+  const stale = page.waitForResponse(r => r.request() === route.request());
+  await route.fulfill({ json });
+  await (await stale).finished();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(approved).toContainText("Approved on this computer");
+  await expect(approve).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => calls.filter(c => c.action === "abort")).toEqual([
+    { action: "abort", method: "POST", session_id },
+  ]);
+});
+
+for (const result of ["expired", "replaced"]) {
+  test(`network host clears an obsolete pairing code when the session is ${result}`, async ({ page }) => {
+    const { dialog, button } = await openNetworkHost(page, {
+      status: (r, { session_id }) => result === "expired"
+        ? r.fulfill({ json: { state: "none", session_id } })
+        : r.fulfill({ status: 409, json: { error: "This pairing is no longer active." } }),
+    });
+    await button("Start").press("Enter");
+    const copy = button("Copy Pairing code");
+    await expect(copy).toBeVisible();
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toContainText(/start again/i);
+    await expect(alert).toBeFocused();
+    await expect(copy).toHaveCount(0);
+    await expect(button("Start")).toBeEnabled();
+  });
+}
+
+test("network host cleans up only the pairing returned after leaving during Start", async ({ page }) => {
+  const start = Promise.withResolvers();
+  const { calls, button, session_id } = await openNetworkHost(page, {
+    start: (route, json) => start.resolve({ route, json }),
+  });
+  await button("Start").press("Enter");
+  const { route, json } = await start.promise;
+  await button(/Back/).press("Enter");
+  await expect(button(/Add a SAGE node/)).toBeVisible();
+  await route.fulfill({ json });
+  await expect.poll(() => calls.filter(c => c.action === "abort")).toEqual([
+    { action: "abort", method: "POST", session_id },
+  ]);
+});
+
 async function freshJoin(page, respond) {
   await page.setViewportSize({ width: 390, height: 520 });
   await open(page, "", r => r.fulfill({ json: { done: false } }));

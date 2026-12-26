@@ -175,7 +175,7 @@ For ChatGPT Work on the web or in the desktop app, the dashboard uses an OpenAI 
 
 ### 3. Another computer joins your SAGE network
 
-For making another computer on your local network a **node in your SAGE network** - it runs its own SAGE and shares this node's memory. The host opens **Connect agent → Add a SAGE node** and shares the pairing code over a temporary LAN listener that exists only while pairing is active. On the other computer, open **Federation → Join a SAGE network**, paste the code, and compare the six-digit code shown on both screens. Only after the host approves does it deliver the encrypted join bundle; the joining app restarts and applies it at startup. The session expires if left idle. This is a peer node, not a validator. A headless guest can run `sage-gui pair <full pairing code>` instead of using the app.
+To add a computer as a **node in your SAGE network**, open **Connect agent → Add a SAGE node** on the host. On the other computer, open **Federation → Join a SAGE network** and paste the full pairing code. Compare the six digits on both screens before approving. Keep the host window open until the other computer shows **Approved**. On that computer, choose **Restart & finish joining** to replace its network history and join as a peer. It keeps its stored memories and does not become a validator. A headless guest can run `sage-gui pair <full pairing code>` instead of using the app.
 
 The legacy per-agent pairing-code endpoint remains available for compatibility, but the managed app no longer presents a short `SAG-…` code as a `sage-gui pair` argument. Named-agent registration offers local project setup or a downloadable bundle.
 
@@ -385,14 +385,17 @@ networks, use Federation instead.
 2. Copy the full pairing code shown there.
 3. On the other computer, open **Federation → Join a SAGE network**, paste the code, and select **Join**.
 4. Compare the six-digit code on both screens. Approve on the host only if the codes match.
-5. On the joining computer, select **Restart & finish joining** to confirm the change.
+5. Keep the host window open until the joining computer shows **Approved**. Closing it earlier can interrupt delivery.
+6. On the joining computer, select **Restart & finish joining** to confirm the change.
 
 In the v12 dashboard, approving on the host alone does not change the joining
 computer’s network. The approval expires after five minutes. If you close
 the page, use **Resume pending join** to check its status. To stop, select
 **Cancel join**. If cancellation fails, retry it before restarting SAGE.
 
-No terminal, port forwarding, config files, or emailed keys are needed. A headless guest can use `sage-gui pair <full pairing code>` with the same token.
+Use a fresh pairing code for each computer or new attempt. If the host’s code expires after the joining computer shows **Approved**, finish on that computer while its approval is valid.
+
+The app requires no terminal or port forwarding. On a headless guest, stop its node before running `sage-gui pair <full pairing code>`. The command applies the join directly after host approval. Wait for **Joined the network** before closing the host window, then start the guest.
 
 ### Access Group configuration
 

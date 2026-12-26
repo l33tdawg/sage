@@ -32,7 +32,7 @@ deprecateUnreadable, getRecoveryKey, confirmRecoveryKeyBackup, recoverOrphansPre
 joinHostInterfaces, enableNetworkMode, joinHostStart, joinHostStatus, joinHostApprove, joinHostAbort,
 joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
-fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=6';
+fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=7';
 
 import { mountMriBrain } from './mri-brain.js';
 import {
@@ -15409,26 +15409,96 @@ function NetworkJoinHostPanel() {
     const [starting, setStarting] = useState(false);
     const [status, setStatus] = useState(null);   // { state, sas, guest_name, guest_node_id }
     const [approving, setApproving] = useState(false);
-    const pollRef = useRef(null);
+    const owned = useRef(null);
+    const live = useRef(true);
+    const pending = useRef(null);
+    const result = useRef(null);
+    const closeOwned = () => {
+        const current = owned.current;
+        owned.current = null;
+        if (current) joinHostAbort(current.session.session_id).catch(() => {});
+    };
+    const forget = (current, message) => {
+        if (owned.current !== current) return;
+        owned.current = null;
+        setStatus(null);
+        setSession(null);
+        setApproving(false);
+        setErr(message);
+    };
 
-    useEffect(() => {
-        joinHostInterfaces().then(setInfo).catch(e => setErr(e.message)).finally(() => setLoading(false));
-        // On close, tear down any pairing immediately (the LAN listener) rather
-        // than leaving it up until the TTL reaper.
+    useLayoutEffect(() => {
+        // Only close a listener opened by this panel. A different tab may
+        // already have a pairing, even when this tab never clicked Start.
+        const leave = () => {
+            live.current = false;
+            pending.current = null;
+            closeOwned();
+        };
+        const resume = () => {
+            if (live.current) return;
+            live.current = true;
+            setSession(null);
+            setStatus(null);
+            setStarting(false);
+            setApproving(false);
+        };
+        window.addEventListener('pagehide', leave);
+        window.addEventListener('pageshow', resume);
         return () => {
-            if (pollRef.current) clearInterval(pollRef.current);
-            joinHostAbort().catch(() => {});
+            window.removeEventListener('pagehide', leave);
+            window.removeEventListener('pageshow', resume);
+            leave();
         };
     }, []);
-
-    // Poll host status once a pairing is live.
     useEffect(() => {
-        if (!session) return;
-        pollRef.current = setInterval(async () => {
-            try { setStatus(await joinHostStatus()); } catch (e) { /* keep last */ }
-        }, 2000);
-        return () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } };
+        joinHostInterfaces().then(setInfo).catch(e => setErr(e.message)).finally(() => setLoading(false));
+    }, []);
+
+    // Poll serially. Discard any poll started before the operator clicked
+    // Approve, even if it arrives after the approval request finishes.
+    useEffect(() => {
+        const owner = owned.current;
+        if (!session || owner?.session !== session) return;
+        const ended = 'This pairing ended. If the other computer shows Approved, finish there. Otherwise, start again to get a new code.';
+        const readStatus = async () => {
+            const revision = owner.revision;
+            const stale = () => owned.current !== owner || revision !== owner.revision;
+            try {
+                const next = await joinHostStatus(session.session_id);
+                if (stale()) return;
+                if (next.session_id !== session.session_id || !['waiting', 'connected', 'approved'].includes(next.state)) {
+                    return forget(owner, ended);
+                }
+                if (owner.approved && next.state !== 'approved') return;
+                if (next.state !== 'waiting' && (!next.guest_node_id || !/^\d{6}$/.test(next.sas))) {
+                    throw Error('Incomplete pairing details');
+                }
+                if (next.state === 'approved') owner.approved = true;
+                setStatus(next);
+                setErr(null);
+            } catch (e) {
+                if (stale()) return;
+                if (e.status === 409 || e.status === 404) return forget(owner, ended);
+                if (!owner.approved) setStatus(null);
+                setErr('Could not check pairing. Retrying…');
+            }
+        };
+        const poll = async () => {
+            if (owned.current !== owner) return;
+            if (!owner.approving) await readStatus();
+            if (owned.current === owner) timer = setTimeout(poll, 2000);
+        };
+        let timer = setTimeout(poll, 2000);
+        const expiry = setTimeout(() => forget(owner, ended), Math.max(0, Date.parse(session.expires_at) - Date.now()));
+        return () => { clearTimeout(timer); clearTimeout(expiry); };
     }, [session]);
+
+    // Incoming digits are announced in place. Never pull keyboard focus
+    // away from the pairing code or its Copy button on a routine poll.
+    useLayoutEffect(() => {
+        result.current?.focus();
+    }, [session, status?.state === 'approved']);
 
     const cands = (info && info.candidates) || [];
     const lanCand = cands[lanIdx] || cands[0] || null;
@@ -15449,18 +15519,51 @@ function NetworkJoinHostPanel() {
     };
 
     const onStart = async () => {
-        if (!lanCand) return;
-        setStarting(true); setErr(null);
-        try { setSession(await joinHostStart(lanCand.ip)); }
-        catch (e) { setErr(e.message); }
-        setStarting(false);
+        if (!lanCand || pending.current || owned.current) return;
+        const request = {};
+        pending.current = request;
+        setStarting(true);
+        setErr(null);
+        try {
+            const opened = await joinHostStart(lanCand.ip);
+            if (!opened?.session_id) throw Error('Could not verify the new pairing.');
+            if (pending.current !== request || !opened.token || !(Date.parse(opened.expires_at) > Date.now())) {
+                joinHostAbort(opened.session_id).catch(() => {});
+                throw Error('The pairing code was unavailable or expired. Start again.');
+            }
+            owned.current = { session: opened, revision: 0 };
+            setSession(opened);
+        } catch (e) {
+            if (pending.current === request) setErr(e.message);
+        } finally {
+            if (pending.current === request) {
+                pending.current = null;
+                setStarting(false);
+            }
+        }
     };
 
     const onApprove = async () => {
-        setApproving(true); setErr(null);
-        try { await joinHostApprove(); setStatus(s => ({ ...(s || {}), state: 'approved' })); }
-        catch (e) { setErr(e.message); }
-        setApproving(false);
+        const owner = owned.current;
+        if (!session || owner?.session !== session || owner.approving || owner.approved || status?.state !== 'connected') return;
+        owner.approving = true;
+        owner.revision++;
+        setApproving(true);
+        setErr(null);
+        try {
+            const reply = await joinHostApprove(session.session_id, status.guest_node_id, status.sas);
+            if (owned.current !== owner) return;
+            if (reply.session_id !== session.session_id || reply.state !== 'approved') throw Error('Could not verify approval. Checking pairing again…');
+            owner.approved = true;
+            setStatus({ ...status, state: 'approved' });
+        } catch (e) {
+            if (owned.current !== owner) return;
+            setStatus(null);
+            setErr(e.status === 409 ? 'The pairing changed. Compare the codes again before approving.' : e.message);
+        } finally {
+            owner.approving = false;
+            if (owned.current === owner) setApproving(false);
+        }
     };
 
     if (loading) return html`<div style="text-align:center;padding:32px;color:var(--text-dim);">Checking your network…</div>`;
@@ -15476,7 +15579,7 @@ function NetworkJoinHostPanel() {
                 ${switching
                     ? html`<div class="warning-banner">SAGE is switching to network mode and restarting (about 10-20s). When it's back, unlock the vault and reopen <em>Add a computer</em>.</div>`
                     : html`<button class="btn btn-primary" onClick=${onSwitch}>Switch to network mode & restart</button>`}
-                ${err && html`<div class="import-error" style="margin-top:12px;">${err}</div>`}
+                ${err && html`<div ref=${result} tabIndex="-1" role="alert" class="import-error" style="margin-top:12px;">${err}</div>`}
             </div>
         `;
     }
@@ -15490,8 +15593,8 @@ function NetworkJoinHostPanel() {
                 ? html`<div class="import-error">No local network address found. Make sure you're connected to a network.</div>`
                 : html`
                     <div class="wizard-field">
-                        <label>Your address on the network</label>
-                        <select class="wizard-select" value=${String(lanIdx)} onInput=${e => setLanIdx(parseInt(e.target.value, 10) || 0)}>
+                        <label for="join-host-address">Your address on the network</label>
+                        <select id="join-host-address" disabled=${starting} class="wizard-select" value=${String(lanIdx)} onInput=${e => setLanIdx(parseInt(e.target.value, 10) || 0)}>
                             ${cands.map((c, i) => html`<option value=${String(i)}>${c.iface} — ${c.ip} ${c.is_private ? '(local network)' : '(direct)'}</option>`)}
                         </select>
                     </div>
@@ -15499,14 +15602,27 @@ function NetworkJoinHostPanel() {
                         ${starting ? 'Starting…' : 'Start'}
                     </button>
                 `}
-            ${err && html`<div class="import-error" style="margin-top:12px;">${err}</div>`}
+            ${err && html`<div ref=${result} tabIndex="-1" role="alert" class="import-error" style="margin-top:12px;">${err}</div>`}
+        `;
+    }
+
+    // Once approved, the guest still has to receive and confirm the join.
+    if (status?.state === 'approved') {
+        return html`
+            <div ref=${result} role="status" tabIndex="-1" class="summary-card" style="padding:16px;">
+                <h3 style="margin-top:0;">Approved on this computer.</h3>
+                <p>Keep this window open until the other computer shows Approved.</p>
+                <p>Check the code: <strong>${status.sas}</strong>. On the other computer, choose <strong>Restart & finish joining</strong> to confirm.</p>
+                <p>Closing early can interrupt delivery. For a headless guest, wait for “Joined the network” instead.</p>
+            </div>
+            ${err && html`<div role="alert" class="import-error">${err}</div>`}
         `;
     }
 
     // Pairing live.
     const st = (status && status.state) || 'waiting';
     return html`
-        <h3 style="margin-top:0;">On the other computer</h3>
+        <h3 ref=${result} tabIndex="-1" style="margin-top:0;">On the other computer</h3>
         <p style="color:var(--text-dim);font-size:13px;">Open SAGE there → <strong>Federation → Join a SAGE network</strong> and paste this code:</p>
         <${ChatGPTCopyField} label="Pairing code" value=${session.token} sensitive=${true} />
 
@@ -15517,7 +15633,7 @@ function NetworkJoinHostPanel() {
         `}
 
         ${(st === 'connected') && html`
-            <div class="summary-card" style="padding:16px;margin-top:14px;">
+            <div role="status" class="summary-card" style="padding:16px;margin-top:14px;overflow-wrap:anywhere;">
                 <p style="margin:0 0 6px;">A computer wants to join${status.guest_name ? html` — <strong>${status.guest_name}</strong>` : ''}. Does the code shown on it match this one?</p>
                 <div style="text-align:center;font-size:30px;letter-spacing:6px;font-weight:700;color:var(--accent);margin:10px 0;">${status.sas}</div>
                 <button class="btn btn-primary" style="width:100%;" onClick=${onApprove} disabled=${approving}>
@@ -15527,12 +15643,7 @@ function NetworkJoinHostPanel() {
             </div>
         `}
 
-        ${(st === 'approved') && html`
-            <div class="warning-banner" style="margin-top:14px;background:var(--accent-dim);color:var(--accent);">
-                ✓ Approved. The other computer is joining and will restart to sync. You can close this.
-            </div>
-        `}
-        ${err && html`<div class="import-error" style="margin-top:12px;">${err}</div>`}
+        ${err && html`<div ref=${result} tabIndex="-1" role="alert" class="import-error" style="margin-top:12px;">${err}</div>`}
     `;
 }
 
