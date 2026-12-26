@@ -16,10 +16,16 @@ Works with Claude Code, Codex, Cursor and other MCP-capable clients. Developers
 can integrate through the Python SDK or signed REST API. Recall depends on what
 is recorded, your configuration and the agent's use of its tools.
 
-[Download SAGE](https://github.com/l33tdawg/sage/releases/latest) ·
+[Download stable SAGE](https://github.com/l33tdawg/sage/releases/latest) ·
 [Get started](https://l33tdawg.github.io/sage/#get-started) ·
 [Connect your AI](https://l33tdawg.github.io/sage/connect.html) ·
 [Developer quickstart](https://l33tdawg.github.io/sage/#developers)
+
+**Testing v12 on Mac?** [Beta 1 and upgrade instructions](https://github.com/l33tdawg/sage/releases/tag/v12.0.0-beta.1)
+are for Apple Silicon Macs running macOS 26 or later. The new CEREBRUM window lets
+you inspect a memory’s sources and follow task handoffs. Use a test profile:
+the beta replaces the v11 app and opens the same data folder. Back up the stopped
+node first. [Report a beta issue](https://github.com/l33tdawg/sage/issues/new?template=mac-beta.yml).
 
 [Why SAGE](#why-sage) · [Quick Start](#quick-start) · [For Developers](#for-developers) · [Architecture](#architecture) ·
 [Capabilities](#current-capabilities) · [Dashboard](#cerebrum-dashboard) ·

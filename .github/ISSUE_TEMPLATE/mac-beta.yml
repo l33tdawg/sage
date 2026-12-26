@@ -1,0 +1,49 @@
+name: SAGE v12 Mac beta feedback
+description: Report an installation, upgrade or first-use problem with the Mac beta.
+title: "[v12 Mac beta] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Use made-up examples. Leave out personal data, logs, private memories, tokens, keys and pairing codes.
+        For a security vulnerability, follow the [security policy](https://github.com/l33tdawg/sage/security/policy).
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you start?
+      options:
+        - I installed SAGE for the first time
+        - I replaced the v11 app
+        - I updated an earlier beta
+        - I couldn't finish installing
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: SAGE version and previous version, if any
+      placeholder: "Example: 12.0.0-beta.1, upgraded from 11.26.8"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac chip and macOS version
+      description: Find both in Apple menu → About This Mac. Don't include your serial number.
+      placeholder: "Example: M2, macOS 26.1"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you try?
+      description: List the steps up to the first problem. If you were connecting an AI tool, tell us which one.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What did you expect, and what happened instead?
+      description: Include any help or workaround you needed. Report unexpected access privately through the security policy.
+    validations:
+      required: true
