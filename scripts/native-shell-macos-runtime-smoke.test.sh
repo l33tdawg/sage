@@ -102,6 +102,7 @@ trap 'rm -rf "${fixture}"' EXIT INT TERM
   EXPECTED_VERSION=12.0.0-beta.4
   SHELL_HASH=$(printf '%064d' 1)
   DAEMON_HASH=$(printf '%064d' 2)
+  DMG_HASH=$(printf '%064d' 4)
   FIRST_GENERATION=$(printf '%042dA' 3)
   with_shell_env() {
     printf '%s\n' '{"background":{"samples_ms":[45.5]},"minimized":{"samples_ms":[597.374]},"direct_restore_ms":[542.92]}'
@@ -119,6 +120,7 @@ with open(sys.argv[1]) as stream:
         "version": "12.0.0-beta.4",
         "shell_sha256": "1".zfill(64),
         "daemon_sha256": "2".zfill(64),
+        "dmg_sha256": "4".zfill(64),
         "run_id": "3".zfill(42) + "A",
         "background": {"samples_ms": [45.5]},
         "minimized": {"samples_ms": [597.374]},

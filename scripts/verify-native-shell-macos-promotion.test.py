@@ -53,7 +53,7 @@ def read_json(path: pathlib.Path) -> dict:
 
 
 def write_performance_fixture(
-    root: pathlib.Path, version: str, shell_sha: str, daemon_sha: str
+    root: pathlib.Path, version: str, shell_sha: str, daemon_sha: str, dmg_sha: str
 ) -> None:
     root.mkdir(parents=True, exist_ok=True)
     runs = []
@@ -72,6 +72,8 @@ def write_performance_fixture(
                 "schema": "dev.sage.native-shell.macos-performance/v1",
                 "window": "sustained",
                 "baseline_machine": "qualification-mac",
+                "os_version": "27.2.1",
+                "os_build": "26B131",
                 "build_version": version,
                 "arch": "arm64",
                 "shell_rss_kib": {"p95": 120000},
@@ -84,17 +86,22 @@ def write_performance_fixture(
             run / "warm-focus.json",
             {
                 "schema": "dev.sage.native-shell.macos-warm-focus/v1",
+                "dmg_sha256": dmg_sha,
+                "direct_restore_ms": [270.0] * 20,
                 "version": version,
                 "shell_sha256": shell_sha,
                 "daemon_sha256": daemon_sha,
                 "run_id": str(index) * 42 + "A",
                 "background": {
+                    "exit_ms": [60.0] * 20,
                     "samples_ms": [100.0 - index] + [100.0] * 19,
                     "p50_ms": 100.0,
                     "p95_ms": 100.0,
                 },
                 "minimized": {
-                    "samples_ms": [300.0] * 20,
+                    "exit_ms": [320.0] * 20,
+                    "unminimized_ms": [299.0] * 20,
+                    "samples_ms": [300.0 + index] + [300.0] * 19,
                     "p50_ms": 300.0,
                     "p95_ms": 300.0,
                 },
@@ -147,12 +154,13 @@ def write_performance_fixture(
             run / "presented.json",
             {
                 "schema": "dev.sage.native-shell.presented-frames/v1",
+                "host": {"arch": "arm64"},
                 "draws": {"size": 500},
                 "interactions": {
                     phase: {"frames": len(offsets), "frameOffsetsMs": offsets}
                     for phase in PHASES
                 },
-                "aggregate": {"medianFps": 60.0, "gapsOver100": 0},
+                "aggregate": {"medianFps": 60.0, "gapsOver100": 0, "pass": True},
             },
         )
         runs.append(
@@ -182,6 +190,7 @@ def write_performance_fixture(
                 "display_hz": 120,
             },
             "candidate": {
+                "dmg_sha256": dmg_sha,
                 "shell_sha256": shell_sha,
                 "daemon_sha256": daemon_sha,
             },
@@ -667,6 +676,7 @@ class PromotionEvidenceTest(unittest.TestCase):
             VERSION,
             self.evidence["arm64"]["shell_executable"]["sha256"],
             self.evidence["arm64"]["bundled_daemon"]["sha256"],
+            self.evidence["arm64"]["shell_artifact"]["sha256"],
         )
         write_offline_fixture(
             self.offline,
@@ -852,13 +862,19 @@ class PromotionEvidenceTest(unittest.TestCase):
         # Keep the raw reports internally consistent while testing the
         # separate promotion check against the actual signed candidate.
         arm = self.evidence["arm64"]
+        dmg = arm["shell_artifact"]["sha256"]
         write_performance_fixture(
-            self.performance, VERSION, "0" * 64, arm["bundled_daemon"]["sha256"]
+            self.performance, VERSION, arm["shell_executable"]["sha256"],
+            arm["bundled_daemon"]["sha256"], "0" * 64
+        )
+        self.reject("performance DMG hash does not match the signed candidate")
+        write_performance_fixture(
+            self.performance, VERSION, "0" * 64, arm["bundled_daemon"]["sha256"], dmg
         )
         self.reject("performance shell hash does not match the signed candidate")
 
         write_performance_fixture(
-            self.performance, VERSION, arm["shell_executable"]["sha256"], "0" * 64
+            self.performance, VERSION, arm["shell_executable"]["sha256"], "0" * 64, dmg
         )
         self.reject("performance daemon hash does not match the signed candidate")
 

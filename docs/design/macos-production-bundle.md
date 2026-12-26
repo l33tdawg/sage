@@ -247,7 +247,7 @@ only after it passes.
 `scripts/record-native-shell-macos-performance-qualification.py` packages at
 least three complete raw performance run directories with declared host,
 workload, baseline and optional disposition metadata. It binds the exact signed
-candidate's shell and daemon hashes, copies only the seven evidence files per
+candidate's DMG, shell and daemon hashes, copies only the seven evidence files per
 run, and re-runs the nine-budget evaluator, publishing the qualification
 directory only when every budget and regression rule passes. A failed budget
 or missing host/baseline detail leaves no qualification artifact.

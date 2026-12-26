@@ -133,7 +133,7 @@ function summarizePresented(metrics, text) {
     };
   }
   const sortedGaps = allGaps.toSorted((a, b) => a - b);
-  const medianFps = round(median(allFps));
+  const medianFps = median(allFps);
   const gapsOver100 = allGaps.filter((gap) => gap > 100).length;
   const aggregate = {
     windows: phases.length,

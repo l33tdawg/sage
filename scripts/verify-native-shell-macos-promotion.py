@@ -277,6 +277,11 @@ def validate_performance(
     require(arch in candidates, f"performance architecture {arch} is not in the signed candidate set")
     candidate = candidates[arch]
     require(
+        verification.get("candidate", {}).get("dmg_sha256")
+        == candidate["shell_artifact"]["sha256"],
+        f"{arch}: performance DMG hash does not match the signed candidate",
+    )
+    require(
         verification.get("candidate", {}).get("shell_sha256")
         == candidate["shell_executable"]["sha256"],
         f"{arch}: performance shell hash does not match the signed candidate",

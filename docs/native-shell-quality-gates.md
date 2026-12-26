@@ -1765,6 +1765,9 @@ report, 20-sample background and minimized focus measurements, recovery
 presented-frame offsets. The evaluator recomputes RSS/CPU/FPS percentiles,
 paired native overhead, cold recovery paint and daemon-loss recovery time from
 the raw data and hashes every input file into its verification receipt.
+Each run needs its own files, including both recovery measurements. The gate
+compares raw values before rounding for display. A reported 55.00 FPS cannot
+pass if the raw frame offsets show 54.996 FPS.
 
 The qualification manifest must declare the exact version, native host
 architecture, named baseline machine, GPU/os metadata and shell/daemon SHA-256
@@ -1795,11 +1798,14 @@ exact signed candidate's `production-evidence.json`, a runs directory with at
 least three regular run directories, and a metadata JSON declaring the named
 host, GPU/display, workload, baseline and optional regression dispositions.
 Each run directory must contain exactly the seven raw evidence files the
-evaluator consumes. The recorder rejects missing or symlinked inputs, binds the
-candidate shell and daemon hashes, copies only those files, writes
+evaluator consumes. Supply the 30-second `sustained-samples.txt` alongside
+`sustained.json`. The recorder stores that sample under `process-samples.txt`
+in the output bundle. The sampler's own `process-samples.txt` covers only
+the first 12 seconds. The recorder rejects missing, shared or symlinked
+inputs, binds the candidate DMG, shell and daemon hashes, copies only those files, writes
 `qualification.json`, and publishes the output directory atomically only when
 the evaluator reports `passed` for all nine budgets and all required regression
-dispositions. Six contract tests cover the passing bundle, invalid candidate
+dispositions. Contract tests cover the passing bundle, invalid candidate
 metadata, fewer than three runs, host-architecture mismatch, missing/symlinked
 evidence, a warm-focus budget breach that preserves no partial output, and
 existing-output refusal. Packaging a pass does not close the open minimized
@@ -1832,7 +1838,11 @@ directly via Accessibility, without launching another process. This control
 times the restore request through the first non-minimized reading. It
 excludes subsequent activation and does not count toward the budget.
 The runtime harness writes `warm-focus.json` with raw observations and
-nearest-rank focus p50/p95 for each relaunch case. Either p95 above 500 ms
+nearest-rank focus p50/p95 for each relaunch case. It binds the DMG, shell
+and daemon hashes and the first installed daemon generation. The evaluator
+requires an exit observation for every launch, a restoration time no later
+than focus for each minimized trial, and the direct control. The exit can
+be observed after focus. Neither diagnostic is subtracted. Either p95 above 500 ms
 fails the run before uninstall and leaves the report available for diagnosis.
 This measures direct executable relaunch, not Dock clicks, first paint or a
 user input response.

@@ -165,7 +165,7 @@ def evaluate_process_samples(
     samples_path: pathlib.Path,
     sustained_path: pathlib.Path,
     version: str,
-    arch: str,
+    host: dict,
     baseline_name: str,
 ) -> dict:
     report = read_json_file(sustained_path)
@@ -179,7 +179,9 @@ def evaluate_process_samples(
         f"{sustained_path}: baseline machine does not match qualification",
     )
     require(report.get("build_version") == version, f"{sustained_path}: build version mismatch")
-    require(report.get("arch") == arch, f"{sustained_path}: architecture mismatch")
+    require(report.get("arch") == host["arch"], f"{sustained_path}: architecture mismatch")
+    for key in ("os_version", "os_build"):
+        require(report.get(key) == host[key], f"{sustained_path}: {key} mismatch")
     require(
         isinstance(report.get("budgets"), dict)
         and report["budgets"].get("idle_cpu_enforced") is True,
@@ -230,6 +232,11 @@ def evaluate_process_samples(
         f"{samples_path}: incomplete sustained observation",
     )
 
+    shell_count = max(len(bucket["shell_pids"]) for bucket in by_stamp.values())
+    require(
+        report.get("shell_process_count_max") == shell_count,
+        f"{sustained_path}: reported process count does not match raw samples",
+    )
     rss_values = [bucket["shell_rss"] for bucket in by_stamp.values()]
     cpu_values = [bucket["shell_cpu"] for bucket in by_stamp.values()]
     rss_p95 = percentile_rounded(rss_values, 95)
@@ -254,11 +261,11 @@ def evaluate_process_samples(
     )
     return {
         "rss_p95_kib": rss_p95,
-        "cpu_p95_percent": round(cpu_p95, 2),
+        "cpu_p95_percent": cpu_p95,
         "samples": len(times),
         "span_seconds": round(span, 3),
         "max_gap_seconds": round(gap, 3),
-        "shell_process_count_max": max(len(bucket["shell_pids"]) for bucket in by_stamp.values()),
+        "shell_process_count_max": shell_count,
     }
 
 
@@ -266,27 +273,45 @@ def evaluate_warm_focus(path: pathlib.Path, version: str, candidate: dict) -> tu
     report = read_json_file(path)
     require(report.get("schema") == WARM_FOCUS_SCHEMA, f"{path}: unsupported warm-focus schema")
     require(report.get("version") == version, f"{path}: warm-focus version mismatch")
-    for key in ("shell_sha256", "daemon_sha256"):
+    for key in ("shell_sha256", "daemon_sha256", "dmg_sha256"):
         require(report.get(key) == candidate[key], f"{path}: warm-focus {key} mismatch")
     run_id = report.get("run_id")
     require(
         isinstance(run_id, str) and GENERATION_RE.fullmatch(run_id) is not None,
         f"{path}: warm-focus run_id must be the first-install SSCP generation",
     )
+
+    def timings(values: object, label: str, count: int | None = None) -> list[float]:
+        require(
+            isinstance(values, list) and len(values) >= 20,
+            f"{path}: {label} requires at least 20 raw observations",
+        )
+        if count is not None:
+            require(len(values) == count, f"{path}: {label} count mismatch")
+        numbers = [finite_number(value, f"{path}: {label}") for value in values]
+        require(all(value > 0 for value in numbers), f"{path}: {label} must be positive")
+        return numbers
+
+    # The direct AX control is diagnostic only. Never credit it against the
+    # budget. A secondary process may exit before or after its window focuses.
+    direct = timings(report.get("direct_restore_ms"), "direct_restore_ms")
     cases = {}
     observations = []
     for name in ("background", "minimized"):
         case = report.get(name)
         require(isinstance(case, dict), f"{path}: missing {name} focus case")
-        samples = case.get("samples_ms")
-        require(
-            isinstance(samples, list) and len(samples) >= 20,
-            f"{path}: {name} requires at least 20 raw focus samples",
-        )
-        numeric = [
-            finite_number(value, f"{path}: {name} sample")
-            for value in samples
-        ]
+        numeric = timings(case.get("samples_ms"), f"{name} samples_ms")
+        timings(case.get("exit_ms"), f"{name} exit_ms", len(numeric))
+        if name == "minimized":
+            require(
+                len(numeric) == len(observations[0]),
+                f"{path}: unpaired background and minimized trials",
+            )
+            restored = timings(case.get("unminimized_ms"), "unminimized_ms", len(numeric))
+            require(
+                all(shown <= focused for shown, focused in zip(restored, numeric)),
+                f"{path}: minimized focus reported before the window was restored",
+            )
         observations.append(tuple(numeric))
         # Match the Swift warm-focus probe: the 10th and 19th fastest of
         # 20, or the same nearest-rank rule for larger sample sets.
@@ -297,6 +322,7 @@ def evaluate_warm_focus(path: pathlib.Path, version: str, candidate: dict) -> tu
         }
     return {
         "run_id": run_id,
+        "direct_restore_p95_ms": percentile_nearest_rank(direct, 95),
         "background": cases["background"],
         "minimized": cases["minimized"],
         "worst_p95_ms": max(cases["background"]["p95_ms"], cases["minimized"]["p95_ms"]),
@@ -386,15 +412,17 @@ def evaluate_navigation(path: pathlib.Path) -> dict:
             )
     return {
         "browser_engine": browser,
-        "worst_native_p95_ms": round(worst_native, 3),
-        "worst_overhead_p95_ms": round(worst_overhead, 3),
+        "worst_native_p95_ms": worst_native,
+        "worst_overhead_p95_ms": worst_overhead,
         "batches": batches,
     }
 
 
-def evaluate_presented(path: pathlib.Path) -> dict:
+def evaluate_presented(path: pathlib.Path, arch: str) -> dict:
     report = read_json_file(path)
     require(report.get("schema") == PRESENTED_SCHEMA, f"{path}: presented-frame schema mismatch")
+    host = report.get("host")
+    require(isinstance(host, dict) and host.get("arch") == arch, f"{path}: frame host architecture mismatch")
     interactions = report.get("interactions")
     require(isinstance(interactions, dict), f"{path}: presented interactions are missing")
     phase_fps = []
@@ -435,15 +463,22 @@ def evaluate_presented(path: pathlib.Path) -> dict:
                 reported_frames == len(numeric),
                 f"{path}: {name} frame count does not match raw offsets",
             )
-    median_fps = round(median(phase_fps), 2)
+    median_fps = median(phase_fps)
     aggregate = report.get("aggregate")
-    if isinstance(aggregate, dict):
-        reported_fps = aggregate.get("medianFps")
-        if isinstance(reported_fps, (int, float)):
-            require(
-                abs(float(reported_fps) - median_fps) <= 0.25,
-                f"{path}: reported median FPS does not match raw frames",
-            )
+    require(isinstance(aggregate, dict), f"{path}: missing presented aggregate")
+    reported_fps = finite_number(aggregate.get("medianFps"), f"{path}: medianFps")
+    require(
+        abs(reported_fps - median_fps) <= 0.01,
+        f"{path}: reported median FPS does not match raw frames",
+    )
+    require(
+        aggregate.get("gapsOver100") == total_gaps_over_100,
+        f"{path}: reported gaps do not match raw frames",
+    )
+    # A failing producer cannot be promoted by recalculating its summary.
+    # A passing producer still has to pass the raw frame budget below.
+    if median_fps >= BUDGETS["frame_pacing_median_fps_min"] and not total_gaps_over_100:
+        require(aggregate.get("pass") is True, f"{path}: presented capture did not pass")
     store_records = None
     draws = report.get("draws")
     if isinstance(draws, dict) and "size" in draws:
@@ -555,6 +590,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
 
     candidate = qualification.get("candidate")
     require(isinstance(candidate, dict), "candidate binding is missing")
+    dmg_sha = sha256_text(candidate.get("dmg_sha256"), "candidate.dmg_sha256")
     shell_sha = sha256_text(candidate.get("shell_sha256"), "candidate.shell_sha256")
     daemon_sha = sha256_text(candidate.get("daemon_sha256"), "candidate.daemon_sha256")
 
@@ -589,7 +625,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     evidence_files = {
         "qualification.json": sha256_file(qualification_path),
     }
-    seen_runs = set()
+    seen_files = set()
     focus_ids = set()
     focus_observations = set()
     for index, run in enumerate(runs, start=1):
@@ -610,34 +646,26 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
             navigation,
             presented,
         ):
+            info = path.stat()
+            identity = (info.st_dev, info.st_ino)
+            require(identity not in seen_files, f"run {index} repeats an earlier run's evidence: {path}")
+            seen_files.add(identity)
             evidence_files[path.relative_to(root).as_posix()] = sha256_file(path)
-        signature = tuple(
-            path.relative_to(root).as_posix()
-            for path in (
-                process,
-                sustained,
-                focus,
-                recovery,
-                startup,
-                navigation,
-                presented,
-            )
-        )
-        require(signature not in seen_runs, f"run {index} repeats an earlier run's evidence")
-        seen_runs.add(signature)
 
         process_results.append(
-            evaluate_process_samples(process, sustained, version, arch, baseline_name)
+            evaluate_process_samples(process, sustained, version, host, baseline_name)
         )
         # A second path or a new label on the same timings is not another run.
         focus_result, observations = evaluate_warm_focus(focus, version, candidate)
         run_id = focus_result["run_id"]
         require(run_id not in focus_ids, f"run {index} repeats warm-focus run_id")
-        require(observations not in focus_observations, f"run {index} repeats warm-focus samples")
         focus_ids.add(run_id)
-        focus_observations.add(observations)
+        for batch in observations:
+            require(batch not in focus_observations, f"run {index} repeats warm-focus samples")
+            focus_observations.add(batch)
         focus_results.append(focus_result)
         recovery_document = read_json_file(recovery)
+        paints_before, losses_before = len(recovery_paints), len(recovery_losses)
         for record in recovery_records(recovery_document, recovery):
             if "startingMs" in record:
                 recovery_paints.append(
@@ -659,17 +687,16 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
                         f"{recovery}: lossToHelpMs",
                     )
                 )
+        require(len(recovery_paints) > paints_before, f"{recovery}: missing cold-launch startingMs samples")
+        require(len(recovery_losses) > losses_before, f"{recovery}: missing daemon-loss lossToHelpMs samples")
         startup_results.append(evaluate_startup(startup))
         navigation_results.append(evaluate_navigation(navigation))
-        presented_result = evaluate_presented(presented)
+        presented_result = evaluate_presented(presented, arch)
         require(
             presented_result["store_records"] == store_records,
             f"{presented}: presented store size does not match workload.store_records",
         )
         presented_results.append(presented_result)
-
-    require(recovery_paints, "recovery evidence is missing cold-launch startingMs samples")
-    require(recovery_losses, "recovery evidence is missing daemon-loss lossToHelpMs samples")
 
     per_run_rss = [item["rss_p95_kib"] for item in process_results]
     per_run_cpu = [item["cpu_p95_percent"] for item in process_results]
@@ -684,14 +711,8 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "shell_rss_kib_p95": max(per_run_rss),
         "shell_idle_cpu_p95_percent": max(per_run_cpu),
         "warm_focus_p95_ms": max(per_run_focus),
-        "cold_recovery_paint_p95_ms": round(
-            percentile_nearest_rank(recovery_paints, 95),
-            3,
-        ),
-        "ready_to_interactive_p95_ms": round(
-            percentile_nearest_rank(per_run_ready, 95),
-            3,
-        ),
+        "cold_recovery_paint_p95_ms": percentile_nearest_rank(recovery_paints, 95),
+        "ready_to_interactive_p95_ms": percentile_nearest_rank(per_run_ready, 95),
         "daemon_loss_to_recovery_ms": max(recovery_losses),
         "input_response_p95_ms": max(per_run_input),
         "native_overhead_p95_ms": max(per_run_overhead),
@@ -794,6 +815,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
             "display_hz": host.get("display_hz"),
         },
         "candidate": {
+            "dmg_sha256": dmg_sha,
             "shell_sha256": shell_sha,
             "daemon_sha256": daemon_sha,
         },

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -41,6 +42,7 @@ def candidate_evidence(
     *,
     version: str = FIXTURE.VERSION,
     arch: str = FIXTURE.ARCH,
+    dmg_sha: str = FIXTURE.DMG_SHA,
     shell_sha: str = FIXTURE.SHELL_SHA,
     daemon_sha: str = FIXTURE.DAEMON_SHA,
     gatekeeper: bool = True,
@@ -53,6 +55,7 @@ def candidate_evidence(
         "bundle_identifier": "com.sage.brain",
         "minimum_macos": "26.0",
         "team_id": "2N7GKZ8D8Z",
+        "shell_artifact": {"sha256": dmg_sha},
         "shell_executable": {"sha256": shell_sha},
         "bundled_daemon": {"sha256": daemon_sha},
         "verified": {
@@ -79,7 +82,7 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
         self.runs_root = self.base / "runs"
         self.runs_root.mkdir()
         for run in sorted(self.fixture_root.glob("run-*")):
-            shutil.copytree(run, self.runs_root / run.name)
+            self.copy_raw_run(run)
         source = read_json(self.fixture_root / "qualification.json")
         self.metadata = {
             "host": source["host"],
@@ -95,6 +98,10 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def copy_raw_run(self, run: pathlib.Path) -> None:
+        raw = shutil.copytree(run, self.runs_root / run.name)
+        (raw / "process-samples.txt").rename(raw / "sustained-samples.txt")
 
     def invoke(
         self,
@@ -129,11 +136,16 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
         self.assertEqual(manifest["version"], FIXTURE.VERSION)
         self.assertEqual(manifest["arch"], FIXTURE.ARCH)
         self.assertEqual(manifest["candidate"], {
+            "dmg_sha256": FIXTURE.DMG_SHA,
             "shell_sha256": FIXTURE.SHELL_SHA,
             "daemon_sha256": FIXTURE.DAEMON_SHA,
         })
         self.assertEqual(len(manifest["runs"]), 3)
         self.assertEqual(manifest["runs"][0]["process"], "run-1/process-samples.txt")
+        self.assertEqual(
+            (self.output / manifest["runs"][0]["process"]).read_bytes(),
+            (self.runs_root / "run-1" / "sustained-samples.txt").read_bytes(),
+        )
         verification = self.base / "performance-verification.json"
         verify = subprocess.run(
             [
@@ -181,7 +193,7 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
         self.assertIn("at least three", output)
         self.assertFalse(self.output.exists())
 
-        shutil.copytree(self.fixture_root / "run-3", self.runs_root / "run-3")
+        self.copy_raw_run(self.fixture_root / "run-3")
         metadata = read_json(self.metadata_path)
         metadata["host"]["arch"] = "x86_64"
         write_json(self.metadata_path, metadata)
@@ -189,6 +201,27 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("does not match signed candidate", output)
         self.assertFalse(self.output.exists())
+
+    def test_after_ready_sample_filename_cannot_replace_sustained_samples(self) -> None:
+        run = self.runs_root / "run-2"
+        (run / "sustained-samples.txt").rename(run / "process-samples.txt")
+        code, output = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("sustained-samples.txt", output)
+        self.assertFalse(self.output.exists())
+
+    def test_hard_linked_evidence_is_rejected_before_staging(self) -> None:
+        original = self.runs_root / "run-1" / "startup.json"
+        reused = self.runs_root / "run-3" / "startup.json"
+        reused.unlink()
+        os.link(original, reused)
+        target = self.base / "new" / "recorded"
+        code, output = self.invoke(output=target)
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("reuses evidence", output)
+        self.assertIn("run-1/startup.json", output)
+        self.assertIn("run-3/startup.json", output)
+        self.assertFalse(target.parent.exists())
 
     def test_missing_or_symlinked_run_evidence_is_rejected(self) -> None:
         extra = self.runs_root / "run-2" / "unexpected.txt"
@@ -219,6 +252,13 @@ class PerformanceQualificationRecorderTest(unittest.TestCase):
         code, output = self.invoke()
         self.assertNotEqual(code, 0, output)
         self.assertIn("warm-focus shell_sha256 mismatch", output)
+        self.assertFalse(self.output.exists())
+
+    def test_matching_executables_in_a_different_dmg_are_rejected(self) -> None:
+        write_json(self.candidate, candidate_evidence(dmg_sha="d" * 64))
+        code, output = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("warm-focus dmg_sha256 mismatch", output)
         self.assertFalse(self.output.exists())
 
     def test_budget_breach_does_not_publish_partial_output(self) -> None:

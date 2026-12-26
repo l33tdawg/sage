@@ -9,13 +9,17 @@ usage:
 contain the seven exact raw evidence files required by the performance
 evaluator:
 
-  process-samples.txt
+  sustained-samples.txt
   sustained.json
   warm-focus.json
   recovery.json
   startup.json
   navigation.jsonl
   presented.json
+
+Use the sustained observation paired with sustained.json, not the shorter
+after-ready process-samples.txt. The recorded bundle keeps the evaluator's
+process-samples.txt name for the sustained data.
 
 <metadata.json> declares host, workload, baseline, and optional
 regression_dispositions. The recorder binds the exact signed candidate hashes,
@@ -50,7 +54,7 @@ VERIFIED_FLAGS = (
     "writable_copy",
 )
 RUN_FILES = {
-    "process": ("process-samples.txt", "process-samples.txt"),
+    "process": ("sustained-samples.txt", "process-samples.txt"),
     "sustained": ("sustained.json", "sustained.json"),
     "warm_focus": ("warm-focus.json", "warm-focus.json"),
     "recovery": ("recovery.json", "recovery.json"),
@@ -119,11 +123,14 @@ def candidate_bindings(candidate: dict) -> tuple[str, str, dict]:
             verified.get(flag) is True,
             f"signed production evidence has not passed: {flag}",
         )
+    dmg = candidate.get("shell_artifact")
     shell = candidate.get("shell_executable")
     daemon = candidate.get("bundled_daemon")
+    require(isinstance(dmg, dict), "production evidence shell_artifact is missing")
     require(isinstance(shell, dict), "production evidence shell_executable is missing")
     require(isinstance(daemon, dict), "production evidence bundled_daemon is missing")
     bound = {
+        "dmg_sha256": sha_field(dmg, "sha256", "production DMG SHA-256"),
         "shell_sha256": sha_field(shell, "sha256", "production shell SHA-256"),
         "daemon_sha256": sha_field(daemon, "sha256", "production daemon SHA-256"),
     }
@@ -200,6 +207,7 @@ def main() -> int:
     runs = discover_runs(runs_root)
     expected_run_files = sorted(name for name, _destination in RUN_FILES.values())
     sources = []
+    seen_sources = {}
     for run in runs:
         actual_run_files = sorted(entry.name for entry in run.iterdir())
         require(
@@ -208,7 +216,14 @@ def main() -> int:
         )
         source = {}
         for key, (name, _destination) in RUN_FILES.items():
-            source[key] = regular_file(run / name, f"{run.name} {key} evidence")
+            path = regular_file(run / name, f"{run.name} {key} evidence")
+            # Copying hard links would make a single observation look independent.
+            info = path.stat()
+            identity = (info.st_dev, info.st_ino)
+            if identity in seen_sources:
+                fail(f"{path} reuses evidence from {seen_sources[identity]}")
+            seen_sources[identity] = path
+            source[key] = path
         sources.append((run.name, source))
 
     output = output.resolve()

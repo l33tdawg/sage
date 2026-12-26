@@ -14,6 +14,7 @@ VERSION = "12.0.0-rc.1"
 ARCH = "arm64"
 SHELL_SHA = "a" * 64
 DAEMON_SHA = "b" * 64
+DMG_SHA = "c" * 64
 PHASES = ("flow", "focus", "spin", "drag", "zoom", "playback")
 
 
@@ -77,11 +78,13 @@ def presented_document(step_ms: float = 16.666667, gap_index: int | None = None)
         }
     return {
         "schema": "dev.sage.native-shell.presented-frames/v1",
+        "host": {"arch": ARCH},
         "draws": {"size": 500},
         "interactions": interactions,
         "aggregate": {
             "medianFps": round(fps, 2),
-            "gapsOver100": 1 if gap_index is not None else 0,
+            "gapsOver100": len(PHASES) if gap_index is not None else 0,
+            "pass": fps >= 55 and gap_index is None,
         },
     }
 
@@ -108,6 +111,8 @@ class PerformanceQualificationTest(unittest.TestCase):
                     "schema": "dev.sage.native-shell.macos-performance/v1",
                     "window": "sustained",
                     "baseline_machine": "qualification-mac",
+                    "os_version": "27.2.1",
+                    "os_build": "26B131",
                     "build_version": VERSION,
                     "arch": ARCH,
                     "shell_rss_kib": {"p95": 120000},
@@ -120,17 +125,22 @@ class PerformanceQualificationTest(unittest.TestCase):
                 run_dir / "warm-focus.json",
                 {
                     "schema": "dev.sage.native-shell.macos-warm-focus/v1",
+                    "dmg_sha256": DMG_SHA,
+                    "direct_restore_ms": [270.0] * 20,
                     "version": VERSION,
                     "shell_sha256": SHELL_SHA,
                     "daemon_sha256": DAEMON_SHA,
                     "run_id": str(index) * 42 + "A",
                     "background": {
+                        "exit_ms": [60.0] * 20,
                         "samples_ms": [100.0 - index] + [100.0] * 19,
                         "p50_ms": 100.0,
                         "p95_ms": 100.0,
                     },
                     "minimized": {
-                        "samples_ms": [300.0] * 20,
+                        "exit_ms": [320.0] * 20,
+                        "unminimized_ms": [299.0] * 20,
+                        "samples_ms": [300.0 + index] + [300.0] * 19,
                         "p50_ms": 300.0,
                         "p95_ms": 300.0,
                     },
@@ -187,6 +197,7 @@ class PerformanceQualificationTest(unittest.TestCase):
                 "display_hz": 120,
             },
             "candidate": {
+                "dmg_sha256": DMG_SHA,
                 "shell_sha256": SHELL_SHA,
                 "daemon_sha256": DAEMON_SHA,
             },
@@ -243,9 +254,10 @@ class PerformanceQualificationTest(unittest.TestCase):
         self.assertTrue(all(row["pass"] for row in receipt["budgets"].values()))
         self.assertEqual(receipt["budgets"]["shell_rss_kib_p95"]["observed"], 120000)
         self.assertEqual(receipt["budgets"]["warm_focus_p95_ms"]["observed"], 300.0)
-        self.assertEqual(
+        self.assertAlmostEqual(
             receipt["budgets"]["frame_pacing_median_fps_min"]["observed"],
             60.0,
+            places=5,
         )
 
     def test_warm_focus_matches_the_twenty_trial_mac_probe_at_the_limit(self) -> None:
@@ -267,6 +279,10 @@ class PerformanceQualificationTest(unittest.TestCase):
         # Only 30/32 (93.75%) met the budget. The 31st observation determines
         # p95, even if the submitted summary and the other runs look healthy.
         document["minimized"]["samples_ms"] = [600.0, 610.0] + [480.0] * 30
+        document["minimized"]["unminimized_ms"] = [479.0] * 32
+        document["background"]["samples_ms"].extend([100.0] * 12)
+        for name in ("background", "minimized"):
+            document[name]["exit_ms"].extend([50.0] * 12)
         write_json(path, document)
         code, output, receipt = self.invoke()
         self.assertNotEqual(code, 0, output)
@@ -281,6 +297,7 @@ class PerformanceQualificationTest(unittest.TestCase):
             ("version", "12.0.0-beta.4"),
             ("shell_sha256", "0" * 64),
             ("daemon_sha256", "0" * 64),
+            ("dmg_sha256", "0" * 64),
             ("run_id", None),
             ("run_id", "A" * 42 + "B"),  # Noncanonical base64url last digit.
         ):
@@ -299,6 +316,8 @@ class PerformanceQualificationTest(unittest.TestCase):
             source,
             {**original, "run_id": source["run_id"]},
             {**source, "run_id": original["run_id"]},
+            {**original, "minimized": source["minimized"]},
+            {**original, "background": source["background"]},
         ):
             with self.subTest(run_id=report["run_id"]):
                 write_json(path, report)
@@ -525,6 +544,85 @@ class PerformanceQualificationTest(unittest.TestCase):
             receipt["regressions_over_10_percent"][0]["disposition"],
             "Accepted by release owner with AppKit control evidence.",
         )
+
+    def test_close_calls_are_not_rounded_into_passes(self) -> None:
+        run = self.root / "run-1"
+        recovery = read_json(run / "recovery.json")
+        recovery["runs"][0]["startingMs"] = 1000.0004
+        write_json(run / "recovery.json", recovery)
+        startup = read_json(run / "startup.json")
+        startup["readyToMapUpperMs"] = 2000.0004
+        write_json(run / "startup.json", startup)
+        write_json(run / "presented.json", presented_document(step_ms=1000 / 54.996))
+        (run / "navigation.jsonl").write_text(
+            "\n".join(navigation_lines(native=100.0004, browser=75)) + "\n"
+        )
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertCountEqual(receipt["failed_budgets"], [
+            "cold_recovery_paint_p95_ms", "ready_to_interactive_p95_ms",
+            "input_response_p95_ms", "native_overhead_p95_ms", "frame_pacing_median_fps_min",
+        ])
+
+    def test_empty_or_one_sided_recovery_cannot_borrow_another_runs_results(self) -> None:
+        path = self.root / "run-2" / "recovery.json"
+        for record in ({}, {"startingMs": 200}, {"interruptions": [{"lossToHelpMs": 300}]}):
+            with self.subTest(record=record):
+                write_json(path, record)
+                code, output, receipt = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("missing", output)
+                self.assertIsNone(receipt)
+
+    def test_raw_reports_must_agree_with_host_and_measurements(self) -> None:
+        for name, section, key, value in (
+            ("sustained", "", "os_version", "12.0"),
+            ("sustained", "", "os_build", "another build"),
+            ("sustained", "", "shell_process_count_max", 43),
+            ("presented", "host", "arch", "x86_64"),
+            ("presented", "aggregate", "gapsOver100", 5),
+            ("presented", "aggregate", "pass", False),
+        ):
+            with self.subTest(name=name, key=key):
+                path = self.root / "run-1" / (name + ".json")
+                original = path.read_bytes()
+                report = read_json(path)
+                (report[section] if section else report)[key] = value
+                write_json(path, report)
+                code, output, receipt = self.invoke()
+                path.write_bytes(original)
+                self.assertNotEqual(code, 0, output)
+                self.assertIn(path.name, output)
+                self.assertIsNone(receipt)
+
+    def test_one_reused_source_does_not_count_as_another_full_run(self) -> None:
+        self.qualification["runs"][2]["startup"] = self.qualification["runs"][0]["startup"]
+        self.rewrite_qualification()
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("repeats an earlier run", output)
+        self.assertIsNone(receipt)
+
+    def test_warm_focus_requires_complete_ordered_observations(self) -> None:
+        path = self.root / "run-1" / "warm-focus.json"
+        original = read_json(path)
+        for section, field, values in (
+            ("", "direct_restore_ms", None),
+            ("", "direct_restore_ms", [-1.0] * 20),
+            ("background", "exit_ms", [30.0] * 19),
+            ("minimized", "exit_ms", [30.0] * 21),
+            ("minimized", "unminimized_ms", None),
+            ("minimized", "samples_ms", original["background"]["samples_ms"]),
+            ("background", "samples_ms", [0.0] * 20),
+        ):
+            with self.subTest(section=section, field=field):
+                report = json.loads(json.dumps(original))
+                (report[section] if section else report)[field] = values
+                write_json(path, report)
+                code, output, receipt = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("warm-focus.json", output)
+                self.assertIsNone(receipt)
 
     def test_nonfinite_raw_sample_is_rejected(self) -> None:
         path = self.root / "run-1" / "warm-focus.json"

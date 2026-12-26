@@ -694,10 +694,10 @@ report = json.load(sys.stdin)
 report.update(
     schema="dev.sage.native-shell.macos-warm-focus/v1",
     version=sys.argv[1], shell_sha256=sys.argv[2], daemon_sha256=sys.argv[3],
-    run_id=sys.argv[4],
+    run_id=sys.argv[4], dmg_sha256=sys.argv[5],
 )
 json.dump(report, sys.stdout, allow_nan=False)
-' "${EXPECTED_VERSION}" "${SHELL_HASH}" "${DAEMON_HASH}" "${FIRST_GENERATION}" \
+' "${EXPECTED_VERSION}" "${SHELL_HASH}" "${DAEMON_HASH}" "${FIRST_GENERATION}" "${DMG_HASH}" \
       > "${DIAGNOSTICS}/warm-focus.json"
 }
 
