@@ -239,6 +239,36 @@ test("Home import keeps restored task IDs and long labels readable at large text
   expect(await main.evaluate(fits)).toBe(true);
 });
 
+test("Home import keeps focused actions visible through reflow until the reader scrolls away", async ({ page }) => {
+  const { scan, button } = await homeImport(page);
+  await page.setViewportSize({ width: 720, height: 760 });
+  await page.route("**/import/preview", route => route.fulfill({ json: {
+    import_id: "one-use", source: "sage-backup", progress_id: "this-file", total: 1,
+    restore: { facts: 0, inferences: 0, observations: 1, tasks_as_observations: 1 },
+    previews: [{ domain: "work", content: "Check invoices" }],
+  } }));
+  await scan("backup.jsonl");
+  await page.keyboard.press("Tab");
+  const confirm = button("Confirm Import (1)");
+  await expect(confirm).toBeFocused();
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 720, height: 520 });
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await expect(confirm).toBeFocused();
+  const main = page.getByRole("region", { name: "Import memories" });
+  await main.evaluate(el => el.scrollBy(0, -240));
+  await expect(confirm).not.toBeInViewport();
+  await page.setViewportSize({ width: 730, height: 520 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(confirm).not.toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(button("Cancel")).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 520 });
+  await expect(button("Cancel")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Enter");
+  await expect(button("Scan File")).toBeFocused();
+});
+
 test("Home import shows why a batch stopped before earlier review notes", async ({ page }) => {
   const { scan, button } = await homeImport(page);
   await page.setViewportSize({ width: 390, height: 520 });

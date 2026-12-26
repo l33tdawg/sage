@@ -7896,33 +7896,51 @@ function ImportPage({ sse }) {
         }
         // WebKit can keep the scan button focused through a fast response.
         // Don't pull focus back if the user has moved to another control.
-        if (document.activeElement !== document.body && document.activeElement !== scanButton.current) return;
         const card = reviewCard.current || outcome.current;
         if (!card) return;
         // Centering a tall card can hide the count or the result above the
         // viewport. Start at its heading and leave the next Tab in the card.
-        card.focus({ preventScroll: true });
         const page = card.closest('.import-page');
         const reveal = () => card.scrollIntoView({ block: 'start', inline: 'nearest' });
-        reveal();
-
-        // WebKit doesn't anchor the focused card when the provider grid above
-        // it reflows. Follow only width changes until the reader scrolls away.
-        let width = page.clientWidth;
-        let top = page.scrollTop;
-        const observer = new ResizeObserver(() => {
-            if (page.clientWidth === width || document.activeElement !== card) return;
-            width = page.clientWidth;
+        if (document.activeElement === document.body || document.activeElement === scanButton.current) {
+            card.focus({ preventScroll: true });
             reveal();
+        }
+
+        // Reflow can hide a focused action without moving keyboard focus.
+        // Respect scrolling away, then resume following on the next Tab.
+        let width = page.clientWidth;
+        let height = page.clientHeight;
+        let top = page.scrollTop;
+        let follow = true;
+        const resized = () => page.clientWidth !== width || page.clientHeight !== height;
+        const onFocus = () => { follow = true; };
+        const observer = new ResizeObserver(() => {
+            if (!resized()) return;
+            width = page.clientWidth;
+            height = page.clientHeight;
+            const active = document.activeElement;
+            if (follow && active === card) reveal();
+            else if (follow && card.contains(active)) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
             top = page.scrollTop;
         });
         const onScroll = () => {
-            if (page.clientWidth === width && Math.abs(page.scrollTop - top) > 1) observer.disconnect();
+            if (resized() || Math.abs(page.scrollTop - top) <= 1) return;
+            top = page.scrollTop;
+            const active = document.activeElement;
+            if (active === card) follow = false;
+            else if (card.contains(active)) {
+                const rect = active.getBoundingClientRect();
+                const bounds = page.getBoundingClientRect();
+                follow = rect.bottom > bounds.top && rect.top < bounds.bottom;
+            }
         };
         observer.observe(page);
+        card.addEventListener('focusin', onFocus);
         page.addEventListener('scroll', onScroll);
         return () => {
             observer.disconnect();
+            card.removeEventListener('focusin', onFocus);
             page.removeEventListener('scroll', onScroll);
         };
     }, [preview, importing, result, error, suggestion]);
