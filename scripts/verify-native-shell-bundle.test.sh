@@ -102,6 +102,18 @@ grep -F '"path": "macos/SAGE.app/Contents/MacOS/sage-shell"' "${EVIDENCE_PATH}" 
 grep -F '"package_path": "SAGE.app/Contents/Resources/binaries/sage-gui"' "${EVIDENCE_PATH}" >/dev/null
 grep -E '"sha256": "[0-9a-f]{64}"' "${EVIDENCE_PATH}" >/dev/null
 
+# A real prerelease containing "t" catches the BSD sed bracket-expression
+# difference on macOS. Verify the full version, not just its prefix.
+sed 's/12\.0\.0-rc\.1/12.0.0-beta.1/' "${CONFIG}" > "${CONFIG}.beta"
+mv "${CONFIG}" "${CONFIG}.rc"
+mv "${CONFIG}.beta" "${CONFIG}"
+plist com.sage.fixture 12.0.0-beta.1
+build arm64 12.0.0-beta.1 "${DAEMON_PATH}"
+"${VERIFY}" aarch64-apple-darwin "${FIXTURE_ROOT}/bundle" 12.0.0-beta.1 "${EVIDENCE_PATH}"
+grep -F '"build_version": "12.0.0-beta.1"' "${EVIDENCE_PATH}" >/dev/null
+mv "${CONFIG}.rc" "${CONFIG}"
+build arm64 12.0.0-rc.1 "${DAEMON_PATH}"
+
 plist com.sage.other
 reject CFBundleIdentifier
 plist com.sage.fixture 12.0.0
