@@ -36,7 +36,7 @@ A single per-node preference flag (`onboarding_done`) drives the first-run wizar
 The dashboard shows the wizard until this is set, and only on an empty brain, so
 upgrades of lived-in nodes never see it; Settings > Maintenance offers a
 "run setup again" entry that ignores the flag (`web/onboarding_handler.go:8-11`).
-Routes are registered at `web/handler.go:417-418`.
+Routes are registered at `web/handler.go:1469-1470`.
 
 ### `GET /v1/dashboard/settings/onboarding`
 
@@ -148,11 +148,11 @@ in both Settings → Maintenance and the Import page.
 
 Two per-node preferences tune the recall path the MCP `sage_turn` / `sage_recall`
 tools read: `recall_top_k` and `recall_min_confidence`. Routes at
-`web/handler.go:1452-1453`.
+`web/handler.go:1463-1464`.
 
 ### `GET /v1/dashboard/settings/recall`
 
-Returns the current values (`handleGetRecallSettings`, `web/handler.go:5669`).
+Returns the current values (`handleGetRecallSettings`, `web/handler.go:5672`).
 
 **Response** (HTTP 200): `{"top_k": 5, "min_confidence": 70}`
 
@@ -168,7 +168,7 @@ to inspect lower-confidence results within the same authorization scope
 
 ### `POST /v1/dashboard/settings/recall`
 
-Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5719`).
+Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5722`).
 
 **Request:** `{"top_k": 10, "min_confidence": 75}`
 **Response** (HTTP 200): `{"ok": true, "top_k": 10, "min_confidence": 75}`
@@ -417,7 +417,7 @@ The optional cross-encoder reranker refines the top-K after hybrid recall
 (BM25 + vector via RRF). It is off by default and off-consensus. These endpoints
 configure a **bring-your-own** reranker endpoint; the **managed sidecar** flow
 (section 5) drives the same store hot-swap but downloads the engine itself.
-Routes at `web/handler.go:413-416`. The reranker is hot-swapped LIVE on the recall
+Routes at `web/handler.go:1465-1466`. The reranker is hot-swapped LIVE on the recall
 path via `SetReranker` (no restart) and persisted to preferences so it survives a
 restart independent of the `SAGE_RERANK_*` env vars (`web/handler_reranker.go:63-65`).
 
@@ -518,7 +518,7 @@ means the feature is unavailable on this node and every endpoint returns
 > not treated as an incompatibility, so a good install is never blocked on an ambiguous signal.
 
 **Auth:** these routes carry `authMiddleware` **plus** a strict same-origin gate
-(`wizardSecurityGate`, `web/handler.go:1914-1924`, `web/handler.go:764`). Because setup
+(`wizardSecurityGate`, `web/handler.go:1915`, `web/handler.go:1449-1450`). Because setup
 downloads and `chmod`s a binary and spawns `llama-server` as a subprocess, the same
 gate the ChatGPT / federation / network-join wizards use rejects any request whose
 `Origin` / `Sec-Fetch-Site` is not local, independent of cookie or session state - a
@@ -619,7 +619,7 @@ downloads the pinned OpenAI `tunnel-client` if needed, writes the profile, start
 the client in the background, and surfaces the final connector URL. Routes are
 registered by `RegisterChatGPTTunnelRoutes` (`web/chatgpt_tunnel_handler.go:30-35`)
 inside the same `wizardSecurityGate` group as the ChatGPT wizard
-(`web/handler.go:1914-1924`).
+(`web/handler.go:1915`).
 
 **Auth:** these routes carry dashboard auth plus the strict same-origin wizard gate.
 They download a binary and spawn a subprocess, so a cross-origin browser tab must
@@ -832,7 +832,7 @@ would forever count it as "needs re-embed" even though its vector is already sem
 The same column carries the re-embed lifecycle states the embeddings-setup flow uses:
 `''` (no vector), `'skipped'` (undecryptable under the current vault, hidden from
 views), and `'error'` (`internal/store/sqlite.go:1957-1977`). The provider-targeted
-backfill (`sqlite.go:1905-1916`, `web/embeddings_handler.go:489`) is node-local
+backfill (`sqlite.go:1905-1916`, `web/embeddings_handler.go:503`) is node-local
 and off-consensus. A lifecycle-owned provider watchdog retries it after late startup
 or transient outages; for the on-chain lifecycle a record
 moves through (submit -> proposed -> committed / deprecated) see

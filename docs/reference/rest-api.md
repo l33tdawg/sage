@@ -3701,12 +3701,14 @@ Status semantics:
   Badger inventory against SQL; a missing, rolled-back, SQL-only, or tampered
   row is quarantined instead of being reported as an empty brain. A locked
   SQLite vault retries projection verification after unlock.
-- `degraded` → **HTTP 200** by default: core is up but either a complete audit
-  localized record-level memory projection quarantines, or a *semantic*
-  embedder was probed and is unreachable so hybrid/semantic recall has dropped
-  to keyword-only. The node still serves broad healthy records. Pass
-  `?strict=1` to make either degraded condition a **503** for gates that require
-  a complete projection and semantic recall.
+- `degraded` → **HTTP 200** by default, **503** with `?strict=1`. Examples
+  include localized projection quarantines, an unreachable semantic embedder,
+  or records outside the active embedding space. On a personal node,
+  `embedding_space` reflects the last successful store check at startup or
+  during embedding repair. The worker checks again after migration, including
+  partial runs. A failed recount leaves the previous snapshot in place until
+  the next successful check. Probing readiness does not rescan the store
+  (`cmd/sage-gui/node.go:4053`, `web/embeddings_handler.go:487`).
 - `ready` → **HTTP 200**: everything healthy. A hash (non-semantic) provider is
   `ready` — non-semantic is a capability, not a fault. An embedder not yet probed is
   also `ready`.

@@ -1670,6 +1670,7 @@ func runServe(startupProof string) (rerr error) {
 		})
 	}
 	dashboard.SetEmbedder(embedProvider)
+	bindEmbeddingSpaceHealth(dashboard, embedProvider, health)
 	if ep, epErr := os.Executable(); epErr == nil {
 		dashboard.ExecPath = ep
 	}
@@ -4047,6 +4048,15 @@ type embeddingSpaceCounter interface {
 	CountMemoriesByProvider(ctx context.Context) (map[string]int, error)
 }
 
+// The active provider is fixed for this process. Reuse the repair worker's
+// inventory so readiness probes never need to scan the memory store.
+func bindEmbeddingSpaceHealth(dashboard *web.DashboardHandler, embedder embedding.Provider, health *metrics.HealthChecker) {
+	active := embedding.SpaceID(embedder)
+	dashboard.OnEmbeddingSpaceCounts = func(counts map[string]int) {
+		health.SetEmbeddingSpaceStatus(embeddingSpaceStatus(active, counts))
+	}
+}
+
 // checkEmbeddingSpaceConsistency compares the store's committed embedding spaces
 // against the space the active embedder produces, and records a queryable
 // degraded status (plus a loud log) when they disagree. It never fails the boot:
@@ -4070,6 +4080,25 @@ func checkEmbeddingSpaceConsistency(
 		logger.Warn().Err(err).Msg("embedding-space consistency check skipped: could not count memories by provider")
 		return
 	}
+	status := embeddingSpaceStatus(active, counts)
+	health.SetEmbeddingSpaceStatus(status)
+	if !status.OK {
+		ev := logger.Warn().
+			Str("active_space", status.ActiveSpace).
+			Int("foreign_rows", status.ForeignRows).
+			Interface("foreign_spaces", status.ForeignSpaces)
+		if status.AliasRows > 0 {
+			ev = ev.Int("alias_rows", status.AliasRows).Interface("alias_spaces", status.AliasSpaces)
+		}
+		message := "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
+		if status.AliasRows > 0 {
+			message = "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Rows counted under alias_* are likely the active model under one qualified and one bare name (same model and dimension) — a re-embed reconciles those. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
+		}
+		ev.Msg(message)
+	}
+}
+
+func embeddingSpaceStatus(active string, counts map[string]int) metrics.EmbeddingSpaceStatus {
 	foreign := make(map[string]int)
 	total := 0
 	for space, n := range counts {
@@ -4092,27 +4121,13 @@ func checkEmbeddingSpaceConsistency(
 			aliasTotal += n
 		}
 	}
-	health.SetEmbeddingSpaceStatus(metrics.EmbeddingSpaceStatus{
+	return metrics.EmbeddingSpaceStatus{
 		OK:            total == 0,
 		ActiveSpace:   active,
 		ForeignRows:   total,
 		ForeignSpaces: foreign,
 		AliasRows:     aliasTotal,
 		AliasSpaces:   alias,
-	})
-	if total > 0 {
-		ev := logger.Warn().
-			Str("active_space", active).
-			Int("foreign_rows", total).
-			Interface("foreign_spaces", foreign)
-		if aliasTotal > 0 {
-			ev = ev.Int("alias_rows", aliasTotal).Interface("alias_spaces", alias)
-		}
-		message := "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
-		if aliasTotal > 0 {
-			message = "embedding-space mismatch: the store holds committed vectors in a space the active embedder does not produce, so recall silently cannot see them. Rows counted under alias_* are likely the active model under one qualified and one bare name (same model and dimension) — a re-embed reconciles those. Re-embed to reconcile, or restart with the embedding config that wrote them. Serving in degraded mode (queryable at /ready)."
-		}
-		ev.Msg(message)
 	}
 }
 

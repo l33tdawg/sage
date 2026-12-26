@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -48,6 +49,14 @@ func TestStartEmbeddingRepairMigratesToActiveHashSpace(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, counts["hash"])
 	require.Zero(t, counts[""])
+
+	// A later idle check must still refresh health even without a worker.
+	var reported map[string]int
+	h.OnEmbeddingSpaceCounts = func(counts map[string]int) { reported = maps.Clone(counts) }
+	started, err = h.StartEmbeddingRepairIfNeeded(context.Background())
+	require.NoError(t, err)
+	require.False(t, started)
+	require.Equal(t, counts, reported)
 }
 
 func TestAutomaticEmbeddingRepairStopsAfterProviderOutage(t *testing.T) {
@@ -98,6 +107,8 @@ func TestAutomaticEmbeddingRepairDefersBusyRowsWithoutLosingProgress(t *testing.
 	provider := &busySecondBatchEmbedder{}
 	h.SetEmbedder(provider)
 	h.RunBackground = func(fn func(context.Context)) { fn(ctx) }
+	var reported map[string]int
+	h.OnEmbeddingSpaceCounts = func(counts map[string]int) { reported = maps.Clone(counts) }
 
 	started, err := h.StartEmbeddingRepairIfNeeded(ctx)
 	require.NoError(t, err)
@@ -112,6 +123,7 @@ func TestAutomaticEmbeddingRepairDefersBusyRowsWithoutLosingProgress(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, embeddingBatchSize, counts[embedding.SpaceID(provider)])
 	require.Equal(t, pending-embeddingBatchSize, counts[""])
+	require.Equal(t, counts, reported, "a busy provider must publish both the migrated and remaining rows")
 
 	started, err = h.StartEmbeddingRepairIfNeeded(ctx)
 	require.NoError(t, err)
@@ -120,6 +132,7 @@ func TestAutomaticEmbeddingRepairDefersBusyRowsWithoutLosingProgress(t *testing.
 	counts, err = s.CountMemoriesByProvider(ctx)
 	require.NoError(t, err)
 	require.Equal(t, pending, counts[embedding.SpaceID(provider)])
+	require.Equal(t, counts, reported, "retry must clear the remaining work from health")
 }
 
 func TestEmbeddingStatusUsesActiveCustomSemanticSpace(t *testing.T) {
@@ -148,11 +161,15 @@ func TestEmbeddingStatusUsesActiveCustomSemanticSpace(t *testing.T) {
 func TestEmbeddingReembedUsesActiveCustomSpace(t *testing.T) {
 	h, s := newTestHandler(t)
 	insertTestMemory(t, s, "custom-pending", "test")
+	insertTestMemory(t, s, "foreign-space", "test")
+	require.NoError(t, s.UpdateMemoryEmbedding(context.Background(), "foreign-space", []float32{0.1, 0.2, 0.3}, "openai-compatible:gte-small:3"))
 	h.SetEmbedder(&fakeEmbedder{
 		name: "ollama", model: "bge-m3", dimension: 3,
 		ready: true, semantic: true,
 	})
 	h.RunBackground = func(fn func(context.Context)) { fn(context.Background()) }
+	var reported map[string]int
+	h.OnEmbeddingSpaceCounts = func(counts map[string]int) { reported = maps.Clone(counts) }
 
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/embeddings/reembed", nil)
@@ -161,8 +178,9 @@ func TestEmbeddingReembedUsesActiveCustomSpace(t *testing.T) {
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	counts, err := s.CountMemoriesByProvider(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, 1, counts["ollama:bge-m3:3"])
+	require.Equal(t, 2, counts["ollama:bge-m3:3"])
 	require.Zero(t, counts[""])
+	require.Equal(t, counts, reported, "manual repair must replace the foreign space in health")
 }
 
 func TestAutomaticRepairUsesActiveCustomSemanticProvider(t *testing.T) {

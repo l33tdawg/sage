@@ -286,6 +286,9 @@ type DashboardHandler struct {
 	// reembed holds the state of the background re-embed job (server-side, decoupled
 	// from any request so it survives client disconnects). See embeddings_handler.go.
 	reembed reembedJob
+	// OnEmbeddingSpaceCounts receives a read-only snapshot from migration
+	// checks and from the end of each repair. Wire before starting workers.
+	OnEmbeddingSpaceCounts func(map[string]int)
 	// SetEmbeddingProvider persists the active vector space ("ollama" or
 	// "hash") in config.yaml; the node re-reads it after the controlled restart.
 	SetEmbeddingProvider func(provider string) error

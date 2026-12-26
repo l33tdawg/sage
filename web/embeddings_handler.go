@@ -400,6 +400,7 @@ func (h *DashboardHandler) streamOllamaProgress(ctx context.Context, active func
 // cancelled the server loop via the request context. The job now runs on a
 // background context and the frontend polls handleEmbeddingsReembedProgress.
 type reembedJob struct {
+	countsMu  sync.Mutex // order store reads and publication, independently of progress
 	mu        sync.Mutex
 	running   bool
 	done      int // successfully embedded this run
@@ -480,6 +481,19 @@ func (h *DashboardHandler) handleEmbeddingsReembed(w http.ResponseWriter, r *htt
 	writeJSONResp(w, http.StatusOK, h.reembed.snapshot())
 }
 
+// A late watchdog result must not overwrite a newer post-repair snapshot.
+// Failed reads leave the last known health intact; a subsequent idle check
+// refreshes it even when there is nothing left to migrate.
+func (h *DashboardHandler) embeddingRepairCounts(ctx context.Context) (map[string]int, error) {
+	h.reembed.countsMu.Lock()
+	defer h.reembed.countsMu.Unlock()
+	counts, err := h.store.CountMemoriesByProvider(ctx)
+	if err == nil && h.OnEmbeddingSpaceCounts != nil {
+		h.OnEmbeddingSpaceCounts(counts)
+	}
+	return counts, err
+}
+
 // StartEmbeddingRepairIfNeeded quietly heals vectorless memories on an already
 // semantic node. MCP intentionally preserves observations during a transient
 // embedder outage by committing them without a vector; requiring a human to
@@ -497,7 +511,7 @@ func (h *DashboardHandler) StartEmbeddingRepairIfNeeded(ctx context.Context) (bo
 	if !h.activeEmbedderReady(ctx) {
 		return false, nil
 	}
-	counts, err := h.store.CountMemoriesByProvider(ctx)
+	counts, err := h.embeddingRepairCounts(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -530,7 +544,7 @@ func (h *DashboardHandler) beginEmbeddingRepair(ctx context.Context, provider Em
 		h.reembed.mu.Unlock()
 		return false, fmt.Errorf("reset errored embeddings: %w", err)
 	}
-	counts, err := h.store.CountMemoriesByProvider(ctx)
+	counts, err := h.embeddingRepairCounts(ctx)
 	if err != nil {
 		h.reembed.mu.Unlock()
 		return false, fmt.Errorf("count embedding providers: %w", err)
@@ -677,6 +691,11 @@ func (h *DashboardHandler) handleEmbeddingsDeprecateUnreadable(w http.ResponseWr
 // the tab, or lose the connection and the job keeps going.
 func (h *DashboardHandler) runReembed(ctx context.Context) {
 	defer func() {
+		// Partial repairs may leave foreign rows. Recount before exposing
+		// completion; never infer readiness from the worker's counters.
+		if h.OnEmbeddingSpaceCounts != nil && ctx.Err() == nil {
+			_, _ = h.embeddingRepairCounts(ctx)
+		}
 		h.reembed.mu.Lock()
 		h.reembed.running = false
 		h.reembed.mu.Unlock()
