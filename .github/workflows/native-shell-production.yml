@@ -34,8 +34,8 @@ jobs:
   signed-macos-candidate:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/tags/v12.0.0-beta.2' &&
-       inputs.release_tag == 'v12.0.0-beta.2' && github.repository == 'l33tdawg/sage')
+      (github.event_name == 'push' && github.ref == 'refs/tags/v12.0.0-beta.3' &&
+       inputs.release_tag == 'v12.0.0-beta.3' && github.repository == 'l33tdawg/sage')
     name: Signed macOS candidate (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
