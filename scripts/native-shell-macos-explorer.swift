@@ -235,8 +235,12 @@ if comparing || args[3] == "focus" {
     let report: [String: Any] = [
         "background": background.report, "minimized": dock.report, "direct_restore_ms": direct
     ]
-    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: report))
-    if max(background.p95, dock.p95) > 500 { fail("Warm focus exceeds 500 ms p95") }
+    try FileHandle.standardOutput.write(contentsOf: JSONSerialization.data(withJSONObject: report))
+    if max(background.p95, dock.p95) > 500 {
+        // Reserved for a complete, written report that missed only the budget.
+        try FileHandle.standardError.write(contentsOf: Data("Warm focus exceeds 500 ms p95\n".utf8))
+        exit(42)
+    }
     exit(0)
 }
 

@@ -136,6 +136,7 @@ PY
 # pair must neither lose those timings nor turn the failing exit into success.
 (
   eval "$(sed -n '/^record_warm_focus() {/,/^}/p' "${HARNESS}")"
+  SCRIPT_DIR="${ROOT}/scripts"
   SMOKE_ROOT=$fixture
   DIAGNOSTICS=$fixture
   INSTALLED_SHELL_PID=123
@@ -168,6 +169,64 @@ with open(sys.argv[1]) as stream:
         "direct_restore_ms": [542.92],
     }
 PY
+
+  # Only the completed, attested budget miss may reach the recovery step.
+  # Use the real evaluator and final exit guard but no Mac application or AX.
+  python3 - "${fixture}" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+series = dict(samples_ms=[50] * 20, exit_ms=[70] * 20)
+def write(name, minimized):
+    (root / name).write_text(json.dumps(dict(background=series, minimized=minimized,
+                                             direct_restore_ms=[550] * 20)))
+case = dict(samples_ms=[500] * 19 + [600], exit_ms=[80] * 20, unminimized_ms=[490] * 20)
+write("limit", case)
+case["samples_ms"][18] = 500.001
+write("miss", case)
+write("short", dict(case, exit_ms=[80] * 19))
+write("invalid", dict(case, unminimized_ms=[510] * 20))
+PY
+  guard=$(sed -n '/^if \[ "${WARM_FOCUS_STATUS}" -ne 0 \]; then$/,/^fi$/p' "${HARNESS}")
+  with_shell_env() { cat "${fixture}/${series}"; return "${probe_exit}"; }
+  check_focus() {
+    local series=$1 probe_exit=$2 SAGE_CHECK_INSTALLED_RECOVERY=$3
+    local expected_exit=$4 observed=$5 actual=0
+    local DIAGNOSTICS="${fixture}/case-$1-$2-$3-${6:-ok}"
+    mkdir "${DIAGNOSTICS}"
+    if [ "${6:-}" = unwritable ]; then
+      mkdir "${DIAGNOSTICS}/warm-focus.json"
+    fi
+    (
+      WARM_FOCUS_STATUS=0
+      record_warm_focus || exit $?
+      if [ "${SAGE_CHECK_INSTALLED_RECOVERY}" = 1 ]; then
+        touch "${DIAGNOSTICS}/recovery"
+      fi
+      eval "${guard}"
+      touch "${DIAGNOSTICS}/runtime-result.json"
+    ) 2>"${DIAGNOSTICS}/stderr" || actual=$?
+    test "${actual}" -eq "${expected_exit}"
+    if [ "${observed}" = recovery ]; then
+      test -f "${DIAGNOSTICS}/recovery"
+      test -s "${DIAGNOSTICS}/warm-focus.json"
+    else
+      test ! -e "${DIAGNOSTICS}/recovery"
+    fi
+    if [ "${actual}" -ne 0 ]; then
+      test ! -e "${DIAGNOSTICS}/runtime-result.json"
+    else
+      test -f "${DIAGNOSTICS}/runtime-result.json"
+    fi
+  }
+  check_focus limit   0 1  0 recovery
+  check_focus miss   42 1 42 recovery
+  check_focus miss   42 0 42 abort
+  check_focus miss    1 1  1 abort
+  check_focus miss    0 1  1 abort
+  check_focus limit  42 1  1 abort
+  check_focus short  42 1  1 abort
+  check_focus invalid 42 1 1 abort
+  check_focus miss   42 1  1 abort unwritable
 )
 
 mkdir -p "${fixture}/SAGE.app/Contents/MacOS"

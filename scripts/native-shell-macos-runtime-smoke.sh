@@ -624,21 +624,34 @@ if [ "${SAGE_CHECK_EXPLORER_AX:-0}" = 1 ]; then
 fi
 
 # Bind the probe output here, while the installed pair and its verified
-# first-install SSCP generation are known. The probe writes raw timings before
-# exiting on a budget miss; pipefail preserves that failure after recording.
+# first-install SSCP generation are known. Keep probe and writer exits distinct:
+# only the probe can report a completed warm-focus budget miss (42).
+WARM_FOCUS_STATUS=0
 record_warm_focus() {
-  ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" focus ) |
-    python3 -c '
-import json, sys
-report = json.load(sys.stdin)
-report.update(
-    schema="dev.sage.native-shell.macos-warm-focus/v1",
-    version=sys.argv[1], shell_sha256=sys.argv[2], daemon_sha256=sys.argv[3],
-    run_id=sys.argv[4], dmg_sha256=sys.argv[5],
-)
-json.dump(report, sys.stdout, allow_nan=False)
-' "${EXPECTED_VERSION}" "${SHELL_HASH}" "${DAEMON_HASH}" "${FIRST_GENERATION}" "${DMG_HASH}" \
-      > "${DIAGNOSTICS}/warm-focus.json"
+  local status=0 raw="${SMOKE_ROOT}/warm-focus-raw.json"
+  ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" focus ) > "${raw}" || status=$?
+  python3 -IB - "${EXPECTED_VERSION}" "${SHELL_HASH}" "${DAEMON_HASH}" "${FIRST_GENERATION}" "${DMG_HASH}" \
+    "${SCRIPT_DIR}" "${raw}" "${DIAGNOSTICS}/warm-focus.json" "${status}" <<'PY' || return 1
+import json, pathlib, runpy, sys
+version, shell, daemon, generation, dmg, scripts, raw, path, status = sys.argv[1:]
+gate = runpy.run_path(str(pathlib.Path(scripts) / "evaluate-native-shell-macos-performance.py"))
+report = gate["read_json_file"](pathlib.Path(raw), strict_keys=True)
+candidate = dict(shell_sha256=shell, daemon_sha256=daemon, dmg_sha256=dmg)
+report.update(schema=gate["WARM_FOCUS_SCHEMA"], version=version, run_id=generation, **candidate)
+output = pathlib.Path(path)
+with output.open("x") as stream:
+    json.dump(report, stream, allow_nan=False)
+if status in ("0", "42"):
+    focus, _ = gate["evaluate_warm_focus"](output, version, candidate)
+    missed = focus["worst_p95_ms"] > gate["BUDGETS"]["warm_focus_p95_ms"]
+    gate["require"](missed == (status == "42"), "Warm focus exit disagrees with raw timings")
+PY
+  if [ "${status}" -eq 42 ] && [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
+    WARM_FOCUS_STATUS=${status}
+    echo "Warm focus failed; collecting installed recovery diagnostics before failing the run" >&2
+    return 0
+  fi
+  return "${status}"
 }
 
 check_explorer install
@@ -790,6 +803,11 @@ fi
 
 if [ -f "${SHELL_LOG}" ]; then
   tail -n 400 "${SHELL_LOG}" > "${DIAGNOSTICS}/shell-tail.log"
+fi
+
+# Never publish a passed lifecycle result after a deferred budget failure.
+if [ "${WARM_FOCUS_STATUS}" -ne 0 ]; then
+  exit "${WARM_FOCUS_STATUS}"
 fi
 
 python3 - "$DIAGNOSTICS/runtime-result.json" "$EXPECTED_VERSION" "$HOST_ARCH" "$SHELL_ARCH" \

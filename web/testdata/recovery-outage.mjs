@@ -555,6 +555,9 @@ sock.close()`,
   const shell = launch(contents + "/MacOS/sage-shell", [], env);
   createInterface({ input: shell.stdout }).on("line", (line) => {
     if (line.startsWith("QA_STAGE:")) {
+      // A later daemon interruption can load Starting for the first time.
+      // Once another view has reported, it cannot supply a cold-start sample.
+      if (profileStates.length && line.startsWith("QA_STAGE:focusedHelp:")) return;
       startup.record(line, Math.round((performance.now() - start) * 1000));
       return;
     }
@@ -590,11 +593,7 @@ sock.close()`,
     if (scenario === "coordinated" || dockFirst || shellFirst)
       console.error("Window:", last);
     if (last.startsWith("failed ")) stopped.reject(Error(last));
-    if (
-      last === "starting" &&
-      !measurements.explorerMs &&
-      measurements.startingMs === undefined
-    )
+    if (last === "starting" && profileStates.length === 1)
       measurements.startingMs = Math.ceil(time - start);
     signals.get(last)?.resolve(time);
   });

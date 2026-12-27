@@ -1,21 +1,33 @@
 (() => {
   "use strict";
 
-  function announceState() {
+  function announceState(initial) {
     const state =
       document.querySelector(".state:target") ||
       document.getElementById("starting");
     const heading = state.querySelector("h1");
     document.title = heading.textContent + " · SAGE";
+    // Preserve earlier interaction only if it is still visible. A direct
+    // fragment can hide Starting's help or scroll the page by itself.
+    const active = document.activeElement;
+    if (initial && (
+      (active !== document.body && active?.getClientRects().length) ||
+      document.querySelector("details[open]")?.getClientRects().length ||
+      (!location.hash && window.scrollY > 0)
+    )) return;
     document.querySelectorAll("details[open]").forEach((panel) => {
       panel.open = false;
     });
     heading.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
-  window.addEventListener("hashchange", announceState);
-  // WebKit can resolve the initial fragment after deferred scripts run.
-  window.addEventListener("load", announceState, { once: true });
+  window.addEventListener("hashchange", () => announceState(false));
+  // Starting is visible now. Only wait if WebKit hasn't resolved a fragment.
+  if (location.hash && !document.querySelector(".state:target")) {
+    window.addEventListener("load", () => announceState(true), { once: true });
+  } else {
+    announceState(true);
+  }
 
   const raw = new URLSearchParams(window.location.search).get("browser");
   if (!raw) return;

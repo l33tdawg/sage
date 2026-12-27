@@ -273,11 +273,13 @@ fn main() {
   const compiled = "if let Some(result) = compiled.borrow_mut().take() {";
   network = once(network, compiled, compiled + '\n            crate::profile_mark("compiled");');
 
-  // Do not fill a missing initial load with a later retry or dashboard page.
+  // Tauri maps App("index.html") to tauri://localhost on macOS. The
+  // custom scheme can have an empty path. Never count later recovery URLs.
   const load = ".on_page_load(move |_, page| {";
   main = once(main, load, load + `
                         let url = page.url();
-                        if bundled_asset_url(url) && matches!(url.path(), "/" | "/index.html")
+                        if bundled_asset_url(url) && url.port().is_none()
+                            && matches!(url.path(), "" | "/" | "/index.html")
                             && url.fragment().is_none() && url.query().is_none() {
                             if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
                                 profile_mark("documentStarted");

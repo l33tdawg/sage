@@ -1861,7 +1861,11 @@ and daemon hashes and the first installed daemon generation. The evaluator
 requires an exit observation for every launch, a restoration time no later
 than focus for each minimized trial, and the direct control. The exit can
 be observed after focus. Neither diagnostic is subtracted. Either p95 above 500 ms
-fails the run before uninstall and leaves the report available for diagnosis.
+fails the run. With installed recovery enabled, a complete report whose raw
+timings confirm the budget miss lets the harness collect recovery diagnostics
+before it exits 42 without a passing `runtime-result.json`. Without recovery,
+the harness stops before uninstall. Probe errors, invalid reports and write
+failures always stop the run immediately.
 This measures direct executable relaunch, not Dock clicks, first paint or a
 user input response.
 
