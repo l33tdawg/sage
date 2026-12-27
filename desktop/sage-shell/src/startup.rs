@@ -18,8 +18,12 @@ pub fn defer(
     let run = move |frame: &Window| {
         if let Err(error) = build(frame) {
             eprintln!("SAGE shell: could not prepare the dashboard: {error}");
-            if let Ok(ptr) = frame.ns_window() {
-                // SAFETY: the caller resolved this window on the main thread.
+            // Re-resolve "main" after build() because content-rule compilation
+            // pumps AppKit and the user may have closed the window before failure.
+            if let Some(live) = frame.app_handle().get_window("main")
+                && let Ok(ptr) = live.ns_window()
+            {
+                // SAFETY: live was just resolved on the main thread.
                 unsafe { sage_startup_failed(ptr) };
             }
             return;

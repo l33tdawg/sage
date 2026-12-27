@@ -87,6 +87,8 @@
 
 // Keep the instructions available if the dashboard becomes ready while reading.
 - (void)showHelp:(NSButton *)sender {
+    NSWindow *window = sender.window;
+    if (!window || window.attachedSheet) return;
     NSAlert *guide = [NSAlert new];
     guide.messageText = @"Find SAGE startup messages";
     guide.informativeText =
@@ -95,7 +97,7 @@
          "If this app normally starts SAGE, close and reopen it once. For a managed SAGE, "
          "contact your administrator instead. Don’t send passwords, recovery keys or unedited logs.";
     [guide addButtonWithTitle:@"Done"];
-    [guide beginSheetModalForWindow:sender.window completionHandler:nil];
+    [guide beginSheetModalForWindow:window completionHandler:nil];
 }
 @end
 

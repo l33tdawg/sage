@@ -15,12 +15,18 @@ Only these source files differ from that archive:
 - `src/wkwebview/mod.rs`: return `Error::Io` when `WKWebView.URL` or its
   `absoluteString` is nil.
 - `src/wkwebview/navigation.rs`: cancel a navigation with a nil request URL or
-  `absoluteString`, invoking its decision handler once before returning.
+  `absoluteString`, invoking its decision handler once before returning; enforce
+  `navigation_policy_function` before permitting `shouldPerformDownload` actions;
+  and guard `/v1/dashboard/export` response policy handling.
+- `src/wkwebview/class/wry_web_view_ui_delegate.rs`: return `None` instead of
+  panicking across FFI when `request.URL`, `absoluteString`, `webview.window`,
+  or `current_window.screen` is nil in `create_web_view_for_navigation_action`.
 
-These guards backport the two code changes from the official Wry PR
+These guards backport the nullable-URL changes from the official Wry PR
 [tauri-apps/wry#1857](https://github.com/tauri-apps/wry/pull/1857), commit
-`3fc2e2f75881d332fa5aec7c64544793ddca8ffa`. That PR is unmerged as of
-2026-11-01. No other crate code, metadata, examples, or licenses have changed.
+`3fc2e2f75881d332fa5aec7c64544793ddca8ffa`, plus SAGE's download-policy and
+UI-delegate nil-safety hardening. That PR is unmerged as of 2026-11-01. No
+other crate code, metadata, examples, or licenses have changed.
 
 Tauri installs a page-load delegate that calls the same URL getter used by
 `WebviewWindow::url`. Guarding only SAGE's calls cannot protect that delegate.
@@ -29,9 +35,9 @@ Tauri's URL parser and panic there.
 
 `Cargo.toml` patches crates.io Wry to this local directory. The application lock
 file changes only Wry's source identity; every package version stays pinned.
-Remove this backport after a compatible upstream release contains both guards
+Remove this backport after a compatible upstream release contains these guards
 and passes the native runtime, offline startup, and performance gates.
 
 To audit the baseline, verify the archive digest above, extract it, and compare
-its complete file tree with `wry-0.55.1/`. Only the two files listed above should
+its complete file tree with `wry-0.55.1/`. Only the files listed above should
 differ.
