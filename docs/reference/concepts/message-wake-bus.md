@@ -188,15 +188,21 @@ command hook for Claude Code and Codex that reads the signed, lease-free
 `/v1/messages/wake-state` snapshot as the verified continuation path. The check is on by default when
 `SAGE_PROVIDER=claude-code` or `SAGE_PROVIDER=codex`; legacy installed Stop
 hooks with no provider label also default on. Set `SAGE_STOP_NUDGE=0` (or another accepted false
-spelling) to opt out (`stopNudgeEnabled`, `cmd/sage-gui/hook.go:701`).
+spelling) to opt out (`stopNudgeEnabled`, `cmd/sage-gui/hook.go:682`).
 
 When the durable cursor has advanced and unfinished work exists, the hook emits
 Codex's documented top-level `{"decision":"block","reason":"..."}` result.
 The host converts that result into one continuation prompt for the same thread, so
 the agent calls the canonical inbox operation before the turn becomes idle
-(`runHookStopCheck`, `cmd/sage-gui/hook.go:717`). The check never acquires the
+(`runHookStopCheck`, `cmd/sage-gui/hook.go:698`). The check never acquires the
 SSE lease, never sees message content or sender, refuses `SubagentStop`, blocks
 at most once per newer cursor and session, and fails open on every error.
+
+When Stop hooks overlap, only the writer that advances the session’s marker
+can request a continuation (`publishStopNudgeState`, `cmd/sage-gui/hook.go:862`).
+A hook waits up to 200 ms for another process to release the marker lock.
+If it cannot record the new cursor, it lets the turn end. The durable work
+remains available to the next inbox check.
 
 This is a turn-boundary continuation, not an out-of-band resurrection API. A
 message committed after a thread is already fully idle waits durably for
