@@ -211,6 +211,25 @@ test('signed production workflow is manual, private, Apple-Silicon-only, and pub
   assert.match(productionWorkflow, /secrets\.APPLE_TEAM_ID/);
   assert.match(productionWorkflow, /security find-identity -v -p codesigning/);
   assert.match(productionWorkflow, /security delete-keychain/);
+  assert.match(productionWorkflow, /cargo install cargo-audit --version 0\.22\.2 --locked/);
+  assert.match(productionWorkflow, /cargo audit --file desktop\/sage-shell\/Cargo\.lock/);
+  assert.ok(
+    productionWorkflow.indexOf('cargo audit --file desktop/sage-shell/Cargo.lock') <
+      productionWorkflow.indexOf('secrets.APPLE_CERTIFICATE_BASE64'),
+    'cargo audit must fail closed before importing the Developer ID certificate',
+  );
+  // Keychain must be deleted immediately after signing, before SBOM tooling or
+  // runtime smoke executes the freshly built binaries (with an always() fallback).
+  const packagePos = productionWorkflow.indexOf('scripts/package-native-shell-macos-production.sh');
+  const destroyPos = productionWorkflow.indexOf('Destroy ephemeral signing keychain immediately after signing');
+  const sbomPos = productionWorkflow.indexOf('cargo cyclonedx');
+  const smokePos = productionWorkflow.indexOf('scripts/native-shell-macos-runtime-smoke.sh');
+  assert.ok(
+    packagePos > 0 && destroyPos > packagePos && sbomPos > destroyPos && smokePos > destroyPos,
+    'ephemeral signing keychain must be destroyed immediately after packaging and before SBOM or runtime smoke',
+  );
+  assert.doesNotMatch(productionWorkflow, /^\s+cache:\s*true$/m, 'signing job must not mount mutable Go caches');
+  assert.doesNotMatch(productionWorkflow, /Swatinem\/rust-cache/, 'signing job must not mount mutable Rust caches');
   assert.match(productionWorkflow, /cargo cyclonedx/);
   assert.match(productionWorkflow, /cargo install tauri-cli --version 2\.11\.4 --locked --debug/);
   assert.match(productionWorkflow, /scripts\/native-shell-macos-runtime-smoke\.sh "\$\{bundle_root\}" "\$\{version\}"/);

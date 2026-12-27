@@ -81,13 +81,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-19
         with:
           targets: ${{ matrix.rust-target }}
-      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
-        with:
-          workspaces: desktop/sage-shell
+      # Do not mount mutable Actions caches (Go or Rust) in the signing job:
+      # signed release candidates must build cleanly from pinned lockfiles.
+      - name: Audit locked native dependencies
+        shell: bash
+        run: |
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo audit --file desktop/sage-shell/Cargo.lock
       - name: Install pinned Tauri packager
         shell: bash
         run: cargo install tauri-cli --version 2.11.4 --locked --debug
@@ -136,6 +140,14 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           SAGE_OUTPUT_ROOT: ${{ runner.temp }}/native-shell-production
         run: scripts/package-native-shell-macos-production.sh ${{ matrix.rust-target }}
+      - name: Destroy ephemeral signing keychain immediately after signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${SAGE_PRODUCTION_KEYCHAIN:-}" ] && [ -f "${SAGE_PRODUCTION_KEYCHAIN}" ]; then
+            security delete-keychain "${SAGE_PRODUCTION_KEYCHAIN}"
+          fi
+          rm -f "${RUNNER_TEMP}/sage-native-production.p12"
       - name: Generate and verify the production dependency SBOM
         shell: bash
         env:
