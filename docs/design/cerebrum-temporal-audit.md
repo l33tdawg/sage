@@ -38,8 +38,8 @@ The live **Trace audit trail** dialog joins:
 
 - the selected committed record, its declared sources and derived records;
 - a filing citation header, without fetching message text;
-- local task changes, assignment notices and edit links for a verified native
-  task, each labeled outside consensus;
+- local task changes, assignment notices, separately timed acknowledgments
+  and edit links for a verified native task, each labeled outside consensus;
 - an exact-ID contributor filter, loaded-evidence text search and a recorded
   time cutoff over those entries;
 - a separate **Messages tied to this record** view using the existing
@@ -49,6 +49,10 @@ The view never derives an assignment, handoff, completion or citation from
 free text, current status, a display name, or a same-day timestamp. It hides
 all evidence if any required recheck fails or changes. Undated entries are
 shown separately and are never assigned an inferred time.
+
+Refreshing keeps the selected timestamp even if an earlier event disappears.
+Search and the contributor list use the events within the cutoff. A later
+acknowledgment is not part of the original notice, and neither proves pickup.
 
 ## Remaining limits
 

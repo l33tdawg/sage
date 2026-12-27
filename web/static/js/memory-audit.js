@@ -314,12 +314,27 @@ function buildEvents({ lineage, task }) {
       type: "notice",
       category: "Assignment notice",
       title: `Assignment notice · version ${notice.version}`,
-      detail: `${label(notice.agent)}${notice.acknowledged_at ? ` · Acknowledged ${when(notice.acknowledged_at)}` : " · No acknowledgment recorded"}`,
+      detail: label(notice.agent),
       at: timeMs(notice.created_at),
       atText: notice.created_at,
-      actors: notice.agent ? [notice.agent] : [],
+      actors: [notice.agent],
       offchain: true,
     });
+    // An acknowledgment can arrive much later and is not a pickup. Keep it
+    // out of the notice text so a cutoff also excludes it from search.
+    if (notice.acknowledged_at) {
+      events.push({
+        key: `acknowledgment:${notice.version}`,
+        type: "acknowledgment",
+        category: "Notice acknowledgment",
+        title: `Acknowledged assignment notice · version ${notice.version}`,
+        detail: label(notice.agent),
+        at: timeMs(notice.acknowledged_at),
+        atText: notice.acknowledged_at,
+        actors: [notice.agent],
+        offchain: true,
+      });
+    }
   }
   for (const link of task.replacements) {
     events.push({
@@ -340,32 +355,29 @@ function buildEvents({ lineage, task }) {
   return events;
 }
 
-function AuditTimeline({ data, cutIndex, changeCut, actor, changeActor, query, changeQuery, reverse, changeReverse, onMessages }) {
-  const { lineage, task } = data;
+function AuditTimeline({ data, cutoff, changeCut, actor, changeActor, query, changeQuery, reverse, changeReverse, onMessages }) {
+  const { task } = data;
   const all = useMemo(() => buildEvents(data), [data]);
-  const dates = useMemo(
-    () =>
-      [...new Set(all.map(event => event.at).filter(value => value != null))].sort(
-        (a, b) => a - b,
-      ),
-    [all],
-  );
-  const index =
-    cutIndex === null || !dates.length
-      ? dates.length - 1
-      : Math.min(cutIndex, dates.length - 1);
-  const cutoff = cutIndex === null || !dates.length ? null : dates[index];
+  const dates = useMemo(() => {
+    const times = new Set(all.map(event => event.at).filter(value => value != null));
+    // Refresh can add or remove earlier rows. Keep the user's time as a
+    // slider stop even if the corresponding event is no longer available.
+    if (cutoff != null) times.add(cutoff);
+    return [...times].sort((a, b) => a - b);
+  }, [all, cutoff]);
+  const index = cutoff == null ? dates.length - 1 : dates.indexOf(cutoff);
   const names = task?.participant_names || {};
   const actorLabel = id => {
     const name = names[id];
     return name && name !== id ? `${name} · ${id}` : id;
   };
+  const inPeriod = all.filter(event => cutoff == null || event.at == null || event.at <= cutoff);
   const contributors = [
-    ...new Set(all.flatMap(event => event.actors).filter(Boolean)),
+    ...new Set(inPeriod.flatMap(event => event.actors).filter(Boolean)),
   ].sort((a, b) => actorLabel(a).localeCompare(actorLabel(b)));
+  const outsidePeriod = actor !== "" && !contributors.includes(actor);
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const visible = all.filter(event => {
-    if (cutoff != null && event.at != null && event.at > cutoff) return false;
+  const visible = inPeriod.filter(event => {
     if (actor && !event.actors.includes(actor)) return false;
     const text = [event.category, event.title, event.detail, ...event.actors]
       .join(" ")
@@ -381,7 +393,7 @@ function AuditTimeline({ data, cutIndex, changeCut, actor, changeActor, query, c
   const step = delta => {
     const next = index + delta;
     if (next < 0 || next >= dates.length) return;
-    changeCut(next === dates.length - 1 ? null : next);
+    changeCut(next === dates.length - 1 ? null : dates[next]);
   };
   const truncation = [
     task?.changes_truncated ? "older local task changes" : "",
@@ -429,7 +441,7 @@ function AuditTimeline({ data, cutIndex, changeCut, actor, changeActor, query, c
           aria-valuetext=${dates.length ? when(dates[index]) : "No dated events"}
           onInput=${event => {
             const next = Number(event.currentTarget.value);
-            changeCut(next === dates.length - 1 ? null : next);
+            changeCut(next === dates.length - 1 ? null : dates[next]);
           }}
         />
         <button
@@ -437,7 +449,7 @@ function AuditTimeline({ data, cutIndex, changeCut, actor, changeActor, query, c
           disabled=${index >= dates.length - 1}
           onClick=${() => step(1)}
         >›</button>
-        <button disabled=${cutIndex === null} onClick=${() => changeCut(null)}>Latest</button>
+        <button disabled=${cutoff === null} onClick=${() => changeCut(null)}>Latest</button>
       </div>
       <input
         type="search"
@@ -450,8 +462,9 @@ function AuditTimeline({ data, cutIndex, changeCut, actor, changeActor, query, c
       <div class="mx-row mx-audit-filters">
         <label>
           Contributor
-          <select aria-label="Filter audit trail by contributor" value=${actor} onChange=${event => changeActor(event.currentTarget.value)}>
+          <select aria-label="Filter audit trail by contributor" value=${outsidePeriod ? " " : actor} onChange=${event => changeActor(event.currentTarget.value)}>
             <option value="">All contributors</option>
+            ${outsidePeriod && html`<option value=" " disabled>No events for this contributor</option>`}
             ${contributors.map(id => html`<option value=${id}>${actorLabel(id)}</option>`)}
           </select>
         </label>
@@ -494,7 +507,7 @@ export function AuditTrail({ record, close, sse }) {
   const title = useRef();
   const [mode, setMode] = useState("timeline");
   const [state, setState] = useState({ loading: true });
-  const [cutIndex, setCutIndex] = useState(null);
+  const [cutoff, setCutoff] = useState(null);
   const [actor, setActor] = useState("");
   const [query, setQuery] = useState("");
   const [reverse, setReverse] = useState(false);
@@ -589,8 +602,8 @@ export function AuditTrail({ record, close, sse }) {
             </div>`
           : html`<${AuditTimeline}
               data=${state.data}
-              cutIndex=${cutIndex}
-              changeCut=${setCutIndex}
+              cutoff=${cutoff}
+              changeCut=${setCutoff}
               actor=${actor}
               changeActor=${setActor}
               query=${query}

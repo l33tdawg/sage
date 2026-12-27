@@ -297,6 +297,7 @@ test("live audit trail joins verified lineage, local task history and message ch
   const selected = evidenceGraph.nodes[3];
   let lineageAllowed = true;
   let taskAllowed = true;
+  let includeSource = true;
   const filing = {
     id: taskId,
     author: "Lin",
@@ -323,7 +324,7 @@ test("live audit trail joins verified lineage, local task history and message ch
             chain_id: "local",
             local_task: true,
             record: filing,
-            sources: [source],
+            sources: includeSource ? [source] : [],
             derivatives: [],
             signers: ["signer-a"],
             child_window: 32,
@@ -504,6 +505,32 @@ test("live audit trail joins verified lineage, local task history and message ch
   await expect(dialog.locator('.mx-audit-event[data-kind="source"]')).toBeVisible();
   await expect(dialog.locator('.mx-audit-event[data-kind="citation"]')).toBeVisible();
   await expect(dialog.locator('.mx-audit-event[data-kind="task-change"]')).toHaveCount(0);
+  await expect(dialog.getByLabel("Filter audit trail by contributor").locator('option[value="Lin"]')).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Next audit time" }).click();
+  await expect(dialog).toContainText("Assignment notice · version 1");
+  await expect(dialog).not.toContainText("Acknowledged");
+  const byActor = dialog.getByLabel("Filter audit trail by contributor");
+  await byActor.selectOption("Lin");
+  await dialog.getByRole("button", { name: "Previous audit time" }).click();
+  await expect(byActor.locator('option[value="Lin"]')).toHaveCount(0);
+  await expect(dialog).toContainText("No authorized events match");
+  await dialog.getByRole("button", { name: "Next audit time" }).click();
+  await expect(byActor).toHaveValue("Lin");
+  await byActor.selectOption("");
+  // Dropping an earlier source must not advance the selected time on refresh.
+  includeSource = false;
+  await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(dialog).toContainText("Assignment notice · version 1");
+  await expect(dialog).not.toContainText("Seed observation");
+  await expect(dialog).not.toContainText("Acknowledged");
+  await dialog.getByRole("button", { name: "Next audit time" }).click();
+  await expect(dialog.locator('.mx-audit-event[data-kind="acknowledgment"]')).toContainText(
+    "Acknowledged assignment notice · version 1",
+  );
+  await expect(dialog).not.toContainText("Filed by Lin");
+  includeSource = true;
+  await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(dialog).toContainText("Seed observation");
   await dialog.getByRole("button", { name: "Latest" }).click();
   await expect(dialog).toContainText("Completed by Mira Chen · Mira");
 
