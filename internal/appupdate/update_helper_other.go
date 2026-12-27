@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package web
+package appupdate
 
 func markPendingUpdateStartup(string) error { return nil }
 

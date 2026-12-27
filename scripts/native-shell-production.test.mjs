@@ -168,11 +168,11 @@ test('macOS native CI builds and verifies the real production Tauri overlay', ()
 test('macOS native CI gates updater mount retries and rollback mutations', () => {
   assert.match(nativeShellWorkflow, /name: Go updater and rollback tests/);
   assert.match(nativeShellWorkflow, /if: runner\.os == 'macOS'/);
-  assert.match(nativeShellWorkflow, /TestDarwinUpdateDMGAttach\|TestExternalUpdateHelper\|TestPending/);
-  assert.match(nativeShellWorkflow, /TestPreparedPending\|TestActivationFailure/);
   assert.match(nativeShellQuality, /if \[ "\$\(uname -s\)" = "Darwin" \]; then/);
-  assert.match(nativeShellQuality, /TestDarwinUpdateDMGAttach\|TestExternalUpdateHelper\|TestPending/);
-  assert.match(nativeShellQuality, /TestPreparedPending\|TestActivationFailure/);
+  for (const commands of [nativeShellWorkflow, nativeShellQuality]) {
+    assert.ok(commands.includes('go test ./internal/appupdate ./internal/updateprocess ./cmd/sage-update-helper -count=1'));
+    assert.match(commands, /TestPendingUpdateConflict\|TestHandleRestart\|TestHandleApplyUpdate/);
+  }
 });
 
 test('candidate tag must match the release metadata before signing', () => {

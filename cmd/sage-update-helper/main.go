@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/appupdate"
 	"github.com/l33tdawg/sage/internal/updateprocess"
-	"github.com/l33tdawg/sage/web"
 )
 
 const replacementStartupGrace = 30 * time.Second
@@ -73,7 +73,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	recovery, err := web.OpenPendingAppRecovery(*execPath)
+	recovery, err := appupdate.OpenPendingAppRecovery(*execPath)
 	if os.IsNotExist(err) {
 		return // Confirmation already retired this attempt.
 	}

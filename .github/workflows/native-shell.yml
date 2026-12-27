@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "cmd/sage-tray/**"
+      - "cmd/sage-update-helper/**"
       - "scripts/test-dock-menu.sh"
       - "desktop/sage-shell/**"
       - "internal/shellcontrol/**"
@@ -89,6 +90,7 @@ on:
     branches: [main]
     paths:
       - "cmd/sage-tray/**"
+      - "cmd/sage-update-helper/**"
       - "scripts/test-dock-menu.sh"
       - "desktop/sage-shell/**"
       - "internal/shellcontrol/**"
@@ -247,8 +249,8 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          go test ./web -count=1 \
-            -run '^(TestMacOS|TestNativeShell|TestDarwinUpdateDMGAttach|TestExternalUpdateHelper|TestPending|TestConfirmPending|TestLegacyExecutable|TestPreparedPending|TestActivationFailure|TestDecodePending|TestRequireReal|TestSyncAppBundle|TestVerifySignedSAGEApp)'
+          go test ./internal/appupdate ./internal/updateprocess ./cmd/sage-update-helper -count=1
+          go test ./web -count=1 -run '^(TestPendingUpdateConflict|TestHandleRestart|TestHandleApplyUpdate)'
       - name: Rust format
         run: cargo fmt --manifest-path desktop/sage-shell/Cargo.toml -- --check
       - name: Stage bundled daemon resource

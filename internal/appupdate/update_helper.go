@@ -1,4 +1,4 @@
-package web
+package appupdate
 
 // MarkPendingUpdateStartup records that the replacement process entered its
 // own executable. The external macOS recovery helper uses this as the strict
@@ -7,6 +7,6 @@ func MarkPendingUpdateStartup(execPath string) error {
 	return markPendingUpdateStartup(execPath)
 }
 
-func startPendingUpdateRecovery(execPath string) (commit, abort func(), err error) {
+func StartPendingUpdateRecovery(execPath string) (commit, abort func(), err error) {
 	return platformStartPendingUpdateRecovery(execPath)
 }

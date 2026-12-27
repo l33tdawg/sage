@@ -1,6 +1,6 @@
 //go:build darwin
 
-package web
+package appupdate
 
 import (
 	"context"
@@ -20,6 +20,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
+
+func mustReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return data
+}
 
 func writeFakeAppBundle(t *testing.T, path, version string) string {
 	t.Helper()
@@ -345,7 +352,7 @@ func TestNativeShellPendingAppBundleInstallAndRollback(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		got := diskBinaryVersion(context.Background(), paths.Daemon)
+		got := DiskBinaryVersion(context.Background(), paths.Daemon)
 		if got != expectedVersion {
 			return fmt.Errorf("bundle reports %s, expected %s", got, expectedVersion)
 		}
@@ -370,7 +377,7 @@ func TestNativeShellPendingAppBundleInstallAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.True(t, rolledBack)
-	require.Equal(t, "12.0.0", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "12.0.0", DiskBinaryVersion(context.Background(), execPath))
 	restoredInfo, err := os.Stat(execPath)
 	require.NoError(t, err)
 	require.False(t, os.SameFile(backupInfo, restoredInfo),
@@ -391,7 +398,7 @@ func TestPendingAppInstallRejectsExistingLinkedMarkerBeforeMutation(t *testing.T
 
 	err := installPendingAppBundleWithVerifier(execPath, stagedBundle, "v11.7.2", "v11.7.1", nil, nil)
 	require.ErrorContains(t, err, "pending update marker must be a real regular file")
-	require.Equal(t, "v11.7.1", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.7.1", DiskBinaryVersion(context.Background(), execPath))
 	require.Equal(t, "v11.7.0\n", string(mustReadFile(t, realMarker)))
 	require.NoDirExists(t, destination+".update-old")
 }
@@ -460,7 +467,7 @@ func TestLegacyExecutableSiblingMarkerUsesBinaryRecoveryPath(t *testing.T) {
 	rolledBack, err := RollbackPendingUpdate(execPath)
 	require.NoError(t, err)
 	require.True(t, rolledBack)
-	require.Equal(t, "v11.7.1", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.7.1", DiskBinaryVersion(context.Background(), execPath))
 	require.NoFileExists(t, execPath+pendingUpdateSuffix)
 }
 
@@ -620,7 +627,7 @@ func TestReconcilePreparedNativeAppAfterInterruptedSwap(t *testing.T) {
 		require.False(t, cleared)
 		require.FileExists(t, marker)
 		require.DirExists(t, backup)
-		require.Equal(t, next, diskBinaryVersion(context.Background(), daemon))
+		require.Equal(t, next, DiskBinaryVersion(context.Background(), daemon))
 	})
 
 	for _, fault := range []string{"live updater", "mismatched running release", "unknown running release",
@@ -713,7 +720,7 @@ func TestPreparedPendingAppUpdateDoesNotRollForwardDuringRecovery(t *testing.T) 
 	require.False(t, rolledBack)
 	require.Empty(t, PendingUpdateVersion(execPath))
 	require.NoDirExists(t, backupPath)
-	require.Equal(t, "v11.7.1", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.7.1", DiskBinaryVersion(context.Background(), execPath))
 }
 
 func TestPreparedPendingAppUpdateDoesNotHideMarkerCleanupFailure(t *testing.T) {
@@ -732,7 +739,7 @@ func TestPreparedPendingAppUpdateDoesNotHideMarkerCleanupFailure(t *testing.T) {
 	require.False(t, rolledBack)
 	require.DirExists(t, backupPath, "cleanup failure must retain the recovery bundle for the next boot")
 	require.DirExists(t, markerPath, "cleanup failure must remain visible instead of being reported as success")
-	require.Equal(t, "v11.7.1", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.7.1", DiskBinaryVersion(context.Background(), execPath))
 }
 
 func TestPendingAppRecoveryRestoresWhenActivatedBinaryCannotReportVersion(t *testing.T) {
@@ -744,10 +751,10 @@ func TestPendingAppRecoveryRestoresWhenActivatedBinaryCannotReportVersion(t *tes
 	require.NoError(t, installPendingAppBundleWithVerifier(execPath, stagedBundle, "v11.7.2", "v11.7.1", nil, nil))
 
 	// Model the exact recovery case: the new app reached its final path, but its
-	// executable cannot launch, so diskBinaryVersion returns empty.
+	// executable cannot launch, so DiskBinaryVersion returns empty.
 	require.NoError(t, os.Chmod(execPath, 0644))
 	verifyOld := func(appPath string) error {
-		got := diskBinaryVersion(context.Background(), filepath.Join(appPath, "Contents", "MacOS", "sage-gui"))
+		got := DiskBinaryVersion(context.Background(), filepath.Join(appPath, "Contents", "MacOS", "sage-gui"))
 		if got != "v11.7.1" {
 			return fmt.Errorf("rollback app reports %s", got)
 		}
@@ -757,7 +764,7 @@ func TestPendingAppRecoveryRestoresWhenActivatedBinaryCannotReportVersion(t *tes
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.True(t, rolledBack)
-	require.Equal(t, "v11.7.1", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.7.1", DiskBinaryVersion(context.Background(), execPath))
 	require.Empty(t, PendingUpdateVersion(execPath))
 	require.NoDirExists(t, destination+".update-old")
 }
@@ -776,7 +783,7 @@ func TestPendingAppRecoveryRejectsLinkedRollbackBundle(t *testing.T) {
 	require.True(t, handled)
 	require.False(t, rolledBack)
 	require.FileExists(t, platformPendingUpdateMarker(execPath))
-	require.Equal(t, "v11.7.2", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.7.2", DiskBinaryVersion(context.Background(), execPath))
 }
 
 func TestPendingAppRecoveryRejectsLinkedMarker(t *testing.T) {
@@ -810,13 +817,13 @@ func TestActivationFailureRetainsRecoveryStateWhenRollbackCopyIsInvalid(t *testi
 		}
 		return fmt.Errorf("activated app rejected")
 	}, func(appPath string) error {
-		if got := diskBinaryVersion(context.Background(), filepath.Join(appPath, "Contents", "MacOS", "sage-gui")); got != "v11.7.1" {
+		if got := DiskBinaryVersion(context.Background(), filepath.Join(appPath, "Contents", "MacOS", "sage-gui")); got != "v11.7.1" {
 			return fmt.Errorf("rollback app reports %s", got)
 		}
 		return nil
 	})
 	require.ErrorContains(t, err, "verify app rollback bundle")
-	require.Equal(t, "v11.7.2", diskBinaryVersion(context.Background(), execPath),
+	require.Equal(t, "v11.7.2", DiskBinaryVersion(context.Background(), execPath),
 		"an invalid rollback bundle must not replace the activated destination")
 	require.Equal(t, "v11.7.2", PendingUpdateVersion(execPath),
 		"failed recovery must remain pending and visible")
@@ -837,7 +844,7 @@ func TestPendingAppRecoveryBindsRollbackToCapturedVersion(t *testing.T) {
 	require.ErrorContains(t, err, "app rollback bundle reports v11.7.1, expected v11.7.0")
 	require.True(t, handled)
 	require.False(t, rolledBack)
-	require.Equal(t, "v11.7.2", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.7.2", DiskBinaryVersion(context.Background(), execPath))
 	require.Equal(t, "v11.7.2", PendingUpdateVersion(execPath))
 	require.DirExists(t, destination+".update-old")
 }
@@ -855,7 +862,7 @@ func TestPreparedPendingAppRecoveryRequiresCapturedInstalledVersion(t *testing.T
 	require.ErrorContains(t, err, "expected either v11.7.2 or rollback v11.7.1")
 	require.True(t, handled)
 	require.False(t, rolledBack)
-	require.Equal(t, "v11.6.9", diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, "v11.6.9", DiskBinaryVersion(context.Background(), execPath))
 	require.FileExists(t, platformPendingUpdateMarker(execPath))
 	require.DirExists(t, destination+".update-old")
 }

@@ -96,7 +96,7 @@ passed all five jobs on `306132d1` across arm64, Intel, Linux and Windows.
 
 The Go in-app updater's signed-DMG mount now applies the same exact
 five-attempt, one-second retry to `/usr/bin/hdiutil attach` in
-`web/update_darwin.go`. It retries only `Resource temporarily unavailable` and
+`internal/appupdate/update_darwin.go`. It retries only `Resource temporarily unavailable` and
 `Resource busy`, returns deterministic failures immediately with their original
 diagnostics, and stops waiting when the update context is cancelled. Focused
 Darwin updater tests cover both transient errors, immediate deterministic
@@ -986,7 +986,7 @@ is not a Gatekeeper-installed candidate, spoken VoiceOver, native Intel,
 installed updater or human first-use pass.
 
 **Signed-only update staging and rollback core rehearsal (December 16, 2026).**
-`web/update_darwin_signed_rehearsal_test.go` adds opt-in Darwin integration
+`internal/appupdate/update_darwin_signed_rehearsal_test.go` contains opt-in Darwin integration
 coverage for the production pending-update, rollback and detached-helper
 startup paths. Two real Developer ID-signed-only `12.0.0-rc.1` and
 `12.0.0-rc.2` production-layout apps built from `96a79e6d` (production

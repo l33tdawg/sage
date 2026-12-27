@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package web
+package appupdate
 
 import (
 	"context"
@@ -16,7 +16,7 @@ func reconcilePreparedPendingAppUpdate(string, string) (bool, error) {
 	return false, nil
 }
 
-func installDarwinAppUpdate(context.Context, string, string, string, func(string) (func(), error)) (string, error) {
+func InstallDarwinAppUpdate(context.Context, string, string, string, func(string) (func(), error)) (string, error) {
 	return "", fmt.Errorf("macOS app updates are unavailable on this platform")
 }
 

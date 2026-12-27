@@ -1,6 +1,6 @@
 //go:build darwin
 
-package web
+package appupdate
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func signedRehearsalVerifier(expectedVersion string) func(string) error {
 		if err != nil {
 			return err
 		}
-		if got := diskBinaryVersion(ctx, paths.Daemon); !sameReleaseVersion(got, expectedVersion) {
+		if got := DiskBinaryVersion(ctx, paths.Daemon); !SameReleaseVersion(got, expectedVersion) {
 			return fmt.Errorf("bundle reports %s, expected %s", got, expectedVersion)
 		}
 		return nil
@@ -149,7 +149,7 @@ func TestSignedNativeShellPendingUpdateInstallAndRollback(t *testing.T) {
 		Version:         newVersion,
 		RollbackVersion: oldVersion,
 	}, decodePendingUpdateRecord(record))
-	require.Equal(t, newVersion, diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, newVersion, DiskBinaryVersion(context.Background(), execPath))
 	require.DirExists(t, destination+".update-old")
 	require.NoError(t, signedRehearsalVerifier(newVersion)(destination))
 	require.NoError(t, signedRehearsalVerifier(oldVersion)(destination+".update-old"))
@@ -161,7 +161,7 @@ func TestSignedNativeShellPendingUpdateInstallAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.True(t, rolledBack)
-	require.Equal(t, oldVersion, diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, oldVersion, DiskBinaryVersion(context.Background(), execPath))
 	require.NoError(t, signedRehearsalVerifier(oldVersion)(destination))
 	require.NoDirExists(t, destination+".update-old")
 	require.Empty(t, PendingUpdateVersion(execPath))
@@ -190,7 +190,7 @@ func TestSignedNativeShellPendingUpdateRestoresAfterActivationFailure(t *testing
 	)
 	require.ErrorContains(t, err, "simulated post-activation verification failure")
 	require.ErrorContains(t, err, "previous app restored")
-	require.Equal(t, oldVersion, diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, oldVersion, DiskBinaryVersion(context.Background(), execPath))
 	require.NoError(t, signedRehearsalVerifier(oldVersion)(destination))
 	require.NoDirExists(t, destination+".update-old")
 	require.Empty(t, PendingUpdateVersion(execPath))
@@ -218,7 +218,7 @@ func TestSignedNativeShellDetachedHelperConfirmsStartup(t *testing.T) {
 		signedRehearsalVerifier(oldVersion),
 	))
 
-	commit, abort, err := startPendingUpdateRecovery(execPath)
+	commit, abort, err := StartPendingUpdateRecovery(execPath)
 	require.NoError(t, err)
 	defer abort()
 
@@ -231,13 +231,13 @@ func TestSignedNativeShellDetachedHelperConfirmsStartup(t *testing.T) {
 	time.Sleep(750 * time.Millisecond)
 	_, err = updateprocess.Lookup(helperPID)
 	require.NoError(t, err, "signed helper must keep watching its live updater")
-	require.Equal(t, newVersion, diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, newVersion, DiskBinaryVersion(context.Background(), execPath))
 	require.Equal(t, newVersion, PendingUpdateVersion(execPath))
 
 	require.NoError(t, MarkPendingUpdateStartup(execPath))
 	signedRehearsalWaitForHelperExit(t, helperPID)
 
-	require.Equal(t, newVersion, diskBinaryVersion(context.Background(), execPath))
+	require.Equal(t, newVersion, DiskBinaryVersion(context.Background(), execPath))
 	require.FileExists(t, platformPendingUpdateMarker(execPath))
 	require.DirExists(t, destination+".update-old")
 

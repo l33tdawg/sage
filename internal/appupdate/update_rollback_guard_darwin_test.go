@@ -1,6 +1,6 @@
 //go:build darwin
 
-package web
+package appupdate
 
 import (
 	"context"
@@ -61,7 +61,7 @@ func TestPendingAppRecoveryRechecksGenerationAtCommit(t *testing.T) {
 				require.NoFileExists(t, pending)
 				return
 			}
-			require.Equal(t, "v12.0.0-beta.4", diskBinaryVersion(context.Background(), daemon))
+			require.Equal(t, "v12.0.0-beta.4", DiskBinaryVersion(context.Background(), daemon))
 			require.DirExists(t, app+".update-old")
 			require.FileExists(t, pending)
 			if tc == "late startup" {
@@ -110,7 +110,7 @@ func TestPendingAppRecoveryExcludesStartupDuringExchange(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, checked)
 	require.True(t, swapped)
-	require.Equal(t, "v12.0.0-beta.3", diskBinaryVersion(context.Background(), daemon))
+	require.Equal(t, "v12.0.0-beta.3", DiskBinaryVersion(context.Background(), daemon))
 	require.NoFileExists(t, platformPendingUpdateMarker(daemon))
 }
 
@@ -127,7 +127,7 @@ func TestPendingAppActivationProtectsProvisionalBundle(t *testing.T) {
 		return errors.New("final verification failed")
 	}, nil)
 	require.ErrorContains(t, err, "previous app restored")
-	require.Equal(t, "v12.0.0-beta.3", diskBinaryVersion(context.Background(), daemon))
+	require.Equal(t, "v12.0.0-beta.3", DiskBinaryVersion(context.Background(), daemon))
 	require.NoFileExists(t, platformPendingUpdateMarker(daemon))
 }
 

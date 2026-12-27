@@ -1,6 +1,6 @@
 //go:build darwin
 
-package web
+package appupdate
 
 import (
 	"bytes"
@@ -257,7 +257,7 @@ func mountDarwinUpdateDMG(ctx context.Context, mountDir, dmgPath string) error {
 	return err
 }
 
-func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVersion string, prepareCandidate func(string) (func(), error)) (string, error) {
+func InstallDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVersion string, prepareCandidate func(string) (func(), error)) (string, error) {
 	currentPaths, currentBundleOK := macOSBundleForExecutable(execPath)
 	if !currentBundleOK {
 		return "", fmt.Errorf("SAGE is not running from a macOS .app bundle")
@@ -295,11 +295,11 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	if err = verifySignedSAGELeaf(ctx, filepath.Join(sourceBundle, "Contents", "MacOS", sageUpdateHelperName), sageHelperIdentifier); err != nil {
 		return "", fmt.Errorf("signed app recovery helper: %w", err)
 	}
-	stagedVersion := diskBinaryVersion(ctx, sourcePaths.Daemon)
+	stagedVersion := DiskBinaryVersion(ctx, sourcePaths.Daemon)
 	if stagedVersion == "" || stagedVersion == "dev" {
 		return "", fmt.Errorf("signed app does not contain a runnable release binary")
 	}
-	if !sameReleaseVersion(stagedVersion, expectedVersion) {
+	if !SameReleaseVersion(stagedVersion, expectedVersion) {
 		return "", fmt.Errorf("signed app reports %s but selected release is %s", stagedVersion, expectedVersion)
 	}
 	if prepareCandidate == nil {
@@ -326,7 +326,7 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	if err != nil {
 		return "", fmt.Errorf("verify current app layout before preserving rollback: %w", err)
 	}
-	currentVersion := diskBinaryVersion(ctx, installedPaths.Daemon)
+	currentVersion := DiskBinaryVersion(ctx, installedPaths.Daemon)
 	if currentVersion == "" || currentVersion == "dev" {
 		return "", fmt.Errorf("installed signed app does not contain a runnable release binary")
 	}
@@ -351,7 +351,7 @@ func installDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 	if err = verifySignedSAGELeaf(ctx, filepath.Join(stagedBundle, "Contents", "MacOS", sageUpdateHelperName), sageHelperIdentifier); err != nil {
 		return "", fmt.Errorf("verify staged app recovery helper: %w", err)
 	}
-	if copiedVersion := diskBinaryVersion(ctx, stagedPaths.Daemon); !sameReleaseVersion(copiedVersion, expectedVersion) {
+	if copiedVersion := DiskBinaryVersion(ctx, stagedPaths.Daemon); !SameReleaseVersion(copiedVersion, expectedVersion) {
 		return "", fmt.Errorf("staged app reports %s but selected release is %s", copiedVersion, expectedVersion)
 	}
 	if err = installPendingAppBundle(ctx, execPath, stagedBundle, stagedVersion, currentVersion); err != nil {
@@ -478,7 +478,7 @@ func requireRealRegularFile(path, label string) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		return fmt.Errorf("%s must be a real regular file, not a link", label)
 	}
-	if info.Size() <= 0 || info.Size() > maxUpdateBinarySize {
+	if info.Size() <= 0 || info.Size() > MaxBinarySize {
 		return fmt.Errorf("%s has an invalid size", label)
 	}
 	if info.Mode().Perm()&0111 == 0 {
@@ -505,8 +505,8 @@ func installPendingAppBundle(ctx context.Context, execPath, stagedBundle, versio
 		if layoutErr != nil {
 			return layoutErr
 		}
-		installedVersion := diskBinaryVersion(verifyCtx, bundlePaths.Daemon)
-		if !sameReleaseVersion(installedVersion, expectedVersion) {
+		installedVersion := DiskBinaryVersion(verifyCtx, bundlePaths.Daemon)
+		if !SameReleaseVersion(installedVersion, expectedVersion) {
 			return fmt.Errorf("activated app reports %s, expected %s", installedVersion, expectedVersion)
 		}
 		return nil
@@ -805,7 +805,7 @@ func restoreFreshAppBundle(destination, backupPath, expectedVersion string, veri
 		if layoutErr != nil {
 			return fmt.Errorf("inspect app rollback bundle layout: %w", layoutErr)
 		}
-		if got := diskBinaryVersion(context.Background(), bundlePaths.Daemon); !sameReleaseVersion(got, expectedVersion) {
+		if got := DiskBinaryVersion(context.Background(), bundlePaths.Daemon); !SameReleaseVersion(got, expectedVersion) {
 			return fmt.Errorf("app rollback bundle reports %s, expected %s", got, expectedVersion)
 		}
 	}
@@ -836,7 +836,7 @@ func restoreFreshAppBundle(destination, backupPath, expectedVersion string, veri
 		if layoutErr != nil {
 			return fmt.Errorf("inspect restored app layout: %w", layoutErr)
 		}
-		if got := diskBinaryVersion(context.Background(), bundlePaths.Daemon); !sameReleaseVersion(got, expectedVersion) {
+		if got := DiskBinaryVersion(context.Background(), bundlePaths.Daemon); !SameReleaseVersion(got, expectedVersion) {
 			return fmt.Errorf("restored app reports %s, expected %s", got, expectedVersion)
 		}
 	}
@@ -920,7 +920,7 @@ func reconcilePreparedAppWithVerifier(execPath, runningVersion string, verify fu
 		return false, errors.New("cannot read prepared app marker")
 	}
 	record := decodePendingUpdateRecord(data)
-	if record.RollbackVersion == "" || sameReleaseVersion(record.Version, runningVersion) {
+	if record.RollbackVersion == "" || SameReleaseVersion(record.Version, runningVersion) {
 		// Legacy markers have no rollback identity. An activated replacement
 		// must retain recovery ownership until it passes the readiness proof.
 		return false, nil
@@ -932,7 +932,7 @@ func reconcilePreparedAppWithVerifier(execPath, runningVersion string, verify fu
 	next := "v" + strings.TrimPrefix(record.Version, "v")
 	old := "v" + strings.TrimPrefix(record.RollbackVersion, "v")
 	if semver.Canonical(next) != next || semver.Canonical(old) != old || semver.Compare(next, old) <= 0 ||
-		!sameReleaseVersion(old, runningVersion) {
+		!SameReleaseVersion(old, runningVersion) {
 		return false, errors.New("prepared app update does not identify the running release")
 	}
 
@@ -969,7 +969,7 @@ func reconcilePreparedAppWithVerifier(execPath, runningVersion string, verify fu
 		return false, err
 	}
 	for _, path := range []string{installed.Daemon, saved.Daemon} {
-		if !sameReleaseVersion(diskBinaryVersion(context.Background(), path), old) {
+		if !SameReleaseVersion(DiskBinaryVersion(context.Background(), path), old) {
 			return false, fmt.Errorf("prepared app daemon does not report %s: %s", old, path)
 		}
 	}
@@ -1019,7 +1019,7 @@ func verifyAppForRollback(appPath string) error {
 	if layoutErr != nil {
 		return layoutErr
 	}
-	version := diskBinaryVersion(ctx, bundlePaths.Daemon)
+	version := DiskBinaryVersion(ctx, bundlePaths.Daemon)
 	if version == "" || version == "dev" {
 		return fmt.Errorf("restored app does not contain a runnable release binary")
 	}
@@ -1089,12 +1089,12 @@ func (p *PendingAppRecovery) rollback(execPath string, verifyRollback func(strin
 		committing = true
 		return nil
 	}
-	installedVersion := diskBinaryVersion(context.Background(), execPath)
-	if installedVersion != "" && !sameReleaseVersion(installedVersion, pendingVersion) {
+	installedVersion := DiskBinaryVersion(context.Background(), execPath)
+	if installedVersion != "" && !SameReleaseVersion(installedVersion, pendingVersion) {
 		// The process stopped after preparing the update but before the atomic
 		// exchange. The installed app is still the old one; discard the staged
 		// bundle and clear the pending state without swapping anything.
-		if pendingRecord.RollbackVersion != "" && !sameReleaseVersion(installedVersion, pendingRecord.RollbackVersion) {
+		if pendingRecord.RollbackVersion != "" && !SameReleaseVersion(installedVersion, pendingRecord.RollbackVersion) {
 			return false, fmt.Errorf(
 				"installed app reports %s; pending update expected either %s or rollback %s",
 				installedVersion, pendingVersion, pendingRecord.RollbackVersion,

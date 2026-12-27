@@ -60,6 +60,8 @@ In the v12 bundle:
   code-signing identifier `sage-gui`.
 - `MacOS/sage-update-helper` is the separately signed outside-the-bundle
   recovery owner and has code-signing identifier `sage-update-helper`.
+  It links the same [update and rollback code](../../internal/appupdate/)
+  as the daemon, without importing the dashboard or starting a node.
 - The outer app, all three executables, and their nested code are signed by
   Team ID `2N7GKZ8D8Z`. They ship inside the notarized, stapled DMG, and the
   release verifies the exact signatures and Gatekeeper acceptance.
@@ -98,7 +100,7 @@ shell exists.
 
 ## Update and migration contract
 
-The updater in [`web/update_darwin.go`](../../web/update_darwin.go) selects the
+The updater in [`internal/appupdate/update_darwin.go`](../../internal/appupdate/update_darwin.go) selects the
 daemon path from the recognized layout. A v12 update therefore verifies and
 executes `Contents/Resources/binaries/sage-gui`, stages a whole signed bundle,
 verifies the new layout after activation, and restores the previous layout on

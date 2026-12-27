@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/appupdate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,8 +35,8 @@ func TestSemverGreater(t *testing.T) {
 		{"3.6.1", "3.6.0", true},
 		{"3.6.0", "3.6.1", false},
 		{"1.0.0", "0.99.0", true},
-		{"3.7.0", "3.6.0", true},     // the real scenario: latest > current
-		{"3.5.0", "3.5.0", false},    // same version
+		{"3.7.0", "3.6.0", true},  // the real scenario: latest > current
+		{"3.5.0", "3.5.0", false}, // same version
 		{"dev", "3.6.0", false},
 		{"3.6.0-rc1", "3.5.0", true},
 		{"v12.0.0", "12.0.0-beta.2", true},
@@ -389,7 +390,7 @@ func TestUnsupportedPlatformApplyRejectsBeforeAnyUpdaterMutation(t *testing.T) {
 	h.updateStateMu.RUnlock()
 	assert.Zero(t, stateLen, "manual-install rejection must not publish a queued updater state")
 	require.NoFileExists(t, filepath.Join(vaultDir, "backups", "vault-pre-update.key"))
-	require.NoFileExists(t, vaultPath+pendingUpdateSuffix)
+	require.NoFileExists(t, vaultPath+".update-pending")
 	data, err := os.ReadFile(vaultPath)
 	require.NoError(t, err)
 	assert.Equal(t, "irreplaceable-vault", string(data))
@@ -439,282 +440,6 @@ func TestUpdateStatusSurvivesDroppedSSEConnection(t *testing.T) {
 	}`, w.Body.String())
 }
 
-func TestPendingBinaryInstallRollbackAndConfirmation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("executable replacement semantics differ on Windows")
-	}
-	makeExecutable := func(path, version string) {
-		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\necho sage-gui "+version+"\n"), 0755))
-	}
-
-	t.Run("rollback restores previous executable", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-
-		require.NoError(t, installPendingBinary(execPath, newPath, "v11.7.0"))
-		require.Equal(t, "v11.7.0", PendingUpdateVersion(execPath))
-		markerData, err := os.ReadFile(execPath + pendingUpdateSuffix)
-		require.NoError(t, err)
-		require.Equal(t, pendingUpdateRecord{
-			Version: "v11.7.0", RollbackVersion: "v11.6.1",
-		}, decodePendingUpdateRecord(markerData))
-		require.FileExists(t, execPath+".old")
-		require.Equal(t, "v11.7.0", diskBinaryVersion(context.Background(), execPath))
-
-		rolledBack, err := RollbackPendingUpdate(execPath)
-		require.NoError(t, err)
-		require.True(t, rolledBack)
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-	})
-
-	t.Run("prepared crash clears only the exact structured marker", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		backupPath := execPath + ".old"
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(backupPath, "v11.6.1")
-		marker, err := json.Marshal(pendingUpdateRecord{
-			Version: "v11.7.0", RollbackVersion: "v11.6.1",
-		})
-		require.NoError(t, err)
-		require.NoError(t, writeFileAtomicDurable(execPath+pendingUpdateSuffix, append(marker, '\n'), 0600))
-
-		reconciled, err := ReconcilePreparedPendingBinaryUpdate(execPath)
-		require.NoError(t, err)
-		require.True(t, reconciled)
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), backupPath))
-	})
-
-	t.Run("prepared crash does not guess across a lineage mismatch", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		makeExecutable(execPath, "v11.5.9")
-		makeExecutable(execPath+".old", "v11.6.1")
-		marker, err := json.Marshal(pendingUpdateRecord{
-			Version: "v11.7.0", RollbackVersion: "v11.6.1",
-		})
-		require.NoError(t, err)
-		require.NoError(t, writeFileAtomicDurable(execPath+pendingUpdateSuffix, append(marker, '\n'), 0600))
-
-		reconciled, err := ReconcilePreparedPendingBinaryUpdate(execPath)
-		require.ErrorContains(t, err, "expected either v11.7.0 or rollback v11.6.1")
-		require.False(t, reconciled)
-		require.FileExists(t, execPath+pendingUpdateSuffix)
-	})
-
-	t.Run("activated crash keeps exact marker and rollback binary", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-
-		require.NoError(t, installPendingBinary(execPath, newPath, "v11.7.0"))
-		reconciled, err := ReconcilePreparedPendingBinaryUpdate(execPath)
-		require.NoError(t, err)
-		require.False(t, reconciled, "an activated update must remain pending until readiness confirmation")
-		require.Equal(t, "v11.7.0", diskBinaryVersion(context.Background(), execPath))
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath+".old"))
-		require.Equal(t, "v11.7.0", PendingUpdateVersion(execPath))
-	})
-
-	t.Run("legacy marker remains untouched during prepared reconciliation", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(execPath+".old", "v11.6.1")
-		require.NoError(t, writeFileAtomicDurable(execPath+pendingUpdateSuffix, []byte("v11.7.0\n"), 0600))
-
-		reconciled, err := ReconcilePreparedPendingBinaryUpdate(execPath)
-		require.NoError(t, err)
-		require.False(t, reconciled)
-		require.Equal(t, "v11.7.0", PendingUpdateVersion(execPath))
-		require.FileExists(t, execPath+pendingUpdateSuffix)
-	})
-
-	t.Run("linked pending marker blocks a new install", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-		realMarker := filepath.Join(dir, "real-marker")
-		require.NoError(t, os.WriteFile(realMarker, []byte("v11.7.0\n"), 0600))
-		require.NoError(t, os.Symlink(realMarker, execPath+pendingUpdateSuffix))
-
-		err := installPendingBinary(execPath, newPath, "v11.7.0")
-		require.ErrorContains(t, err, "must be a real regular file")
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-	})
-
-	t.Run("linked rollback binary is never followed", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		makeExecutable(execPath, "v11.7.0")
-		realBackup := filepath.Join(dir, "real-old")
-		makeExecutable(realBackup, "v11.6.1")
-		require.NoError(t, os.Symlink(realBackup, execPath+".old"))
-		marker, err := json.Marshal(pendingUpdateRecord{
-			Version: "v11.7.0", RollbackVersion: "v11.6.1",
-		})
-		require.NoError(t, err)
-		require.NoError(t, writeFileAtomicDurable(execPath+pendingUpdateSuffix, append(marker, '\n'), 0600))
-
-		rolledBack, err := RollbackPendingUpdate(execPath)
-		require.ErrorContains(t, err, "must be a real regular file")
-		require.False(t, rolledBack)
-		require.Equal(t, "v11.7.0", diskBinaryVersion(context.Background(), execPath))
-		require.FileExists(t, execPath+pendingUpdateSuffix)
-	})
-
-	t.Run("linked installed binary is rejected before mutation", func(t *testing.T) {
-		dir := t.TempDir()
-		realExec := filepath.Join(dir, "real-sage-gui")
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(realExec, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-		require.NoError(t, os.Symlink(realExec, execPath))
-
-		err := installPendingBinary(execPath, newPath, "v11.7.0")
-		require.ErrorContains(t, err, "installed binary must be a real regular file")
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), realExec))
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-		require.NoFileExists(t, execPath+".old")
-	})
-
-	t.Run("existing linked rollback artifact blocks install", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		realBackup := filepath.Join(dir, "real-backup")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-		makeExecutable(realBackup, "v11.5.0")
-		require.NoError(t, os.Symlink(realBackup, execPath+".old"))
-
-		err := installPendingBinary(execPath, newPath, "v11.7.0")
-		require.ErrorContains(t, err, "existing rollback binary must be a real regular file")
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-		require.Equal(t, "v11.5.0", diskBinaryVersion(context.Background(), realBackup))
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-	})
-
-	t.Run("oversized update binary is rejected instead of truncated", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-		require.NoError(t, os.Truncate(newPath, maxUpdateBinarySize+1))
-
-		err := installPendingBinary(execPath, newPath, "v11.7.0")
-		require.ErrorContains(t, err, "verified update binary has an invalid size")
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-		require.NoFileExists(t, execPath+".old")
-	})
-
-	t.Run("copied update must report the exact requested version", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.1")
-
-		err := installPendingBinary(execPath, newPath, "v11.7.0")
-		require.ErrorContains(t, err, "verified update binary reports v11.7.1, expected v11.7.0")
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-	})
-
-	t.Run("oversized marker is visible as invalid recovery state", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		makeExecutable(execPath, "v11.7.0")
-		makeExecutable(execPath+".old", "v11.6.1")
-		require.NoError(t, os.WriteFile(execPath+pendingUpdateSuffix, make([]byte, 4097), 0600))
-
-		rolledBack, err := RollbackPendingUpdate(execPath)
-		require.ErrorContains(t, err, "pending update marker has an invalid size")
-		require.False(t, rolledBack)
-		require.FileExists(t, execPath+pendingUpdateSuffix)
-		require.FileExists(t, execPath+".old")
-	})
-
-	t.Run("unlaunchable activated binary restores a fresh exact rollback copy", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-		require.NoError(t, installPendingBinary(execPath, newPath, "v11.7.0"))
-		backupInfo, err := os.Stat(execPath + ".old")
-		require.NoError(t, err)
-		require.NoError(t, os.Chmod(execPath, 0644))
-
-		rolledBack, err := RollbackPendingUpdate(execPath)
-		require.NoError(t, err)
-		require.True(t, rolledBack)
-		restoredInfo, err := os.Stat(execPath)
-		require.NoError(t, err)
-		require.False(t, os.SameFile(backupInfo, restoredInfo), "rollback must validate a fresh final-path inode")
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-		require.NoFileExists(t, execPath+".old")
-	})
-
-	t.Run("legacy marker still permits explicit rollback", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		makeExecutable(execPath, "v11.7.0")
-		makeExecutable(execPath+".old", "v11.6.1")
-		require.NoError(t, writeFileAtomicDurable(execPath+pendingUpdateSuffix, []byte("v11.7.0\n"), 0600))
-
-		rolledBack, err := RollbackPendingUpdate(execPath)
-		require.NoError(t, err)
-		require.True(t, rolledBack)
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath))
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-	})
-
-	t.Run("healthy replacement removes rollback state", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		newPath := filepath.Join(dir, "downloaded")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(newPath, "v11.7.0")
-
-		require.NoError(t, installPendingBinary(execPath, newPath, "v11.7.0"))
-		require.NoError(t, ConfirmPendingUpdate(execPath))
-		require.FileExists(t, execPath+".old", "one previous healthy binary is retained for recovery")
-		require.NoFileExists(t, execPath+pendingUpdateSuffix)
-		require.Equal(t, "v11.7.0", diskBinaryVersion(context.Background(), execPath))
-	})
-
-	t.Run("second update cannot replace unconfirmed rollback ancestry", func(t *testing.T) {
-		dir := t.TempDir()
-		execPath := filepath.Join(dir, "sage-gui")
-		firstPath := filepath.Join(dir, "first")
-		secondPath := filepath.Join(dir, "second")
-		makeExecutable(execPath, "v11.6.1")
-		makeExecutable(firstPath, "v11.7.0")
-		makeExecutable(secondPath, "v11.8.0")
-
-		require.NoError(t, installPendingBinary(execPath, firstPath, "v11.7.0"))
-		require.Error(t, installPendingBinary(execPath, secondPath, "v11.8.0"))
-		require.Equal(t, "v11.7.0", diskBinaryVersion(context.Background(), execPath))
-		require.Equal(t, "v11.6.1", diskBinaryVersion(context.Background(), execPath+".old"))
-		require.Equal(t, "v11.7.0", PendingUpdateVersion(execPath))
-	})
-}
-
 func TestLinuxPackagedBinarySwapEndToEnd(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the release workflow supplies a Linux GoReleaser archive on its native runner")
@@ -735,26 +460,21 @@ func TestLinuxPackagedBinarySwapEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, archive.Close())
 	t.Cleanup(func() { _ = os.Remove(extractedPath) })
-	require.True(t, sameReleaseVersion(diskBinaryVersion(context.Background(), extractedPath), expectedVersion))
+	require.True(t, appupdate.SameReleaseVersion(appupdate.DiskBinaryVersion(context.Background(), extractedPath), expectedVersion))
 
 	dir := t.TempDir()
 	execPath := filepath.Join(dir, "sage-gui")
 	require.NoError(t, os.WriteFile(execPath, []byte("#!/bin/sh\nprintf 'sage-gui 0.0.0\\n'\n"), 0755))
-	require.NoError(t, installPendingBinary(execPath, extractedPath, expectedVersion))
-	require.True(t, sameReleaseVersion(diskBinaryVersion(context.Background(), execPath), expectedVersion))
-	require.Equal(t, pendingUpdateRecord{
-		Version: expectedVersion, RollbackVersion: "0.0.0",
-	}, decodePendingUpdateRecord(mustReadFile(t, execPath+pendingUpdateSuffix)))
-	require.NoError(t, ConfirmPendingUpdate(execPath))
-	require.NoFileExists(t, execPath+pendingUpdateSuffix)
-	require.Equal(t, "0.0.0", diskBinaryVersion(context.Background(), execPath+".old"))
-}
-
-func mustReadFile(t *testing.T, path string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(path)
+	require.NoError(t, appupdate.InstallPendingBinary(execPath, extractedPath, expectedVersion))
+	require.True(t, appupdate.SameReleaseVersion(appupdate.DiskBinaryVersion(context.Background(), execPath), expectedVersion))
+	marker, err := os.ReadFile(execPath + ".update-pending")
 	require.NoError(t, err)
-	return data
+	var record map[string]string
+	require.NoError(t, json.Unmarshal(marker, &record))
+	require.Equal(t, map[string]string{"version": expectedVersion, "rollback_version": "0.0.0"}, record)
+	require.NoError(t, ConfirmPendingUpdate(execPath))
+	require.NoFileExists(t, execPath+".update-pending")
+	require.Equal(t, "0.0.0", appupdate.DiskBinaryVersion(context.Background(), execPath+".old"))
 }
 
 func TestFindAssetName(t *testing.T) {
@@ -916,27 +636,6 @@ func TestReleasePageURL(t *testing.T) {
 	}
 }
 
-func TestParseVersionOutput(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{"release build", "sage-gui v10.4.4 (commit e55b431, built 2026-06-10)\n", "v10.4.4"},
-		{"dev build", "sage-gui dev (commit none, built unknown)\n", "dev"},
-		{"multi-line takes first", "sage-gui v10.5.0 (commit abc, built now)\nextra noise\n", "v10.5.0"},
-		{"wrong binary name", "other-tool v1.0.0\n", ""},
-		{"garbage", "command not found\n", ""},
-		{"empty", "", ""},
-		{"name only", "sage-gui\n", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, parseVersionOutput(tt.input))
-		})
-	}
-}
-
 func TestRestartRequired(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -957,66 +656,4 @@ func TestRestartRequired(t *testing.T) {
 			assert.Equal(t, tt.want, restartRequired(tt.running, tt.disk))
 		})
 	}
-}
-
-func TestDiskBinaryVersion(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses shell scripts to fake the binary")
-	}
-	dir := t.TempDir()
-	writeScript := func(name, body string) string {
-		p := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0755))
-		return p
-	}
-	ctx := context.Background()
-
-	t.Run("parses version from fake binary", func(t *testing.T) {
-		p := writeScript("good", `echo "sage-gui v10.5.0 (commit abc1234, built 2026-06-11)"`)
-		assert.Equal(t, "v10.5.0", diskBinaryVersion(ctx, p))
-	})
-
-	t.Run("unparseable output is graceful", func(t *testing.T) {
-		p := writeScript("garbage", `echo "totally unexpected output"`)
-		assert.Equal(t, "", diskBinaryVersion(ctx, p))
-	})
-
-	t.Run("non-zero exit is graceful", func(t *testing.T) {
-		p := writeScript("failing", `exit 1`)
-		assert.Equal(t, "", diskBinaryVersion(ctx, p))
-	})
-
-	t.Run("missing binary is graceful", func(t *testing.T) {
-		assert.Equal(t, "", diskBinaryVersion(ctx, filepath.Join(dir, "does-not-exist")))
-	})
-}
-
-func TestDiskBinaryMaxSupportedAppVersion(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses shell scripts to fake the binary")
-	}
-	writeScript := func(body string) string {
-		path := filepath.Join(t.TempDir(), "sage-gui")
-		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755))
-		return path
-	}
-
-	t.Run("reads exact replacement ceiling", func(t *testing.T) {
-		path := writeScript(`echo "sage-gui v11.19.4 (commit abc, built now, max-app-v27)"`)
-		got, err := diskBinaryMaxSupportedAppVersion(context.Background(), path)
-		require.NoError(t, err)
-		require.Equal(t, uint64(27), got)
-	})
-
-	t.Run("legacy replacement fails closed", func(t *testing.T) {
-		path := writeScript(`echo "sage-gui v11.19.3 (commit abc, built now)"`)
-		_, err := diskBinaryMaxSupportedAppVersion(context.Background(), path)
-		require.ErrorContains(t, err, "did not report")
-	})
-
-	t.Run("malformed ceiling fails closed", func(t *testing.T) {
-		path := writeScript(`echo "sage-gui v11.19.4 (max-app-vnope)"`)
-		_, err := diskBinaryMaxSupportedAppVersion(context.Background(), path)
-		require.ErrorContains(t, err, "invalid app-version ceiling")
-	})
 }
