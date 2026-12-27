@@ -21,7 +21,29 @@
         samples.push([t, performance.now() - start, start]);
     });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const frame = () => new Promise((r) => raf(r));
+  const frame = () =>
+    new Promise((resolve, reject) => {
+      if (document.hidden)
+        return reject(
+          Error("Need a visible desktop (hidden before animation frame)"),
+        );
+      let id = 0;
+      const onVisibility = () => {
+        if (!document.hidden) return;
+        cancelAnimationFrame(id);
+        document.removeEventListener("visibilitychange", onVisibility);
+        reject(
+          Error(
+            "Need a visible desktop (hidden while waiting for animation frame)",
+          ),
+        );
+      };
+      document.addEventListener("visibilitychange", onVisibility);
+      id = raf((t) => {
+        document.removeEventListener("visibilitychange", onVisibility);
+        resolve(t);
+      });
+    });
   const find = (s) => document.querySelector(s);
   const set = (el, value, type = "change") => {
     el.value = value;
@@ -236,7 +258,7 @@
   const preference = new EventTarget();
   Object.defineProperty(preference, "matches", { get: () => reduced });
   window.matchMedia = (q) => (q === query ? preference : media(q));
-  window.addEventListener("load", () =>
+  const start = () =>
     run()
       .then(() => {
         window.profileEnd = "PASS";
@@ -249,6 +271,7 @@
       .catch((err) => {
         window.profileEnd = "FAIL: " + err.message;
         send(window.profileEnd);
-      }),
-  );
+      });
+  if (document.readyState === "complete") start();
+  else window.addEventListener("load", start, { once: true });
 })();

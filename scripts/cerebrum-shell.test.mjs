@@ -4,8 +4,15 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
 import { stopRecoveryGroups } from '../web/testdata/recovery-cleanup.mjs';
-import { trackAtlasProgress } from '../web/testdata/atlas-startup.mjs';
+import {
+    appendBoundedTail,
+    closeReservedServers,
+    readBoundedBody,
+    trackAtlasProgress,
+} from '../web/testdata/atlas-startup.mjs';
 
 const appSource = await readFile(new URL('../web/static/js/app.js', import.meta.url), 'utf8');
 const apiSource = await readFile(new URL('../web/static/js/api.js', import.meta.url), 'utf8');
@@ -22,6 +29,8 @@ const nativeShellWorkflowSource = await readFile(new URL('../.github/workflows/n
 const recoveryOutageSource = await readFile(new URL('../web/testdata/recovery-outage.mjs', import.meta.url), 'utf8');
 const recoveryProfileSource = await readFile(new URL('../web/testdata/recovery-profile.mjs', import.meta.url), 'utf8');
 const atlasStartupSource = await readFile(new URL('../web/testdata/atlas-startup.mjs', import.meta.url), 'utf8');
+const atlasNativeSource = await readFile(new URL('../web/testdata/atlas-native.mjs', import.meta.url), 'utf8');
+const atlasProfileSource = await readFile(new URL('../web/testdata/atlas-profile.js', import.meta.url), 'utf8');
 const { MRI_LAYOUT, mriBrainstemBias, mriDepthForAge, mriVerticalPosition } = await import('../web/static/js/mri-layout.js');
 
 test('Atlas timeout distinguishes a silent page from a stalled phase with active heartbeats', () => {
@@ -40,6 +49,63 @@ test('Atlas timeout distinguishes a silent page from a stalled phase with active
     assert.match(drawing.describe(), /heartbeat hidden draws=0 \(1000 ms ago\)/);
     drawing.report('first-draw visible draws=1');
     assert.doesNotMatch(drawing.describe(), /load visible|heartbeat hidden/);
+});
+
+test('Atlas reserved loopback ports finish closing before the runner releases them for launch', async () => {
+    const server = createServer((_req, res) => res.end());
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    await closeReservedServers([server]);
+    const rebound = createServer((_req, res) => res.end());
+    try {
+        await new Promise((resolve, reject) => {
+            rebound.once('error', reject);
+            rebound.listen(port, '127.0.0.1', resolve);
+        });
+    } finally {
+        await closeReservedServers([rebound]);
+    }
+});
+
+test('Atlas /result body reader accepts chunked bodies and fails fast on oversized payloads', async () => {
+    const chunked = Object.assign(Readable.from(['ATLAS ', '{"size":250}']), { headers: {} });
+    assert.equal(await readBoundedBody(chunked, 4096), 'ATLAS {"size":250}');
+    const oversized = Object.assign(Readable.from(['x'.repeat(2048), 'y'.repeat(2048)]), { headers: {} });
+    await assert.rejects(() => readBoundedBody(oversized, 4096), { code: 'PAYLOAD_TOO_LARGE' });
+    const declaredOversized = Object.assign(Readable.from(['small']), {
+        headers: { 'content-length': '4096' },
+    });
+    await assert.rejects(() => readBoundedBody(declaredOversized, 4096), { code: 'PAYLOAD_TOO_LARGE' });
+    assert.equal(appendBoundedTail('abc', 'defgh', 5), 'defgh');
+});
+
+test('Atlas profile fails fast when visibility is lost during rAF wait instead of hanging until timeout', async () => {
+    const frameMatch = atlasProfileSource.match(/const frame = \(\) =>\s*new Promise\([\s\S]*?\n {4}\}\);/);
+    assert.ok(frameMatch, 'visibility-aware frame() helper must exist in atlas-profile.js');
+    const doc = new EventTarget();
+    doc.hidden = false;
+    let cancelled = 0;
+    const makeFrame = new Function('document', 'raf', 'cancelAnimationFrame',
+        `${frameMatch[0]}\nreturn frame;`);
+    const frame = makeFrame(doc, () => 77, (id) => { cancelled = id; });
+    const pending = frame();
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    await assert.rejects(pending, /Need a visible desktop \(hidden while waiting for animation frame\)/);
+    assert.equal(cancelled, 77);
+    await assert.rejects(frame(), /Need a visible desktop \(hidden before animation frame\)/);
+});
+
+test('Atlas native runner wires port close, bounded stderr, early errors, and preserves strict deadlines', () => {
+    assert.match(atlasNativeSource, /await closeReservedServers\(servers\.splice\(0, 4\)\);/);
+    assert.match(atlasNativeSource, /await readBoundedBody\(req, trace \? 131072 : 4096\)/);
+    assert.match(atlasNativeSource, /err\?\.code === "PAYLOAD_TOO_LARGE" \? 413 : 500/);
+    assert.match(atlasNativeSource, /addEventListener\("error"/);
+    assert.match(atlasNativeSource, /addEventListener\("unhandledrejection"/);
+    assert.match(atlasNativeSource, /stdio: \["ignore", "ignore", "pipe"\]/);
+    assert.match(atlasNativeSource, /populated \? 900000 : activity \? 90000 : 45000/);
+    assert.match(atlasProfileSource, /performance\.now\(\) \+ 4000;/);
+    assert.match(atlasProfileSource, /if \(document\.readyState === "complete"\) start\(\);/);
 });
 
 function recoveryDock(onEnd) {

@@ -8,7 +8,14 @@ import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { denseScene, fixture } from "./explorer-scene.mjs";
-import { observeReady, probe, trackAtlasProgress } from "./atlas-startup.mjs";
+import {
+  appendBoundedTail,
+  closeReservedServers,
+  observeReady,
+  probe,
+  readBoundedBody,
+  trackAtlasProgress,
+} from "./atlas-startup.mjs";
 
 const [, , bundle, count, option, output] = process.argv;
 const frameTrace = option === "--frames" && !!output;
@@ -266,13 +273,11 @@ try {
     if (
       req.method !== "POST" ||
       req.url !== "/result" ||
-      req.headers.origin !== "http://" + rest ||
-      !(Number(req.headers["content-length"]) < (trace ? 131072 : 4096))
+      req.headers.origin !== "http://" + rest
     )
       return res.writeHead(403).end();
     try {
-      let body = "";
-      for await (const chunk of req) body += chunk;
+      const body = await readBoundedBody(req, trace ? 131072 : 4096);
       if (body === "document") {
         setProgress("document loaded");
         return res
@@ -385,7 +390,11 @@ try {
       if (metrics.size !== size) throw Error("Unexpected graph");
       done.resolve(metrics);
     } catch (err) {
-      if (!res.headersSent) res.writeHead(500).end();
+      const status = err?.code === "PAYLOAD_TOO_LARGE" ? 413 : 500;
+      if (!res.headersSent)
+        res
+          .writeHead(status, { "Access-Control-Allow-Origin": "http://" + rest })
+          .end();
       done.reject(err);
     }
   });
@@ -429,6 +438,8 @@ try {
  originalFetch("http://${report}/result",{method:"POST",mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",body:text});
  };
  window.atlasPhase=phase=>window.atlasReport("PHASE "+phase+" "+document.visibilityState+" draws="+(window.framesDrawn||0));
+ window.addEventListener("error",e=>window.atlasReport("FAIL: "+(e.error?.message||e.message||"Page error")));
+ window.addEventListener("unhandledrejection",e=>window.atlasReport("FAIL: "+(e.reason?.message||String(e.reason||"Unhandled rejection"))));
  document.addEventListener("visibilitychange",()=>window.atlasPhase("visibility"));
  window.atlasPhase("document");
  setInterval(()=>window.atlasPhase("heartbeat"),2000);
@@ -436,7 +447,7 @@ try {
       ),
     );
   }
-  servers.slice(0, 4).forEach((s) => s.close());
+  await closeReservedServers(servers.splice(0, 4));
   function startVisibility(pid) {
     visibilityProcess = spawn(visibilityHelper, [String(pid)], {
       stdio: ["ignore", "ignore", "pipe"],
@@ -497,7 +508,9 @@ try {
       done.reject(error);
     });
   }
+  let shellStderr = "";
   function openShell() {
+    shellStderr = "";
     child = spawn(
       browserMode
         ? contents + "/Resources/binaries/sage-gui"
@@ -505,7 +518,7 @@ try {
       browserMode ? ["serve"] : [],
       {
         detached: true,
-        stdio: "ignore",
+        stdio: ["ignore", "ignore", "pipe"],
         env: {
           SAGE_HOME: root + "/home",
           SAGE_UI_DIR: ui,
@@ -517,23 +530,31 @@ try {
         },
       },
     );
+    child.stderr?.on("data", (chunk) => {
+      shellStderr = appendBoundedTail(shellStderr, chunk);
+    });
     child.on("error", done.reject);
     child.once("exit", unexpectedExit);
     if (dense) startVisibility(child.pid);
     if (presented) startCapture(child.pid);
     (cycles ? console.error : console.log)("Profiling process PID", child.pid);
   }
+  const stderrNote = () => {
+    const text = shellStderr.trim();
+    return text ? `; stderr: ${text}` : "";
+  };
   function unexpectedExit(code) {
-    done.reject(Error("Shell exited: " + code));
+    done.reject(Error("Shell exited: " + code + stderrNote()));
   }
   process.once("SIGINT", cancel);
   process.once("SIGTERM", cancel);
   const timeout = () =>
     done.reject(
       Error(
-        dense
+        (dense
           ? `Native profile timeout: gate ${gate}; ${denseProgress.describe()}`
-          : `Native profile timeout: ${progress} (last report ${Math.ceil(performance.now() - progressAt)} ms ago)`,
+          : `Native profile timeout: ${progress} (last report ${Math.ceil(performance.now() - progressAt)} ms ago)`) +
+          stderrNote(),
       ),
     );
   if (dense) denseProgress = trackAtlasProgress();

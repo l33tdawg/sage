@@ -36,6 +36,53 @@ export function trackAtlasProgress(now = () => performance.now()) {
   };
 }
 
+// Await socket teardown on every reserved loopback port before spawning the
+// shell or daemon. Calling server.close() without waiting can race bind().
+export async function closeReservedServers(list) {
+  await Promise.all(
+    list.map(
+      (server) =>
+        new Promise((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections?.();
+        }),
+    ),
+  );
+}
+
+// Enforce the /result byte cap on streamed bytes rather than requiring a
+// Content-Length header, so chunked requests are accepted while oversized
+// payloads fail fast instead of being silently dropped.
+export async function readBoundedBody(req, maxBytes) {
+  const declared = req.headers?.["content-length"];
+  if (declared !== undefined) {
+    const length = Number(declared);
+    if (!Number.isFinite(length) || length < 0 || length >= maxBytes) {
+      const error = Error(`Atlas report exceeds ${maxBytes} bytes (${declared})`);
+      error.code = "PAYLOAD_TOO_LARGE";
+      throw error;
+    }
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total >= maxBytes) {
+      const error = Error(`Atlas report exceeds ${maxBytes} bytes`);
+      error.code = "PAYLOAD_TOO_LARGE";
+      throw error;
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+
+export function appendBoundedTail(current, chunk, limit = 2048) {
+  const combined = current + String(chunk);
+  return combined.length > limit ? combined.slice(combined.length - limit) : combined;
+}
+
 export async function controlStatus(path, timeoutMs = 1000) {
   const socket = createConnection(path);
   socket.setTimeout(timeoutMs, () => socket.destroy(Error("SSCP timeout")));
