@@ -58,6 +58,9 @@ if (
     "Pass a built sage-gui path and optional --mixed <older-binary>, --upgrade-board <older-binary>, --upgrade-peers <older-binary>, --lock, --search, --encrypted-search, --overlap, --sources, --messages [older-client], --handoff, --message-sdk <v11-python-src>, --cleanup, --backup, --activity, --health or --a11y",
   );
 const binary = resolve(process.argv[2]);
+// A newer consensus version is a failed v11 -> v12 rehearsal, not a newer
+// daemon successfully warming up. Check every launch, including restarts.
+const expectedAppVersion = 30;
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
 const nodes = [];
 let browser;
@@ -124,9 +127,10 @@ async function recover(n, backupBinary = binary) {
       ).json()
     ).result.response.app_version,
   );
-  assert.ok(version >= 30);
+  assert.equal(version, expectedAppVersion);
   const anchor = await block();
   const height = anchor.block.header.height;
+  let persistedHeight;
   await restart(n, async () => {
     await cli(["backup", "--full", "--out", archive]);
     const manifest = JSON.parse(
@@ -141,7 +145,10 @@ async function recover(n, backupBinary = binary) {
     // Check the live version on both sides of the restore in either case.
     if (backupBinary === binary || manifest.app_version !== undefined)
       assert.equal(manifest.app_version, version);
-    assert.ok(manifest.persisted_height >= Number(height));
+    persistedHeight = manifest.persisted_height;
+    assert.ok(
+      Number.isSafeInteger(persistedHeight) && persistedHeight >= Number(height),
+    );
     await rename(n.home, join(root, n.name + "-original"));
     await cli(["restore", "--from", archive]);
   });
@@ -152,6 +159,10 @@ async function recover(n, backupBinary = binary) {
     await fetch(n.rpc + "/abci_info", { signal: AbortSignal.timeout(5000) })
   ).json();
   assert.equal(Number(info.result.response.app_version), version);
+  assert.ok(
+    Number(info.result.response.last_block_height) >= persistedHeight,
+    "Restored application must replay through the stopped backup height",
+  );
   console.log("Recovered full archive and matched the pre-backup block");
 }
 async function openPage(n) {
@@ -251,8 +262,10 @@ async function warm(n) {
       console.log(n.name, "app version", version);
       last = version;
     }
+    if (version > expectedAppVersion)
+      throw Error(`${n.name} unexpectedly advanced to app-v${version}`);
     if (
-      version >= 30 &&
+      version === expectedAppVersion &&
       (await fetch(n.origin + "/health", { signal: AbortSignal.timeout(2000) })
         .then((r) => r.ok)
         .catch(() => false))

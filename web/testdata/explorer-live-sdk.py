@@ -46,11 +46,16 @@ async def exercise():
             try:
                 receipt = client.message_send(recipient, question, key)
             except ValidationError as exc:
-                # v11.26.1 required an expiry even for durable messages.
+                # Only this legacy range needs same-key recovery after a
+                # successful durable send. Don't excuse a newer SDK regression.
+                if sage_sdk.__version__ not in {"11.26.1", "11.26.2", "11.26.3"}:
+                    raise
                 error, = exc.errors()
                 assert error["loc"] == ("expires_at",) and error["type"] == "missing"
                 assert error["input"]["retention"] == "durable_until_handled"
                 return dict(id=error["input"]["message_id"], outcome="missing expiry rejected")
+            assert receipt.retention == "durable_until_handled" and receipt.expires_at is None
+            assert not receipt.idempotent_replay
             return dict(id=receipt.message_id, outcome="accepted")
 
         if phase == "verify":
@@ -88,4 +93,4 @@ async def exercise():
     return dict(id=mid)
 
 
-print(json.dumps(asyncio.run(exercise())))
+print(json.dumps({"sdk_version": sage_sdk.__version__, **asyncio.run(exercise())}))

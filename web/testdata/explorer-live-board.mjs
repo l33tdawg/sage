@@ -72,6 +72,27 @@ export async function exerciseBoardUpgrade(
     return notice.notification_id;
   };
   const notice = await checkMember(older);
+  // A failed pickup alone can't distinguish a read-only member from a lost
+  // identity. Compare the persisted policy and the exact group separately.
+  const stockReview = async () => {
+    const { agents, groups } = await access();
+    const member = agents.find((a) => a.agent_id === reviewer);
+    const group = groups.find((g) => g.group_id === "stock-review");
+    assert.equal(member?.role, "member");
+    assert.equal(member.home_domain, "review-home");
+    assert.equal(member.needs_approval, false);
+    assert.equal(group?.member_authority, "read");
+    assert.deepEqual(group.members, [completed.assignee, reviewer].sort());
+    return {
+      clearance: member.clearance,
+      capabilities: member.capabilities,
+      profile: member.profile,
+      enrollment: member.enrollment_revision,
+      role: member.role_revision,
+      group: group.revision,
+    };
+  };
+  const policy = await stockReview();
   assert.ok(notice);
   console.log(
     "v11 board, retained notice and read-only pickup denial verified",
@@ -79,6 +100,7 @@ export async function exerciseBoardUpgrade(
   await recover(n, older);
   const history = (id) => api(n, "fetchTaskOwnership", id);
   const check = async () => {
+    assert.deepEqual(await stockReview(), policy);
     const rows = await tasks();
     assert.ok(rows.every((t) => t.memory_status === "committed"));
     assert.deepEqual(
@@ -121,6 +143,7 @@ export async function exerciseBoardUpgrade(
   assert.equal(reopened.changes[0].prior_status, "done");
   assert.equal(reopened.assignee, "");
   await restart(n);
+  assert.deepEqual(await stockReview(), policy);
   assert.deepEqual(await history(completed.memory_id), reopened);
   assert.deepEqual(await history(active.memory_id), snapshot.open);
   console.log(

@@ -233,7 +233,7 @@ export async function exerciseMessages(n, binary, restart, older, sdk) {
     };
     const current = join(python, "src");
     const first = await run(sdk, "send");
-    console.log("v11 receipt:", first.outcome);
+    console.log("Python SDK", first.sdk_version, "receipt:", first.outcome);
     const { id } = await run(current, "recover");
     assert.equal(id, first.id);
     await openHistory();
