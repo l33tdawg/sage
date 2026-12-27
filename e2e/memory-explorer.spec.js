@@ -1392,9 +1392,18 @@ const libraryTask = {
   created_at: "2025-04-01T00:00:00Z",
 };
 async function libraryShell(page) {
-  await page.addInitScript(() =>
-    localStorage.setItem("sage-help-dismissed", "1"),
-  );
+  await page.addInitScript(() => {
+    localStorage.setItem("sage-help-dismissed", "1");
+    // A real EventSource would reject the fallback JSON and reconnect
+    // during unrelated actions. Drive interruptions explicitly instead.
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.feed = this;
+      }
+      close() {}
+    };
+  });
   await page.route("**/*", (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname.startsWith("/ui/"))
@@ -1483,21 +1492,30 @@ test("library inspects exact off-map evidence and restores a fresh map", async (
     await page.keyboard.press("Escape");
     await expect(button(action)).toBeFocused();
   }
-  await page.route(`**/tasks/${taskId}/ownership?card=true`, (route) =>
-    route.fulfill({
+  let cardReads = 0;
+  await page.route(`**/tasks/${taskId}/ownership?card=true`, (route) => {
+    cardReads++;
+    return route.fulfill({
       json: {
         ...libraryTask,
         assignee: "Mira",
         notices: [],
         task_status: "in_progress",
       },
-    }),
-  );
+    });
+  });
   await button("Task ownership").click();
   await button("Open board card").click();
-  await expect(dialog.locator(".kanban-card")).toContainText(
-    libraryTask.content,
-  );
+  const card = dialog.locator(".kanban-card");
+  await expect(card).toContainText(libraryTask.content);
+  expect(cardReads).toBe(1);
+  await page.evaluate(() => window.feed.onerror());
+  await expect(card).toHaveCount(0);
+  await expect(dialog.getByRole("alert")).toContainText("interrupted");
+  await expect(button("Check task again")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(card).toContainText(libraryTask.content);
+  expect(cardReads).toBe(2);
   await button("Close").click();
   await expect(button("Collapse details")).toBeVisible();
   await button("Back to map").click();
@@ -2097,15 +2115,6 @@ test("hour filters count tied times, exclude undated records and reset on search
 
 async function liveShell(page, read) {
   await libraryShell(page);
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventTarget {
-      constructor() {
-        super();
-        window.feed = this;
-      }
-      close() {}
-    };
-  });
   // The legacy brain also loads status=all while the hash router starts.
   await page.route("**/memory/graph?limit=250&status=committed", read);
   await page.goto("http://explorer.test/ui/#/explore");
@@ -7120,15 +7129,6 @@ async function repairView(page, { empty = false } = {}) {
   const writes = [],
     pages = [];
   let reads = 0;
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventTarget {
-      constructor() {
-        super();
-        window.feed = this;
-      }
-      close() {}
-    };
-  });
   await page.route("**/memory/graph?*", (r) => {
     reads++;
     return r.fulfill({ json: empty ? { nodes: [], edges: [] } : graph });
@@ -7801,11 +7801,6 @@ test("standalone Federation page opens join-network setup and restores focus", a
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await libraryShell(page);
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventTarget {
-      close() {}
-    };
-  });
   await page.route("**/settings/federation", (route) =>
     route.fulfill({ json: { enabled: false, configurable: true } }),
   );
