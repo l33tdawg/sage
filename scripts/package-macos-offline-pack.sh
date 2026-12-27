@@ -153,7 +153,7 @@ else
   echo "==> Building sage-gui pack verifier"
   (
     cd "${REPO_ROOT}"
-    env CGO_ENABLED=0 GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-offline-pack-gocache}" \
+    env CGO_ENABLED=0 GOCACHE="${GOCACHE:-${WORK_ROOT}/gocache}" \
       go build -o "${SAGE_GUI}" ./cmd/sage-gui
   ) || die "build sage-gui pack verifier"
 fi

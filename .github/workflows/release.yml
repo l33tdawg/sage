@@ -990,17 +990,18 @@ jobs:
               exit 1
             fi
           done
-          printf '%s' "${APPLE_CERTIFICATE_BASE64}" | base64 --decode > /tmp/cert.p12
+          CERT_PATH="${RUNNER_TEMP}/cert.p12"
+          (umask 077 && printf '%s' "${APPLE_CERTIFICATE_BASE64}" | base64 --decode > "${CERT_PATH}")
           KEYCHAIN_PASSWORD=$(openssl rand -hex 12)
           security create-keychain -p "${KEYCHAIN_PASSWORD}" build.keychain
           security default-keychain -s build.keychain
           security unlock-keychain -p "${KEYCHAIN_PASSWORD}" build.keychain
-          security import /tmp/cert.p12 -k build.keychain \
+          security import "${CERT_PATH}" -k build.keychain \
             -P "${APPLE_CERTIFICATE_PASSWORD}" \
             -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "${KEYCHAIN_PASSWORD}" build.keychain
-          rm /tmp/cert.p12
+          rm -f "${CERT_PATH}"
           # The macOS amd64 image has a tight writable-disk budget. The Go
           # module/build caches are no longer needed once sage-gui is compiled,
           # but build-dmg.sh creates the compressed image in the same step.
@@ -1137,6 +1138,12 @@ jobs:
           rm -rf "${COPY_VERIFY_ROOT}"
           cleanup_mount
           trap - EXIT
+
+      - name: Remove temporary signing keychain
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/cert.p12"
+          security delete-keychain build.keychain >/dev/null 2>&1 || true
 
       - name: Determine architecture label
         id: arch
@@ -1313,7 +1320,7 @@ jobs:
         run: |
           set -euo pipefail
           cd sdk/python
-          python -m pip install --upgrade build twine
+          python -m pip install --upgrade "build==1.2.2.post1" "twine==6.1.0"
           python -m pip install -e ".[dev]"
           pytest -v
           python -m build
@@ -1321,7 +1328,7 @@ jobs:
           test "$(find dist -maxdepth 1 -type f -name '*.whl' | wc -l)" -eq 1
           test "$(find dist -maxdepth 1 -type f -name '*.tar.gz' | wc -l)" -eq 1
           python -m venv "${RUNNER_TEMP}/sage-wheel-smoke"
-          "${RUNNER_TEMP}/sage-wheel-smoke/bin/pip" install dist/*.whl packaging
+          "${RUNNER_TEMP}/sage-wheel-smoke/bin/pip" install dist/*.whl "packaging==24.2"
           "${RUNNER_TEMP}/sage-wheel-smoke/bin/python" \
             "${GITHUB_WORKSPACE}/scripts/verify-python-sdk-wheel.py" "${RELEASE_VERSION}"
 
@@ -2281,10 +2288,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          TAG_COMMIT: ${{ needs.release-metadata.outputs.tag_commit }}
           RELEASE_PRERELEASE: ${{ needs.release-metadata.outputs.prerelease }}
         run: |
           set -euo pipefail
-          if [ "$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft')" = "true" ]; then
+          [[ "${TAG_COMMIT}" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          test "$(gh api "repos/${GH_REPO}/commits/refs/tags/${RELEASE_TAG}" --jq '.sha')" = "${TAG_COMMIT}"
+          RELEASE_JSON=$(gh release view "${RELEASE_TAG}" --json tagName,isDraft,isPrerelease)
+          jq -e --arg tag "${RELEASE_TAG}" --argjson pre "${RELEASE_PRERELEASE}" '
+            .tagName == $tag and .isPrerelease == $pre
+          ' <<< "${RELEASE_JSON}" > /dev/null
+          if [ "$(jq -r '.isDraft' <<< "${RELEASE_JSON}")" = "true" ]; then
             if [ "${RELEASE_PRERELEASE}" = "true" ]; then
               gh release edit "${RELEASE_TAG}" --draft=false --latest=false
             else

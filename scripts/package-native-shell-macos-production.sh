@@ -145,7 +145,7 @@ mkdir -p "${WORK_ROOT}/bin"
     MACOSX_DEPLOYMENT_TARGET=26.0 \
     CGO_CFLAGS=-mmacosx-version-min=26.0 \
     CGO_LDFLAGS=-mmacosx-version-min=26.0 \
-    GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-native-shell-gocache}" \
+    GOCACHE="${GOCACHE:-${WORK_ROOT}/gocache}" \
     go build -trimpath -ldflags "-s -w -linkmode=external -extldflags=-mmacosx-version-min=26.0" \
     -o "${WORK_ROOT}/bin/sage-update-helper" \
     ./cmd/sage-update-helper
@@ -204,6 +204,16 @@ codesign --force --options runtime --timestamp \
   --entitlements "${ENTITLEMENTS}" \
   --sign "${SIGN_IDENTITY}" "${APP_PATH}"
 
+verify_hardened_runtime_and_entitlements() {
+  local target=$1 identity=$2 entitlements
+  printf '%s\n' "${identity}" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b[^)]*\)' ||
+    die "Hardened Runtime flag missing on ${target}"
+  entitlements=$(codesign -d --entitlements :- "${target}" 2>/dev/null || true)
+  if printf '%s\n' "${entitlements}" | grep -Eq 'com\.apple\.security\.(get-task-allow|cs\.disable-library-validation|cs\.allow-unsigned-executable-memory|cs\.allow-dyld-environment-variables)'; then
+    die "disallowed debug or code-signing relaxation entitlement found on ${target}"
+  fi
+}
+
 verify_signatures() {
   local app_path=$1 identity
   codesign --verify --deep --strict --verbose=2 "${app_path}"
@@ -212,6 +222,7 @@ verify_signatures() {
     die "application identifier is not ${EXPECTED_IDENTIFIER}"
   printf '%s\n' "${identity}" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}" >/dev/null ||
     die "application is not signed by team ${APPLE_TEAM_ID}"
+  verify_hardened_runtime_and_entitlements "${app_path}" "${identity}"
   for leaf_spec in \
     "${app_path}/Contents/MacOS/sage-shell:${EXPECTED_IDENTIFIER}" \
     "${app_path}/Contents/MacOS/sage-update-helper:sage-update-helper" \
@@ -228,6 +239,7 @@ verify_signatures() {
       die "leaf identifier mismatch: ${leaf}"
     printf '%s\n' "${identity}" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}" >/dev/null ||
       die "leaf signing team mismatch: ${leaf}"
+    verify_hardened_runtime_and_entitlements "${leaf}" "${identity}"
   done
 }
 verify_signatures "${APP_PATH}"
@@ -251,11 +263,25 @@ codesign --force --timestamp --sign "${SIGN_IDENTITY}" "${DMG_PATH}"
 codesign --verify --strict --verbose=2 "${DMG_PATH}"
 
 echo "==> Notarizing and stapling ${DMG_NAME}"
-xcrun notarytool submit "${DMG_PATH}" \
-  --apple-id "${APPLE_ID}" \
-  --team-id "${APPLE_TEAM_ID}" \
-  --password "${APPLE_PASSWORD}" \
-  --wait
+if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+  notary_args=(--keychain-profile "${NOTARY_KEYCHAIN_PROFILE}")
+  if [ -n "${NOTARY_KEYCHAIN_PATH:-}" ]; then
+    notary_args+=(--keychain "${NOTARY_KEYCHAIN_PATH}")
+  fi
+  xcrun notarytool submit "${DMG_PATH}" "${notary_args[@]}" --wait
+elif [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+  xcrun notarytool submit "${DMG_PATH}" \
+    --key "${APPLE_API_KEY_PATH}" \
+    --key-id "${APPLE_API_KEY_ID}" \
+    --issuer "${APPLE_API_ISSUER}" \
+    --wait
+else
+  xcrun notarytool submit "${DMG_PATH}" \
+    --apple-id "${APPLE_ID}" \
+    --team-id "${APPLE_TEAM_ID}" \
+    --password "${APPLE_PASSWORD}" \
+    --wait
+fi
 xcrun stapler staple "${DMG_PATH}"
 xcrun stapler validate "${DMG_PATH}"
 

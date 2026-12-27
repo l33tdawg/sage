@@ -25,6 +25,7 @@ CACHE=${TEST_ROOT}/cache
 FAKE_CURL=${TEST_ROOT}/curl
 COUNT=${TEST_ROOT}/count
 ARGS=${TEST_ROOT}/curl-args
+CFG=${TEST_ROOT}/curl-cfg
 printf 'verified helper bytes\n' > "${SOURCE}"
 EXPECTED=$(sha256sum "${SOURCE}" | awk '{print $1}')
 printf '%s|helper.AppImage|https://api.github.com/repos/example/releases/assets/123\n' "${EXPECTED}" > "${MANIFEST}"
@@ -32,10 +33,11 @@ printf '%s|helper.AppImage|https://api.github.com/repos/example/releases/assets/
 printf '%s\n' '#!/usr/bin/env bash' \
   'set -euo pipefail' \
   'printf "%s\n" "$@" > "${FAKE_ARGS}"' \
-  'out=' \
+  'out=; cfg=' \
   'while [ "$#" -gt 0 ]; do' \
-  '  case "$1" in --output) out=$2; shift 2 ;; *) shift ;; esac' \
+  '  case "$1" in --output) out=$2; shift 2 ;; --config) cfg=$2; shift 2 ;; *) shift ;; esac' \
   'done' \
+  'if [ -n "${cfg}" ]; then cp "${cfg}" "${FAKE_CFG}"; fi' \
   'count=0; [ ! -f "${FAKE_COUNT}" ] || count=$(cat "${FAKE_COUNT}")' \
   'count=$((count + 1)); printf "%s\n" "${count}" > "${FAKE_COUNT}"' \
   'if [ "${FAKE_ALWAYS_FAIL:-0}" = 1 ] || { [ "${FAKE_FAIL_FIRST:-0}" = 1 ] && [ "${count}" = 1 ]; }; then exit 22; fi' \
@@ -51,6 +53,7 @@ run_prepare() {
     GITHUB_TOKEN=dummy-token \
     FAKE_COUNT="${COUNT}" \
     FAKE_ARGS="${ARGS}" \
+    FAKE_CFG="${CFG}" \
     FAKE_SOURCE="${SOURCE}" \
     "$@" \
     "${REPO_ROOT}/scripts/prepare-tauri-appimage-tools.sh"
@@ -58,8 +61,9 @@ run_prepare() {
 
 run_prepare FAKE_FAIL_FIRST=1 > "${TEST_ROOT}/transient.log" 2>&1
 test "$(cat "${COUNT}")" = 2
-grep -Fx 'Accept: application/octet-stream' "${ARGS}" >/dev/null
-grep -Fx 'Authorization: Bearer dummy-token' "${ARGS}" >/dev/null
+! grep -F 'dummy-token' "${ARGS}" >/dev/null
+grep -Fx 'header = "Accept: application/octet-stream"' "${CFG}" >/dev/null
+grep -Fx 'header = "Authorization: Bearer dummy-token"' "${CFG}" >/dev/null
 grep -F 'attempt=2/3 verified' "${TEST_ROOT}/transient.log" >/dev/null
 test "$(sha256sum "${CACHE}/helper.AppImage" | awk '{print $1}')" = "${EXPECTED}"
 
