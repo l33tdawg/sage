@@ -1070,6 +1070,8 @@ test("narrow unlock and recovery forms keep keyboard focus and discard abandoned
     (r) => r.fulfill({ json: { done: true } }),
     (r) => r.fulfill({ json: { auth_required: true, authenticated: false } }),
   );
+  const vaultPage = name => page.getByRole("main", { name }).getByRole("heading", { name, level: 1 });
+  await expect(vaultPage("SAGE is Encrypted")).toBeVisible();
   const field = page.getByLabel("Vault passphrase");
   await expect(field).toBeFocused();
   const recover = page.getByRole("button", { name: /Use recovery key/ });
@@ -1083,6 +1085,7 @@ test("narrow unlock and recovery forms keep keyboard focus and discard abandoned
   await page.keyboard.press("Tab");
   await expect(recover).toBeFocused();
   await recover.press("Enter");
+  await expect(vaultPage("Vault Recovery")).toBeVisible();
   const key = page.getByLabel("Recovery key", { exact: true });
   await expect(key).toBeFocused();
   await key.fill("sample");

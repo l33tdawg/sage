@@ -9170,14 +9170,14 @@ function LoginScreen({ onSuccess, nextHint }) {
 
     if (showRecovery) {
         return html`
-            <div class="login-screen">
+            <main class="login-screen" aria-labelledby="recovery-title">
                 <div class="login-card">
                     <div class="login-icon">
                         <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--accent, #a78bfa)" stroke-width="1.5">
                             <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
                         </svg>
                     </div>
-                    <h2 class="login-title">Vault Recovery</h2>
+                    <h1 class="login-title" id="recovery-title">Vault Recovery</h1>
                     <p class="login-subtitle">Enter your recovery key to reset your passphrase.</p>
                     <form onSubmit=${handleRecover}>
                         <label for="login-key">Recovery key</label>
@@ -9204,12 +9204,12 @@ function LoginScreen({ onSuccess, nextHint }) {
                         Back to login
                     </button>
                 </div>
-            </div>
+            </main>
         `;
     }
 
     return html`
-        <div class="login-screen">
+        <main class="login-screen" aria-labelledby="login-title">
             <div class="login-card">
                 <div class="login-icon">
                     <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--accent, #a78bfa)" stroke-width="1.5">
@@ -9218,7 +9218,7 @@ function LoginScreen({ onSuccess, nextHint }) {
                         <circle cx="12" cy="16" r="1"/>
                     </svg>
                 </div>
-                <h2 class="login-title">SAGE is Encrypted</h2>
+                <h1 class="login-title" id="login-title">SAGE is Encrypted</h1>
                 <p class="login-subtitle">Enter your vault passphrase to unlock CEREBRUM.</p>
                 <form onSubmit=${handleSubmit}>
                     <label for="login-passphrase">Vault passphrase</label>
@@ -9238,7 +9238,7 @@ function LoginScreen({ onSuccess, nextHint }) {
                     Lost your passphrase? Use recovery key
                 </button>
             </div>
-        </div>
+        </main>
     `;
 }
 
