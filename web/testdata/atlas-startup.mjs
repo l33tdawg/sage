@@ -14,6 +14,28 @@ const frame = Buffer.alloc(4 + request.length);
 frame.writeUInt32BE(request.length);
 request.copy(frame, 4);
 
+// The dense-scene heartbeat is evidence the page is still responding. It
+// does not mean the outstanding map operation has made progress.
+export function trackAtlasProgress(now = () => performance.now()) {
+  const start = now();
+  let phase, last;
+  return {
+    report(text) {
+      last = { text, at: now() };
+      if (!/^(heartbeat|visibility) /.test(text)) phase = last;
+    },
+    describe() {
+      const end = now();
+      const age = (at) => Math.ceil(end - at) + " ms";
+      if (!last) return "no page reports in " + age(start);
+      const step = phase
+        ? `${phase.text} (${age(phase.at)} ago)`
+        : "no workload phase";
+      return `phase: ${step}; last report: ${last.text} (${age(last.at)} ago)`;
+    },
+  };
+}
+
 export async function controlStatus(path, timeoutMs = 1000) {
   const socket = createConnection(path);
   socket.setTimeout(timeoutMs, () => socket.destroy(Error("SSCP timeout")));

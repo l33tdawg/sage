@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { denseScene, fixture } from "./explorer-scene.mjs";
-import { observeReady, probe } from "./atlas-startup.mjs";
+import { observeReady, probe, trackAtlasProgress } from "./atlas-startup.mjs";
 
 const [, , bundle, count, option, output] = process.argv;
 const frameTrace = option === "--frames" && !!output;
@@ -37,6 +37,8 @@ const seeded = Promise.withResolvers();
 let expectedID;
 let progress = "waiting for document";
 let progressAt = performance.now();
+let denseProgress;
+let gate = "waiting for page";
 function setProgress(value) {
   progress = value;
   progressAt = performance.now();
@@ -247,8 +249,11 @@ try {
       if (req.headers.origin !== "http://" + rest)
         return res.writeHead(403).end();
       try {
+        gate = "waiting for visible window";
         await visibilityReady.promise;
+        gate = "waiting for capture";
         if (presented) await captureReady.promise;
+        gate = "released";
         return res
           .writeHead(200, { "Access-Control-Allow-Origin": "http://" + rest })
           .end("ready");
@@ -337,8 +342,8 @@ try {
       res
         .writeHead(204, { "Access-Control-Allow-Origin": "http://" + rest })
         .end();
-      if (!startup && body.startsWith("PHASE ")) {
-        setProgress(body.slice(6));
+      if (dense && body.startsWith("PHASE ")) {
+        denseProgress.report(body.slice(6));
         return;
       }
       if (startup) {
@@ -526,9 +531,12 @@ try {
   const timeout = () =>
     done.reject(
       Error(
-        `Native profile timeout: ${progress} (last report ${Math.ceil(performance.now() - progressAt)} ms ago)`,
+        dense
+          ? `Native profile timeout: gate ${gate}; ${denseProgress.describe()}`
+          : `Native profile timeout: ${progress} (last report ${Math.ceil(performance.now() - progressAt)} ms ago)`,
       ),
     );
+  if (dense) denseProgress = trackAtlasProgress();
   timer = setTimeout(timeout, populated ? 900000 : activity ? 90000 : 45000);
   if (returning) {
     openShell();

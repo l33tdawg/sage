@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { stopRecoveryGroups } from '../web/testdata/recovery-cleanup.mjs';
+import { trackAtlasProgress } from '../web/testdata/atlas-startup.mjs';
 
 const appSource = await readFile(new URL('../web/static/js/app.js', import.meta.url), 'utf8');
 const apiSource = await readFile(new URL('../web/static/js/api.js', import.meta.url), 'utf8');
@@ -22,6 +23,24 @@ const recoveryOutageSource = await readFile(new URL('../web/testdata/recovery-ou
 const recoveryProfileSource = await readFile(new URL('../web/testdata/recovery-profile.mjs', import.meta.url), 'utf8');
 const atlasStartupSource = await readFile(new URL('../web/testdata/atlas-startup.mjs', import.meta.url), 'utf8');
 const { MRI_LAYOUT, mriBrainstemBias, mriDepthForAge, mriVerticalPosition } = await import('../web/static/js/mri-layout.js');
+
+test('Atlas timeout distinguishes a silent page from a stalled phase with active heartbeats', () => {
+    let now = 0;
+    const profile = trackAtlasProgress(() => now);
+    now = 45000;
+    assert.equal(profile.describe(), 'no page reports in 45000 ms');
+    const drawing = trackAtlasProgress(() => now);
+    drawing.report('load visible draws=0');
+    now += 41000;
+    drawing.report('visibility hidden draws=0');
+    now += 3000;
+    drawing.report('heartbeat hidden draws=0');
+    now += 1000;
+    assert.match(drawing.describe(), /load visible draws=0 \(45000 ms ago\)/);
+    assert.match(drawing.describe(), /heartbeat hidden draws=0 \(1000 ms ago\)/);
+    drawing.report('first-draw visible draws=1');
+    assert.doesNotMatch(drawing.describe(), /load visible|heartbeat hidden/);
+});
 
 function recoveryDock(onEnd) {
     return Object.assign(new EventEmitter(), {

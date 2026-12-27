@@ -734,6 +734,12 @@ draw gap; per-phase maxima were 17–20 ms with zero gaps over 25 or 100 ms.
 The runner now includes the age of the last report in a timeout, and the
 instrumented page sends a fixed two-second visibility/draw heartbeat so a
 hidden or throttled WebView can be distinguished from a blocked main thread.
+On timeout the runner reports whether the page reached the visibility gate,
+whether the gate was released, the last workload phase and the most recent
+page report. A heartbeat or visibility change cannot reset the phase age.
+The 45-second watchdog still starts at launch, after helper compilation.
+These observations narrow the search; a missing heartbeat alone cannot
+distinguish a blocked page from a lost report.
 [Raw summary](mac-atlas-500-heartbeat-3b3e679c.json) records the ten runs.
 This narrows current-build reproducibility but does not close the stall task:
 the runs are synthetic/source-UI evidence, not an installed profile with a
