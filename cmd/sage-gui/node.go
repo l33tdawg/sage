@@ -1053,9 +1053,15 @@ func runServe(startupProof string) (rerr error) {
 			logger.Info().Str("url", rerankURL).Msg("managed reranker sidecar ready")
 		})
 	}
+	var runtimeStarted chan struct{}
 	if managedOllama {
+		// The saved preference can outlive a switch to hash or a remote
+		// provider. Wake the probe only for our own local embedding endpoint.
+		if usesManagedEmbedder(cfg.Embedding, ollamaMgr.URL()) {
+			runtimeStarted = make(chan struct{}, 1)
+		}
 		startWorker(func() {
-			superviseManagedOllama(ctx, ollamaMgr, 30*time.Second, logger)
+			superviseManagedOllama(ctx, ollamaMgr, 30*time.Second, logger, runtimeStarted)
 		})
 	}
 
@@ -1226,7 +1232,7 @@ func runServe(startupProof string) (rerr error) {
 	// a deliberate re-embed migration is exactly this mismatch, transiently.
 	checkEmbeddingSpaceConsistency(ctx, sqliteStore, embedProvider, health, logger)
 	embedderReady := make(chan struct{}, 1)
-	trackDone(startEmbedderWatchdog(ctx, embedProvider, health, logger, func() {
+	trackDone(startEmbedderWatchdog(ctx, embedProvider, health, logger, runtimeStarted, func() {
 		select {
 		case embedderReady <- struct{}{}:
 		default:
@@ -3901,7 +3907,7 @@ var embedderWatchdogInterval = 30 * time.Second
 // /api/tags, an OpenAI-compatible Ping is a real embed request, so the 30s cadence
 // keeps it cheap — and falls back to the sticky Ready() flag otherwise. Non-blocking:
 // the initial probe runs inside the goroutine so boot never waits on the embedder.
-func startEmbedderWatchdog(ctx context.Context, p embedding.Provider, health *metrics.HealthChecker, logger zerolog.Logger, onReady func()) <-chan struct{} {
+func startEmbedderWatchdog(ctx context.Context, p embedding.Provider, health *metrics.HealthChecker, logger zerolog.Logger, runtimeStarted <-chan struct{}, onReady func()) <-chan struct{} {
 	done := make(chan struct{})
 	if p == nil || health == nil {
 		close(done)
@@ -3958,6 +3964,12 @@ func startEmbedderWatchdog(ctx context.Context, p embedding.Provider, health *me
 			select {
 			case <-ctx.Done():
 				return
+			case <-runtimeStarted:
+				// Start can finish after the first ping times out. Confirm recovery
+				// with a fresh probe instead of reporting stale failure for 30s.
+				if !prevOK {
+					record(probe())
+				}
 			case <-ticker.C:
 				record(probe())
 			}
@@ -3975,7 +3987,7 @@ type managedOllamaRuntime interface {
 // in practice, not just in preferences. Previously boot made one Start attempt
 // and the health watchdog only reported later crashes; semantic memory then
 // remained offline until the user repaired it or restarted SAGE manually.
-func superviseManagedOllama(ctx context.Context, runtime managedOllamaRuntime, retryInterval time.Duration, logger zerolog.Logger) {
+func superviseManagedOllama(ctx context.Context, runtime managedOllamaRuntime, retryInterval time.Duration, logger zerolog.Logger, started chan<- struct{}) {
 	start := func() {
 		startCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
@@ -3987,6 +3999,10 @@ func superviseManagedOllama(ctx context.Context, runtime managedOllamaRuntime, r
 			return
 		}
 		logger.Info().Str("url", ollamaURL).Msg("managed Ollama runtime ready")
+		select {
+		case started <- struct{}{}:
+		default: // Not our embedder, or a check is already pending.
+		}
 	}
 
 	start() // Start adopts an already-running sidecar, including across upgrades.

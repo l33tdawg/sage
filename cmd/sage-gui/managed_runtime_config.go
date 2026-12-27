@@ -46,6 +46,12 @@ func managedOllamaPort(cfg *Config) int {
 	return ollamad.DefaultPort
 }
 
+func usesManagedEmbedder(cfg EmbeddingConfig, managerURL string) bool {
+	port, local := configuredLoopbackPort(cfg.BaseURL)
+	managed, ok := configuredLoopbackPort(managerURL)
+	return cfg.Provider == "ollama" && local && ok && port == managed
+}
+
 func retainManagedOllamaLoopbackURL(cfg *Config, managerURL string) {
 	if _, ok := configuredLoopbackPort(cfg.Embedding.BaseURL); ok {
 		cfg.Embedding.BaseURL = managerURL

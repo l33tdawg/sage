@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,7 +39,7 @@ func TestEmbedderWatchdogSignalsWhenProviderRecovers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan struct{}, 1)
 	provider := &recoveringEmbedder{}
-	done := startEmbedderWatchdog(ctx, provider, metrics.NewHealthChecker(), zerolog.Nop(), func() {
+	done := startEmbedderWatchdog(ctx, provider, metrics.NewHealthChecker(), zerolog.Nop(), nil, func() {
 		select {
 		case ready <- struct{}{}:
 		default:
@@ -56,4 +58,51 @@ func TestEmbedderWatchdogSignalsWhenProviderRecovers(t *testing.T) {
 		t.Fatal("watchdog did not stop with node context")
 	}
 	require.GreaterOrEqual(t, provider.probes.Load(), int32(2))
+}
+
+func TestManagedStartRefreshesStaleReadiness(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	health := metrics.NewHealthChecker()
+	health.SetCometBFTHealth(true)
+	health.SetPostgresHealth(true)
+	strict := func() int {
+		w := httptest.NewRecorder()
+		health.ReadinessHandler(w, httptest.NewRequest(http.MethodGet, "/ready?strict=1", nil))
+		return w.Code
+	}
+	provider := &recoveringEmbedder{}
+	started := make(chan struct{}, 1)
+	ready := make(chan struct{}, 1)
+	done := startEmbedderWatchdog(ctx, provider, health, zerolog.Nop(), started, func() {
+		select {
+		case ready <- struct{}{}:
+		default:
+		}
+	})
+	require.Eventually(t, func() bool { return strict() == http.StatusServiceUnavailable }, time.Second, time.Millisecond)
+
+	// Both regular polling intervals exceed the deadline. Only a successful
+	// start followed by a real provider probe should wake repair and /ready.
+	runtime := &fakeManagedOllama{starts: make(chan struct{}, 1)}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		superviseManagedOllama(ctx, runtime, time.Minute, zerolog.Nop(), started)
+	}()
+	select {
+	case <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("managed startup left semantic recall degraded until the next poll")
+	}
+	require.Equal(t, int32(2), provider.probes.Load())
+	require.Equal(t, http.StatusOK, strict())
+	cancel()
+	for _, exited := range []<-chan struct{}{done, stopped} {
+		select {
+		case <-exited:
+		case <-time.After(time.Second):
+			t.Fatal("startup worker did not stop")
+		}
+	}
 }

@@ -66,6 +66,24 @@ func TestEmbeddingProviderSelectionUsesExplicitManagedDefaultFromHash(t *testing
 	assert.Equal(t, 768, cfg.Embedding.Dimension)
 }
 
+func TestManagedRuntimeWakeTargetsOnlyItsOwnEmbedder(t *testing.T) {
+	const local = "http://127.0.0.1:19434"
+	for _, tc := range []struct {
+		provider, url string
+		match         bool
+	}{
+		{"ollama", local, true},
+		{"ollama", "http://localhost:19434/", true},
+		{"ollama", "http://127.0.0.1:11434", false},
+		{"ollama", "http://192.0.2.10:19434", false},
+		{"openai-compatible", local, false},
+		{"hash", local, false},
+	} {
+		cfg := EmbeddingConfig{Provider: tc.provider, BaseURL: tc.url}
+		assert.Equal(t, tc.match, usesManagedEmbedder(cfg, local), "%s at %s", tc.provider, tc.url)
+	}
+}
+
 func TestManagedRuntimePortsHonorExplicitLoopbackURLs(t *testing.T) {
 	cfg := DefaultConfig(t.TempDir())
 	cfg.Embedding.BaseURL = "http://127.0.0.1:19434"
