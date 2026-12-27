@@ -1,8 +1,9 @@
 # SAGE Roadmap
 
-**Status (December 26, 2026):** **v11.26.8 is the current release.**
-**v12.0.0-beta.4 is the current release candidate.** The January 1, 2027 target
-depends on the [macOS release checks](#v12---product-roadmap-capstone).
+**Status (December 27, 2026):** **v11.26.8 is the current release.**
+**v12.0.0-beta.5 is the current Mac beta build.** January 1, 2027 is the
+next release decision. The [macOS release checks](#v12---product-roadmap-capstone)
+are still open.
 App-v30 is the automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -168,14 +169,17 @@ upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
 
-## v12.0.0-beta.4 release candidate
+## v12.0.0-beta.5 Mac beta
 
-The candidate combines the v11.26.8 fixes with the native macOS app and
-[CEREBRUM Explorer](../desktop/cerebrum-v12/README.md). Use the numeric
-version for the signed candidate so the updater and final download refer
-to the same file. A version number or tag alone does not indicate approval.
-The [bundle contract](design/macos-production-bundle.md) defines the supported
-Macs, migration path, and evidence required to publish that file.
+Beta 5 builds on v11.26.8 and adds the native Mac window for
+[CEREBRUM Explorer](../desktop/cerebrum-v12/README.md). It keeps later
+acknowledgments out of earlier audit views and checks that reopening SAGE
+returns to the original window. First-launch Help and restore from the Dock
+still need to meet the [performance requirements](native-shell-quality-gates.md).
+
+Stay on v11 for everyday use. See the [Mac beta guide](mac-beta.md) for
+backup and rollback and the [bundle contract](design/macos-production-bundle.md)
+for the checks required before distribution.
 
 ## v11.26.8 release
 

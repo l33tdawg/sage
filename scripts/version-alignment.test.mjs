@@ -93,7 +93,7 @@ test('release-facing version metadata stays aligned', () => {
     ['docs/UPGRADING.md', '| v11.26.8 | Maintenance release:'],
     ['docs/UPGRADING.md', `| v${version} | Native macOS app:`],
     ['docs/UPGRADING.md', `SAGE-v${version}-macOS-arm64.dmg`],
-    ['docs/ROADMAP.md', `## v${version} release`],
+    ['docs/ROADMAP.md', `## v${version} ${version.includes('-beta.') ? 'Mac beta' : 'release'}`],
     ['docs/UPGRADING.md', 'The recovery commands in this guide require SAGE v11.18.0 or later.'],
     ['docs/UPGRADING.md', '`backup --full`, `restore --from`,'],
     ['docs/UPGRADING.md', '`upgrade lineage status|doctor|verify`'],
@@ -106,9 +106,9 @@ test('release-facing version metadata stays aligned', () => {
     ['internal/abci/app.go', 'const maxSupportedAppVersion uint64 = 30'],
     [
       'docs/ROADMAP.md',
-      version.includes('-')
-        ? `v${version} is the current release candidate`
-        : `v${version} is the current release`,
+      version.includes('-beta.')
+        ? `v${version} is the current Mac beta build`
+        : `v${version} is the current release${version.includes('-') ? ' candidate' : ''}`,
     ],
   ];
   for (const [path, marker] of exact) {
