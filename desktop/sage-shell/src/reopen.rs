@@ -1,13 +1,34 @@
-//! Avoid building a second AppKit event loop for plain executable relaunches.
-//! The normal single-instance plugin still owns the listener and all routing.
+//! Hardened macOS single-instance IPC confined to a private `0700` runtime
+//! directory (`$SAGE_HOME/run/shell-instance.sock` with exclusive `flock`)
+//! instead of world-writable `/tmp`. Both client and listener verify peer UID
+//! (`getpeereid`) and peer executable path (`LOCAL_PEERPID` + `proc_pidpath`).
+use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::fs::{DirBuilder, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::os::unix::net::UnixStream;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::Manager;
+
+const MAX_REOPEN_PAYLOAD_BYTES: u64 = 4096;
+const MAX_UNIX_SUN_PATH_BYTES: usize = 96;
+
+/// Keeps the exclusive macOS single-instance lock file and socket path alive
+/// for the lifetime of the primary process.
+pub struct InstanceGuard {
+    _lock_file: File,
+    socket_path: PathBuf,
+}
+
+impl Drop for InstanceGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.socket_path);
+    }
+}
 
 // The single-instance listener runs on a worker. Resolve the window on the
 // main thread so a queued request cannot activate an already closed window.
@@ -36,21 +57,9 @@ pub fn focus_existing<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     });
 }
 
-// If peer validation fails after connect, the plugin decodes EOF with no
-// request as one empty argument. Wait for the normal launcher's real handoff.
-pub fn empty_probe(args: &[String], cwd: &str) -> bool {
-    cwd.is_empty() && matches!(args, [arg] if arg.is_empty())
-}
-
-pub fn notify(identifier: &str, args: impl ExactSizeIterator) -> bool {
-    // Leave any arguments (including deep links) to the complete plugin stack.
-    if args.len() != 1 {
-        return false;
-    }
-    let Some(executable) = kernel_executable(std::process::id()) else {
-        return false;
-    };
-    try_notify(&socket_path(identifier), &executable).unwrap_or(false)
+fn current_euid() -> u32 {
+    // SAFETY: geteuid takes no arguments and has no preconditions.
+    unsafe { libc::geteuid() }
 }
 
 // A launcher can spell the same file as /tmp/... or /private/tmp/....
@@ -67,142 +76,297 @@ fn kernel_executable(pid: u32) -> Option<PathBuf> {
     Some(PathBuf::from(OsStr::from_bytes(&buf[..len as usize])))
 }
 
-// Match pinned tauri-plugin-single-instance 2.4.3, macOS, without 'semver'.
-// Never create, unlink, chmod or take ownership of the plugin's socket here.
-fn socket_path(identifier: &str) -> PathBuf {
-    let name = identifier.replace(['.', '-'], "_");
-    PathBuf::from(format!("/tmp/{name}_si.sock"))
+fn verify_peer_stream(stream: &UnixStream, expected_executable: &Path) -> bool {
+    let uid = current_euid();
+    let (mut peer_uid, mut peer_gid) = (0, 0);
+    // SAFETY: both output pointers are valid for the call on a live local socket.
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut peer_uid, &mut peer_gid) };
+    if rc != 0 || peer_uid != uid {
+        return false;
+    }
+    let Some(pid) = crate::control::local_peer_pid(stream) else {
+        return false;
+    };
+    kernel_executable(pid).is_some_and(|peer| peer.as_os_str() == expected_executable.as_os_str())
 }
 
-fn try_notify(path: &Path, executable: &Path) -> io::Result<bool> {
-    let metadata = path.symlink_metadata()?;
-    // SAFETY: geteuid takes no arguments and has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    if !metadata.file_type().is_socket() || metadata.uid() != uid {
-        return Ok(false);
+fn private_socket_paths(sage_home: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let run_dir = sage_home.join("run");
+    let sock = run_dir.join("shell-instance.sock");
+    let lock = run_dir.join("shell-instance.lock");
+    if sock.as_os_str().as_bytes().len() <= MAX_UNIX_SUN_PATH_BYTES {
+        return (run_dir, sock, lock);
     }
-    let mut stream = UnixStream::connect(path)?;
-    let (mut user, mut group) = (0, 0);
-    // SAFETY: both output pointers are valid for the call on a live local socket.
-    let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut user, &mut group) };
-    if result != 0 || user != uid {
-        return Ok(false);
+    // macOS sockaddr_un.sun_path is 104 bytes. For unusually deep SAGE_HOME
+    // paths (e.g. temp fixtures), fall back to a per-UID 0700 subdir inside
+    // the OS per-user temp dir ($TMPDIR, never world-writable /tmp/<name>).
+    let mut hash = Sha256::new();
+    hash.update(sage_home.as_os_str().as_bytes());
+    let digest = hash.finalize();
+    let tag: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let fallback_dir = std::env::temp_dir().join(format!("sage-si-{}", current_euid()));
+    let fallback_sock = fallback_dir.join(format!("{tag}.sock"));
+    let fallback_lock = fallback_dir.join(format!("{tag}.lock"));
+    (fallback_dir, fallback_sock, fallback_lock)
+}
+
+fn verify_private_dir(dir: &Path) -> io::Result<()> {
+    let meta = dir.symlink_metadata()?;
+    if meta.file_type().is_symlink()
+        || !meta.is_dir()
+        || meta.uid() != current_euid()
+        || meta.permissions().mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "unsafe SAGE single-instance runtime directory",
+        ));
     }
-    let Some(pid) = crate::control::local_peer_pid(&stream) else {
-        return Ok(false);
+    Ok(())
+}
+
+fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    if !dir.exists() {
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    }
+    let meta = dir.symlink_metadata()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() || meta.uid() != current_euid() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "unsafe SAGE single-instance runtime directory",
+        ));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    verify_private_dir(dir)
+}
+
+/// Attempts to hand off focus (and an optional validated route) to an existing
+/// primary instance owned by the same user and executable.
+pub fn try_handoff(sage_home: &Path, route: Option<&str>) -> bool {
+    let Some(executable) = kernel_executable(std::process::id()) else {
+        return false;
     };
-    if kernel_executable(pid).is_none_or(|peer| peer.as_os_str() != executable.as_os_str()) {
+    let (dir, sock, _) = private_socket_paths(sage_home);
+    try_notify_at(&dir, &sock, &executable, route).unwrap_or(false)
+}
+
+fn try_notify_at(
+    dir: &Path,
+    socket_path: &Path,
+    executable: &Path,
+    route: Option<&str>,
+) -> io::Result<bool> {
+    verify_private_dir(dir)?;
+    let meta = socket_path.symlink_metadata()?;
+    if meta.file_type().is_symlink()
+        || !meta.file_type().is_socket()
+        || meta.uid() != current_euid()
+        || meta.permissions().mode() & 0o077 != 0
+    {
         return Ok(false);
     }
-    // The plugin reads cwd, two NULs, then argv through EOF. The primary only
-    // needs a focus request. Send neither the caller's working directory nor
-    // its executable path, and fall back to the plugin on a failed write.
-    stream.write_all(b"\0\0sage-shell")?;
-    Ok(true)
+    let mut stream = UnixStream::connect(socket_path)?;
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    if !verify_peer_stream(&stream, executable) {
+        return Ok(false);
+    }
+    if let Some(route) = route {
+        stream.write_all(route.as_bytes())?;
+    }
+    stream.flush()?;
+    stream.shutdown(std::net::Shutdown::Write)?;
+    // Wait for a 1-byte acknowledgement so this process stays alive while the
+    // primary verifies getpeereid + LOCAL_PEERPID + proc_pidpath.
+    let mut ack = [0u8; 1];
+    Ok(stream.read_exact(&mut ack).is_ok() && ack == [1])
+}
+
+/// Acquires the exclusive per-profile lock and starts listening on the private
+/// `0600` socket inside `$SAGE_HOME/run/`. Returns `Ok(None)` if another
+/// primary already holds the lock (caller should hand off and exit).
+pub fn acquire_and_listen(
+    sage_home: &Path,
+    on_reopen: impl Fn(Option<String>) + Send + 'static,
+) -> io::Result<Option<InstanceGuard>> {
+    let Some(executable) = kernel_executable(std::process::id()) else {
+        return Err(io::Error::other(
+            "could not resolve current executable path",
+        ));
+    };
+    let (dir, socket_path, lock_path) = private_socket_paths(sage_home);
+    ensure_private_dir(&dir)?;
+
+    let lock_file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(&lock_path)?;
+    // SAFETY: lock_file owns a valid open fd for the non-blocking flock call.
+    let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        let err = io::Error::last_os_error();
+        if err.kind() == io::ErrorKind::WouldBlock {
+            return Ok(None);
+        }
+        return Err(err);
+    }
+
+    if let Ok(meta) = socket_path.symlink_metadata() {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing symlink at SAGE single-instance socket path",
+            ));
+        }
+        let _ = std::fs::remove_file(&socket_path);
+    }
+
+    let listener = UnixListener::bind(&socket_path)?;
+    std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
+
+    std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            let Ok(mut stream) = incoming else {
+                continue;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+            if !verify_peer_stream(&stream, &executable) {
+                continue;
+            }
+            let mut payload = Vec::new();
+            let _ = (&stream)
+                .take(MAX_REOPEN_PAYLOAD_BYTES)
+                .read_to_end(&mut payload);
+            let _ = stream.write_all(&[1]);
+            let route = std::str::from_utf8(&payload)
+                .ok()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned);
+            on_reopen(route);
+        }
+    });
+
+    Ok(Some(InstanceGuard {
+        _lock_file: lock_file,
+        socket_path,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
-    use std::os::unix::{fs::symlink, net::UnixListener};
+    use std::os::unix::fs::symlink;
+    use std::sync::mpsc;
+
+    fn temp_home(tag: &str) -> PathBuf {
+        let nonce = getrandom::u64().unwrap();
+        std::env::temp_dir().join(format!("sage-si-{tag}-{nonce:x}"))
+    }
 
     #[test]
-    fn ignore_only_an_abandoned_handoff() {
-        assert!(empty_probe(&[String::new()], ""));
-        assert!(!empty_probe(&["sage-shell".into()], ""));
-        assert!(!empty_probe(
-            &["sage-shell".into(), "sage://tasks".into()],
-            ""
-        ));
-        assert!(!empty_probe(&[String::new()], "/somewhere"));
+    fn private_socket_never_targets_shared_tmp_root() {
+        let home = PathBuf::from("/Users/example/.sage");
+        let (dir, sock, _) = private_socket_paths(&home);
+        assert_eq!(dir, PathBuf::from("/Users/example/.sage/run"));
+        assert_eq!(
+            sock,
+            PathBuf::from("/Users/example/.sage/run/shell-instance.sock")
+        );
+        assert!(!sock.starts_with("/tmp/"));
+    }
+
+    #[test]
+    fn primary_listener_enforces_private_modes_and_forwards_verified_reopen() {
+        let home = temp_home("loop");
+        let (tx, rx) = mpsc::channel();
+        let guard = acquire_and_listen(&home, move |route| {
+            let _ = tx.send(route);
+        })
+        .expect("acquire primary instance")
+        .expect("primary must win lock");
+
+        // Second acquirer cannot steal the lock while primary holds it.
+        assert!(
+            acquire_and_listen(&home, |_| {})
+                .expect("contended acquire")
+                .is_none()
+        );
+
+        let (dir, sock, _) = private_socket_paths(&home);
+        assert_eq!(
+            dir.symlink_metadata().unwrap().permissions().mode() & 0o077,
+            0
+        );
+        assert_eq!(
+            sock.symlink_metadata().unwrap().permissions().mode() & 0o077,
+            0
+        );
+
+        // Plain focus handoff (no route).
+        assert!(try_handoff(&home, None));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), None);
+
+        // Deep-link route handoff.
+        assert!(try_handoff(&home, Some("/tasks")));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Some("/tasks".into())
+        );
+
+        // Reject symlinked socket path and mismatched executable.
+        let executable = kernel_executable(std::process::id()).unwrap();
+        let link = sock.with_extension("link");
+        symlink(&sock, &link).unwrap();
+        assert!(!try_notify_at(&dir, &link, &executable, None).unwrap());
+        let _ = std::fs::remove_file(&link);
+        assert!(!try_notify_at(&dir, &sock, Path::new("/another/app"), None).unwrap());
+
+        drop(guard);
+        assert!(!sock.exists(), "socket removed when primary exits");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
     fn relaunch_via_directory_alias_reaches_the_existing_process() {
-        const CHILD: &str = "SAGE_TEST_REOPEN_CHILD";
-        if let Ok(value) = std::env::var(CHILD) {
-            let nonce = value.parse::<u64>().unwrap();
-            let id = format!("dev.sage.reopen-test-{nonce:x}");
-            assert!(notify(&id, ["sage-shell"].into_iter()));
+        const CHILD_HOME: &str = "SAGE_TEST_REOPEN_HOME";
+        if let Ok(home) = std::env::var(CHILD_HOME) {
+            assert!(try_handoff(Path::new(&home), Some("/network")));
             return;
         }
 
-        let nonce = getrandom::u64().unwrap();
-        let path = socket_path(&format!("dev.sage.reopen-test-{nonce:x}"));
-        let listener = UnixListener::bind(&path).unwrap();
-        listener.set_nonblocking(true).unwrap();
+        let home = temp_home("alias");
+        std::fs::create_dir_all(&home).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let guard = acquire_and_listen(&home, move |route| {
+            let _ = tx.send(route);
+        })
+        .unwrap()
+        .unwrap();
+
         let executable = std::env::current_exe().unwrap();
-        let alias = path.with_extension("dir");
+        let alias = home.join("alias-dir");
         symlink(executable.parent().unwrap(), &alias).unwrap();
         let status = std::process::Command::new(alias.join(executable.file_name().unwrap()))
             .args([
                 "--exact",
                 "reopen::tests::relaunch_via_directory_alias_reaches_the_existing_process",
             ])
-            .env(CHILD, nonce.to_string())
+            .env(CHILD_HOME, &home)
             .status();
-        std::fs::remove_file(alias).unwrap();
-        std::fs::remove_file(path).unwrap();
         assert!(status.unwrap().success());
-        let mut data = Vec::new();
-        listener.accept().unwrap().0.read_to_end(&mut data).unwrap();
-        assert_eq!(data, b"\0\0sage-shell");
-    }
-
-    #[test]
-    fn only_the_same_executable_gets_a_pathless_reopen_request() {
-        let mut random = [0; 8];
-        getrandom::fill(&mut random).unwrap();
-        let identifier = format!("dev.sage.relaunch-{:016x}", u64::from_le_bytes(random));
-        let path = socket_path(&identifier);
-        let listener = UnixListener::bind(&path).unwrap();
-        let executable = std::env::current_exe().unwrap();
-        assert!(!notify(
-            &identifier,
-            ["sage-shell", "sage://tasks"].into_iter()
-        ));
-        assert!(!notify(&identifier, ["sage-shell", "--other"].into_iter()));
-        assert!(notify(&identifier, ["sage-shell"].into_iter()));
-        let mut data = Vec::new();
-        listener.accept().unwrap().0.read_to_end(&mut data).unwrap();
-        assert_eq!(data, b"\0\0sage-shell");
-
-        let link = path.with_extension("link");
-        symlink(&path, &link).unwrap();
-        assert!(!try_notify(&link, &executable).unwrap());
-        std::fs::remove_file(link).unwrap();
-        assert!(!try_notify(&path, Path::new("/another/app")).unwrap());
-        let mut rejected = Vec::new();
-        listener
-            .accept()
-            .unwrap()
-            .0
-            .read_to_end(&mut rejected)
-            .unwrap();
-        assert!(rejected.is_empty());
-        listener.set_nonblocking(true).unwrap();
         assert_eq!(
-            listener.accept().unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
+            rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Some("/network".into())
         );
-        drop(listener);
-        // On macOS with concurrent child launches, the kernel can still
-        // accept a connection briefly after drop. Establish that the socket
-        // is stale independently, then exercise the real handoff only once.
-        let mut probe = UnixStream::connect(&path);
-        for _ in 0..25 {
-            if probe.is_err() {
-                break;
-            }
-            drop(probe);
-            std::thread::sleep(std::time::Duration::from_millis(4));
-            probe = UnixStream::connect(&path);
-        }
-        assert_eq!(probe.unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
-        assert!(try_notify(&path, &executable).is_err());
-        assert!(!notify(&identifier, ["sage-shell"].into_iter()));
-        assert!(path.exists(), "the plugin owns stale socket cleanup");
-        std::fs::remove_file(path).unwrap();
+
+        drop(guard);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

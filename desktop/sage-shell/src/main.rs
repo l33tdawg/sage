@@ -162,11 +162,19 @@ fn allows_existing_attachment_exit_code(code: Option<i32>) -> bool {
 }
 
 fn main() {
-    let context = tauri::generate_context!();
+    let initial_route = route_from_args(std::env::args());
     #[cfg(target_os = "macos")]
-    if reopen::notify(&context.config().identifier, std::env::args_os()) {
+    let macos_home = resolve_sage_home(std::env::var_os("SAGE_HOME").map(PathBuf::from), || {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+    });
+    #[cfg(target_os = "macos")]
+    if reopen::try_handoff(&macos_home, initial_route.as_deref()) {
         return;
     }
+
+    let context = tauri::generate_context!();
 
     // On Mac, native Help covers WebKit's initial document. Wait for the
     // supervisor to request a specific recovery state or a pinned dashboard.
@@ -176,29 +184,27 @@ fn main() {
         recovery_view: Some(RecoveryView::Starting),
         ..ShellSession::default()
     }));
-    if let Some(route) = route_from_args(std::env::args()) {
+    if let Some(route) = initial_route {
         enqueue_route(&session, route);
     }
 
-    let single_session = Arc::clone(&session);
     let (menu_tx, menu_rx) = mpsc::channel();
-    let builder = tauri::Builder::default()
-        .manage(ShellMenuState {
-            sender: Mutex::new(menu_tx),
-        })
-        .plugin(tauri_plugin_single_instance::init(
+    let builder = tauri::Builder::default().manage(ShellMenuState {
+        sender: Mutex::new(menu_tx),
+    });
+    #[cfg(not(target_os = "macos"))]
+    let builder = {
+        let single_session = Arc::clone(&session);
+        builder.plugin(tauri_plugin_single_instance::init(
             move |app, args, _cwd| {
-                #[cfg(target_os = "macos")]
-                if reopen::empty_probe(&args, &_cwd) {
-                    return;
-                }
                 if let Some(route) = route_from_args(args) {
                     enqueue_route(&single_session, route);
                 }
                 focus_main_window(app);
             },
         ))
-        .plugin(tauri_plugin_deep_link::init());
+    };
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(target_os = "macos")]
     let builder = builder
         // Tauri builds the default menu before the single-instance plugin runs.
@@ -209,6 +215,35 @@ fn main() {
         .setup({
             let session = Arc::clone(&session);
             move |app| {
+                #[cfg(target_os = "macos")]
+                {
+                    let reopen_session = Arc::clone(&session);
+                    let reopen_handle = app.handle().clone();
+                    match reopen::acquire_and_listen(&macos_home, move |route| {
+                        if let Some(route) = route.filter(|r| valid_route(r)) {
+                            enqueue_route(&reopen_session, route);
+                        }
+                        focus_main_window(&reopen_handle);
+                    }) {
+                        Ok(Some(guard)) => {
+                            app.manage(guard);
+                        }
+                        Ok(None) => {
+                            // Another primary won the race between try_handoff and flock.
+                            let _ = reopen::try_handoff(
+                                &macos_home,
+                                route_from_args(std::env::args()).as_deref(),
+                            );
+                            app.handle().exit(0);
+                            return Ok(());
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "SAGE shell: private single-instance listener unavailable: {error}"
+                            );
+                        }
+                    }
+                }
                 // SSCP negotiation and daemon launch are control-plane work. Keep
                 // them independent of WebView construction: on Windows the
                 // renderer can transiently stall during initialization, but that
@@ -1652,8 +1687,28 @@ where
         .find_map(|arg| parse_deep_link(arg.as_ref()))
 }
 
+fn allowed_external_host(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "github.com"
+            | "l33tdawg.github.io"
+            | "sageprotocol.ai"
+            | "sage.foundation"
+            | "platform.openai.com"
+            | "developers.openai.com"
+            | "chatgpt.com"
+            | "dash.cloudflare.com"
+    ) || host.ends_with(".sageprotocol.ai")
+        || host.ends_with(".sage.foundation")
+}
+
 fn safe_external_url(url: &Url) -> bool {
-    url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(allowed_external_host)
 }
 
 fn external_url_allowed(url: &Url, session: &SharedSession) -> bool {
@@ -2062,11 +2117,32 @@ mod tests {
         assert!(safe_external_url(
             &Url::parse("https://sage.foundation/docs").unwrap()
         ));
+        assert!(safe_external_url(
+            &Url::parse("https://github.com/l33tdawg/sage").unwrap()
+        ));
+        assert!(safe_external_url(
+            &Url::parse("https://l33tdawg.github.io/sage/").unwrap()
+        ));
+        assert!(safe_external_url(
+            &Url::parse("https://dash.cloudflare.com/sign-up").unwrap()
+        ));
+        assert!(safe_external_url(
+            &Url::parse("https://chatgpt.com/#settings/Connectors").unwrap()
+        ));
         assert!(!safe_external_url(
             &Url::parse("http://sage.foundation/docs").unwrap()
         ));
         assert!(!safe_external_url(
             &Url::parse("https://user@sage.foundation/docs").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://evil.example/exfil").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://github.com.evil.example/").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://github.com:8443/l33tdawg/sage").unwrap()
         ));
     }
 
