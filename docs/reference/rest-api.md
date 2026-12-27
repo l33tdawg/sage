@@ -2533,13 +2533,23 @@ Federated
 resolution is limited to the finite authenticated contact projection disclosed
 by active peers. A qualified handle never falls through to a similarly named
 local target. Unknown, stale, paused, unavailable, non-accepting, ambiguous, or
-temporarily incomplete resolution fails explicitly. An exact `agent@chain`
-address may resolve while that one peer is genuinely offline from a previous
-encrypted legacy-status snapshot, but only when its cache still matches the
-complete active JOIN, CA, operator, policy-epoch, and policy-revision binding.
-Targeted lookup results are live-only. Friendly handles and bare labels always
-require a live, complete peer scan. TLS/certificate/authentication, HTTP,
-identity, malformed response, and binding failures never use the cache
+temporarily incomplete resolution fails explicitly.
+
+An exact `agent@chain` address can use a contact previously verified for
+the same sender while the agreement and policy binding remain valid. A
+successful named directory lookup can save that contact before an outage.
+An address alone does not establish permission. If the lookup returns 503,
+repeat the lookup when the peer is online. Friendly handles and bare names
+still require a live, complete peer scan
+(`availableFederationConnectionForCaller`, `api/rest/federation_handler.go:1186`;
+`knownRemoteMessageTarget`, `internal/federation/pipe_targets.go:523`;
+`ResolveRemoteLinkedPipeTargetForCaller`, `internal/federation/v23_linked_messaging.go:1146`).
+
+A previous encrypted legacy-status snapshot can also resolve an exact
+address when that peer is offline, but only if its cache still matches the
+active JOIN, CA, operator, policy epoch and policy revision. TLS, certificate,
+authentication, HTTP, identity, malformed response and binding failures never
+use this fallback
 (`internal/federation/client.go:47-67,154-160`;
 `internal/federation/pipe_targets.go:87-167,169-295`;
 `internal/store/federated_pipe_contacts.go:49-195`).
@@ -2552,8 +2562,8 @@ is not evidence that the receiving peer needs an update
 (`internal/federation/pipe_targets.go`, `resolveRemotePipeTarget`;
 `api/rest/pipe_handler.go`, `writeRemotePipeTargetError`).
 
-Any legacy cached result is only a local queue-routing hint. Immediately before every
-delivery attempt, the durable outbox performs a fresh authenticated live
+Both saved contacts and legacy snapshots are for local queueing only.
+Before each delivery attempt, the durable outbox performs a fresh authenticated
 resolution and requires the exact policy epoch, agreement, contact ID, contact
 revision, agent, and chain to match. No intent or payload leaves this SAGE from
 the cached snapshot alone (`internal/federation/pipe_outbox.go:585-641`).
@@ -3135,9 +3145,9 @@ An exact keyed replay returns the original `msg-*` row with
 `idempotent_replay:true`, does not advance the durable sequence, and does not
 publish a second wake.
 For a remote send, `pending` means durably queued for delivery; it does not claim
-that the peer or agent has already received the work. Consequently, an exact
-address resolved from a bounded legacy-status offline cache can be accepted
-locally while the peer is down. Delivery waits for that peer to return and pass
+that the peer or agent has already received the work. An exact address
+verified for this caller or resolved from a matching legacy snapshot can be
+accepted locally during an outage. Delivery waits for the peer to return and pass
 the fresh live authorization preflight above.
 
 **Size caps → HTTP 413.** `payload` is capped at 256 KiB and `intent` at 8 KiB (`MaxPipeContentBytes`/`MaxPipeIntentBytes`, `internal/store/store.go:864-866`). The REST handler fast-fails an over-cap request with **413** before the store write; the store enforces the same caps at the `InsertPipeline` chokepoint (`internal/store/sqlite.go:6854` declaration, `:6856` payload, `:6859` intent) as defense in depth, mapping `ErrPipePayloadTooLarge`/`ErrPipeIntentTooLarge` (`store.go:891-893`) to 413.

@@ -1139,7 +1139,18 @@ persisted: MCP signs and queues only the resolved agent ID and chain. Mutable
 display-name renames therefore do not alter an agent's registered-name or exact
 `agent_id@chain` address.
 
-**REST:** `POST /v1/messages`.
+To prepare for an outage, use `sage_find_agent` as the sending agent while
+the peer is online. Keep the exact `to` address from the matching result.
+SAGE can queue a message for a known contact while the peer is offline. Typing an
+address alone does not verify a new contact. If lookup is incomplete, repeat
+the lookup when the peer is online and reuse the original idempotency key
+for the same send. Queued work still requires a live authorization check
+before delivery (`availableFederationConnectionForCaller`, `api/rest/federation_handler.go:1186`;
+`knownRemoteMessageTarget`, `internal/federation/pipe_targets.go:523`).
+
+**REST:** `POST /v1/pipe/resolve` first, then `POST /v1/messages` for a
+local recipient or `POST /v1/pipe/send` for a federated recipient
+(`toolMessageSend`, `internal/mcp/tools.go:5424`).
 
 ---
 
@@ -1665,24 +1676,24 @@ that is unknown, stale, ambiguous, paused, unavailable, or not accepting fails
 without falling through to local name resolution (`internal/mcp/tools.go`,
 `Server.toolPipe`; `api/rest/pipe_handler.go`, pipe-resolution handlers).
 
-An exact `agent@chain` address can still be resolved and durably queued while
-that one peer is genuinely offline only from a previous authenticated,
-encrypted legacy-status contact snapshot bound to the unchanged
-JOIN/CA/operator/policy generation. Targeted lookup, friendly handles, and
-bare names remain live-only. A cached route is not transmit authority: the
+While a peer is offline, SAGE can queue work for an exact `agent@chain`
+address using the sender's saved contact if the agreement and policy
+binding remain valid. A matching encrypted legacy contact snapshot can also support an
+exact address during an outage. Friendly handles and bare names require
+a live lookup. A saved contact cannot authorize transmission: the
 outbox performs a fresh authenticated contact and policy match before payload
 bytes can leave the node
 (`internal/federation/client.go:47-67`;
-`internal/federation/pipe_targets.go:87-295`;
-`internal/federation/pipe_outbox.go:171-220`).
+`resolveRemotePipeTarget`, `internal/federation/pipe_targets.go:636`;
+`buildPipelineEvent`, `internal/federation/pipe_outbox.go:616`).
 
 **Returns:**
 - `pipe_id`, `status`, `expires_at`, `destination_chain_id`, and `message`.
 - Local acceptance says **Sent**. Federated acceptance says **Queued** because
   durable local enqueue is not a delivery receipt (`internal/mcp/tools.go`,
   `Server.toolPipe`).
-- If the remote node is offline, use its exact `agent@chain` address. A friendly
-  handle deliberately cannot resolve from cached display metadata.
+- If an exact address fails while the peer is offline, use `sage_find_agent`
+  as the sender once the peer reconnects. Check the match before retrying.
 
 The legacy pipe workflow status is not a receipt. v11.17's canonical same-node
 Messages surface provides exact sender-queryable delivery/read evidence through

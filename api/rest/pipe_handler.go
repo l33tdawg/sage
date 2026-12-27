@@ -1097,7 +1097,7 @@ func (s *Server) writeRemotePipeTargetError(w http.ResponseWriter, err error) {
 	case errors.Is(err, federation.ErrRemotePipePeerUnsupported):
 		writeProblem(w, http.StatusNotImplemented, "Peer update required", "The receiving SAGE does not support federated pipeline delivery.")
 	case errors.Is(err, federation.ErrRemotePipeResolutionIncomplete):
-		writeProblem(w, http.StatusServiceUnavailable, "Federated agent lookup incomplete", "One or more trusted SAGE peers could not be checked. Use the exact agent@chain address or try again.")
+		writeProblem(w, http.StatusServiceUnavailable, "Federated agent lookup incomplete", "Use an agent@chain address this sender verified earlier, or run sage_find_agent when the peer is online and retry.")
 	default:
 		writeProblem(w, http.StatusBadGateway, "Federated agent lookup failed", "The target could not be verified against the active federation connection.")
 	}
