@@ -1,4 +1,5 @@
 import { api, mcp, openMap } from "./explorer-live-flow.mjs";
+import { assertReviewerGroupPolicy } from "./explorer-live-checks.mjs";
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { join } from "node:path";
@@ -72,26 +73,11 @@ export async function exerciseBoardUpgrade(
     return notice.notification_id;
   };
   const notice = await checkMember(older);
-  // A failed pickup alone can't distinguish a read-only member from a lost
-  // identity. Compare the persisted policy and the exact group separately.
-  const stockReview = async () => {
-    const { agents, groups } = await access();
-    const member = agents.find((a) => a.agent_id === reviewer);
-    const group = groups.find((g) => g.group_id === "stock-review");
-    assert.equal(member?.role, "member");
-    assert.equal(member.home_domain, "review-home");
-    assert.equal(member.needs_approval, false);
-    assert.equal(group?.member_authority, "read");
-    assert.deepEqual(group.members, [completed.assignee, reviewer].sort());
-    return {
-      clearance: member.clearance,
-      capabilities: member.capabilities,
-      profile: member.profile,
-      enrollment: member.enrollment_revision,
-      role: member.role_revision,
-      group: group.revision,
-    };
-  };
+  const stockReview = async () =>
+    assertReviewerGroupPolicy(await access(), {
+      reviewer,
+      assignee: completed.assignee,
+    });
   const policy = await stockReview();
   assert.ok(notice);
   console.log(

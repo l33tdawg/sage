@@ -18,6 +18,12 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { exercise } from "./explorer-live-flow.mjs";
+import {
+  EXPECTED_APP_VERSION,
+  assertBackupManifest,
+  assertRestoredApplication,
+  checkWarmAppVersion,
+} from "./explorer-live-checks.mjs";
 import { chromium } from "@playwright/test";
 const sdk = process.argv[3] === "--message-sdk";
 const mixed = process.argv[3] === "--mixed";
@@ -60,7 +66,7 @@ if (
 const binary = resolve(process.argv[2]);
 // A newer consensus version is a failed v11 -> v12 rehearsal, not a newer
 // daemon successfully warming up. Check every launch, including restarts.
-const expectedAppVersion = 30;
+const expectedAppVersion = EXPECTED_APP_VERSION;
 const root = mkdtempSync(join(tmpdir(), "sage-live-"));
 const nodes = [];
 let browser;
@@ -136,19 +142,12 @@ async function recover(n, backupBinary = binary) {
     const manifest = JSON.parse(
       await readFile(archive + ".manifest.json", "utf8"),
     );
-    assert.equal(manifest.kind, "sage-complete-stopped-node-backup-v1");
-    assert.equal(manifest.sage_home, n.home);
-    assert.equal(manifest.data_dir_nested, true);
-    // A clean macOS shutdown must report the fresh genesis version even
-    // when this node has never applied a single upgrade.
-    // v11.26.1 omits the version for a fresh genesis without upgrade votes.
-    // Check the live version on both sides of the restore in either case.
-    if (backupBinary === binary || manifest.app_version !== undefined)
-      assert.equal(manifest.app_version, version);
-    persistedHeight = manifest.persisted_height;
-    assert.ok(
-      Number.isSafeInteger(persistedHeight) && persistedHeight >= Number(height),
-    );
+    persistedHeight = assertBackupManifest(manifest, {
+      home: n.home,
+      expectedVersion: version,
+      preBackupHeight: height,
+      requireVersion: backupBinary === binary,
+    });
     await rename(n.home, join(root, n.name + "-original"));
     await cli(["restore", "--from", archive]);
   });
@@ -158,11 +157,10 @@ async function recover(n, backupBinary = binary) {
   const info = await (
     await fetch(n.rpc + "/abci_info", { signal: AbortSignal.timeout(5000) })
   ).json();
-  assert.equal(Number(info.result.response.app_version), version);
-  assert.ok(
-    Number(info.result.response.last_block_height) >= persistedHeight,
-    "Restored application must replay through the stopped backup height",
-  );
+  assertRestoredApplication(info, {
+    expectedVersion: version,
+    persistedHeight,
+  });
   console.log("Recovered full archive and matched the pre-backup block");
 }
 async function openPage(n) {
@@ -257,15 +255,14 @@ async function warm(n) {
     })
       .then((r) => r.json())
       .catch(() => null);
-    const version = Number(data?.result?.response?.app_version || 0);
+    const rawVersion = data?.result?.response?.app_version;
+    const version = Number(rawVersion || 0);
     if (last !== version) {
       console.log(n.name, "app version", version);
       last = version;
     }
-    if (version > expectedAppVersion)
-      throw Error(`${n.name} unexpectedly advanced to app-v${version}`);
     if (
-      version === expectedAppVersion &&
+      checkWarmAppVersion(n.name, rawVersion, expectedAppVersion) &&
       (await fetch(n.origin + "/health", { signal: AbortSignal.timeout(2000) })
         .then((r) => r.ok)
         .catch(() => false))
