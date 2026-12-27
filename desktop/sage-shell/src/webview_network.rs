@@ -37,15 +37,13 @@ pub(super) const CONTENT_RULE_ACTIVE_LOG_MARKER: &str =
 const CONTENT_RULE_LIST: &str = r#"[
   {
     "trigger": {
-      "url-filter": "^https?://",
-      "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
+      "url-filter": "^https?://"
     },
     "action": {"type": "block"}
   },
   {
     "trigger": {
-      "url-filter": "^wss?://",
-      "resource-type": ["websocket", "raw", "fetch"]
+      "url-filter": "^wss?://"
     },
     "action": {"type": "block"}
   },
@@ -365,8 +363,10 @@ mod tests {
         assert_eq!(rules.len(), 9);
         assert_eq!(rules[0]["action"]["type"], "block");
         assert_eq!(rules[0]["trigger"]["url-filter"], "^https?://");
+        assert!(rules[0]["trigger"].get("resource-type").is_none());
         assert_eq!(rules[1]["action"]["type"], "block");
         assert_eq!(rules[1]["trigger"]["url-filter"], "^wss?://");
+        assert!(rules[1]["trigger"].get("resource-type").is_none());
         let ignored: Vec<&str> = rules
             .iter()
             .filter(|rule| rule["action"]["type"] == "ignore-previous-rules")

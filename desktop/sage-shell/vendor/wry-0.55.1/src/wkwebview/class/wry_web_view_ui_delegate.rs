@@ -132,8 +132,8 @@ define_class!(
       _capture_type: WKMediaCaptureType,
       decision_handler: &Block<dyn Fn(WKPermissionDecision)>,
     ) {
-      //https://developer.apple.com/documentation/webkit/wkpermissiondecision?language=objc
-      (*decision_handler).call((WKPermissionDecision::Grant,));
+      // Prompt rather than auto-granting camera/microphone access silently.
+      (*decision_handler).call((WKPermissionDecision::Prompt,));
     }
 
     #[cfg(target_os = "macos")]

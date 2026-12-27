@@ -76,6 +76,23 @@ pub(super) fn handle(session: &SharedSession, event: DownloadEvent<'_>) -> bool 
         }
         DownloadEvent::Finished {
             url,
+            path: Some(dest),
+            success: true,
+        } if generation(session, &url).is_some() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = dest.symlink_metadata()
+                    && !meta.file_type().is_symlink()
+                    && meta.is_file()
+                {
+                    let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o600));
+                }
+            }
+            true
+        }
+        DownloadEvent::Finished {
+            url,
             success: false,
             ..
         } if generation(session, &url).is_some() => {

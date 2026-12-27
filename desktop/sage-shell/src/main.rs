@@ -913,17 +913,28 @@ fn coordinate_full_backup<T>(
     Ok((backup, relaunch_result))
 }
 
+fn scrub_sage_env(cmd: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_str()
+            .is_some_and(|name| name.to_ascii_uppercase().starts_with("SAGE_"))
+        {
+            cmd.env_remove(&key);
+        }
+    }
+}
+
 fn run_full_backup_command<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     sage_home: &Path,
     destination: &Path,
 ) -> Result<(), String> {
     let daemon = bundled_daemon_path(app)?;
-    let output = Command::new(&daemon)
+    let mut cmd = Command::new(&daemon);
+    scrub_sage_env(&mut cmd);
+    let output = cmd
         .args(["backup", "--full", "--out"])
         .arg(destination)
-        .env_remove("SAGE_PASSPHRASE")
-        .env_remove("SAGE_EMBEDDING_API_KEY")
         .env("SAGE_HOME", sage_home)
         .output()
         .map_err(|error| format!("run full backup command: {error}"))?;
@@ -1040,11 +1051,11 @@ fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result
     {
         return Ok(false);
     }
-    let output = Command::new(daemon)
+    let mut cmd = Command::new(daemon);
+    scrub_sage_env(&mut cmd);
+    let output = cmd
         .args(["models", "provision-offline", "--dir"])
         .arg(&pack_dir)
-        .env_remove("SAGE_PASSPHRASE")
-        .env_remove("SAGE_EMBEDDING_API_KEY")
         .env("SAGE_HOME", sage_home)
         .output()
         .map_err(|error| format!("run bundled offline model pack command: {error}"))?;
@@ -1057,12 +1068,27 @@ fn provision_offline_pack_with_daemon(daemon: &Path, sage_home: &Path) -> Result
     }
     std::fs::create_dir_all(sage_home)
         .map_err(|error| format!("create SAGE home for pack marker: {error}"))?;
+    let nonce = getrandom::u64().unwrap_or(0);
     let temporary = sage_home.join(format!(
-        ".offline-pack.installed.{}.tmp",
+        ".offline-pack.installed.{}.{nonce:016x}.tmp",
         std::process::id()
     ));
-    std::fs::write(&temporary, fingerprint.as_bytes())
-        .map_err(|error| format!("write offline pack marker: {error}"))?;
+    let mut temp_options = OpenOptions::new();
+    temp_options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        temp_options.mode(0o600);
+    }
+    let mut temp_file = temp_options
+        .open(&temporary)
+        .map_err(|error| format!("create offline pack marker: {error}"))?;
+    if let Err(error) = temp_file.write_all(fingerprint.as_bytes()) {
+        drop(temp_file);
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("write offline pack marker: {error}"));
+    }
+    drop(temp_file);
     if let Err(error) = std::fs::rename(&temporary, &marker) {
         let _ = std::fs::remove_file(&temporary);
         return Err(format!("install offline pack marker: {error}"));
@@ -1350,15 +1376,28 @@ fn open_launch_log(sage_home: &std::path::Path) -> Result<File, String> {
     std::fs::create_dir_all(&log_dir)
         .map_err(|error| format!("create SAGE log directory: {error}"))?;
 
+    let log_path = log_dir.join("sage.log");
+    if let Ok(meta) = log_dir.symlink_metadata()
+        && meta.file_type().is_symlink()
+    {
+        return Err("refusing symlinked SAGE log directory".into());
+    }
+    if let Ok(meta) = log_path.symlink_metadata()
+        && meta.file_type().is_symlink()
+    {
+        return Err("refusing symlinked SAGE launch log".into());
+    }
     let mut options = OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
+        #[cfg(target_os = "macos")]
+        options.custom_flags(libc::O_NOFOLLOW);
     }
     options
-        .open(log_dir.join("sage.log"))
+        .open(log_path)
         .map_err(|error| format!("open SAGE launch log: {error}"))
 }
 
@@ -1726,12 +1765,16 @@ fn external_url_allowed(url: &Url, session: &SharedSession) -> bool {
 
 #[cfg(target_os = "macos")]
 fn open_external(url: &str) {
-    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    scrub_sage_env(&mut cmd);
+    let _ = cmd.arg("--").arg(url).spawn();
 }
 
 #[cfg(target_os = "linux")]
 fn open_external(url: &str) {
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    let mut cmd = std::process::Command::new("xdg-open");
+    scrub_sage_env(&mut cmd);
+    let _ = cmd.arg("--").arg(url).spawn();
 }
 
 #[cfg(windows)]
