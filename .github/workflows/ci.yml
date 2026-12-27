@@ -231,7 +231,9 @@ jobs:
       - name: Install Chromium for serverless fixtures
         run: npx playwright install --with-deps chromium
       - name: Federation browser fixtures (no running node)
-        run: npm run test:e2e:fixtures
+        # Most cases share one spec file. Split its isolated browser contexts
+        # across two workers so the full suite fits the existing job timeout.
+        run: npm run test:e2e:fixtures -- --fully-parallel --workers=2
 
   benchmark-protocol:
     name: Benchmark Protocol (offline)
