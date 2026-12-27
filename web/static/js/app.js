@@ -6792,8 +6792,59 @@ function rerankerUnavailable(config, status) {
     return status.managed && !managedRerankerReady(status);
 }
 
+// Health reports configuration only. Keep mounted summaries in sync after a
+// confirmed edit without polling the whole store or probing the remote ranker.
+const rerankerChanges = new Set();
+let rerankerIssued = 0;
+let rerankerPublished = 0;
+function beginRerankerChange() {
+    // A confirmed Save or Stop may arrive after leaving Recall. Keep a
+    // valid result, but never overrule a later confirmation or a new boot.
+    const id = ++rerankerIssued;
+    const boot = updateBoot;
+    return ({ enabled, model }) => {
+        if (boot !== updateBoot || id <= rerankerPublished || typeof enabled !== 'boolean') return;
+        rerankerPublished = id;
+        const config = { enabled, model: enabled ? model : '' };
+        for (const notify of rerankerChanges) notify(config);
+    };
+}
+
+function useDashboardHealth() {
+    const [health, setHealth] = useState(null);
+    const change = useRef(null);
+    const issued = useRef(0);
+    const applied = useRef(0);
+    const withChange = data => data && ({
+        ...data, embedder: { ...data.embedder, reranker: change.current },
+    });
+    useLayoutEffect(() => {
+        const notify = config => {
+            change.current = config;
+            setHealth(withChange);
+        };
+        rerankerChanges.add(notify);
+        return () => rerankerChanges.delete(notify);
+    }, []);
+    // Register the read before starting it. A slow health reply can still
+    // supply other fields, but must never undo a newer read or local edit.
+    const beginRead = () => {
+        const id = ++issued.current;
+        const boot = updateBoot;
+        const previous = change.current;
+        return data => {
+            if (boot !== updateBoot || id < applied.current) return false;
+            applied.current = id;
+            setHealth(change.current === previous ? data : withChange(data));
+            return true;
+        };
+    };
+    return [health, beginRead];
+}
+
 function RerankerControl() {
     const [cfg, setCfg] = useState(null);
+    const [readFailed, setReadFailed] = useState(false);
     const [url, setUrl] = useState('');
     const [model, setModel] = useState('');
     const [busy, setBusy] = useState(false);
@@ -6815,10 +6866,10 @@ function RerankerControl() {
         // Keep the stop action for a known managed process, but never reuse a
         // successful probe if verification is currently unavailable.
         setSetup(previous => status || (previous?.managed ? { ...previous, running: false } : null));
-        if (!c) {
-            if (initial) setCfg({ enabled: false });
-            return;
-        }
+        // Never offer to replace a service whose settings we could not read.
+        const failed = typeof c?.enabled !== 'boolean';
+        setReadFailed(failed);
+        if (failed) return;
         setCfg(c);
         // A managed attempt must not erase a draft manual URL or model.
         if (!dirty.current) { setUrl(c.url || ''); setModel(c.model || ''); }
@@ -6844,12 +6895,12 @@ function RerankerControl() {
     useLayoutEffect(() => {
         // A refresh can replace the dialog opener. If focus fell back to
         // the page, announce the new state without landing on Stop.
-        if (!setupClosing.current) return;
+        if (busy || !setupClosing.current) return;
         setupClosing.current = false;
         if (document.activeElement === document.body) {
             (setupRef.current || toggleRef.current)?.focus();
         }
-    }, [cfg, setup]);
+    }, [cfg, setup, readFailed, busy]);
     useLayoutEffect(() => {
         if (busy || !stopFocus.current) return;
         // Disabling a focused control can send focus to the body. A successful
@@ -6862,6 +6913,7 @@ function RerankerControl() {
         target?.focus();
     }, [busy]);
     const doStopManaged = async () => {
+        const publishReranker = beginRerankerChange();
         const active = document.activeElement;
         stopFocus.current = active === toggleRef.current || active === stopRef.current ? active : null;
         revision.current++;
@@ -6871,6 +6923,7 @@ function RerankerControl() {
             if (stopped?.ok !== true) throw new Error(stopped?.error || 'Stop was not confirmed.');
             setCfg({ ...cfg, enabled: false });
             setSetup({ ...setup, managed: false, running: false });
+            publishReranker({ enabled: false });
             setMsg('Reranker off - sidecar stopped.');
         } catch (e) {
             setMsg('Could not stop: ' + (e.message || 'error'));
@@ -6880,15 +6933,26 @@ function RerankerControl() {
         }
     };
     const inputStyle = 'background:var(--bg-elev);border:1px solid var(--border);border-radius:4px;padding:6px 8px;color:var(--text);font-size:12px;width:100%;';
+    if (readFailed) return html`
+        <div key="unreadable-reranker">
+            <p role="alert" class="import-error">Could not read reranker settings. Check the connection and try again.</p>
+            <button ref=${setupRef} class="btn" disabled=${busy} onClick=${async () => {
+                setupClosing.current = true;
+                setBusy(true);
+                try { await reload(true); } finally { setBusy(false); }
+            }}>Retry reranker settings</button>
+        </div>`;
     if (!cfg) return html`<div class="settings-row"><span class="label">Reranker</span><span class="value" style="color:var(--text-muted)">Loading...</span></div>`;
     const save = async (enabled) => {
         bumpRender(n => n + 1); // guarantee a re-render so the toggle reflects cfg.enabled even when the URL guard bails
         if (enabled && !url.trim()) { setMsg('Enter a reranker URL first.'); return; }
+        const publishReranker = beginRerankerChange();
         revision.current++;
         setBusy(true); setMsg('');
         try {
             const next = await saveReranker({ enabled, url: url.trim(), model: model.trim() });
             dirty.current = false;
+            publishReranker(next);
             setCfg(next); setUrl(next.url || ''); setModel(next.model || ''); setMsg(enabled ? 'Reranker on.' : 'Reranker off.');
         } catch (e) { setMsg('Save failed: ' + (e.message || 'error')); }
         setBusy(false);
@@ -7022,6 +7086,12 @@ function RerankerSetupModal({ onClose, onDone }) {
         catch (e) { setErr(e.message || String(e)); return null; }
     };
 
+    const [publishReranker] = useState(beginRerankerChange);
+    const showRunning = status => {
+        publishReranker({ enabled: true, model: status.model_name });
+        setPhase('done');
+    };
+
     // A download/install detached from an earlier session may still be
     // running server-side (the server deliberately survives dropped clients).
     // Attach to it: poll status until it settles, then continue the flow.
@@ -7035,7 +7105,7 @@ function RerankerSetupModal({ onClose, onDone }) {
             if (!s) continue;
             setSt(s);
             if (!s.downloading && !s.installing) {
-                if (managedRerankerReady(s)) { setPhase('done'); return; }
+                if (managedRerankerReady(s)) { showRunning(s); return; }
                 setPhase('consent');
                 return;
             }
@@ -7047,7 +7117,7 @@ function RerankerSetupModal({ onClose, onDone }) {
             const s = await refresh();
             if (closed.current) return;
             if (!s || !s.available) { setPhase('unavailable'); return; }
-            if (managedRerankerReady(s)) { setPhase('done'); return; }
+            if (managedRerankerReady(s)) { showRunning(s); return; }
             if (s.downloading || s.installing) { attachToDetached(); return; }
             if (!s.binary_found && !s.install_supported) { setPhase('manual'); return; }
             setPhase('consent');
@@ -7110,7 +7180,7 @@ function RerankerSetupModal({ onClose, onDone }) {
                 return;
             }
             setStepState(p => ({ ...p, start: 'done' }));
-            setPhase('done');
+            showRunning(status);
             if (onDone) onDone();
         } catch (e) {
             if (closed.current) return;
@@ -7481,8 +7551,8 @@ function SignerFenceResolutionControls({ row, peerCount, onResolved }) {
 
 function SettingsPage({ onRunSetup, requestedTab }) {
     const [settingsTab, setSettingsTab] = useState('overview');
-    const [stats, setStats] = useState(null);
-    const [health, setHealth] = useState(null);
+    const [health, beginHealthRead] = useDashboardHealth();
+    const stats = health?.memories;
     const [showEmbedSetup, setShowEmbedSetup] = useState(false); // semantic-memory setup modal
     const [embStatus, setEmbStatus] = useState(null);            // GET /embeddings/status (need_reembed etc)
     const [embeddingSwitching, setEmbeddingSwitching] = useState(false);
@@ -7491,7 +7561,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
     useEffect(() => { refreshEmb(); }, [refreshEmb]);
     const [updateAvailable, setUpdateAvailable] = useState(false);
     useUpdateBootChange(({ health }) => {
-        setHealth(health);
+        beginHealthRead()(health);
         setUpdateAvailable(false);
     });
     const [mcpConfig, setMcpConfig] = useState(null);      // GET /v1/mcp-config - copy-paste block
@@ -7512,12 +7582,8 @@ function SettingsPage({ onRunSetup, requestedTab }) {
         let interval = null;
         const poll = () => {
             if (document.hidden) return;
-            const boot = updateBoot;
-            fetchHealth().then(h => {
-                if (boot !== updateBoot) return;
-                setHealth(h);
-                if (h?.memories) setStats(h.memories);
-            }).catch(() => {});
+            const accept = beginHealthRead();
+            fetchHealth().then(accept).catch(() => {});
         };
         const sync = () => {
             if (interval) { clearInterval(interval); interval = null; }
@@ -7678,7 +7744,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
     const connectedPeerCount = Math.max(Number(chain?.peers) || 0, peers.length);
 
     // Connection-exposure derived state for the System > Connection section.
-    // (The reranker control is self-contained in <RerankerControl/>.)
+    const reranker = health?.embedder?.reranker;
     const restAddr = health?.rest_addr || '';
     const restLocalOnly = restAddr.startsWith('127.0.0.1') || restAddr.startsWith('localhost') || restAddr.startsWith('[::1]');
     const restNetworkExposed = !!restAddr && !restLocalOnly;
@@ -7698,7 +7764,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
 
     return html`
         <div class="settings-page">
-            ${showEmbedSetup && html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); refreshEmb(); }} onDone=${() => { fetchHealth().then(setHealth).catch(() => {}); refreshEmb(); }} />`}
+            ${showEmbedSetup && html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); refreshEmb(); }} onDone=${() => { fetchHealth().then(beginHealthRead()).catch(() => {}); refreshEmb(); }} />`}
             <div class="settings-tabs">
                 ${tabs.map(t => html`
                     <button class="settings-tab ${settingsTab === t.id ? 'active' : ''}" aria-pressed=${settingsTab === t.id}
@@ -7771,7 +7837,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                                             <${SignerFenceResolutionControls}
                                                 row=${row}
                                                 peerCount=${connectedPeerCount}
-                                                onResolved=${() => fetchHealth().then(setHealth).catch(() => {})}
+                                                onResolved=${() => fetchHealth().then(beginHealthRead()).catch(() => {})}
                                             />
                                         </div>
                                     </div>
@@ -7802,7 +7868,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                                     <button class="btn btn-primary" style="padding:6px 14px;font-size:12px;" onClick=${() => setShowEmbedSetup(true)}>${embedderStatus.provider === 'hash' ? 'Turn on smart memory →' : embStatus.need_reembed > 0 ? 'Finish setup →' : embStatus.unreadable > 0 ? 'Review →' : 'Retry →'}</button>
                                 </div>
                             `}
-                            <div class="settings-row"><span class="label">${statusDot(!!(health?.embedder?.reranker?.enabled))} Reranker</span><span class="value" style="display:flex;align-items:center;gap:10px;color: ${health?.embedder?.reranker?.enabled ? 'var(--accent)' : 'var(--text-muted)'}">${health?.embedder?.reranker?.enabled ? (health.embedder.reranker.model || 'On') : 'Off'} <button class="btn" style="padding:4px 10px;font-size:11px;" onClick=${() => setSettingsTab('recall')}>Manage</button></span></div>
+                            <div class="settings-row"><span class="label">Reranker configuration</span><span class="value" style="display:flex;align-items:center;gap:10px;">${reranker?.enabled === true ? (reranker.model || 'Configured') : reranker?.enabled === false ? 'Off' : 'Unknown'} <button class="btn" style="padding:4px 10px;font-size:11px;" onClick=${() => setSettingsTab('recall')}>Manage</button></span></div>
                             <div class="settings-row"><span class="label">${statusDot(encrypted)} Synaptic Ledger Encryption</span>${encrypted
                                 ? html`<span class="value" style="color:var(--accent)">AES-256-GCM</span>`
                                 : html`<span style="display:flex;align-items:center;gap:8px;"><span class="value" style="color:var(--text-muted)">Off</span><button class="btn btn-primary" style="padding:4px 12px;font-size:12px;" title="Encrypt all memories at rest with a passphrase (Security tab)" onClick=${() => setSettingsTab('security')}>Enable →</button></span>`}</div>
@@ -8839,7 +8905,15 @@ function UptimeClock({ startedAt, paused }) {
 }
 
 function HealthBar({ paused }) {
-    const [health, setHealth] = useState(null);
+    const [health, beginHealthRead] = useDashboardHealth();
+    const [compact, setCompact] = useState(() => matchMedia('(max-width: 560px)').matches);
+    useEffect(() => {
+        const width = matchMedia('(max-width: 560px)');
+        const sync = () => setCompact(width.matches);
+        width.addEventListener('change', sync);
+        sync();
+        return () => width.removeEventListener('change', sync);
+    }, []);
     const [healthUnavailable, setHealthUnavailable] = useState(false);
     const startedAt = useRef(null);
 
@@ -8850,14 +8924,14 @@ function HealthBar({ paused }) {
     }, []);
 
     async function loadHealth() {
+        const accept = beginHealthRead();
         try {
             const data = await fetchHealth();
-            setHealth(data);
+            if (!accept(data)) return;
             setHealthUnavailable(false);
             startedAt.current = data.uptime ? performance.now() - parseUptimeSec(data.uptime) * 1000 : null;
         } catch (e) {
-            setHealth(null);
-            setHealthUnavailable(true);
+            if (accept(null)) setHealthUnavailable(true);
         }
     }
 
@@ -8876,7 +8950,7 @@ function HealthBar({ paused }) {
 
     const embedderStatus = describeEmbedder(health);
     const reranker = health?.embedder?.reranker;
-    const rerankerOn = !!reranker?.enabled;
+    const rerankerConfigured = reranker?.enabled === true;
     const totalMem = typeof health.memories?.total_memories === 'number'
         ? health.memories.total_memories
         : null;
@@ -8887,15 +8961,26 @@ function HealthBar({ paused }) {
     const canonicalOnly = health.memory_projection?.verified_only !== false;
 
     return html`
-        <div class="health-bar ${partialProjection ? 'health-bar-partial' : ''}">
+        <div class="health-bar ${partialProjection ? 'health-bar-partial' : ''}" role="region"
+            aria-label="Node status" tabindex=${compact ? 0 : undefined}
+            onKeyDown=${event => {
+                const bar = event.currentTarget;
+                if (!compact || event.target !== bar || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                if (event.key === 'ArrowLeft') bar.scrollLeft -= 48;
+                else if (event.key === 'ArrowRight') bar.scrollLeft += 48;
+                else if (event.key === 'Home') bar.scrollLeft = 0;
+                else if (event.key === 'End') bar.scrollLeft = bar.scrollWidth;
+                else return;
+                event.preventDefault();
+            }}>
             <div class="health-item" title="${embedderStatus.detail || ''}">
                 <div class="health-dot ${embedderStatus.online ? 'ok' : 'err'}"></div>
                 <span>${embedderStatus.label}</span>
             </div>
             <div class="health-sep"></div>
-            <div class="health-item" title="${rerankerOn ? `Enabled - ${reranker.model || 'cross-encoder reranker'}. Availability is verified when enabled.` : 'Reranker off'}">
-                <div class="health-dot ${rerankerOn ? 'configured' : 'muted'}"></div>
-                <span>Reranker ${rerankerOn ? 'on' : 'off'}</span>
+            <div class="health-item" title="${rerankerConfigured ? `Configured: ${reranker.model || 'cross-encoder reranker'}. Check availability in Settings → Recall.` : reranker?.enabled === false ? 'Reranker off' : 'Reranker configuration unknown'}">
+                <div class="health-dot ${rerankerConfigured ? 'configured' : 'muted'}"></div>
+                <span>Reranker ${rerankerConfigured ? 'configured' : reranker?.enabled === false ? 'off' : 'unknown'}</span>
             </div>
             <div class="health-sep"></div>
             <div class="health-item">
@@ -16548,7 +16633,7 @@ function PipelineView({ onStats }) {
 // "Agents" = this node's own agents; "Federation" = other nodes.
 // ============================================================================
 function OverviewPage({ sse }) {
-    const [health, setHealth] = useState(null);
+    const [health, beginHealthRead] = useDashboardHealth();
     const [stats, setStats] = useState(null);
     const [agents, setAgents] = useState([]);
     const [validators, setValidators] = useState(null);
@@ -16557,6 +16642,15 @@ function OverviewPage({ sse }) {
     const [blockRate, setBlockRate] = useState(null);
     const [showEmbedSetup, setShowEmbedSetup] = useState(false);  // engine CTAs: setup runs right here,
     const [showRerankSetup, setShowRerankSetup] = useState(false); // not buried three clicks into Settings
+    const embeddingsHeading = useRef(null);
+    const setupWasOpen = useRef(false);
+    useLayoutEffect(() => {
+        const open = showEmbedSetup || showRerankSetup;
+        // Success can remove the original setup button before the dialog closes.
+        if (setupWasOpen.current && !open && document.activeElement === document.body)
+            embeddingsHeading.current?.focus();
+        setupWasOpen.current = open;
+    }, [showEmbedSetup, showRerankSetup]);
     const [, setTick] = useState(0);
     const prevBlockRef = useRef(null);          // { height, timeMs } across polls
     const uptimeRef = useRef({ base: 0, at: 0 });
@@ -16569,13 +16663,13 @@ function OverviewPage({ sse }) {
     useEffect(() => {
         let alive = true;
         const load = async () => {
+            const accept = beginHealthRead();
             const [rHealth, rStats, rAgents, rValidators, rFed] = await Promise.allSettled([
                 fetchHealth(), fetchStats(), fetchAgents(), fetchValidators(), fedConnections(),
             ]);
             if (!alive) return;
-            if (rHealth.status === 'fulfilled' && rHealth.value) {
+            if (rHealth.status === 'fulfilled' && rHealth.value && accept(rHealth.value)) {
                 const hv = rHealth.value;
-                setHealth(hv);
                 uptimeRef.current = { base: parseUptimeSec(hv.uptime || ''), at: Date.now() };
                 const ch = hv.chain;
                 if (ch) {
@@ -16634,9 +16728,9 @@ function OverviewPage({ sse }) {
         <div class="chain-stat-value" style="color:var(--text-muted)">--</div>
         <div class="chain-stat-label" style="display:inline-flex;align-items:center;gap:4px;justify-content:center;">${label} <${HelpTip} text=${help} /></div>
     </div>`;
-    const sectionCard = (title, help, pillNode, stale, body) => html`<div class="settings-section">
+    const sectionCard = (title, help, pillNode, stale, body, headingRef) => html`<div class="settings-section">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-            <h2 style="font-size:14px;font-weight:600;margin:0;color:var(--text);">${title}</h2>
+            <h2 ref=${headingRef} tabindex=${headingRef ? -1 : undefined} style="font-size:14px;font-weight:600;margin:0;color:var(--text);">${title}</h2>
             <${HelpTip} text=${help} />
             <div style="flex:1"></div>
             ${stale ? html`<span style="font-size:10px;color:var(--text-muted);font-style:italic;margin-right:4px;">stale</span>` : ''}
@@ -16751,8 +16845,8 @@ function OverviewPage({ sse }) {
     // ---- section 5: embeddings ----
     const emb = describeEmbedder(health);
     const rr = health?.embedder?.reranker;
-    const rrOn = !!(rr && rr.enabled);
-    const rrText = rrOn ? `On - ${rr.model || 'reranker'}` : 'Off';
+    const rrOn = rr?.enabled === true;
+    const rrText = rrOn ? (rr.model || 'Configured') : rr?.enabled === false ? 'Off' : 'Unknown';
     // Distinguish a reduced-capability fallback (hash/none: no semantic search,
     // but the node itself is fine) from a genuinely broken embedder (a
     // configured provider that is offline). Only the latter is a node fault.
@@ -16766,7 +16860,7 @@ function OverviewPage({ sse }) {
         tile(emb.online ? 'Online' : 'Offline', 'Runtime state', { small: true, color: emb.online ? 'var(--success)' : 'var(--danger-text)' }),
         tile(health?.embedder?.model || '--', 'Model', { small: true }),
         tile(health?.embedder?.dimension || '--', 'Vector dimensions', { title: 'Embedding vector width.' }),
-        tile(rrText, 'Reranker', { small: true, color: rrOn ? 'var(--success)' : 'var(--text-muted)', title: (rr && rr.url) ? rr.url : 'Cross-encoder reranker over recall candidates.' }),
+        tile(rrText, 'Reranker configuration', { small: true, title: 'Check availability in Settings → Recall.' }),
     ];
 
     // ---- overall node banner (worst section wins) ----
@@ -16853,9 +16947,9 @@ function OverviewPage({ sse }) {
                         <span style="font-size:12px;color:var(--text-muted);">Optional local model. Compare relevance and latency before enabling it.</span>
                     `}
                 </div>
-            ` : ''}`)}
-        ${showEmbedSetup && html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); fetchHealth().then(setHealth).catch(() => {}); }} onDone=${() => fetchHealth().then(setHealth).catch(() => {})} />`}
-        ${showRerankSetup && html`<${RerankerSetupModal} onClose=${() => { setShowRerankSetup(false); fetchHealth().then(setHealth).catch(() => {}); }} onDone=${() => fetchHealth().then(setHealth).catch(() => {})} />`}
+            ` : ''}`, embeddingsHeading)}
+        ${showEmbedSetup && html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); fetchHealth().then(beginHealthRead()).catch(() => {}); }} onDone=${() => fetchHealth().then(beginHealthRead()).catch(() => {})} />`}
+        ${showRerankSetup && html`<${RerankerSetupModal} onClose=${() => { setShowRerankSetup(false); fetchHealth().then(beginHealthRead()).catch(() => {}); }} onDone=${() => fetchHealth().then(beginHealthRead()).catch(() => {})} />`}
     </div>`;
 }
 

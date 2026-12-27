@@ -1600,8 +1600,8 @@ test("resizing an active chooser cannot expose the replacement sidebar", async (
   expect(await sidebarAcceptsFocus(page)).toBe(true);
 });
 
-async function rerankerFixture(page, enabled = false) {
-  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
+async function rerankerFixture(page, enabled = false, health = null) {
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }), null, false, health);
   const status = {
     available: true, binary_found: true, engine_installed: true, model_ready: true,
     running: enabled, managed: enabled, model_name: "Local ranker", url: "http://127.0.0.1:8082",
@@ -1621,6 +1621,211 @@ async function rerankerFixture(page, enabled = false) {
   const row = page.locator(".settings-row").filter({ has: page.getByLabel("Enable reranker") });
   return { status, routes, dialog, row, button };
 }
+
+test("the compact health strip can be scrolled and exited from the keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 260 });
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }), null, false, {
+    embedder: { provider: "openai-compatible", online: true, reranker: { enabled: true } },
+  });
+  await page.getByRole("button", { name: "Large text" }).click();
+  const bar = page.locator(".health-bar");
+  await expect(bar).toContainText("Reranker configured");
+  expect(await bar.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+  await bar.locator("button").first().focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(bar).toBeFocused();
+  await bar.evaluate(node => node.scrollLeft = 0);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => bar.evaluate(node => node.scrollLeft)).toBeGreaterThan(0);
+  await page.keyboard.press("End");
+  expect(await bar.evaluate(node => node.scrollWidth - node.scrollLeft - node.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press("Home");
+  expect(await bar.evaluate(node => node.scrollLeft)).toBe(0);
+  await page.keyboard.press("Tab");
+  await expect(bar.locator("button").first()).toBeFocused();
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(bar).not.toHaveAttribute("tabindex", "0");
+});
+
+test("Overview returns keyboard focus to Embeddings after the setup shortcut disappears", async ({ page }) => {
+  const reranker = { enabled: false, model: "Local ranker" };
+  const health = { embedder: { provider: "ollama", online: true, reranker } };
+  await open(page, "#/overview", r => r.fulfill({ json: { done: true } }), null, false, health);
+  const url = "http://127.0.0.1:8082";
+  await page.route("**/reranker/setup/status", r => r.fulfill({ json: {
+    available: true, binary_found: true, model_ready: true, url, model_name: reranker.model,
+    running: reranker.enabled, managed: reranker.enabled,
+  } }));
+  await page.route("**/reranker/setup/start", r => {
+    reranker.enabled = true;
+    return r.fulfill({ json: { ok: true, url } });
+  });
+  const launch = page.getByRole("button", { name: /Set up the reranker/ });
+  await expect(launch).toBeVisible();
+  await launch.press("Enter");
+  await page.getByRole("button", { name: "Set it all up" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Done", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(launch).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Embeddings", exact: true })).toBeFocused();
+});
+
+test("an old stop reply cannot replace a newer setup after changing tabs", async ({ page }) => {
+  const { status, routes, row, button } = await rerankerFixture(page, true, {
+    embedder: { reranker: { enabled: true, model: "Local ranker" } },
+  });
+  const old = Promise.withResolvers();
+  routes.stop = r => {
+    status.managed = status.running = false;
+    old.resolve(r);
+  };
+  await button("Turn off & stop the sidecar").click();
+  const stopped = await old.promise;
+  await button("Overview").click();
+  await button("Recall").click();
+  await expect(row).toContainText("Off");
+  await button("Set up for me (recommended)").click();
+  routes.start = r => {
+    status.running = status.managed = true;
+    return r.fulfill({ json: { ok: true, url: status.url } });
+  };
+  await button("Set it all up").click();
+  await button("Done").click();
+  await expect(row).toContainText("On");
+  const reply = page.waitForResponse("**/reranker/setup/stop");
+  await stopped.fulfill({ json: { ok: true } });
+  await (await reply).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator(".health-bar")).toContainText("Reranker configured");
+  await button("Overview").click();
+  await expect(page.locator(".settings-row").filter({ has: button("Manage"), hasText: "Reranker" })).toContainText(status.model_name);
+});
+
+test("missing reranker settings never offer to replace a live service", async ({ page }) => {
+  const { row, button } = await rerankerFixture(page, true, {
+    embedder: { reranker: { enabled: true, model: "Local ranker" } },
+  });
+  await expect(row).toContainText("On");
+  await button("Overview").click();
+  await page.route("**/settings/reranker", r => r.fulfill({ status: 503 }), { times: 1 });
+  await button("Recall").click();
+  const retry = button("Retry reranker settings");
+  await expect(retry).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Could not read reranker settings");
+  await expect(button("Set up for me (recommended)")).toHaveCount(0);
+  await expect(button("Save & enable")).toHaveCount(0);
+  await retry.press("Enter");
+  await expect(row).toContainText("On");
+  await expect(row.getByLabel("Enable reranker")).toBeFocused();
+  await expect(button("Turn off & stop the sidecar")).toBeEnabled();
+});
+
+test("configured does not claim availability, and failed stops keep the existing configuration", async ({ page }) => {
+  const { status, routes, row, button } = await rerankerFixture(page, true, {
+    embedder: { reranker: { enabled: true, model: "Local ranker" } },
+  });
+  const bar = page.locator(".health-bar");
+  await expect(row).toContainText("On");
+  routes.stop = r => {
+    status.running = false;
+    return r.fulfill({ status: 502, json: { error: "Still stopping" } });
+  };
+  await button("Turn off & stop the sidecar").press("Enter");
+  await expect(row).toContainText("Unavailable");
+  await expect(bar).toContainText("Reranker configured");
+  await button("Overview").click();
+  const summary = page.locator(".settings-row").filter({ has: button("Manage"), hasText: "Reranker" });
+  await expect(summary).toContainText("Reranker configuration");
+  await expect(summary).toContainText(status.model_name);
+  await expect(summary.locator(".status-dot.active")).toHaveCount(0);
+});
+
+test("a missing configuration stays unknown until a manual setting is confirmed", async ({ page }) => {
+  const { button } = await rerankerFixture(page, false, { embedder: {} });
+  const bar = page.locator(".health-bar");
+  await expect(bar).toContainText("Reranker unknown");
+  const model = "Manual model";
+  const url = "http://localhost:18081";
+  await page.getByPlaceholder(/Reranker URL/).fill(url);
+  await page.getByPlaceholder(/Model \(default BAAI/).fill(model);
+  await page.route("**/settings/reranker", r => r.fulfill({ json: { enabled: true, url, model } }));
+  await button("Save & enable").click();
+  await expect(bar).toContainText("Reranker configured");
+  await expect(bar).not.toContainText(url);
+  await button("Overview").click();
+  await expect(page.locator(".settings-row").filter({ has: button("Manage"), hasText: "Reranker" })).toContainText(model);
+});
+
+test("late health reads preserve newer changes and let later polls supersede them", async ({ page }) => {
+  const health = (enabled, model, total) => ({
+    embedder: { reranker: { enabled, model } }, memories: { total_memories: total },
+  });
+  const { status, routes, row, button } = await rerankerFixture(page, false, health(false, "", 1));
+  const poll = async () => {
+    const pending = Promise.withResolvers();
+    await page.route("**/dashboard/health", r => pending.resolve(r), { times: 1 });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    return pending.promise;
+  };
+  const before = await poll();
+  await button("Set up for me (recommended)").click();
+  routes.start = r => {
+    status.running = status.managed = true;
+    return r.fulfill({ json: { ok: true, url: status.url } });
+  };
+  await button("Set it all up").click();
+  await button("Done").click();
+  await expect(row).toContainText("On");
+  await button("Overview").click();
+  const total = page.locator(".settings-row").filter({ hasText: "Total Memories" });
+  const config = page.locator(".settings-row").filter({ has: button("Manage"), hasText: "Reranker" });
+  await before.fulfill({ json: health(false, "", 12) });
+  await expect(total).toContainText("12");
+  await expect(config).toContainText(status.model_name);
+
+  const late = await poll();
+  const fresh = await poll();
+  await fresh.fulfill({ json: health(true, "New model", 34) });
+  await expect(config).toContainText("New model");
+  const reply = page.waitForResponse("**/dashboard/health");
+  await late.fulfill({ json: health(false, "", 23) });
+  await (await reply).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(total).toContainText("34");
+  await expect(config).toContainText("New model");
+});
+
+test("health summaries follow a confirmed local start and stop without waiting for a poll", async ({ page }) => {
+  const { status, routes, row, button } = await rerankerFixture(page, false, {
+    embedder: { reranker: { enabled: false } },
+  });
+  const bar = page.locator(".health-bar");
+  const overview = page.locator(".settings-row").filter({ has: button("Manage"), hasText: "Reranker" });
+  await expect(bar).toContainText("Reranker off");
+  await button("Set up for me (recommended)").click();
+  routes.start = r => {
+    status.running = status.managed = true;
+    return r.fulfill({ json: { ok: true, url: status.url } });
+  };
+  await button("Set it all up").click();
+  await expect(button("Done")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row).toContainText("On");
+  await expect(bar).toContainText("Reranker configured");
+  await button("Overview").click();
+  await expect(overview).toContainText(status.model_name);
+  await button("Recall").click();
+  routes.stop = r => {
+    status.running = status.managed = false;
+    return r.fulfill({ json: { ok: true } });
+  };
+  await button("Turn off & stop the sidecar").click();
+  await expect(row).toContainText("Off");
+  await expect(bar).toContainText("Reranker off");
+  await button("Overview").click();
+  await expect(overview).toContainText("Off");
+  await expect(overview).not.toContainText(status.model_name);
+});
 
 // The translucent error background can make axe report "incomplete". Use
 // the browser's composited colors to check the small text on the actual dialog.

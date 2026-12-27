@@ -1814,7 +1814,7 @@ test('embedding cutover happens before migration and controls expose accessible 
     assert.match(appSource, /role="group" aria-label="Embedding provider"/);
     assert.match(appSource, /aria-pressed=\$\{embedderStatus\.provider === 'ollama'\}/);
     assert.match(appSource, /role="status" aria-live="polite"/);
-    assert.match(appSource, /Reranker \$\{rerankerOn \? 'on' : 'off'\}/);
+    assert.match(appSource, /Reranker \$\{rerankerConfigured \? 'configured' : reranker\?\.enabled === false \? 'off' : 'unknown'\}/);
 });
 
 test('contextual help escapes clipped rows and stays inside a narrow viewport', () => {
