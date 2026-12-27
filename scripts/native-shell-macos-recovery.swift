@@ -1,5 +1,5 @@
 // Passive observer for a disposable installed shell. The parent owns launch,
-// loss, timing and cleanup. AX availability across a display refresh is not
+// loss and cleanup. AX availability across a display refresh is not
 // proof of compositor presentation. Never prompt, activate or move focus.
 import AppKit
 import ApplicationServices
@@ -155,7 +155,8 @@ final class Refresh: NSObject {
 }
 
 @discardableResult
-func observe(_ state: State, pid: pid_t, expected: URL, owner: NSRunningApplication? = nil) -> NSRunningApplication {
+func observe(_ state: State, pid: pid_t, expected: URL, owner: NSRunningApplication? = nil,
+             timestamp: Bool = false) -> NSRunningApplication {
     // Bound even a stalled synchronous AX call. This deadline runs only after
     // the corresponding command; waiting for loss is outside both samples.
     let watchdog = DispatchWorkItem { fail("Missing " + state.rawValue + " accessibility evidence") }
@@ -190,7 +191,7 @@ func observe(_ state: State, pid: pid_t, expected: URL, owner: NSRunningApplicat
             link.invalidate()
             if let second = sample(state, root: root, app: app),
                CFEqual(first.window, second.window), first.screen == second.screen, !app.isTerminated {
-                emit(state.rawValue)
+                emit(timestamp ? "\(state.rawValue) \(DispatchTime.now().uptimeNanoseconds)" : state.rawValue)
                 return app
             }
         }
@@ -200,16 +201,24 @@ func observe(_ state: State, pid: pid_t, expected: URL, owner: NSRunningApplicat
 }
 
 let args = CommandLine.arguments
-guard args.count == 2, args[1].hasPrefix("/") else { fail("Expected an absolute shell path") }
+let firstInstall = args.count == 3 && args[2] == "--first-install"
+guard args.count == 2 || firstInstall, args[1].hasPrefix("/") else { fail("Expected an absolute shell path") }
 let expected = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath()
 guard expected.path.range(of: #"/sage-native-shell-macos-runtime\.[^/]+/Applications/[^/]+\.app/Contents/MacOS/sage-shell$"#,
                           options: .regularExpression) != nil,
       FileManager.default.isExecutableFile(atPath: expected.path) else { fail("Expected a temporary installed shell") }
 guard AXIsProcessTrusted() else { fail("Accessibility inspection unavailable") }
-emit("ready")
+// First install stays owned by the lifecycle harness. Start before releasing
+// its launch barrier; the interval includes the pipe handoff and spawn.
+if firstInstall {
+    emit("ready \(DispatchTime.now().uptimeNanoseconds)")
+} else {
+    emit("ready")
+}
 guard let command = readLine(), command.hasPrefix("watch "),
       let pid = pid_t(command.dropFirst(6)), pid > 0, command == "watch \(pid)" else { fail("Expected watch command") }
-let owner = observe(.starting, pid: pid, expected: expected)
+let owner = observe(.starting, pid: pid, expected: expected, timestamp: firstInstall)
+if firstInstall { exit(0) }
 for (command, state) in [("dashboard", State.dashboard), ("loss", .retrying), ("dashboard", .dashboard)] {
     guard readLine() == command else { fail("Unexpected recovery command") }
     observe(state, pid: pid, expected: expected, owner: owner)

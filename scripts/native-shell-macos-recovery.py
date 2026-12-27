@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import runpy
 import select
 import signal
 import subprocess
@@ -53,7 +54,7 @@ def require_idle_shell(executable):
 
 
 def daemon_members(group, executable):
-    # Only the exact copy launched in this shell's new private session.
+    # Require this UID, process group and exact disposable executable path.
     rows = subprocess.check_output(
         ["/bin/ps", "-axww", "-o", "pid=,ppid=,pgid=,uid=,stat=,comm="], text=True, errors="replace"
     )
@@ -66,6 +67,52 @@ def daemon_members(group, executable):
         if uid == os.getuid() and pgid == group:
             matches.append((pid, parent))
     return matches
+
+
+def abort_first_install(executable, shell_pid, observer_pid):
+    # The harness launched the first copy directly. Until SSCP is verified
+    # neither a socket nor the PIDs from an incomplete handshake are proof.
+    root = executable.parents[4]
+    validate_install(root, executable)
+    daemon = executable.parents[1] / "Resources/binaries/sage-gui"
+    require(daemon.resolve() == daemon, "Unexpected first-install daemon path")
+    owner = os.getppid()
+    group = os.getpgid(owner)
+    require(owner > 1 and group == os.getpgrp(), "Lost first-install harness")
+    # Stop the supervisor before scanning for its child. A stopped shell
+    # deliberately leaves the daemon alive, reparented to launchd.
+    paths = [executable, daemon]
+    if observer_pid:
+        paths.append(root / "recovery-ax")
+    for path in paths:
+        sent = set()
+        start = time.monotonic()
+        quiet = 0
+        while quiet < 3:
+            elapsed = time.monotonic() - start
+            require(elapsed < 20, "First-install child did not stop")
+            sig = signal.SIGTERM if elapsed < 15 else signal.SIGKILL
+            quiet += 1
+            for pid, parent in daemon_members(group, path):
+                if path == executable:
+                    if parent != owner or shell_pid not in (0, pid):
+                        continue
+                    shell_pid = pid
+                elif path == daemon:
+                    if not shell_pid or parent not in (shell_pid, 1):
+                        continue
+                elif (pid, parent) != (observer_pid, owner):
+                    continue
+                quiet = 0
+                if (pid, sig) in sent:
+                    continue
+                try:
+                    if (pid, parent) in daemon_members(group, path) and os.getpgid(pid) == group:
+                        os.kill(pid, sig)
+                        sent.add((pid, sig))
+                except ProcessLookupError:
+                    pass
+            time.sleep(0.1)
 
 
 def owned_peer(shell, daemon, home, version, timeout=60):
@@ -81,12 +128,18 @@ def send(observer, command):
     observer.stdin.write((command + "\n").encode())
 
 
+def uptime_ns():
+    # Match the first launch's DispatchTime.uptimeNanoseconds (mach_absolute_time).
+    # macOS Python 3.9's monotonic_ns() instead starts at process initialization.
+    return time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
+
+
 def observe(observer, expected):
     timeout = 50 if expected == "dashboard" else 12
     readable, _, _ = select.select([observer.stdout], [], [], timeout)
     require(readable and observer.stdout.readline(96) == (expected + "\n").encode(),
             f"Missing installed AX observation: {expected}")
-    return time.monotonic_ns()
+    return uptime_ns()
 
 
 def finish(process):
@@ -126,7 +179,7 @@ def stop_pair(shell, daemon):
 
 def measure(observer, executable, daemon, home, version):
     observe(observer, "ready")
-    launch_ns = time.monotonic_ns()
+    launch_ns = uptime_ns()
     shell = subprocess.Popen(
         [str(executable)], start_new_session=True, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -143,7 +196,7 @@ def measure(observer, executable, daemon, home, version):
         require(owned_peer(shell, daemon, home, version, 2) == original
                 and os.getpgid(pid) == shell.pid and observer.poll() is None,
                 "Lost ownership before interruption")
-        loss_ns = time.monotonic_ns()
+        loss_ns = uptime_ns()
         os.kill(pid, signal.SIGKILL)
         send(observer, "loss")
         retrying_ns = observe(observer, "retrying")
@@ -161,15 +214,19 @@ def measure(observer, executable, daemon, home, version):
         stop_pair(shell, daemon)
 
 
-def validate_isolation(home, executable):
-    root = home.parent
-    require(home.name == "r" and not home.exists() and home.resolve() == home and
-            re.fullmatch(r"sage-native-shell-macos-runtime\.[a-zA-Z0-9]{6}", root.name)
+def validate_install(root, executable):
+    require(root.resolve() == root and re.fullmatch(r"sage-native-shell-macos-runtime\.[a-zA-Z0-9]{6}", root.name)
             and root.stat().st_uid == os.getuid() and root.stat().st_mode & 0o777 == 0o700,
-            "Expected a fresh private recovery profile")
+            "Expected a private runtime root")
     require(executable.is_relative_to(root / "Applications") and
             re.fullmatch(r"[^/]+\.app/Contents/MacOS/sage-shell", str(executable.relative_to(root / "Applications")))
             and executable.resolve() == executable, "Expected the temporary installed shell")
+
+
+def validate_isolation(home, executable):
+    require(home.name == "r" and not home.exists() and home.resolve() == home,
+            "Expected a fresh private recovery profile")
+    validate_install(home.parent, executable)
     require(os.environ.get("SAGE_UI_DIR") == "" and os.environ.get("SAGE_NO_BROWSER") == "1",
             "Expected the isolated embedded UI")
     ports = set()
@@ -189,7 +246,13 @@ def identity(directory, executable, daemon, dmg, baseline):
     preflight = read("preflight")
     pair = read("runtime-pair")
     warm = read("warm-focus")
-    run_id = read("first-install")["status"]["instance_generation"]
+    install = read("first-install")
+    run_id = install["status"]["instance_generation"]
+    first = install.get("first_launch")
+    require(isinstance(first, dict) and set(first) == {"generation", "launch_ns", "starting_ns"} and
+            first["generation"] == run_id and type(first["launch_ns"]) is int and
+            type(first["starting_ns"]) is int and 0 < first["launch_ns"] < first["starting_ns"] < 2**64,
+            "Missing or invalid first-launch AX observation")
     host = dict(arch=os.uname().machine,
                 os_version=subprocess.check_output(["/usr/bin/sw_vers", "-productVersion"], text=True).strip(),
                 os_build=subprocess.check_output(["/usr/bin/sw_vers", "-buildVersion"], text=True).strip())
@@ -200,8 +263,8 @@ def identity(directory, executable, daemon, dmg, baseline):
     candidate = dict(**hashes, version=preflight["expected_version"], run_id=run_id)
     require(warm["schema"] == "dev.sage.native-shell.macos-warm-focus/v1" and
             all(warm[k] == v for k, v in candidate.items()), "Different warm-focus run")
-    return dict(schema="dev.sage.native-shell.macos-installed-recovery/v1",
-                **candidate, **host, baseline_machine=baseline)
+    return dict(schema="dev.sage.native-shell.macos-installed-recovery/v2",
+                **candidate, **host, baseline_machine=baseline, first_launch=first)
 
 
 def collect(executable, dmg, baseline):
@@ -227,15 +290,31 @@ def collect(executable, dmg, baseline):
     require(binding == identity(directory, executable, daemon, dmg, baseline), "Recovery inputs changed")
     require(binding["run_id"] not in (row["generation"], row["replacement_generation"]),
             "Reused first-install daemon")
+    require(binding["first_launch"]["starting_ns"] < row["launch_ns"],
+            "First launch did not precede reinstall")
     with output.open("x") as f:
         json.dump(dict(**binding, runs=[row]), f, sort_keys=True, indent=2)
         f.write("\n")
-    print("Installed recovery AX observations recorded; evaluate all budgets before qualification.")
+    # Retain the raw report on a miss, but don't let the lifecycle harness
+    # write a passing runtime result. Use the same limits as promotion.
+    gate = runpy.run_path(str(Path(__file__).with_name("evaluate-native-shell-macos-performance.py")))
+    expected = {k: v for k, v in binding.items() if k != "first_launch"}
+    first, paints, losses = gate["evaluate_recovery"](output, expected, {binding["run_id"]}, set())
+    print(f"Installed AX (ms): first launch {first}, after reinstall {paints[0]}, interruption {losses[0]}")
+    for metric, value in gate["recovery_budgets"](first, paints, losses).items():
+        if value > gate["BUDGETS"][metric]:
+            print(f"Installed recovery failed: {metric} exceeds {gate['BUDGETS'][metric]} ms", file=sys.stderr)
+            raise SystemExit(42)
 
 
 if __name__ == "__main__":
+    if sys.platform == "darwin" and len(sys.argv) == 5 and sys.argv[1] == "--abort-first-install":
+        abort_first_install(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+        sys.exit(0)
     if sys.platform == "darwin" and len(sys.argv) == 3 and sys.argv[1] == "--preflight":
-        require_idle_shell(Path(sys.argv[2]))
+        shell = Path(sys.argv[2])
+        validate_install(shell.parents[4], shell)
+        require_idle_shell(shell)
         sys.exit(0)
     if sys.platform != "darwin" or len(sys.argv) != 4:
         raise SystemExit("macOS only: expected installed test shell, DMG and baseline name")

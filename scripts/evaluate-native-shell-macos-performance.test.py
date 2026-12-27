@@ -160,10 +160,11 @@ class PerformanceQualificationTest(unittest.TestCase):
                     },
                 },
             )
+            first = 2**54 + index * 1_000_000_000_000 - 5_000_000_000
             write_json(
                 run_dir / "recovery.json",
                 {
-                    "schema": "dev.sage.native-shell.macos-installed-recovery/v1",
+                    "schema": "dev.sage.native-shell.macos-installed-recovery/v2",
                     "version": VERSION,
                     "shell_sha256": SHELL_SHA,
                     "daemon_sha256": DAEMON_SHA,
@@ -173,6 +174,11 @@ class PerformanceQualificationTest(unittest.TestCase):
                     "os_build": "26B131",
                     "baseline_machine": "qualification-mac",
                     "run_id": f"{index:042d}A",
+                    "first_launch": {
+                        "generation": f"{index:042d}A",
+                        "launch_ns": first,
+                        "starting_ns": first + 410_000_000,
+                    },
                     "runs": [
                         recovery_sample(index, 1, 400, 120),
                         recovery_sample(index, 2, 420, 300),
@@ -261,6 +267,7 @@ class PerformanceQualificationTest(unittest.TestCase):
             [400, 420, 400, 420, 400, 420],
         )
         self.assertEqual(receipt["details"]["recovery_loss_ms"], [120, 300] * 3)
+        self.assertEqual(receipt["details"]["first_launch_ms"], [410] * 3)
         self.assertEqual(receipt["baseline"]["mode"], "missing-recorded")
         self.assertEqual(len(receipt["measurement_limits"]), 2)
         self.assertEqual(len(receipt["budgets"]), 9)
@@ -610,6 +617,24 @@ class PerformanceQualificationTest(unittest.TestCase):
         self.assertEqual(receipt["budgets"]["cold_recovery_paint_p95_ms"]["observed"], 1000)
         self.assertIn(1400, receipt["details"]["recovery_starting_ms"])
 
+    def test_first_launch_cannot_be_hidden_by_fast_reinstall_measurements(self) -> None:
+        path = self.root / "run-2" / "recovery.json"
+        report = read_json(path)
+        report["runs"] = [recovery_sample(2, i, 400, 200) for i in range(20)]
+        first = report["first_launch"]
+        first["starting_ns"] = first["launch_ns"] + 1_000_000_001
+        write_json(path, report)
+        code, output, receipt = self.invoke()
+        self.assertNotEqual(code, 0, output)
+        self.assertEqual(receipt["failed_budgets"], ["cold_recovery_paint_p95_ms"])
+        self.assertEqual(receipt["budgets"]["cold_recovery_paint_p95_ms"]["per_run"], [420, 1000.000001, 420])
+
+        first["starting_ns"] -= 1
+        write_json(path, report)
+        code, output, receipt = self.invoke()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(receipt["details"]["first_launch_ms"], [410, 1000, 410])
+
     def test_one_failed_startup_cannot_be_dropped_across_twenty_runs(self) -> None:
         self.write_default_fixture(run_count=20)
         write_json(self.root / "run-20" / "startup.json", {"readyToMapUpperMs": 2001})
@@ -624,6 +649,24 @@ class PerformanceQualificationTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn(marker, output)
         self.assertIsNone(receipt)
+
+    def test_first_launch_must_be_distinct_and_precede_reinstall(self) -> None:
+        report = read_json(self.root / "run-2" / "recovery.json")
+        first = report["first_launch"]
+        previous = read_json(self.root / "run-1" / "recovery.json")["first_launch"]
+        row = report["runs"][0]
+        for invalid, marker in (
+            (None, "first-launch SSCP"),
+            (dict(first, generation=row["generation"]), "first-launch SSCP"),
+            (dict(first, extra=True), "first-launch SSCP"),
+            (dict(first, launch_ns=True), "integer nanoseconds"),
+            (dict(first, starting_ns=first["launch_ns"]), "integer nanoseconds"),
+            (dict(previous, generation=report["run_id"]), "repeats first-launch timestamps"),
+            (dict(first, starting_ns=row["launch_ns"]), "first launch must precede reinstall"),
+            (dict(first, launch_ns=row["launch_ns"], starting_ns=row["starting_ns"]), "repeats recovery timestamps"),
+        ):
+            with self.subTest(invalid=invalid):
+                self.reject_recovery(dict(report, first_launch=invalid), marker)
 
     def test_recovery_requires_the_same_installed_candidate_and_machine(self) -> None:
         report = read_json(self.root / "run-2" / "recovery.json")
@@ -648,6 +691,7 @@ class PerformanceQualificationTest(unittest.TestCase):
         legacy = {"startingMs": 200, "interruptions": [{"lossToHelpMs": 300}]}
         for invalid in (
             {}, legacy, {"runs": [legacy]}, {**report, **legacy},
+            {k: v for k, v in report.items() if k != "first_launch"},
             {**report, "runs": []}, {**report, "runs": [row, legacy]},
             {**report, "runs": [{**row, "startingMs": 110}]},
             {**report, "runs": [{k: v for k, v in row.items() if k != "starting_ns"}]},

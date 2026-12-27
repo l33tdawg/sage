@@ -10,7 +10,7 @@ complete runs. Each run references raw outputs from the existing harnesses:
   process-samples.txt  native-shell-macos-perf-smoke.sh raw ps samples
   sustained.json       native-shell-perf-evaluate.py sustained report
   warm-focus.json      native-shell-macos-runtime-smoke.sh bound focus report
-  recovery.json        installed recovery AX observations, bound to warm focus
+  recovery.json        first launch and post-reinstall AX observations, bound to warm focus
   startup.json         atlas-native.mjs returning/populated result
   navigation.jsonl     six matched atlas-native.mjs navigation runs
   presented.json       atlas-native.mjs 500 --presented result with
@@ -36,7 +36,7 @@ from collections import defaultdict
 QUALIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-qualification/v1"
 VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-verification/v1"
 WARM_FOCUS_SCHEMA = "dev.sage.native-shell.macos-warm-focus/v1"
-RECOVERY_SCHEMA = "dev.sage.native-shell.macos-installed-recovery/v1"
+RECOVERY_SCHEMA = "dev.sage.native-shell.macos-installed-recovery/v2"
 GENERATION_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 PRESENTED_SCHEMA = "dev.sage.native-shell.presented-frames/v1"
 ARCHES = {"arm64"}
@@ -338,13 +338,21 @@ def evaluate_recovery(
     path: pathlib.Path,
     expected: dict,
     generations: set[str],
-    observations: set[tuple[int, ...]],
-) -> tuple[list[float], list[float]]:
+    observations: set[tuple[int, int]],
+) -> tuple[float, list[float], list[float]]:
     report = read_json_file(path, strict_keys=True)
-    require(set(report) == {*expected, "runs"}, f"{path}: missing or extra installed recovery fields")
+    require(set(report) == {*expected, "first_launch", "runs"}, f"{path}: missing or extra installed recovery fields")
     for key, value in expected.items():
         require(report[key] == value, f"{path}: installed recovery {key} mismatch")
 
+    first = report["first_launch"]
+    require(isinstance(first, dict) and set(first) == {"generation", "launch_ns", "starting_ns"}
+            and first["generation"] == expected["run_id"], f"{path}: invalid first-launch SSCP binding")
+    begin, end = first["launch_ns"], first["starting_ns"]
+    require(type(begin) is int and type(end) is int and 0 < begin < end < 2**64,
+            f"{path}: invalid first-launch monotonic integer nanoseconds")
+    require((begin, end) not in observations, f"{path}: repeats first-launch timestamps")
+    observations.add((begin, end))
     rows = report["runs"]
     require(isinstance(rows, list) and rows, f"{path}: missing installed recovery observations")
     clocks = ("launch_ns", "starting_ns", "loss_ns", "retrying_ns")
@@ -368,13 +376,23 @@ def evaluate_recovery(
             all(type(t) is int for t in times) and 0 < launch < starting < loss < retrying < 2**64,
             f"{label}: expected strictly increasing positive monotonic integer nanoseconds",
         )
-        require(times not in observations, f"{label}: repeats recovery timestamps")
-        observations.add(times)
+        require((launch, starting) not in observations, f"{label}: repeats recovery timestamps")
+        observations.add((launch, starting))
+        require(end < launch, f"{label}: first launch must precede reinstall")
         # Subtract integer clock readings before converting: uptime can exceed
         # the range in which floating point distinguishes adjacent nanoseconds.
         paints.append((starting - launch) / 1_000_000)
         losses.append((retrying - loss) / 1_000_000)
-    return paints, losses
+    return (end - begin) / 1_000_000, paints, losses
+
+
+def recovery_budgets(first_ms: float, paints: list[float], losses: list[float]) -> dict[str, float]:
+    # Never let a fast reinstall hide a slow first launch, or count the first
+    # launch in the denominator of the reinstall percentile.
+    return {
+        "cold_recovery_paint_p95_ms": max(first_ms, percentile_nearest_rank(paints, 95)),
+        "daemon_loss_to_recovery_ms": max(losses),
+    }
 
 
 def evaluate_startup(path: pathlib.Path) -> dict:
@@ -658,8 +676,9 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
 
     process_results = []
     focus_results = []
+    first_paints = []
     recovery_paints = []
-    per_run_paint = []
+    per_run_recovery = []
     recovery_losses = []
     startup_results = []
     navigation_results = []
@@ -669,7 +688,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     }
     seen_files = set()
     # Warm focus and every pre-loss/replacement pair must describe distinct
-    # SSCP instances. Only the recovery envelope shares its focus run_id.
+    # SSCP instances. The first-launch AX sample shares the warm-focus run_id.
     generations = set()
     focus_observations = set()
     recovery_observations = set()
@@ -720,12 +739,13 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
             require(batch not in focus_observations, f"run {index} repeats warm-focus samples")
             focus_observations.add(batch)
         focus_results.append(focus_result)
-        paints, losses = evaluate_recovery(
+        first_paint, paints, losses = evaluate_recovery(
             recovery, {**recovery_binding, "run_id": run_id}, generations, recovery_observations
         )
+        first_paints.append(first_paint)
         recovery_paints.extend(paints)
         recovery_losses.extend(losses)
-        per_run_paint.append(percentile_nearest_rank(paints, 95))
+        per_run_recovery.append(recovery_budgets(first_paint, paints, losses))
         startup_results.append(evaluate_startup(startup))
         navigation_results.append(evaluate_navigation(navigation))
         presented_result = evaluate_presented(presented, arch)
@@ -738,6 +758,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
     per_run_rss = [item["rss_p95_kib"] for item in process_results]
     per_run_cpu = [item["cpu_p95_percent"] for item in process_results]
     per_run_focus = [item["worst_p95_ms"] for item in focus_results]
+    per_run_paint = [item["cold_recovery_paint_p95_ms"] for item in per_run_recovery]
     per_run_ready = [item["ready_to_map_upper_ms"] for item in startup_results]
     per_run_input = [item["worst_native_p95_ms"] for item in navigation_results]
     per_run_overhead = [item["worst_overhead_p95_ms"] for item in navigation_results]
@@ -751,7 +772,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "warm_focus_p95_ms": max(per_run_focus),
         "cold_recovery_paint_p95_ms": max(per_run_paint),
         "ready_to_interactive_p95_ms": max(per_run_ready),
-        "daemon_loss_to_recovery_ms": max(recovery_losses),
+        "daemon_loss_to_recovery_ms": max(item["daemon_loss_to_recovery_ms"] for item in per_run_recovery),
         "input_response_p95_ms": max(per_run_input),
         "native_overhead_p95_ms": max(per_run_overhead),
         "frame_pacing_median_fps_min": min(per_run_fps),
@@ -791,7 +812,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
             "observed": observed["cold_recovery_paint_p95_ms"],
             "limit": BUDGETS["cold_recovery_paint_p95_ms"],
             "direction": "max",
-            "samples": len(recovery_paints),
+            "samples": len(first_paints) + len(recovery_paints),
             "per_run": per_run_paint,
             "pass": observed["cold_recovery_paint_p95_ms"]
             <= BUDGETS["cold_recovery_paint_p95_ms"],
@@ -884,6 +905,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         "details": {
             "process": process_results,
             "warm_focus": focus_results,
+            "first_launch_ms": first_paints,
             "recovery_starting_samples": len(recovery_paints),
             "recovery_loss_samples": len(recovery_losses),
             "recovery_starting_ms": recovery_paints,

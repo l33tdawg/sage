@@ -25,6 +25,7 @@ gate = load("evaluate-native-shell-macos-performance")
 VERSION = "12.0.0-beta.4"
 FIRST = (151, "B" * 42 + "E", "1" * 64)
 NEXT = (153, "C" * 42 + "I", "2" * 64)
+scan_members = probe.daemon_members
 
 
 class RecoveryTest(unittest.TestCase):
@@ -48,7 +49,9 @@ class RecoveryTest(unittest.TestCase):
         self.candidate = dict(shell_sha256=probe.digest(self.shell), daemon_sha256=probe.digest(self.daemon),
                               dmg_sha256=probe.digest(self.dmg))
         self.warm = dict(schema=gate.WARM_FOCUS_SCHEMA, version=VERSION, run_id="A" * 43, **self.candidate)
-        self.write("first-install", dict(status=dict(instance_generation=self.warm["run_id"])))
+        self.first = dict(generation=self.warm["run_id"], launch_ns=1, starting_ns=90_000_001)
+        self.write("first-install", dict(status=dict(instance_generation=self.warm["run_id"]),
+                                         first_launch=self.first))
         self.write("runtime-pair", dict(host_arch="arm64", pair_arch="arm64", **self.candidate))
         self.write("preflight", dict(**self.host, expected_version=VERSION))
         self.write("warm-focus", self.warm)
@@ -72,8 +75,9 @@ class RecoveryTest(unittest.TestCase):
                                                      b"retrying\n", b"dashboard\n"]
         self.popen.side_effect = [self.popen.return_value, self.app]
         self.replace(patch.object(probe.select, "select", return_value=([1], [], [])))
-        self.replace(patch.object(probe.time, "monotonic_ns", side_effect=[1, 5, 100000005, 120000005, 130000005,
-                                                                           230000005, 330000005]))
+        self.replace(patch.object(probe, "uptime_ns", side_effect=[
+            100_000_004, 100_000_005, 200_000_005, 220_000_005, 230_000_005, 330_000_005, 430_000_005,
+        ]))
         self.members = self.replace(patch.object(probe, "daemon_members"))
         self.members.side_effect = [[(151, 150)], [(151, 150)], [(153, 150)], [(153, 150)], [(153, 1)], []]
         self.query = self.replace(patch.object(probe, "query_status"))
@@ -101,10 +105,46 @@ class RecoveryTest(unittest.TestCase):
         self.collect()
         binding = dict(**self.warm, **self.host, baseline_machine="test-mac")
         binding["schema"] = gate.RECOVERY_SCHEMA
-        self.assertEqual(gate.evaluate_recovery(self.output, binding, {binding["run_id"]}, set()), ([100], [100]))
+        self.assertEqual(gate.evaluate_recovery(self.output, binding, {binding["run_id"]}, set()),
+                         (90, [100], [100]))
         self.assertEqual([c.args for c in self.kill.call_args_list], [(151, signal.SIGKILL), (153, signal.SIGTERM)])
         self.assertNotIn("startup_proof", self.output.read_text())
         self.assertEqual(self.query.call_count, 4)
+
+    def test_first_launch_required_before_interruption(self):
+        for invalid in (None, dict(self.first, generation=FIRST[1]), dict(self.first, launch_ns=True)):
+            with self.subTest(invalid=invalid):
+                self.write("first-install", dict(status=dict(instance_generation=self.warm["run_id"]),
+                                                 first_launch=invalid))
+                with self.assertRaisesRegex(RuntimeError, "first-launch"):
+                    self.collect()
+                self.popen.assert_not_called()
+                self.kill.assert_not_called()
+
+    def test_first_launch_miss_keeps_the_raw_report_but_fails_the_lifecycle(self):
+        self.first["starting_ns"] = self.first["launch_ns"] + 1_000_000_001
+        self.write("first-install", dict(status=dict(instance_generation=self.warm["run_id"]),
+                                         first_launch=self.first))
+        with patch.object(probe, "uptime_ns", side_effect=[
+                2_000_000_000, 2_000_000_001, 2_100_000_001, 2_120_000_001,
+                2_130_000_001, 2_230_000_001, 2_330_000_001]):
+            with self.assertRaises(SystemExit) as stopped:
+                self.collect()
+        self.assertEqual(stopped.exception.code, 42)
+        report = json.loads(self.output.read_text())
+        self.assertEqual(report["first_launch"], self.first)
+        self.assertEqual(report["runs"][0]["replacement_generation"], NEXT[1])
+
+    def test_first_launch_and_interruption_must_share_a_clock(self):
+        # A first launch on an uptime clock followed by a process-relative
+        # timestamp must never produce a plausible-looking qualification.
+        self.first["launch_ns"] += 10**15
+        self.first["starting_ns"] += 10**15
+        self.write("first-install", dict(status=dict(instance_generation=self.warm["run_id"]),
+                                         first_launch=self.first))
+        with self.assertRaisesRegex(RuntimeError, "did not precede reinstall"):
+            self.collect()
+        self.assertFalse(self.output.exists())
 
     def test_daemon_replaced_before_signal(self):
         self.statuses(FIRST, (151, NEXT[1], NEXT[2]))
@@ -113,6 +153,46 @@ class RecoveryTest(unittest.TestCase):
             self.collect()
         self.kill.assert_not_called()
         self.assertFalse(self.output.exists())
+
+    def prepare_abort(self):
+        self.replace(patch.object(probe.os, "getpgrp", return_value=150))
+        self.replace(patch.object(probe.os, "getppid", return_value=140))
+        self.replace(patch.object(probe.time, "sleep"))
+        self.members.side_effect = scan_members
+
+    def test_abort_reaps_late_child_even_if_no_socket_ever_opens(self):
+        self.prepare_abort()
+        uid = os.getuid()
+        # Wrong owner, group, path, parent and zombie are all out of scope.
+        other = (f"200 1 150 {uid + 1} S {self.daemon}\n201 1 999 {uid} S {self.daemon}\n"
+                 f"202 1 150 {uid} S /other/sage-gui\n203 209 150 {uid} S {self.daemon}\n"
+                 f"204 1 150 {uid} Z {self.daemon}\n205 140 150 {uid} S {self.shell}\n")
+        # Daemon becomes visible only after the first supervisor-free snapshot.
+        shell = other + f"151 140 150 {uid} S {self.shell}\n"
+        daemon = other + f"152 1 150 {uid} S {self.daemon}\n"
+        observer = other + f"153 140 150 {uid} S {self.root}/recovery-ax\n"
+        self.check.side_effect = ([shell] * 2 + [other] * 4 + [daemon] * 2 + [other] * 3 +
+                                  [observer] * 2 + [other] * 3)
+        probe.abort_first_install(self.shell, 151, 153)
+        self.assertEqual([c.args for c in self.kill.call_args_list],
+                         [(151, signal.SIGTERM), (152, signal.SIGTERM), (153, signal.SIGTERM)])
+        self.query.assert_not_called()
+
+    def test_abort_does_not_signal_recycled_pid_on_escalation(self):
+        self.prepare_abort()
+        self.members.side_effect = [[(151, 140)]] * 3 + [[]] * 7
+        self.replace(patch.object(probe.time, "monotonic",
+                                  side_effect=[0, 0, 16, 16, 16, 16, 17, 17, 17, 17]))
+        probe.abort_first_install(self.shell, 151, 0)
+        self.kill.assert_called_once_with(151, signal.SIGTERM)
+
+    def test_abort_requires_an_isolated_path(self):
+        self.prepare_abort()
+        self.root.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, "private runtime root"):
+            probe.abort_first_install(self.shell, 151, 0)
+        self.members.assert_not_called()
+        self.kill.assert_not_called()
 
     def test_socket_peer_requires_exact_parent_and_only_child(self):
         for members in ([(151, 149)], [(150, 150)], [(151, 150), (152, 150)], []):

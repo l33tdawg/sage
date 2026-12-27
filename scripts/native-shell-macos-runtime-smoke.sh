@@ -112,6 +112,8 @@ printf 'native-shell-uninstall-preservation\n' > "${SAGE_SMOKE_HOME}/preserve.se
 
 MOUNTED=0
 TRACKED_PIDS=""
+FIRST_AX_PID=""
+FIRST_INSTALL_PENDING=0
 
 track_pid() {
   case " ${TRACKED_PIDS} " in
@@ -182,6 +184,21 @@ cleanup() {
   local original_status=$1 pid stray
   trap - EXIT
   set +e
+  if [ "${FIRST_INSTALL_PENDING}" = 1 ]; then
+    # No trusted SSCP peer yet. A failed observation may leave a daemon
+    # before it binds the socket, or even if that socket never opens.
+    trap '' INT TERM
+    exec 8>&- 9<&-
+    # A signal can arrive between the background fork and storing $!.
+    if [ -z "${LAUNCHED_PID}" ] && [ -n "${FIRST_AX_PID}" ] && [ "$!" != "${FIRST_AX_PID}" ]; then
+      LAUNCHED_PID=$!
+    fi
+    python3 -IB "${SCRIPT_DIR}/native-shell-macos-recovery.py" --abort-first-install \
+      "${INSTALLED_EXECUTABLE}" "${LAUNCHED_PID:-0}" "${FIRST_AX_PID:-0}" || original_status=1
+    detach_dmg
+    echo "native-shell macOS runtime smoke evidence: ${DIAGNOSTICS}"
+    exit "${original_status}"
+  fi
   stray=$(discover_daemon_pid)
   if [ -n "${stray}" ]; then
     track_pid "${stray}"
@@ -260,14 +277,29 @@ record_runtime_status() {
     echo "${phase} daemon differs from the installed candidate" >&2
     return 1
   fi
+  if [ "${phase}" = first-install ] && [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
+    if [ "$(ps -p "${pid}" -o ppid= | tr -d ' ')" != "${INSTALLED_SHELL_PID}" ]; then
+      echo "first-launch AX window and serving daemon have different owners" >&2
+      return 1
+    fi
+    set -- "${FIRST_LAUNCH_NS}" "${FIRST_STARTING_NS}"
+  else
+    set --
+  fi
   python3 -c '
 import json, sys
 record = json.load(sys.stdin)
 if record["daemon_pid"] != int(sys.argv[1]):
     raise SystemExit("SSCP peer PID does not match measured daemon")
 record.update(daemon_package_path=sys.argv[2], daemon_sha256=sys.argv[3])
+if len(sys.argv) > 4:
+    launch, starting = map(int, sys.argv[4:])
+    if not 0 < launch < starting < 2**64:
+        raise SystemExit("Invalid first-launch AX observations")
+    record["first_launch"] = dict(generation=record["status"]["instance_generation"],
+                                  launch_ns=launch, starting_ns=starting)
 print(json.dumps(record, sort_keys=True))
-' "${pid}" "${app##*/}/Contents/Resources/binaries/sage-gui" "${digest}" > "${DIAGNOSTICS}/${phase}.json"
+' "${pid}" "${app##*/}/Contents/Resources/binaries/sage-gui" "${digest}" "$@" > "${DIAGNOSTICS}/${phase}.json"
 }
 
 with_shell_env() {
@@ -581,11 +613,57 @@ DAEMON_HASH=$(shasum -a 256 "${INSTALLED_DAEMON}" | cut -d ' ' -f1)
 } > "${DIAGNOSTICS}/runtime-pair.json"
 echo "macOS runtime host=${HOST_ARCH} pair=${SHELL_ARCH}"
 
-# --- installed DMG copy: launch, relaunch handoff, close, daemon survival ---
-if [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
+# Both FIFOs are open before the fork so even an observer that dies before
+# exec cannot strand the harness in open(2). We hold the event FIFO open,
+# so check for observer exit while waiting for a complete event.
+read_first_event() {
+  local state deadline=$((SECONDS + $2))
+  while [ "${SECONDS}" -lt "${deadline}" ]; do
+    if read -r -t 1 state FIRST_EVENT_NS <&9; then
+      [[ ${state} = "$1" && ${FIRST_EVENT_NS} =~ ^[1-9][0-9]*$ ]]
+      return
+    fi
+    builtin kill -0 "${FIRST_AX_PID}" 2>/dev/null || return 1
+  done
+  return 1
+}
+
+# Use the very first launch of the installed copy, not a second launch on
+# another profile. The observer only releases us once AX inspection is ready.
+launch_first_install() {
+  if [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" != 1 ]; then
+    launch_shell "${INSTALLED_EXECUTABLE}"
+    return
+  fi
+  swiftc "${SCRIPT_DIR}/native-shell-macos-recovery.swift" -o "${SMOKE_ROOT}/recovery-ax"
   python3 -IB "${SCRIPT_DIR}/native-shell-macos-recovery.py" --preflight "${INSTALLED_EXECUTABLE}"
-fi
-launch_shell "${INSTALLED_EXECUTABLE}"
+  mkfifo "${SMOKE_ROOT}/ax-command" "${SMOKE_ROOT}/ax-event"
+  LAUNCHED_PID=""
+  FIRST_INSTALL_PENDING=1
+  exec 8<>"${SMOKE_ROOT}/ax-command" 9<>"${SMOKE_ROOT}/ax-event"
+  "${SMOKE_ROOT}/recovery-ax" "${INSTALLED_EXECUTABLE}" --first-install \
+    < "${SMOKE_ROOT}/ax-command" > "${SMOKE_ROOT}/ax-event" 8>&- 9>&- &
+  FIRST_AX_PID=$!
+  if ! read_first_event ready 15; then
+    echo "First-launch AX observer unavailable" >&2
+    return 1
+  fi
+  FIRST_LAUNCH_NS=$FIRST_EVENT_NS
+  launch_shell "${INSTALLED_EXECUTABLE}" 8>&- 9<&-
+  printf 'watch %s\n' "${LAUNCHED_PID}" >&8
+  exec 8>&-
+  if ! read_first_event starting 12; then
+    echo "Missing first-launch Starting AX evidence" >&2
+    return 1
+  fi
+  FIRST_STARTING_NS=$FIRST_EVENT_NS
+  exec 9<&-
+  wait "${FIRST_AX_PID}" || return 1
+  FIRST_AX_PID=""
+}
+
+# --- installed DMG copy: launch, relaunch handoff, close, daemon survival ---
+launch_first_install
 INSTALLED_SHELL_PID=${LAUNCHED_PID}
 FIRST_STATUS=$(query_status)
 FIRST_GENERATION=$(printf '%s\n' "${FIRST_STATUS}" | status_generation)
@@ -594,6 +672,7 @@ track_pid "${FIRST_DAEMON_PID}"
 kill -0 "${INSTALLED_SHELL_PID}"
 
 record_runtime_status first-install "${INSTALLED_APP}" "${FIRST_DAEMON_PID}" <<< "${FIRST_STATUS}"
+FIRST_INSTALL_PENDING=0
 
 test -d "${SAGE_SMOKE_HOME}/run"
 test ! -L "${SAGE_SMOKE_HOME}/run"
@@ -626,7 +705,7 @@ fi
 # Bind the probe output here, while the installed pair and its verified
 # first-install SSCP generation are known. Keep probe and writer exits distinct:
 # only the probe can report a completed warm-focus budget miss (42).
-WARM_FOCUS_STATUS=0
+BUDGET_STATUS=0
 record_warm_focus() {
   local status=0 raw="${SMOKE_ROOT}/warm-focus-raw.json"
   ( with_shell_env "${SMOKE_ROOT}/warm-focus" "${INSTALLED_SHELL_PID}" "${INSTALLED_EXECUTABLE}" focus ) > "${raw}" || status=$?
@@ -647,7 +726,7 @@ if status in ("0", "42"):
     gate["require"](missed == (status == "42"), "Warm focus exit disagrees with raw timings")
 PY
   if [ "${status}" -eq 42 ] && [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
-    WARM_FOCUS_STATUS=${status}
+    BUDGET_STATUS=${status}
     echo "Warm focus failed; collecting installed recovery diagnostics before failing the run" >&2
     return 0
   fi
@@ -781,13 +860,15 @@ TRACKED_PIDS=""
 # Only after every lifecycle process has exited. The probe measures a fresh
 # profile on this same installed copy, never the retained upgrade store.
 if [ "${SAGE_CHECK_INSTALLED_RECOVERY:-0}" = 1 ]; then
-  swiftc "${SCRIPT_DIR}/native-shell-macos-recovery.swift" -o "${SMOKE_ROOT}/recovery-ax"
   check_installed_pair "${REINSTALLED_APP}" "${REINSTALLED_EXECUTABLE}"
   (
     SAGE_SMOKE_HOME="${SMOKE_ROOT}/r"
     with_shell_env python3 -IB "${SCRIPT_DIR}/native-shell-macos-recovery.py" \
       "${REINSTALLED_EXECUTABLE}" "${DMG_PACKAGE}" "${SAGE_PERFORMANCE_BASELINE}"
-  )
+  ) || {
+    BUDGET_STATUS=$?
+    if [ "${BUDGET_STATUS}" -ne 42 ]; then exit "${BUDGET_STATUS}"; fi
+  }
 fi
 
 rm -rf "${REINSTALLED_APP}"
@@ -806,8 +887,8 @@ if [ -f "${SHELL_LOG}" ]; then
 fi
 
 # Never publish a passed lifecycle result after a deferred budget failure.
-if [ "${WARM_FOCUS_STATUS}" -ne 0 ]; then
-  exit "${WARM_FOCUS_STATUS}"
+if [ "${BUDGET_STATUS}" -ne 0 ]; then
+  exit "${BUDGET_STATUS}"
 fi
 
 python3 - "$DIAGNOSTICS/runtime-result.json" "$EXPECTED_VERSION" "$HOST_ARCH" "$SHELL_ARCH" \

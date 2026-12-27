@@ -95,6 +95,103 @@ fi
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-macos-fixture.XXXXXX")
 trap 'rm -rf "${fixture}"' EXIT INT TERM
 
+# Exercise the real launch barrier and status writer without a GUI, system AX
+# access, or a live PID. Only the observer and launch side effects are stubs.
+cat > "${fixture}/observer" <<'SH'
+#!/bin/sh
+set -eu
+test "$2" = --first-install
+test ! -e "${SMOKE_ROOT}/launched"
+test "${mode}" != denied || exit 2
+if [ "${mode}" = lost ]; then
+  exec 0<&-
+  echo 'ready 9007199254740995'
+  exit 1
+fi
+printf 'ready 9007199254740995\n'
+read -r request
+test "${request}" = "watch 321"
+test -e "${SMOKE_ROOT}/launched"
+case "${mode}" in
+  skipped) echo 'dashboard 9007199354740995'; exit 0 ;;
+  reversed) echo 'starting 9007199254740994'; exit 0 ;;
+esac
+echo 'starting 9007199354740995'
+test "${mode}" != failed
+SH
+chmod +x "${fixture}/observer"
+sed -n '/^read_first_event() {/,/^}/p; /^launch_first_install() {/,/^}/p; /^record_runtime_status() {/,/^}/p; /^cleanup() {/,/^}/p' \
+  "${HARNESS}" > "${fixture}/launch.sh"
+cat >> "${fixture}/launch.sh" <<'SH'
+set -euo pipefail
+SCRIPT_DIR=$1
+export mode=$2 SMOKE_ROOT=$1/$2
+DIAGNOSTICS=$SMOKE_ROOT
+INSTALLED_EXECUTABLE="${SMOKE_ROOT}/Test App.app/Contents/MacOS/sage-shell"
+daemon="${SMOKE_ROOT}/Test App.app/Contents/Resources/binaries/sage-gui"
+mkdir -p "$(dirname "${daemon}")"
+echo fixture > "${daemon}"
+DAEMON_HASH=$(shasum -a 256 "${daemon}" | cut -d ' ' -f1)
+SAGE_CHECK_INSTALLED_RECOVERY=1
+if [ "${mode}" = default ]; then unset SAGE_CHECK_INSTALLED_RECOVERY; fi
+python3() {
+  if [ "$1" = -c ]; then command python3 "$@"; return; fi
+  if [ "$3" = --abort-first-install ]; then
+    [ "$4" = "${INSTALLED_EXECUTABLE}" ] && [ "$5" = "${LAUNCHED_PID:-0}" ] &&
+      [ "$6" = "${FIRST_AX_PID:-0}" ] && touch "${SMOKE_ROOT}/aborted"
+    return
+  fi
+  test "$3" = --preflight
+  test "$4" = "${INSTALLED_EXECUTABLE}"
+  touch "${SMOKE_ROOT}/preflight"
+}
+swiftc() { cp "${SCRIPT_DIR}/observer" "$3"; }
+launch_shell() {
+  test "$1" = "${INSTALLED_EXECUTABLE}"
+  if [ "${mode}" != default ]; then test -f "${SMOKE_ROOT}/preflight"; fi
+  mkdir "${SMOKE_ROOT}/launched"
+  LAUNCHED_PID=321
+  if [ "${mode}" = interrupt ]; then builtin kill -TERM "$$"; fi
+}
+process_path() { echo "${daemon}"; }
+ps() { if [ "${mode}" = wrongowner ]; then echo 322; else echo 321; fi; }
+discover_daemon_pid() { touch "${SMOKE_ROOT}/socket-lookup"; }
+detach_dmg() { :; }
+sleep() { :; }
+kill() { exit 99; }
+FIRST_INSTALL_PENDING=0
+FIRST_AX_PID=""
+TRACKED_PIDS=""
+trap 'cleanup $?' EXIT
+trap 'exit 130' TERM
+launch_first_install
+INSTALLED_SHELL_PID=$LAUNCHED_PID
+record_runtime_status first-install "${SMOKE_ROOT}/Test App.app" 123 \
+  <<< '{"daemon_pid":123,"status":{"instance_generation":"A"}}'
+FIRST_INSTALL_PENDING=0
+SH
+for mode in default ok denied lost skipped failed interrupt reversed wrongowner; do
+  result=0
+  bash "${fixture}/launch.sh" "${fixture}" "${mode}" >"${fixture}/${mode}.log" 2>&1 || result=$?
+  case "${mode}" in
+    default|ok) test "${result}" = 0 || { cat "${fixture}/${mode}.log" >&2; exit 1; } ;;
+    *)
+      test "${result}" != 0 || { echo "accepted ${mode} AX evidence" >&2; exit 1; }
+      test -f "${fixture}/${mode}/aborted" || { cat "${fixture}/${mode}.log" >&2; exit 1; }
+      test ! -e "${fixture}/${mode}/socket-lookup"
+      ;;
+  esac
+done
+test ! -e "${fixture}/default/recovery-ax"
+test ! -e "${fixture}/denied/launched"
+python3 - "${fixture}" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+assert "first_launch" not in json.loads((root / "default/first-install.json").read_text())
+assert json.loads((root / "ok/first-install.json").read_text())["first_launch"] == dict(
+    generation="A", launch_ns=9007199254740995, starting_ns=9007199354740995)
+PY
+
 # An identical binary in a different app is not proof of the staged launch.
 (
   eval "$(sed -n '/^record_runtime_status() {/,/^}/p' "${HARNESS}")"
@@ -186,7 +283,7 @@ write("miss", case)
 write("short", dict(case, exit_ms=[80] * 19))
 write("invalid", dict(case, unminimized_ms=[510] * 20))
 PY
-  guard=$(sed -n '/^if \[ "${WARM_FOCUS_STATUS}" -ne 0 \]; then$/,/^fi$/p' "${HARNESS}")
+  guard=$(sed -n '/^if \[ "${BUDGET_STATUS}" -ne 0 \]; then$/,/^fi$/p' "${HARNESS}")
   with_shell_env() { cat "${fixture}/${series}"; return "${probe_exit}"; }
   check_focus() {
     local series=$1 probe_exit=$2 SAGE_CHECK_INSTALLED_RECOVERY=$3
@@ -197,7 +294,7 @@ PY
       mkdir "${DIAGNOSTICS}/warm-focus.json"
     fi
     (
-      WARM_FOCUS_STATUS=0
+      BUDGET_STATUS=0
       record_warm_focus || exit $?
       if [ "${SAGE_CHECK_INSTALLED_RECOVERY}" = 1 ]; then
         touch "${DIAGNOSTICS}/recovery"

@@ -111,7 +111,7 @@ def write_performance_fixture(
         write(
             run / "recovery.json",
             {
-                "schema": "dev.sage.native-shell.macos-installed-recovery/v1",
+                "schema": "dev.sage.native-shell.macos-installed-recovery/v2",
                 "version": version,
                 "shell_sha256": shell_sha,
                 "daemon_sha256": daemon_sha,
@@ -121,6 +121,11 @@ def write_performance_fixture(
                 "os_build": "26B131",
                 "baseline_machine": "qualification-mac",
                 "run_id": str(index) * 42 + "A",
+                "first_launch": {
+                    "generation": str(index) * 42 + "A",
+                    "launch_ns": launch - 2_000_000_000,
+                    "starting_ns": launch - 1_600_000_000,
+                },
                 "runs": [
                     {
                         "generation": str(index) * 42 + "E",
@@ -887,6 +892,16 @@ class PromotionEvidenceTest(unittest.TestCase):
         document["minimized"]["samples_ms"] = [600.0] * 20
         write(path, document)
         self.reject("performance qualification failed: warm_focus_p95_ms")
+
+    def test_qualification_cannot_skip_a_slow_first_install(self) -> None:
+        path = self.performance / "run-2" / "recovery.json"
+        report = read_json(path)
+        first = report.pop("first_launch")
+        write(path, {**report, "schema": "dev.sage.native-shell.macos-installed-recovery/v1"})
+        self.reject("missing or extra installed recovery fields")
+        first["starting_ns"] = first["launch_ns"] + 1_000_000_001
+        write(path, {**report, "first_launch": first})
+        self.reject("performance qualification failed: cold_recovery_paint_p95_ms")
 
     def test_qualification_cannot_mix_recovery_from_another_install(self) -> None:
         path = self.performance / "run-2" / "recovery.json"

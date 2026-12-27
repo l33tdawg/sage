@@ -19,8 +19,9 @@ evaluator:
 
 Collect warm-focus.json and recovery.json together in the installed macOS
 runtime harness with SAGE_CHECK_WARM_FOCUS=1, SAGE_CHECK_INSTALLED_RECOVERY=1
-and SAGE_PERFORMANCE_BASELINE set to metadata.baseline.name. Do not substitute
-an instrumented outage profile or summaries from a different run.
+and SAGE_PERFORMANCE_BASELINE set to metadata.baseline.name. Use the v2
+recovery report with both first launch and post-reinstall timings. Do not
+substitute an instrumented outage profile or summaries from a different run.
 
 Use the sustained observation paired with sustained.json, not the shorter
 after-ready process-samples.txt. The recorded bundle keeps the evaluator's

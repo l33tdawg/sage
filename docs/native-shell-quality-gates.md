@@ -1890,14 +1890,26 @@ SAGE_CHECK_WARM_FOCUS=1 SAGE_CHECK_INSTALLED_RECOVERY=1 \
   scripts/acceptance-endpoint-guard.sh scripts/native-shell-macos-runtime-smoke.sh "$bundle_root" "$version"
 ```
 
-After the reinstall check, the harness starts the installed copy on a fresh
-private profile. It waits for the dashboard, verifies the bundled child
-against the control socket, interrupts that child once, and checks the new
-daemon and returning dashboard. Keep `recovery.json` and `warm-focus.json`
-from the same diagnostics directory. The recovery report binds the candidate
-hashes, OS, baseline label, first install ID, two fresh daemon generations
-and four monotonic clock readings. The evaluator recomputes launch to Starting
-(per-run p95 ≤1,000 ms) and interruption to Retrying (maximum ≤2,000 ms).
+The observer starts the clock just before releasing the first installed
+launch on a fresh private profile. This includes the handoff and process
+spawn. The harness checks that the observed shell owns the serving daemon
+and binds the measurement to its first-install generation before warm focus.
+This measures the first launch of that copy, not a guarantee of empty OS caches.
+
+After reinstall, a separate probe starts the installed copy on another fresh
+profile. It waits for the dashboard, verifies the bundled child against the
+control socket, interrupts that child once, and checks the new daemon and
+returning dashboard. Keep `recovery.json` and `warm-focus.json` from the same
+diagnostics directory. The installed recovery v2 report adds `first_launch`
+(generation, launch and Starting times in monotonic nanoseconds) to the
+candidate, host, baseline and post-reinstall evidence. Recollect v1 reports;
+they lack this observation. Each first launch and the post-reinstall p95
+must independently reach Starting in ≤1,000 ms. Interruption to Retrying
+must take ≤2,000 ms in every sample. A measured miss preserves the raw
+report but exits 42 without a passing `runtime-result.json`. The performance
+receipt lists first launches in `details.first_launch_ms` in run order and
+post-reinstall times separately in `details.recovery_starting_ms`.
+
 The observer requires a focused recovery heading and a usable help control
 across a display refresh. This bounds accessibility readiness; it cannot
 identify the first frame the compositor presented. A skipped state or lost
@@ -2136,8 +2148,8 @@ native input and a matched browser comparison. Verify window focus, recovery
 paint, visible daemon loss handling and frame presentation independently.
 
 For the first distributed native shell in v12, three consecutive benchmark runs
-must pass independently. Compute the cold recovery p95 within each run and
-check the slowest of those results. Check every run's single startup measurement
+must pass independently. For cold recovery, check the slower of the first
+launch and the post-reinstall p95 per run. Check every run's single startup measurement
 against the interaction budget. Pooling runs can hide a failed run. A regression of more
 than 10% against the last published release fails even when the absolute ceiling
 passes, unless the release record accepts the tradeoff with evidence. Hosted CI
