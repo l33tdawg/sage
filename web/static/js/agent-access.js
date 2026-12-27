@@ -223,7 +223,7 @@ function Policy({ id }) {
 export function AgentAccess({ id, sse }) {
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
-    const off = ["agent", "connection"].map((type) =>
+    const off = ["agent", "connection", "access"].map((type) =>
       sse?.on(type, () => setOpen(false)),
     );
     return () => off.forEach((fn) => fn?.());

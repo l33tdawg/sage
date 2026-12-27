@@ -294,7 +294,7 @@ test('a late related-memory response cannot replace a newer card or undo Back', 
     json: () => new Promise(resolve => onRead(resolve)),
   });
   const makeInspector = new Function('fetch', 'changes', 'createGraphLoadCoordinator', 'stripBloom', `
-    const mode = 'memory', renderedMode = mode, disposed = false, relatedBase = '/memory/';
+    const mode = 'memory', renderedMode = mode, disposed = false, reduceMotion = false, relatedBase = '/memory/';
     const relatedLoads = createGraphLoadCoordinator(), bloomLoads = createGraphLoadCoordinator();
     const rendered = { nodes: [], links: [] };
     let focusId = null, focusSet = null, selectedAgentID = null;

@@ -816,8 +816,14 @@ export function mountMriBrain(container, opts = {}) {
     });
   }
 
-  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const motionMedia = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reduceMotion = !!(motionMedia && motionMedia.matches);
   let Graph = null, controls = null, disposed = false, flow = !reduceMotion, scanning = !reduceMotion, typedOnly = false;
+  function syncMotionButtons(){
+    const rot = $('.b-rot'); if (rot) rot.textContent = scanning ? '⏸ pause' : '▶ scan';
+    const flw = $('.b-flow'); if (flw) flw.textContent = flow ? '⚡ flow: on' : '⚡ flow: off';
+  }
+  syncMotionButtons();
   let graphPointerDown = null;
   let selectedAgentID = null, selectedAgentNode = null;
   let selectedConnectionPeerID = null, selectedSnapshotAt = 0;
@@ -843,6 +849,20 @@ export function mountMriBrain(container, opts = {}) {
   // snapshot (or vice versa) after a failed mode switch.
   let renderedMode = null;
   const subs = [];
+  if (motionMedia && typeof motionMedia.addEventListener === 'function') {
+    const onMotionChange = () => {
+      reduceMotion = !!motionMedia.matches;
+      if (reduceMotion) {
+        scanning = false;
+        flow = false;
+        if (controls) controls.autoRotate = false;
+        if (Graph) Graph.linkDirectionalParticles(linkParticlesFor);
+        syncMotionButtons();
+      }
+    };
+    motionMedia.addEventListener('change', onMotionChange);
+    subs.push(() => motionMedia.removeEventListener('change', onMotionChange));
+  }
   let memoryRefreshTimer = null;
   let graphRetryTimer = null;
   let graphRetryDelay = 2000;
@@ -1360,7 +1380,7 @@ export function mountMriBrain(container, opts = {}) {
   // reloads also call (yanking the camera on every new memory would fight
   // the user's hand).
   function zoomOut(){
-    if (Graph) Graph.cameraPosition({ x: 0, y: 60, z: 620 }, { x: 0, y: 0, z: 0 }, 900);
+    if (Graph) Graph.cameraPosition({ x: 0, y: 60, z: 620 }, { x: 0, y: 0, z: 0 }, reduceMotion ? 0 : 900);
   }
 
   function exitFocus(){
@@ -1441,7 +1461,7 @@ export function mountMriBrain(container, opts = {}) {
     // constellation spans ~110 units around the clicked node): pull the camera
     // out along the node's radial direction and look at it.
     const r = Math.hypot(n.x, n.y, n.z) || 1, d = 300;
-    Graph.cameraPosition({ x: n.x*(1+d/r), y: n.y*(1+d/r), z: n.z*(1+d/r) }, n, 900);
+    Graph.cameraPosition({ x: n.x*(1+d/r), y: n.y*(1+d/r), z: n.z*(1+d/r) }, n, reduceMotion ? 0 : 900);
   }
 
   // The board columns: a memory's train of thought, bucketed by kind.
