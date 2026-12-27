@@ -1137,33 +1137,22 @@ summarize_peer_mesh_round() {
 wait_full_peer_mesh() {
   local timeout=${1:-90}
   local required_rounds=${2:-2}
-  local start_seconds deadline
+  local start_seconds=${SECONDS}
+  local deadline=$((start_seconds + timeout))
   local consecutive=0
   local round_num=0 max_consecutive=0 exact_rounds=0 rpc_error_rounds=0 mismatch_rounds=0
-  local history_limit=${FULL_MESH_EVIDENCE_LIMIT:-16}
-  local head_limit tail_limit omitted_rounds=0 retained_count=0
+  # Bound failure logs even if discovery never converges.
+  local head_limit=4 tail_limit=12 omitted_rounds=0 retained_count=0
+  local history_limit=$((head_limit + tail_limit))
   local head_rounds=() tail_rounds=()
   local ROUND_SUMMARY="" ROUND_HAS_RPC_ERROR=0 ROUND_HAS_MISMATCH=0
   local service id line
   local expected0 expected1 expected2 expected3
   local actual0=ERROR actual1=ERROR actual2=ERROR actual3=ERROR
-  case "${history_limit}" in
-    ''|*[!0-9]*) history_limit=16 ;;
-  esac
-  if [ "${history_limit}" -lt 2 ]; then
-    history_limit=2
-  fi
-  head_limit=$((history_limit / 4))
-  if [ "${head_limit}" -lt 1 ]; then
-    head_limit=1
-  fi
-  tail_limit=$((history_limit - head_limit))
   expected0=$(expected_peer_ids "${NODE_IDS[1]}" "${NODE_IDS[2]}" "${NODE_IDS[3]}")
   expected1=$(expected_peer_ids "${NODE_IDS[0]}" "${NODE_IDS[2]}" "${NODE_IDS[3]}")
   expected2=$(expected_peer_ids "${NODE_IDS[0]}" "${NODE_IDS[1]}" "${NODE_IDS[3]}")
   expected3=$(expected_peer_ids "${NODE_IDS[0]}" "${NODE_IDS[1]}" "${NODE_IDS[2]}")
-  start_seconds=${SECONDS}
-  deadline=$((start_seconds + timeout))
 
   while [ "${SECONDS}" -lt "${deadline}" ]; do
     actual0=$(rpc_peer_ids "${RPC_PORTS[0]}" 2>/dev/null || echo ERROR)
