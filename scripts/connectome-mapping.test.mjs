@@ -260,7 +260,8 @@ test('renderer wires mode invalidation into both initial acquisition and reloads
     'initial acquisition must fetch from the captured mode');
   assert.match(initialAcquire, /graphLoads\.isCurrent\(request, mode\)/,
     'a stale initial response must fail closed after a mode change');
-  assert.match(mriSource, /function setMode\(next\)\{[\s\S]*graphLoads\.invalidate\(\);[\s\S]*else acquireInitialGraph\(\);/,
+  assert.match(bracedBlock(mriSource, 'function resetGraphScope(').body, /graphLoads\.invalidate\(\);/);
+  assert.match(mriSource, /function setMode\(next\)\{[\s\S]*resetGraphScope\(\);[\s\S]*else acquireInitialGraph\(\);/,
     'a toggle must invalidate old work and refetch even before Graph exists');
 });
 
@@ -423,8 +424,8 @@ test('memory mutations request a selected-memory refresh while traffic ticks reu
   let cleared = null, scheduled = null;
   const load = () => {};
   const runReload = new Function(
-    'mode', 'selectedAgentID', 'selectedMemoryRefreshPending', 'clearTimeout', 't', 'setTimeout', 'load',
-    `${reloadBody}\nreturn { selectedMemoryRefreshPending, t };`,
+    'mode', 'selectedAgentID', 'selectedMemoryRefreshPending', 'clearTimeout', 'memoryRefreshTimer', 'setTimeout', 'load',
+    `${reloadBody}\nreturn { selectedMemoryRefreshPending, t:memoryRefreshTimer };`,
   );
   const afterMutation = runReload(
     'connectome', 'alice', false,
@@ -464,13 +465,19 @@ test('access invalidation ignores event payload and fences pre-access graph and 
   assert.match(mriSource, /const reauthorize=\(\)=>\{/,
     'access payloads are untrusted invalidation ticks, never replacement graph or identity data');
   const leave = bracedBlock(mriSource, 'function leaveFocusForGraphReplacement(').body;
+  const reset = bracedBlock(mriSource, 'function resetGraphScope(').body;
   const run = new Function(
-    'eventPayload', 'clearTimeout', 't', 'selectedMemoryRefreshPending', 'mode', 'selectedAgentID',
+    'eventPayload', 'clearTimeout', 'memoryRefreshTimer', 'selectedMemoryRefreshPending', 'mode', 'selectedAgentID',
     'graphLoads', 'bloomLoads', 'clearBloom', 'hideExplorePanel', 'focusId', 'focusSet', 'clearFocusMarker',
     'selectedAgentNode', 'selectedMemoryState', 'renderAgentInspector', 'Graph', 'rendered',
-    'refreshCounts', 'populateAgentPicker', '$', 'document', 'load', 'selectedConnectionPeerID', 'renderedMode', 'buildLobes',
-    `function leaveFocusForGraphReplacement(){ ${leave} }\n${body}
-      return { selectedMemoryRefreshPending, focusId, focusSet, selectedAgentNode,
+    'reportGraphAvailability', 'populateAgentPicker', '$', 'document', 'load', 'selectedConnectionPeerID', 'renderedMode', 'buildLobes',
+    'graphLoadInFlight', 'hideTip',
+    `let currentDomain = 'former-domain', graphReloadPending = true;
+      const deepLinkTimer = 14, graphRetryTimer = 15, resetGraphRetry = () => {};
+      function leaveFocusForGraphReplacement(){ ${leave} }
+      function resetGraphScope(){ ${reset} }
+      ${body}
+      return { currentDomain, graphLoadInFlight, graphReloadPending, selectedMemoryRefreshPending, focusId, focusSet, selectedAgentNode,
                selectedMemoryState, selectedConnectionPeerID, renderedMode };`,
   );
   for (const mode of ['connectome', 'memory']) {
@@ -479,6 +486,8 @@ test('access invalidation ignores event payload and fences pre-access graph and 
     const bloomLoads = { invalidate(){ calls.push('bloom-invalidate'); } };
     const status = { textContent: 'Selected agent alice' };
     const flag = { textContent: 'private domain' };
+    const counts = { '.nn': {}, '.nc': {}, '.ne': {} };
+    const tip = { replaceChildren() { calls.push('tip-clear'); } };
     const recordClear = name => value => {
       assert.deepEqual(value, { nodes:[], links:[] });
       calls.push(name);
@@ -490,15 +499,19 @@ test('access invalidation ignores event payload and fences pre-access graph and 
       () => calls.push('marker-clear'), { agent_id:'alice' }, { status:'ready', memories:[{ id:'secret' }] },
       value => calls.push(value === null ? 'inspector-hide' : 'payload-rendered'),
       { graphData:recordClear('graph-clear') }, null,
-      recordClear('counts-clear'), recordClear('picker-clear'),
-      sel => ({ '.sr-status':status, '.flag':flag }[sel]), { activeElement:null }, () => calls.push('load'),
+      state => calls.push(state), recordClear('picker-clear'),
+      sel => ({ ...counts, '.tip':tip, '.sr-status':status, '.flag':flag }[sel]), { activeElement:null }, () => calls.push('load'),
       'former-peer', 'connectome', recordClear('legend-clear'),
+      { abort() { calls.push('abort'); } }, () => calls.push('tip-hide'),
     );
     assert.deepEqual(calls, [
-      'timer-clear', 'graph-invalidate', 'bloom-invalidate', 'bloom-clear', 'panel-hide',
-      'marker-clear', 'inspector-hide', 'graph-clear', 'counts-clear', 'legend-clear', 'picker-clear', 'load',
+      'graph-invalidate', 'timer-clear', 'timer-clear', 'abort', 'timer-clear', 'bloom-invalidate',
+      'bloom-clear', 'panel-hide', 'marker-clear', 'tip-hide', 'tip-clear', 'graph-clear',
+      'legend-clear', 'picker-clear', 'loading', 'inspector-hide', 'load',
     ], 'access must invalidate both requests and clear even hidden controls before reloading');
+    for (const element of Object.values(counts)) assert.equal(element.textContent, '—');
     assert.deepEqual(state, {
+      currentDomain:null, graphLoadInFlight:null, graphReloadPending:false,
       selectedMemoryRefreshPending:false,
       focusId:null,
       focusSet:null,
@@ -507,7 +520,7 @@ test('access invalidation ignores event payload and fences pre-access graph and 
       selectedConnectionPeerID:null,
       renderedMode:null,
     });
-    assert.equal(flag.textContent, '');
+    assert.equal(flag.textContent, 'Loading…');
     assert.doesNotMatch(status.textContent, /alice|attacker|inject|secret/,
       'no previous selection or access-event field may remain in the live region');
   }
@@ -581,7 +594,9 @@ test('connectome mode suppresses memory-only empty and unavailable overlays', ()
   const overlayStart = appSource.indexOf('const showingMemoryView = mriMode');
   const overlayEnd = appSource.indexOf('// Global tooltips state', overlayStart);
   const overlayBlock = appSource.slice(overlayStart, overlayEnd);
-  assert.equal((overlayBlock.match(/showingMemoryView &&/g) || []).length, 3,
+  assert.match(overlayBlock, /showingMemoryView && html`<\$\{BrainDomainInventory\}/,
+    'memory filters must not compete with the agent inspector');
+  assert.equal((overlayBlock.match(/showingMemoryView && [^\n]*<div class="brain-empty-overlay"/g) || []).length, 3,
     'all three memory-only overlays must be gated by the active MRI mode');
 });
 
@@ -697,7 +712,7 @@ test('mode chrome exposes coherent toggle state, active guidance, and live statu
   const modeAnnouncements = [];
   const runSetMode = new Function(
     'next', 'mode', 'allowConnectome', 'graphLoads', 'bloomLoads', 'connectomeActivity',
-    'connectomeReloadIntent', 'neuronBirths', 'currentDomain', 'container', 'CustomEvent', 'leaveFocusForGraphReplacement', 'clearAgentSelection',
+    'connectomeReloadIntent', 'neuronBirths', 'currentDomain', 'container', 'CustomEvent', 'resetGraphScope', 'clearAgentSelection',
     'hideExplorePanel', 'clearFocusMarker', 'updateModeChrome', 'hullState', '$',
     'sliderUnits', 'setHullOpacity', 'Graph', 'load', 'zoomOut', 'acquireInitialGraph',
     executableSetMode,

@@ -339,9 +339,9 @@ function injectStyleOnce() {
 
 export const DEFAULT_MRI_NODE_LIMIT = 1500;
 
-async function loadGraph(fetchUrl) {
+async function loadGraph(fetchUrl, signal) {
   try {
-    const r = await fetch(fetchUrl, { credentials: 'same-origin' });
+    const r = await fetch(fetchUrl, { credentials: 'same-origin', signal });
     if (!r.ok) throw new Error('HTTP '+r.status);
     const g = await r.json();
     // Empty (no memories yet) is a valid state — render a blank brain, never
@@ -370,9 +370,9 @@ async function loadGraph(fetchUrl) {
 // onto the same internal {nodes, links} contract the memory view renders. A
 // transport/parse failure is surfaced (not treated as an empty brain), matching
 // loadGraph.
-async function loadSynapses(fetchUrl) {
+async function loadSynapses(fetchUrl, signal) {
   try {
-    const r = await fetch(fetchUrl, { credentials: 'same-origin' });
+    const r = await fetch(fetchUrl, { credentials: 'same-origin', signal });
     if (!r.ok) throw new Error('HTTP '+r.status);
     return mapConnectome(await r.json());
   } catch (err) {
@@ -829,7 +829,8 @@ export function mountMriBrain(container, opts = {}) {
   const baseUrl = fetchUrl;
   const urlFor = () => baseUrl + (currentDomain ? '&domain=' + encodeURIComponent(currentDomain) : '');
   // Mode-aware source: the memory graph (domain-drillable) or the connectome.
-  const fetchActive = requestMode => requestMode === 'connectome' ? loadSynapses(SYNAPSE_URL) : loadGraph(urlFor());
+  const fetchActive = (requestMode, signal) => requestMode === 'connectome'
+    ? loadSynapses(SYNAPSE_URL, signal) : loadGraph(urlFor(), signal);
   const graphLoads = createGraphLoadCoordinator();
   // Card requests have their own ordering. They must not cancel a graph reload.
   const relatedLoads = createGraphLoadCoordinator();
@@ -842,10 +843,10 @@ export function mountMriBrain(container, opts = {}) {
   // snapshot (or vice versa) after a failed mode switch.
   let renderedMode = null;
   const subs = [];
-  let reloadAfterAccess = acquireInitialGraph;
+  let memoryRefreshTimer = null;
   let graphRetryTimer = null;
   let graphRetryDelay = 2000;
-  let graphLoadInFlight = false;
+  let graphLoadInFlight = null;
   let graphReloadPending = false;
   let selectedMemoryRefreshPending = false;
   const resetGraphRetry = () => { graphRetryDelay = 2000; };
@@ -1122,7 +1123,7 @@ export function mountMriBrain(container, opts = {}) {
       const back = document.createElement('div');
       back.className = 'row'; back.style.cursor = 'pointer';
       back.innerHTML = '<span class="k">←</span><div class="t"><b>all lobes</b></div>';
-      back.onclick = () => { currentDomain = null; load(); zoomOut(); };
+      back.onclick = () => selectDomain(null);
       lobes.appendChild(back);
     }
     // The connectome endpoint is not domain-drillable, so there its lobes are a
@@ -1133,7 +1134,7 @@ export function mountMriBrain(container, opts = {}) {
       row.className = 'row'; if (drill) row.style.cursor = 'pointer';
       if (currentDomain === k) row.style.background = 'rgba(57,208,255,0.10)';
       row.innerHTML = `<span class="dot" style="background:${domainColor(k)}"></span><div class="t"><b>${escapeHtml(k)}</b>${dc[k]?` <span style="color:#8b95a5">· ${fmtN(dc[k])}</span>`:''}</div>`;
-      if (drill) row.onclick = () => { if (currentDomain !== k) { currentDomain = k; load(); } };
+      if (drill) row.onclick = () => selectDomain(k);
       lobes.appendChild(row);
     });
     if (all.length > doms.length) {
@@ -1226,18 +1227,18 @@ export function mountMriBrain(container, opts = {}) {
       graphReloadPending = true;
       return;
     }
-    graphLoadInFlight = true;
+    const controller = new AbortController();
+    graphLoadInFlight = controller;
     const request = graphLoads.begin(mode);
     const tickGeneration = connectomeReloadIntent.begin(request.mode);
     const tickAware = tickGeneration > 0;
     if(request.mode==='connectome'&&selectedAgentNode) setInspectorLive('updating');
     // A drill / reload leaves focus mode even when the replacement fetch fails.
     leaveFocusForGraphReplacement();
-    fetchActive(request.mode).then(d => {
+    fetchActive(request.mode, controller.signal).then(d => {
       if (disposed || !Graph || !graphLoads.isCurrent(request, mode)) return;
       clearTimeout(graphRetryTimer);
       resetGraphRetry();
-      reportGraphAvailability('ready');
       placeActive(d.nodes);
       resolveConnectomeLinks(d);
       markConnectomeFiring(d, tickAware, connectomeReloadIntent.isPending(request.mode) && !tickAware);
@@ -1252,6 +1253,7 @@ export function mountMriBrain(container, opts = {}) {
       $('.sr-status').textContent = '';
       if(request.mode==='connectome') selectedSnapshotAt=Date.now();
       refreshCounts(d);
+      reportGraphAvailability('ready');
       buildLobes(d);
       populateAgentPicker(d);
       restoreSelectedAgent(d);
@@ -1274,14 +1276,15 @@ export function mountMriBrain(container, opts = {}) {
       // mode) remains unavailable and continues through the same retry path.
       const availability = graphAvailabilityAfterFailure(!!rendered, renderedMode, request.mode);
       reportGraphAvailability(availability);
-      if (request.mode === 'connectome' && availability === 'unavailable') {
-        $('.flag').textContent = 'Connectome unavailable. Retrying…';
+      if (availability === 'unavailable') {
+        $('.flag').textContent = request.mode === 'connectome' ? 'Connectome unavailable. Retrying…' : 'Memory view unavailable. Retrying…';
         $('.sr-status').textContent = $('.flag').textContent;
       }
       if(request.mode==='connectome'&&selectedAgentNode) setInspectorLive('unavailable');
       if (!graphReloadPending) scheduleGraphRetry(load);
     }).finally(() => {
-      graphLoadInFlight = false;
+      if (graphLoadInFlight !== controller) return;
+      graphLoadInFlight = null;
       if (graphReloadPending && !disposed) {
         graphReloadPending = false;
         clearTimeout(graphRetryTimer);
@@ -1290,23 +1293,49 @@ export function mountMriBrain(container, opts = {}) {
     });
   }
 
+  // A live refresh may retain its last snapshot, but a new domain, mode
+  // or permission set cannot. Invalidate even the first read and retry:
+  // an older reply must never be painted under the new domain's name.
+  function resetGraphScope() {
+    graphLoads.invalidate();
+    clearTimeout(memoryRefreshTimer);
+    clearTimeout(deepLinkTimer);
+    graphLoadInFlight?.abort();
+    graphLoadInFlight = null;
+    graphReloadPending = false;
+    clearTimeout(graphRetryTimer);
+    resetGraphRetry();
+    leaveFocusForGraphReplacement();
+    hideTip();
+    $('.tip').replaceChildren();
+    if (!Graph) {
+      $('.boot').textContent = mode === 'connectome' ? '◉ LOADING CONNECTOME…' : '◉ LOADING MEMORY GRAPH…';
+      return;
+    }
+    renderedMode = null;
+    rendered = {nodes:[], links:[]};
+    Graph.graphData(rendered);
+    buildLobes(rendered);
+    populateAgentPicker(rendered);
+    for (const name of ['.nn', '.ne', '.nc']) $(name).textContent = '—';
+    $('.flag').textContent = 'Loading…';
+    $('.sr-status').textContent = '';
+    reportGraphAvailability('loading');
+  }
+
   // The CEREBRUM home page owns the consolidated domain-source panel. It can
   // drive this renderer without duplicating a second domain legend inside the
   // canvas. An empty domain restores the whole-brain view.
-  const onExternalDomainSelect = event => {
-    const next = String(event && event.detail && event.detail.domain || '');
-    if (currentDomain === (next || null)) return;
-    currentDomain = next || null;
+  function selectDomain(next) {
+    if (mode !== 'memory' || currentDomain === next) return;
+    currentDomain = next;
+    resetGraphScope();
     if (Graph) {
       load();
       if (!currentDomain) zoomOut();
-    } else {
-      // Supersede a pending first read instead of drawing the overview
-      // beneath the newly selected domain.
-      clearTimeout(graphRetryTimer);
-      acquireInitialGraph();
-    }
-  };
+    } else acquireInitialGraph();
+  }
+  const onExternalDomainSelect = event => selectDomain(String(event.detail?.domain || '') || null);
   container.addEventListener('sage:mri-domain-select', onExternalDomainSelect);
   subs.push(() => container.removeEventListener('sage:mri-domain-select', onExternalDomainSelect));
 
@@ -1555,9 +1584,6 @@ export function mountMriBrain(container, opts = {}) {
     resolveConnectomeLinks(data);
     markConnectomeFiring(data, false);
     markConnectomeBirths(data);
-    rendered = data;
-    renderedMode = mode;
-    if(mode==='connectome') selectedSnapshotAt=Date.now();
     // Publish the ForceGraph instance before applying its optional fluent
     // configuration. A setter later in the chain can throw after graphData has
     // already painted nodes; keeping the assignment outside that chain lets the
@@ -1566,7 +1592,11 @@ export function mountMriBrain(container, opts = {}) {
     Graph = ForceGraph3D({ controlType:'orbit' })($('.mrib-graph'));
     Graph.graphData(data);
     refreshCounts(data);
+    rendered = data;
+    renderedMode = mode;
+    if (mode === 'connectome') selectedSnapshotAt = Date.now();
     reportGraphAvailability('ready');
+    watchGraph();
 
     Graph.backgroundColor(mriBgColor())
       .nodeId('id').nodeLabel(()=>'' )
@@ -1739,56 +1769,24 @@ export function mountMriBrain(container, opts = {}) {
     const onResize = () => centerView();
     window.addEventListener('resize', onResize);
     subs.push(() => window.removeEventListener('resize', onResize));
+  }
 
+  function watchGraph() {
     // Live population — re-pull on remember/forget. placeNodes() is deterministic,
     // so existing nodes keep their exact spot and new memories land in place; no
     // re-heat, no reshuffle, no per-node position bookkeeping.
     if (opts.sse && typeof opts.sse.on === 'function') {
-      let t = null;
       // A busy agent can commit every second. Wait for a short quiet window and
       // collapse the burst into one graph refresh instead of revalidating the
       // encrypted projection for every individual event.
       const reload = () => {
         if(mode==='connectome'&&selectedAgentID) selectedMemoryRefreshPending=true;
-        clearTimeout(t); t = setTimeout(load, 3000);
+        clearTimeout(memoryRefreshTimer); memoryRefreshTimer = setTimeout(load, 3000);
       };
-      subs.push(() => clearTimeout(t));
+      subs.push(() => clearTimeout(memoryRefreshTimer));
       ['remember','forget','reinstate','cocommit','import','update','consensus'].forEach(eventName=>{
         subs.push(opts.sse.on(eventName, reload));
       });
-
-      // Authorization changes are different from ordinary memory churn: cached
-      // identity and memory content may no longer be visible. Hide and invalidate
-      // them immediately, then rebuild solely from fresh authorized snapshots.
-      // The SSE payload is deliberately ignored; it is only an invalidation tick.
-      const reauthorize=()=>{
-        clearTimeout(t);
-        selectedMemoryRefreshPending=false;
-        const inspector=$('.agent-inspector');
-        const returnFocus=!!(inspector&&inspector.contains(document.activeElement));
-        // Fence any graph request that began under the old authorization before
-        // hiding cached content. Its response must never repaint revoked nodes
-        // while the fresh authorized load is queued.
-        graphLoads.invalidate();
-        leaveFocusForGraphReplacement();
-        selectedConnectionPeerID = null;
-        selectedAgentNode = null;
-        selectedMemoryState = selectedAgentID ? {status:'loading'} : null;
-        renderAgentInspector(null);
-        // Both modes share the canvas. Clear even the hidden picker's options
-        // before a failed reload or a switch can make them visible again.
-        renderedMode = null;
-        rendered = {nodes:[], links:[]};
-        Graph.graphData(rendered);
-        refreshCounts(rendered);
-        buildLobes(rendered);
-        populateAgentPicker(rendered);
-        $('.flag').textContent = '';
-        $('.sr-status').textContent = 'Access changed. Refreshing the graph.';
-        if(returnFocus){ const picker=$('.ai-select'); if(picker) picker.focus(); }
-        load();
-      };
-      reloadAfterAccess = reauthorize;
 
       // LIVE CONNECTOME FIRING. The tick carries nothing, so the data comes
       // from re-fetching the AUTHORIZED snapshot through the existing load
@@ -1851,23 +1849,40 @@ export function mountMriBrain(container, opts = {}) {
         console.warn('[mri] optional initial graph setup incomplete; keeping verified graph:', err && err.message || err);
         return;
       }
+      // A constructor or first graphData failure can leave a canvas behind.
+      // Dispose it before retrying; no data was successfully presented.
+      try { Graph?._destructor?.(); } catch { /* best effort */ }
+      Graph = null;
+      $('.mrib-graph').replaceChildren();
       reportGraphAvailability('unavailable');
       const boot = $('.boot');
-      if (boot) boot.textContent = '◉ MEMORY GRAPH TEMPORARILY UNAVAILABLE — RETRYING…';
+      if (boot) {
+        boot.style.display = '';
+        boot.textContent = mode === 'connectome' ? '◉ CONNECTOME UNAVAILABLE — RETRYING…' : '◉ MEMORY GRAPH TEMPORARILY UNAVAILABLE — RETRYING…';
+      }
       scheduleGraphRetry(acquireInitialGraph);
     });
   }
-  // Listen before the first graph request too: an access change must
-  // supersede a slow initial result even when there is no canvas yet.
+  // Register before the first read. Even if an optional renderer step
+  // throws, revoke cached data immediately and reuse any verified canvas.
+  // Access events only invalidate; never use their payload as graph data.
   if (typeof opts.sse?.on === 'function') {
-    subs.push(opts.sse.on('access', () => {
+    const reauthorize=()=>{
       currentDomain = null;
-      clearTimeout(deepLinkTimer);
-      clearTimeout(graphRetryTimer);
-      hideTip();
-      $('.tip').replaceChildren();
-      reloadAfterAccess();
-    }));
+      selectedMemoryRefreshPending = false;
+      const inspector = $('.agent-inspector');
+      const returnFocus = inspector?.contains(document.activeElement);
+      resetGraphScope();
+      if (!Graph) return acquireInitialGraph();
+      selectedConnectionPeerID = null;
+      selectedAgentNode = null;
+      selectedMemoryState = selectedAgentID ? {status:'loading'} : null;
+      renderAgentInspector(null);
+      $('.sr-status').textContent = 'Access changed. Refreshing the graph.';
+      if (returnFocus) $('.ai-select')?.focus();
+      load();
+    };
+    subs.push(opts.sse.on('access', reauthorize));
   }
   acquireInitialGraph();
 
@@ -1976,8 +1991,6 @@ export function mountMriBrain(container, opts = {}) {
   // unchanged whenever mode stays 'memory'.
   function setMode(next){
     if (mode===next || (next==='connectome' && !allowConnectome)) return;
-    graphLoads.invalidate();
-    bloomLoads.invalidate();
     mode = next;
     container.dispatchEvent(new CustomEvent('sage:mri-mode-change', {
       detail: { mode },
@@ -1986,7 +1999,7 @@ export function mountMriBrain(container, opts = {}) {
     connectomeReloadIntent.reset();
     neuronBirths.reset();
     currentDomain = null;
-    leaveFocusForGraphReplacement();
+    resetGraphScope();
     clearAgentSelection(false);
     updateModeChrome(true);
     // Recall this view's remembered skull opacity (its default, or the operator's
@@ -2031,6 +2044,7 @@ export function mountMriBrain(container, opts = {}) {
 
   return function cleanup(){
     disposed = true;
+    graphLoadInFlight?.abort();
     bloomLoads.invalidate();
     clearTimeout(graphRetryTimer);
     clearInterval(plasticityTimer);

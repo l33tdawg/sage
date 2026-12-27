@@ -1274,7 +1274,15 @@ function MriView({ sse }) {
         };
         const onModeChange = event => {
             const mode = event?.detail?.mode;
-            if (mode === 'memory' || mode === 'connectome') setMriMode(mode);
+            if (mode !== 'memory' && mode !== 'connectome') return;
+            // The renderer leaves domain drill-down whenever it changes views.
+            domainForMount.current = '';
+            setSelectedDomain('');
+            // The memory panel unmounts in Connectome. On return, wait for
+            // its new inventory before advertising an empty or shared domain.
+            setInventory(null);
+            setProjectionAvailability('loading');
+            setMriMode(mode);
         };
         element.addEventListener('sage:mri-graph-availability', onGraphAvailability);
         element.addEventListener('sage:mri-mode-change', onModeChange);
@@ -1327,35 +1335,57 @@ function MriView({ sse }) {
     // there is a central notice, give the inventory its own space alongside it.
     const docked = mriMode === 'memory' && (rendererPending || memoryViewUnavailable || noLocalMemories);
     const showingMemoryView = mriMode === 'memory';
+    const emptyAction = noLocalMemories && !partialProjection && graphAvailability !== 'unavailable';
+    const reload = () => window.location.reload();
+    // Capture the outgoing button before Preact removes it. A slow import
+    // can recover after the user has already tabbed to Reload or moved on.
+    const focusedAction = ref.current?.parentElement.querySelector('.brain-empty-overlay button:focus');
+    useLayoutEffect(() => {
+        const root = ref.current?.parentElement;
+        if (!root) return;
+        if (focusedAction && !focusedAction.isConnected && document.activeElement === document.body) {
+            const replacement = root.querySelector('.brain-empty-overlay button') || root.querySelector('.mrib .b-rot');
+            replacement?.focus();
+        }
+    });
+    useLayoutEffect(() => {
+        // Releasing the dock can shrink a focused list to a floating panel.
+        const active = document.activeElement;
+        if (ref.current?.parentElement.querySelector('.brain-domain-inventory')?.contains(active)) {
+            active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+    }, [docked]);
     return html`<div class=${docked ? 'mri-wrap mri-with-notice' : 'mri-wrap'}>
         <div class="mri-stage" ref=${ref}></div>
-        <${BrainDomainInventory} key=${inventoryRevision} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
-            selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} docked=${docked} />
+        ${showingMemoryView && html`<${BrainDomainInventory} key=${inventoryRevision} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
+            selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} docked=${docked} />`}
         ${rendererPending && !noLocalMemories && html`<div class="brain-empty-overlay" role="status">
             <${EmptyState} headline="Loading memory view…" />
         </div>`}
-        ${showingMemoryView && memoryViewUnavailable && html`<div class="brain-empty-overlay" role="alert">
+        ${showingMemoryView && memoryViewUnavailable && !emptyAction && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"
                 headline="Memory view temporarily unavailable"
                 hint=${rendererFailed
                     ? 'The 3D view could not load. You can still search your memories in Explorer.'
                     : 'Your memories are still stored and unchanged. CEREBRUM refused to display an unverified or incomplete projection instead of pretending the brain is empty.'}
                 actionLabel="Reload CEREBRUM"
-                onAction=${() => window.location.reload()} />
+                onAction=${reload} />
         </div>`}
         ${showingMemoryView && !memoryViewUnavailable && noLocalMemories && partialProjection && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"
                 headline="No memories can be safely shown yet"
                 hint="Some historical records are hidden while CEREBRUM verifies them. Your stored data was not changed." />
         </div>`}
-        ${showingMemoryView && !memoryViewUnavailable && noLocalMemories && !partialProjection && html`<div class="brain-empty-overlay">
+        ${showingMemoryView && emptyAction && html`<div class="brain-empty-overlay" role=${memoryViewUnavailable ? 'alert' : undefined}>
             <${EmptyState} icon="brain"
-                headline=${hasSharedDomains ? 'No memories stored locally' : 'Your brain is empty'}
-                hint=${hasSharedDomains
+                headline=${memoryViewUnavailable ? 'Memory view temporarily unavailable' : hasSharedDomains ? 'No memories stored locally' : 'Your brain is empty'}
+                hint=${memoryViewUnavailable ? 'Reload to try the 3D view again.' : hasSharedDomains
                     ? `${inventory.sharedDomains.length} shared ${inventory.sharedDomains.length === 1 ? 'domain is' : 'domains are'} available from other SAGE nodes. They remain remote unless you enable Copy.`
                     : 'Import a conversation or ask a connected AI to remember something.'}
                 actionLabel=${hasSharedDomains ? 'View federation' : 'Import memories'}
-                onAction=${() => { window.location.hash = hasSharedDomains ? '#/federation' : '#/import'; }} />
+                onAction=${() => { window.location.hash = hasSharedDomains ? '#/federation' : '#/import'; }}>
+                ${memoryViewUnavailable && html`<button class="btn" type="button" onClick=${reload}>Reload CEREBRUM</button>`}
+            <//>
         </div>`}
     </div>`;
 }
@@ -21102,7 +21132,7 @@ const PAGE_LABELS = {
 // Tasks, Federation, and the zero-memory 2D/3D brain views). Icon + headline +
 // one-line explainer + optional primary action, so no dead-end is ever a blank
 // void. `icon` is a key into the shared `icons` set (falls back to a raw node).
-function EmptyState({ icon, headline, hint, actionLabel, onAction, compact }) {
+function EmptyState({ icon, headline, hint, actionLabel, onAction, compact, children }) {
     return html`<div class="empty-state ${compact ? 'empty-state-compact' : ''}">
         ${icon && html`<div class="empty-state-icon">${icons[icon] || icon}</div>`}
         <div class="empty-state-headline">${headline}</div>
@@ -21110,6 +21140,7 @@ function EmptyState({ icon, headline, hint, actionLabel, onAction, compact }) {
         ${actionLabel && onAction && html`
             <button class="btn empty-state-action" onClick=${onAction}>${actionLabel}</button>
         `}
+        ${children}
     </div>`;
 }
 

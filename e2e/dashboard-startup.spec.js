@@ -108,6 +108,228 @@ test("Home starts the first graph with the latest domain selected during loading
   await expect(inventory.getByRole("button", { name: /two\.team/ })).toHaveAttribute("aria-pressed", "true");
 });
 
+async function holdHomeRenderer(page, total) {
+  await page.setViewportSize({ width: 720, height: 520 });
+  await page.clock.install();
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
+  const loading = Promise.withResolvers();
+  await page.route("**/vendor/sage-graph.bundle.js*", route => loading.resolve(route));
+  await page.route("**/dashboard/stats", route => route.fulfill({
+    json: { total_memories: total, by_domain: total ? { alpha: 1, beta: 1 } : {} },
+  }));
+  await page.goto("http://startup.test/ui/#/brain");
+  const request = await loading.promise;
+  return () => request.fulfill({ path: "web/static/js/vendor/sage-graph.bundle.js" });
+}
+
+test("Home keeps a focused Import action throughout a renderer timeout", async ({ page }) => {
+  const release = await holdHomeRenderer(page, 0);
+  const action = page.getByRole("button", { name: "Import memories", exact: true });
+  await action.focus();
+  await page.clock.fastForward(10001);
+  await expect(page.getByRole("button", { name: "Reload CEREBRUM" })).toBeVisible();
+  await expect(action).toBeFocused();
+  await release();
+  await expect(page.locator(".mrib")).toBeVisible();
+  await expect(action).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/import$/);
+});
+
+for (const moved of [false, true]) {
+  test("late graph after timeout " + (moved ? "respects the new focus" : "returns focus from Reload to graph controls"), async ({ page }) => {
+    const release = await holdHomeRenderer(page, 2);
+    const sharing = page.getByRole("button", { name: /Manage sharing/ });
+    await expect(sharing).toBeVisible();
+    await page.clock.fastForward(10001);
+    const reload = page.getByRole("button", { name: "Reload CEREBRUM" });
+    await reload.focus();
+    if (moved) await sharing.focus();
+    await release();
+    await expect(reload).toHaveCount(0);
+    const target = moved ? sharing : page.locator(".mrib .b-rot");
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport({ ratio: 1 });
+  });
+}
+
+test("leaving Connectome cancels its retry and clears the old memory filter", async ({ page }) => {
+  const release = await holdHomeRenderer(page, 2);
+  const inventory = page.locator(".brain-domain-inventory");
+  const filter = inventory.getByRole("button", { name: /alpha/ });
+  const toggle = page.getByRole("button", { name: "Connectome view" });
+  const reads = [];
+  await page.route("**/dashboard/memory/graph?**", route => { reads.push(route); });
+  await page.route("**/dashboard/network/synapses**", route => route.fulfill({ status: 503, json: {} }));
+  await filter.press("Enter");
+  await release();
+  await expect.poll(() => reads.length).toBe(1);
+  expect(new URL(reads[0].request().url()).searchParams.get("domain")).toBe("alpha");
+  await toggle.press("Enter");
+  await expect(page.locator(".mrib .boot")).toContainText("UNAVAILABLE");
+  await expect(inventory).toBeHidden();
+  await toggle.press("Enter");
+  await expect.poll(() => reads.length).toBe(2);
+  expect(new URL(reads[1].request().url()).searchParams.has("domain")).toBe(false);
+  await expect(page.locator(".mrib .boot")).toContainText("LOADING MEMORY GRAPH");
+  await expect(filter).toHaveAttribute("aria-pressed", "false");
+  await expect(inventory.getByText("Show whole brain")).toHaveCount(0);
+  await page.clock.fastForward(2500);
+  await reads[1].fulfill({ status: 503, json: {} });
+  await expect(page.locator(".brain-empty-overlay")).toContainText("temporarily unavailable");
+  expect(reads).toHaveLength(2);
+  await reads[0].fulfill({ json: graph });
+});
+
+for (const pending of [true, false]) {
+  test("a failed domain read never displays the " + (pending ? "delayed" : "rendered") + " previous domain", async ({ page }) => {
+    const release = await holdHomeRenderer(page, 2);
+    const inventory = page.locator(".brain-domain-inventory");
+    const alpha = Promise.withResolvers();
+    const beta = Promise.withResolvers();
+    const snapshot = domain => ({
+      nodes: [{ id: domain, domain, content: domain, status: "committed" }], edges: [], total: 1,
+    });
+    await page.route("**/dashboard/memory/graph?**", route => {
+      const domain = new URL(route.request().url()).searchParams.get("domain");
+      if (domain === "alpha") return alpha.resolve(route);
+      if (domain === "beta") return beta.resolve(route);
+      return route.fulfill({ json: graph });
+    });
+    await release();
+    await expect(page.locator(".mrib-graph canvas")).toBeVisible();
+    const flag = page.locator(".mrib .flag");
+    await inventory.getByRole("button", { name: /alpha/ }).press("Enter");
+    const first = await alpha.promise;
+    if (!pending) {
+      await first.fulfill({ json: snapshot("alpha") });
+      await expect(flag).toContainText("alpha · showing 1");
+    }
+    const selected = inventory.getByRole("button", { name: /beta/ });
+    await selected.press("Enter");
+    if (pending) await first.fulfill({ json: snapshot("alpha") });
+    const second = await beta.promise;
+    await second.fulfill({ status: 503, json: {} });
+    await expect(page.locator(".brain-empty-overlay")).toContainText("temporarily unavailable");
+    await expect(selected).toHaveAttribute("aria-pressed", "true");
+    await expect(flag).not.toContainText("showing 1");
+    await expect(page.locator(".mrib .nn")).not.toHaveText("1");
+    await page.unroute("**/dashboard/memory/graph?**");
+    await page.route("**/dashboard/memory/graph?**", route => route.fulfill({ json: snapshot("beta") }));
+    await page.clock.fastForward(2200);
+    await expect(flag).toContainText("beta · showing 1");
+    await expect(page.locator(".brain-empty-overlay")).toHaveCount(0);
+  });
+}
+
+test("a partial graph setup still clears the old graph when access changes", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() { super(); window.stream = this; }
+      close() {}
+    };
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (element, ...args) {
+      if (!window.failedLayout && element.classList.contains("mrib-graph")) {
+        window.failedLayout = true;
+        throw new Error("Simulated optional observer failure");
+      }
+      return observe.call(this, element, ...args);
+    };
+  });
+  const release = await holdHomeRenderer(page, 2);
+  await release();
+  await expect.poll(() => page.evaluate(() => window.failedLayout)).toBe(true);
+  const count = page.locator(".mrib .nn");
+  await expect(count).toHaveText(String(graph.nodes.length));
+  const canvas = await page.locator(".mrib-graph canvas").elementHandle();
+  const refetch = Promise.withResolvers();
+  await page.route("**/dashboard/memory/graph?**", route => refetch.resolve(route));
+  await page.evaluate(() => window.stream.dispatchEvent(new MessageEvent("access", { data: "{}" })));
+  const fresh = await refetch.promise;
+  await expect(count).toHaveText("—");
+  await fresh.fulfill({ status: 503, json: {} });
+  await expect(page.locator(".brain-empty-overlay")).toContainText("temporarily unavailable");
+  await expect(count).toHaveText("—");
+  await page.route("**/dashboard/memory/graph?**", route => route.fulfill({ json: { nodes: [], edges: [] } }));
+  await page.clock.fastForward(2200);
+  await expect(count).toHaveText("0");
+  expect(await canvas.evaluate(el => el.isConnected)).toBe(true);
+});
+
+test("a failed first graph draw cannot report ready or leave an extra canvas", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    window.graphStates = [];
+    document.addEventListener("sage:mri-graph-availability", event => {
+      window.graphStates.push(event.detail.state);
+    }, true);
+  });
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
+  await page.route("**/ui/js/vendor/sage-graph.bundle.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: `
+      import { ForceGraph3D as create } from "./sage-graph.bundle.js?original";
+      export { THREE, UnrealBloomPass } from "./sage-graph.bundle.js?original";
+      let first = true;
+      export const ForceGraph3D = options => element => {
+        const graph = create(options)(element);
+        if (first) {
+          first = false;
+          const original = graph.graphData;
+          graph.graphData = function (...args) {
+            if (args.length) throw new Error("Simulated first draw failure");
+            return original.apply(this, args);
+          };
+        }
+        return graph;
+      };
+    `,
+  }));
+  await page.goto("http://startup.test/ui/#/brain");
+  await expect(page.locator(".brain-empty-overlay")).toContainText("temporarily unavailable");
+  expect(await page.evaluate(() => window.graphStates)).not.toContain("ready");
+  await expect(page.locator(".mrib-graph canvas")).toHaveCount(0);
+  await page.clock.fastForward(2200);
+  await expect(page.locator(".mrib-graph canvas")).toHaveCount(1);
+  await expect(page.locator(".mrib .nn")).toHaveText(String(graph.nodes.length));
+  await expect.poll(() => page.evaluate(() => window.graphStates.at(-1))).toBe("ready");
+});
+
+test("zoomed Home keeps graph failure and mode controls in reach", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("sage-text-size", "large"));
+  const release = await holdHomeRenderer(page, 2);
+  await page.setViewportSize({ width: 360, height: 260 });
+  await page.clock.fastForward(10001);
+
+  async function focusedAndReachable(control) {
+    await expect(control).toBeFocused();
+    await expect(control).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => control.evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })).toBe(true);
+  }
+
+  const reload = page.getByRole("button", { name: "Reload CEREBRUM" });
+  await reload.focus();
+  await focusedAndReachable(reload);
+  await expect(page.locator(".brain-empty-overlay .empty-state-headline")).toBeInViewport({ ratio: 1 });
+  await release();
+  const controls = page.locator(".mrib .hud");
+  await focusedAndReachable(controls.locator(".b-rot"));
+  for (const button of [".b-flow", ".b-typed", ".b-mode"]) {
+    await page.keyboard.press("Tab");
+    await focusedAndReachable(controls.locator(button));
+  }
+  const toggle = controls.locator(".b-mode");
+  for (const pressed of ["true", "false"]) {
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-pressed", pressed);
+    await focusedAndReachable(toggle);
+  }
+});
+
 test("leaving Home while its renderer loads does not start a hidden graph", async ({ page }) => {
   await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
   const loading = Promise.withResolvers();

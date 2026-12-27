@@ -6764,6 +6764,38 @@ input[type="range"]::-moz-range-thumb {
     }
 }
 
+/* At high zoom the bars can leave less space than one line of the
+   recovery message. Let Home scroll instead of stacking controls. */
+@media (max-width: 760px) and (max-height: 420px) {
+    .main-content:has(> .mri-wrap) { overflow-y: auto; scroll-padding-block: 12px; }
+    /* The graph handles the wheel for zoom. Keep a visible scroll target beside it. */
+    .mri-wrap:has(.mrib) { min-height: 600px; border-right: 14px solid var(--bg-surface); }
+    .mri-wrap .brain-domain-inventory { min-width: 0; max-width: calc(100% - 20px); }
+    .mri-with-notice .brain-domain-inventory { max-width: 100%; }
+    .mri-wrap .mrib .hud {
+        bottom: 46px;
+        left: 8px;
+        max-width: calc(100% - 16px);
+        max-height: none;
+        flex-wrap: wrap;
+    }
+    .mri-wrap .mrib .hud .b-mode { flex-basis: 100%; }
+    .mri-wrap .mrib .hud input:focus-visible { outline: 2px solid var(--primary); outline-offset: 6px; }
+    .mri-wrap .mrib .flag { max-width: calc(100% - 32px); }
+    .mri-with-notice {
+        flex: none;
+        padding-bottom: 10px;
+        align-content: start;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto 180px;
+    }
+    .mri-with-notice:has(.mrib) { padding-bottom: 236px; }
+    .mri-with-notice .brain-empty-overlay { grid-row: 1; }
+    .mri-with-notice .empty-state { max-height: none; }
+    .mri-with-notice .empty-state-icon { display: none; }
+    .mri-with-notice .empty-state button { scroll-margin-block-start: min(55vh, 144px); }
+}
+
 /* Tasks board first-run empty state (v11 UX uplift) */
 .tasks-empty-hint {
     text-align: center;

@@ -2013,7 +2013,10 @@ test('MRI uses one dense shared memory sample limit', () => {
 });
 
 test('MRI coalesces live memory bursts and never overlaps graph reloads', () => {
-    assert.match(mriSource, /let graphLoadInFlight = false/);
+    assert.match(mriSource, /let graphLoadInFlight = null/);
+    assert.match(mriSource, /graphLoadInFlight = controller;/);
+    assert.match(mriSource, /if \(graphLoadInFlight !== controller\) return;/,
+        'a cancelled reload must not clear its successor when it settles');
     assert.match(mriSource, /if \(graphLoadInFlight\) \{[\s\S]*graphReloadPending = true/);
     assert.match(mriSource, /setTimeout\(load, 3000\)/);
     assert.doesNotMatch(mriSource, /setTimeout\(load, 450\)/);

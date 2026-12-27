@@ -389,12 +389,13 @@ test('failed graph replacements cannot strand a distributed-engram bloom', async
 test('reload and mode-switch replacement paths tear down the bloom before fetching', () => {
   const loadBody = functionBody(mriSource, 'load');
   const reloadCleanup = loadBody.indexOf('leaveFocusForGraphReplacement()');
-  const reloadFetch = loadBody.indexOf('fetchActive(request.mode)');
+  const reloadFetch = loadBody.indexOf('fetchActive(request.mode, controller.signal)');
   assert.ok(reloadCleanup !== -1 && reloadFetch !== -1 && reloadCleanup < reloadFetch,
     'an SSE/domain reload must strip its bloom before the fallible replacement fetch');
 
   const modeBody = functionBody(mriSource, 'setMode');
-  const modeCleanup = modeBody.indexOf('leaveFocusForGraphReplacement()');
+  const modeCleanup = modeBody.indexOf('resetGraphScope()');
+  assert.match(functionBody(mriSource, 'resetGraphScope'), /leaveFocusForGraphReplacement\(\)/);
   const modeFetch = modeBody.indexOf('load()');
   assert.ok(modeCleanup !== -1 && modeFetch !== -1 && modeCleanup < modeFetch,
     'a mode switch must strip its bloom before the fallible replacement load');
