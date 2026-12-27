@@ -1904,6 +1904,8 @@ export function mountMriBrain(container, opts = {}) {
       load();
     };
     subs.push(opts.sse.on('access', reauthorize));
+    subs.push(opts.sse.on('recovery', reauthorize));
+    subs.push(opts.sse.on('forget', reauthorize));
   }
   acquireInitialGraph();
 

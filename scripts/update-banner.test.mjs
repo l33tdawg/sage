@@ -1,7 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildUpdateBanner } from '../web/static/js/update-banner.js';
+import { buildUpdateBanner, safeUpdateReleaseUrl } from '../web/static/js/update-banner.js';
+
+test('safeUpdateReleaseUrl accepts only trusted HTTPS GitHub/Pages release URLs', () => {
+    assert.equal(
+        safeUpdateReleaseUrl('https://github.com/l33tdawg/sage/releases/tag/v12.0.0'),
+        'https://github.com/l33tdawg/sage/releases/tag/v12.0.0',
+    );
+    assert.equal(
+        safeUpdateReleaseUrl('https://l33tdawg.github.io/sage/install.html'),
+        'https://l33tdawg.github.io/sage/install.html',
+    );
+    assert.equal(safeUpdateReleaseUrl('javascript:alert(1)'), '');
+    assert.equal(safeUpdateReleaseUrl('https://evil.example/l33tdawg/sage/releases/tag/v12.0.0'), '');
+    assert.equal(safeUpdateReleaseUrl('https://user@github.com/l33tdawg/sage/releases/tag/v12.0.0'), '');
+});
 
 test('update banner stays hidden when SAGE is current or the check fails', () => {
     assert.equal(buildUpdateBanner({ latest_version: '11.7.0', update_available: false }), null);

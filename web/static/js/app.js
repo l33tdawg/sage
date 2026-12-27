@@ -41,7 +41,7 @@ import {
     restartProgressMessage,
     requestedRestartIsReady,
 } from './restart-proof.js';
-import { buildUpdateBanner } from './update-banner.js';
+import { buildUpdateBanner, safeUpdateReleaseUrl } from './update-banner.js';
 import {
     buildSignerFenceAbandonRequest,
     describeLastFenceResolution,
@@ -1255,13 +1255,19 @@ function MriView({ sse }) {
     useEffect(() => {
         // Drop both the parent summary and the sidebar's filter, peer names
         // and in-flight reads before fetching the newly authorized inventory.
-        return sse?.on('access', () => {
+        const reset = () => {
             setInventory(null);
             setProjectionAvailability('loading');
             domainForMount.current = '';
             setSelectedDomain('');
             setInventoryRevision(value => value + 1);
-        });
+        };
+        const unsubAccess = sse?.on('access', reset);
+        const unsubRecovery = sse?.on('recovery', reset);
+        return () => {
+            unsubAccess?.();
+            unsubRecovery?.();
+        };
     }, [sse]);
     useEffect(() => {
         if (!ref.current) return;
@@ -5583,7 +5589,9 @@ function SoftwareUpdate() {
     const macBeta = updateInfo?.platform?.startsWith('darwin/')
         && /^v?12\.\d+\.\d+-beta\.\d+(?:\+|$)/.test(updateInfo.current_version);
     const needsInstaller = offer && !offer.restart_required && !offer.banner_can_install && !installed && !updating;
-    const installerLink = updateInfo?.release_url || (updateInfo?.in_app_update_supported === false && updateInfo?.download_url);
+    const safeReleaseUrl = safeUpdateReleaseUrl(updateInfo?.release_url);
+    const safeDownloadLink = safeUpdateReleaseUrl(updateInfo?.download_url);
+    const installerLink = safeReleaseUrl || (updateInfo?.in_app_update_supported === false && safeDownloadLink);
 
     return html`
         <div class="settings-section update-section">
@@ -5651,8 +5659,8 @@ function SoftwareUpdate() {
                 <div class="update-available">
                     <div class="update-release-name">${updateInfo.release_name || 'New version available'}</div>
                     ${updateInfo.download_size ? html`<span class="update-size">${formatSize(updateInfo.download_size)}</span>` : null}
-                    ${updateInfo.release_url && html`
-                        <a class="update-notes-link" href="${updateInfo.release_url}" target="_blank" rel="noopener">Release notes →</a>
+                    ${safeReleaseUrl && html`
+                        <a class="update-notes-link" href="${safeReleaseUrl}" target="_blank" rel="noopener noreferrer">Release notes →</a>
                     `}
                 </div>
             `}
@@ -5695,8 +5703,8 @@ function SoftwareUpdate() {
                 `}
 
 				${needsInstaller && installerLink && html`
-					<a class="btn btn-primary" href="${installerLink}" target="_blank" rel="noopener">
-						${updateInfo.release_url ? 'Open release page' : 'Download signed installer'}
+					<a class="btn btn-primary" href="${installerLink}" target="_blank" rel="noopener noreferrer">
+						${safeReleaseUrl ? 'Open release page' : 'Download signed installer'}
 					</a>
 				`}
 
@@ -15124,38 +15132,59 @@ const SAME_MACHINE_PROVIDERS = [
 // self-signed LAN cert (there is no equivalent escape for url clients).
 function remoteMcpJson(kind, url, token, selfSigned) {
     if (kind === 'url') {
-        return `{
-  "mcpServers": {
-    "sage": {
-      "url": "${url}",
-      "headers": { "Authorization": "Bearer ${token}" }
+        return JSON.stringify({
+            mcpServers: {
+                sage: {
+                    url: String(url || ''),
+                    headers: { Authorization: `Bearer ${String(token || '')}` },
+                },
+            },
+        }, null, 2);
     }
-  }
-}`;
-    }
-    const env = [`"AUTH_HEADER": "Bearer ${token}"`];
-    if (selfSigned) env.push(`"NODE_TLS_REJECT_UNAUTHORIZED": "0"`);
-    return `{
-  "mcpServers": {
-    "sage": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "${url}", "--header", "Authorization:\${AUTH_HEADER}"],
-      "env": { ${env.join(', ')} }
-    }
-  }
-}`;
+    const env = { AUTH_HEADER: `Bearer ${String(token || '')}` };
+    if (selfSigned) env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    return JSON.stringify({
+        mcpServers: {
+            sage: {
+                command: 'npx',
+                args: ['-y', 'mcp-remote', String(url || ''), '--header', 'Authorization:${AUTH_HEADER}'],
+                env,
+            },
+        },
+    }, null, 2);
 }
 
 // RemotePasteBlocks — renders BOTH client families' paste blocks for an
 // operator-managed HTTPS endpoint or a direct LAN URL.
 function RemotePasteBlocks({ url, token, selfSigned }) {
+    const [revealToken, setRevealToken] = useState(false);
+    const [copiedKind, setCopiedKind] = useState('');
     const preStyle = 'background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);';
+    const displayToken = revealToken ? token : '<BEARER_TOKEN_HIDDEN>';
+    const copyConfig = async (kind) => {
+        try {
+            await navigator.clipboard.writeText(remoteMcpJson(kind, url, token, selfSigned));
+            setCopiedKind(kind);
+            setTimeout(() => setCopiedKind(c => (c === kind ? '' : c)), 2000);
+        } catch {}
+    };
     return html`
+        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" onClick=${() => setRevealToken(v => !v)}>
+                ${revealToken ? 'Hide bearer token in snippets' : 'Reveal bearer token in snippets'}
+            </button>
+            <button type="button" class="btn btn-sm" onClick=${() => copyConfig('url')}>
+                ${copiedKind === 'url' ? 'Copied Cursor/Cline JSON' : 'Copy Cursor/Cline JSON'}
+            </button>
+            <button type="button" class="btn btn-sm" onClick=${() => copyConfig('mcp-remote')}>
+                ${copiedKind === 'mcp-remote' ? 'Copied Windsurf/Claude JSON' : 'Copy Windsurf/Claude JSON'}
+            </button>
+        </div>
         <p style="font-size:12px;color:var(--text-dim);margin:14px 0 4px;"><strong>Cursor / Cline</strong> — url + bearer header (Cursor: <code>~/.cursor/mcp.json</code> or Settings → MCP):</p>
-        <pre style=${preStyle}>${remoteMcpJson('url', url, token, selfSigned)}</pre>
-        ${selfSigned && html`<div class="warning-banner" style="margin-top:8px;">Stock Cursor/Cline will reject a self-signed certificate — use a trusted HTTPS endpoint for these.</div>`}
+        <pre style=${preStyle}>${remoteMcpJson('url', url, displayToken, selfSigned)}</pre>
+        ${selfSigned && html`<div class="warning-banner" style="margin-top:8px;">Stock Cursor/Cline will reject a self-signed certificate — use a trusted HTTPS endpoint for these. Disabling TLS verification via <code>NODE_TLS_REJECT_UNAUTHORIZED=0</code> should only be used on a private LAN you control.</div>`}
         <p style="font-size:12px;color:var(--text-dim);margin:16px 0 4px;"><strong>Windsurf / Claude Desktop</strong> — stdio via <code>mcp-remote</code> (needs Node.js on the other machine):</p>
-        <pre style=${preStyle}>${remoteMcpJson('mcp-remote', url, token, selfSigned)}</pre>
+        <pre style=${preStyle}>${remoteMcpJson('mcp-remote', url, displayToken, selfSigned)}</pre>
     `;
 }
 
@@ -16450,6 +16479,7 @@ function PipelineView({ onStats }) {
     const [composeIntent, setComposeIntent] = useState('');
     const [composeMsg, setComposeMsg] = useState('');
     const [sending, setSending] = useState(false);
+    const loadSeqRef = useRef(0);
 
     useEffect(() => { fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {}); }, []);
 
@@ -16469,6 +16499,7 @@ function PipelineView({ onStats }) {
     }
 
     const loadData = useCallback(async (background) => {
+        const seq = ++loadSeqRef.current;
         if (background !== true) setLoading(true); // interval refreshes must not blink the empty state
         setError(null);
         try {
@@ -16476,15 +16507,21 @@ function PipelineView({ onStats }) {
                 fetchPipeline({ status: filter || undefined, limit: 100 }),
                 fetchPipelineStats(),
             ]);
+            if (seq !== loadSeqRef.current) return;
             setItems(pipeData.items || []);
             setStats(statsData.stats || {});
             setTotal(statsData.total || 0);
             if (onStats) onStats(statsData.stats || {});
         } catch (e) {
+            if (seq !== loadSeqRef.current) return;
             console.error('Pipeline load error:', e);
+            setItems([]);
+            setStats({});
+            setTotal(0);
+            setExpanded(null);
             setError(e && e.message ? e.message : 'Failed to load messages');
         }
-        setLoading(false);
+        if (seq === loadSeqRef.current) setLoading(false);
     }, [filter]);
 
     useEffect(() => { loadData(); }, [loadData]);
@@ -16615,8 +16652,10 @@ function PipelineView({ onStats }) {
                                     <div style="flex:1;min-width:0;">
                                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                                             <span style="font-weight:600;font-size:14px;color:var(--text);">${from}</span>
+                                            ${item.source_chain_id && html`<code style="font-size:10px;opacity:0.85;padding:1px 6px;border-radius:6px;background:var(--bg-elev);">${item.source_chain_id}</code>`}
                                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                                             <span style="font-weight:600;font-size:14px;color:var(--text);">${to}</span>
+                                            ${item.destination_chain_id && html`<code style="font-size:10px;opacity:0.85;padding:1px 6px;border-radius:6px;background:var(--bg-elev);">${item.destination_chain_id}</code>`}
                                             ${item.intent && html`
                                                 <span style="background:var(--accent-bg,rgba(59,130,246,0.1));color:var(--accent,#3b82f6);
                                                              padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;">
@@ -16740,7 +16779,9 @@ function OverviewPage({ sse }) {
                 }
             }
             if (rStats.status === 'fulfilled') setStats(rStats.value);
+            else setStats(null);
             if (rAgents.status === 'fulfilled') setAgents(rAgents.value?.agents || []);
+            else setAgents([]);
             if (rValidators.status === 'fulfilled') setValidators(rValidators.value);
             if (rFed.status === 'fulfilled') { setFed(rFed.value); fedEverRef.current = true; }
             setFailed({
