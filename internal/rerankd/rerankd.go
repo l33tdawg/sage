@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,10 +58,12 @@ var (
 // a spawned child, so on boot we ADOPT a healthy sidecar instead of spawning
 // a duplicate.
 type Manager struct {
-	mu      sync.Mutex
-	dataDir string
-	port    int
-	cmd     *exec.Cmd // our spawned child, nil when adopted or not running
+	mu       sync.Mutex
+	dataDir  string
+	port     int
+	cmd      *exec.Cmd       // our spawned child, nil when adopted or not running
+	exited   <-chan struct{} // closed by the reaper before it takes mu
+	stopping int             // PID draining after a stop request, never eligible for adoption
 
 	dlMu        sync.Mutex
 	downloading bool
@@ -243,28 +246,62 @@ func (m *Manager) Download(ctx context.Context, progress func(done, total int64)
 	return nil
 }
 
+// ErrBusy means a manager operation (including daemon boot) is in progress.
+var ErrBusy = errors.New("another reranker change is in progress; try again when it finishes")
+
 // Probe reports whether something on our port answers a real llama.cpp
 // rerank call. This (not a pid) is the liveness signal: it also recognizes a
 // sidecar orphaned by a node self-exec restart, which we adopt rather than
 // double-spawn.
 func (m *Manager) Probe(ctx context.Context) bool {
+	// The endpoint can keep serving throughout a graceful shutdown. Do not
+	// block status behind startup, or hold mu across a network request.
+	if !m.probe(ctx) || !m.mu.TryLock() {
+		return false
+	}
+	defer m.mu.Unlock()
+	return m.stopping == 0
+}
+
+func (m *Manager) probe(ctx context.Context) bool {
 	rr := embedding.NewHTTPRerankerKind(m.URL(), ModelDisplayName, embedding.RerankKindLlamaCpp, 3*time.Second)
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	_, err := rr.Rerank(probeCtx, "sage rerankd probe", []string{"alpha"})
-	return err == nil
+	scores, err := rr.Rerank(probeCtx, "sage rerankd probe", []string{"alpha"})
+	return err == nil && len(scores) == 1 && scores[0].Index == 0
 }
 
 // Start ensures a healthy sidecar is serving on the port and returns its URL.
 // If one already answers (previous spawn surviving a node restart), it is
 // adopted. Otherwise llama-server is spawned with the pinned model and
-// polled until /health clears (503 = still loading the model).
+// polled until it both clears /health and serves a real rerank.
 func (m *Manager) Start(ctx context.Context) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if m.Probe(ctx) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// A previous Stop may have timed out with the old listener still up.
+	if m.stopping != 0 {
+		if err := m.stopLocked(); err != nil {
+			return "", err
+		}
+	}
+	if m.probe(ctx) {
 		return m.URL(), nil // adopt
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// Never overwrite our only handle to a live but unhealthy child.
+	if m.cmd != nil {
+		if err := m.stopLocked(); err != nil {
+			return "", err
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 	}
 	bin, ok := m.BinaryPath()
 	if !ok {
@@ -311,6 +348,7 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 	m.cmd = cmd
 	_ = os.WriteFile(m.pidFilePath(), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
 	exited := make(chan struct{})
+	m.exited = exited
 	go func() {
 		_ = cmd.Wait() // reap; the log file stays open for the process lifetime
 		_ = logf.Close()
@@ -322,8 +360,7 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 		// leaves stopLocked's first branch only ever holding a live child we own.
 		m.mu.Lock()
 		if m.cmd == cmd {
-			m.cmd = nil
-			_ = os.Remove(m.pidFilePath())
+			m.clearChildLocked()
 		}
 		m.mu.Unlock()
 	}()
@@ -338,12 +375,11 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 			_ = m.stopLocked()
 			return "", ctx.Err()
 		case <-exited: // crashed during startup (bad flags, port in use, ...)
-			m.cmd = nil
-			_ = os.Remove(m.pidFilePath())
+			m.clearChildLocked()
 			return "", fmt.Errorf("%s exited during startup - see %s", binaryName, m.logFilePath())
 		case <-time.After(500 * time.Millisecond):
 		}
-		if m.healthOK(ctx) {
+		if m.healthOK(ctx) && m.probe(ctx) {
 			return m.URL(), nil
 		}
 	}
@@ -369,35 +405,69 @@ func (m *Manager) healthOK(ctx context.Context) bool {
 // Stop terminates the sidecar: our own child if we spawned it, otherwise the
 // pidfile process from a previous node incarnation (best-effort).
 func (m *Manager) Stop() error {
-	m.mu.Lock()
+	// Startup may be running outside the dashboard on a daemon restart.
+	if !m.mu.TryLock() {
+		return ErrBusy
+	}
 	defer m.mu.Unlock()
 	return m.stopLocked()
 }
 
-func (m *Manager) stopLocked() error {
-	if m.cmd != nil && m.cmd.Process != nil {
-		killSidecar(m.cmd.Process.Pid)
-		m.cmd = nil
-		_ = os.Remove(m.pidFilePath())
-		return nil
-	}
-	// Adopted process: use the pidfile left by whichever incarnation
-	// spawned it. Verify the pid is STILL our llama-server before signaling -
-	// a probe of the port only proves that something answers on 8082, not that
-	// this pid is that listener, so a recycled pid could otherwise take out an
-	// innocent process. When the check fails we just drop the stale pidfile.
-	b, err := os.ReadFile(m.pidFilePath())
-	if err != nil {
-		return nil // nothing to stop
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		_ = os.Remove(m.pidFilePath())
-		return nil
-	}
-	if pidIsLlamaServer(pid) {
-		killSidecar(pid)
-	}
+func (m *Manager) clearChildLocked() {
+	m.cmd = nil
+	m.exited = nil
+	m.stopping = 0
 	_ = os.Remove(m.pidFilePath())
+}
+
+// The reaper closes exited before it takes mu. Keep ownership until the
+// process has actually exited; SIGTERM alone does not close the listener.
+func (m *Manager) stopLocked() error {
+	const grace = 5 * time.Second
+	if m.cmd != nil {
+		select {
+		case <-m.exited:
+		default:
+			if m.stopping == 0 {
+				killSidecar(m.cmd.Process.Pid)
+				m.stopping = m.cmd.Process.Pid
+			}
+			select {
+			case <-m.exited:
+			case <-time.After(grace):
+				return fmt.Errorf("%s is still shutting down; retry in a moment", binaryName)
+			}
+		}
+		m.clearChildLocked()
+		return nil
+	}
+
+	// Adopted after a daemon restart: there is no Wait handle. Verify the
+	// saved PID before sending a single signal, and keep tracking that PID
+	// if the drain takes longer than one request.
+	if m.stopping == 0 {
+		b, err := os.ReadFile(m.pidFilePath())
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read managed reranker PID: %w", err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil || pid <= 1 || !pidIsLlamaServer(pid) {
+			_ = os.Remove(m.pidFilePath())
+			return nil
+		}
+		killSidecar(pid)
+		m.stopping = pid
+	}
+	deadline := time.Now().Add(grace)
+	for pidIsLlamaServer(m.stopping) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s is still shutting down; retry in a moment", binaryName)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m.clearChildLocked()
 	return nil
 }

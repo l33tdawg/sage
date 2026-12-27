@@ -152,7 +152,7 @@ tools read: `recall_top_k` and `recall_min_confidence`. Routes at
 
 ### `GET /v1/dashboard/settings/recall`
 
-Returns the current values (`handleGetRecallSettings`, `web/handler.go:5672`).
+Returns the current values (`handleGetRecallSettings`, `web/handler.go:5675`).
 
 **Response** (HTTP 200): `{"top_k": 5, "min_confidence": 70}`
 
@@ -168,7 +168,7 @@ to inspect lower-confidence results within the same authorization scope
 
 ### `POST /v1/dashboard/settings/recall`
 
-Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5722`).
+Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5725`).
 
 **Request:** `{"top_k": 10, "min_confidence": 75}`
 **Response** (HTTP 200): `{"ok": true, "top_k": 10, "min_confidence": 75}`
@@ -435,7 +435,7 @@ preferences override it.
 ### `POST /v1/dashboard/settings/reranker`
 
 Enables/disables and configures the reranker (`handleSaveReranker`,
-`web/handler_reranker.go:66`).
+`web/handler_reranker.go:67`).
 
 **Request:**
 ```json
@@ -447,14 +447,14 @@ Enables/disables and configures the reranker (`handleSaveReranker`,
 | `enabled` | Turn the reranker on/off. When true, `url` is required (`web/handler_reranker.go:75-78`). |
 | `url` | The reranker endpoint. |
 | `model` | Informational model id; defaults to `BAAI/bge-reranker-v2-m3`. |
-| `kind` | **v11 field.** Endpoint dialect: `"tei"` (default) or `"llamacpp"` (the managed sidecar). The Settings form omits it, which means TEI (`web/handler_reranker.go:24-29`). |
+| `kind` | **v11 field.** Endpoint dialect: `"tei"` (default) or `"llamacpp"` (the managed sidecar). Settings keeps llama.cpp for the current managed server and defaults to TEI elsewhere (`web/handler_reranker.go:24-29`). |
 
 **The `kind` field** selects which wire dialect the reranker HTTP client speaks (see
-section 7). Unknown / omitted values fall back to TEI. It is lower-cased and trimmed
-before use (`web/handler_reranker.go:88`).
+section 7). For other endpoints, an unknown or omitted value selects TEI. It is lower-cased and trimmed
+before use (`web/handler_reranker.go:93`).
 
 **Verify-on-enable (v11):** when `enabled` is true, the handler probes the URL with a
-trivial rerank call **before** accepting the change (`web/handler_reranker.go:97-106`).
+trivial rerank call **before** accepting the change (`web/handler_reranker.go:120-140`).
 A URL that does not answer is rejected with HTTP 400
 (`"reranker not reachable at that URL: ..."`) rather than left silently "On" while
 every recall falls back to RRF ordering. Turning the reranker **off** never probes.
@@ -462,18 +462,20 @@ every recall falls back to RRF ordering. Turning the reranker **off** never prob
 **Response** (HTTP 200): the accepted view, e.g.
 `{"enabled": true, "url": "http://localhost:8081", "model": "BAAI/bge-reranker-v2-m3", "kind": "tei"}`.
 
-**Managed-sidecar hand-off:** a manual save is the operator taking over from the
-managed flow. If a managed sidecar was running (`reranker_managed == "1"`) and the
-operator did not re-enter the sidecar's own URL, the handler stops the sidecar before
-clearing the managed flag, so it does not outlive node restarts as an orphan
-(`web/handler_reranker.go:119-123`). It always writes `reranker_managed = "0"` so the
-boot path stops auto-starting the sidecar (`web/handler_reranker.go:134`).
+**Managed server:** Saving its current address while enabled keeps the managed
+flag and llama.cpp dialect. A trailing slash or equivalent localhost address works
+too. Disabling it (even with the same URL) or switching endpoints stops the old
+process before changing the active settings. A failed stop returns HTTP 502
+without discarding ownership. HTTP 503 means the app could not read ownership or verify the managed process.
+A simultaneous settings save, setup start or setup stop returns HTTP 409; wait
+for the pending change to finish before retrying (`web/handler_reranker.go:85-164`,
+`beginRerankerChange`, `web/reranker_setup_handler.go:211`).
 
 ### `POST /v1/dashboard/settings/reranker/test`
 
 Probes a candidate endpoint with a trivial rerank call so the operator can validate a
 URL before enabling it. Does NOT touch the live reranker (`handleTestReranker`,
-`web/handler_reranker.go:163`).
+`web/handler_reranker.go:192`).
 
 **Request:** `{"url": "http://localhost:8081", "model": "..."}`
 **Response** (HTTP 200): `{"ok": true}` or `{"ok": false, "error": "..."}`
@@ -482,7 +484,7 @@ URL before enabling it. Does NOT touch the live reranker (`handleTestReranker`,
 
 Probes the conventional local reranker address so the dashboard can pre-fill the URL
 field instead of presenting a blank one (`handleDetectReranker`,
-`web/handler_reranker.go:146`). The candidate list is a **fixed** loopback set
+`web/handler_reranker.go:175`). The candidate list is a **fixed** loopback set
 (`http://localhost:8081`, `http://127.0.0.1:8081`) - no caller-supplied URL is
 accepted, so this is a convenience probe, not an SSRF surface. Both `localhost` and
 `127.0.0.1` are tried in case `localhost` resolves to `::1` while the reranker binds
@@ -528,7 +530,7 @@ cross-origin tab must never be able to drive subprocess execution.
 
 Drives the guided flow: which of engine / model / process are already in place, plus
 the OS so the frontend shows the right guidance (`handleRerankerSetupStatus`,
-`web/reranker_setup_handler.go:49`).
+`web/reranker_setup_handler.go:50`).
 
 **Response** (HTTP 200) when available:
 ```json
@@ -560,12 +562,12 @@ no pinned release asset (the UI then falls back to manual-install guidance).
 ### `POST /v1/dashboard/reranker/setup/install-engine`
 
 Streams the pinned llama.cpp release download + extract (`handleRerankerSetupInstallEngine`,
-`web/reranker_setup_handler.go:83`).
+`web/reranker_setup_handler.go:84`).
 
 ### `POST /v1/dashboard/reranker/setup/download`
 
 Streams the pinned GGUF model download (`handleRerankerSetupDownload`,
-`web/reranker_setup_handler.go:125`). A download detached from a closed tab keeps
+`web/reranker_setup_handler.go:126`). A download detached from a closed tab keeps
 running; a reopened tab **attaches** to the live download and streams its progress
 rather than failing the retry with "already in progress"
 (`web/reranker_setup_handler.go:148-151`, `streamRerankerDownloadProgress` at :182).
@@ -589,22 +591,23 @@ not abort a 600MB download at 95% (`:103`, `:153`).
 
 Spawns (or adopts) the sidecar, waits for it to come healthy, then enables + persists
 the reranker in **llama.cpp dialect** so it survives restarts
-(`handleRerankerSetupStart`, `web/reranker_setup_handler.go:210`). `Start` blocks up
+(`handleRerankerSetupStart`, `web/reranker_setup_handler.go:240`). `Start` blocks up
 to 150s while the sidecar loads the model, so the write deadline is pushed just past
-that budget (`:224`).
+that budget (`:258`).
 
 **Response** (HTTP 200): `{"ok": true, "url": "http://127.0.0.1:8082"}`; HTTP 502 if
-the sidecar does not come up.
+the sidecar does not come up, or HTTP 409 if a change is in progress.
 
 On success it persists `reranker_enabled=1`, `reranker_url`, `reranker_model`,
-`reranker_kind=llamacpp`, and `reranker_managed=1` (`:240-246`) so node boot
+`reranker_kind=llamacpp`, and `reranker_managed=1` (`:274-280`) so node boot
 re-starts the managed sidecar.
 
 ### `POST /v1/dashboard/reranker/setup/stop`
 
-Stops the sidecar and turns the reranker off (`handleRerankerSetupStop`,
-`web/reranker_setup_handler.go:251`): `SetReranker(nil, 0)`, `Stop()`, and persists
-`reranker_enabled=0` + `reranker_managed=0`.
+The handler stops the managed process first. On success it detaches the live
+reranker and saves `reranker_enabled=0` and `reranker_managed=0`. If shutdown
+fails, HTTP 502 leaves the active and saved settings in place. HTTP 409 means
+another change (including startup at boot) is in progress (`handleRerankerSetupStop`, `web/reranker_setup_handler.go:285`).
 
 **Response** (HTTP 200): `{"ok": true}`
 
@@ -747,15 +750,18 @@ runs locally; nothing leaves the machine.
 
 ### Adopt-not-respawn (the port is the source of truth)
 
-Node restarts happen via `syscall.Exec`, which orphans (not kills) a spawned child.
-So on boot SAGE **adopts** a healthy sidecar instead of double-spawning it: liveness
-is a real `/v1/rerank` **probe** of the port (`Probe`, `rerankd.go:250-261`), and
-`Start` returns the existing URL when the probe passes (`rerankd.go:262-353`). The
-sidecar binds `127.0.0.1:8082` by default (`DefaultPort`, `rerankd.go:39-42`). `Stop`
-kills our own child if we spawned it, otherwise it reads the pidfile from a previous
-incarnation and **verifies the pid is still `llama-server`** before signaling, so a
-recycled pid can't take out an unrelated process (`rerankd.go:367-393`,
-`internal/rerankd/rerankd_unix.go:31-37`).
+A daemon restart via `syscall.Exec` can leave the local server running.
+SAGE adopts a listener that returns a score for the test document at
+`/v1/rerank` (`Probe`, `rerankd.go:256`). A new server has to pass both `/health` and the same ranking
+probe before setup succeeds (`Start`, `rerankd.go:278`). The
+default address is `127.0.0.1:8082`.
+
+Stop waits for the child to exit. For an adopted server it checks the saved
+PID against the process name before signaling, then waits for that process
+to disappear. If the five-second grace period expires, the manager remembers
+the retiring process. Start cannot adopt it while it drains
+(`stopLocked`, `internal/rerankd/rerankd.go:425`). On Unix the process name check is in
+`pidIsLlamaServer` (`internal/rerankd/rerankd_unix.go:33`).
 
 ### Secret hygiene
 
@@ -763,8 +769,8 @@ The third-party binary is handed a sanitized environment: every `SAGE_*` variabl
 stripped so the vault passphrase (`SAGE_PASSPHRASE`) and embedding key never reach a
 separate, network-listening process where they'd surface in `/proc/<pid>/environ` or a
 crash dump. Every platform-critical var (PATH, HOME, TMPDIR, ...) is preserved
-(`rerankd.go:283-296`). The sidecar is launched with the documented cross-encoder trio
-`--embedding --pooling rank --rerank` (`rerankd.go:272-279`).
+(`rerankd.go:329-343`). The sidecar is launched with the documented cross-encoder trio
+`--embedding --pooling rank --rerank` (`rerankd.go:318-325`).
 
 ### The llama.cpp rerank dialect (beside TEI)
 

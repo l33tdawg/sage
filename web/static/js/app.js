@@ -6780,10 +6780,18 @@ function EmbeddingsSetupModal({ onClose, onDone }) {
     `;
 }
 
-// RerankerControl - a real on/off toggle + URL/model config + Test for the
-// optional cross-encoder reranker. Applied live (no restart) and persisted.
-// The reranker is a bring-your-own add-on (not the bundled embedder), so unlike
-// the embedder it IS configurable.
+// Configured is not the same as running. Only a live rank request verifies
+// the managed engine; external TEI servers use their own settings probe.
+function managedRerankerReady(status) {
+    return status?.available === true && status.managed === true && status.running === true;
+}
+
+function rerankerUnavailable(config, status) {
+    if (!config?.enabled) return false;
+    if (!status) return config.kind === 'llamacpp';
+    return status.managed && !managedRerankerReady(status);
+}
+
 function RerankerControl() {
     const [cfg, setCfg] = useState(null);
     const [url, setUrl] = useState('');
@@ -6794,47 +6802,66 @@ function RerankerControl() {
     const [detected, setDetected] = useState(null);
     const [setup, setSetup] = useState(null);      // managed-sidecar status (null on old binaries)
     const [showSetup, setShowSetup] = useState(false);
-    const urlDirty = useRef(false); // operator typed - a late detect probe must not clobber it
+    const dirty = useRef(false);
+    const revision = useRef(0);
     const [, bumpRender] = useState(0); // force the controlled toggle to resync even when a guard bails
-    useEffect(() => {
-        rerankerSetupStatus().then(setSetup).catch(() => {});
-        fetchReranker().then(c => {
-            setCfg(c); setUrl(c.url || ''); setModel(c.model || '');
-            // Nothing configured yet: probe the conventional local port and
-            // pre-fill the URL so the operator isn't staring at a blank field.
-            // The probe can take seconds; only fill if the field is untouched.
-            if (!c.enabled && !c.url) {
-                detectReranker().then(d => {
-                    if (d && d.found && d.url && !urlDirty.current) { setUrl(d.url); setDetected(d.url); }
-                }).catch(() => {});
+    const reload = async (initial = false) => {
+        const request = ++revision.current;
+        const [c, status] = await Promise.all([
+            fetchReranker().catch(() => null),
+            rerankerSetupStatus().catch(() => null),
+        ]);
+        if (request !== revision.current) return;
+        // Keep the stop action for a known managed process, but never reuse a
+        // successful probe if verification is currently unavailable.
+        setSetup(previous => status || (previous?.managed ? { ...previous, running: false } : null));
+        if (!c) {
+            if (initial) setCfg({ enabled: false });
+            return;
+        }
+        setCfg(c);
+        // A managed attempt must not erase a draft manual URL or model.
+        if (!dirty.current) { setUrl(c.url || ''); setModel(c.model || ''); }
+        if (initial && !c.enabled && !c.url) {
+            const d = await detectReranker().catch(() => null);
+            if (request === revision.current && !dirty.current && d?.found && d.url) {
+                setUrl(d.url); setDetected(d.url);
             }
-        }).catch(() => setCfg({ enabled: false, url: '', model: '' }));
-    }, []);
-    const reload = () => {
-        fetchReranker().then(c => {
-            setCfg(c);
-            // Respect operator input: only resync the fields when they are
-            // untouched or the setup flow just persisted a config (in which
-            // case the inputs are not rendered anyway).
-            if (!urlDirty.current || c.enabled) { setUrl(c.url || ''); setModel(c.model || ''); }
-        }).catch(() => {});
-        rerankerSetupStatus().then(setSetup).catch(() => {});
+        }
     };
-    const managed = !!(setup && setup.managed && cfg && cfg.enabled);
+    useEffect(() => {
+        reload(true);
+        return () => { revision.current++; };
+    }, []);
+    const managed = cfg?.enabled && setup?.managed;
+    const unavailable = rerankerUnavailable(cfg, setup);
+    const unknown = !setup && cfg?.kind === 'llamacpp';
     const doStopManaged = async () => {
+        revision.current++;
         setBusy(true); setMsg('');
-        try { await rerankerSetupStop(); setMsg('Reranker off - sidecar stopped.'); reload(); }
-        catch (e) { setMsg('Could not stop: ' + (e.message || 'error')); }
-        setBusy(false);
+        try {
+            const stopped = await rerankerSetupStop();
+            if (stopped?.ok !== true) throw new Error(stopped?.error || 'Stop was not confirmed.');
+            setCfg({ ...cfg, enabled: false });
+            setSetup({ ...setup, managed: false, running: false });
+            setMsg('Reranker off - sidecar stopped.');
+        } catch (e) {
+            setMsg('Could not stop: ' + (e.message || 'error'));
+            await reload();
+        } finally {
+            setBusy(false);
+        }
     };
     const inputStyle = 'background:var(--bg-elev);border:1px solid var(--border);border-radius:4px;padding:6px 8px;color:var(--text);font-size:12px;width:100%;';
     if (!cfg) return html`<div class="settings-row"><span class="label">Reranker</span><span class="value" style="color:var(--text-muted)">Loading...</span></div>`;
     const save = async (enabled) => {
         bumpRender(n => n + 1); // guarantee a re-render so the toggle reflects cfg.enabled even when the URL guard bails
         if (enabled && !url.trim()) { setMsg('Enter a reranker URL first.'); return; }
+        revision.current++;
         setBusy(true); setMsg('');
         try {
             const next = await saveReranker({ enabled, url: url.trim(), model: model.trim() });
+            dirty.current = false;
             setCfg(next); setUrl(next.url || ''); setModel(next.model || ''); setMsg(enabled ? 'Reranker on.' : 'Reranker off.');
         } catch (e) { setMsg('Save failed: ' + (e.message || 'error')); }
         setBusy(false);
@@ -6849,11 +6876,11 @@ function RerankerControl() {
     return html`
         <div>
             <div class="settings-row">
-                <span class="label"><span class="status-dot ${cfg.enabled ? 'active' : 'inactive'}"></span> Reranker</span>
+                <span class="label"><span class="status-dot ${cfg.enabled && !unavailable ? 'active' : 'inactive'}"></span> Reranker</span>
                 <span class="value" style="display:flex;align-items:center;gap:8px;">
-                    <span style="color:${cfg.enabled ? 'var(--accent)' : 'var(--text-muted)'};font-size:12px;">${cfg.enabled ? 'On' : 'Off'}</span>
+                    <span style="color:${cfg.enabled && !unavailable ? 'var(--accent)' : 'var(--text-muted)'};font-size:12px;">${unavailable ? 'Unavailable' : cfg.enabled ? 'On' : 'Off'}</span>
                     <label class="toggle-switch" onClick=${(e) => e.stopPropagation()}>
-                        <input type="checkbox" aria-label="Enable reranker" checked=${cfg.enabled} disabled=${busy}
+                        <input type="checkbox" aria-label="Enable reranker" checked=${cfg.enabled && !unavailable} disabled=${busy || unavailable}
                             onChange=${(e) => (managed && !e.target.checked) ? doStopManaged() : save(e.target.checked)} />
                         <span class="toggle-slider"></span>
                     </label>
@@ -6861,14 +6888,16 @@ function RerankerControl() {
             </div>
             ${managed ? html`
                 <div style="margin-top:10px;max-width:560px;">
-                    <div style="font-size:12px;color:var(--text-dim);">Managed by SAGE - a local llama.cpp sidecar serving <strong>${cfg.model}</strong> at ${cfg.url}. It starts with the node; nothing leaves this machine.</div>
+                    <div style="font-size:12px;color:var(--text-dim);">Managed by SAGE - a local llama.cpp sidecar configured for <strong>${cfg.model}</strong> at ${cfg.url}. It starts with the node; nothing leaves this machine.</div>
                     <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+                        ${unavailable && html`<button class="btn" disabled=${busy} onClick=${() => setShowSetup(true)}>Retry setup</button>`}
                         <button class="btn" disabled=${busy} onClick=${doStopManaged}>Turn off & stop the sidecar</button>
-                        ${msg ? html`<span style="font-size:12px;color:var(--text-muted);">${msg}</span>` : ''}
+                        ${msg ? html`<span role="alert" style="font-size:12px;color:var(--text-muted);">${msg}</span>` : ''}
                     </div>
                 </div>
             ` : html`
             <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;max-width:560px;">
+                ${unknown && html`<button class="btn" disabled=${busy} onClick=${() => reload()}>Check status</button>`}
                 ${!cfg.enabled && setup && setup.available ? html`
                     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
                         <button class="btn btn-primary" disabled=${busy} onClick=${() => setShowSetup(true)}>Set up for me (recommended)</button>
@@ -6876,8 +6905,8 @@ function RerankerControl() {
                     </div>
                     <div style="font-size:11px;color:var(--text-muted);">Or point at your own TEI-compatible server:</div>
                 ` : ''}
-                <input style=${inputStyle} placeholder="Reranker URL (e.g. http://localhost:8081)" value=${url} onInput=${e => { urlDirty.current = true; setUrl(e.target.value); }} />
-                <input style=${inputStyle} placeholder="Model (default BAAI/bge-reranker-v2-m3)" value=${model} onInput=${e => setModel(e.target.value)} />
+                <input style=${inputStyle} placeholder="Reranker URL (e.g. http://localhost:8081)" value=${url} onInput=${e => { dirty.current = true; setUrl(e.target.value); }} />
+                <input style=${inputStyle} placeholder="Model (default BAAI/bge-reranker-v2-m3)" value=${model} onInput=${e => { dirty.current = true; setModel(e.target.value); }} />
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                     <button class="btn" disabled=${busy} onClick=${test}>Test connection</button>
                     <button class="btn" disabled=${busy} onClick=${() => save(true)}>Save & enable</button>
@@ -6890,7 +6919,7 @@ function RerankerControl() {
                 <div style="font-size:11px;color:var(--text-muted);">Optional. Reorders recall results using a second model. Off by default; compare relevance and latency before enabling it.</div>
             </div>
             `}
-            ${showSetup && html`<${RerankerSetupModal} onClose=${() => { setShowSetup(false); reload(); }} onDone=${reload} />`}
+            ${showSetup && html`<${RerankerSetupModal} onClose=${() => { setShowSetup(false); reload(); }} />`}
         </div>
     `;
 }
@@ -6945,9 +6974,18 @@ function RerankerSetupModal({ onClose, onDone }) {
     const [prog, setProg] = useState(null); // { step, done, total }
     const [copied, setCopied] = useState(false);
     const runningRef = useRef(false);
+    const closed = useRef(false);
+    const retry = useRef(null);
     const busy = phase === 'running';
-    const requestClose = () => { if (busy) return false; onClose(); };
+    const requestClose = () => {
+        if (runningRef.current || closed.current) return false;
+        closed.current = true;
+        onClose();
+    };
     const dialogRef = useModalDialog(requestClose);
+    useLayoutEffect(() => {
+        if (phase === 'consent' && err) retry.current?.focus();
+    }, [phase, err]);
 
     const refresh = async () => {
         try { const s = await rerankerSetupStatus(); setSt(s); return s; }
@@ -6959,13 +6997,15 @@ function RerankerSetupModal({ onClose, onDone }) {
     // Attach to it: poll status until it settles, then continue the flow.
     const attachToDetached = async () => {
         setPhase('attach');
-        for (;;) {
+        while (!closed.current) {
             await new Promise(r => setTimeout(r, 2000));
+            if (closed.current) return;
             const s = await rerankerSetupStatus().catch(() => null);
+            if (closed.current) return;
             if (!s) continue;
             setSt(s);
             if (!s.downloading && !s.installing) {
-                if (s.running && s.managed) { setPhase('done'); return; }
+                if (managedRerankerReady(s)) { setPhase('done'); return; }
                 setPhase('consent');
                 return;
             }
@@ -6975,12 +7015,14 @@ function RerankerSetupModal({ onClose, onDone }) {
     useEffect(() => {
         (async () => {
             const s = await refresh();
+            if (closed.current) return;
             if (!s || !s.available) { setPhase('unavailable'); return; }
-            if (s.running && s.managed) { setPhase('done'); return; }
+            if (managedRerankerReady(s)) { setPhase('done'); return; }
             if (s.downloading || s.installing) { attachToDetached(); return; }
             if (!s.binary_found && !s.install_supported) { setPhase('manual'); return; }
             setPhase('consent');
         })();
+        return () => { closed.current = true; };
     }, []);
 
     // Read a text/plain "key: value\n" stream, dispatching each line.
@@ -7017,28 +7059,43 @@ function RerankerSetupModal({ onClose, onDone }) {
         setErr(null); setPhase('running');
         const s0 = st || {};
         const needEngine = !(s0.binary_found || s0.engine_installed);
+        let starting = false;
         setStepState({ engine: needEngine ? 'pending' : 'done', model: s0.model_ready ? 'done' : 'pending', start: 'pending' });
         try {
             if (needEngine) await streamStep(rerankerSetupInstallEngine, 'engine');
+            if (closed.current) return;
             if (!s0.model_ready) await streamStep(rerankerSetupDownload, 'model');
+            if (closed.current) return;
             setStepState(p => ({ ...p, start: 'active' }));
-            await rerankerSetupStart();
+            starting = true;
+            const started = await rerankerSetupStart();
+            if (closed.current) return;
+            if (started?.ok !== true) throw new Error(started?.error || 'Startup was not confirmed.');
+            // A successful request is not proof the new process can rank.
+            const status = await refresh();
+            if (closed.current) return;
+            if (!managedRerankerReady(status) || !started.url || status.url !== started.url) {
+                setErr('Reranker startup could not be verified. Retry to check the local engine and start it again.');
+                setPhase('consent');
+                return;
+            }
             setStepState(p => ({ ...p, start: 'done' }));
-            await refresh();
             setPhase('done');
             if (onDone) onDone();
         } catch (e) {
+            if (closed.current) return;
             const msg = e.message || String(e);
             const s = await refresh();
-            if (/already in progress/i.test(msg) || (s && (s.downloading || s.installing))) {
-                runningRef.current = false;
+            if (closed.current) return;
+            if (!starting && (s?.downloading || s?.installing)) {
                 attachToDetached(); // a detached run owns the work - wait for it instead of erroring
                 return;
             }
             setErr(msg);
             setPhase('consent'); // every step is idempotent - retry resumes where it left off
+        } finally {
+            runningRef.current = false;
         }
-        runningRef.current = false;
     };
 
     const installCmd = st && st.os === 'windows' ? 'winget install llama.cpp' : 'brew install llama.cpp';
@@ -7093,9 +7150,9 @@ function RerankerSetupModal({ onClose, onDone }) {
                             <li>${needModel ? html`Download the model (${st.model_name}, ${mb(st.model_bytes)} MB, checksum-verified, one-time)` : html`Model: already downloaded \u2713`}</li>
                             <li>Start it locally and switch recall over - SAGE manages the process from then on</li>
                         </ul>
-                        ${err && html`<div class="import-error" style="margin:10px 0;">${err}</div>`}
+                        ${err && html`<div class="import-error" role="alert" style="margin:10px 0;">${err}</div>`}
                         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
-                            <button class="btn btn-primary" onClick=${runAll}>${err ? 'Retry' : (totalMB > 0 ? `Set it all up (${totalMB} MB download)` : 'Set it all up')}</button>
+                            <button class="btn btn-primary" ref=${retry} onClick=${runAll}>${err ? 'Retry' : (totalMB > 0 ? `Set it all up (${totalMB} MB download)` : 'Set it all up')}</button>
                         </div>
                     `}
                     ${phase === 'running' && html`
@@ -7124,10 +7181,10 @@ function RerankerSetupModal({ onClose, onDone }) {
                             <p style="color:var(--text-dim);">Recall results are now re-scored by a cross-encoder. Compare relevance and latency on your own queries. SAGE manages the process - it starts with the node and you can turn it off any time in Settings.</p>
                         </div>
                     `}
-                    ${err && phase !== 'consent' && phase !== 'done' && html`<div class="import-error" style="margin-top:14px;">${err}</div>`}
+                    ${err && phase !== 'consent' && phase !== 'done' && html`<div class="import-error" role="alert" style="margin-top:14px;">${err}</div>`}
                 </div>
                 <div class="wizard-footer">
-                    <button class="btn" onClick=${() => { if (!busy) onClose(); }} disabled=${busy}>${phase === 'done' ? 'Done' : 'Close'}</button>
+                    <button class="btn" onClick=${requestClose} disabled=${busy}>${phase === 'done' ? 'Done' : 'Close'}</button>
                 </div>
             </div>
         </div>
@@ -16009,7 +16066,14 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide, reviewing }) {
 
     const refreshEmb = () => embeddingsStatus().then(setEmb).catch(() => setEmb(null));
     const refreshAgents = () => fetchAgents().then(d => setAgents(d.agents || [])).catch(() => {});
-    const refreshRerank = () => fetchReranker().then(c => setRerankOn(!!c.enabled)).catch(() => {}); // any enabled reranker counts, incl. BYO TEI
+    const rerankRequest = useRef(0);
+    const refreshRerank = async () => {
+        const request = ++rerankRequest.current;
+        const config = await fetchReranker().catch(() => null);
+        const status = config?.enabled && config.kind === 'llamacpp'
+            ? await rerankerSetupStatus().catch(() => null) : null;
+        if (request === rerankRequest.current) setRerankOn(config?.enabled && !rerankerUnavailable(config, status));
+    };
     const refreshLedger = () => fetchLedgerStatus().then(setLedgerStatus).catch(() => setLedgerStatus({ unavailable: true }));
     useEffect(() => { refreshEmb(); refreshAgents(); refreshRerank(); refreshLedger(); }, []);
 
@@ -16035,7 +16099,7 @@ function OnboardingWizard({ onClose, onNavigate, onOpenGuide, reviewing }) {
         return html`<${EmbeddingsSetupModal} onClose=${() => { setShowEmbedSetup(false); refreshEmb(); }} onDone=${refreshEmb} />`;
     }
     if (showRerankSetup) {
-        return html`<${RerankerSetupModal} onClose=${() => { setShowRerankSetup(false); refreshRerank(); }} onDone=${refreshRerank} />`;
+        return html`<${RerankerSetupModal} onClose=${() => { setShowRerankSetup(false); refreshRerank(); }} />`;
     }
     if (showConnect) {
         return html`<${ConnectToolModal} agents=${agents}

@@ -1600,6 +1600,144 @@ test("resizing an active chooser cannot expose the replacement sidebar", async (
   expect(await sidebarAcceptsFocus(page)).toBe(true);
 });
 
+async function rerankerFixture(page, enabled = false) {
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
+  const status = {
+    available: true, binary_found: true, engine_installed: true, model_ready: true,
+    running: enabled, managed: enabled, model_name: "Local ranker", url: "http://127.0.0.1:8082",
+  };
+  const routes = {
+    status: r => r.fulfill({ json: status }),
+    start: r => r.fulfill({ json: { ok: true, url: status.url } }),
+    stop: r => r.fulfill({ json: { ok: true } }),
+  };
+  await page.route("**/settings/reranker", r => r.fulfill({ json: {
+    enabled: status.managed, kind: "llamacpp", url: status.url, model: status.model_name,
+  } }));
+  await page.route("**/reranker/setup/*", r => routes[r.request().url().split("/").pop()](r));
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("Recall").click();
+  const dialog = page.getByRole("dialog", { name: "Set up the reranker" });
+  const row = page.locator(".settings-row").filter({ has: page.getByLabel("Enable reranker") });
+  return { status, routes, dialog, row, button };
+}
+
+test("managed reranker availability in first setup follows the running service", async ({ page }) => {
+  const pending = Promise.withResolvers();
+  await open(page, "", r => pending.resolve(r));
+  const status = {
+    available: true, managed: true, running: false, binary_found: true,
+    model_ready: true, url: "http://127.0.0.1:8082",
+  };
+  await page.route("**/dashboard/embeddings/status", r => r.fulfill({ json: { is_semantic: true } }));
+  await page.route("**/settings/reranker", r => r.fulfill({ json: {
+    enabled: true, kind: "llamacpp", url: status.url,
+  } }));
+  await page.route("**/reranker/setup/status", r => r.fulfill({ json: status }));
+  await page.route("**/reranker/setup/start", r => {
+    status.running = true;
+    return r.fulfill({ json: { ok: true, url: status.url } });
+  });
+  await (await pending.promise).fulfill({ json: { done: false } });
+  await page.getByRole("button", { name: /Start my own SAGE/ }).press("Enter");
+  const setup = page.getByRole("dialog", { name: "Smart search" });
+  await setup.getByRole("button", { name: /Set up the reranker/ }).click({ timeout: 5000 });
+  await page.getByRole("button", { name: "Set it all up" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(setup).toContainText("reranker is on too");
+});
+
+test("managed reranker only reports success after a working rank probe", async ({ page }) => {
+  const { status, routes, dialog, row, button } = await rerankerFixture(page);
+  await button("Set up for me (recommended)").click();
+  await expect(button("Set it all up")).toBeVisible();
+  status.managed = true;
+  await button("Set it all up").press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText(/not running|could not be verified/i);
+  await expect(button("Retry")).toBeFocused();
+  await expect(dialog).not.toContainText("Reranker is on");
+  await page.keyboard.press("Escape");
+  await expect(row).toContainText("Unavailable");
+  await button("Retry setup").click();
+  await expect(button("Set it all up")).toBeVisible();
+  routes.start = r => {
+    status.running = true;
+    return r.fulfill({ json: { ok: true, url: status.url } });
+  };
+  await button("Set it all up").click();
+  await expect(dialog.getByRole("heading", { name: "Reranker is on" })).toBeVisible();
+  await button("Done").click();
+  await expect(row).toContainText("On");
+});
+
+test("managed reranker rejects unsuccessful and unverified starts without losing manual settings", async ({ page }) => {
+  const { status, routes, dialog, row, button } = await rerankerFixture(page);
+  const url = page.getByPlaceholder(/Reranker URL/);
+  const model = page.getByPlaceholder(/Model \(default BAAI/);
+  await url.fill("http://localhost:18081");
+  await model.fill("Custom model");
+  await button("Set up for me (recommended)").click();
+  routes.start = r => r.fulfill({ status: 409, json: { error: "A transition is already in progress" } });
+  await button("Set it all up").click();
+  await expect(dialog.getByRole("alert")).toContainText("A transition is already in progress");
+  routes.start = r => r.fulfill({ json: { ok: false, error: "Could not launch" } });
+  await button("Retry").click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not launch");
+  routes.start = r => {
+    status.managed = true;
+    return r.fulfill({ json: { ok: true, url: status.url } });
+  };
+  routes.status = r => r.abort();
+  await button("Retry").click();
+  await expect(dialog.getByRole("alert")).toContainText(/could not be verified/i);
+  await expect(dialog).not.toContainText("Reranker is on");
+  await button("Close").click();
+  await expect(row).toContainText("Unavailable");
+  await expect(url).toHaveValue("http://localhost:18081");
+  await expect(model).toHaveValue("Custom model");
+});
+
+test("managed reranker preserves a failed stop and lets the user retry", async ({ page }) => {
+  const { status, routes, row, button } = await rerankerFixture(page, true);
+  const stop = button("Turn off & stop the sidecar");
+  routes.stop = r => r.fulfill({ status: 502, json: { error: "Still stopping" } });
+  await stop.click();
+  const message = row.locator("..").getByRole("alert");
+  await expect(message).toContainText("Still stopping");
+  await expect(row.getByLabel("Enable reranker")).toBeChecked();
+  routes.stop = r => r.fulfill({ json: { ok: false, error: "Stop rejected" } });
+  await stop.click();
+  await expect(message).toContainText("Stop rejected");
+  routes.stop = r => {
+    status.managed = status.running = false;
+    return r.fulfill({ json: { ok: true } });
+  };
+  await stop.click();
+  await expect(row).toContainText("Off");
+  await expect(button("Set up for me (recommended)")).toBeEnabled();
+});
+
+test("managed reranker closes a detached download without polling the closed wizard", async ({ page }) => {
+  await page.clock.install();
+  const { routes, status, dialog, button } = await rerankerFixture(page);
+  const launch = button("Set up for me (recommended)");
+  await expect(launch).toBeVisible();
+  status.downloading = true;
+  await launch.click();
+  await expect(dialog).toContainText("started earlier");
+  status.downloading = false;
+  const refresh = page.waitForResponse("**/reranker/setup/status");
+  await page.keyboard.press("Escape");
+  await refresh;
+  await expect(dialog).not.toBeAttached();
+  let checks = 0;
+  routes.status = r => { checks++; return r.fulfill({ json: status }); };
+  await page.clock.fastForward(2500);
+  await launch.click();
+  await expect(dialog).toContainText("Set it all up");
+  expect(checks).toBe(1);
+});
+
 test("compact navigation and history keep enlarged Settings controls on screen", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 520 });
   await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));

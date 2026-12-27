@@ -296,6 +296,8 @@ type DashboardHandler struct {
 	// pinned model download, spawn/adopt/stop). Wired in cmd/sage-gui; nil
 	// disables the /v1/dashboard/reranker/setup/* endpoints.
 	Rerankd RerankdManager
+	// A process transition and its live + saved configuration are one change.
+	rerankerMu sync.Mutex
 	// Ollamad manages the local Ollama runtime used by smart memory. Wired in
 	// cmd/sage-gui; nil leaves the older "bring your own Ollama" endpoints.
 	Ollamad OllamadManager

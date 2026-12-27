@@ -493,6 +493,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -828,29 +829,63 @@ def set_reranker(enabled):
     return saved
 
 
+def reranker_ready(status):
+    return (
+        status.get("available") is True
+        and status.get("engine_installed") is True
+        and status.get("model_ready") is True
+        and status.get("running") is True
+        and status.get("managed") is True
+        and status.get("url") == os.environ["SAGE_OFFLINE_RERANK_URL"]
+    )
+
+
 def wait_reranker_ready(timeout=120):
-    rerank_url = os.environ.get("SAGE_OFFLINE_RERANK_URL", "")
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
         try:
             _, status = request("GET", "/v1/dashboard/reranker/setup/status")
         except (SystemExit, urllib.error.URLError, TimeoutError, OSError) as error:
-            last = error
+            last = type(error).__name__
             time.sleep(0.25)
             continue
-        last = status
-        if (
-            status.get("available") is True
-            and status.get("engine_installed") is True
-            and status.get("model_ready") is True
-            and status.get("running") is True
-            and status.get("managed") is True
-            and status.get("url") == rerank_url
-        ):
+        last = "not ready"
+        if reranker_ready(status):
             return status
         time.sleep(0.25)
     raise SystemExit(f"managed offline reranker did not become ready: {last!r}")
+
+
+def start_offline_pack_reranker(phase):
+    label = f"managed reranker {phase}"
+    print(f"{label}: POST start", flush=True)
+    start = time.monotonic()
+    def elapsed():
+        return f"elapsed_ms={(time.monotonic() - start) * 1000:.1f}"
+    try:
+        _, result = request("POST", "/v1/dashboard/reranker/setup/start")
+    except OSError as error:
+        timed_out = isinstance(getattr(error, "reason", error), (socket.timeout, TimeoutError))
+        reason = "timed out" if timed_out else "connection failed"
+        raise SystemExit(f"{label}: POST start {reason} {elapsed()}") from None
+    print(f"{label}: HTTP 200 {elapsed()}", flush=True)
+    if result.get("ok") is not True or result.get("url") != os.environ["SAGE_OFFLINE_RERANK_URL"]:
+        raise SystemExit(f"{label}: start did not confirm the isolated URL")
+    ready = wait_reranker_ready()
+    print(f"{label}: ready {elapsed()}", flush=True)
+    return ready
+
+
+def managed_reranker_pid():
+    try:
+        with open(os.path.join(home, "rerankd.pid"), "rb") as handle:
+            pid = handle.read(32).strip()
+    except OSError:
+        raise SystemExit("missing managed reranker PID file") from None
+    if not pid.isdigit() or not 1 < int(pid) < 2**31:
+        raise SystemExit("invalid managed reranker PID file")
+    return int(pid)
 
 
 def configure_offline_pack():
@@ -904,10 +939,7 @@ def configure_offline_pack():
     # Model readiness may precede the watchdog's repair of the seeded task.
     # Observe both the switch and automatic migration without kicking the worker.
     migrated = wait_model_embeddings(1, timeout=90)
-    _, reranker_started = request("POST", "/v1/dashboard/reranker/setup/start")
-    if reranker_started.get("ok") is not True or reranker_started.get("url") != rerank_url:
-        raise SystemExit(f"managed reranker setup did not use the isolated URL: {reranker_started!r}")
-    reranker_ready = wait_reranker_ready()
+    reranker_status = start_offline_pack_reranker("initial")
     return {
         "marker_present": True,
         "initial_embedding_provider": initial.get("provider"),
@@ -921,19 +953,22 @@ def configure_offline_pack():
         },
         "reranker_setup": {
             "staged_before_start": True,
-            "url": reranker_ready.get("url"),
-            "running": reranker_ready.get("running"),
-            "managed": reranker_ready.get("managed"),
+            "url": reranker_status.get("url"),
+            "running": reranker_status.get("running"),
+            "managed": reranker_status.get("managed"),
         },
     }
 
 
-def restore_offline_pack_reranker():
-    rerank_url = os.environ.get("SAGE_OFFLINE_RERANK_URL", "")
-    _, started = request("POST", "/v1/dashboard/reranker/setup/start")
-    if started.get("ok") is not True or started.get("url") != rerank_url:
-        raise SystemExit(f"managed reranker did not restart on the isolated URL: {started!r}")
-    return wait_reranker_ready()
+def check_restored_reranker(previous_pid):
+    # The first probe can succeed against a terminating child. Recheck once
+    # after the restored ranking, without a retry that could mask its loss.
+    _, status = request("GET", "/v1/dashboard/reranker/setup/status")
+    if not reranker_ready(status):
+        raise SystemExit("managed reranker not ready on the isolated URL after recall")
+    if managed_reranker_pid() == previous_pid:
+        raise SystemExit("managed reranker re-enable reused the same process")
+    return {key: status[key] for key in ("running", "managed", "url")}
 
 
 if stage == "seed":
@@ -1008,6 +1043,8 @@ if stage == "seed":
             raise SystemExit(
                 f"model-backed recall returned the wrong top fact: {with_contents[0]!r}"
             )
+        if offline_pack:
+            previous_pid = managed_reranker_pid()
         set_reranker(False)
         without_ids, _ = recall_hybrid(agent_key, fact_ids)
         if set(without_ids) != set(with_ids) or without_ids == with_ids:
@@ -1015,7 +1052,7 @@ if stage == "seed":
                 "reranker ablation returned the same order; the cross-encoder did not reorder candidates"
             )
         if offline_pack:
-            reranker_restored = restore_offline_pack_reranker()
+            start_offline_pack_reranker("re-enable")
         else:
             set_reranker(True)
         restored_ids, _ = recall_hybrid(agent_key, fact_ids)
@@ -1035,12 +1072,7 @@ if stage == "seed":
             }
         )
         if offline_pack:
-            _, setup_after_restore = request("GET", "/v1/dashboard/reranker/setup/status")
-            result["offline_pack_reranker_restored"] = {
-                "running": setup_after_restore.get("running"),
-                "managed": setup_after_restore.get("managed"),
-                "url": setup_after_restore.get("url"),
-            }
+            result["offline_pack_reranker_restored"] = check_restored_reranker(previous_pid)
             print(
                 "offline pack auto-provisioning, managed embeddings, hybrid recall and reranker ablation verified: "
                 + task_id,

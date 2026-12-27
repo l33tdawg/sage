@@ -113,7 +113,10 @@ python3 - "${HARNESS}" "${fixture}/workflow.json" <<'PY'
 import hashlib
 import io
 import json
+import socket
 import sys
+import urllib.error
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -167,7 +170,7 @@ assert state.read_bytes() == seed, "a failed restart must not persist a success 
 
 # Ollama can become ready before the automatic repair worker migrates the
 # existing task. Exercise the real pack setup with no manual repair endpoint.
-def pack_setup(stalled):
+def pack_setup(stalled, fault=None):
     home = state.parent
     (home / "offline-pack.installed").write_text("fixture")
     embed_url, rerank_url = "http://127.0.0.1:50001", "http://127.0.0.1:50002"
@@ -182,8 +185,10 @@ def pack_setup(stalled):
     statuses = iter([initial, dict(initial, ollama_running=True, model_available=True),
                      pending, pending])
     reranker = dict(available=True, engine_installed=True, model_ready=True, url=rerank_url)
-    stages = iter([dict(reranker, running=False, managed=False),
-                   dict(reranker, running=True, managed=True)])
+    healthy = dict(reranker, running=True, managed=True)
+    stages = iter([dict(reranker, running=False, managed=False), healthy, healthy,
+                   dict(healthy, running=fault != "lost", url=embed_url if fault == "wrong" else rerank_url)])
+    starts = iter(["initial", "re-enable"])
 
     def respond_pack(req, timeout):
         path = req.selector.removeprefix("/v1/dashboard/")
@@ -197,6 +202,17 @@ def pack_setup(stalled):
         else:
             assert req.get_method() == "POST", req.get_method()
             assert path in ("embeddings/start-ollama", "embeddings/enable", "reranker/setup/start"), path
+            if path == "reranker/setup/start":
+                phase = next(starts)
+                assert timeout == 15
+                if fault == phase:
+                    error = socket.timeout("private timeout detail")
+                    raise error if phase == "initial" else urllib.error.URLError(error)
+                pidfile = home / "rerankd.pid"
+                if phase == "re-enable" and fault == "missing":
+                    pidfile.unlink()
+                else:
+                    pidfile.write_text("57123" if phase == "initial" or fault == "stale" else "57124")
             code = 202 if path == "embeddings/enable" else 200
             body = {"ok": True, "url": rerank_url if path.startswith("reranker/") else embed_url}
         response = io.BytesIO(json.dumps(body).encode())
@@ -211,6 +227,9 @@ def pack_setup(stalled):
         exec(workflow.split('if stage == "seed":', 1)[0], pack)
         with patch("time.monotonic", side_effect=range(1000)), patch("time.sleep"):
             result = pack["configure_offline_pack"]()["embedding_setup"]
+            previous = pack["managed_reranker_pid"]()
+            pack["start_offline_pack_reranker"]("re-enable")
+            pack["check_restored_reranker"](previous)
         try:
             pack["request"]("POST", "/v1/dashboard/embeddings/reembed")
         except SystemExit as error:
@@ -220,7 +239,29 @@ def pack_setup(stalled):
         return result
 
 
-setup = pack_setup(False)
+for fault, expected in [("initial", "initial"), ("re-enable", "re-enable"),
+                        ("stale", "same process"), ("missing", "PID file"),
+                        ("lost", "after recall"), ("wrong", "after recall")]:
+    try:
+        with redirect_stdout(io.StringIO()):
+            pack_setup(False, fault)
+    except SystemExit as error:
+        message = str(error)
+        assert expected in message, message
+        if fault in ("initial", "re-enable"):
+            assert "timed out" in message and "elapsed_ms=" in message, message
+        assert not any(x in message for x in ("private timeout", str(state.parent), "57123", "57124"))
+    else:
+        raise AssertionError(f"reranker {fault} passed")
+progress = io.StringIO()
+with redirect_stdout(progress):
+    setup = pack_setup(False)
+for phase in ("initial", "re-enable"):
+    assert f"reranker {phase}: POST" in progress.getvalue()
+    assert f"reranker {phase}: HTTP 200 elapsed_ms=" in progress.getvalue()
+    assert f"reranker {phase}: ready elapsed_ms=" in progress.getvalue()
+assert not any(x in progress.getvalue() for x in (str(state.parent), "57123", "57124"))
+print("managed reranker: both starts timed; rejected timeout, reused or missing PID and lost or misrouted readiness")
 assert setup["reembed_endpoint_called"] is False and setup["on_ollama"] == 1
 try:
     pack_setup(True)
