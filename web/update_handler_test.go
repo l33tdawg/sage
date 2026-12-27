@@ -657,3 +657,41 @@ func TestRestartRequired(t *testing.T) {
 		})
 	}
 }
+
+func TestTrustedGitHubReleaseURLAndDowngradeRejection(t *testing.T) {
+	assert.Equal(t,
+		"https://github.com/l33tdawg/sage/releases/tag/v12.0.0",
+		trustedGitHubReleaseURL("https://github.com/l33tdawg/sage/releases/tag/v12.0.0"),
+	)
+	assert.Empty(t, trustedGitHubReleaseURL("javascript:alert(1)"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://evil.example/l33tdawg/sage/releases/tag/v12.0.0"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com/other/repo/releases/tag/v12.0.0"))
+
+	if inAppUpdateSupported(runtime.GOOS) {
+		h := &DashboardHandler{Version: "v12.0.0"}
+		asset := findUpdateAssetName("11.9.0", runtime.GOOS, runtime.GOARCH)
+		if asset != "" {
+			checksum := strings.Repeat("a", 64)
+			payload := fmt.Sprintf(
+				`{"download_url":"https://github.com/l33tdawg/sage/releases/download/v11.9.0/%s","checksum":"%s"}`,
+				asset, checksum,
+			)
+			req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/settings/update/apply", strings.NewReader(payload))
+			markUnencryptedLoopbackCEREBRUM(req)
+			w := httptest.NewRecorder()
+			h.handleApplyUpdate(w, req)
+			require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), "not newer")
+		}
+	}
+
+	h, _ := newTestHandler(t)
+	h.Encrypted.Store(true)
+	router := testRouter(h)
+	req := httptest.NewRequest(http.MethodGet, "/v1/mcp-config", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Host = "localhost:8080"
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
+}

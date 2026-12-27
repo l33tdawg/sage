@@ -96,7 +96,6 @@ func TestEveryHumanCEREBRUMRouteRejectsRemoteBrowserInBothVaultModes(t *testing.
 		switch method + " " + route {
 		case "GET /v1/dashboard/health",
 			"GET /v1/dashboard/chain/validators",
-			"GET /v1/mcp-config",
 			"GET /v1/dashboard/network/pair/{code}",
 			"POST /v1/dashboard/network/claim":
 			return true

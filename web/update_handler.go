@@ -134,8 +134,8 @@ func (h *DashboardHandler) handleCheckUpdate(w http.ResponseWriter, r *http.Requ
 		"update_available":         updateAvailable,
 		"release_name":             release.Name,
 		"release_notes":            release.Body,
-		"release_url":              release.HTMLURL,
-		"download_url":             downloadURL,
+		"release_url":              trustedGitHubReleaseURL(release.HTMLURL),
+		"download_url":             trustedGitHubReleaseURL(downloadURL),
 		"download_size":            assetSize,
 		"checksum":                 expectedChecksum,
 		"platform":                 runtime.GOOS + "/" + runtime.GOARCH,
@@ -242,6 +242,19 @@ func releaseAssetMatchesPlatform(rawURL, version string) bool {
 	return assetName == findUpdateAssetName(strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH)
 }
 
+// trustedGitHubReleaseURL ensures release and download URLs surfaced by
+// handleCheckUpdate stay strictly on HTTPS github.com/l33tdawg/sage/releases/.
+func trustedGitHubReleaseURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || !strings.EqualFold(parsed.Host, "github.com") {
+		return ""
+	}
+	if !strings.HasPrefix(parsed.EscapedPath(), "/l33tdawg/sage/releases/") {
+		return ""
+	}
+	return parsed.String()
+}
+
 // runningBinaryDiskVersion returns the version reported by the binary currently
 // on disk at this process's executable path, or "" if it cannot be determined.
 func runningBinaryDiskVersion(ctx context.Context) string {
@@ -284,6 +297,7 @@ func (h *DashboardHandler) handleApplyUpdate(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, message)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var body struct {
 		DownloadURL string `json:"download_url"`
 		Checksum    string `json:"checksum"`
@@ -307,6 +321,10 @@ func (h *DashboardHandler) handleApplyUpdate(w http.ResponseWriter, r *http.Requ
 	requestedVersion, versionErr := releaseAssetVersion(body.DownloadURL)
 	if versionErr != nil || !releaseAssetMatchesPlatform(body.DownloadURL, requestedVersion) {
 		writeError(w, http.StatusBadRequest, "invalid download URL — must identify an exact GitHub release asset")
+		return
+	}
+	if h.Version != "" && h.Version != "dev" && !semverGreater(requestedVersion, h.Version) {
+		writeError(w, http.StatusConflict, "refusing update to a version that is not newer than the running release")
 		return
 	}
 
