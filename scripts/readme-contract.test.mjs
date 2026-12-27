@@ -22,7 +22,8 @@ test('README leads with installation and current capabilities', () => {
 test('README collapse preserves the previous release history byte-for-byte', () => {
   // Frozen history from main 1ae24577, starting at v11.19.12; new releases may be added above.
   const start = readme.indexOf("## What's New in v11.19.12");
-  const end = readme.indexOf('\n</details>\n\n## Research', start);
+  // The next top-level section may change independently of the frozen notes.
+  const end = readme.indexOf('\n</details>\n\n## ', start);
   assert.ok(start > 0 && end > start);
   const history = readme.slice(start, end).trim();
   assert.equal(createHash('sha256').update(history).digest('hex'),
