@@ -825,7 +825,7 @@ export function mountMriBrain(container, opts = {}) {
   let pointerX = 0, pointerY = 0;
   let hullMat = null, brainMat = null, surfMat = null, curOpacity = hullState.valueFor(mode);
   let focusMarker = null, focusRingTexture = null;
-  let currentDomain = null;                 // drill-down lobe (null = overview)
+  let currentDomain = opts.initialDomain || null; // selection made while the module was loading
   const baseUrl = fetchUrl;
   const urlFor = () => baseUrl + (currentDomain ? '&domain=' + encodeURIComponent(currentDomain) : '');
   // Mode-aware source: the memory graph (domain-drillable) or the connectome.
@@ -1300,6 +1300,11 @@ export function mountMriBrain(container, opts = {}) {
     if (Graph) {
       load();
       if (!currentDomain) zoomOut();
+    } else {
+      // Supersede a pending first read instead of drawing the overview
+      // beneath the newly selected domain.
+      clearTimeout(graphRetryTimer);
+      acquireInitialGraph();
     }
   };
   container.addEventListener('sage:mri-domain-select', onExternalDomainSelect);

@@ -34,7 +34,6 @@ joinGuestStart, joinGuestStatus, joinGuestCancel, joinGuestRestart,
 chatGPTTunnelStatus, chatGPTTunnelSetup, chatGPTTunnelStop,
 fedConnections, fedPause, fedRevoke, fedPeerStatus, fedGetNetworkName, fedSetNetworkName, fedLanEndpoint, fedReadiness, fedSettingGet, fedSettingSet, fedShareableDomains, fedPermissionsGet, fedPermissionsSet, fedAgentExportsGet, fedAgentExportSet, fedAgentExposureGet, fedAgentExposureSet, fedReaderRestrictionsGet, fedReaderRestrictionSet, fedPipeContactsGet, fedPipeContactSet, fedSyncGet, fedSyncSet, fedSyncStatus, fedGroups, fedGroupsRefresh, fedGroupCreate, fedGroupDomainAdd, fedGroupDomainRemove, fedGroupSelfRole, fedGroupRename, fedGroupMemberInvite, fedGroupMemberRemove, fedGroupDissolve, fedJoinRoutes, fedHostCreate, fedHostScanReturn, fedHostStatus, fedHostApprove, fedHostAbort, fedGuestScan, fedGuestRequest, fedGuestStatus, fedGuestAbort, fedGuestConfirm } from './api.js?v=7';
 
-import { mountMriBrain } from './mri-brain.js';
 import {
     RESTART_WAIT_MS,
     formatRestartCountdown,
@@ -1248,9 +1247,10 @@ function MriView({ sse }) {
     const ref = useRef(null);
     const [inventory, setInventory] = useState(null);
     const [projectionAvailability, setProjectionAvailability] = useState('loading');
-    const [graphAvailability, setGraphAvailability] = useState('loading');
+    const [graphAvailability, setGraphAvailability] = useState('importing');
     const [mriMode, setMriMode] = useState('memory');
     const [selectedDomain, setSelectedDomain] = useState('');
+    const domainForMount = useRef('');
     const [inventoryRevision, setInventoryRevision] = useState(0);
     useEffect(() => {
         // Drop both the parent summary and the sidebar's filter, peer names
@@ -1258,6 +1258,7 @@ function MriView({ sse }) {
         return sse?.on('access', () => {
             setInventory(null);
             setProjectionAvailability('loading');
+            domainForMount.current = '';
             setSelectedDomain('');
             setInventoryRevision(value => value + 1);
         });
@@ -1277,19 +1278,34 @@ function MriView({ sse }) {
         };
         element.addEventListener('sage:mri-graph-availability', onGraphAvailability);
         element.addEventListener('sage:mri-mode-change', onModeChange);
-        const cleanup = mountMriBrain(ref.current, {
-            showScan: false,
-            showDomainLegend: false,
-            sse,
-        });
+        // The 3D renderer belongs to Home. Login, setup and direct routes
+        // must work even if its bundled module is slow or unavailable.
+        let disposed = false;
+        let cleanup;
+        const failed = () => {
+            if (!disposed) setGraphAvailability('import-failed');
+        };
+        const deadline = setTimeout(failed, 10000);
+        import('./mri-brain.js?v=1').then(({ mountMriBrain }) => {
+            if (disposed || ref.current !== element) return;
+            cleanup = mountMriBrain(element, {
+                showScan: false,
+                showDomainLegend: false,
+                initialDomain: domainForMount.current,
+                sse,
+            });
+        }).catch(failed).finally(() => clearTimeout(deadline));
         return () => {
+            disposed = true;
+            clearTimeout(deadline);
             element.removeEventListener('sage:mri-graph-availability', onGraphAvailability);
             element.removeEventListener('sage:mri-mode-change', onModeChange);
-            cleanup();
+            cleanup?.();
         };
     }, [sse]);
     const selectDomain = domain => {
         const next = String(domain || '');
+        domainForMount.current = next;
         setSelectedDomain(next);
         if (ref.current) {
             ref.current.dispatchEvent(new CustomEvent('sage:mri-domain-select', {
@@ -1304,19 +1320,26 @@ function MriView({ sse }) {
     // to show. Domain inventory has its own localized unavailable panel; letting
     // that independent stats request drive this overlay can cover a verified,
     // already-rendered graph after a transient sidebar refresh failure.
-    const memoryViewUnavailable = graphAvailability === 'unavailable';
+    const rendererPending = graphAvailability === 'importing';
+    const rendererFailed = graphAvailability === 'import-failed';
+    const memoryViewUnavailable = graphAvailability === 'unavailable' || rendererFailed;
     // Preserve the user's floating panel layout for a populated graph. When
     // there is a central notice, give the inventory its own space alongside it.
-    const docked = mriMode === 'memory' && (memoryViewUnavailable || noLocalMemories);
+    const docked = mriMode === 'memory' && (rendererPending || memoryViewUnavailable || noLocalMemories);
     const showingMemoryView = mriMode === 'memory';
     return html`<div class=${docked ? 'mri-wrap mri-with-notice' : 'mri-wrap'}>
         <div class="mri-stage" ref=${ref}></div>
         <${BrainDomainInventory} key=${inventoryRevision} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
             selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} docked=${docked} />
+        ${rendererPending && !noLocalMemories && html`<div class="brain-empty-overlay" role="status">
+            <${EmptyState} headline="Loading memory view…" />
+        </div>`}
         ${showingMemoryView && memoryViewUnavailable && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"
                 headline="Memory view temporarily unavailable"
-                hint="Your memories are still stored and unchanged. CEREBRUM refused to display an unverified or incomplete projection instead of pretending the brain is empty."
+                hint=${rendererFailed
+                    ? 'The 3D view could not load. You can still search your memories in Explorer.'
+                    : 'Your memories are still stored and unchanged. CEREBRUM refused to display an unverified or incomplete projection instead of pretending the brain is empty.'}
                 actionLabel="Reload CEREBRUM"
                 onAction=${() => window.location.reload()} />
         </div>`}

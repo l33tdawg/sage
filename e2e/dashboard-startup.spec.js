@@ -60,13 +60,73 @@ test("setup pauses the uptime display and closing it restores elapsed time", asy
 test("first setup leaves Home dormant until the wizard closes", async ({
   page,
 }) => {
+  const renderer = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname.endsWith("/sage-graph.bundle.js")) renderer.push(r.url());
+  });
   await open(page, "", (route) => route.fulfill({ json: { done: false } }));
   const close = page.getByRole("button", { name: "Close setup" });
   await expect(close).toBeVisible();
   expect(await page.evaluate(() => window.homeMounts)).toBe(0);
+  expect(renderer).toHaveLength(0);
   await close.click();
   await expect(page.locator(".mrib")).toBeVisible();
+  expect(renderer).toHaveLength(1);
   expect(await page.evaluate(() => window.homeMounts)).toBe(1);
+});
+
+test("a failed renderer leaves Home navigation and Explorer usable", async ({ page }) => {
+  await open(page, "", r => r.fulfill({ json: { done: false } }));
+  await page.route("**/vendor/sage-graph.bundle.js*", route => route.abort());
+  await page.getByRole("button", { name: "Close setup" }).click();
+  const alert = page.locator(".brain-empty-overlay[role=alert]");
+  await expect(alert).toContainText("Memory view temporarily unavailable");
+  await expect(alert.getByRole("button", { name: "Reload CEREBRUM" })).toBeVisible();
+  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  await expect(page.getByLabel("Search loaded memories")).toBeEditable();
+});
+
+test("Home starts the first graph with the latest domain selected during loading", async ({ page }) => {
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
+  const loading = Promise.withResolvers();
+  await page.route("**/vendor/sage-graph.bundle.js*", route => loading.resolve(route));
+  await page.route("**/dashboard/stats", route => route.fulfill({
+    json: { total_memories: 3, by_domain: { "one.team": 1, "two.team": 2 } },
+  }));
+  const filters = [];
+  await page.route("**/dashboard/memory/graph?**", route => {
+    filters.push(new URL(route.request().url()).searchParams.get("domain"));
+    return route.fulfill({ json: graph });
+  });
+  await page.goto("http://startup.test/ui/#/brain");
+  const inventory = page.locator(".brain-domain-inventory");
+  await inventory.getByRole("button", { name: /one\.team/ }).click();
+  await inventory.getByRole("button", { name: /two\.team/ }).click();
+  expect(filters).toEqual([]);
+  await (await loading.promise).fulfill({ path: "web/static/js/vendor/sage-graph.bundle.js" });
+  await expect.poll(() => filters).toEqual(["two.team"]);
+  await expect(inventory.getByRole("button", { name: /two\.team/ })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("leaving Home while its renderer loads does not start a hidden graph", async ({ page }) => {
+  await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
+  const loading = Promise.withResolvers();
+  await page.route("**/ui/js/mri-brain.js*", route => loading.resolve(route));
+  const reads = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/v1/dashboard/memory/graph") reads.push(r.url());
+  });
+  await page.goto("http://startup.test/ui/#/brain");
+  const request = await loading.promise;
+  await page.getByRole("button", { name: /^Settings -/ }).click();
+  await expect(page.getByRole("button", { name: "Maintenance" })).toBeVisible();
+  await request.fulfill({ path: "web/static/js/mri-brain.js" });
+  // Wait for that exact module to finish evaluating, even in slow WebKit.
+  await page.evaluate(async url => { await import(url); }, request.request().url());
+  expect(reads).toEqual([]);
+  await page.goto("http://startup.test/ui/#/brain");
+  await expect(page.locator(".mrib")).toBeVisible();
+  await expect.poll(() => reads.length).toBe(1);
 });
 
 test("compact Home and the first tour step leave their actions in view", async ({ page }) => {
@@ -1774,14 +1834,16 @@ test("Home drops the old domain and pending graph when access changes", async ({
   });
   await open(page, "#/settings", r => r.fulfill({ json: { done: true } }));
   const initialGraph = Promise.withResolvers();
+  const filteredGraph = Promise.withResolvers();
   let revoked = false;
   const filters = [];
   await page.route("**/dashboard/stats", route => revoked
     ? route.fulfill({ status: 403, json: { error: "No longer available" } })
     : route.fulfill({ json: { total_memories: 3, by_domain: { "old.team": 3 } } }));
   await page.route("**/dashboard/memory/graph?**", route => {
-    if (!revoked) return initialGraph.resolve(route);
-    filters.push(new URL(route.request().url()).searchParams.get("domain"));
+    const domain = new URL(route.request().url()).searchParams.get("domain");
+    if (!revoked) return (domain ? filteredGraph : initialGraph).resolve(route);
+    filters.push(domain);
     return route.fulfill({ status: 503, json: { error: "Unavailable" } });
   });
   await page.goto("http://startup.test/ui/#/brain");
@@ -1789,6 +1851,8 @@ test("Home drops the old domain and pending graph when access changes", async ({
   const inventory = page.locator(".brain-domain-inventory");
   await inventory.getByRole("button", { name: /old\.team/ }).click();
   await expect(inventory.getByRole("button", { name: "Show whole brain" })).toBeVisible();
+  const filtered = await filteredGraph.promise;
+  expect(new URL(filtered.request().url()).searchParams.get("domain")).toBe("old.team");
 
   revoked = true;
   await page.evaluate(() => window.stream.dispatchEvent(
@@ -1796,9 +1860,11 @@ test("Home drops the old domain and pending graph when access changes", async ({
   ));
   await expect(inventory).toContainText("Memory view temporarily unavailable");
   await expect(page.locator(".brain-empty-overlay")).toContainText("Memory view temporarily unavailable");
-  const complete = page.waitForResponse(r => r.url() === first.request().url() && r.status() === 200);
-  await first.fulfill({ json: graph });
-  await (await complete).finished();
+  for (const stale of [filtered, first]) {
+    const complete = page.waitForResponse(r => r.request() === stale.request() && r.status() === 200);
+    await stale.fulfill({ json: graph });
+    await (await complete).finished();
+  }
   // Wait for the native refresh retry, not an arbitrary delay.
   await expect.poll(() => filters.length).toBeGreaterThanOrEqual(2);
   expect(filters.every(filter => filter === null)).toBe(true);
