@@ -1369,6 +1369,52 @@ test("the returning guide and setup chooser give keyboard focus back to Settings
   await expect(button(/^Help -/)).toBeFocused();
 });
 
+test("a late guide cannot steal Enter from the focused Help button", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 520 });
+  const pending = Promise.withResolvers();
+  await open(page, "", r => pending.resolve(r), undefined, true);
+  await expect(page.locator(".mrib")).toBeVisible();
+  const help = page.getByRole("button", { name: /^Help -/ });
+  await page.getByRole("button", { name: /^Settings -/ }).focus();
+  await page.keyboard.press("Tab");
+  await expect(help).toBeFocused();
+
+  const response = page.waitForResponse("**/dashboard/settings/onboarding");
+  await (await pending.promise).fulfill({ json: { done: true } });
+  await (await response).finished();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(help).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Close guide" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeFocused();
+});
+
+test("a late empty-node check cannot replace a Help click with setup", async ({ page }) => {
+  const pending = Promise.withResolvers();
+  const empty = Promise.withResolvers();
+  const writes = [];
+  page.on("request", r => {
+    if (r.method() === "POST" && r.url().endsWith("/settings/onboarding")) writes.push(r.url());
+  });
+  await open(page, "", r => pending.resolve(r), undefined, true);
+  await expect(page.locator(".mrib")).toBeVisible();
+  await page.route("**/dashboard/stats", r => empty.resolve(r), { times: 1 });
+  await (await pending.promise).fulfill({ json: { done: false } });
+  const stats = await empty.promise;
+  await page.getByRole("button", { name: /^Help -/ }).hover();
+  await page.mouse.down();
+  const response = page.waitForResponse(r => r.request() === stats.request());
+  await stats.fulfill({ json: { total_memories: 0 } });
+  await (await response).finished();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.mouse.up();
+  await expect(page.getByRole("button", { name: "Close guide" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close setup" })).toHaveCount(0);
+  expect(writes).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem("sage-help-dismissed"))).toBeNull();
+});
+
 for (const done of [false, true]) {
   test(`late ${done ? "guide" : "setup"} leaves an active Explorer search alone`, async ({ page }) => {
     const pending = Promise.withResolvers();

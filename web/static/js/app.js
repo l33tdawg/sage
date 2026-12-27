@@ -17118,15 +17118,25 @@ function App() {
         // A slow or unavailable setup endpoint must not block Home. A late
         // response can still open setup; never close an already-open wizard.
         let cancelled = false;
-        // A late welcome screen must not interrupt an editor or modal.
-        // Recheck after each request; leave setup pending for the next visit.
-        const superseded = () => cancelled || manualSetup.current ||
-            document.activeElement?.matches('input, textarea, select') || document.activeElement?.isContentEditable ||
+        // WebKit can leave focus on the body between pressing a button and
+        // clicking it. Don't put a welcome dialog under a pending click or
+        // take the next keystroke away from an already focused control.
+        let pressed = false;
+        const notePress = event => {
+            if (event.target.closest('button, a[href], input, textarea, select, summary, [tabindex], [contenteditable]')) pressed = true;
+        };
+        document.addEventListener('pointerdown', notePress, true);
+        const superseded = () => cancelled || pressed || manualSetup.current ||
+            (document.activeElement && document.activeElement !== document.body) ||
             document.querySelector('dialog[open], [aria-modal="true"]');
         const releaseHome = () => {
             if (!cancelled) setShowOnboarding(current => current ?? false);
         };
         const deadline = setTimeout(releaseHome, 500);
+        const stopChecking = () => {
+            document.removeEventListener('pointerdown', notePress, true);
+            clearTimeout(deadline);
+        };
         (async () => {
             try {
                 const ob = await fetchOnboarding();
@@ -17163,12 +17173,12 @@ function App() {
             try { localStorage.setItem('sage-help-dismissed', '1'); } catch (e) {}
             openHelp('getting-started');
         })().finally(() => {
-            clearTimeout(deadline);
+            stopChecking();
             releaseHome();
         });
         return () => {
             cancelled = true;
-            clearTimeout(deadline);
+            stopChecking();
         };
     }, [authState]);
 
