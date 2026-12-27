@@ -36,6 +36,26 @@ export function trackAtlasProgress(now = () => performance.now()) {
   };
 }
 
+// Serialized into the profiling page. If the receiver disappears during
+// teardown, its failed POST must not trigger another unhandledrejection.
+export function installAtlasReporter(page, post) {
+  page.atlasReport = async (text) => {
+    if (text.startsWith("PASS")) return;
+    try {
+      await post(text);
+    } catch {
+      // A missing report still fails the runner's original deadline.
+      page.console.warn("Atlas report receiver unavailable");
+    }
+  };
+  page.addEventListener("error", (event) =>
+    page.atlasReport("FAIL: " + (event.error?.message || event.message || "Page error")),
+  );
+  page.addEventListener("unhandledrejection", ({ reason }) =>
+    page.atlasReport("FAIL: " + (reason?.message || String(reason || "Unhandled rejection"))),
+  );
+}
+
 // Await socket teardown on every reserved loopback port before spawning the
 // shell or daemon. Calling server.close() without waiting can race bind().
 export async function closeReservedServers(list) {

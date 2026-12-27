@@ -10,6 +10,7 @@ import { stopRecoveryGroups } from '../web/testdata/recovery-cleanup.mjs';
 import {
     appendBoundedTail,
     closeReservedServers,
+    installAtlasReporter,
     readBoundedBody,
     trackAtlasProgress,
 } from '../web/testdata/atlas-startup.mjs';
@@ -96,12 +97,26 @@ test('Atlas profile fails fast when visibility is lost during rAF wait instead o
     await assert.rejects(frame(), /Need a visible desktop \(hidden before animation frame\)/);
 });
 
+test('Atlas surfaces page errors without reporting the failure of its own transport', async () => {
+    const page = new EventTarget();
+    const reports = [], warnings = [];
+    page.console = { warn: text => warnings.push(text) };
+    installAtlasReporter(page, async text => {
+        reports.push(text);
+        throw Error('receiver closed');
+    });
+    page.dispatchEvent(Object.assign(new Event('error'), { message: 'script failed' }));
+    page.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: Error('draw failed') }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(reports, ['FAIL: script failed', 'FAIL: draw failed']);
+    assert.equal(warnings.length, 2);
+});
+
 test('Atlas native runner wires port close, bounded stderr, early errors, and preserves strict deadlines', () => {
     assert.match(atlasNativeSource, /await closeReservedServers\(servers\.splice\(0, 4\)\);/);
     assert.match(atlasNativeSource, /await readBoundedBody\(req, trace \? 131072 : 4096\)/);
     assert.match(atlasNativeSource, /err\?\.code === "PAYLOAD_TOO_LARGE" \? 413 : 500/);
-    assert.match(atlasNativeSource, /addEventListener\("error"/);
-    assert.match(atlasNativeSource, /addEventListener\("unhandledrejection"/);
+    assert.match(atlasNativeSource, /\$\{installAtlasReporter\}\)\(window,/);
     assert.match(atlasNativeSource, /stdio: \["ignore", "ignore", "pipe"\]/);
     assert.match(atlasNativeSource, /populated \? 900000 : activity \? 90000 : 45000/);
     assert.match(atlasProfileSource, /performance\.now\(\) \+ 4000;/);

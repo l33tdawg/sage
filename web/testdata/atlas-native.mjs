@@ -11,6 +11,7 @@ import { denseScene, fixture } from "./explorer-scene.mjs";
 import {
   appendBoundedTail,
   closeReservedServers,
+  installAtlasReporter,
   observeReady,
   probe,
   readBoundedBody,
@@ -433,13 +434,8 @@ try {
  window.fetch=(url,opts)=>new URL(url,location.href).pathname==="/v1/dashboard/memory/graph"
  ? originalFetch("/ui/graph.json"):originalFetch(url,opts);
  window.atlasGate=${dense ? `fetch("http://${report}/ready").then(async r=>{if(!r.ok)throw Error("Visible profiling window unavailable: "+await r.text());return true;})` : "null"};
- window.atlasReport=text=>{
- if(text.startsWith("PASS"))return;
- originalFetch("http://${report}/result",{method:"POST",mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",body:text});
- };
+ (${installAtlasReporter})(window,text=>originalFetch("http://${report}/result",{method:"POST",mode:"cors",credentials:"omit",referrerPolicy:"no-referrer",body:text}));
  window.atlasPhase=phase=>window.atlasReport("PHASE "+phase+" "+document.visibilityState+" draws="+(window.framesDrawn||0));
- window.addEventListener("error",e=>window.atlasReport("FAIL: "+(e.error?.message||e.message||"Page error")));
- window.addEventListener("unhandledrejection",e=>window.atlasReport("FAIL: "+(e.reason?.message||String(e.reason||"Unhandled rejection"))));
  document.addEventListener("visibilitychange",()=>window.atlasPhase("visibility"));
  window.atlasPhase("document");
  setInterval(()=>window.atlasPhase("heartbeat"),2000);
