@@ -25,12 +25,11 @@ pub fn focus_existing<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         // activation while the Dock is restoring the window. Request app
         // activation independently, then order the same window front once.
         if !app.isActive() {
-            if objc2::available!(macos = 14.0) {
-                app.activate();
-            } else {
-                #[allow(deprecated)]
-                app.activateIgnoringOtherApps(true);
-            }
+            // An executable relaunch has no cooperating foreground app to
+            // yield activation. Match Tao's explicit focus request here:
+            // NSApp.activate() can leave the original window behind it.
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
         }
         let _ = window.unminimize();
         let _ = window.show();
