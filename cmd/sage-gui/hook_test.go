@@ -1040,7 +1040,8 @@ func TestHookStopCheckConcurrentSameSessionWritesStayReadable(t *testing.T) {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			errs <- storeStopNudgeState("same-session", uint64(n))
+			_, err := storeStopNudgeState("same-session", uint64(n))
+			errs <- err
 		}(i)
 	}
 	wg.Wait()
@@ -1056,6 +1057,74 @@ func TestHookStopCheckConcurrentSameSessionWritesStayReadable(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "every writer must clean up its unique temporary file")
 	assert.True(t, isStopNudgeMarkerName(entries[0].Name()), "only the final marker may remain")
+}
+
+func TestHookStopCheckSameGenerationHasOneWinner(t *testing.T) {
+	t.Setenv("SAGE_HOME", t.TempDir())
+	const writers = 16
+	start := make(chan struct{})
+	results := make(chan bool, writers)
+	for range writers {
+		go func() {
+			<-start
+			advanced, err := storeStopNudgeState("one-session", 42)
+			assert.NoError(t, err)
+			results <- advanced
+		}()
+	}
+	close(start)
+	var winners int
+	for range writers {
+		if <-results {
+			winners++
+		}
+	}
+	require.Equal(t, 1, winners)
+	require.Equal(t, uint64(42), loadStopNudgeState("one-session"))
+}
+
+func TestHookStopCheckUnrecoverableStaleLockFailsOpen(t *testing.T) {
+	t.Setenv("SAGE_HOME", t.TempDir())
+	path := stopNudgeMarkerPath("blocked")
+	lock := path + ".lock"
+	require.NoError(t, os.MkdirAll(lock, 0o700))
+	child := filepath.Join(lock, "keep")
+	require.NoError(t, os.WriteFile(child, []byte("keep"), 0o600))
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(lock, old, old))
+
+	advanced, err := storeStopNudgeState("blocked", 2)
+	require.Error(t, err)
+	require.False(t, advanced)
+	require.NoFileExists(t, path)
+	require.FileExists(t, child)
+	require.NoError(t, os.Remove(child))
+	require.NoError(t, os.Chtimes(lock, old, old))
+	advanced, err = storeStopNudgeState("blocked", 2)
+	require.NoError(t, err)
+	require.True(t, advanced)
+	require.NoDirExists(t, lock)
+}
+
+func TestHookStopCheckPruningKeepsTheCurrentWinner(t *testing.T) {
+	t.Setenv("SAGE_HOME", t.TempDir())
+	current := stopNudgeMarkerPath("delayed")
+	dir := filepath.Dir(current)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(current, []byte("42\n"), 0o600))
+	old := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(current, old, old))
+	for i := range maxStopNudgeSessions {
+		path := stopNudgeMarkerPath(strconv.Itoa(i))
+		require.NoError(t, os.WriteFile(path, []byte("1\n"), 0o600))
+	}
+	pruneStopNudgeMarkers(dir, filepath.Base(current))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, maxStopNudgeSessions)
+	advanced, err := storeStopNudgeState("delayed", 42)
+	require.NoError(t, err)
+	require.False(t, advanced)
 }
 
 func TestHookStopCheckMarkerUsesTheFullOpaqueSessionDigest(t *testing.T) {

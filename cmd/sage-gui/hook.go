@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/l33tdawg/sage/internal/auth"
@@ -255,7 +256,7 @@ func emitHookInboxActivityForEpoch(markerPath, epoch string, seq uint64, out io.
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return fmt.Errorf("secure activity marker directory: %w", err)
 	}
-	release, err := acquireHookInboxActivityLock(markerPath)
+	release, err := acquireHookMarkerLock(markerPath, 500*time.Millisecond, nil)
 	if err != nil {
 		return err
 	}
@@ -319,26 +320,6 @@ func storeHookInboxActivityCursor(markerPath string, cursor hookInboxActivityCur
 		}
 	}
 	return nil
-}
-
-func acquireHookInboxActivityLock(markerPath string) (func(), error) {
-	lockPath := markerPath + ".lock"
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for {
-		if err := os.Mkdir(lockPath, 0o700); err == nil {
-			return func() { _ = os.Remove(lockPath) }, nil
-		} else if !os.IsExist(err) {
-			return nil, fmt.Errorf("acquire activity marker lock: %w", err)
-		}
-		if info, err := os.Stat(lockPath); err == nil && time.Since(info.ModTime()) > 5*time.Second {
-			_ = os.Remove(lockPath)
-			continue
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("acquire activity marker lock: timed out")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
 }
 
 func pruneHookInboxActivityMarkers(dir string) {
@@ -768,17 +749,12 @@ func runHookStopCheck() error {
 		return nil
 	}
 
-	if wake.Seq <= loadStopNudgeState(input.SessionID) {
-		// Same session, nothing newer than it was already told about. Declining
-		// to act on what it has already seen is its decision to make.
+	advanced, err := storeStopNudgeState(input.SessionID, wake.Seq)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "SAGE stop-check: cannot persist wake cursor: %v\n", err)
 		return nil
 	}
-	// Never emit a block until the cursor that makes this a one-shot has been
-	// durably stored. Otherwise an unwritable/full SAGE_HOME turns every later
-	// Stop into the same block forever, contradicting both fail-open and
-	// "declining is final".
-	if err := storeStopNudgeState(input.SessionID, wake.Seq); err != nil {
-		fmt.Fprintf(os.Stderr, "SAGE stop-check: cannot persist wake cursor: %v\n", err)
+	if !advanced {
 		return nil
 	}
 
@@ -812,10 +788,9 @@ func runHookStopCheck() error {
 // so both can read the same content and the last writer erases the other's
 // entry. Sequential tests cannot see that; only a concurrent one can.
 //
-// Giving each session its own path removes the contention rather than guarding
-// it: different sessions never touch the same file, and a session only ever
-// writes its own monotonically increasing sequence. No lock, no read-modify-
-// write, and nothing to get wrong on a platform without flock.
+// Different sessions never share a cursor. Hooks for a single session
+// serialize the final compare and rename so a late writer cannot roll back
+// a sequence another process already announced.
 //
 // The name is a hash so an opaque session id can never escape into a path.
 func stopNudgeMarkerPath(sessionID string) string {
@@ -826,90 +801,115 @@ func stopNudgeMarkerPath(sessionID string) string {
 // loadStopNudgeState returns the highest sequence this exact session has
 // already been nudged about, or 0 if it has never been nudged.
 //
-// Unreadable or malformed state is treated as "never nudged". Every failure
-// here costs at most one extra nudge and can never cause a missed one, which
-// is the direction this whole feature must fail in.
+// A missing or malformed hint is equivalent to no previous nudge.
 func loadStopNudgeState(sessionID string) uint64 {
-	raw, err := os.ReadFile(stopNudgeMarkerPath(sessionID)) //nolint:gosec // hashed name under SAGE_HOME
-	if err != nil {
-		return 0
-	}
-	seq, parseErr := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64)
-	if parseErr != nil {
-		return 0
-	}
+	seq, _ := readStopNudgeMarker(stopNudgeMarkerPath(sessionID))
 	return seq
 }
 
-func storeStopNudgeState(sessionID string, seq uint64) error {
-	dir := filepath.Join(SageHome(), stopNudgeStateDir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create marker directory: %w", err)
+func readStopNudgeMarker(path string) (uint64, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // hashed name under SAGE_HOME
+	if os.IsNotExist(err) {
+		return 0, nil
 	}
-	// Each writer gets its own temporary file. A fixed path+".tmp" is still
-	// shared by concurrent hooks for the SAME session: one writer can truncate
-	// it while the other is writing, or rename it out from under the other.
-	// Unique siblings remove that last shared write surface.
-	path := stopNudgeMarkerPath(sessionID)
-	release, err := acquireStopNudgeMarkerLock(path)
 	if err != nil {
-		return err
+		return 0, fmt.Errorf("read marker: %w", err)
 	}
-	defer release()
-	// Same-session hooks can overlap. Never let a late older write lower the
-	// durable cursor and resurrect a generation the session already declined.
-	if existing := loadStopNudgeState(sessionID); existing >= seq {
-		return nil
+	seq, parseErr := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64)
+	if parseErr != nil {
+		return 0, nil
 	}
+	return seq, nil
+}
+
+// Commit the cursor under the same lock as the novelty check. Only the
+// writer that advances it may emit a block. Other Stop processes may have
+// observed the very same pending wake before either one wrote its marker.
+func storeStopNudgeState(sessionID string, seq uint64) (bool, error) {
+	path := stopNudgeMarkerPath(sessionID)
+	if current, err := readStopNudgeMarker(path); err != nil || current >= seq {
+		return false, err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return false, fmt.Errorf("create marker directory: %w", err)
+	}
+	// Prepare each private sibling before taking the lock. Contention then
+	// covers only a recheck and the atomic publication, not file creation,
+	// writes, or the scan of other sessions' markers.
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-") //nolint:gosec // private directory under SAGE_HOME
 	if err != nil {
-		return fmt.Errorf("create marker: %w", err)
+		return false, fmt.Errorf("create marker: %w", err)
 	}
 	tmpPath := tmp.Name()
 	defer func() { _ = os.Remove(tmpPath) }()
 	if _, err := tmp.WriteString(strconv.FormatUint(seq, 10) + "\n"); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write marker: %w", err)
+		return false, fmt.Errorf("write marker: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close marker: %w", err)
+		return false, fmt.Errorf("close marker: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		// Windows does not replace an existing destination. Removing it first
-		// can expose a brief missing-marker window, but that failure direction is
-		// one extra nudge, never a suppressed newer generation.
-		if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
-			return fmt.Errorf("replace marker: %w", removeErr)
-		}
-		if err := os.Rename(tmpPath, path); err != nil {
-			return fmt.Errorf("replace marker: %w", err)
-		}
+	advanced, publishErr := publishStopNudgeState(seq, tmpPath, path)
+	if advanced {
+		pruneStopNudgeMarkers(dir, filepath.Base(path))
 	}
-	pruneStopNudgeMarkers(dir)
-	return nil
+	return advanced, publishErr
 }
 
-// A per-session lock directory is a portable cross-process mutex: Mkdir is
-// atomic on the filesystems SAGE supports, unlike an in-process sync.Mutex.
-// A crashed hook can leave it behind, so old locks are recoverable; ordinary
-// contention is tightly bounded and fails open rather than wedging turn exit.
-func acquireStopNudgeMarkerLock(markerPath string) (func(), error) {
+var stopNudgeCommit sync.Mutex
+
+func publishStopNudgeState(seq uint64, tmpPath, path string) (bool, error) {
+	release, err := acquireHookMarkerLock(path, 200*time.Millisecond, &stopNudgeCommit)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if current, err := readStopNudgeMarker(path); err != nil || current >= seq {
+		return false, err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return false, fmt.Errorf("replace marker: %w", err)
+	}
+	return true, nil
+}
+
+// Independent hook processes (including older clients) coordinate via Mkdir.
+// A local caller never needs to poll another goroutine in this process: queue
+// just the short commit, dropping the mutex before waiting on another process.
+func acquireHookMarkerLock(markerPath string, budget time.Duration, local *sync.Mutex) (func(), error) {
 	lockPath := markerPath + ".lock"
-	deadline := time.Now().Add(200 * time.Millisecond)
+	deadline := time.Now().Add(budget)
 	for {
-		if err := os.Mkdir(lockPath, 0o700); err == nil {
-			return func() { _ = os.Remove(lockPath) }, nil
-		} else if !os.IsExist(err) {
+		if local != nil {
+			local.Lock()
+		}
+		err := os.Mkdir(lockPath, 0o700)
+		if err == nil {
+			return func() {
+				_ = os.Remove(lockPath)
+				if local != nil {
+					local.Unlock()
+				}
+			}, nil
+		}
+		if local != nil {
+			local.Unlock()
+		}
+		if !os.IsExist(err) {
 			return nil, fmt.Errorf("acquire marker lock: %w", err)
 		}
-		if info, err := os.Stat(lockPath); err == nil && time.Since(info.ModTime()) > 5*time.Second {
-			_ = os.Remove(lockPath)
-			continue
-		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return nil, fmt.Errorf("acquire marker lock: timed out")
 		}
-		time.Sleep(2 * time.Millisecond)
+		if info, err := os.Lstat(lockPath); err == nil && info.IsDir() && time.Since(info.ModTime()) > 5*time.Second {
+			if err := os.Remove(lockPath); err != nil && !os.IsNotExist(err) {
+				return nil, fmt.Errorf("recover marker lock: %w", err)
+			}
+			continue
+		}
+		time.Sleep(min(2*time.Millisecond, remaining))
 	}
 }
 
@@ -928,7 +928,7 @@ func isStopNudgeMarkerName(name string) bool {
 // race costs one extra nudge for a session that had already been told, which is
 // the safe direction. It can never suppress a nudge, because a missing marker
 // reads as "never nudged".
-func pruneStopNudgeMarkers(dir string) {
+func pruneStopNudgeMarkers(dir, current string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -939,17 +939,23 @@ func pruneStopNudgeMarkers(dir string) {
 	}
 	markers := make([]aged, 0, len(entries))
 	for _, entry := range entries {
+		// Rename preserves the temp file's mtime, which can predate a
+		// wait on the lock. Always reserve a slot for this publication.
+		if entry.Name() == current || entry.IsDir() || !isStopNudgeMarkerName(entry.Name()) {
+			continue
+		}
 		info, statErr := entry.Info()
-		if statErr != nil || entry.IsDir() || !isStopNudgeMarkerName(entry.Name()) {
+		if statErr != nil {
 			continue
 		}
 		markers = append(markers, aged{name: entry.Name(), mod: info.ModTime()})
 	}
-	if len(markers) <= maxStopNudgeSessions {
+	const otherSlots = maxStopNudgeSessions - 1
+	if len(markers) <= otherSlots {
 		return
 	}
 	sort.Slice(markers, func(i, j int) bool { return markers[i].mod.Before(markers[j].mod) })
-	for i := 0; i < len(markers)-maxStopNudgeSessions; i++ {
+	for i := 0; i < len(markers)-otherSlots; i++ {
 		_ = os.Remove(filepath.Join(dir, markers[i].name))
 	}
 }
