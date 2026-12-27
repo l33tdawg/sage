@@ -47,10 +47,24 @@ pub fn notify(identifier: &str, args: impl ExactSizeIterator) -> bool {
     if args.len() != 1 {
         return false;
     }
-    let Ok(executable) = std::env::current_exe() else {
+    let Some(executable) = kernel_executable(std::process::id()) else {
         return false;
     };
     try_notify(&socket_path(identifier), &executable).unwrap_or(false)
+}
+
+// A launcher can spell the same file as /tmp/... or /private/tmp/....
+// Compare both processes using the kernel's paths, without re-resolving
+// any caller-supplied symlinks or accepting a basename-only match.
+fn kernel_executable(pid: u32) -> Option<PathBuf> {
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: pass an initialized byte buffer and its exact capacity. The
+    // reported length excludes the trailing NUL.
+    let len = unsafe { libc::proc_pidpath(pid as _, buf.as_mut_ptr().cast(), buf.len() as _) };
+    if len <= 0 || len as usize >= buf.len() || buf[0] != b'/' {
+        return None;
+    }
+    Some(PathBuf::from(OsStr::from_bytes(&buf[..len as usize])))
 }
 
 // Match pinned tauri-plugin-single-instance 2.4.3, macOS, without 'semver'.
@@ -77,14 +91,7 @@ fn try_notify(path: &Path, executable: &Path) -> io::Result<bool> {
     let Some(pid) = crate::control::local_peer_pid(&stream) else {
         return Ok(false);
     };
-    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    // SAFETY: pass an initialized byte buffer and its exact capacity. Compare
-    // only the reported path, which excludes the trailing NUL.
-    let len = unsafe { libc::proc_pidpath(pid as _, buf.as_mut_ptr().cast(), buf.len() as _) };
-    if len <= 0
-        || len as usize >= buf.len()
-        || OsStr::from_bytes(&buf[..len as usize]) != executable.as_os_str()
-    {
+    if kernel_executable(pid).is_none_or(|peer| peer.as_os_str() != executable.as_os_str()) {
         return Ok(false);
     }
     // The plugin reads cwd, two NULs, then argv through EOF. The primary only
@@ -109,6 +116,38 @@ mod tests {
             ""
         ));
         assert!(!empty_probe(&[String::new()], "/somewhere"));
+    }
+
+    #[test]
+    fn relaunch_via_directory_alias_reaches_the_existing_process() {
+        const CHILD: &str = "SAGE_TEST_REOPEN_CHILD";
+        if let Ok(value) = std::env::var(CHILD) {
+            let nonce = value.parse::<u64>().unwrap();
+            let id = format!("dev.sage.reopen-test-{nonce:x}");
+            assert!(notify(&id, ["sage-shell"].into_iter()));
+            return;
+        }
+
+        let nonce = getrandom::u64().unwrap();
+        let path = socket_path(&format!("dev.sage.reopen-test-{nonce:x}"));
+        let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let executable = std::env::current_exe().unwrap();
+        let alias = path.with_extension("dir");
+        symlink(executable.parent().unwrap(), &alias).unwrap();
+        let status = std::process::Command::new(alias.join(executable.file_name().unwrap()))
+            .args([
+                "--exact",
+                "reopen::tests::relaunch_via_directory_alias_reaches_the_existing_process",
+            ])
+            .env(CHILD, nonce.to_string())
+            .status();
+        std::fs::remove_file(alias).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(status.unwrap().success());
+        let mut data = Vec::new();
+        listener.accept().unwrap().0.read_to_end(&mut data).unwrap();
+        assert_eq!(data, b"\0\0sage-shell");
     }
 
     #[test]
