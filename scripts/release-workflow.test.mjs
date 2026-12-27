@@ -1514,6 +1514,173 @@ test('the real-Comet fixture proves full mesh recovery before the 2+2 split', ()
   );
 });
 
+test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90s two-round gate synthetically', () => {
+  const syntax = spawnSync('bash', ['-n', 'deploy/scripts/run-v11.9-chaos.sh'], {
+    cwd: new URL('..', import.meta.url),
+    encoding: 'utf8',
+  });
+  assert.equal(syntax.status, 0, syntax.stderr);
+
+  const timeoutMatch = v119Chaos.match(/^FULL_MESH_RECOVERY_TIMEOUT=(\d+)$/m);
+  assert.ok(timeoutMatch, 'FULL_MESH_RECOVERY_TIMEOUT must be defined');
+  assert.equal(timeoutMatch[1], '90', '90s recovery gate must stay unchanged');
+
+  const wrapFn = (name) => `${name}() {\n${shellFunction(v119Chaos, name)}\n}`;
+  const expectedFn = wrapFn('expected_peer_ids');
+  const summarizeFn = wrapFn('summarize_peer_mesh_round');
+  const waitFn = wrapFn('wait_full_peer_mesh');
+
+  function runSyntheticMesh(rpcCaseBody, callArgs) {
+    const dir = mkdtempSync(join(tmpdir(), 'sage-mesh-diag-'));
+    const rpcCountFile = join(dir, 'rpc-calls.txt');
+    try {
+      const script = [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'PERSISTENT_PEER_MAX_DIAL_PERIOD=5s',
+        `FULL_MESH_RECOVERY_TIMEOUT=${timeoutMatch[1]}`,
+        'RPC_PORTS=(37657 37757 37857 37957)',
+        'NODE_IDS=(node0 node1 node2 node3)',
+        'sim_round=0',
+        'sleep() { sim_round=$((sim_round + $1)); SECONDS=$((start_seconds + sim_round)); }',
+        'service_container() { return 1; }',
+        'rpc_peer_ids() {',
+        '  local port=$1',
+        `  echo 1 >> "${rpcCountFile}"`,
+        '  local round=$((sim_round + 1))',
+        rpcCaseBody,
+        '}',
+        expectedFn,
+        summarizeFn,
+        waitFn,
+        `wait_full_peer_mesh ${callArgs}`,
+      ].join('\n');
+      const scriptPath = join(dir, 'run.sh');
+      writeFileSync(scriptPath, script, 'utf8');
+      const result = spawnSync('bash', [scriptPath], { encoding: 'utf8' });
+      const rpcCalls = readFileSync(rpcCountFile, 'utf8').trim().split('\n').filter(Boolean).length;
+      return { ...result, rpcCalls };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 1. Missing 0<->1 edge across the full unchanged 90s / 2-round gate.
+  const missing01 = runSyntheticMesh(
+    `  case "\${port}" in
+    37657) echo "node2,node3" ;;
+    37757) echo "node2,node3" ;;
+    37857) echo "node0,node1,node3" ;;
+    37957) echo "node0,node1,node2" ;;
+  esac`,
+    '"${FULL_MESH_RECOVERY_TIMEOUT}" 2',
+  );
+  assert.equal(missing01.status, 1, 'persistent missing 0<->1 edge must fail the 90s two-round gate');
+  assert.equal(missing01.rpcCalls, 90 * 4, 'diagnostics must not introduce any extra RPC traffic');
+  assert.match(
+    missing01.stderr,
+    /ERROR: full peer mesh did not remain exact for 2 consecutive rounds within 90s/,
+  );
+  assert.match(
+    missing01.stderr,
+    /ERROR: full peer mesh round summary: total_rounds=90 exact_rounds=0 max_consecutive=0 rpc_error_rounds=0 mismatch_rounds=90 retained=16 omitted=74 limit=16/,
+  );
+  assert.match(
+    missing01.stderr,
+    /ERROR: full peer mesh \.\.\. omitted 74 middle rounds \(retained first 4 and last 12 of 90\)/,
+  );
+  const retainedLines = missing01.stderr
+    .split('\n')
+    .filter((line) => line.startsWith('ERROR: full peer mesh round='));
+  assert.equal(retainedLines.length, 16, 'per-round failure output must stay bounded to 16 lines');
+  assert.match(
+    retainedLines[0],
+    /^ERROR: full peer mesh round=1 elapsed=0s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+  assert.match(
+    retainedLines[3],
+    /^ERROR: full peer mesh round=4 elapsed=3s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+  assert.match(
+    retainedLines[4],
+    /^ERROR: full peer mesh round=79 elapsed=78s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+  assert.match(
+    retainedLines[15],
+    /^ERROR: full peer mesh round=90 elapsed=89s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+
+  // 2. Distinguish RPC errors vs mismatches, one-way edges, extra peers, and non-consecutive exact resets.
+  const mixed = runSyntheticMesh(
+    `  case "\${round}:\${port}" in
+    1:37657) return 1 ;;
+    1:37757) echo "node0,node2,node3" ;;
+    1:37857) echo "node0,node1,node3" ;;
+    1:37957) echo "node0,node1,node2" ;;
+    2:37657|6:37657) echo "node1,node2,node3" ;;
+    2:37757|6:37757) echo "node0,node2,node3" ;;
+    2:37857|6:37857) echo "node0,node1,node3" ;;
+    2:37957|6:37957) echo "node0,node1,node2" ;;
+    3:37657) echo "node2,node3" ;;
+    3:37757) echo "node0,node2,node3" ;;
+    3:37857) echo "node0,node1,node3" ;;
+    3:37957) echo "node0,node1,node2" ;;
+    4:37657) return 1 ;;
+    4:37757) echo "node2,node3" ;;
+    4:37857) echo "node0,node1,node3" ;;
+    4:37957) echo "node0,node1,node2" ;;
+    5:37657) echo "node1,node2,node3" ;;
+    5:37757) echo "node0,node2,node3" ;;
+    5:37857) echo "node0,node1,node3,zzzz" ;;
+    5:37957) echo "node0,node1,node2" ;;
+  esac`,
+    '6 2',
+  );
+  assert.equal(mixed.status, 1, 'non-consecutive exact rounds must not satisfy the two-round gate');
+  assert.equal(mixed.rpcCalls, 6 * 4);
+  assert.match(
+    mixed.stderr,
+    /ERROR: full peer mesh round summary: total_rounds=6 exact_rounds=2 max_consecutive=1 rpc_error_rounds=2 mismatch_rounds=3 retained=6 omitted=0 limit=16/,
+  );
+  assert.doesNotMatch(mixed.stderr, /middle rounds/);
+  for (const expectedLine of [
+    'ERROR: full peer mesh round=1 elapsed=0s status=rpc_error consecutive=0 rpc_err=0 mismatch=none missing_pairs=none extra=none',
+    'ERROR: full peer mesh round=2 elapsed=1s status=exact consecutive=1 rpc_err=none mismatch=none missing_pairs=none extra=none',
+    'ERROR: full peer mesh round=3 elapsed=2s status=mismatch consecutive=0 rpc_err=none mismatch=0 missing_pairs=0->1 extra=none',
+    'ERROR: full peer mesh round=4 elapsed=3s status=rpc_error+mismatch consecutive=0 rpc_err=0 mismatch=1 missing_pairs=1->0 extra=none',
+    'ERROR: full peer mesh round=5 elapsed=4s status=mismatch consecutive=0 rpc_err=none mismatch=2 missing_pairs=none extra=2',
+    'ERROR: full peer mesh round=6 elapsed=5s status=exact consecutive=1 rpc_err=none mismatch=none missing_pairs=none extra=none',
+  ]) {
+    assert.ok(mixed.stderr.includes(expectedLine), `missing expected round line: ${expectedLine}\n${mixed.stderr}`);
+  }
+
+  // 3. Recovery succeeds only after two consecutive exact rounds following a missing 0<->1 edge.
+  const recovered = runSyntheticMesh(
+    `  if [ "\${round}" -eq 1 ] || [ "\${round}" -eq 3 ]; then
+    case "\${port}" in
+      37657|37757) echo "node2,node3" ;;
+      37857) echo "node0,node1,node3" ;;
+      37957) echo "node0,node1,node2" ;;
+    esac
+  else
+    case "\${port}" in
+      37657) echo "node1,node2,node3" ;;
+      37757) echo "node0,node2,node3" ;;
+      37857) echo "node0,node1,node3" ;;
+      37957) echo "node0,node1,node2" ;;
+    esac
+  fi`,
+    '"${FULL_MESH_RECOVERY_TIMEOUT}" 2',
+  );
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(recovered.rpcCalls, 5 * 4, 'must stop immediately on the second consecutive exact round');
+  assert.match(
+    recovered.stdout,
+    /all four RPCs reported the exact full peer mesh for 2 consecutive rounds/,
+  );
+  assert.equal(recovered.stderr, '');
+});
+
 test('App-v26 fixtures bound persistent-peer retries below their recovery assertions', () => {
   const chaosConfig = v119Chaos.slice(
     v119Chaos.indexOf('python3 - "${APP_V20_MEMPOOL_MAX_TX_BYTES}"'),
