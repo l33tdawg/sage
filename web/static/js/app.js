@@ -6840,6 +6840,16 @@ function RerankerControl() {
     const stopRef = useRef(null);
     const setupRef = useRef(null);
     const stopFocus = useRef(null);
+    const setupClosing = useRef(false);
+    useLayoutEffect(() => {
+        // A refresh can replace the dialog opener. If focus fell back to
+        // the page, announce the new state without landing on Stop.
+        if (!setupClosing.current) return;
+        setupClosing.current = false;
+        if (document.activeElement === document.body) {
+            (setupRef.current || toggleRef.current)?.focus();
+        }
+    }, [cfg, setup]);
     useLayoutEffect(() => {
         if (busy || !stopFocus.current) return;
         // Disabling a focused control can send focus to the body. A successful
@@ -6907,7 +6917,7 @@ function RerankerControl() {
                 <div key="managed-reranker" style="margin-top:10px;max-width:560px;">
                     <div style="font-size:12px;color:var(--text-dim);">Managed by SAGE - a local llama.cpp sidecar configured for <strong>${cfg.model}</strong> at ${cfg.url}. It starts with the node; nothing leaves this machine.</div>
                     <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
-                        ${unavailable && html`<button class="btn" disabled=${busy} onClick=${() => setShowSetup(true)}>Retry setup</button>`}
+                        ${unavailable && html`<button ref=${setupRef} class="btn" disabled=${busy} onClick=${() => setShowSetup(true)}>Retry setup</button>`}
                         <button ref=${stopRef} class="btn" disabled=${busy} onClick=${doStopManaged}>Turn off & stop the sidecar</button>
                         ${msg ? html`<span role="alert" style="font-size:12px;color:var(--text-muted);">${msg}</span>` : ''}
                     </div>
@@ -6936,7 +6946,7 @@ function RerankerControl() {
                 <div style="font-size:11px;color:var(--text-muted);">Optional. Reorders recall results using a second model. Off by default; compare relevance and latency before enabling it.</div>
             </div>
             `}
-            ${showSetup && html`<${RerankerSetupModal} onClose=${() => { setShowSetup(false); reload(); }} />`}
+            ${showSetup && html`<${RerankerSetupModal} onClose=${() => { setupClosing.current = true; setShowSetup(false); reload(); }} />`}
         </div>
     `;
 }
@@ -6993,6 +7003,7 @@ function RerankerSetupModal({ onClose, onDone }) {
     const runningRef = useRef(false);
     const closed = useRef(false);
     const retry = useRef(null);
+    const done = useRef(null);
     const busy = phase === 'running';
     const requestClose = () => {
         if (runningRef.current || closed.current) return false;
@@ -7002,6 +7013,8 @@ function RerankerSetupModal({ onClose, onDone }) {
     const dialogRef = useModalDialog(requestClose);
     useLayoutEffect(() => {
         if (phase === 'consent' && err) retry.current?.focus();
+        if (phase === 'running') dialogRef.current?.focus();
+        if (phase === 'done') done.current?.focus();
     }, [phase, err]);
 
     const refresh = async () => {
@@ -7194,14 +7207,15 @@ function RerankerSetupModal({ onClose, onDone }) {
                     ${phase === 'done' && html`
                         <div style="text-align:center;padding:8px 0;">
                             <div style="font-size:34px;margin-bottom:8px;">\uD83C\uDFAF</div>
-                            <h3 style="margin:0 0 8px;color:var(--accent-green);">Reranker is on</h3>
+                            <h3 id="reranker-setup-result" style="margin:0 0 8px;color:var(--accent-green);">Reranker is on</h3>
                             <p style="color:var(--text-dim);">Recall results are now re-scored by a cross-encoder. Compare relevance and latency on your own queries. SAGE manages the process - it starts with the node and you can turn it off any time in Settings.</p>
                         </div>
                     `}
                     ${err && phase !== 'consent' && phase !== 'done' && html`<div class="import-error" role="alert" style="margin-top:14px;">${err}</div>`}
                 </div>
                 <div class="wizard-footer">
-                    <button class="btn" onClick=${requestClose} disabled=${busy}>${phase === 'done' ? 'Done' : 'Close'}</button>
+                    <button ref=${done} class="btn" onClick=${requestClose} disabled=${busy}
+                        aria-describedby=${phase === 'done' ? 'reranker-setup-result' : undefined}>${phase === 'done' ? 'Done' : 'Close'}</button>
                 </div>
             </div>
         </div>

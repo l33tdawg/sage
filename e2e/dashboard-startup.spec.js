@@ -1703,10 +1703,12 @@ test("managed reranker only reports success after a working rank probe", async (
     status.running = true;
     return r.fulfill({ json: { ok: true, url: status.url } });
   };
-  await button("Set it all up").click();
+  await button("Set it all up").press("Enter");
   await expect(dialog.getByRole("heading", { name: "Reranker is on" })).toBeVisible();
-  await button("Done").click();
+  await expect(button("Done")).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(row).toContainText("On");
+  await expect(row.getByLabel("Enable reranker")).toBeFocused();
 });
 
 test("managed reranker rejects unsuccessful and unverified starts without losing manual settings", async ({ page }) => {
@@ -1734,6 +1736,40 @@ test("managed reranker rejects unsuccessful and unverified starts without losing
   await expect(row).toContainText("Unavailable");
   await expect(url).toHaveValue("http://localhost:18081");
   await expect(model).toHaveValue("Custom model");
+});
+
+test("managed reranker returns to the enabled toggle when the opener goes away", async ({ page }) => {
+  const { status, routes, button, row } = await rerankerFixture(page);
+  await button("Set up for me (recommended)").press("Enter");
+  const starting = Promise.withResolvers();
+  routes.start = r => starting.resolve(r);
+  await button("Set it all up").press("Enter");
+  await expect(page.getByRole("dialog", { name: "Set up the reranker" })).toBeFocused();
+  status.running = status.managed = true;
+  await (await starting.promise).fulfill({ json: { ok: true, url: status.url } });
+  await expect(button("Done")).toHaveAccessibleDescription("Reranker is on");
+  await expect(button("Done")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row).toContainText("On");
+  await expect(row.getByLabel("Enable reranker")).toBeFocused();
+});
+
+test("managed reranker status refresh respects a new keyboard target after Done", async ({ page }) => {
+  const { status, routes, row, button } = await rerankerFixture(page);
+  await button("Set up for me (recommended)").press("Enter");
+  await expect(button("Set it all up")).toBeVisible();
+  status.managed = status.running = true;
+  await button("Set it all up").press("Enter");
+  await expect(button("Done")).toBeFocused();
+  const refreshing = Promise.withResolvers();
+  routes.status = r => refreshing.resolve(r);
+  await page.keyboard.press("Enter");
+  await expect(button("Set up for me (recommended)")).toBeFocused();
+  const recall = button("Recall");
+  await recall.focus();
+  await (await refreshing.promise).fulfill({ json: status });
+  await expect(row).toContainText("On");
+  await expect(recall).toBeFocused();
 });
 
 test("managed reranker preserves a failed stop and lets the user retry", async ({ page }) => {
