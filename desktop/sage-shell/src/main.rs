@@ -7,6 +7,8 @@ mod control;
 mod reopen;
 mod restart;
 #[cfg(target_os = "macos")]
+mod startup;
+#[cfg(target_os = "macos")]
 mod webview_network;
 mod window;
 
@@ -18,7 +20,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(target_os = "macos"))]
+use tauri::WebviewWindowBuilder;
+use tauri::{Manager, WebviewUrl};
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
@@ -220,8 +224,6 @@ fn main() {
                         menu_rx,
                     )
                 });
-                #[cfg(target_os = "macos")]
-                let pending_rule = webview_network::begin_content_rule()?;
                 supervisor_ready
                     .recv_timeout(Duration::from_secs(5))
                     .map_err(|error| {
@@ -230,46 +232,6 @@ fn main() {
                         ))
                     })?;
 
-                let nav_session = Arc::clone(&session);
-                let load_session = Arc::clone(&session);
-                let webview_builder =
-                    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
-                #[cfg(target_os = "macos")]
-                let webview_builder = {
-                    let confinement = webview_network::configuration(pending_rule)?;
-                    if confinement.proxy_active {
-                        eprintln!("{}", webview_network::ACTIVE_LOG_MARKER);
-                    }
-                    eprintln!("{}", webview_network::CONTENT_RULE_ACTIVE_LOG_MARKER);
-                    webview_builder.with_webview_configuration(confinement.configuration)
-                };
-                let window = window::dashboard(webview_builder)
-                    .title("SAGE")
-                    .on_navigation(move |url| navigation_allowed(url, &nav_session))
-                    .on_page_load(move |_, page| {
-                        let mut state = load_session.lock().expect("shell session lock");
-                        if state
-                            .pin
-                            .as_ref()
-                            .is_some_and(|pin| url_matches_pin(page.url(), pin))
-                        {
-                            state.dashboard = DashboardLoad::Idle;
-                        }
-                    })
-                    .on_new_window({
-                        let external_session = Arc::clone(&session);
-                        move |url, _| {
-                            if external_url_allowed(&url, &external_session) {
-                                open_external(url.as_str());
-                            }
-                            tauri::webview::NewWindowResponse::Deny
-                        }
-                    });
-                #[cfg(target_os = "macos")]
-                let window = window.on_download({
-                    let download_session = Arc::clone(&session);
-                    move |_, event| backup::handle(&download_session, event)
-                });
                 let deep_session = Arc::clone(&session);
                 let deep_handle = app.handle().clone();
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -280,16 +242,21 @@ fn main() {
                     focus_main_window(&deep_handle);
                 });
 
-                window.build()?;
-                // A fast first status may have arrived before a window existed.
-                // Ask for a fresh one now instead of waiting a full poll interval.
-                supervisor.thread().unpark();
-
-                // Let WebKit start loading local Help before building the menu.
-                // Install it synchronously before setup returns to AppKit.
                 #[cfg(target_os = "macos")]
-                app.set_menu(build_app_menu(app.handle())?)?;
+                {
+                    let frame = window::startup(app)?;
+                    startup::show(&frame)?;
+                    let state = Arc::clone(&session);
+                    startup::defer(app.handle(), supervisor.thread().clone(), move |frame| {
+                        build_dashboard(state, frame)
+                    });
+                    app.set_menu(build_app_menu(app.handle())?)?;
+                }
+                #[cfg(not(target_os = "macos"))]
+                build_dashboard(app.handle(), session)?;
 
+                // A status may have arrived before the window existed.
+                supervisor.thread().unpark();
                 Ok(())
             }
         })
@@ -310,12 +277,82 @@ fn main() {
                 ..
             } = _event
                 && _app
-                    .get_webview_window("main")
+                    .get_window("main")
                     .is_some_and(|window| matches!(window.is_minimized(), Ok(true)))
             {
                 focus_main_window(_app);
             }
         });
+}
+
+fn build_dashboard(
+    #[cfg(not(target_os = "macos"))] app: &tauri::AppHandle,
+    session: SharedSession,
+    #[cfg(target_os = "macos")] frame: &tauri::Window,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let nav_session = Arc::clone(&session);
+    let load_session = Arc::clone(&session);
+    let url = WebviewUrl::App("index.html".into());
+    #[cfg(not(target_os = "macos"))]
+    let window = window::dashboard(WebviewWindowBuilder::new(app, "main", url)).title("SAGE");
+    #[cfg(target_os = "macos")]
+    let window = {
+        let pending_rule = webview_network::begin_content_rule()?;
+        let confinement = webview_network::configuration(pending_rule)?;
+        if confinement.proxy_active {
+            eprintln!("{}", webview_network::ACTIVE_LOG_MARKER);
+        }
+        eprintln!("{}", webview_network::CONTENT_RULE_ACTIVE_LOG_MARKER);
+        tauri::WebviewBuilder::new("main", url)
+            .with_webview_configuration(confinement.configuration)
+            .auto_resize()
+            .focused(false)
+            .use_https_scheme(true)
+            .devtools(cfg!(debug_assertions))
+    };
+    let window = window
+        .on_navigation(move |url| navigation_allowed(url, &nav_session))
+        .on_page_load(move |_window, page| {
+            #[cfg(target_os = "macos")]
+            if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
+                startup::finish(&_window);
+            }
+            let mut state = load_session.lock().expect("shell session lock");
+            if state
+                .pin
+                .as_ref()
+                .is_some_and(|pin| url_matches_pin(page.url(), pin))
+            {
+                state.dashboard = DashboardLoad::Idle;
+            }
+        })
+        .on_new_window({
+            let external_session = Arc::clone(&session);
+            move |url, _| {
+                if external_url_allowed(&url, &external_session) {
+                    open_external(url.as_str());
+                }
+                tauri::webview::NewWindowResponse::Deny
+            }
+        });
+    #[cfg(target_os = "macos")]
+    let window = window.on_download({
+        let download_session = Arc::clone(&session);
+        move |_, event| backup::handle(&download_session, event)
+    });
+
+    #[cfg(target_os = "macos")]
+    {
+        let webview = frame.add_child(
+            window,
+            tauri::LogicalPosition::new(0., 0.),
+            frame.inner_size()?,
+        )?;
+        startup::attach(&webview)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    window.build()?;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1313,6 +1350,8 @@ fn attach_ready<R: tauri::Runtime>(
     status: &control::Status,
 ) {
     let Some(window) = app.get_webview_window("main") else {
+        #[cfg(target_os = "macos")]
+        startup::request(app, false);
         return;
     };
     let Ok(origin) = control::validate_origin(&status.ui_origin) else {
@@ -1417,6 +1456,8 @@ fn show_recovery_with_browser<R: tauri::Runtime>(
     browser_fallback: Option<OriginPin>,
 ) {
     let Some(window) = app.get_webview_window("main") else {
+        #[cfg(target_os = "macos")]
+        startup::request(app, view == RecoveryView::Starting);
         return;
     };
     // Recovery-to-recovery updates have no dashboard route to preserve and

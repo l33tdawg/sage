@@ -246,8 +246,9 @@ function once(source, anchor, replacement) {
 
 function instrument(main, network) {
   // Only native code emits these clocks. They share an origin in main, not
-  // the runner's pre-spawn origin. Compilation starts before the supervisor
-  // readiness check; the configuration consumes the pending result.
+  // the runner's pre-spawn origin. The Mac window now exists before the
+  // first request to attach a confined WebView. These markers still track
+  // the web document; only the installed observer can time native Help.
   main = once(main, "fn main() {", `
 fn profile_mark(phase: &'static str) {
     static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -260,9 +261,9 @@ fn main() {
   for (const [anchor, before, after] of [
     ["let context = tauri::generate_context!();", null, "context"],
     ["app.set_menu(build_app_menu(app.handle())?)?;", null, "menu"],
-    ["let nav_session = Arc::clone(&session);", "supervisorReady"],
+    ["let deep_session = Arc::clone(&session);", "supervisorReady"],
     ["let confinement = webview_network::configuration(pending_rule)?;", null, "confined"],
-    ["window.build()?;", "windowBuild", "windowBuilt"],
+    ["let frame = window::startup(app)?;", "windowBuild", "windowBuilt"],
   ]) {
     const mark = (name) => name && `profile_mark("${name}");`;
     const indent = main.slice(0, main.indexOf(anchor)).split("\n").at(-1);
@@ -278,7 +279,7 @@ fn main() {
 
   // Tauri maps App("index.html") to tauri://localhost on macOS. The
   // custom scheme can have an empty path. Never count later recovery URLs.
-  const load = ".on_page_load(move |_, page| {";
+  const load = ".on_page_load(move |_window, page| {";
   main = once(main, load, load + `
                         let url = page.url();
                         if bundled_asset_url(url) && url.port().is_none()
@@ -293,11 +294,11 @@ fn main() {
 
   // A plain page title cannot forge the initial focused-help observation.
   // Only the injected observer knows this per-launch marker before reporting it.
-  const builder = "let window = window::dashboard(webview_builder)";
+  const builder = "let window = window\n        .on_navigation(";
   main = once(main, builder, `let starting_marker = format!("PROFILE:starting-{:016x}",
                     getrandom::u64().expect("profile marker"));
                 ${builder}`);
-  main = once(main, '.title("SAGE")', `.title("SAGE")
+  main = once(main, builder, `let window = window
   .initialization_script(r###"(${observe})("__STARTING__");"###.replace("__STARTING__", &starting_marker))
   .on_document_title_changed(move |window, title| {
       if title == starting_marker {
@@ -339,7 +340,8 @@ fn main() {
           "PROFILE:explorer" | "PROFILE:restored" => println!("{}", title),
           _ => (),
       }
-  })`);
+  })
+        .on_navigation(`);
   return [main, network];
 }
 

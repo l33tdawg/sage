@@ -14,7 +14,7 @@ use tauri::Manager;
 pub fn focus_existing<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        let Some(window) = handle.get_webview_window("main") else {
+        let Some(window) = handle.get_window("main") else {
             return;
         };
         let Some(main) = objc2_foundation::MainThreadMarker::new() else {
