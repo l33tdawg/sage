@@ -141,7 +141,8 @@ void sage_startup_finish(NSView *webView) {
     if (!page || page.superview != webView.superview) return;
     NSResponder *current = window.firstResponder;
     webView.hidden = NO;
-    if ([current isKindOfClass:NSView.class] && [(NSView *)current isDescendantOf:page]) {
+    if (!current || current == window ||
+        ([current isKindOfClass:NSView.class] && [(NSView *)current isDescendantOf:page])) {
         [window makeFirstResponder:webView];
     }
     [page removeFromSuperview];

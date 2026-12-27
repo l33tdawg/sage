@@ -111,6 +111,13 @@ int main(void) {
         sage_startup_failed(window);
         REQUIRE([[(NSView *)window.firstResponder accessibilityLabel] isEqual:@"SAGE can’t open the dashboard"]);
         verifyHit(buttonIn(window.contentView));
+        [window.contentView addSubview:web];
+        sage_startup_attach(web);
+        REQUIRE([window makeFirstResponder:nil]);
+        REQUIRE(window.firstResponder == window);
+        sage_startup_finish(web);
+        REQUIRE([window.firstResponder isKindOfClass:NSView.class]);
+        REQUIRE([(NSView *)window.firstResponder isDescendantOf:web]);
         [window close];
         puts("PASS startup, keyboard help, handoff on page load, sheet retained, focus returned");
     }

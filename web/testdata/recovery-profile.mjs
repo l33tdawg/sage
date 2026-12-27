@@ -297,8 +297,7 @@ fn main() {
   const builder = "let window = window\n        .on_navigation(";
   main = once(main, builder, `let starting_marker = format!("PROFILE:starting-{:016x}",
                     getrandom::u64().expect("profile marker"));
-                ${builder}`);
-  main = once(main, builder, `let window = window
+                let window = window
   .initialization_script(r###"(${observe})("__STARTING__");"###.replace("__STARTING__", &starting_marker))
   .on_document_title_changed(move |window, title| {
       if title == starting_marker {

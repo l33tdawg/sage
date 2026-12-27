@@ -168,9 +168,11 @@ fn main() {
         return;
     }
 
-    // index.html already paints and announces Starting without a fragment.
-    // Reloading /index.html#starting on first contact interrupts that paint.
+    // On Mac, native Help covers WebKit's initial document. Wait for the
+    // supervisor to request a specific recovery state or a pinned dashboard.
+    // Other platforms already display Starting in the initial document.
     let session = Arc::new(Mutex::new(ShellSession {
+        #[cfg(not(target_os = "macos"))]
         recovery_view: Some(RecoveryView::Starting),
         ..ShellSession::default()
     }));
@@ -313,17 +315,20 @@ fn build_dashboard(
     let window = window
         .on_navigation(move |url| navigation_allowed(url, &nav_session))
         .on_page_load(move |_window, page| {
-            #[cfg(target_os = "macos")]
-            if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
-                startup::finish(&_window);
-            }
             let mut state = load_session.lock().expect("shell session lock");
-            if state
+            let dashboard = state
                 .pin
                 .as_ref()
-                .is_some_and(|pin| url_matches_pin(page.url(), pin))
-            {
+                .is_some_and(|pin| url_matches_pin(page.url(), pin));
+            if dashboard {
                 state.dashboard = DashboardLoad::Idle;
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(page.event(), tauri::webview::PageLoadEvent::Finished)
+                && (dashboard || startup_recovery_loaded(&state, page.url()))
+            {
+                drop(state);
+                startup::finish(&_window);
             }
         })
         .on_new_window({
@@ -343,6 +348,11 @@ fn build_dashboard(
 
     #[cfg(target_os = "macos")]
     {
+        // Compiling the content rule pumps AppKit. The user may have closed
+        // the window while WebKit was working. Don't attach to a stale frame.
+        let Some(frame) = frame.app_handle().get_window("main") else {
+            return Ok(());
+        };
         let webview = frame.add_child(
             window,
             tauri::LogicalPosition::new(0., 0.),
@@ -1490,6 +1500,18 @@ fn show_recovery_with_browser<R: tauri::Runtime>(
     }
 }
 
+#[cfg(target_os = "macos")]
+fn startup_recovery_loaded(state: &ShellSession, url: &Url) -> bool {
+    let view = match state.dashboard {
+        DashboardLoad::AwaitingRetry => RecoveryView::DashboardDelayed,
+        _ => match state.recovery_view {
+            Some(view) => view,
+            None => return false,
+        },
+    };
+    url == &recovery_url(view, state.browser_fallback.as_ref())
+}
+
 fn recovery_needs_current_url(session: &SharedSession) -> bool {
     session.lock().expect("shell session lock").attached
 }
@@ -1805,6 +1827,42 @@ mod tests {
                 "recovering {fragment:?}",
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_help_waits_for_the_requested_recovery_document() {
+        let mut state = ShellSession::default();
+        let bare = recovery_base_url();
+        let starting = recovery_url(RecoveryView::Starting, None);
+        assert!(!startup_recovery_loaded(&state, &bare));
+        assert!(!startup_recovery_loaded(&state, &starting));
+        state.recovery_view = Some(RecoveryView::Starting);
+        assert!(startup_recovery_loaded(&state, &starting));
+        for view in [RecoveryView::Locked, RecoveryView::Failed] {
+            state.recovery_view = Some(view);
+            assert!(!startup_recovery_loaded(&state, &bare));
+            assert!(!startup_recovery_loaded(&state, &starting));
+            assert!(startup_recovery_loaded(&state, &recovery_url(view, None)));
+        }
+        let pin = OriginPin::from_url(&Url::parse("http://127.0.0.1:41234").unwrap());
+        let mismatch = RecoveryView::VersionMismatch;
+        state.recovery_view = Some(mismatch);
+        state.browser_fallback = Some(pin.clone());
+        assert!(!startup_recovery_loaded(
+            &state,
+            &recovery_url(mismatch, None)
+        ));
+        assert!(startup_recovery_loaded(
+            &state,
+            &recovery_url(mismatch, Some(&pin))
+        ));
+        let delayed = recovery_url(RecoveryView::DashboardDelayed, None);
+        state = ShellSession::default();
+        state.dashboard = DashboardLoad::Opening(Instant::now());
+        assert!(!startup_recovery_loaded(&state, &delayed));
+        state.dashboard = DashboardLoad::AwaitingRetry;
+        assert!(startup_recovery_loaded(&state, &delayed));
     }
 
     #[test]
