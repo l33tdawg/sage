@@ -254,11 +254,23 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 	if info.Size() != asset.size {
 		return fmt.Errorf("local Ollama runtime archive size mismatch (got %d, expected %d) - refusing it", info.Size(), asset.size)
 	}
-	file, err := os.Open(archivePath) //nolint:gosec // operator-supplied local archive is size-checked and hashed before use
+	if err := os.MkdirAll(m.dataDir, 0o700); err != nil {
+		return err
+	}
+	file, err := os.Open(archivePath) //nolint:gosec // operator-supplied local archive is staged into m.dataDir and hashed before use
 	if err != nil {
 		return fmt.Errorf("open Ollama runtime archive: %w", err)
 	}
 	defer func() { _ = file.Close() }()
+	staged, err := os.CreateTemp(m.dataDir, ".ollama-offline-*.archive")
+	if err != nil {
+		return fmt.Errorf("create staged Ollama runtime archive: %w", err)
+	}
+	stagedPath := staged.Name()
+	defer func() {
+		_ = staged.Close()
+		_ = os.Remove(stagedPath)
+	}()
 	hasher := sha256.New()
 	var done int64
 	buf := make([]byte, 1<<20)
@@ -268,8 +280,14 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 		}
 		n, rerr := file.Read(buf)
 		if n > 0 {
-			_, _ = hasher.Write(buf[:n])
 			done += int64(n)
+			if done > asset.size {
+				return fmt.Errorf("local Ollama runtime archive grew past expected %d bytes - refusing it", asset.size)
+			}
+			if _, werr := staged.Write(buf[:n]); werr != nil {
+				return fmt.Errorf("stage Ollama runtime archive: %w", werr)
+			}
+			_, _ = hasher.Write(buf[:n])
 			m.dlMu.Lock()
 			m.dlDone = done
 			m.dlMu.Unlock()
@@ -290,7 +308,10 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != asset.sha256 {
 		return fmt.Errorf("ollama runtime checksum mismatch (got %s) - refusing to install it", sum)
 	}
-	return m.installVerifiedEngineArchive(ctx, asset, archivePath, installed)
+	if closeErr := staged.Close(); closeErr != nil {
+		return fmt.Errorf("close staged Ollama runtime archive: %w", closeErr)
+	}
+	return m.installVerifiedEngineArchive(ctx, asset, stagedPath, installed)
 }
 
 func binaryExistsIn(root string) bool {
@@ -341,7 +362,12 @@ func extractTarZst(src, dst string) error {
 func extractTar(r io.Reader, dst string) error {
 	tr := tar.NewReader(r)
 	root := filepath.Clean(dst)
-	var total int64
+	dstRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dstRoot.Close() }()
+	var total uint64
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -360,46 +386,53 @@ func extractTar(r io.Reader, dst string) error {
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(path, 0o755); err != nil {
+			if err := dstRoot.MkdirAll(name, 0o755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			total += hdr.Size
-			if total > maxExtractedBytes {
+			if hdr.Size < 0 {
+				return fmt.Errorf("archive entry %q has negative size", name)
+			}
+			size := uint64(hdr.Size)
+			if size > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-size {
 				return fmt.Errorf("archive expands past the %dGB safety cap", maxExtractedBytes>>30)
 			}
+			total += size
 			mode := os.FileMode(0o644)
 			if hdr.FileInfo().Mode()&0o111 != 0 {
 				mode = 0o755
 			}
-			if err := writeLimitedFile(path, tr, hdr.Size, mode); err != nil {
+			if err := writeLimitedFileInRoot(dstRoot, name, tr, hdr.Size, mode); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
 			// A symlink's target is resolved relative to the link's OWN directory.
-			// Confirm the resolved location stays inside the extract root — a target
-			// that escapes (even via a later write-through) is arbitrary file write.
-			// Validating the resolved path (not just the target string) closes the
-			// go/unsafe-unzip-symlink hole; the same cleaned target is used for the link.
+			// Confirm the resolved location stays inside the extract root, and
+			// confine all filesystem operations through os.Root so chained symlinks
+			// cannot escape dst during extraction.
 			target := filepath.Clean(hdr.Linkname)
 			if !archiveTargetWithinRoot(root, filepath.Dir(path), target) {
 				continue
 			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return err
+			if dir := filepath.Dir(name); dir != "." {
+				if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
 			}
-			_ = os.Symlink(target, path)
+			_ = dstRoot.Symlink(target, name)
 		case tar.TypeLink:
 			// A hard link's target is an archive-relative path (relative to the root),
-			// referencing an already-extracted file. Confine it to the extract root too.
+			// referencing an already-extracted file. Confine it inside os.Root too.
 			target := filepath.Clean(hdr.Linkname)
 			if !archiveTargetWithinRoot(root, root, target) {
 				continue
 			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return err
+			if dir := filepath.Dir(name); dir != "." {
+				if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
 			}
-			_ = os.Link(filepath.Join(root, target), path)
+			_ = dstRoot.Link(target, name)
 		}
 	}
 }
@@ -410,18 +443,22 @@ func extractZip(src, dst string) error {
 		return err
 	}
 	defer func() { _ = zr.Close() }()
-	var total int64
+	dstRoot, err := os.OpenRoot(filepath.Clean(dst))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dstRoot.Close() }()
+	var total uint64
 	for _, f := range zr.File {
 		name, ok := safeArchiveName(f.Name)
 		if !ok {
 			continue
 		}
-		path, err := safeArchivePath(dst, name)
-		if err != nil {
+		if _, err := safeArchivePath(dst, name); err != nil {
 			return err
 		}
 		if f.FileInfo().IsDir() {
-			if mkdirErr := os.MkdirAll(path, 0o755); mkdirErr != nil {
+			if mkdirErr := dstRoot.MkdirAll(name, 0o755); mkdirErr != nil {
 				return mkdirErr
 			}
 			continue
@@ -429,10 +466,10 @@ func extractZip(src, dst string) error {
 		if !f.Mode().IsRegular() {
 			continue
 		}
-		total += int64(f.UncompressedSize64)
-		if total > maxExtractedBytes {
+		if f.UncompressedSize64 > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-f.UncompressedSize64 {
 			return fmt.Errorf("archive expands past the %dGB safety cap", maxExtractedBytes>>30)
 		}
+		total += f.UncompressedSize64
 		rc, err := f.Open()
 		if err != nil {
 			return err
@@ -441,7 +478,7 @@ func extractZip(src, dst string) error {
 		if f.Mode()&0o111 != 0 || strings.HasSuffix(strings.ToLower(name), ".exe") {
 			mode = 0o755
 		}
-		err = writeLimitedFile(path, rc, int64(f.UncompressedSize64), mode)
+		err = writeLimitedFileInRoot(dstRoot, name, rc, int64(f.UncompressedSize64), mode)
 		_ = rc.Close()
 		if err != nil {
 			return err
@@ -491,11 +528,13 @@ func safeArchivePath(dst, name string) (string, error) {
 	return path, nil
 }
 
-func writeLimitedFile(path string, r io.Reader, size int64, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+func writeLimitedFileInRoot(dstRoot *os.Root, name string, r io.Reader, size int64, mode os.FileMode) error {
+	if dir := filepath.Dir(name); dir != "." {
+		if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	f, err := dstRoot.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -507,7 +546,7 @@ func writeLimitedFile(path string, r io.Reader, size int64, mode os.FileMode) er
 		return cerr
 	}
 	if n > size {
-		return fmt.Errorf("%s: content exceeds declared size", filepath.Base(path))
+		return fmt.Errorf("%s: content exceeds declared size", filepath.Base(name))
 	}
 	return nil
 }

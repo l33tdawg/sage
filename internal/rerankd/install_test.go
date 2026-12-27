@@ -273,3 +273,55 @@ func TestSafeArchivePathRejectsEscapes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(dir, "llama-server"), path)
 }
+
+func TestExtractZipFlat_RejectsUint64OverflowSize(t *testing.T) {
+	// Build a minimal valid zip with a single entry, then forge a ZIP64
+	// uncompressed size >= 1<<63 in the central directory to verify unsigned
+	// bounds checking rejects it instead of wrapping signed int64 negative.
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.Create("llama-server")
+	require.NoError(t, err)
+	_, err = w.Write([]byte("x"))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+
+	raw := buf.Bytes()
+	// Patch the central directory header (PK\x01\x02) with ZIP64 extra field
+	// carrying uncompressed size 1<<63.
+	cdOff := bytes.Index(raw, []byte{0x50, 0x4b, 0x01, 0x02})
+	require.Greater(t, cdOff, 0)
+	eocdOff := bytes.Index(raw, []byte{0x50, 0x4b, 0x05, 0x06})
+	require.Greater(t, eocdOff, cdOff)
+
+	extra := make([]byte, 12)
+	// Header ID 0x0001 (ZIP64), data size 8, uncompressed size 1<<63.
+	extra[0], extra[1] = 0x01, 0x00
+	extra[2], extra[3] = 0x08, 0x00
+	extra[11] = 0x80
+
+	nameLen := int(raw[cdOff+28]) | int(raw[cdOff+29])<<8
+	oldExtraLen := int(raw[cdOff+30]) | int(raw[cdOff+31])<<8
+	newExtraLen := oldExtraLen + len(extra)
+	patched := make([]byte, 0, len(raw)+len(extra))
+	insertAt := cdOff + 46 + nameLen + oldExtraLen
+	patched = append(patched, raw[:insertAt]...)
+	patched = append(patched, extra...)
+	patched = append(patched, raw[insertAt:]...)
+	// Set uncompressed size field in CD to 0xffffffff so zip reader reads ZIP64.
+	patched[cdOff+24], patched[cdOff+25], patched[cdOff+26], patched[cdOff+27] = 0xff, 0xff, 0xff, 0xff
+	patched[cdOff+30] = byte(newExtraLen)
+	patched[cdOff+31] = byte(newExtraLen >> 8)
+	// Update EOCD central directory size.
+	newEocd := eocdOff + len(extra)
+	oldCDSize := uint32(patched[newEocd+12]) | uint32(patched[newEocd+13])<<8 | uint32(patched[newEocd+14])<<16 | uint32(patched[newEocd+15])<<24
+	newCDSize := oldCDSize + uint32(len(extra))
+	patched[newEocd+12] = byte(newCDSize)
+	patched[newEocd+13] = byte(newCDSize >> 8)
+	patched[newEocd+14] = byte(newCDSize >> 16)
+	patched[newEocd+15] = byte(newCDSize >> 24)
+
+	err = extractZipFlat(patched, t.TempDir())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "safety cap")
+}

@@ -270,3 +270,31 @@ func TestArchiveTargetWithinRoot(t *testing.T) {
 	assert.False(t, archiveTargetWithinRoot(root, root, "/etc/passwd"))
 	assert.False(t, archiveTargetWithinRoot(root, root, ""))
 }
+
+// Chained symlinks can pass purely lexical filepath.Join checks while still
+// resolving outside the extract root on disk. os.Root must refuse the escape.
+func TestExtractTar_RejectsChainedSymlinkEscape(t *testing.T) {
+	parent := t.TempDir()
+	dst := filepath.Join(parent, "extract")
+	require.NoError(t, os.MkdirAll(dst, 0o755))
+	outsideTarget := filepath.Join(parent, "escaped")
+	require.NoError(t, os.MkdirAll(outsideTarget, 0o755))
+
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "a", Typeflag: tar.TypeDir, Mode: 0o755}))
+	// Lexical Join(dst/a, "..") == dst (inside), and Join(dst/a/b, "../../escaped") == dst/escaped (inside),
+	// but on disk dst/a/b resolves to dst, so dst/a/b/c resolves to parent/escaped!
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "a/b", Typeflag: tar.TypeSymlink, Linkname: "..", Mode: 0o777}))
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "a/b/c", Typeflag: tar.TypeSymlink, Linkname: "../../escaped", Mode: 0o777}))
+	payload := []byte("should-never-escape")
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "a/b/c/pwned.txt", Typeflag: tar.TypeReg, Size: int64(len(payload)), Mode: 0o644}))
+	_, err := tw.Write(payload)
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+
+	err = extractTar(&buf, dst)
+	require.Error(t, err, "chained symlink write-through must fail closed inside os.Root")
+	_, statErr := os.Stat(filepath.Join(outsideTarget, "pwned.txt"))
+	assert.True(t, os.IsNotExist(statErr), "nothing must be written outside dst")
+}

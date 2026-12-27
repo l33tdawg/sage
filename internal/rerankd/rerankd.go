@@ -326,21 +326,7 @@ func (m *Manager) Start(ctx context.Context) (string, error) {
 	cmd.Stdout = logf
 	cmd.Stderr = logf
 	cmd.SysProcAttr = sidecarSysProcAttr()
-	// Hand the third-party binary a sanitized environment: strip every SAGE_*
-	// var so the vault passphrase (SAGE_PASSPHRASE) and embedding key
-	// (SAGE_EMBEDDING_API_KEY) never reach a separate, network-listening
-	// process where they would be exposed in /proc/<pid>/environ or a crash
-	// dump. llama-server needs no SAGE_* variable; every platform-critical var
-	// (PATH, HOME, TMPDIR, SystemRoot, ...) is preserved so it still spawns.
-	env := os.Environ()
-	childEnv := make([]string, 0, len(env))
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "SAGE_") {
-			continue
-		}
-		childEnv = append(childEnv, kv)
-	}
-	cmd.Env = childEnv
+	cmd.Env = sanitizedSidecarEnv()
 	if err := cmd.Start(); err != nil {
 		_ = logf.Close()
 		return "", fmt.Errorf("start %s: %w", binaryName, err)

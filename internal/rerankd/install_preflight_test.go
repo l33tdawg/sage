@@ -48,3 +48,26 @@ func TestPreflightEngineDoesNotBlockOnAmbiguousFailure(t *testing.T) {
 	writeFakeEngine(t, m, "#!/bin/sh\necho 'error: unknown option --version' 1>&2\nexit 2\n")
 	require.NoError(t, m.preflightEngine(context.Background()))
 }
+
+// Neither preflightEngine nor managedEngineRuns may leak SAGE_* secrets
+// (e.g. SAGE_PASSPHRASE, SAGE_EMBEDDING_API_KEY) into the llama-server child.
+func TestEngineProbesScrubSageEnv(t *testing.T) {
+	t.Setenv("SAGE_PASSPHRASE", "super-secret-passphrase")
+	t.Setenv("SAGE_EMBEDDING_API_KEY", "sk-test-secret")
+	outFile := filepath.Join(t.TempDir(), "seen.env")
+	m := New(t.TempDir())
+	writeFakeEngine(t, m, "#!/bin/sh\nenv > '"+outFile+"'\nexit 0\n")
+
+	require.NoError(t, m.preflightEngine(context.Background()))
+	raw, err := os.ReadFile(outFile)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "SAGE_PASSPHRASE")
+	require.NotContains(t, string(raw), "SAGE_EMBEDDING_API_KEY")
+
+	require.NoError(t, os.Remove(outFile))
+	require.True(t, m.managedEngineRuns(context.Background()))
+	raw, err = os.ReadFile(outFile)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "SAGE_PASSPHRASE")
+	require.NotContains(t, string(raw), "SAGE_EMBEDDING_API_KEY")
+}
