@@ -247,14 +247,61 @@ impl ControlStream for std::os::unix::net::UnixStream {
 }
 
 #[cfg(unix)]
-fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String> {
-    use std::os::unix::fs::FileTypeExt;
-    use std::os::unix::fs::PermissionsExt;
+fn current_euid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: POSIX geteuid has no preconditions and cannot fail.
+    unsafe { geteuid() }
+}
 
+#[cfg(target_os = "macos")]
+fn verify_unix_peer(
+    socket: &std::os::unix::net::UnixStream,
+    expected_uid: u32,
+) -> Result<(), String> {
+    use std::ffi::c_int;
+    use std::os::unix::io::AsRawFd;
+
+    unsafe extern "C" {
+        fn getpeereid(fildes: c_int, euid: *mut u32, egid: *mut u32) -> c_int;
+    }
+
+    let mut peer_uid: u32 = 0;
+    let mut peer_gid: u32 = 0;
+    // SAFETY: socket.as_raw_fd() is a live connected Unix domain socket and
+    // peer_uid/peer_gid are valid writable out-parameters.
+    let rc = unsafe { getpeereid(socket.as_raw_fd(), &mut peer_uid, &mut peer_gid) };
+    if rc != 0 {
+        return Err(format!(
+            "could not verify SAGE control peer identity: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if peer_uid != expected_uid {
+        return Err("unsafe SAGE control peer identity".into());
+    }
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn verify_unix_peer(
+    _socket: &std::os::unix::net::UnixStream,
+    _expected_uid: u32,
+) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+
+    let euid = current_euid();
     let run_dir = sage_home.join("run");
     let run_meta = std::fs::symlink_metadata(&run_dir).map_err(|error| error.to_string())?;
     if run_meta.file_type().is_symlink()
         || !run_meta.is_dir()
+        || run_meta.uid() != euid
         || run_meta.permissions().mode() & 0o077 != 0
     {
         return Err("unsafe SAGE control runtime directory".into());
@@ -263,13 +310,15 @@ fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String
     let meta = std::fs::symlink_metadata(&endpoint).map_err(|error| error.to_string())?;
     if meta.file_type().is_symlink()
         || !meta.file_type().is_socket()
+        || meta.uid() != euid
         || meta.permissions().mode() & 0o077 != 0
     {
         return Err("unsafe SAGE control socket".into());
     }
-    std::os::unix::net::UnixStream::connect(endpoint)
-        .map(|stream| Box::new(stream) as Box<dyn ControlStream>)
-        .map_err(|error| error.to_string())
+    let stream =
+        std::os::unix::net::UnixStream::connect(endpoint).map_err(|error| error.to_string())?;
+    verify_unix_peer(&stream, euid)?;
+    Ok(Box::new(stream) as Box<dyn ControlStream>)
 }
 
 #[cfg(windows)]
@@ -287,7 +336,8 @@ impl WindowsPipe {
             ERROR_PIPE_BUSY, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
         };
         use windows_sys::Win32::Storage::FileSystem::{
-            CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+            CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, SECURITY_ANONYMOUS,
+            SECURITY_SQOS_PRESENT,
         };
 
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
@@ -300,7 +350,7 @@ impl WindowsPipe {
                     0,
                     std::ptr::null(),
                     OPEN_EXISTING,
-                    FILE_FLAG_OVERLAPPED,
+                    FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
                     std::ptr::null_mut(),
                 )
             };

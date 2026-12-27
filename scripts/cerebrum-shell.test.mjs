@@ -413,6 +413,18 @@ test('Agents has a separate exact-identity directory for federated agents', () =
     );
 });
 
+test('app-v23 agent overview hides retired Rotate Key modal when key_rotation_supported is false', () => {
+    const network = appSource.slice(appSource.indexOf('function NetworkPage('), appSource.indexOf('function AccessControlsPage('));
+    assert.match(network, /setKeyRotationSupported\(data\.key_rotation_supported !== false\)/,
+        'NetworkPage must honor key_rotation_supported from /v1/dashboard/network/agents');
+    assert.match(network, /res\.code === 'agent_key_rotation_requires_reenrollment'/,
+        'handleRotateKey must close and hide rotation if an older backend returns agent_key_rotation_requires_reenrollment');
+    assert.match(network, /Replace via Add Agent/,
+        'app-v23+ agent overview must guide operators to re-enrollment instead of a dead-end Rotate Key button');
+    assert.match(network, /\$\{showRotateConfirm && keyRotationSupported && html`/,
+        'legacy Rotate Agent Key modal must only render when key rotation is supported');
+});
+
 test('CEREBRUM Root is separate from agents and uses a two-stage one-time handover', () => {
     const access = appSource.slice(
         appSource.indexOf('function AppV23AccessControl()'),
@@ -924,6 +936,10 @@ test('chain activity exposes committed RBAC changes and remains usable while emp
     assert.match(activity, /height: \$\{logHeight\}px/);
     assert.match(activity, /↓ Expand/);
     assert.match(activity, /aria-label="Resize Chain Activity"/);
+    assert.doesNotMatch(activity, /ev\.data\?\.data\?\.full_content/,
+        'chain activity must never render raw memory full_content from the global SSE stream');
+    assert.match(activity, /setEvents\(\[\]\)/,
+        'chain activity must clear buffered events on SSE disconnect');
 });
 
 test('chain health recognizes app-v26 as the current consensus protocol', () => {
@@ -2025,4 +2041,18 @@ test('federation page leads with connections and folds exploration away', () => 
         'each connection row states its discovery posture without expanding');
     assert.match(page, /Explore agents[\s\S]*FederationConnectome/,
         'the connectome lives in the collapsible exploration section');
+});
+
+test('unregistered historical authors hide retired merge modal when reassign_supported is false', () => {
+    const network = appSource.slice(appSource.indexOf('function NetworkPage('), appSource.indexOf('function AccessControlsPage('));
+    assert.match(network, /setUnregisteredReassignSupported\(data\.reassign_supported !== false\)/,
+        'NetworkPage must honor reassign_supported from /v1/dashboard/network/unregistered');
+    assert.match(network, /res\.code === 'memory_reassign_retired'/,
+        'handleMerge must fall back cleanly if an older backend returns memory_reassign_retired');
+    assert.match(network, /Historical authors \(unregistered IDs\)/,
+        'app-v23+ chains must label unregistered authors honestly instead of promising removable ownership transfer');
+    assert.match(network, /\$\{mergeTarget && unregisteredReassignSupported && html`/,
+        'Choose the new owner modal must only open when reassignment is supported');
+    assert.match(network, /window\.location\.hash = '\/search\?agent=' \+ encodeURIComponent\(u\.agent_id\)/,
+        'historical authors must link directly to their memories in Search');
 });

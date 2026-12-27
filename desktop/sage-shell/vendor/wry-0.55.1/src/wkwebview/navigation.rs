@@ -70,6 +70,12 @@ pub(crate) fn navigation_policy(
       return;
     };
 
+    let function = &this.ivars().navigation_policy_function;
+    if !function(url.to_string()) {
+      (*handler).call((WKNavigationActionPolicy::Cancel,));
+      return;
+    }
+
     if should_download {
       let has_download_handler = this.ivars().has_download_handler;
       if has_download_handler {
@@ -78,11 +84,7 @@ pub(crate) fn navigation_policy(
         (*handler).call((WKNavigationActionPolicy::Cancel,));
       }
     } else {
-      let function = &this.ivars().navigation_policy_function;
-      match function(url.to_string()) {
-        true => (*handler).call((WKNavigationActionPolicy::Allow,)),
-        false => (*handler).call((WKNavigationActionPolicy::Cancel,)),
-      };
+      (*handler).call((WKNavigationActionPolicy::Allow,));
     }
   }
 }

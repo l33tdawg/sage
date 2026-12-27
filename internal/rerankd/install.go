@@ -231,6 +231,21 @@ func (e *EngineIncompatibleError) Error() string {
 		e.OS, e.Arch, e.Detail)
 }
 
+// sanitizedSidecarEnv returns os.Environ() with every SAGE_* variable stripped
+// so secrets like SAGE_PASSPHRASE and SAGE_EMBEDDING_API_KEY never reach the
+// third-party llama-server binary (whether during daemon launch or preflight).
+func sanitizedSidecarEnv() []string {
+	env := os.Environ()
+	childEnv := make([]string, 0, len(env))
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "SAGE_") {
+			continue
+		}
+		childEnv = append(childEnv, kv)
+	}
+	return childEnv
+}
+
 // preflightEngine confirms the freshly-installed managed binary can actually
 // LOAD on this host, not merely that it downloaded and extracted. The install
 // verifies a sha256 and lands bytes on disk; that is silent about whether the
@@ -244,6 +259,7 @@ func (m *Manager) preflightEngine(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, m.managedBinaryPath(), "--version")
+	cmd.Env = sanitizedSidecarEnv()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if runErr := cmd.Run(); runErr != nil {
@@ -301,7 +317,7 @@ func extractTarGzFlat(r io.Reader, dst string) error {
 	}
 	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
-	var total int64
+	var total uint64
 	links := map[string]string{} // link basename -> target basename
 	for {
 		hdr, err := tr.Next()
@@ -317,10 +333,14 @@ func extractTarGzFlat(r io.Reader, dst string) error {
 		}
 		switch hdr.Typeflag {
 		case tar.TypeReg:
-			total += hdr.Size
-			if total > maxExtractedBytes {
+			if hdr.Size < 0 {
+				return fmt.Errorf("archive entry has negative size: %s", name)
+			}
+			entrySize := uint64(hdr.Size)
+			if entrySize > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-entrySize {
 				return fmt.Errorf("archive expands past the %dMB safety cap", maxExtractedBytes>>20)
 			}
+			total += entrySize
 			mode := os.FileMode(0o644)
 			if hdr.FileInfo().Mode()&0o111 != 0 {
 				mode = 0o755
@@ -393,7 +413,7 @@ func extractZipFlat(data []byte, dst string) error {
 	if err != nil {
 		return err
 	}
-	var total int64
+	var total uint64
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() || !f.Mode().IsRegular() {
 			continue
@@ -402,10 +422,10 @@ func extractZipFlat(data []byte, dst string) error {
 		if !ok {
 			continue
 		}
-		total += int64(f.UncompressedSize64)
-		if total > maxExtractedBytes {
+		if f.UncompressedSize64 > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-f.UncompressedSize64 {
 			return fmt.Errorf("archive expands past the %dMB safety cap", maxExtractedBytes>>20)
 		}
+		total += f.UncompressedSize64
 		rc, err := f.Open()
 		if err != nil {
 			return err

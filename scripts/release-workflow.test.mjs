@@ -227,6 +227,10 @@ test('release and CI vulnerability gates scan the exact mandated Go floor', () =
     assert.match(source, /govulncheck \.\/\.\.\./);
     assert.match(source, /cd natter\n\s+govulncheck \.\/\.\.\./);
   }
+  // v12+ tags skip unsigned native-shell preview evidence, so the unconditional
+  // release vulncheck job must still audit the locked native shell Cargo.lock.
+  assert.match(job('vulncheck'), /cargo install cargo-audit --version 0\.22\.2 --locked/);
+  assert.match(job('vulncheck'), /cargo audit --file desktop\/sage-shell\/Cargo\.lock/);
   for (const path of [
     '../go.mod',
     '../natter/go.mod',

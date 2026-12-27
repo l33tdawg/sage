@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -323,7 +324,12 @@ func guestPost(url string, body []byte, out any) (int, error) {
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	// lgtm[go/request-forgery] -- endpoint is derived from a pairing token but
 	// accepted only after netguard.LocalLANHTTPBase validates localhost/RFC1918/ULA.
 	resp, err := client.Do(req)
@@ -332,7 +338,7 @@ func guestPost(url string, body []byte, out any) (int, error) {
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		_ = json.NewDecoder(resp.Body).Decode(out)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 	}
 	return resp.StatusCode, nil
 }

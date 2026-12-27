@@ -83,7 +83,12 @@ func NewHTTPRerankerKind(baseURL, model, kind string, timeout time.Duration) *HT
 		model:   model,
 		kind:    kind,
 		timeout: timeout,
-		client:  &http.Client{Timeout: timeout},
+		client: &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -176,9 +181,10 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, texts []string)
 		return nil, fmt.Errorf("rerank http %d: %s", resp.StatusCode, strings.TrimSpace(string(buf)))
 	}
 
+	const maxRerankResponseBytes = 4 << 20
 	if r.kind == RerankKindLlamaCpp {
 		var raw llamaCppRerankResponse
-		if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, maxRerankResponseBytes)).Decode(&raw); err != nil {
 			return nil, fmt.Errorf("decode rerank response: %w", err)
 		}
 		out := make([]RerankResult, 0, len(raw.Results))
@@ -189,7 +195,7 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, texts []string)
 	}
 
 	var raw []tEIRerankResponse
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRerankResponseBytes)).Decode(&raw); err != nil {
 		return nil, fmt.Errorf("decode rerank response: %w", err)
 	}
 

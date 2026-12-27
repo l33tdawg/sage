@@ -349,6 +349,15 @@ jobs:
         run: |
           cd natter
           govulncheck ./...
+      # Native shell preview evidence is skipped on v12+ tags where signed
+      # production candidates replace unsigned previews; keep the locked Rust
+      # dependency audit in the unconditional quality gate so v12+ tags still
+      # fail closed on known Rust advisories.
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # vstable-2026-07-19
+      - name: Audit locked native dependencies
+        run: |
+          cargo install cargo-audit --version 0.22.2 --locked
+          cargo audit --file desktop/sage-shell/Cargo.lock
 
   v119-fault-gates:
     name: Consensus Fault Gates

@@ -7740,26 +7740,59 @@ function ChainActivityLog({ sse }) {
             });
         }
 
+        function dropRemembered(memoryId) {
+            setEvents(prev => prev.filter(ev => {
+                if (ev.type !== 'remember') return true;
+                if (memoryId) return ev.data?.memory_id !== memoryId;
+                return false;
+            }));
+            setExpandedEvent(null);
+        }
+
         let connectedOnce = false;
         const unsubs = [
             sse.on('remember', (data) => addEvent('remember', data)),
             sse.on('recall', (data) => addEvent('recall', data)),
-            sse.on('forget', (data) => addEvent('forget', data)),
+            sse.on('forget', (data) => {
+                dropRemembered(data?.memory_id);
+                addEvent('forget', data);
+            }),
             sse.on('vote', (data) => addEvent('vote', data)),
             sse.on('consensus', (data) => addEvent('consensus', data)),
             sse.on('agent', (data) => addEvent('agent', data)),
-            sse.on('access', (data) => addEvent('access', data)),
-            sse.on('recovery', (data) => addEvent('recovery', data)),
+            sse.on('access', (data) => {
+                const action = data?.data?.action;
+                if (action === 'access_revoked' || action === 'permissions_updated') {
+                    dropRemembered();
+                }
+                addEvent('access', data);
+            }),
+            sse.on('recovery', (data) => {
+                dropRemembered();
+                addEvent('recovery', data);
+            }),
             sse.on('connection', (data) => {
-                // Track connection state internally but don't show in chain activity
+                // Track connection state internally but don't show in chain activity;
+                // clear buffered activity on disconnect so stale events do not linger.
                 if (data.connected) {
                     connectedOnce = true;
                 } else {
                     connectedOnce = false;
+                    setEvents([]);
+                    setExpandedEvent(null);
                 }
             }),
         ];
-        return () => unsubs.forEach(u => u());
+        function onVisibilityChange() {
+            if (document.hidden) {
+                setExpandedEvent(null);
+            }
+        }
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            unsubs.forEach(u => u());
+        };
     }, [sse]);
 
     function formatTs(ts) {
@@ -7813,12 +7846,11 @@ function ChainActivityLog({ sse }) {
                         const info = typeIcons[ev.type] || typeIcons.connection;
                         const isExpanded = expandedEvent === ev.id;
                         const accessDetail = ev.type === 'access' ? ev.data?.data : null;
-                        // NOTE: `retrieved` is deliberately absent. Retrieval activity events are
-                        // contentless by design — recall/search/hybrid results are filtered per
-                        // CALLER, while this stream is a global fan-out, so result bodies must
-                        // never be published to it. Keeping the branch alive here would silently
-                        // start rendering plaintext again the moment a payload reappeared.
-                        const hasDetail = ev.data?.data?.full_content || accessDetail;
+                        // NOTE: `retrieved` and `full_content` are deliberately absent. Activity
+                        // events are metadata-only by design — memory reads and writes are
+                        // authorization-scoped per caller, while this stream is a global fan-out,
+                        // so plaintext memory bodies must never be published or rendered here.
+                        const hasDetail = Boolean(accessDetail);
                         return html`
                             <div class="chain-event ${isExpanded ? 'expanded' : ''}" key=${ev.id}
                                  onClick=${() => hasDetail && setExpandedEvent(isExpanded ? null : ev.id)}>
@@ -7828,21 +7860,11 @@ function ChainActivityLog({ sse }) {
                                 <span class="chain-event-detail">
                                     ${ev.data?.memory_id ? html`<code>${ev.data.memory_id.slice(0, 12)}...</code>` : ''}
                                     ${ev.data?.domain ? html`<span class="chain-event-domain">${ev.data.domain}</span>` : ''}
-                                    ${ev.data?.content ? html`<span class="chain-event-content">${ev.data.content.slice(0, 60)}${ev.data.content.length > 60 ? '...' : ''}</span>` : ''}
+                                    ${ev.type !== 'remember' && ev.data?.content ? html`<span class="chain-event-content">${ev.data.content.slice(0, 60)}${ev.data.content.length > 60 ? '...' : ''}</span>` : ''}
                                     ${ev.data?.connected !== undefined ? (ev.data.connected ? 'Connected' : 'Disconnected') : ''}
                                     ${ev.data?.agent_id ? html`<span>Agent: <code>${ev.data.agent_id.slice(0, 8)}...</code></span>` : ''}
                                 </span>
                                 ${hasDetail ? html`<span class="chain-event-chevron ${isExpanded ? 'open' : ''}">▸</span>` : ''}
-                                ${isExpanded && ev.type === 'remember' && ev.data?.data?.full_content ? html`
-                                    <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
-                                        <div class="chain-event-expand-label">Full Content</div>
-                                        <div class="chain-event-expand-content">${ev.data.data.full_content}</div>
-                                        <div style="display:flex;gap:12px;margin-top:4px;">
-                                            ${ev.data.data.memory_type ? html`<span style="font-size:10px;color:var(--text-muted);">Type: <strong>${ev.data.data.memory_type}</strong></span>` : ''}
-                                            ${ev.data.data.confidence ? html`<span style="font-size:10px;color:var(--text-muted);">Confidence: <strong>${(ev.data.data.confidence * 100).toFixed(0)}%</strong></span>` : ''}
-                                        </div>
-                                    </div>
-                                ` : ''}
                                 ${isExpanded && accessDetail ? html`
                                     <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
                                         ${accessDetail.agent_name ? html`<div>Agent: <strong>${accessDetail.agent_name}</strong></div>` : ''}
@@ -11309,6 +11331,7 @@ function NetworkPage({ sse, accessMode = false }) {
     const toggleGroupCollapse = (groupId) => commitGroups({ ...groupModel, groups: groupModel.groups.map(g => g.id === groupId ? { ...g, collapsed: !g.collapsed } : g) });
     const dissolveGroup = (groupId) => commitGroups({ ...groupModel, groups: groupModel.groups.filter(g => g.id !== groupId) });
     const [showRemoveConfirm, setShowRemoveConfirm] = useState(null);
+    const [keyRotationSupported, setKeyRotationSupported] = useState(true);
     const [redeployStatus, setRedeployStatus] = useState(null);
     const [allDomains, setAllDomains] = useState([]);
     const recoveryAccessInitializedRef = useRef('');
@@ -11334,6 +11357,7 @@ function NetworkPage({ sse, accessMode = false }) {
     const [rotating, setRotating] = useState(false);
     // Unregistered agents state
     const [unregistered, setUnregistered] = useState([]);
+    const [unregisteredReassignSupported, setUnregisteredReassignSupported] = useState(true);
     const [mergeTarget, setMergeTarget] = useState(null); // {source, target}
     const [merging, setMerging] = useState(false);
 
@@ -11382,6 +11406,7 @@ function NetworkPage({ sse, accessMode = false }) {
         try {
             const data = await fetchAgents();
             setAgents(data.agents || []);
+            setKeyRotationSupported(data.key_rotation_supported !== false);
         } catch (e) { console.error(e); }
         finally { setLoading(false); }
     }, []);
@@ -11408,6 +11433,7 @@ function NetworkPage({ sse, accessMode = false }) {
         try {
             const data = await fetchUnregisteredAgents();
             setUnregistered(data.unregistered || []);
+            setUnregisteredReassignSupported(data.reassign_supported !== false);
         } catch (e) { console.error(e); }
     }, []);
 
@@ -11771,7 +11797,15 @@ function NetworkPage({ sse, accessMode = false }) {
         setRotating(true);
         try {
             const res = await rotateAgentKey(agent.agent_id);
-            if (res.error) { showToast(res.error, 'error'); setRotating(false); return; }
+            if (res.error) {
+                if (res.code === 'agent_key_rotation_requires_reenrollment') {
+                    setKeyRotationSupported(false);
+                    setShowRotateConfirm(null);
+                }
+                showToast(res.error, 'error');
+                setRotating(false);
+                return;
+            }
             if (res.new_agent_id) {
                 const downloaded = await downloadBundle(res.new_agent_id);
                 if (!downloaded) showToast('Rotation committed, but the recovery bundle could not be downloaded. Do not rotate again until it is secured.', 'warning', 10000);
@@ -11792,7 +11826,15 @@ function NetworkPage({ sse, accessMode = false }) {
         setMerging(true);
         try {
             const res = await mergeAgent(sourceId, targetId);
-            if (res.error) { showToast(res.error, 'error'); setMerging(false); return; }
+            if (res.error) {
+                if (res.code === 'memory_reassign_retired') {
+                    setUnregisteredReassignSupported(false);
+                    setMergeTarget(null);
+                }
+                showToast(res.error, 'error');
+                setMerging(false);
+                return;
+            }
             showToast(res.message || 'Memories merged successfully.', 'success');
             setMergeTarget(null);
             loadAgents();
@@ -12681,7 +12723,9 @@ function NetworkPage({ sse, accessMode = false }) {
                                                     const ok = await downloadBundle(agent.agent_id);
                                                     if (!ok) showToast('No bundle available for this agent. Bundles are only created when agents are added via the wizard.', 'warning');
                                                 }}>Download Bundle</button>
-                                                <button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>
+                                                ${keyRotationSupported
+                                                    ? html`<button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>`
+                                                    : html`<button class="btn" onClick=${() => setShowWizard(true)} title="App-v23 agent identities are replaced via re-enrollment; manage domain access in Access Controls.">Replace via Add Agent</button>`}
                                                 ${isLastAdmin
                                                     ? html`<button class="btn btn-danger btn-disabled" disabled=${true} title="Cannot remove the last admin — network needs at least one admin">Remove</button>`
                                                     : html`<button class="btn btn-danger" onClick=${() => setShowRemoveConfirm(agent)}>Remove</button>`}
@@ -12732,27 +12776,38 @@ function NetworkPage({ sse, accessMode = false }) {
             ${unregistered.length > 0 && html`
                 <div class="unregistered-section">
                     <h3 style="color:var(--text-muted);font-size:14px;font-weight:500;margin-bottom:6px;display:flex;align-items:center;gap:8px;">
-                        <span style="color:var(--warning, #f5a623);">?</span> Leftover identities
+                        <span style="color:var(--warning, #f5a623);">?</span> ${unregisteredReassignSupported ? 'Leftover identities' : 'Historical authors (unregistered IDs)'}
                     </h3>
                     <p style="color:var(--text-dim);font-size:12px;margin:0 0 12px;max-width:760px;line-height:1.5;">
-                        These IDs wrote memories but were never registered as agents — usually old or per-project keys (e.g. a Claude Code session in another folder). They're harmless. To tidy up, hand their memories to one of your registered agents as the new owner. <strong style="color:var(--text-muted);">Nothing is deleted</strong> — the memories move over and the leftover ID disappears from this list.
+                        ${unregisteredReassignSupported
+                            ? html`These IDs wrote memories but were never registered as agents — usually old or per-project keys (e.g. a Claude Code session in another folder). They're harmless. To tidy up, hand their memories to one of your registered agents as the new owner. <strong style="color:var(--text-muted);">Nothing is deleted</strong> — the memories move over and the leftover ID disappears from this list.`
+                            : html`These IDs authored memories before registration or from older/per-project keys. <strong style="color:var(--text-muted);">Historical memory authorship is immutable</strong> on this chain — records stay attributed to their original signer, while access for active agents is managed through domain ownership and Access Controls.`}
                     </p>
                     <div class="unregistered-list">
                         ${unregistered.map(u => html`
                             <div class="unregistered-card" key=${u.agent_id}>
                                 <div class="unregistered-info">
-                                    <span class="mono" style="font-size:12px;color:var(--text-dim);">${u.short_id}</span>
-                                    <span style="font-size:12px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'} · no owner</span>
+                                    <span class="mono" style="font-size:12px;color:var(--text-dim);" title=${u.agent_id}>${u.short_id}</span>
+                                    <span style="font-size:12px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'} · ${unregisteredReassignSupported ? 'no owner' : 'historical author'}</span>
                                 </div>
-                                <button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
-                                    Give to an agent & remove →
-                                </button>
+                                ${unregisteredReassignSupported
+                                    ? html`<button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
+                                        Give to an agent & remove →
+                                    </button>`
+                                    : html`<div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/search?agent=' + encodeURIComponent(u.agent_id); }}>
+                                            View memories
+                                        </button>
+                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/access'; }}>
+                                            Access Controls →
+                                        </button>
+                                    </div>`}
                             </div>
                         `)}
                     </div>
                 </div>
             `}
-            ${mergeTarget && html`
+            ${mergeTarget && unregisteredReassignSupported && html`
                 <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) setMergeTarget(null); }}>
                     <div class="wizard-modal" style="max-width:480px;">
                         <div class="wizard-header">
@@ -12791,7 +12846,7 @@ function NetworkPage({ sse, accessMode = false }) {
                 onClose=${() => setShowConnectTool(false)} />`}
             ${showJoinGuest && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinGuest(false)} />`}
             ${showRemoveConfirm && html`<${RemoveConfirmModal} agent=${showRemoveConfirm} onConfirm=${() => handleRemove(showRemoveConfirm)} onCancel=${() => setShowRemoveConfirm(null)} />`}
-            ${showRotateConfirm && html`
+            ${showRotateConfirm && keyRotationSupported && html`
                 <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) setShowRotateConfirm(null); }}>
                     <div class="wizard-modal" style="max-width:440px;">
                         <div class="wizard-header"><h2>Rotate Agent Key</h2><button class="detail-close" onClick=${() => setShowRotateConfirm(null)}>×</button></div>

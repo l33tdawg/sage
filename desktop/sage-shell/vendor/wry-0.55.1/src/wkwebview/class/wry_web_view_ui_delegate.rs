@@ -145,12 +145,12 @@ define_class!(
       action: &objc2_web_kit::WKNavigationAction,
       window_features: &objc2_web_kit::WKWindowFeatures,
     ) -> Option<Retained<objc2_web_kit::WKWebView>> {
-      if let Some(new_window_req_handler) = &self.ivars().new_window_req_handler {
+      (|| -> Option<Retained<objc2_web_kit::WKWebView>> {
+        let new_window_req_handler = self.ivars().new_window_req_handler.as_ref()?;
         let request = action.request();
-        let url = request.URL().unwrap().absoluteString().unwrap();
-
-        let current_window = webview.window().unwrap();
-        let screen = current_window.screen().unwrap();
+        let url = request.URL()?.absoluteString()?;
+        let current_window = webview.window()?;
+        let screen = current_window.screen()?;
         let screen_frame = screen.frame();
 
         match new_window_req_handler(
@@ -254,9 +254,7 @@ define_class!(
           NewWindowResponse::Create { webview } => Some(webview),
           NewWindowResponse::Deny => None,
         }
-      } else {
-        None
-      }
+      })()
     }
   }
 );
