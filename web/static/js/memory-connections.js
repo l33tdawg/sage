@@ -168,6 +168,7 @@ function Connections({
   const picker = useRef();
   const [graph, set] = useState(null);
   const [id, choose] = useState(initial);
+  const visibleSelection = useRef();
   const [detail, open] = useState(null);
   const pendingTrail = useRef(resumePath);
   const [returnNotice, notify] = useState("");
@@ -198,6 +199,7 @@ function Connections({
       }
     }
     function schedule() {
+      if (disposed) return;
       dirty = true;
       if (!pending && !timer)
         timer = setTimeout(() => {
@@ -209,6 +211,9 @@ function Connections({
       sse?.on(type, schedule),
     );
     const offAccess = sse?.on("access", () => {
+      // Abort can race a completed response or a queued catch. Retire this
+      // request before clearing the view, without waiting for effect cleanup.
+      disposed = true;
       clearTimeout(timer);
       timer = null;
       pending?.abort();
@@ -250,14 +255,16 @@ function Connections({
     source?.focus();
     open({ id: root, resumePath: path });
   }, [graph, agent, authored]);
-  // If a live roster update withdraws the selected agent, clear the stale ID
-  // so it cannot silently hijack the directory view if the agent later returns.
+  // A memory's author may never have been in this roster. Clear missing IDs
+  // in either case, but only announce a change for a previously visible agent.
   useLayoutEffect(() => {
+    if (agent || !id) visibleSelection.current = id;
     if (!graph || !id || agent) return;
     bridge(null);
     open(null);
     choose("");
     if (!copy?.pending) status(null);
+    if (visibleSelection.current !== id) return;
     notify(
       (current) =>
         current || "The selected agent is no longer in the visible roster.",
@@ -422,7 +429,7 @@ function Connections({
         <h2>Agent connections</h2>
         <button onClick=${() => dialog.current.close()}>Close</button>
       </div>
-      ${returnNotice && html`<p role="status">${returnNotice}</p>`}
+      <p role="status" hidden=${!returnNotice}>${returnNotice}</p>
       ${
         verify &&
         !agent &&

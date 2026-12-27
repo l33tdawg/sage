@@ -619,8 +619,9 @@ export function mountMriBrain(container, opts = {}) {
     return l.link_type==='focus'?0.8 : (l.link_type==='contradicts'||l.link_type==='supersedes')?0.6 : (LINK_TYPES[l.link_type]||{}).typed?0.35:0.18;
   }
   function linkParticlesFor(l){
-    if(l.link_type==='synapse') return flow ? Math.min(10, 1+Math.round(restingWeight(l)*5)+Math.round(synapsePulse(l)*2)+(isPinnedConnection(l)?2:0)) : 0;
-    return l.link_type==='focus'?3 : (flow&&(LINK_TYPES[l.link_type]||{}).typed?2:0);
+    if (!flow) return 0;
+    if(l.link_type==='synapse') return Math.min(10, 1+Math.round(restingWeight(l)*5)+Math.round(synapsePulse(l)*2)+(isPinnedConnection(l)?2:0));
+    return l.link_type==='focus'?3 : ((LINK_TYPES[l.link_type]||{}).typed?2:0);
   }
   function linkParticleSpeedFor(l){
     if(l.link_type==='synapse') return 0.004 + restingWeight(l)*0.02;

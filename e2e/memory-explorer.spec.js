@@ -3222,6 +3222,32 @@ test("agent network separates traffic from corroboration and removes withdrawn p
   await expect(page.locator(".mx-channels")).toHaveCount(0);
   await expect(page.locator(".memory-explorer [role=alert]")).toBeVisible();
 });
+test("a withdrawn agent stays deselected when it rejoins the roster", async ({ page }) => {
+  const send = await liveShell(page, r => r.fulfill({ json: graph }));
+  let current = channels;
+  await page.route("**/network/synapses", r => r.fulfill({ json: current }));
+  await page.route("**/memory/engrams?**", r => r.fulfill({
+    json: { agent_id: new URL(r.request().url()).searchParams.get("agent"), engrams: [] },
+  }));
+  await page.getByText("Agent connections", { exact: true }).click();
+  const picker = page.getByLabel("Inspect agent", { exact: true });
+  await picker.selectOption("Mira");
+  await expect(picker).toHaveValue("Mira");
+  const canvas = await page.locator(".mx-channels canvas").elementHandle();
+  current = { ...channels, neurons: channels.neurons.filter(n => n.agent_id !== "Mira") };
+  await send("connectome");
+  const option = picker.locator('option[value="Mira"]');
+  await expect(option).toHaveCount(0);
+  current = channels;
+  await send("connectome");
+  await expect(option).toHaveCount(1);
+  await expect(picker).toHaveValue("");
+  await expect(page.locator(".mx-channels")).toContainText("no longer in the visible roster");
+  await picker.selectOption("Mira");
+  await expect(page.locator(".mx-channels")).not.toContainText("no longer in the visible roster");
+  expect(await canvas.evaluate(el => el.isConnected)).toBe(true);
+});
+
 test("reduced-motion network supports keyboard peer selection and list-only inspection", async ({
   page,
 }) => {

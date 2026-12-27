@@ -911,6 +911,11 @@ test('mri-brain syncs HUD controls, camera duration, and live matchMedia changes
   assert.deepEqual(next, { reduceMotion: true, scanning: false, flow: false });
   assert.equal(controls.autoRotate, false);
   assert.equal(particleUpdates, 1);
+  const particles = new Function('flow', 'l', bracedBlock(mriSource, 'function linkParticlesFor(').body);
+  assert.equal(particles(true, { link_type: 'focus' }), 3);
+  for (const link_type of ['focus', 'synapse', 'contradicts']) {
+    assert.equal(particles(next.flow, { link_type }), 0, link_type);
+  }
   assert.equal(rot.textContent, '▶ scan');
   assert.equal(flw.textContent, '⚡ flow: off');
 
