@@ -1356,7 +1356,7 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 		r.Get("/v1/dashboard/chain/validators", h.handleChainValidators)
 
 		// MCP config — public so AI agents can self-configure.
-		r.Get("/v1/mcp-config", h.handleMCPConfig)
+		r.With(cerebrumLoopbackOnly).Get("/v1/mcp-config", h.handleMCPConfigGuarded)
 
 		// Pairing redemption — unauthenticated (the code IS the auth).
 		h.RegisterPairingRoutes(r)

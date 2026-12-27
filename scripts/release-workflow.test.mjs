@@ -1483,3 +1483,22 @@ test('write permissions exist only at the private verification and publication b
   assert.match(job('publish-docker-latest'), /packages: write/);
   assert.match(job('publish-github-release'), /contents: write/);
 });
+
+test('release workflow hardens signing keychain cleanup, Python pins, and tag-commit verification', () => {
+  const macDmg = job('macos-dmg');
+  assert.doesNotMatch(macDmg, /\/tmp\/cert\.p12/);
+  assert.match(macDmg, /umask 077/);
+  assert.match(macDmg, /Remove temporary signing keychain[\s\S]*if: always\(\)[\s\S]*security delete-keychain build\.keychain/);
+
+  const pythonPkg = job('python-package');
+  assert.match(pythonPkg, /"build==1\.2\.2\.post1" "twine==6\.1\.0"/);
+
+  const publishGh = job('publish-github-release');
+  assert.match(publishGh, /TAG_COMMIT: \$\{\{ needs\.release-metadata\.outputs\.tag_commit \}\}/);
+  assert.match(publishGh, /commits\/refs\/tags\/\$\{RELEASE_TAG\}/);
+  assert.match(publishGh, /gh release view "\$\{RELEASE_TAG\}" --json tagName,isDraft,isPrerelease/);
+
+  assert.doesNotMatch(daemonStager, /\/tmp\/sage-native-shell-gocache\b/);
+  assert.match(daemonStager, /mktemp -d "\$\{TMPDIR:-\/tmp\}\/sage-native-shell-gocache\.XXXXXX"/);
+  assert.match(macosBuild, /verify_hardened_runtime_and_entitlements/);
+});

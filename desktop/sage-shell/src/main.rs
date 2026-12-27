@@ -429,15 +429,31 @@ fn open_launch_log(sage_home: &std::path::Path) -> Result<File, String> {
     std::fs::create_dir_all(&log_dir)
         .map_err(|error| format!("create SAGE log directory: {error}"))?;
 
+    let log_path = log_dir.join("sage.log");
+    if let Ok(meta) = log_dir.symlink_metadata()
+        && meta.file_type().is_symlink()
+    {
+        return Err("refusing symlinked SAGE log directory".into());
+    }
+    if let Ok(meta) = log_path.symlink_metadata()
+        && meta.file_type().is_symlink()
+    {
+        return Err("refusing symlinked SAGE launch log".into());
+    }
     let mut options = OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
+        #[cfg(target_os = "macos")]
+        {
+            const O_NOFOLLOW: i32 = 0x0100;
+            options.custom_flags(O_NOFOLLOW);
+        }
     }
     options
-        .open(log_dir.join("sage.log"))
+        .open(log_path)
         .map_err(|error| format!("open SAGE launch log: {error}"))
 }
 
@@ -712,14 +728,30 @@ fn external_url_allowed(url: &Url, session: &SharedSession) -> bool {
     })
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn scrub_sage_env(cmd: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_str()
+            .is_some_and(|name| name.to_ascii_uppercase().starts_with("SAGE_"))
+        {
+            cmd.env_remove(&key);
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn open_external(url: &str) {
-    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    scrub_sage_env(&mut cmd);
+    let _ = cmd.arg("--").arg(url).spawn();
 }
 
 #[cfg(target_os = "linux")]
 fn open_external(url: &str) {
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    let mut cmd = std::process::Command::new("xdg-open");
+    scrub_sage_env(&mut cmd);
+    let _ = cmd.arg("--").arg(url).spawn();
 }
 
 #[cfg(windows)]
@@ -931,6 +963,12 @@ mod tests {
                 .permissions()
                 .mode();
             assert_eq!(mode & 0o077, 0);
+
+            std::fs::remove_file(&path).expect("remove log before symlink check");
+            let decoy = home.join("decoy.txt");
+            std::fs::write(&decoy, "decoy").expect("write decoy");
+            std::os::unix::fs::symlink(&decoy, &path).expect("create symlink");
+            assert!(open_launch_log(&home).is_err());
         }
         std::fs::remove_dir_all(home).expect("remove launch log fixture");
     }
