@@ -882,3 +882,76 @@ test('mri-brain refetches the authorized snapshot on a connectome tick', () => {
   assert.match(mriSource, /connectomeReloadIntent\.settle\(request\.mode, tickGeneration, true\)/,
     'a successful production fetch must acknowledge exactly its captured generation');
 });
+
+test('mri-brain syncs HUD controls, camera duration, and live matchMedia changes under reduced motion', () => {
+  const syncBody = bracedBlock(mriSource, 'function syncMotionButtons(').body;
+  const rot = { textContent: '⏸ pause' };
+  const flw = { textContent: '⚡ flow: on' };
+  const $ = (sel) => ({ '.b-rot': rot, '.b-flow': flw }[sel]);
+  const runSync = new Function('$', 'scanning', 'flow', syncBody);
+  runSync($, false, false);
+  assert.equal(rot.textContent, '▶ scan');
+  assert.equal(flw.textContent, '⚡ flow: off');
+  runSync($, true, true);
+  assert.equal(rot.textContent, '⏸ pause');
+  assert.equal(flw.textContent, '⚡ flow: on');
+
+  const changeBody = bracedBlock(mriSource, 'const onMotionChange = () =>').body;
+  const media = { matches: true };
+  const controls = { autoRotate: true };
+  let particleUpdates = 0;
+  const Graph = { linkDirectionalParticles() { particleUpdates += 1; } };
+  const runChange = new Function(
+    'motionMedia', 'controls', 'Graph', 'linkParticlesFor', 'syncMotionButtons',
+    `let reduceMotion = false, scanning = true, flow = true;
+     ${changeBody}
+     return { reduceMotion, scanning, flow };`,
+  );
+  const next = runChange(media, controls, Graph, () => 0, () => runSync($, false, false));
+  assert.deepEqual(next, { reduceMotion: true, scanning: false, flow: false });
+  assert.equal(controls.autoRotate, false);
+  assert.equal(particleUpdates, 1);
+  assert.equal(rot.textContent, '▶ scan');
+  assert.equal(flw.textContent, '⚡ flow: off');
+
+  assert.match(mriSource, /motionMedia\.addEventListener\('change', onMotionChange\)/);
+  assert.match(mriSource, /subs\.push\(\(\) => motionMedia\.removeEventListener\('change', onMotionChange\)\)/);
+  assert.match(mriSource, /function zoomOut\(\)\{\s*if \(Graph\) Graph\.cameraPosition\(\{ x: 0, y: 60, z: 620 \}, \{ x: 0, y: 0, z: 0 \}, reduceMotion \? 0 : 900\);/);
+  assert.match(mriSource, /Graph\.cameraPosition\(\{ x: n\.x\*\(1\+d\/r\), y: n\.y\*\(1\+d\/r\), z: n\.z\*\(1\+d\/r\) \}, n, reduceMotion \? 0 : 900\);/);
+});
+
+test('3D Agent connections clears revoked selection, reacts to access/forget events, and guards overview links', async () => {
+  const [connectionsSource, accessSource, networkSource] = await Promise.all([
+    readFile(new URL('../web/static/js/memory-connections.js', import.meta.url), 'utf8'),
+    readFile(new URL('../web/static/js/agent-access.js', import.meta.url), 'utf8'),
+    readFile(new URL('../web/static/js/memory-network.js', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(connectionsSource, /"forget",\s*"reinstate"/,
+    'useAuthored must refresh when memories are forgotten or reinstated');
+  assert.match(connectionsSource, /sse\?\.on\("access", \(\) => \{[\s\S]*?set\(null\);[\s\S]*?bridge\(null\);[\s\S]*?open\(null\);[\s\S]*?reload\(\(v\) => v \+ 1\);/,
+    'Connections must fail closed and reload immediately on SSE access revocation');
+  assert.match(connectionsSource, /if \(!graph \|\| !id \|\| agent\) return;[\s\S]*?choose\(""\);[\s\S]*?The selected agent is no longer in the visible roster\./,
+    'withdrawing a selected agent must clear the stale ID instead of latching it across future snapshots');
+  assert.match(accessSource, /\["agent", "connection", "access"\]\.map\(\(type\) =>\s*sse\?\.on\(type, \(\) => setOpen\(false\)\)/,
+    'AgentAccess must close its cached policy view on SSE access changes');
+
+  const overviewBody = bracedBlock(networkSource, 'function overview(graph)').body;
+  const runOverview = new Function('graph', 'sent', 'quiet', overviewBody);
+  const nodes = runOverview({
+    nodes: [
+      { id: 'n1', agent_id: 'a1', label: 'A1', _w: 2, _deg: 1 },
+      { id: 'n2', agent_id: 'a2', label: 'A2', _w: 0, _deg: 0 },
+    ],
+    links: [
+      { source: { id: 'n1' }, target: { id: 'n2' }, _w: 1 },
+      { source: 'n1', target: 'missing', _w: 1 },
+      { source: 'missing', target: 'n2', _w: 1 },
+      { source: 'n1', target: 'n1', _w: 1 },
+    ],
+  }, '#60bbff', '#a7b8c8');
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes[0].links.length, 1);
+  assert.equal(nodes[0].links[0].id, 'n2');
+  assert.match(networkSource, /else if \(nodes\.length && id === nodes\[0\]\.id\)/);
+});

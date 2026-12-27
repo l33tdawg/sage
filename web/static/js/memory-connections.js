@@ -89,9 +89,14 @@ function useAuthored(agent, versionKey, sse) {
           retry((v) => v + 1);
         }, 1800);
     }
-    const stop = ["remember", "cocommit", "update", "connection"].map((name) =>
-      sse.on(name, refresh),
-    );
+    const stop = [
+      "remember",
+      "forget",
+      "reinstate",
+      "cocommit",
+      "update",
+      "connection",
+    ].map((name) => sse.on(name, refresh));
     return () => {
       clearTimeout(timer);
       stop.forEach((off) => off());
@@ -203,6 +208,17 @@ function Connections({
     const subs = ["connectome", "agent", "connection"].map((type) =>
       sse?.on(type, schedule),
     );
+    const offAccess = sse?.on("access", () => {
+      clearTimeout(timer);
+      timer = null;
+      pending?.abort();
+      pending = null;
+      set(null);
+      bridge(null);
+      open(null);
+      reload((v) => v + 1);
+    });
+    if (offAccess) subs.push(offAccess);
     load();
     return () => {
       disposed = true;
@@ -234,6 +250,19 @@ function Connections({
     source?.focus();
     open({ id: root, resumePath: path });
   }, [graph, agent, authored]);
+  // If a live roster update withdraws the selected agent, clear the stale ID
+  // so it cannot silently hijack the directory view if the agent later returns.
+  useLayoutEffect(() => {
+    if (!graph || !id || agent) return;
+    bridge(null);
+    open(null);
+    choose("");
+    if (!copy?.pending) status(null);
+    notify(
+      (current) =>
+        current || "The selected agent is no longer in the visible roster.",
+    );
+  }, [graph, id, agent]);
   useLayoutEffect(() => {
     if (returnNotice)
       (picker.current || dialog.current.querySelector("button"))?.focus();

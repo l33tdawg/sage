@@ -39,17 +39,17 @@ function overview(graph) {
   });
   const byID = new Map(nodes.map((n) => [n.id, n]));
   for (const link of graph.links) {
-    if (link.source === link.target) continue;
-    byID
-      .get(link.source)
-      .links.push({
-        id: link.target,
-        out: true,
-        directed: true,
-        channel: true,
-        color: sent,
-        width: 1 + 3 * Math.sqrt(link._w),
-      });
+    const src = typeof link.source === "object" ? link.source?.id : link.source;
+    const tgt = typeof link.target === "object" ? link.target?.id : link.target;
+    if (!src || !tgt || src === tgt || !byID.has(tgt)) continue;
+    byID.get(src)?.links.push({
+      id: tgt,
+      out: true,
+      directed: true,
+      channel: true,
+      color: sent,
+      width: 1 + 3 * Math.sqrt(link._w),
+    });
   }
   return nodes;
 }
@@ -224,9 +224,9 @@ function AgentNetwork({
   function select(id) {
     const n = nodes.find((n) => n.id === id);
     if (n?.agent) visit(n.agent);
-    else if (id === nodes[0].id) {
+    else if (nodes.length && id === nodes[0].id) {
       if (memory) trail(memory.id);
-      else visit(agent.agent_id);
+      else if (agent) visit(agent.agent_id);
     }
   }
   const options = useMemo(
