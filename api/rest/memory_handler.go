@@ -1795,12 +1795,13 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Emit event for SSE chain activity log
+	// Emit metadata-only event for SSE chain activity log. The SSE broadcaster
+	// is a global fan-out with no per-subscriber authorization filter, so raw
+	// or truncated memory content must never be published to it.
 	if s.OnEvent != nil {
-		s.OnEvent("remember", memoryID, req.DomainTag, truncateContent(req.Content, 80), map[string]any{
-			"full_content": req.Content,
-			"memory_type":  req.MemoryType,
-			"confidence":   req.ConfidenceScore,
+		s.OnEvent("remember", memoryID, req.DomainTag, "", map[string]any{
+			"memory_type": req.MemoryType,
+			"confidence":  req.ConfidenceScore,
 		})
 	}
 
@@ -4608,13 +4609,6 @@ func generateUUID() string {
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-func truncateContent(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen] + "..."
 }
 
 const appV23MaxVisibleOffset = 7_900

@@ -376,3 +376,23 @@ func TestGuestJoinVetoDisarmsScopedApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestGuestJoinStorePostDoesNotFollowRedirects(t *testing.T) {
+	targetHits := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/secret", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	store := NewGuestJoinStore()
+	status, err := store.post(context.Background(), redirector.URL+"/pair", []byte(`{}`), nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusFound, status)
+	require.Zero(t, targetHits, "GuestJoinStore.post must not follow HTTP redirects")
+}

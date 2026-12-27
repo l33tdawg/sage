@@ -623,7 +623,13 @@ func (s *GuestJoinStore) post(parent context.Context, url string, body []byte, o
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second, Transport: s.transport}
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: s.transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	// lgtm[go/request-forgery] -- endpoint is derived from a pairing token but
 	// accepted only after netguard.LocalLANHTTPBase validates localhost/RFC1918/ULA.
 	resp, err := client.Do(req)
@@ -632,7 +638,7 @@ func (s *GuestJoinStore) post(parent context.Context, url string, body []byte, o
 	}
 	defer resp.Body.Close()
 	if out != nil {
-		_ = json.NewDecoder(resp.Body).Decode(out)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 	}
 	return resp.StatusCode, nil
 }

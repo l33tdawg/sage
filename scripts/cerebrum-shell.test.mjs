@@ -1152,6 +1152,10 @@ test('chain activity exposes committed RBAC changes and remains usable while emp
     assert.match(activity, /height: \$\{logHeight\}px/);
     assert.match(activity, /↓ Expand/);
     assert.match(activity, /aria-label="Resize Chain Activity"/);
+    assert.doesNotMatch(activity, /ev\.data\?\.data\?\.full_content/,
+        'chain activity must never render raw memory full_content from the global SSE stream');
+    assert.match(activity, /setEvents\(\[\]\)/,
+        'chain activity must clear buffered events on SSE disconnect');
 });
 
 test('chain health recognizes app-v26 as the current consensus protocol', () => {

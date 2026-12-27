@@ -8697,26 +8697,59 @@ function ChainActivityLog({ sse }) {
             });
         }
 
+        function dropRemembered(memoryId) {
+            setEvents(prev => prev.filter(ev => {
+                if (ev.type !== 'remember') return true;
+                if (memoryId) return ev.data?.memory_id !== memoryId;
+                return false;
+            }));
+            setExpandedEvent(null);
+        }
+
         let connectedOnce = false;
         const unsubs = [
             sse.on('remember', (data) => addEvent('remember', data)),
             sse.on('recall', (data) => addEvent('recall', data)),
-            sse.on('forget', (data) => addEvent('forget', data)),
+            sse.on('forget', (data) => {
+                dropRemembered(data?.memory_id);
+                addEvent('forget', data);
+            }),
             sse.on('vote', (data) => addEvent('vote', data)),
             sse.on('consensus', (data) => addEvent('consensus', data)),
             sse.on('agent', (data) => addEvent('agent', data)),
-            sse.on('access', (data) => addEvent('access', data)),
-            sse.on('recovery', (data) => addEvent('recovery', data)),
+            sse.on('access', (data) => {
+                const action = data?.data?.action;
+                if (action === 'access_revoked' || action === 'permissions_updated') {
+                    dropRemembered();
+                }
+                addEvent('access', data);
+            }),
+            sse.on('recovery', (data) => {
+                dropRemembered();
+                addEvent('recovery', data);
+            }),
             sse.on('connection', (data) => {
-                // Track connection state internally but don't show in chain activity
+                // Track connection state internally but don't show in chain activity;
+                // clear buffered activity on disconnect so stale events do not linger.
                 if (data.connected) {
                     connectedOnce = true;
                 } else {
                     connectedOnce = false;
+                    setEvents([]);
+                    setExpandedEvent(null);
                 }
             }),
         ];
-        return () => unsubs.forEach(u => u());
+        function onVisibilityChange() {
+            if (document.hidden) {
+                setExpandedEvent(null);
+            }
+        }
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            unsubs.forEach(u => u());
+        };
     }, [sse]);
 
     function formatTs(ts) {
@@ -8770,12 +8803,11 @@ function ChainActivityLog({ sse }) {
                         const info = typeIcons[ev.type] || typeIcons.connection;
                         const isExpanded = expandedEvent === ev.id;
                         const accessDetail = ev.type === 'access' ? ev.data?.data : null;
-                        // NOTE: `retrieved` is deliberately absent. Retrieval activity events are
-                        // contentless by design — recall/search/hybrid results are filtered per
-                        // CALLER, while this stream is a global fan-out, so result bodies must
-                        // never be published to it. Keeping the branch alive here would silently
-                        // start rendering plaintext again the moment a payload reappeared.
-                        const hasDetail = ev.data?.data?.full_content || accessDetail;
+                        // NOTE: `retrieved` and `full_content` are deliberately absent. Activity
+                        // events are metadata-only by design — memory reads and writes are
+                        // authorization-scoped per caller, while this stream is a global fan-out,
+                        // so plaintext memory bodies must never be published or rendered here.
+                        const hasDetail = Boolean(accessDetail);
                         return html`
                             <div class="chain-event ${isExpanded ? 'expanded' : ''}" key=${ev.id}
                                  onClick=${() => hasDetail && setExpandedEvent(isExpanded ? null : ev.id)}>
@@ -8785,23 +8817,13 @@ function ChainActivityLog({ sse }) {
                                 <span class="chain-event-detail">
                                     ${ev.data?.memory_id ? html`<code>${ev.data.memory_id.slice(0, 12)}...</code>` : ''}
                                     ${ev.data?.domain ? html`<span class="chain-event-domain">${ev.data.domain}</span>` : ''}
-                                    ${ev.data?.content ? html`<span class="chain-event-content">${ev.data.content.slice(0, 60)}${ev.data.content.length > 60 ? '...' : ''}</span>` : ''}
+                                    ${ev.type !== 'remember' && ev.data?.content ? html`<span class="chain-event-content">${ev.data.content.slice(0, 60)}${ev.data.content.length > 60 ? '...' : ''}</span>` : ''}
                                     ${ev.data?.connected !== undefined ? (ev.data.connected ? 'Connected' : 'Disconnected') : ''}
                                     ${ev.data?.agent_id ? html`<span>Agent: <code>${ev.data.agent_id.slice(0, 8)}...</code></span>` : ''}
                                 </span>
                                 ${hasDetail ? html`<button tabIndex="0" type="button" class="chain-event-chevron ${isExpanded ? 'open' : ''}"
                                     aria-label=${`Details for ${eventLabel(ev)} at ${formatTs(ev.timestamp)}`}
                                     aria-expanded=${isExpanded} style="color:inherit;background:none;border:none;cursor:pointer">▸</button>` : ''}
-                                ${isExpanded && ev.type === 'remember' && ev.data?.data?.full_content ? html`
-                                    <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
-                                        <div class="chain-event-expand-label">Full Content</div>
-                                        <div class="chain-event-expand-content">${ev.data.data.full_content}</div>
-                                        <div style="display:flex;gap:12px;margin-top:4px;">
-                                            ${ev.data.data.memory_type ? html`<span style="font-size:10px;color:var(--text-muted);">Type: <strong>${ev.data.data.memory_type}</strong></span>` : ''}
-                                            ${ev.data.data.confidence ? html`<span style="font-size:10px;color:var(--text-muted);">Confidence: <strong>${(ev.data.data.confidence * 100).toFixed(0)}%</strong></span>` : ''}
-                                        </div>
-                                    </div>
-                                ` : ''}
                                 ${isExpanded && accessDetail ? html`
                                     <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
                                         ${accessDetail.agent_name ? html`<div>Agent: <strong>${accessDetail.agent_name}</strong></div>` : ''}
