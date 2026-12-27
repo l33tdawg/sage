@@ -6836,7 +6836,24 @@ function RerankerControl() {
     const managed = cfg?.enabled && setup?.managed;
     const unavailable = rerankerUnavailable(cfg, setup);
     const unknown = !setup && cfg?.kind === 'llamacpp';
+    const toggleRef = useRef(null);
+    const stopRef = useRef(null);
+    const setupRef = useRef(null);
+    const stopFocus = useRef(null);
+    useLayoutEffect(() => {
+        if (busy || !stopFocus.current) return;
+        // Disabling a focused control can send focus to the body. A successful
+        // stop removes the button; a failed one should let the user retry.
+        const source = stopFocus.current;
+        stopFocus.current = null;
+        if (document.activeElement !== document.body && document.activeElement !== source) return;
+        const target = source === toggleRef.current && !source.disabled
+            ? source : managed ? stopRef.current : setupRef.current || toggleRef.current;
+        target?.focus();
+    }, [busy]);
     const doStopManaged = async () => {
+        const active = document.activeElement;
+        stopFocus.current = active === toggleRef.current || active === stopRef.current ? active : null;
         revision.current++;
         setBusy(true); setMsg('');
         try {
@@ -6880,18 +6897,18 @@ function RerankerControl() {
                 <span class="value" style="display:flex;align-items:center;gap:8px;">
                     <span style="color:${cfg.enabled && !unavailable ? 'var(--accent)' : 'var(--text-muted)'};font-size:12px;">${unavailable ? 'Unavailable' : cfg.enabled ? 'On' : 'Off'}</span>
                     <label class="toggle-switch" onClick=${(e) => e.stopPropagation()}>
-                        <input type="checkbox" aria-label="Enable reranker" checked=${cfg.enabled && !unavailable} disabled=${busy || unavailable}
+                        <input ref=${toggleRef} type="checkbox" aria-label="Enable reranker" checked=${cfg.enabled && !unavailable} disabled=${busy || unavailable}
                             onChange=${(e) => (managed && !e.target.checked) ? doStopManaged() : save(e.target.checked)} />
                         <span class="toggle-slider"></span>
                     </label>
                 </span>
             </div>
             ${managed ? html`
-                <div style="margin-top:10px;max-width:560px;">
+                <div key="managed-reranker" style="margin-top:10px;max-width:560px;">
                     <div style="font-size:12px;color:var(--text-dim);">Managed by SAGE - a local llama.cpp sidecar configured for <strong>${cfg.model}</strong> at ${cfg.url}. It starts with the node; nothing leaves this machine.</div>
                     <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
                         ${unavailable && html`<button class="btn" disabled=${busy} onClick=${() => setShowSetup(true)}>Retry setup</button>`}
-                        <button class="btn" disabled=${busy} onClick=${doStopManaged}>Turn off & stop the sidecar</button>
+                        <button ref=${stopRef} class="btn" disabled=${busy} onClick=${doStopManaged}>Turn off & stop the sidecar</button>
                         ${msg ? html`<span role="alert" style="font-size:12px;color:var(--text-muted);">${msg}</span>` : ''}
                     </div>
                 </div>
@@ -6900,7 +6917,7 @@ function RerankerControl() {
                 ${unknown && html`<button class="btn" disabled=${busy} onClick=${() => reload()}>Check status</button>`}
                 ${!cfg.enabled && setup && setup.available ? html`
                     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-                        <button class="btn btn-primary" disabled=${busy} onClick=${() => setShowSetup(true)}>Set up for me (recommended)</button>
+                        <button ref=${setupRef} class="btn btn-primary" disabled=${busy} onClick=${() => setShowSetup(true)}>Set up for me (recommended)</button>
                         <span style="font-size:11px;color:var(--text-muted);">SAGE guides the one-time install, downloads the model, and runs it locally.</span>
                     </div>
                     <div style="font-size:11px;color:var(--text-muted);">Or point at your own TEI-compatible server:</div>

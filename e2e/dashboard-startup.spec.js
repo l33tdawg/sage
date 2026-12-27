@@ -1622,6 +1622,45 @@ async function rerankerFixture(page, enabled = false) {
   return { status, routes, dialog, row, button };
 }
 
+// The translucent error background can make axe report "incomplete". Use
+// the browser's composited colors to check the small text on the actual dialog.
+test("setup failure text meets 4.5 to 1 contrast in both themes", async ({ page }) => {
+  const { routes, dialog, button } = await rerankerFixture(page);
+  routes.start = r => r.fulfill({ status: 409, json: { error: "Setup already in progress" } });
+  await button("Set up for me (recommended)").click();
+  await button("Set it all up").click();
+  const alert = dialog.getByRole("alert");
+  await expect(alert).toContainText("Setup already in progress");
+  for (const contrast of ["no-preference", "more"]) {
+    await page.emulateMedia({ contrast });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(mode => document.documentElement.dataset.theme = mode, theme);
+      await expect.poll(() => alert.evaluate(el => {
+        const ctx = document.createElement("canvas").getContext("2d");
+        const luminance = color => {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+          if (a !== 255) throw new Error("Missing opaque background");
+          const linear = c => c <= 10 ? c / 3294.6 : ((c / 255 + 0.055) / 1.055) ** 2.4;
+          return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+        };
+        const backgrounds = [];
+        for (let node = el; node; node = node.parentElement) {
+          backgrounds.unshift(getComputedStyle(node).backgroundColor);
+        }
+        for (const color of backgrounds.slice(0, -1)) {
+          ctx.fillStyle = color;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        const bg = luminance(backgrounds.at(-1));
+        const fg = luminance(getComputedStyle(el).color);
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      }), { message: theme + " theme, contrast: " + contrast }).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
 test("managed reranker availability in first setup follows the running service", async ({ page }) => {
   const pending = Promise.withResolvers();
   await open(page, "", r => pending.resolve(r));
@@ -1700,21 +1739,56 @@ test("managed reranker rejects unsuccessful and unverified starts without losing
 test("managed reranker preserves a failed stop and lets the user retry", async ({ page }) => {
   const { status, routes, row, button } = await rerankerFixture(page, true);
   const stop = button("Turn off & stop the sidecar");
-  routes.stop = r => r.fulfill({ status: 502, json: { error: "Still stopping" } });
-  await stop.click();
+  const stopping = Promise.withResolvers();
+  routes.stop = route => stopping.resolve(route);
+  await stop.press("Enter");
+  await expect(stop).toBeDisabled();
+  await (await stopping.promise).fulfill({ status: 502, json: { error: "Still stopping" } });
   const message = row.locator("..").getByRole("alert");
   await expect(message).toContainText("Still stopping");
   await expect(row.getByLabel("Enable reranker")).toBeChecked();
   routes.stop = r => r.fulfill({ json: { ok: false, error: "Stop rejected" } });
-  await stop.click();
+  await expect(stop).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(message).toContainText("Stop rejected");
   routes.stop = r => {
     status.managed = status.running = false;
     return r.fulfill({ json: { ok: true } });
   };
-  await stop.click();
+  await expect(stop).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(row).toContainText("Off");
   await expect(button("Set up for me (recommended)")).toBeEnabled();
+  await expect(button("Set up for me (recommended)")).toBeFocused();
+});
+
+test("managed reranker toggle keeps keyboard focus for a retry and a confirmed stop", async ({ page }) => {
+  const { routes, row, button } = await rerankerFixture(page, true);
+  const toggle = row.getByLabel("Enable reranker");
+  routes.stop = r => r.fulfill({ status: 502, json: { error: "Still stopping" } });
+  await toggle.press("Space");
+  await expect(row.locator("..").getByRole("alert")).toContainText("Still stopping");
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeFocused();
+  routes.stop = r => r.fulfill({ json: { ok: true } });
+  await page.keyboard.press("Space");
+  await expect(button("Set up for me (recommended)")).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await expect(toggle).toBeFocused();
+});
+
+test("managed reranker leaves focus alone if the user moved during Stop", async ({ page }) => {
+  const { routes, button } = await rerankerFixture(page, true);
+  const request = Promise.withResolvers();
+  routes.stop = r => request.resolve(r);
+  const stop = button("Turn off & stop the sidecar");
+  await stop.press("Enter");
+  await expect(stop).toBeDisabled();
+  const recall = button("Recall");
+  await recall.focus();
+  await (await request.promise).fulfill({ status: 502, json: { error: "Still stopping" } });
+  await expect(stop).toBeEnabled();
+  await expect(recall).toBeFocused();
 });
 
 test("managed reranker closes a detached download without polling the closed wizard", async ({ page }) => {
