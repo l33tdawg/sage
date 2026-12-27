@@ -14,13 +14,20 @@ And because SAGE uses real consensus infrastructure (not just a JSON file), your
 
 ## Quick Install
 
-### Mac desktop candidate
+### Mac desktop
 
-On a supported Apple Silicon Mac running macOS 26 or later, open the signed
-v12 DMG, drag **SAGE** to **Applications**, and open **SAGE** there.
-Choose **Start my own SAGE** to create a new personal node. If you already
-use SAGE, follow the [v11 upgrade steps](UPGRADING.md#moving-from-v11-to-v12-on-mac)
-before replacing the app. The public release is still v11.26.8.
+Use [stable v11](https://github.com/l33tdawg/sage/releases/latest) on your everyday Mac.
+For the v12 beta, use an Apple Silicon test Mac running macOS 26 or later
+on hardware eligible for macOS 28.
+
+**Already using SAGE?** The beta replaces SAGE.app and reuses your data.
+[Stop the node, back it up and check the upgrade steps](UPGRADING.md#moving-from-v11-to-v12-on-mac)
+before installing anything. If you expected your existing node but see
+first-run setup, stop and check the data folder.
+
+**New test profile:** Follow the [Mac beta verification and installation steps](mac-beta.md#before-replacing-sage)
+with the approved signed DMG. Open SAGE from Applications and choose
+**Start my own SAGE** to create a new personal node with sample data.
 
 ### From Source (Go 1.26.12+)
 

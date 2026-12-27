@@ -20,9 +20,10 @@ differently.
 ## Moving from v11 to v12 on Mac
 
 The first upgrade from the tray app to the native window uses a **signed DMG**.
-The v11 update banner cannot switch app layouts. The v12.0.0-beta.4 candidate is in
-testing. Use the [public v11 release](https://github.com/l33tdawg/sage/releases/tag/v11.26.8)
-until v12 is published unless you are testing the approved candidate.
+The v11 update banner cannot switch app layouts. Use the
+[stable v11 release](https://github.com/l33tdawg/sage/releases/tag/v11.26.8)
+on your everyday Mac. Use Beta 4 only on a test Mac and only with the verified
+signed disk image for that version. If you don't have that image, stay on v11.
 
 **Already using a v12 beta?** Install each approved beta manually from its
 own signed DMG. Settings checks the stable channel only. Older betas can
@@ -31,13 +32,14 @@ Keep the matching old app and follow the same backup steps before replacing it.
 See [Mac beta installation and rollback](mac-beta.md).
 
 1. Check the [Mac requirements](design/macos-production-bundle.md#decision).
-   The v12 app requires Apple Silicon and macOS 26 or later. Stay on v11 on
-   Intel or older macOS versions.
+   The beta requires an Apple Silicon Mac running macOS 26 or later on
+   hardware eligible for macOS 28. Otherwise, stay on v11.
 2. Fully quit the installed app and stop its node. Keep a
    [full backup of the stopped node](#step-2--stop-the-node-and-take-a-real-backup)
    and a separate [local Secrets backup](reference/secrets.md#storage-and-recovery)
    if you use Secrets.
-3. Open the verified `SAGE-v12.0.0-beta.4-macOS-arm64.dmg`. Drag **SAGE** to
+3. [Verify the checksum](mac-beta.md#before-replacing-sage) before opening
+   `SAGE-v12.0.0-beta.4-macOS-arm64.dmg`. Drag **SAGE** to
    **Applications** and replace the old app. If macOS refuses to verify the
    app, stop and check the download against the release.
 4. Open **SAGE** from **Applications**. Check your existing agents, memories,

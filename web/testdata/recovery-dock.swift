@@ -9,7 +9,18 @@ final class ProfileDock: SAGEApp {
             while let command = readLine() {
                 DispatchQueue.main.async { self.select(command) }
             }
+            // The runner closes stdin even when a scenario fails. Quit through
+            // the owner so an attached service is left to its actual launcher.
+            DispatchQueue.main.async { NSApp.terminate(nil) }
         }
+    }
+
+    override func applicationWillTerminate(_ notification: Notification) {
+        let owned = serverProcess
+        super.applicationWillTerminate(notification)
+        // The delegate may reply just after its final signal. Wait for exit,
+        // including consensus log flushes, before the runner removes the home.
+        owned?.waitUntilExit()
     }
 
     private func select(_ title: String) {

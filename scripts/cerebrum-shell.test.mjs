@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { EventEmitter } from 'node:events';
+import { stopRecoveryGroups } from '../web/testdata/recovery-cleanup.mjs';
 
 const appSource = await readFile(new URL('../web/static/js/app.js', import.meta.url), 'utf8');
 const apiSource = await readFile(new URL('../web/static/js/api.js', import.meta.url), 'utf8');
@@ -20,6 +22,52 @@ const recoveryOutageSource = await readFile(new URL('../web/testdata/recovery-ou
 const recoveryProfileSource = await readFile(new URL('../web/testdata/recovery-profile.mjs', import.meta.url), 'utf8');
 const atlasStartupSource = await readFile(new URL('../web/testdata/atlas-startup.mjs', import.meta.url), 'utf8');
 const { MRI_LAYOUT, mriBrainstemBias, mriDepthForAge, mriVerticalPosition } = await import('../web/static/js/mri-layout.js');
+
+function recoveryDock(onEnd) {
+    return Object.assign(new EventEmitter(), {
+        pid: 21, exitCode: null, signalCode: null, stdin: { end: onEnd },
+    });
+}
+
+test('recovery teardown waits for the Dock owner even when its process group looks idle', async () => {
+    const steps = [];
+    const dock = recoveryDock(() => steps.push('eof'));
+    const shell = { pid: 22 };
+    const quitting = new Set();
+    const finished = stopRecoveryGroups([dock, shell], dock, quitting,
+        async child => steps.push(child.pid)).then(() => steps.push('cleanup'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(steps, ['eof']);
+    assert.ok(quitting.has(dock));
+    steps.push('last WAL write');
+    dock.exitCode = 0;
+    dock.emit('exit', 0, null);
+    await finished;
+    assert.deepEqual(steps, ['eof', 'last WAL write', 22, 'cleanup']);
+});
+
+test('a Dock that already quit after attaching is never signalled again', async () => {
+    const dock = recoveryDock(() => assert.fail('already quit'));
+    const shell = { pid: 22 };
+    dock.exitCode = 0;
+    const stopped = [];
+    await stopRecoveryGroups([shell, dock], dock, new Set([dock]), async child => stopped.push(child));
+    assert.deepEqual(stopped, [shell]);
+});
+
+test('unconfirmed Dock exit retains the home while other fixture groups are stopped', async () => {
+    for (const state of ['timeout', 'crash', 'unexpected clean exit']) {
+        const deadline = new AbortController();
+        const dock = recoveryDock(() => deadline.abort());
+        const shell = { pid: 22 };
+        if (state === 'crash') dock.signalCode = 'SIGKILL';
+        if (state === 'unexpected clean exit') dock.exitCode = 0;
+        const stopped = [];
+        await assert.rejects(stopRecoveryGroups([dock, shell], dock, new Set(),
+            async child => stopped.push(child.pid), deadline.signal), /retaining profile/);
+        assert.deepEqual(stopped, state === 'timeout' ? [21, 22] : [22]);
+    }
+});
 
 function inlineScriptBodies(source) {
     const lower = source.toLowerCase();

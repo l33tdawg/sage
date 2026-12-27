@@ -17,6 +17,7 @@ import { createServer as createNetServer } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { stopRecoveryGroups, verifyDockShutdown } from "./recovery-cleanup.mjs";
 import { controlStatus, observeReady } from "./atlas-startup.mjs";
 
 // Disposable-build diagnostics only. mainUs is relative to Rust main,
@@ -118,7 +119,7 @@ const sockets = [],
 let fakeControl;
 let fakeControlRequests = 0;
 let blackHole;
-let setupDaemon;
+let setupDaemon, dock;
 const controller = new AbortController();
 const stopped = Promise.withResolvers();
 stopped.promise.catch(() => {});
@@ -230,6 +231,7 @@ async function stop(child) {
   }
   throw Error("Profiling process group still running");
 }
+let scenarioFailure;
 try {
   if (diskFull) {
     diskWork = await mkdtemp("/private/tmp/sage-diskfull-");
@@ -480,7 +482,7 @@ sock.close()`,
       "-framework", "Cocoa", home + "/main.swift", "-o", dockPath,
     ]);
   }
-  let dock, menuLines;
+  let menuLines;
   const select = async (action, expected) => {
     const result = once(menuLines, "line");
     phase = "dock:" + action;
@@ -980,12 +982,27 @@ sock.close()`,
     measurements.interruptions.some((r) => r.lossToHelpMs > 2000)
   )
     throw Error("Recovery exceeded two seconds");
+} catch (error) {
+  scenarioFailure = error;
+  throw error;
 } finally {
+  try {
+    await cleanup();
+  } catch (error) {
+    if (!scenarioFailure) throw error;
+    throw new AggregateError(
+      [scenarioFailure, error],
+      "Recovery scenario and cleanup both failed",
+    );
+  }
+}
+
+async function cleanup() {
   controller.abort();
   clearTimeout(timer);
   for (const s of sockets) if (s.listening) s.close();
-  if (setupDaemon) await stop(setupDaemon).catch(() => {});
-  for (const child of groups) if (child.pid) await stop(child);
+  if (setupDaemon) groups.push(setupDaemon);
+  await stopRecoveryGroups(groups, dock, quitting, stop);
   if (blackHole?.listening) {
     blackHole.closeAllConnections?.();
     await new Promise((resolve) => blackHole.close(resolve));
@@ -1008,6 +1025,7 @@ sock.close()`,
     }
     if (diskWork) await rm(diskWork, { recursive: true, force: true });
   } else if (home) {
+    if (dock?.pid) verifyDockShutdown(home);
     await rm(home, { recursive: true, force: true });
   }
 }
