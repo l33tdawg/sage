@@ -197,7 +197,17 @@ fn proxy_failover_allowed(proxy: *const NSObject) -> io::Result<bool> {
     Ok(unsafe { (api.get_failover_allowed)(proxy) })
 }
 
-fn content_rule_list(mtm: MainThreadMarker) -> io::Result<Retained<WKContentRuleList>> {
+pub(super) struct PendingRule {
+    compiled: Rc<RefCell<Option<io::Result<Retained<WKContentRuleList>>>>>,
+    deadline: Instant,
+    mtm: MainThreadMarker,
+}
+
+// Compilation is asynchronous. Let it overlap supervisor and WebKit data
+// store setup, but never hand out a configuration before installing the rule.
+pub(super) fn begin_content_rule() -> io::Result<PendingRule> {
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| io::Error::other("WebKit configuration must be built on the main thread"))?;
     let store = unsafe { WKContentRuleListStore::defaultStore(mtm) }
         .ok_or_else(|| io::Error::other("WKContentRuleListStore is unavailable"))?;
     let identifier = NSString::from_str(CONTENT_RULE_IDENTIFIER);
@@ -228,6 +238,7 @@ fn content_rule_list(mtm: MainThreadMarker) -> io::Result<Retained<WKContentRule
             *result_slot.borrow_mut() = Some(result);
         },
     );
+    let deadline = Instant::now() + CONTENT_RULE_TIMEOUT;
     // SAFETY: The store and completion block run on the main thread.
     unsafe {
         store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
@@ -236,10 +247,20 @@ fn content_rule_list(mtm: MainThreadMarker) -> io::Result<Retained<WKContentRule
             Some(&completion),
         );
     }
+    Ok(PendingRule {
+        compiled,
+        deadline,
+        mtm,
+    })
+}
+
+fn content_rule_list(pending: PendingRule) -> io::Result<Retained<WKContentRuleList>> {
+    let PendingRule {
+        compiled, deadline, ..
+    } = pending;
     let run_loop = NSRunLoop::currentRunLoop();
     // SAFETY: Foundation exports a process-lifetime constant for the default mode.
     let mode = unsafe { NSDefaultRunLoopMode };
-    let deadline = Instant::now() + CONTENT_RULE_TIMEOUT;
     loop {
         if let Some(result) = compiled.borrow_mut().take() {
             return result;
@@ -264,9 +285,9 @@ fn content_rule_list(mtm: MainThreadMarker) -> io::Result<Retained<WKContentRule
 
 fn install_content_rule(
     configuration: &WKWebViewConfiguration,
-    mtm: MainThreadMarker,
+    pending: PendingRule,
 ) -> io::Result<()> {
-    let rule = content_rule_list(mtm)?;
+    let rule = content_rule_list(pending)?;
     // SAFETY: Both the configuration and its user content controller are
     // main-thread WKWebView objects and the rule is retained through install.
     let controller: Retained<WKUserContentController> =
@@ -280,14 +301,12 @@ fn install_content_rule(
 /// Build a WKWebView configuration whose web content cannot reach non-loopback
 /// hosts. All supported macOS versions receive the engine-enforced content
 /// rule; macOS 14+ also receives the failover-disabled loopback proxy policy.
-pub(super) fn configuration() -> io::Result<ConfinedWebView> {
-    let mtm = MainThreadMarker::new()
-        .ok_or_else(|| io::Error::other("WebKit configuration must be built on the main thread"))?;
+pub(super) fn configuration(pending: PendingRule) -> io::Result<ConfinedWebView> {
+    let mtm = pending.mtm;
     // SAFETY: WKWebViewConfiguration::new and websiteDataStore must run on the
     // main thread, which MainThreadMarker enforces. KVC uses the public
     // macOS 14+ WKWebsiteDataStore.proxyConfigurations property.
     let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-    install_content_rule(&configuration, mtm)?;
     let mut proxy_active = false;
     if available!(macos = 14.0) {
         let proxy = blocked_proxy()?;
@@ -318,6 +337,7 @@ pub(super) fn configuration() -> io::Result<ConfinedWebView> {
             proxy_active = true;
         }
     }
+    install_content_rule(&configuration, pending)?;
     Ok(ConfinedWebView {
         configuration,
         proxy_active,

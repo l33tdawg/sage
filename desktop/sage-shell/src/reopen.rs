@@ -7,6 +7,35 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use tauri::Manager;
+
+// The single-instance listener runs on a worker. Resolve the window on the
+// main thread so a queued request cannot activate an already closed window.
+pub fn focus_existing<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window("main") else {
+            return;
+        };
+        let Some(main) = objc2_foundation::MainThreadMarker::new() else {
+            return;
+        };
+        let app = objc2_app_kit::NSApplication::sharedApplication(main);
+        // Tao's set_focus checks isMiniaturized and can silently skip
+        // activation while the Dock is restoring the window. Request app
+        // activation independently, then order the same window front once.
+        if !app.isActive() {
+            if objc2::available!(macos = 14.0) {
+                app.activate();
+            } else {
+                #[allow(deprecated)]
+                app.activateIgnoringOtherApps(true);
+            }
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+    });
+}
 
 // If peer validation fails after connect, the plugin decodes EOF with no
 // request as one empty argument. Wait for the normal launcher's real handoff.

@@ -203,9 +203,6 @@ fn main() {
         .setup({
             let session = Arc::clone(&session);
             move |app| {
-                #[cfg(target_os = "macos")]
-                app.set_menu(build_app_menu(app.handle())?)?;
-
                 // SSCP negotiation and daemon launch are control-plane work. Keep
                 // them independent of WebView construction: on Windows the
                 // renderer can transiently stall during initialization, but that
@@ -223,6 +220,8 @@ fn main() {
                         menu_rx,
                     )
                 });
+                #[cfg(target_os = "macos")]
+                let pending_rule = webview_network::begin_content_rule()?;
                 supervisor_ready
                     .recv_timeout(Duration::from_secs(5))
                     .map_err(|error| {
@@ -237,7 +236,7 @@ fn main() {
                     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
                 #[cfg(target_os = "macos")]
                 let webview_builder = {
-                    let confinement = webview_network::configuration()?;
+                    let confinement = webview_network::configuration(pending_rule)?;
                     if confinement.proxy_active {
                         eprintln!("{}", webview_network::ACTIVE_LOG_MARKER);
                     }
@@ -285,6 +284,11 @@ fn main() {
                 // A fast first status may have arrived before a window existed.
                 // Ask for a fresh one now instead of waiting a full poll interval.
                 supervisor.thread().unpark();
+
+                // Let WebKit start loading local Help before building the menu.
+                // Install it synchronously before setup returns to AppKit.
+                #[cfg(target_os = "macos")]
+                app.set_menu(build_app_menu(app.handle())?)?;
 
                 Ok(())
             }
@@ -1486,6 +1490,9 @@ where
 }
 
 fn focus_main_window<R: tauri::Runtime, M: Manager<R>>(manager: &M) {
+    #[cfg(target_os = "macos")]
+    reopen::focus_existing(manager.app_handle());
+    #[cfg(not(target_os = "macos"))]
     if let Some(window) = manager.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

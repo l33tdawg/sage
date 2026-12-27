@@ -246,7 +246,8 @@ function once(source, anchor, replacement) {
 
 function instrument(main, network) {
   // Only native code emits these clocks. They share an origin in main, not
-  // the runner's pre-spawn origin. The WebKit compile is inside configuration.
+  // the runner's pre-spawn origin. Compilation starts before the supervisor
+  // readiness check; the configuration consumes the pending result.
   main = once(main, "fn main() {", `
 fn profile_mark(phase: &'static str) {
     static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -260,7 +261,7 @@ fn main() {
     ["let context = tauri::generate_context!();", null, "context"],
     ["app.set_menu(build_app_menu(app.handle())?)?;", null, "menu"],
     ["let nav_session = Arc::clone(&session);", "supervisorReady"],
-    ["let confinement = webview_network::configuration()?;", "configuration", "confined"],
+    ["let confinement = webview_network::configuration(pending_rule)?;", null, "confined"],
     ["window.build()?;", "windowBuild", "windowBuilt"],
   ]) {
     const mark = (name) => name && `profile_mark("${name}");`;
@@ -268,9 +269,11 @@ fn main() {
     const lines = [mark(before), anchor, mark(after)].filter(Boolean);
     main = once(main, anchor, lines.join("\n" + indent));
   }
+  const begin = "webview_network::begin_content_rule()?";
+  main = once(main, begin, '{ profile_mark("configuration"); ' + begin + " }");
   const compile = "store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(";
   network = once(network, compile, 'crate::profile_mark("compile");\n        ' + compile);
-  const compiled = "if let Some(result) = compiled.borrow_mut().take() {";
+  const compiled = "*result_slot.borrow_mut() = Some(result);";
   network = once(network, compiled, compiled + '\n            crate::profile_mark("compiled");');
 
   // Tauri maps App("index.html") to tauri://localhost on macOS. The
