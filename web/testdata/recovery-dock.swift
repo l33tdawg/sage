@@ -11,7 +11,13 @@ final class ProfileDock: SAGEApp {
             }
             // The runner closes stdin even when a scenario fails. Quit through
             // the owner so an attached service is left to its actual launcher.
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+            // Follow earlier menu commands, but let this dispatch block return.
+            // AppKit waits inside terminate() for the delegate's main-queue reply.
+            DispatchQueue.main.async {
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated { NSApp.terminate(nil) }
+                }
+            }
         }
     }
 
