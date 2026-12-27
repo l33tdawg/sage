@@ -1221,7 +1221,7 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", dashboardContentSecurityPolicy)
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		next.ServeHTTP(w, r)
 	})
@@ -5225,7 +5225,7 @@ func (h *DashboardHandler) handleHealth(w http.ResponseWriter, r *http.Request) 
 	if len(chain) > 0 {
 		health["chain"] = chain
 	}
-
+	redactUnauthenticatedHealth(health, !h.Encrypted.Load() || h.isCEREBRUMReadRequest(r))
 	writeJSONResp(w, http.StatusOK, health)
 }
 

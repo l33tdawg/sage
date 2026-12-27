@@ -7,7 +7,7 @@ import { createGraphLoadCoordinator, mapConnectome, agentConnections, diffConnec
 const mriSource = await readFile(new URL('../web/static/js/mri-brain.js', import.meta.url), 'utf8');
 const appSource = await readFile(new URL('../web/static/js/app.js', import.meta.url), 'utf8');
 const cssSource = await readFile(new URL('../web/static/css/sage.css', import.meta.url), 'utf8');
-const mriPageSource = await readFile(new URL('../web/static/mri.html', import.meta.url), 'utf8');
+const mriPageSource = await readFile(new URL('../web/static/js/mri-page.js', import.meta.url), 'utf8');
 
 function bracedBlock(source, marker, from = 0) {
   const start = source.indexOf(marker, from);
