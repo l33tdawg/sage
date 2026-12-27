@@ -27,6 +27,20 @@ def read_json(path: pathlib.Path) -> dict:
     return json.loads(path.read_text())
 
 
+def startup_sample(index: int, ready_ms: float = 800) -> dict:
+    return {
+        "schema": "dev.sage.native-shell.macos-map-startup/v1",
+        "version": VERSION,
+        "daemon_sha256": DAEMON_SHA,
+        "run_id": f"{index:042d}M",
+        "store_records": 250,
+        "launchToReadyMs": 910,
+        "readyObservationWidthMs": 15,
+        "readyToMapUpperMs": ready_ms,
+        "interactionsMs": {"map": 310, "ownership": 54, "back": 10},
+    }
+
+
 def recovery_sample(batch: int, sample: int, paint_ms: int, loss_ms: int) -> dict:
     # Above 2**53, even a one-nanosecond breach must survive subtraction.
     launch = 2**54 + batch * 1_000_000_000_000 + sample * 10_000_000_000
@@ -185,7 +199,7 @@ class PerformanceQualificationTest(unittest.TestCase):
                     ]
                 },
             )
-            write_json(run_dir / "startup.json", {"readyToMapUpperMs": 800})
+            write_json(run_dir / "startup.json", startup_sample(index))
             (run_dir / "navigation.jsonl").write_text(
                 "\n".join(navigation_lines()) + "\n"
             )
@@ -381,7 +395,7 @@ class PerformanceQualificationTest(unittest.TestCase):
 
         def ready_interactive_breach() -> None:
             path = self.root / "run-1" / "startup.json"
-            write_json(path, {"readyToMapUpperMs": 2100})
+            write_json(path, startup_sample(1, 2100))
 
         def recovery_action_breach() -> None:
             path = self.root / "run-1" / "recovery.json"
@@ -635,9 +649,28 @@ class PerformanceQualificationTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(receipt["details"]["first_launch_ms"], [410, 1000, 410])
 
+    def test_startup_needs_distinct_populated_profiles_on_the_candidate_daemon(self) -> None:
+        sample = startup_sample(2)
+        for label, report in [
+            ("only a summary", {"readyToMapUpperMs": 800}),
+            ("two-task demo", dict(sample, store_records=2)),
+            ("other version", dict(sample, version="11.26.8")),
+            ("other daemon", dict(sample, daemon_sha256="e" * 64)),
+            ("copied report", startup_sample(1)),
+            ("warm focus generation", dict(sample, run_id=f"{2:042d}A")),
+            ("missing ownership", dict(sample, interactionsMs={"map": 25, "back": 1})),
+            ("window wider than upper bound", dict(sample, readyObservationWidthMs=801)),
+        ]:
+            with self.subTest(label=label):
+                write_json(self.root / "run-2" / "startup.json", report)
+                code, output, receipt = self.invoke()
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("startup.json", output)
+                self.assertIsNone(receipt)
+
     def test_one_failed_startup_cannot_be_dropped_across_twenty_runs(self) -> None:
         self.write_default_fixture(run_count=20)
-        write_json(self.root / "run-20" / "startup.json", {"readyToMapUpperMs": 2001})
+        write_json(self.root / "run-20" / "startup.json", startup_sample(20, 2001))
         code, output, receipt = self.invoke()
         self.assertNotEqual(code, 0, output)
         self.assertEqual(receipt["failed_budgets"], ["ready_to_interactive_p95_ms"])

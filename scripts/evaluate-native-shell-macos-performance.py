@@ -11,7 +11,7 @@ complete runs. Each run references raw outputs from the existing harnesses:
   sustained.json       native-shell-perf-evaluate.py sustained report
   warm-focus.json      native-shell-macos-runtime-smoke.sh bound focus report
   recovery.json        first launch and post-reinstall AX observations, bound to warm focus
-  startup.json         atlas-native.mjs returning/populated result
+  startup.json         atlas-native.mjs populated result (250 committed tasks)
   navigation.jsonl     six matched atlas-native.mjs navigation runs
   presented.json       atlas-native.mjs 500 --presented result with
                        interactions[phase].frameOffsetsMs raw offsets
@@ -37,6 +37,7 @@ QUALIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-qualification/v1
 VERIFICATION_SCHEMA = "dev.sage.native-shell.macos-performance-verification/v1"
 WARM_FOCUS_SCHEMA = "dev.sage.native-shell.macos-warm-focus/v1"
 RECOVERY_SCHEMA = "dev.sage.native-shell.macos-installed-recovery/v2"
+STARTUP_SCHEMA = "dev.sage.native-shell.macos-map-startup/v1"
 GENERATION_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 PRESENTED_SCHEMA = "dev.sage.native-shell.presented-frames/v1"
 ARCHES = {"arm64"}
@@ -395,13 +396,33 @@ def recovery_budgets(first_ms: float, paints: list[float], losses: list[float]) 
     }
 
 
-def evaluate_startup(path: pathlib.Path) -> dict:
-    report = read_json_file(path)
+def evaluate_startup(path: pathlib.Path, version: str, daemon_sha: str, generations: set[str]) -> dict:
+    report = read_json_file(path, strict_keys=True)
+    require(report.get("schema") == STARTUP_SCHEMA, f"{path}: missing map startup evidence")
+    require(report.get("version") == version, f"{path}: map startup daemon version mismatch")
+    require(report.get("daemon_sha256") == daemon_sha, f"{path}: map startup daemon hash mismatch")
+    generation = report.get("run_id")
+    require(isinstance(generation, str) and GENERATION_RE.fullmatch(generation) is not None,
+            f"{path}: invalid map startup SSCP generation")
+    require(generation not in generations, f"{path}: repeated startup generation")
+    generations.add(generation)
+    # The returning demo checks two tasks. The populated probe commits and
+    # reopens the entire 250-row Explorer page before reporting a map time.
+    require(type(report.get("store_records")) is int and report["store_records"] == 250,
+            f"{path}: expected the populated 250-task startup workload")
+    launch = finite_number(report.get("launchToReadyMs"), f"{path}: launchToReadyMs")
+    width = finite_number(report.get("readyObservationWidthMs"), f"{path}: readyObservationWidthMs")
     ready_ms = finite_number(
         report.get("readyToMapUpperMs"),
         f"{path}: readyToMapUpperMs",
     )
-    return {"ready_to_map_upper_ms": ready_ms}
+    require(0 < width <= min(launch, ready_ms), f"{path}: inconsistent ready observation window")
+    stages = report.get("interactionsMs")
+    require(isinstance(stages, dict) and set(stages) == {"map", "ownership", "back"},
+            f"{path}: incomplete map startup interactions")
+    for stage, value in stages.items():
+        finite_number(value, f"{path}: interactionsMs.{stage}")
+    return {"ready_to_map_upper_ms": ready_ms, "run_id": generation, "store_records": report["store_records"]}
 
 
 def evaluate_navigation(path: pathlib.Path) -> dict:
@@ -746,7 +767,7 @@ def evaluate(root: pathlib.Path, expected_version: str | None) -> dict:
         recovery_paints.extend(paints)
         recovery_losses.extend(losses)
         per_run_recovery.append(recovery_budgets(first_paint, paints, losses))
-        startup_results.append(evaluate_startup(startup))
+        startup_results.append(evaluate_startup(startup, version, daemon_sha, generations))
         navigation_results.append(evaluate_navigation(navigation))
         presented_result = evaluate_presented(presented, arch)
         require(

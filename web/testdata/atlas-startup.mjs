@@ -56,6 +56,7 @@ export async function observeReady(home, origin, start, signal) {
         earliest: last,
         observed: performance.now(),
         generation: reply.instance_generation,
+        version: reply.daemon_version,
       };
     }
     if (reply && reply.state !== "starting")

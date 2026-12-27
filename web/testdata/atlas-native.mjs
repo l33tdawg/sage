@@ -1,5 +1,6 @@
 // Run a dedicated profiling build only. No changes to the installed SAGE app.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -21,6 +22,7 @@ let browser;
 const contact = activity || headless || count === "contact";
 const guide = contact || count === "guide";
 const populated = count === "populated";
+const profileRecords = populated ? 250 : 2;
 const returning = count === "returning" || populated;
 const startup = count === "startup" || returning || guide || !!cycles;
 const size = Number(count);
@@ -396,7 +398,7 @@ try {
       source.replace(
         "</body>",
         () =>
-          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${populated ? 250 : 2},${JSON.stringify(project)},${contact},${activity},${cycles})</script></body>`,
+          `<script>(${probe})("http://${report}/result",${JSON.stringify(mode)},${profileRecords},${JSON.stringify(project)},${contact},${activity},${cycles})</script></body>`,
       ),
     );
   }
@@ -611,6 +613,16 @@ try {
     else
       console.log(
         JSON.stringify({
+          ...(returning && {
+            schema: "dev.sage.native-shell.macos-map-startup/v1",
+            version: ready.version,
+            run_id: ready.generation,
+            store_records: profileRecords,
+            // Hash outside the timed interval, after the map, task and Back.
+            daemon_sha256: createHash("sha256")
+              .update(await readFile(contents + "/Resources/binaries/sage-gui"))
+              .digest("hex"),
+          }),
           launchToReadyMs: Math.ceil(observed - launch),
           readyObservationWidthMs: Math.ceil(observed - earliest),
           [returning ? "readyToMapUpperMs" : "readyToSetupResponseUpperMs"]:

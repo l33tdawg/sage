@@ -23,6 +23,10 @@ and SAGE_PERFORMANCE_BASELINE set to metadata.baseline.name. Use the v2
 recovery report with both first launch and post-reinstall timings. Do not
 substitute an instrumented outage profile or summaries from a different run.
 
+Save the final JSON line of atlas-native.mjs populated as startup.json.
+Each run must reopen 250 committed tasks with the candidate daemon and
+a fresh SSCP generation. The two-task returning mode is diagnostic only.
+
 Use the sustained observation paired with sustained.json, not the shorter
 after-ready process-samples.txt. The recorded bundle keeps the evaluator's
 process-samples.txt name for the sustained data.

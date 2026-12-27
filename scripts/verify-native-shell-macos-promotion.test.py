@@ -138,7 +138,17 @@ def write_performance_fixture(
                 ],
             },
         )
-        write(run / "startup.json", {"readyToMapUpperMs": 800})
+        write(run / "startup.json", {
+            "schema": "dev.sage.native-shell.macos-map-startup/v1",
+            "version": version,
+            "daemon_sha256": daemon_sha,
+            "run_id": str(index) * 42 + "M",
+            "store_records": 250,
+            "launchToReadyMs": 910,
+            "readyObservationWidthMs": 15,
+            "readyToMapUpperMs": 800,
+            "interactionsMs": {"map": 310, "ownership": 54, "back": 10},
+        })
         navigation = []
         order = (
             ("WKWebView", 20.0),

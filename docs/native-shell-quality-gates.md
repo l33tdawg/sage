@@ -1778,7 +1778,7 @@ representative-store evidence.
 directory containing at least three complete runs against all nine v12
 performance budgets. Each run binds raw process samples, the matching sustained
 report, 20-sample background and minimized focus measurements, installed
-startup and daemon-loss observations, the returning-profile
+startup and daemon-loss observations, the populated profile's
 `readyToMapUpperMs`, six matched WKWebView/Chromium navigation runs, and raw
 presented-frame offsets. The evaluator recomputes RSS/CPU/FPS percentiles,
 paired native overhead, cold recovery paint and daemon-loss recovery time from
@@ -1829,6 +1829,15 @@ evidence, a warm-focus budget breach that preserves no partial output, and
 existing-output refusal. Packaging a pass does not close the open minimized
 warm-focus product disposition or turn scripted input into physical-native
 input evidence.
+
+**Map startup evidence.** For each run save the final JSON line of the
+[populated profile](../desktop/cerebrum-v12/atlas-profile.md#installed-profiling-build-with-250-committed-tasks)
+as `startup.json`. Use the exact candidate daemon in the dedicated profiling
+bundle. The report binds its hash, SSCP version and fresh generation to
+the 250 committed rows, ready observation window and map, ownership and
+Back timings. The two-task demo, repeated generations and older summaries
+cannot qualify. This workload is independent of the synthetic frame scene.
+It exercises an instrumented UI, not installed-shell launch or physical input.
 
 ### Warm window focus
 
