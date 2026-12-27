@@ -30,14 +30,14 @@ export async function login(passphrase) {
     return res.json();
 }
 
-// Recover vault using recovery key — returns { ok, message?, error? }
+// A 401 is a rejected recovery key, not a passphrase validation error.
 export async function recoverVault(recoveryKey, newPassphrase) {
     const res = await fetch(`${API_BASE}/v1/dashboard/settings/ledger/recover`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ recovery_key: recoveryKey, new_passphrase: newPassphrase }),
     });
-    return res.json();
+    return { ...await res.json(), keyRejected: res.status === 401 };
 }
 
 export async function fetchMemories(params = {}) {

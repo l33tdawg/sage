@@ -9091,9 +9091,26 @@ function LoginScreen({ onSuccess, nextHint }) {
     const [recoverySuccess, setRecoverySuccess] = useState(false);
 
     const firstField = useRef(null);
+    const resetPassphrase = useRef(null);
+    const feedback = useRef(null);
     useLayoutEffect(() => {
         firstField.current?.focus();
     }, [showRecovery]);
+    useLayoutEffect(() => {
+        if (!error) return;
+        // Browsers differ on whether a disabled submit button keeps focus.
+        // Return to the editor, but don't move a caret already in a field.
+        const active = document.activeElement;
+        if (active === document.body || active?.matches('.login-btn')) {
+            const editor = showRecovery ? resetPassphrase : firstField;
+            editor.current?.focus({ preventScroll: true });
+        }
+        feedback.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+        // The user can move back to the recovery key before a reply arrives.
+        if (firstField.current === document.activeElement) {
+            firstField.current.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+    }, [error, showRecovery]);
     function switchForm(recovering) {
         setPassphrase('');
         setRecoveryKey('');
@@ -9142,6 +9159,7 @@ function LoginScreen({ onSuccess, nextHint }) {
                     setError('Enter your new passphrase to unlock CEREBRUM.');
                 }
             } else {
+                if (res.keyRejected) firstField.current?.focus({ preventScroll: true });
                 setError(res.error || 'Recovery failed — check your recovery key');
             }
         } catch (err) {
@@ -9172,12 +9190,12 @@ function LoginScreen({ onSuccess, nextHint }) {
                             style="resize: vertical; font-family: monospace; font-size: 0.85em;"
                             />
                         <label for="login-new">New passphrase · at least 8 characters</label>
-                        <input id="login-new" type="password" autocomplete="new-password"
+                        <input ref=${resetPassphrase} id="login-new" type="password" autocomplete="new-password"
                             class="login-input" readonly=${loading}
                             value=${newPassphrase}
                             onInput=${e => setNewPassphrase(e.target.value)}
                         />
-                        ${error && html`<div class="login-error" role="alert">${error}</div>`}
+                        ${error && html`<div ref=${feedback} class="login-error" role="alert">${error}</div>`}
                         <button type="submit" class="login-btn" disabled=${loading || !recoveryKey.trim() || !newPassphrase}>
                             ${loading ? 'Recovering...' : 'Reset Passphrase'}
                         </button>
@@ -9210,7 +9228,7 @@ function LoginScreen({ onSuccess, nextHint }) {
                         value=${passphrase}
                         onInput=${e => setPassphrase(e.target.value)}
                     />
-                    ${error && html`<div class="login-error" role="alert">${error}</div>`}
+                    ${error && html`<div ref=${feedback} class="login-error" role="alert">${error}</div>`}
                     <button type="submit" class="login-btn" disabled=${loading || !passphrase}>
                         ${loading ? 'Unlocking...' : 'Unlock'}
                     </button>

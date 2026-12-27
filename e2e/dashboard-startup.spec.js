@@ -1104,6 +1104,85 @@ test("narrow unlock and recovery forms keep keyboard focus and discard abandoned
   await expect(next).toHaveValue("");
 });
 
+async function openCompactVault(page) {
+  await page.setViewportSize({ width: 360, height: 260 });
+  await open(page, "", null, (r) => r.fulfill({ json: { auth_required: true, authenticated: false } }));
+}
+
+test("at 200% a failed unlock keeps the field, error and retry in view", async ({ page }) => {
+  await openCompactVault(page);
+  await page.route("**/auth/login", r => r.fulfill({
+    status: 401, json: { ok: false, error: "wrong passphrase" },
+  }));
+  const field = page.getByLabel("Vault passphrase");
+  const unlock = page.getByRole("button", { name: "Unlock", exact: true });
+  const error = page.getByRole("alert");
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await expect(unlock).toBeInViewport({ ratio: 1 });
+  await page.keyboard.type("fixture passphrase");
+  await page.keyboard.press("Enter");
+  await expect(error).toHaveText("wrong passphrase");
+  await expect(error).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await expect(unlock).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(unlock).toBeFocused();
+  const retry = page.waitForResponse("**/auth/login");
+  await page.keyboard.press("Enter");
+  await retry;
+  await expect(error).toHaveText("wrong passphrase");
+  await expect(field).toBeFocused();
+  await expect(error).toBeInViewport({ ratio: 1 });
+});
+
+test("at 200% vault recovery shows validation beside the focused new passphrase", async ({ page }) => {
+  await openCompactVault(page);
+  const key = page.getByLabel("Recovery key", { exact: true });
+  const next = page.getByLabel(/New passphrase/);
+  await expect(page.getByLabel("Vault passphrase")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(key).toBeFocused();
+  await page.keyboard.type("synthetic");
+  await page.keyboard.press("Tab");
+  await expect(next).toBeFocused();
+  await page.keyboard.type("short");
+  await page.keyboard.press("Enter");
+  const error = page.getByRole("alert");
+  await expect(error).toContainText("at least 8");
+  await expect(error).toBeInViewport({ ratio: 1 });
+  await expect(next).toBeFocused();
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Reset Passphrase" })).toBeInViewport({ ratio: 1 });
+});
+
+test("a delayed recovery error leaves the active key and alert visible at large text", async ({ page }) => {
+  await openCompactVault(page);
+  await page.addStyleTag({ content: "html { font-size: 20px }" });
+  const pending = Promise.withResolvers();
+  await page.route("**/settings/ledger/recover", r => pending.resolve(r));
+  await expect(page.getByLabel("Vault passphrase")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  const key = page.getByLabel("Recovery key", { exact: true });
+  await expect(key).toBeFocused();
+  await page.keyboard.type("synthetic");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("example passphrase");
+  await page.keyboard.press("Enter");
+  const request = await pending.promise;
+  await page.keyboard.press("Shift+Tab");
+  await expect(key).toBeFocused();
+  await request.fulfill({ status: 401, json: { error: "recovery key does not match this vault" } });
+  const error = page.getByRole("alert");
+  await expect(error).toContainText("does not match");
+  await expect(key).toBeFocused();
+  await expect(key).toBeInViewport({ ratio: 1 });
+  await expect(error).toBeInViewport({ ratio: 1 });
+});
+
 test("Home opens even if first-run status stalls", async ({ page }) => {
   const pending = Promise.withResolvers();
   await open(page, "", (route) => pending.resolve(route));
