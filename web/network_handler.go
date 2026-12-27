@@ -177,7 +177,10 @@ func (h *DashboardHandler) handleListAgents(agentStore store.AgentStore) http.Ha
 				}
 			}
 		}
-		writeJSONResp(w, http.StatusOK, map[string]any{"agents": agents})
+		writeJSONResp(w, http.StatusOK, map[string]any{
+			"agents":                 agents,
+			"key_rotation_supported": !h.appV23IsActive(),
+		})
 	}
 }
 

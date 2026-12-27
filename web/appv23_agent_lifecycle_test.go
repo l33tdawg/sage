@@ -401,6 +401,18 @@ func TestAppV23NonRootKeyRotationFailsClosedWithoutSQLMutation(t *testing.T) {
 	projected, err := sqlStore.GetAgent(context.Background(), fixture.agentID)
 	require.NoError(t, err)
 	assert.Equal(t, fixture.agentID, projected.AgentID)
+
+	listReq := appV23AccessRequest(t, http.MethodGet, "/v1/dashboard/network/agents", "", "", nil)
+	listReq = appV23AccessAs(listReq, fixture.rootID)
+	listRec := httptest.NewRecorder()
+	h.handleListAgents(sqlStore).ServeHTTP(listRec, listReq)
+	require.Equal(t, http.StatusOK, listRec.Code, listRec.Body.String())
+	var listResp struct {
+		KeyRotationSupported bool `json:"key_rotation_supported"`
+	}
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &listResp))
+	assert.False(t, listResp.KeyRotationSupported,
+		"app-v23 agent listing must advertise key_rotation_supported=false so CEREBRUM hides the retired Rotate Key modal")
 }
 
 func TestAppV23LegacyAgentPolicyRouteIsGoneButDisplayMetadataStaysLocal(t *testing.T) {

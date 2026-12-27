@@ -12395,6 +12395,7 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
     const toggleGroupCollapse = (groupId) => commitGroups({ ...groupModel, groups: groupModel.groups.map(g => g.id === groupId ? { ...g, collapsed: !g.collapsed } : g) });
     const dissolveGroup = (groupId) => commitGroups({ ...groupModel, groups: groupModel.groups.filter(g => g.id !== groupId) });
     const [showRemoveConfirm, setShowRemoveConfirm] = useState(null);
+    const [keyRotationSupported, setKeyRotationSupported] = useState(true);
     const [redeployStatus, setRedeployStatus] = useState(null);
     const [allDomains, setAllDomains] = useState([]);
     const recoveryAccessInitializedRef = useRef('');
@@ -12467,6 +12468,7 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
         try {
             const data = await fetchAgents();
             setAgents(data.agents || []);
+            setKeyRotationSupported(data.key_rotation_supported !== false);
         } catch (e) { console.error(e); }
         finally { setLoading(false); }
     }, []);
@@ -12857,7 +12859,15 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
         setRotating(true);
         try {
             const res = await rotateAgentKey(agent.agent_id);
-            if (res.error) { showToast(res.error, 'error'); setRotating(false); return; }
+            if (res.error) {
+                if (res.code === 'agent_key_rotation_requires_reenrollment') {
+                    setKeyRotationSupported(false);
+                    setShowRotateConfirm(null);
+                }
+                showToast(res.error, 'error');
+                setRotating(false);
+                return;
+            }
             if (res.new_agent_id) {
                 const downloaded = await downloadBundle(res.new_agent_id);
                 if (!downloaded) showToast('Rotation committed, but the recovery bundle could not be downloaded. Do not rotate again until it is secured.', 'warning', 10000);
@@ -13775,7 +13785,9 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
                                                     const ok = await downloadBundle(agent.agent_id);
                                                     if (!ok) showToast('No bundle available for this agent. Bundles are only created when agents are added via the wizard.', 'warning');
                                                 }}>Download Bundle</button>
-                                                <button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>
+                                                ${keyRotationSupported
+                                                    ? html`<button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>`
+                                                    : html`<button class="btn" onClick=${() => setShowWizard(true)} title="App-v23 agent identities are replaced via re-enrollment; manage domain access in Access Controls.">Replace via Add Agent</button>`}
                                                 ${isLastAdmin
                                                     ? html`<button class="btn btn-danger btn-disabled" disabled=${true} title="Cannot remove the last admin — network needs at least one admin">Remove</button>`
                                                     : html`<button class="btn btn-danger" onClick=${() => setShowRemoveConfirm(agent)}>Remove</button>`}
@@ -13896,7 +13908,7 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
                 onOpenChatGPT=${() => { setShowConnectTool(false); setShowChatGPTWizard(true); }}
                 onClose=${() => setShowConnectTool(false)} />`}
             ${showRemoveConfirm && html`<${RemoveConfirmModal} agent=${showRemoveConfirm} onConfirm=${() => handleRemove(showRemoveConfirm)} onCancel=${() => setShowRemoveConfirm(null)} />`}
-            ${showRotateConfirm && html`
+            ${showRotateConfirm && keyRotationSupported && html`
                 <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) setShowRotateConfirm(null); }}>
                     <div class="wizard-modal" style="max-width:440px;">
                         <div class="wizard-header"><h2>Rotate Agent Key</h2><${CloseButton} label="Close agent key rotation"

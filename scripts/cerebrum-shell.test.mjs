@@ -577,6 +577,18 @@ test('Agents has a separate exact-identity directory for federated agents', () =
     );
 });
 
+test('app-v23 agent overview hides retired Rotate Key modal when key_rotation_supported is false', () => {
+    const network = appSource.slice(appSource.indexOf('function NetworkPage('), appSource.indexOf('function AccessControlsPage('));
+    assert.match(network, /setKeyRotationSupported\(data\.key_rotation_supported !== false\)/,
+        'NetworkPage must honor key_rotation_supported from /v1/dashboard/network/agents');
+    assert.match(network, /res\.code === 'agent_key_rotation_requires_reenrollment'/,
+        'handleRotateKey must close and hide rotation if an older backend returns agent_key_rotation_requires_reenrollment');
+    assert.match(network, /Replace via Add Agent/,
+        'app-v23+ agent overview must guide operators to re-enrollment instead of a dead-end Rotate Key button');
+    assert.match(network, /\$\{showRotateConfirm && keyRotationSupported && html`/,
+        'legacy Rotate Agent Key modal must only render when key rotation is supported');
+});
+
 test('CEREBRUM Root is separate from agents and uses a two-stage one-time handover', () => {
     const access = appSource.slice(
         appSource.indexOf('function AppV23AccessControl()'),
