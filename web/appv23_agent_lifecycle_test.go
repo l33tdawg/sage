@@ -545,6 +545,18 @@ func TestAppV23MergeRejectsBeforeLocalMemoryMutation(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "memory_reassign_retired")
 	require.Nil(t, captured, "retired mutation must not reach consensus RPC")
 
+	unregReq := appV23AccessRequest(t, http.MethodGet, "/v1/dashboard/network/unregistered", "", "", nil)
+	unregReq = appV23AccessAs(unregReq, fixture.rootID)
+	unregRec := httptest.NewRecorder()
+	h.handleUnregisteredAgents(sqlStore).ServeHTTP(unregRec, unregReq)
+	require.Equal(t, http.StatusOK, unregRec.Code, unregRec.Body.String())
+	var unregResp struct {
+		ReassignSupported bool `json:"reassign_supported"`
+	}
+	require.NoError(t, json.Unmarshal(unregRec.Body.Bytes(), &unregResp))
+	assert.False(t, unregResp.ReassignSupported,
+		"app-v23 unregistered inventory must advertise reassign_supported=false so CEREBRUM does not offer the retired merge modal")
+
 	memoryAfter, err := sqlStore.GetMemory(context.Background(), "orphan-memory")
 	require.NoError(t, err)
 	assert.Equal(t, sourceID, memoryAfter.SubmittingAgent)

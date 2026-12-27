@@ -2314,3 +2314,17 @@ test('federation page leads with connections and folds exploration away', () => 
     assert.match(page, /Explore agents[\s\S]*FederationConnectome/,
         'the connectome lives in the collapsible exploration section');
 });
+
+test('unregistered historical authors hide retired merge modal when reassign_supported is false', () => {
+    const network = appSource.slice(appSource.indexOf('function NetworkPage('), appSource.indexOf('function AccessControlsPage('));
+    assert.match(network, /setUnregisteredReassignSupported\(data\.reassign_supported !== false\)/,
+        'NetworkPage must honor reassign_supported from /v1/dashboard/network/unregistered');
+    assert.match(network, /res\.code === 'memory_reassign_retired'/,
+        'handleMerge must fall back cleanly if an older backend returns memory_reassign_retired');
+    assert.match(network, /Historical authors \(unregistered IDs\)/,
+        'app-v23+ chains must label unregistered authors honestly instead of promising removable ownership transfer');
+    assert.match(network, /\$\{mergeTarget && unregisteredReassignSupported && html`/,
+        'Choose the new owner modal must only open when reassignment is supported');
+    assert.match(network, /window\.location\.hash = '\/search\?agent=' \+ encodeURIComponent\(u\.agent_id\)/,
+        'historical authors must link directly to their memories in Search');
+});

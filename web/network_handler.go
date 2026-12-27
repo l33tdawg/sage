@@ -1674,7 +1674,10 @@ func (h *DashboardHandler) handleUnregisteredAgents(agentStore store.AgentStore)
 			}
 		}
 
-		response := map[string]any{"unregistered": unregistered}
+		response := map[string]any{
+			"unregistered":       unregistered,
+			"reassign_supported": !h.appV23IsActive(),
+		}
 		if projection != nil {
 			response["projection"] = h.projectionResponseForRequest(r, projection)
 		}

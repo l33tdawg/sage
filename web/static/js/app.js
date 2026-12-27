@@ -12420,6 +12420,7 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
     const [rotating, setRotating] = useState(false);
     // Unregistered agents state
     const [unregistered, setUnregistered] = useState([]);
+    const [unregisteredReassignSupported, setUnregisteredReassignSupported] = useState(true);
     const [mergeTarget, setMergeTarget] = useState(null); // {source, target}
     const [merging, setMerging] = useState(false);
 
@@ -12492,6 +12493,7 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
         try {
             const data = await fetchUnregisteredAgents();
             setUnregistered(data.unregistered || []);
+            setUnregisteredReassignSupported(data.reassign_supported !== false);
         } catch (e) { console.error(e); }
     }, []);
 
@@ -12876,7 +12878,15 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
         setMerging(true);
         try {
             const res = await mergeAgent(sourceId, targetId);
-            if (res.error) { showToast(res.error, 'error'); setMerging(false); return; }
+            if (res.error) {
+                if (res.code === 'memory_reassign_retired') {
+                    setUnregisteredReassignSupported(false);
+                    setMergeTarget(null);
+                }
+                showToast(res.error, 'error');
+                setMerging(false);
+                return;
+            }
             showToast(res.message || 'Memories merged successfully.', 'success');
             setMergeTarget(null);
             loadAgents();
@@ -13816,27 +13826,38 @@ function NetworkPage({ sse, accessMode = false, navigateReview }) {
             ${unregistered.length > 0 && html`
                 <div class="unregistered-section">
                     <h3 style="color:var(--text-muted);font-size:14px;font-weight:500;margin-bottom:6px;display:flex;align-items:center;gap:8px;">
-                        <span style="color:var(--warning, #f5a623);">?</span> Leftover identities
+                        <span style="color:var(--warning, #f5a623);">?</span> ${unregisteredReassignSupported ? 'Leftover identities' : 'Historical authors (unregistered IDs)'}
                     </h3>
                     <p style="color:var(--text-dim);font-size:12px;margin:0 0 12px;max-width:760px;line-height:1.5;">
-                        These IDs wrote memories but were never registered as agents — usually old or per-project keys (e.g. a Claude Code session in another folder). They're harmless. To tidy up, hand their memories to one of your registered agents as the new owner. <strong style="color:var(--text-muted);">Nothing is deleted</strong> — the memories move over and the leftover ID disappears from this list.
+                        ${unregisteredReassignSupported
+                            ? html`These IDs wrote memories but were never registered as agents — usually old or per-project keys (e.g. a Claude Code session in another folder). They're harmless. To tidy up, hand their memories to one of your registered agents as the new owner. <strong style="color:var(--text-muted);">Nothing is deleted</strong> — the memories move over and the leftover ID disappears from this list.`
+                            : html`These IDs authored memories before registration or from older/per-project keys. <strong style="color:var(--text-muted);">Historical memory authorship is immutable</strong> on this chain — records stay attributed to their original signer, while access for active agents is managed through domain ownership and Access Controls.`}
                     </p>
                     <div class="unregistered-list">
                         ${unregistered.map(u => html`
                             <div class="unregistered-card" key=${u.agent_id}>
                                 <div class="unregistered-info">
-                                    <span class="mono" style="font-size:12px;color:var(--text-dim);">${u.short_id}</span>
-                                    <span style="font-size:12px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'} · no owner</span>
+                                    <span class="mono" style="font-size:12px;color:var(--text-dim);" title=${u.agent_id}>${u.short_id}</span>
+                                    <span style="font-size:12px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'} · ${unregisteredReassignSupported ? 'no owner' : 'historical author'}</span>
                                 </div>
-                                <button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
-                                    Give to an agent & remove →
-                                </button>
+                                ${unregisteredReassignSupported
+                                    ? html`<button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
+                                        Give to an agent & remove →
+                                    </button>`
+                                    : html`<div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/search?agent=' + encodeURIComponent(u.agent_id); }}>
+                                            View memories
+                                        </button>
+                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/access'; }}>
+                                            Access Controls →
+                                        </button>
+                                    </div>`}
                             </div>
                         `)}
                     </div>
                 </div>
             `}
-            ${mergeTarget && html`
+            ${mergeTarget && unregisteredReassignSupported && html`
                 <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) setMergeTarget(null); }}>
                     <div class="wizard-modal" style="max-width:480px;">
                         <div class="wizard-header">
