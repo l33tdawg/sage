@@ -1533,18 +1533,29 @@ test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90
   const expectedFn = wrapFn('expected_peer_ids');
   const summarizeFn = wrapFn('summarize_peer_mesh_round');
   const waitFn = wrapFn('wait_full_peer_mesh');
+  const ids = ['0', '1', '2', '3'].map(digit => digit.repeat(40));
 
-  function runSyntheticMesh(rpcCaseBody, callArgs) {
+  function runSyntheticMesh(rpcCaseBody, callArgs, logs = null) {
     const dir = mkdtempSync(join(tmpdir(), 'sage-mesh-diag-'));
     const rpcCountFile = join(dir, 'rpc-calls.txt');
     try {
+      // Never contact a Docker daemon, including on diagnostic errors.
+      writeFileSync(join(dir, 'docker'), [
+        '#!/bin/sh',
+        'echo "$*" >> "$MESH_FIXTURE/log-calls"',
+        logs === null ? 'exit 17' : 'cat "$MESH_FIXTURE/logs"',
+      ].join('\n'), { mode: 0o755 });
+      if (logs !== null) writeFileSync(join(dir, 'logs'), logs);
       const script = [
         '#!/usr/bin/env bash',
         'set -euo pipefail',
         'PERSISTENT_PEER_MAX_DIAL_PERIOD=5s',
         `FULL_MESH_RECOVERY_TIMEOUT=${timeoutMatch[1]}`,
         'RPC_PORTS=(37657 37757 37857 37957)',
-        'NODE_IDS=(node0 node1 node2 node3)',
+        `NODE_IDS=(${ids.join(' ')})`,
+        'mesh_trace_since=2026-11-03T13:09:33Z',
+        'mesh_gate_open=2026-11-03T13:09:55Z',
+        'COMPOSE=(docker compose -p mesh-fixture)',
         // Unsetting Bash's special clock makes SECONDS an ordinary variable.
         // A slow runner must not change the number or timestamps of simulated rounds.
         'unset SECONDS',
@@ -1555,7 +1566,7 @@ test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90
         '  local port=$1',
         `  echo 1 >> "${rpcCountFile}"`,
         '  local round=$((SECONDS + 1))',
-        rpcCaseBody,
+        rpcCaseBody.replace(/node([0-3])/g, (_, index) => ids[index]),
         '}',
         expectedFn,
         summarizeFn,
@@ -1564,15 +1575,25 @@ test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90
       ].join('\n');
       const scriptPath = join(dir, 'run.sh');
       writeFileSync(scriptPath, script, 'utf8');
-      const result = spawnSync('bash', [scriptPath], { encoding: 'utf8' });
+      const result = spawnSync('bash', [scriptPath], {
+        cwd: new URL('..', import.meta.url),
+        encoding: 'utf8',
+        env: { ...process.env, PATH: dir + ':' + process.env.PATH, MESH_FIXTURE: dir },
+      });
+      const logCalls = readdirSync(dir).includes('log-calls')
+        ? readFileSync(join(dir, 'log-calls'), 'utf8') : '';
       const rpcCalls = readFileSync(rpcCountFile, 'utf8').trim().split('\n').filter(Boolean).length;
-      return { ...result, rpcCalls };
+      return { ...result, rpcCalls, logCalls };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   }
 
   // 1. Missing 0<->1 edge across the full unchanged 90s / 2-round gate.
+  const event = (node, second, message, fields) =>
+    `cometbft${node}-1  | 2026-11-03T13:09:${second}.000Z I[2026-11-03|13:09:${second}.000] ${message}    module=p2p ${fields}`;
+  const target = `addr=${ids[1]}@127.0.0.1:26656`;
+  const retry = 'Error reconnecting to peer. Trying again';
   const missing01 = runSyntheticMesh(
     `  case "\${port}" in
     37657) echo "node2,node3" ;;
@@ -1581,9 +1602,27 @@ test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90
     37957) echo "node0,node1,node2" ;;
   esac`,
     '"${FULL_MESH_RECOVERY_TIMEOUT}" 2',
+    [
+      event(1, 35, 'Stopping peer for error', `peer="Peer{MConn{loopback} ${ids[0]} in}"`),
+      event(0, 36, 'Reconnecting to peer', target),
+      ...[37, 38, 39].map((s, i) => event(0, s, retry, `tries=${i} err="private detail" ${target}`)),
+      event(0, 40, 'Failed to reconnect to peer. Beginning exponential backoff', target),
+      ...[41, 42, 43].map((s, i) => event(0, s, retry, `tries=${i + 1} ${target}`)),
+      event(2, 44, 'Reconnecting to peer', 'addr=unrecognized@127.0.0.1:26656'),
+      'cometbft2-1  | 2026-11-03T13:11:18.000Z unrelated consensus log\n'.repeat(4095),
+    ].join('\n'),
   );
   assert.equal(missing01.status, 1, 'persistent missing 0<->1 edge must fail the 90s two-round gate');
   assert.equal(missing01.rpcCalls, 90 * 4, 'diagnostics must not introduce any extra RPC traffic');
+  assert.equal(missing01.logCalls,
+    'compose -p mesh-fixture logs --no-color --timestamps --since=2026-11-03T13:09:33Z --tail=4096 cometbft0 cometbft1 cometbft2 cometbft3\n');
+  assert.match(missing01.stderr, /mesh switch trace: edges=2 unmatched=1/);
+  assert.match(missing01.stderr, /mesh log node=2 lines=4096 first=2026-11-03T13:09:44.000Z .*at_limit=1/);
+  assert.match(missing01.stderr, /mesh log node=3 lines=0 first=none last=none at_limit=0/);
+  assert.match(missing01.stderr, /mesh switch 1->0 disconnect=1/);
+  assert.match(missing01.stderr, /mesh switch 0->1 disconnect=0 start=1 retry=6 backoff=1 gave_up=0 omitted=3/);
+  assert.match(missing01.stderr, /13:09:40\.000Z\/backoff .*13:09:43\.000Z\/retry:3/);
+  assert.doesNotMatch(missing01.stderr, /127\.0\.0\.1|private detail|unrelated consensus log/);
   assert.match(
     missing01.stderr,
     /ERROR: full peer mesh did not remain exact for 2 consecutive rounds within 90s/,
@@ -1645,6 +1684,7 @@ test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90
   );
   assert.equal(mixed.status, 1, 'non-consecutive exact rounds must not satisfy the two-round gate');
   assert.equal(mixed.rpcCalls, 6 * 4);
+  assert.match(mixed.stderr, /mesh switch trace unavailable: CalledProcessError/);
   assert.match(
     mixed.stderr,
     /ERROR: full peer mesh round summary: total_rounds=6 exact_rounds=2 max_consecutive=1 rpc_error_rounds=2 mismatch_rounds=3 retained=6 omitted=0 limit=16/,
@@ -1686,6 +1726,7 @@ test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90
     /all four RPCs reported the exact full peer mesh for 2 consecutive rounds/,
   );
   assert.equal(recovered.stderr, '');
+  assert.equal(recovered.logCalls, '', 'a passing gate must not collect diagnostic logs');
 });
 
 test('App-v26 fixtures bound persistent-peer retries below their recovery assertions', () => {

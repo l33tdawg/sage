@@ -1215,6 +1215,10 @@ wait_full_peer_mesh() {
       echo "ERROR: full peer mesh ${line}" >&2
     done
   fi
+  # Collect only on failure, outside the timing gate. The generic log tail
+  # can lose the initial disconnect and any backoff transition.
+  python3 deploy/scripts/v11.9-mesh-events.py "${mesh_trace_since}" "${mesh_gate_open}" \
+    "${NODE_IDS[@]}" "${COMPOSE[@]}" >&2 || echo "ERROR: mesh switch trace incomplete" >&2
   for service in cometbft0 cometbft1 cometbft2 cometbft3; do
     id=$(service_container "${service}" 2>/dev/null || true)
     echo "ERROR: ${service} firewall diagnostics:" >&2
@@ -1869,6 +1873,7 @@ echo "proved removed node2's restarted key is rejected by consensus as a governa
 
 echo "--- fault 1: isolate lower-power validator1; node0+updated-node3 retain strict >2/3 ---"
 before_one_partition=$(rpc_height "${RPC_PORTS[0]}")
+mesh_trace_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 install_partition_firewall cometbft0 "${COMET_IPS[1]}"
 install_partition_firewall cometbft1 "${COMET_IPS[0]}" "${COMET_IPS[2]}" "${COMET_IPS[3]}"
 install_partition_firewall cometbft2 "${COMET_IPS[1]}"
@@ -1898,6 +1903,7 @@ for service in cometbft0 cometbft1 cometbft2 cometbft3; do
 done
 assert_matched_apphash "post-one-validator partition" 180
 wait_all_app_version 23 180
+mesh_gate_open=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 wait_full_peer_mesh "${FULL_MESH_RECOVERY_TIMEOUT}" 2
 echo "proved the full peer mesh recovered before the next partition"
 
