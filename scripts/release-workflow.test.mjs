@@ -1518,6 +1518,29 @@ test('the real-Comet fixture proves full mesh recovery before the 2+2 split', ()
   );
 });
 
+test('one pre-fault snapshot separates an existing gap from a later recovery failure', () => {
+  const firstFault = v119Chaos.indexOf('--- fault 1: isolate');
+  const baseline = v119Chaos.indexOf('\nrecord_peer_mesh_baseline ||', firstFault);
+  assert.ok(firstFault >= 0 && baseline > firstFault &&
+    baseline < v119Chaos.indexOf('\ninstall_partition_firewall ', firstFault));
+  const helpers = ['expected_peer_ids', 'summarize_peer_mesh_round', 'record_peer_mesh_baseline']
+    .map(name => `${name}() {\n${shellFunction(v119Chaos, name)}\n}`);
+  const code = [
+    'set -euo pipefail', ...helpers,
+    'NODE_IDS=(a b c d)', 'RPC_PORTS=(0 1 2 3)', 'exec 3>&1',
+    'rpc_peer_ids() { echo "sample $1" >&3; [ "${rows[$1]}" != failed ] || return 1; echo "${rows[$1]}"; }',
+    'rows=(b,c,d a,c,d a,b,d a,b,c)', 'record_peer_mesh_baseline',
+    'rows=(c,d c,d a,b,d a,b,c)', 'record_peer_mesh_baseline',
+    'rows=(failed a,c,d a,b,d a,b,c)', 'record_peer_mesh_baseline',
+  ].join('\n');
+  const result = spawnSync('bash', ['-c', code], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.match(/^sample \d$/gm), Array(3).fill(['sample 0', 'sample 1', 'sample 2', 'sample 3']).flat());
+  assert.match(result.stdout, /status=exact .*missing_pairs=none/);
+  assert.match(result.stdout, /status=mismatch .*missing_pairs=0<->1/);
+  assert.match(result.stdout, /status=rpc_error .*rpc_err=0 .*missing_pairs=none/);
+});
+
 test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90s two-round gate synthetically', () => {
   const syntax = spawnSync('bash', ['-n', 'deploy/scripts/run-v11.9-chaos.sh'], {
     cwd: new URL('..', import.meta.url),
@@ -1619,7 +1642,7 @@ test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90
   assert.match(missing01.stderr, /mesh switch trace: edges=2 unmatched=1/);
   assert.match(missing01.stderr, /mesh log node=2 lines=4096 first=2026-11-03T13:09:44.000Z .*at_limit=1/);
   assert.match(missing01.stderr, /mesh log node=3 lines=0 first=none last=none at_limit=0/);
-  assert.match(missing01.stderr, /mesh switch 1->0 disconnect=1/);
+  assert.match(missing01.stderr, /mesh switch 1->0 disconnect=1 .*\/disconnect:in/);
   assert.match(missing01.stderr, /mesh switch 0->1 disconnect=0 start=1 retry=6 backoff=1 gave_up=0 omitted=3/);
   assert.match(missing01.stderr, /13:09:40\.000Z\/backoff .*13:09:43\.000Z\/retry:3/);
   assert.doesNotMatch(missing01.stderr, /127\.0\.0\.1|private detail|unrelated consensus log/);

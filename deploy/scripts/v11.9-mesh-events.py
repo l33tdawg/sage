@@ -47,8 +47,10 @@ def summarize(lines, nodes):
             continue
         peer_id = values.get("addr", "").partition("@")[0]
         if event == "disconnect":
-            peer = re.search(r" ([0-9a-f]{40}) (?:in|out)\}$", values.get("peer", ""))
+            peer = re.search(r" ([0-9a-f]{40}) (in|out)\}$", values.get("peer", ""))
             peer_id = peer[1] if peer else ""
+            if peer:
+                event += ":" + peer[2]
         if peer_id not in nodes or nodes.index(peer_id) == int(source):
             unmatched += 1
             continue

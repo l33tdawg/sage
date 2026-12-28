@@ -1134,6 +1134,24 @@ summarize_peer_mesh_round() {
   ROUND_SUMMARY="round=${round_num} elapsed=${elapsed_s}s status=${status} consecutive=${consecutive} rpc_err=${rpc_err:-none} mismatch=${mismatch:-none} missing_pairs=${missing_pairs:-none} extra=${extra_nodes:-none}"
 }
 
+# A gap during isolation says nothing about whether that edge existed before
+# the fault. Take one observation per node without waiting for convergence.
+record_peer_mesh_baseline() {
+  local i ids
+  local samples=() expected=() others=()
+  local ROUND_SUMMARY="" ROUND_HAS_RPC_ERROR=0 ROUND_HAS_MISMATCH=0
+  for i in 0 1 2 3; do
+    others=("${NODE_IDS[@]}")
+    unset "others[${i}]"
+    ids=$(expected_peer_ids "${others[@]}") || return 1
+    expected+=("${ids}")
+    ids=$(rpc_peer_ids "${RPC_PORTS[${i}]}" 2>/dev/null) || ids=ERROR
+    samples+=("${ids}")
+  done
+  summarize_peer_mesh_round 0 0 0 "${samples[@]}" "${expected[@]}"
+  echo "pre-fault peer mesh: status=${ROUND_SUMMARY#* status=}"
+}
+
 wait_full_peer_mesh() {
   local timeout=${1:-90}
   local required_rounds=${2:-2}
@@ -1872,8 +1890,9 @@ assert_abci_validator_state "post-rejected-removed-vote ABCI state" "${REMOVED_S
 echo "proved removed node2's restarted key is rejected by consensus as a governance voter"
 
 echo "--- fault 1: isolate lower-power validator1; node0+updated-node3 retain strict >2/3 ---"
-before_one_partition=$(rpc_height "${RPC_PORTS[0]}")
 mesh_trace_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+record_peer_mesh_baseline || echo "pre-fault peer mesh: unavailable" >&2
+before_one_partition=$(rpc_height "${RPC_PORTS[0]}")
 install_partition_firewall cometbft0 "${COMET_IPS[1]}"
 install_partition_firewall cometbft1 "${COMET_IPS[0]}" "${COMET_IPS[2]}" "${COMET_IPS[3]}"
 install_partition_firewall cometbft2 "${COMET_IPS[1]}"
