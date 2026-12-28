@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 
 // Serve only local dashboard assets and synthetic API responses. Never call
 // the installed node, release service, updater or restart endpoint.
+const releasePage = "https://github.com/l33tdawg/sage/releases/tag/v12.0.0";
 async function updateFixture(page, release = {}, held = {}) {
   const info = release.error ? release : {
     current_version: "12.0.0-beta.17",
@@ -9,7 +10,7 @@ async function updateFixture(page, release = {}, held = {}) {
     update_available: true,
     in_app_update_supported: true,
     in_app_restart_supported: true,
-    release_url: "https://releases.test/v12",
+    release_url: releasePage,
     download_url: "https://releases.test/package.dmg",
     checksum: "a".repeat(64),
     ...release,
@@ -268,8 +269,23 @@ for (const [reason, release] of [
     await page.getByRole("button", { name: "View update", exact: true }).click();
     const panel = page.locator(".update-section");
     await expect(panel.locator(".warning-banner")).toBeVisible();
-    await expect(panel.getByRole("link", { name: "Open release page" })).toHaveAttribute("href", "https://releases.test/v12");
+    const link = panel.getByRole("link", { name: "Open release page" });
+    await expect(link).toHaveAttribute("href", releasePage);
+    await expect(link).toHaveAttribute("rel", /noreferrer/);
     await expect(panel.getByRole("button", { name: "Update Now" })).toHaveCount(0);
     expect(fixture.posts).toEqual([]);
   });
 }
+
+test("manual upgrade guidance stays available without an official release link", async ({ page }) => {
+  const fixture = await updateFixture(page, {
+    in_app_update_supported: false,
+    release_url: "https://releases.test/v12",
+  });
+  await page.getByRole("button", { name: "View update", exact: true }).click();
+  const panel = page.locator(".update-section");
+  await expect(panel.locator(".warning-banner")).toBeVisible();
+  await expect(panel.getByRole("link", { name: /Open release page|Download signed installer|Release notes/ })).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Update Now" })).toHaveCount(0);
+  expect(fixture.posts).toEqual([]);
+});

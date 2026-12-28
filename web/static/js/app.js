@@ -8714,9 +8714,15 @@ function ChainActivityLog({ sse }) {
             setExpandedEvent(null);
         }
 
-        let connectedOnce = false;
         const unsubs = [
-            sse.on('remember', (data) => addEvent('remember', data)),
+            // Older daemons also sent a preview and body. Retain only the
+            // metadata needed for the activity row and its keyboard details.
+            sse.on('remember', (event) => addEvent('remember', {
+                memory_id: event?.memory_id,
+                domain: event?.domain,
+                memory_type: event?.data?.memory_type,
+                confidence: event?.data?.confidence,
+            })),
             sse.on('recall', (data) => addEvent('recall', data)),
             sse.on('forget', (data) => {
                 dropRemembered(data?.memory_id);
@@ -8739,10 +8745,7 @@ function ChainActivityLog({ sse }) {
             sse.on('connection', (data) => {
                 // Track connection state internally but don't show in chain activity;
                 // clear buffered activity on disconnect so stale events do not linger.
-                if (data.connected) {
-                    connectedOnce = true;
-                } else {
-                    connectedOnce = false;
+                if (!data.connected) {
                     setEvents([]);
                     setExpandedEvent(null);
                 }
@@ -8815,7 +8818,8 @@ function ChainActivityLog({ sse }) {
                         // events are metadata-only by design — memory reads and writes are
                         // authorization-scoped per caller, while this stream is a global fan-out,
                         // so plaintext memory bodies must never be published or rendered here.
-                        const hasDetail = Boolean(accessDetail);
+                        const stored = ev.type === 'remember' && ev.data?.memory_id ? ev.data : null;
+                        const hasDetail = Boolean(accessDetail || stored);
                         return html`
                             <div class="chain-event ${isExpanded ? 'expanded' : ''}" key=${ev.id}
                                  onClick=${() => hasDetail && setExpandedEvent(isExpanded ? null : ev.id)}>
@@ -8832,6 +8836,13 @@ function ChainActivityLog({ sse }) {
                                 ${hasDetail ? html`<button tabIndex="0" type="button" class="chain-event-chevron ${isExpanded ? 'open' : ''}"
                                     aria-label=${`Details for ${eventLabel(ev)} at ${formatTs(ev.timestamp)}`}
                                     aria-expanded=${isExpanded} style="color:inherit;background:none;border:none;cursor:pointer">▸</button>` : ''}
+                                ${isExpanded && stored ? html`
+                                    <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
+                                        <div>Memory ID: <code>${stored.memory_id}</code></div>
+                                        ${stored.memory_type ? html`<div>Type: ${stored.memory_type}</div>` : ''}
+                                        ${Number.isFinite(stored.confidence) ? html`<div>Confidence: ${stored.confidence}</div>` : ''}
+                                    </div>
+                                ` : ''}
                                 ${isExpanded && accessDetail ? html`
                                     <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
                                         ${accessDetail.agent_name ? html`<div>Agent: <strong>${accessDetail.agent_name}</strong></div>` : ''}

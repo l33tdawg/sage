@@ -779,6 +779,8 @@ mod tests {
         let socket = run.join("shell-control.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // If a client cannot connect, don't block the test runner in join().
+        listener.set_nonblocking(true).unwrap();
         let server = thread::spawn(move || {
             let reply = format!(
                 r#"{{"control_protocol":1,"daemon_version":"{}","api_schema":1,"min_shell_protocol":1,"max_shell_protocol":1,"instance_generation":"{}","state":"starting"}}"#,
@@ -786,7 +788,24 @@ mod tests {
                 "A".repeat(43)
             );
             for delay in [600, 5] {
-                let (mut socket, _) = listener.accept().unwrap();
+                let until = std::time::Instant::now() + Duration::from_secs(5);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                std::time::Instant::now() < until,
+                                "no test client connected"
+                            );
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(e) => panic!("accepting test client: {e}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut size = [0; 4];
                 Read::read_exact(&mut socket, &mut size).unwrap();
                 let mut request = vec![0; u32::from_be_bytes(size) as usize];

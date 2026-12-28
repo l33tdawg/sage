@@ -427,9 +427,9 @@ async function homeImport(page, progressID = "this-file") {
     import_id: "one-use", ...(progressID && { progress_id: progressID }),
     source: "markdown", total: 1, previews: [{ domain: "work", content: "Example" }],
   } }));
-  const emit = (name, data) => page.evaluate(({ name, data }) => {
-    window.stream.dispatchEvent(new MessageEvent(name, { data: JSON.stringify({ type: name, data }) }));
-  }, { name, data });
+  const emit = (name, data, fields = {}) => page.evaluate(({ name, data, fields }) => {
+    window.stream.dispatchEvent(new MessageEvent(name, { data: JSON.stringify({ ...fields, type: name, data }) }));
+  }, { name, data, fields });
   const button = name => page.getByRole("button", { name, exact: true });
   const scan = async (filename = "notes.md") => {
     const chooser = page.waitForEvent("filechooser");
@@ -765,17 +765,26 @@ test("Home import keeps the reviewed file through busy drops and HTTP failures",
 
 test("Chain Activity opens and closes stored memory details by keyboard", async ({ page }) => {
   const { emit } = await homeImport(page);
-  await emit("remember", { full_content: "Complete event text" });
+  const memory_id = "new-memory-01-short-identifier";
+  await emit("remember", {
+    memory_type: "fact", confidence: 0, full_content: "Complete event text",
+  }, { memory_id, domain: "work", content: "Legacy preview" });
   await page.locator(".chain-activity-toggle").press("Enter");
   await page.keyboard.press("Tab");
   const details = page.getByRole("button", { name: /^Details for Memory Stored/ });
   await expect(details).toBeFocused();
   await page.keyboard.press("Space");
   await expect(details).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByText("Complete event text")).toBeVisible();
+  const expanded = page.locator(".chain-event-expand");
+  await expect(expanded).toContainText(memory_id);
+  await expect(expanded).toContainText("Type: fact");
+  await expect(expanded).toContainText("Confidence: 0");
+  await expect(page.locator(".chain-event")).not.toContainText(/Complete event text|Legacy preview/);
   await page.keyboard.press("Enter");
   await expect(details).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByText("Complete event text")).toHaveCount(0);
+  await expect(expanded).toHaveCount(0);
+  await emit("forget", {}, { memory_id });
+  await expect(details).toHaveCount(0);
 });
 
 // The navigation element stays in the DOM while a parent makes it inert.

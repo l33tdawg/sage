@@ -5,6 +5,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
     testDir: './e2e',
     testMatch: [
+        '**/agent-continuity.spec.js',
         '**/dashboard-startup.spec.js',
         '**/update-install.spec.js',
         '**/memory-explorer.spec.js',
