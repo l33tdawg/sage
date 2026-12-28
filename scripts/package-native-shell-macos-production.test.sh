@@ -165,6 +165,18 @@ case " $* " in
     esac
     echo "Identifier=${identifier}"
     echo "TeamIdentifier=2N7GKZ8D8Z"
+    if [ "${SAGE_TEST_OMIT_RUNTIME_FLAG:-0}" != "1" ]; then
+      echo "CodeDirectory v=20500 size=100 flags=0x10000(runtime) hashes=1+2 location=embedded"
+    else
+      echo "CodeDirectory v=20500 size=100 flags=0x0(none) hashes=1+2 location=embedded"
+    fi
+    ;;
+  *" -d --entitlements - --xml "*)
+    if [ "${SAGE_TEST_DISALLOWED_ENTITLEMENT:-0}" = "1" ]; then
+      printf '<?xml version="1.0" encoding="UTF-8"?><plist><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>\n'
+    else
+      printf '<?xml version="1.0" encoding="UTF-8"?><plist><dict></dict></plist>\n'
+    fi
     ;;
 esac
 SH
@@ -404,5 +416,19 @@ if run_package x86_64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
 fi
 grep -Fq 'usage: ' "${FIXTURE}/x86.stderr"
 test ! -e "${OUTPUT_ROOT}/v12.0.0-rc.1/x86_64"
+
+if SAGE_TEST_OMIT_RUNTIME_FLAG=1 run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
+  >"${FIXTURE}/no-runtime.stdout" 2>"${FIXTURE}/no-runtime.stderr"; then
+  echo "production packager accepted a binary without Hardened Runtime" >&2
+  exit 1
+fi
+grep -Fq 'Hardened Runtime flag missing' "${FIXTURE}/no-runtime.stderr"
+
+if SAGE_TEST_DISALLOWED_ENTITLEMENT=1 run_package aarch64-apple-darwin "${TEMPLATE_DAEMON}" "${TEMPLATE_SHELL}" \
+  >"${FIXTURE}/bad-entitlement.stdout" 2>"${FIXTURE}/bad-entitlement.stderr"; then
+  echo "production packager accepted a disallowed entitlement" >&2
+  exit 1
+fi
+grep -Fq 'disallowed debug or code-signing relaxation entitlement' "${FIXTURE}/bad-entitlement.stderr"
 
 echo "native-shell production macOS packaging tests passed"

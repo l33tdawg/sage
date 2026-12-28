@@ -20,7 +20,13 @@ Only these source files differ from that archive:
   and guard `/v1/dashboard/export` response policy handling.
 - `src/wkwebview/class/wry_web_view_ui_delegate.rs`: return `None` instead of
   panicking across FFI when `request.URL`, `absoluteString`, `webview.window`,
-  or `current_window.screen` is nil in `create_web_view_for_navigation_action`.
+  or `current_window.screen` is nil in `create_web_view_for_navigation_action`;
+  and restrict `request_media_capture_permission` to prompt only for
+  `WKMediaCaptureType::Camera` on loopback `http` origins (`127.0.0.1`,
+  `localhost`, `::1`, `[::1]`) while denying microphone and remote origins.
+- `src/wkwebview/download.rs` and `src/wkwebview/class/wry_download_delegate.rs`:
+  route verified `/v1/dashboard/export` backup downloads through the macOS
+  WebKit download delegate with native Save panel destination handling.
 
 These guards backport the nullable-URL changes from the official Wry PR
 [tauri-apps/wry#1857](https://github.com/tauri-apps/wry/pull/1857), commit

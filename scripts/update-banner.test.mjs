@@ -14,6 +14,9 @@ test('safeUpdateReleaseUrl accepts only trusted HTTPS GitHub/Pages release URLs'
     );
     assert.equal(safeUpdateReleaseUrl('javascript:alert(1)'), '');
     assert.equal(safeUpdateReleaseUrl('https://evil.example/l33tdawg/sage/releases/tag/v12.0.0'), '');
+    assert.equal(safeUpdateReleaseUrl('https://github.com/other/repo/releases/tag/v12.0.0'), '');
+    assert.equal(safeUpdateReleaseUrl('https://github.com:8443/l33tdawg/sage/releases/tag/v12.0.0'), '');
+    assert.equal(safeUpdateReleaseUrl('https://github.com/l33tdawg/sage/releases/../../other/repo'), '');
     assert.equal(safeUpdateReleaseUrl('https://user@github.com/l33tdawg/sage/releases/tag/v12.0.0'), '');
 });
 
@@ -39,11 +42,21 @@ test('update banner offers one-click install when the signed artifact is ready',
         latest_version: '11.8.0',
         update_available: true,
         in_app_update_supported: true,
-        download_url: 'https://example.com/SAGE.dmg',
+        download_url: 'https://github.com/l33tdawg/sage/releases/download/v11.8.0/SAGE.dmg',
         checksum: 'abc123',
     });
     assert.equal(banner.banner_action, 'Download & Install');
     assert.equal(banner.banner_can_install, true);
+
+    const untrusted = buildUpdateBanner({
+        latest_version: '11.8.0',
+        update_available: true,
+        in_app_update_supported: true,
+        download_url: 'https://evil.example/SAGE.dmg',
+        checksum: 'abc123',
+    });
+    assert.equal(untrusted.banner_can_install, false);
+    assert.equal(untrusted.download_url, '');
 });
 
 test('dismissal lasts for that release and a newer release appears again', () => {

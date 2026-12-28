@@ -123,9 +123,12 @@ for name in ${ARTIFACTS}; do
   path=${SOURCE_DIR}/${name}
   [ -f "${path}" ] && [ ! -L "${path}" ] || die "missing or non-regular pack artifact: ${name}"
 done
-for path in "${SOURCE_DIR}"/*; do
-  [ -e "${path}" ] || continue
+for path in "${SOURCE_DIR}"/* "${SOURCE_DIR}"/.*; do
   base=$(basename "${path}")
+  if [ "${base}" = "." ] || [ "${base}" = ".." ]; then
+    continue
+  fi
+  [ -e "${path}" ] || [ -L "${path}" ] || continue
   case " ${ARTIFACTS} " in
     *" ${base} "*) ;;
     *) die "unexpected file in source pack: ${base}" ;;

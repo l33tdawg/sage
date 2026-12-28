@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -369,4 +370,17 @@ func TestDiskBinaryMaxSupportedAppVersion(t *testing.T) {
 		_, err := DiskBinaryMaxSupportedAppVersion(context.Background(), path)
 		require.ErrorContains(t, err, "invalid app-version ceiling")
 	})
+}
+
+func TestSanitizedUpdaterEnv(t *testing.T) {
+	t.Setenv("SAGE_PASSPHRASE", "secret")
+	t.Setenv("sage_token", "secret-lower")
+	t.Setenv("DYLD_INSERT_LIBRARIES", "/tmp/evil.dylib")
+	t.Setenv("LD_PRELOAD", "/tmp/evil.so")
+	for _, kv := range sanitizedUpdaterEnv() {
+		upper := strings.ToUpper(kv)
+		assert.False(t, strings.HasPrefix(upper, "SAGE_"), "unexpected SAGE_* var: %s", kv)
+		assert.False(t, strings.HasPrefix(upper, "DYLD_"), "unexpected DYLD_* var: %s", kv)
+		assert.False(t, strings.HasPrefix(upper, "LD_"), "unexpected LD_* var: %s", kv)
+	}
 }

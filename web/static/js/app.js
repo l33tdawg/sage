@@ -1264,9 +1264,11 @@ function MriView({ sse }) {
         };
         const unsubAccess = sse?.on('access', reset);
         const unsubRecovery = sse?.on('recovery', reset);
+        const unsubForget = sse?.on('forget', reset);
         return () => {
             unsubAccess?.();
             unsubRecovery?.();
+            unsubForget?.();
         };
     }, [sse]);
     useEffect(() => {
@@ -5060,7 +5062,7 @@ function SynapticLedger() {
                     <button class="btn btn-primary" onClick=${handleEnable} disabled=${busy || !passphrase}>
                         ${busy ? 'Encrypting...' : 'Enable Encryption'}
                     </button>
-                    <button class="btn" onClick=${() => { setView('status'); setError(null); }}>Cancel</button>
+                    <button class="btn" onClick=${() => { setView('status'); setError(null); setPassphrase(''); setConfirmPassphrase(''); }}>Cancel</button>
                 </div>
             </div>
         `;
@@ -5095,7 +5097,7 @@ function SynapticLedger() {
                     <button class="btn btn-primary" onClick=${handleChangePassphrase} disabled=${busy || !oldPassphrase || !newPassphrase}>
                         ${busy ? 'Changing...' : 'Change Passphrase'}
                     </button>
-                    <button class="btn" onClick=${() => { setView('status'); setError(null); }}>Cancel</button>
+                    <button class="btn" onClick=${() => { setView('status'); setError(null); setOldPassphrase(''); setNewPassphrase(''); }}>Cancel</button>
                 </div>
             </div>
         `;
@@ -5155,7 +5157,7 @@ function SynapticLedger() {
                     <button class="btn btn-danger" onClick=${handleDisable} disabled=${busy || !passphrase}>
                         ${busy ? 'Disabling...' : 'Disable Encryption'}
                     </button>
-                    <button class="btn" onClick=${() => { setView('status'); setError(null); }}>Cancel</button>
+                    <button class="btn" onClick=${() => { setView('status'); setError(null); setPassphrase(''); }}>Cancel</button>
                 </div>
             </div>
         `;
@@ -6274,7 +6276,7 @@ function UnreadableMemoriesPanel({ status, onChange, onBusy }) {
                 <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">Recover re-reads them with an old recovery key and keeps everything (agent, dates, links). Deprecate just hides them — reversible, but the content stays unreadable.</div>
             ` : html`
                 <div style="margin-bottom:6px;">Paste an <strong>old recovery key</strong> from a previous vault. SAGE re-reads every memory it can decrypt, re-encrypts them with your current key, and re-embeds them. One key at a time.</div>
-                <textarea class="wizard-input" style="width:100%;font-family:monospace;font-size:11px;min-height:52px;" placeholder="base64 recovery key" value=${recoveryKey} disabled=${busy} onInput=${e => { setRecoveryKey(e.target.value); setPreview(null); }}></textarea>
+                <input type="password" class="wizard-input" style="width:100%;font-family:monospace;font-size:11px;" autocomplete="off" spellcheck="false" aria-label="Old recovery key" placeholder="base64 recovery key" value=${recoveryKey} disabled=${busy} onInput=${e => { setRecoveryKey(e.target.value); setPreview(null); }} />
                 ${preview && html`<div style="font-size:12px;color:var(--accent);margin:6px 0;">This key can recover <strong>${preview.decryptable}</strong> of ${unreadable}.</div>`}
                 <div style="display:flex;gap:8px;margin-top:6px;">
                     ${!preview
@@ -8120,10 +8122,10 @@ function SettingsPage({ onRunSetup, requestedTab }) {
                         <div class="settings-row"><span class="label">Full Name</span><span class="value">(Sovereign) Agent Governed Experience</span></div>
                         <div class="settings-row"><span class="label">Author</span><span class="value">Dhillon Andrew Kannabhiran</span></div>
                         <div class="settings-row"><span class="label">License</span><span class="value">Apache 2.0</span></div>
-                        <div class="settings-row"><span class="label">GitHub</span><span class="value"><a href="https://github.com/l33tdawg/sage" target="_blank" style="color:var(--accent)">l33tdawg/sage</a></span></div>
-                        <div class="settings-row"><span class="label">Website</span><span class="value"><a href="https://l33tdawg.github.io/sage/" target="_blank" style="color:var(--accent)">l33tdawg.github.io/sage</a></span></div>
+                        <div class="settings-row"><span class="label">GitHub</span><span class="value"><a href="https://github.com/l33tdawg/sage" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">l33tdawg/sage</a></span></div>
+                        <div class="settings-row"><span class="label">Website</span><span class="value"><a href="https://l33tdawg.github.io/sage/" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">l33tdawg.github.io/sage</a></span></div>
                         <div class="settings-row"><span class="label">Architecture</span><span class="value">CometBFT v0.38 + SQLite + Ed25519</span></div>
-                        <div class="settings-row"><span class="label">Connect Guide</span><span class="value"><a href="https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides" target="_blank" rel="noopener" style="color:var(--accent)">How to connect your AI</a></span></div>
+                        <div class="settings-row"><span class="label">Connect Guide</span><span class="value"><a href="https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">How to connect your AI</a></span></div>
                     </div>
                 </div>
             `}
@@ -9448,13 +9450,12 @@ function LoginScreen({ onSuccess, nextHint }) {
                     <p class="login-subtitle">Enter your recovery key to reset your passphrase.</p>
                     <form onSubmit=${handleRecover}>
                         <label for="login-key">Recovery key</label>
-                        <textarea ref=${firstField} id="login-key"
+                        <input ref=${firstField} id="login-key" type="password"
                             class="login-input" spellcheck="false" autocomplete="off"
                             readonly=${loading}
                             value=${recoveryKey}
                             onInput=${e => setRecoveryKey(e.target.value)}
-                            rows="2"
-                            style="resize: vertical; font-family: monospace; font-size: 0.85em;"
+                            style="font-family: monospace; font-size: 0.85em;"
                             />
                         <label for="login-new">New passphrase · at least 8 characters</label>
                         <input ref=${resetPassphrase} id="login-new" type="password" autocomplete="new-password"
@@ -14521,9 +14522,9 @@ ${runCommand}`;
                         SAGE uses the key only to launch the local tunnel-client process; it is not saved.
                     </p>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
-                        <a class="btn" href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener">Open tunnel settings →</a>
-                        <a class="btn" href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener">Open runtime keys →</a>
-                        <a class="btn" href="https://developers.openai.com/api/docs/guides/secure-mcp-tunnels" target="_blank" rel="noopener">Open OpenAI guide →</a>
+                        <a class="btn" href="https://platform.openai.com/settings/organization/tunnels" target="_blank" rel="noopener noreferrer">Open tunnel settings →</a>
+                        <a class="btn" href="https://platform.openai.com/settings/organization/api-keys" target="_blank" rel="noopener noreferrer">Open runtime keys →</a>
+                        <a class="btn" href="https://developers.openai.com/api/docs/guides/secure-mcp-tunnels" target="_blank" rel="noopener noreferrer">Open OpenAI guide →</a>
                     </div>
 
                     <div class="wizard-field">
@@ -14574,7 +14575,7 @@ ${runCommand}`;
                         and select this tunnel. Keep the local tunnel daemon running while ChatGPT uses SAGE.
                     </p>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                        <a class="btn btn-primary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Open ChatGPT Plugins →</a>
+                        <a class="btn btn-primary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT Plugins →</a>
                         <button class="btn" onClick=${onClose}>Done</button>
                     </div>
                     <details style="margin-top:18px;">
@@ -14785,7 +14786,7 @@ function RemoteAccessWizard({ agents, onClose, target }) {
                             <p><strong>SAGE doesn't proxy through our cloud, ever.</strong> You own the tunnel. We just collapse the 9 terminal commands it normally takes into 6 clicks.</p>
                             <h4 style="color:var(--accent);">Prerequisites</h4>
                             <ul>
-                                <li>A free <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener" style="color:var(--accent);">Cloudflare account</a></li>
+                                <li>A free <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">Cloudflare account</a></li>
                                 <li>A domain on Cloudflare DNS (a <code>.xyz</code> is ~$1/year if you don't already own one)</li>
                             </ul>
                             ${forChatGPT ? html`
@@ -14836,7 +14837,7 @@ function RemoteAccessWizard({ agents, onClose, target }) {
                                 </button>
                                 ${installLog && html`<pre style="background:var(--bg-elev);padding:8px;border-radius:4px;font-size:11px;max-height:200px;overflow:auto;margin-top:12px;color:var(--text-dim);white-space:pre-wrap;">${installLog}</pre>`}
                                 <p style="color:var(--text-muted);font-size:12px;margin-top:12px;">
-                                    Or install manually from <a href="https://github.com/cloudflare/cloudflared/releases" target="_blank" rel="noopener" style="color:var(--accent);">github.com/cloudflare/cloudflared/releases</a> and re-run this step.
+                                    Or install manually from <a href="https://github.com/cloudflare/cloudflared/releases" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">github.com/cloudflare/cloudflared/releases</a> and re-run this step.
                                 </p>
                             `}
                         </div>
@@ -14852,7 +14853,9 @@ function RemoteAccessWizard({ agents, onClose, target }) {
                             ${loginURL && !loginAuthenticated && html`
                                 <div style="background:var(--bg-elev);padding:12px;border-radius:4px;margin:12px 0;">
                                     <div style="font-size:12px;color:var(--text-dim);margin-bottom:6px;">If your browser didn't open automatically:</div>
-                                    <a href=${loginURL} target="_blank" rel="noopener" style="color:var(--accent);word-break:break-all;font-size:12px;">${loginURL}</a>
+                                    ${/^https:\/\/dash\.cloudflare\.com\//i.test(String(loginURL || ''))
+                                        ? html`<a href=${loginURL} target="_blank" rel="noopener noreferrer" style="color:var(--accent);word-break:break-all;font-size:12px;">${loginURL}</a>`
+                                        : html`<code style="word-break:break-all;font-size:12px;">${loginURL}</code>`}
                                 </div>
                                 <div style="display:flex;align-items:center;gap:8px;color:var(--text-dim);">
                                     <span class="spinner" style="width:14px;height:14px;"></span>
@@ -14884,13 +14887,13 @@ function RemoteAccessWizard({ agents, onClose, target }) {
                                     <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
                                         Showing ${zoneOptions.length} zone${zoneOptions.length === 1 ? '' : 's'} from your Cloudflare account.
                                         Need another? Add a domain at
-                                        <a href="https://dash.cloudflare.com/?to=/:account/add-site" target="_blank" rel="noopener" style="color:var(--accent);">dash.cloudflare.com</a>.
+                                        <a href="https://dash.cloudflare.com/?to=/:account/add-site" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">dash.cloudflare.com</a>.
                                     </div>
                                 ` : html`
                                     <input class="wizard-input" value=${zone} onInput=${e => setZone(e.target.value)} placeholder="example.com" />
                                     <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
                                         Couldn't auto-list your zones — type the domain name manually. Don't have one yet? Add a domain at
-                                        <a href="https://dash.cloudflare.com/?to=/:account/add-site" target="_blank" rel="noopener" style="color:var(--accent);">dash.cloudflare.com</a>.
+                                        <a href="https://dash.cloudflare.com/?to=/:account/add-site" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">dash.cloudflare.com</a>.
                                     </div>
                                 `}
                             </div>
@@ -14962,7 +14965,7 @@ function RemoteAccessWizard({ agents, onClose, target }) {
                             <${ChatGPTCopyField} label="Bearer token (save now!)" value=${mintedToken.token} sensitive=${true} />
 
                             <div style="margin-top:18px;display:flex;gap:8px;">
-                                <a class="btn btn-primary" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener">Open ChatGPT Connectors →</a>
+                                <a class="btn btn-primary" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener noreferrer">Open ChatGPT Connectors →</a>
                             </div>
                         </div>
                     `}
@@ -15097,14 +15100,7 @@ function CursorSetupPanel({ agents, onClose }) {
 
                         <h3 style="margin-top:24px;">2. Drop it in your client's config</h3>
                         <p style="font-size:12px;color:var(--text-dim);margin-bottom:6px;"><strong>Cursor / Cline</strong> — add to your MCP servers config (typically <code>~/.cursor/mcp.json</code> or via Settings → MCP):</p>
-                        <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">{
-  "mcpServers": {
-    "sage": {
-      "url": "https://localhost:8443/v1/mcp/sse",
-      "headers": { "Authorization": "Bearer ${mintedToken.token}" }
-    }
-  }
-}</pre>
+                        <${MaskedMcpSnippet} kind="url" url="https://localhost:8443/v1/mcp/sse" token=${mintedToken.token} selfSigned=${false} copyLabel="Copy Cursor/Cline JSON" />
                         <p style="font-size:12px;color:var(--text-dim);margin-top:14px;"><strong>Claude Desktop</strong> — Settings → Developer → Edit Config; add the same block. Restart Claude Desktop.</p>
                     `}
                 </div>
@@ -15167,6 +15163,31 @@ function remoteMcpJson(kind, url, token, selfSigned) {
 
 // RemotePasteBlocks — renders BOTH client families' paste blocks for an
 // operator-managed HTTPS endpoint or a direct LAN URL.
+function MaskedMcpSnippet({ kind, url, token, selfSigned, copyLabel }) {
+    const [reveal, setReveal] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const preStyle = 'background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);';
+    const displayToken = reveal ? token : '<BEARER_TOKEN_HIDDEN>';
+    const onCopy = async () => {
+        try {
+            await navigator.clipboard.writeText(remoteMcpJson(kind, url, token, selfSigned));
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {}
+    };
+    return html`
+        <div style="display:flex;gap:8px;align-items:center;margin:8px 0 6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" onClick=${() => setReveal(v => !v)}>
+                ${reveal ? 'Hide bearer token' : 'Reveal bearer token'}
+            </button>
+            <button type="button" class="btn btn-sm" onClick=${onCopy}>
+                ${copied ? 'Copied JSON' : (copyLabel || 'Copy JSON')}
+            </button>
+        </div>
+        <pre style=${preStyle}>${remoteMcpJson(kind, url, displayToken, selfSigned)}</pre>
+    `;
+}
+
 function RemotePasteBlocks({ url, token, selfSigned }) {
     const [revealToken, setRevealToken] = useState(false);
     const [copiedKind, setCopiedKind] = useState('');
@@ -15282,7 +15303,7 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
                     <strong>${selected.name}</strong> on the other computer — add this to its MCP servers config
                     (Cursor: <code>~/.cursor/mcp.json</code> or Settings → MCP; Cline: its MCP settings JSON):
                 </p>
-                <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">${remoteMcpJson('url', baseUrl, token, false)}</pre>
+                <${MaskedMcpSnippet} kind="url" url=${baseUrl} token=${token} selfSigned=${false} copyLabel="Copy Cursor/Cline JSON" />
                 <p style="font-size:11px;color:var(--text-muted);margin-top:6px;">Save the file, then reload or restart ${selected.name} — SAGE shows up in its MCP servers list.</p>
             `;
         }
@@ -15295,10 +15316,10 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
                 <strong>${selected.name}</strong> talks over stdio, so it bridges through <code>mcp-remote</code>
                 (requires Node.js on the other machine). Add this in ${where}, then restart it:
             </p>
-            <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">${remoteMcpJson('mcp-remote', baseUrl, token, isSelfSigned)}</pre>
+            <${MaskedMcpSnippet} kind="mcp-remote" url=${baseUrl} token=${token} selfSigned=${isSelfSigned} copyLabel="Copy Windsurf/Claude JSON" />
             ${isSelfSigned && html`<div class="warning-banner" style="margin-top:8px;">
                 This LAN URL uses a self-signed certificate — the <code>NODE_TLS_REJECT_UNAUTHORIZED</code> line above tells
-                mcp-remote to accept it. A trusted HTTPS endpoint has a real certificate and doesn't need it.
+                mcp-remote to accept it. Disabling TLS verification via <code>NODE_TLS_REJECT_UNAUTHORIZED=0</code> should only be used on a private LAN you control. A trusted HTTPS endpoint has a real certificate and doesn't need it.
             </div>`}
         `;
     };
@@ -16530,6 +16551,7 @@ function PipelineView({ onStats }) {
             setStats({});
             setTotal(0);
             setExpanded(null);
+            if (onStats) onStats({});
             setError(e && e.message ? e.message : 'Failed to load messages');
         }
         if (seq === loadSeqRef.current) setLoading(false);
@@ -16788,13 +16810,17 @@ function OverviewPage({ sse }) {
                     }
                     prevBlockRef.current = { height: hgt, timeMs: t };
                 }
+            } else if (rHealth.status !== 'fulfilled') {
+                accept(null);
             }
             if (rStats.status === 'fulfilled') setStats(rStats.value);
             else setStats(null);
             if (rAgents.status === 'fulfilled') setAgents(rAgents.value?.agents || []);
             else setAgents([]);
             if (rValidators.status === 'fulfilled') setValidators(rValidators.value);
+            else setValidators(null);
             if (rFed.status === 'fulfilled') { setFed(rFed.value); fedEverRef.current = true; }
+            else setFed(null);
             setFailed({
                 health: rHealth.status !== 'fulfilled',
                 stats: rStats.status !== 'fulfilled',
@@ -17210,7 +17236,7 @@ function UpdateBanner({ onOpenUpdates }) {
             </div>
             <div class="release-update-actions">
                 ${update.release_url && !update.restart_required && html`
-                    <a href=${update.release_url} target="_blank" rel="noopener">Release notes</a>
+                    <a href=${update.release_url} target="_blank" rel="noopener noreferrer">Release notes</a>
                 `}
                 <button class="btn btn-primary release-update-button" onClick=${runPrimaryAction} disabled=${starting}>
                     ${starting ? 'Starting...' : progress ? 'View progress' : unconfirmed ? 'Check progress' : startError && update.banner_can_install ? 'Try again' : update.banner_action}

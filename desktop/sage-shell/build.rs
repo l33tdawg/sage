@@ -5,6 +5,10 @@ fn main() {
         cc::Build::new()
             .file("src/startup.m")
             .flag("-fobjc-arc")
+            .flag("-fstack-protector-strong")
+            .flag("-Wall")
+            .flag("-Wextra")
+            .flag("-Werror")
             .compile("sage_startup");
     }
     tauri_build::build()

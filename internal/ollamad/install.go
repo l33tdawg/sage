@@ -314,17 +314,33 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 	return m.installVerifiedEngineArchive(ctx, asset, stagedPath, installed)
 }
 
+func pathWithinRoot(root, candidate string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(candidate))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func binaryExistsIn(root string) bool {
 	exe := binaryName
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		resolvedRoot = filepath.Clean(root)
 	}
 	for _, p := range []string{
 		filepath.Join(root, exe),
 		filepath.Join(root, "bin", exe),
 		filepath.Join(root, "ollama", exe),
 	} {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		resolved, rerr := filepath.EvalSymlinks(p)
+		if rerr != nil {
+			continue
+		}
+		if !pathWithinRoot(resolvedRoot, resolved) {
+			continue
+		}
+		if st, serr := os.Stat(resolved); serr == nil && st.Mode().IsRegular() {
 			return true
 		}
 	}
@@ -406,10 +422,10 @@ func extractTar(r io.Reader, dst string) error {
 				return err
 			}
 		case tar.TypeSymlink:
-			// A symlink's target is resolved relative to the link's OWN directory.
-			// Confirm the resolved location stays inside the extract root, and
-			// confine all filesystem operations through os.Root so chained symlinks
-			// cannot escape dst during extraction.
+			// A symlink's target is resolved relative to the link's OWN real
+			// directory (after resolving any existing symlinks along its parent)
+			// so chained symlinks like a/b -> .. followed by a/b/x -> ../../out
+			// cannot escape the extraction root.
 			target := filepath.Clean(hdr.Linkname)
 			if !archiveTargetWithinRoot(root, filepath.Dir(path), target) {
 				continue
@@ -418,6 +434,14 @@ func extractTar(r io.Reader, dst string) error {
 				if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
 					return err
 				}
+			}
+			realRoot, rerr := filepath.EvalSymlinks(root)
+			if rerr != nil {
+				realRoot = root
+			}
+			realParent, perr := filepath.EvalSymlinks(filepath.Dir(path))
+			if perr != nil || !pathWithinRoot(realRoot, realParent) || !archiveTargetWithinRoot(realRoot, realParent, target) {
+				return fmt.Errorf("archive symlink %q escapes extract root", name)
 			}
 			_ = dstRoot.Symlink(target, name)
 		case tar.TypeLink:

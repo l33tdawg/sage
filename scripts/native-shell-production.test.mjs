@@ -484,6 +484,8 @@ test('production packager enforces Hardened Runtime, private GOCACHE, and disall
   assert.match(packager, /GOCACHE="\$\{GOCACHE:-\$\{WORK_ROOT\}\/gocache\}"/);
   assert.match(packager, /verify_hardened_runtime_and_entitlements/);
   assert.match(packager, /Hardened Runtime flag missing/);
+  assert.match(packager, /--entitlements - --xml/);
+  assert.doesNotMatch(packager, /--entitlements :-/);
   assert.match(packager, /com\\\.apple\\\.security\\\.\(get-task-allow\|cs\\\.disable-library-validation/);
   assert.match(packager, /NOTARY_KEYCHAIN_PROFILE/);
 });

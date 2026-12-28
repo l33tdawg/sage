@@ -532,7 +532,7 @@ export function mountMriBrain(container, opts = {}) {
   // Click-to-explore ("train of thought") focus state. focusSet null = full brain.
   let focusId = null, focusSet = null;
 
-  const domainColors = {}; let seq = 0;
+  const domainColors = Object.create(null); let seq = 0;
   const domainColor = k => { if(!k) k='unknown'; if(!domainColors[k]){ domainColors[k]=PALETTE[seq%PALETTE.length]; seq++; } return domainColors[k]; };
 
   // Instanced node styling — one draw call for ALL dots (scales to thousands),

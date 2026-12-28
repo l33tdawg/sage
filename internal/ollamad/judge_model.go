@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,22 +116,44 @@ func (m *Manager) hasModel(ctx context.Context, tag string) (bool, error) {
 	return false, nil
 }
 
+const maxJudgeModelBytes = int64(24 << 30)
+
+func allowedJudgeModelURL(u *url.URL) bool {
+	if u == nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "huggingface.co" ||
+		strings.HasSuffix(host, ".huggingface.co") ||
+		host == "hf.co" ||
+		strings.HasSuffix(host, ".hf.co")
+}
+
 // downloadVerifiedFile streams url to dest and refuses it unless the content's sha256 equals want. On any
 // mismatch or incomplete read the partial file is removed and an error returned — never a half or wrong file
 // left where the model loader would pick it up. Mirrors the runtime-binary verification in install.go.
-func downloadVerifiedFile(ctx context.Context, url, want, dest string) error {
-	tmp := dest + ".part"
-	f, err := os.Create(tmp)
+func downloadVerifiedFile(ctx context.Context, rawURL, want, dest string) error {
+	f, err := os.CreateTemp(filepath.Dir(dest), ".judge-model-*.part")
 	if err != nil {
-		return fmt.Errorf("create %s: %w", tmp, err)
+		return fmt.Errorf("create temp judge model file: %w", err)
 	}
+	tmp := f.Name()
 	cleanup := func() { _ = f.Close(); _ = os.Remove(tmp) }
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		cleanup()
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 0}).Do(req)
+	client := &http.Client{
+		Timeout: 0,
+		CheckRedirect: func(next *http.Request, via []*http.Request) error {
+			if len(via) >= 10 || !allowedJudgeModelURL(next.URL) {
+				return fmt.Errorf("download judge model: redirect to untrusted URL blocked")
+			}
+			return nil
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		cleanup()
 		return fmt.Errorf("download judge model: %w", err)
@@ -141,9 +164,14 @@ func downloadVerifiedFile(ctx context.Context, url, want, dest string) error {
 		return fmt.Errorf("download judge model: http %d", resp.StatusCode)
 	}
 	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, hasher), resp.Body); err != nil {
+	written, err := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(resp.Body, maxJudgeModelBytes+1))
+	if err != nil {
 		cleanup()
 		return fmt.Errorf("download judge model: %w", err)
+	}
+	if written > maxJudgeModelBytes {
+		cleanup()
+		return fmt.Errorf("download judge model: response exceeded %dGB safety cap", maxJudgeModelBytes>>30)
 	}
 	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != want {
 		cleanup()

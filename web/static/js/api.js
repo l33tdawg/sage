@@ -264,13 +264,13 @@ export async function testReranker({ url, model }) {
 }
 
 export async function deleteMemory(id) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}`, { method: 'DELETE' });
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || res.statusText); }
     return res.json();
 }
 
 export async function updateMemory(id, data) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${id}`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -322,7 +322,7 @@ export async function sendPipelineNote(toAgent, payload, intent) {
 }
 
 export async function assignTask(id, assignee) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${id}/assign`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${encodeURIComponent(id)}/assign`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ assignee: assignee || '' }),
@@ -591,7 +591,7 @@ export async function putAppV23LinkedMessageConsent(consent) {
 }
 
 export async function fetchAgent(id) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${id}`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${encodeURIComponent(id)}`);
     return res.json();
 }
 
@@ -607,7 +607,7 @@ export async function createAgent(data) {
 }
 
 export async function updateAgent(id, data) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${id}`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
@@ -623,7 +623,7 @@ export async function removeAgent(id, force = false, revision) {
 }
 
 export async function downloadBundle(id) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${id}/bundle`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${encodeURIComponent(id)}/bundle`);
     if (!res.ok) return null;
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
@@ -685,14 +685,14 @@ export async function saveBootInstructions(instructions) {
 }
 
 export async function createPairingCode(agentId) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${agentId}/pair`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${encodeURIComponent(agentId)}/pair`, {
         method: 'POST',
     });
     return res.json();
 }
 
 export async function rotateAgentKey(agentId) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${agentId}/rotate-key`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${encodeURIComponent(agentId)}/rotate-key`, {
         method: 'POST',
     });
     return res.json();
@@ -721,12 +721,12 @@ export async function fetchTags() {
 }
 
 export async function fetchMemoryTags(id) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${id}/tags`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/tags`);
     return res.json();
 }
 
 export async function setMemoryTags(id, tags) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${id}/tags`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/memory/${encodeURIComponent(id)}/tags`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags }),
@@ -743,7 +743,7 @@ export async function setMemoryTags(id, tags) {
 // List a source agent's domains with whether the agent currently owns each
 // -> { domains: [{ domain, is_owner }] }.
 export async function fetchAgentDomains(agentId) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${agentId}/domains`);
+    const res = await fetch(`${API_BASE}/v1/dashboard/network/agents/${encodeURIComponent(agentId)}/domains`);
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || res.statusText); }
     return res.json();
 }
@@ -828,7 +828,7 @@ async function updateRequest(action, options = {}) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), action === 'status' ? 5_000 : 30_000);
     try {
-        const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/${action}`, {
+        const res = await fetch(`${API_BASE}/v1/dashboard/settings/update/${encodeURIComponent(action)}`, {
             cache: 'no-store', ...options, signal: controller.signal,
         });
         return await res.json();
@@ -884,7 +884,7 @@ export async function fetchTaskOwnership(id, card = false, signal, page = {}) {
 }
 
 export async function updateTaskStatus(id, taskStatus) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${id}/status`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/tasks/${encodeURIComponent(id)}/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task_status: taskStatus }),
@@ -956,14 +956,14 @@ export async function fetchPipelineStats(signal) {
 // ─── Governance API ───
 
 export async function fetchGovProposals(status) {
-    const params = status ? `?status=${status}` : '';
+    const params = status ? `?status=${encodeURIComponent(status)}` : '';
     const res = await fetch(`${API_BASE}/v1/dashboard/governance/proposals${params}`);
     if (!res.ok) throw new Error(await res.text());
     return res.json();
 }
 
 export async function fetchGovProposalDetail(proposalId, signal) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/governance/proposals/${proposalId}`, { signal, cache: 'no-store' });
+    const res = await fetch(`${API_BASE}/v1/dashboard/governance/proposals/${encodeURIComponent(proposalId)}`, { signal, cache: 'no-store' });
     if (!res.ok) throw new Error(await res.text());
     return res.json();
 }
@@ -1075,7 +1075,7 @@ export async function wizardMintToken(agentId, tokenName) {
 // executed it returns 200 { ok, files, provider, error? } which we return as-is
 // so the caller can render partial results even when ok === false.
 export async function connectProvider(provider, { path, token } = {}) {
-    const res = await fetch(`${API_BASE}/v1/dashboard/connect/${provider}`, {
+    const res = await fetch(`${API_BASE}/v1/dashboard/connect/${encodeURIComponent(provider)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path, token }),

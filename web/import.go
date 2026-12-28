@@ -130,6 +130,11 @@ func parseImportFile(w http.ResponseWriter, r *http.Request, taskIDs map[int]str
 	if err := r.ParseMultipartForm(maxImportSize); err != nil { //nolint:gosec // G120 — body capped by MaxBytesReader above
 		return nil, "", nil, fmt.Errorf("failed to parse upload: %w", err)
 	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -205,6 +210,24 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 		parseErrors = append(parseErrors, fmt.Sprintf("Repeated content in this file: %d additional record(s). Domains and source details may differ. Each record will be submitted separately.", repeats))
 	}
 
+	// Enforce a bounded pending-preview cache (evicting expired entries first)
+	// so abandoned uploads cannot grow memory unboundedly.
+	const maxPendingImports = 32
+	now := time.Now()
+	livePending := 0
+	h.pendingImports.Range(func(k, v any) bool {
+		if p, ok := v.(*pendingImport); ok && now.Sub(p.createdAt) >= importPreviewTTL {
+			h.pendingImports.Delete(k)
+			return true
+		}
+		livePending++
+		return true
+	})
+	if livePending >= maxPendingImports {
+		writeError(w, http.StatusTooManyRequests, "too many pending import previews; confirm or wait for earlier previews to expire")
+		return
+	}
+
 	// Generate import ID and cache the parsed records
 	importID := uuid.New().String()
 	// Progress is broadcast. Never use the one-time confirmation ID there.
@@ -215,7 +238,7 @@ func (h *DashboardHandler) handleImportPreview(w http.ResponseWriter, r *http.Re
 		records:     records,
 		source:      source,
 		parseErrors: parseErrors,
-		createdAt:   time.Now(),
+		createdAt:   now,
 	})
 
 	// Drop abandoned uploads even if the operator never confirms.

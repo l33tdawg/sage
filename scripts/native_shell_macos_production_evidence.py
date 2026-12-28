@@ -138,10 +138,19 @@ def find_unique_regular(root: pathlib.Path, filename: str, label: str) -> pathli
 
 
 def write_json(path: pathlib.Path, document: dict) -> None:
+    import tempfile
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
-    os.replace(temporary, path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(document, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def parse_timestamp(value: object, label: str) -> dt.datetime:

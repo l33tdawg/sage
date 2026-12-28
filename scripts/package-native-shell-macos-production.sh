@@ -55,11 +55,26 @@ VERIFY="${REPO_ROOT}/scripts/verify-native-shell-bundle.sh"
 STAGER="${REPO_ROOT}/scripts/stage-native-shell-daemon.sh"
 HDIUTIL_HELPER="${REPO_ROOT}/scripts/macos-hdiutil.sh"
 
-for required in SIGN_IDENTITY APPLE_TEAM_ID APPLE_ID APPLE_PASSWORD; do
+for required in SIGN_IDENTITY APPLE_TEAM_ID; do
   if [ -z "$(printenv "${required}" 2>/dev/null || true)" ]; then
     die "${required} is required"
   fi
 done
+if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+  :
+elif [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+  for required in APPLE_API_KEY_ID APPLE_API_ISSUER; do
+    if [ -z "$(printenv "${required}" 2>/dev/null || true)" ]; then
+      die "${required} is required when APPLE_API_KEY_PATH is set"
+    fi
+  done
+else
+  for required in APPLE_ID APPLE_PASSWORD; do
+    if [ -z "$(printenv "${required}" 2>/dev/null || true)" ]; then
+      die "${required} is required (or set NOTARY_KEYCHAIN_PROFILE / APPLE_API_KEY_PATH)"
+    fi
+  done
+fi
 if [ "${APPLE_TEAM_ID}" != "${EXPECTED_TEAM_ID}" ]; then
   die "APPLE_TEAM_ID must be ${EXPECTED_TEAM_ID}, got ${APPLE_TEAM_ID}"
 fi
@@ -208,7 +223,8 @@ verify_hardened_runtime_and_entitlements() {
   local target=$1 identity=$2 entitlements
   printf '%s\n' "${identity}" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b[^)]*\)' ||
     die "Hardened Runtime flag missing on ${target}"
-  entitlements=$(codesign -d --entitlements :- "${target}" 2>/dev/null || true)
+  entitlements=$(codesign -d --entitlements - --xml "${target}" 2>/dev/null) ||
+    die "failed to inspect entitlements on ${target}"
   if printf '%s\n' "${entitlements}" | grep -Eq 'com\.apple\.security\.(get-task-allow|cs\.disable-library-validation|cs\.allow-unsigned-executable-memory|cs\.allow-dyld-environment-variables)'; then
     die "disallowed debug or code-signing relaxation entitlement found on ${target}"
   fi
@@ -409,9 +425,19 @@ evidence = {
         "writable_copy": True,
     },
 }
-temporary = pathlib.Path(evidence_path + ".tmp")
-temporary.write_text(json.dumps(evidence, indent=2) + "\n")
-os.replace(temporary, evidence_path)
+import tempfile
+evidence_dest = pathlib.Path(evidence_path)
+fd, tmp_name = tempfile.mkstemp(dir=evidence_dest.parent, prefix=f".{evidence_dest.name}.", suffix=".tmp")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(evidence, indent=2) + "\n")
+    os.replace(tmp_name, evidence_dest)
+except Exception:
+    try:
+        os.unlink(tmp_name)
+    except OSError:
+        pass
+    raise
 PYEVIDENCE
 
 (

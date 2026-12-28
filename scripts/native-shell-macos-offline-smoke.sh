@@ -1569,11 +1569,19 @@ if content_rule_active:
         " + WKContentRuleList denial of non-loopback HTTP(S) and WS(S) web "
         "resource loads, with loopback and bundled origins allowed"
     )
-temporary = path + ".tmp"
-with open(temporary, "w") as handle:
-    json.dump(document, handle, indent=2)
-    handle.write("\n")
-os.replace(temporary, path)
+import tempfile
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix="." + os.path.basename(path) + ".", suffix=".tmp")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, indent=2)
+        handle.write("\n")
+    os.replace(temporary, path)
+except Exception:
+    try:
+        os.unlink(temporary)
+    except OSError:
+        pass
+    raise
 PY
 if [ "${OFFLINE_PACK_MODE}" = true ] && [ ! -s "${SAGE_SMOKE_HOME}/offline-pack.installed" ]; then
   echo "native shell reached readiness without writing the offline pack install marker" >&2

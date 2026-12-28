@@ -88,9 +88,13 @@ case "${TARGET_TRIPLE}" in
       echo "native-shell macOS app must contain one regular executable sage-shell" >&2
       exit 1
     fi
-    for entry in "${APP_PATH}/Contents/MacOS"/*; do
+    for entry in "${APP_PATH}/Contents/MacOS"/* "${APP_PATH}/Contents/MacOS"/.*; do
+      base=$(basename "${entry}")
+      if [ "${base}" = "." ] || [ "${base}" = ".." ]; then
+        continue
+      fi
       test -e "${entry}" || test -L "${entry}" || continue
-      case "$(basename "${entry}")" in
+      case "${base}" in
         sage-shell) ;;
         sage-update-helper)
           if [ -L "${entry}" ] || [ ! -f "${entry}" ] || [ ! -x "${entry}" ]; then
@@ -371,7 +375,7 @@ if [ -n "${EVIDENCE_JSON}" ]; then
     echo "native-shell evidence parent does not exist: ${EVIDENCE_PARENT}" >&2
     exit 1
   fi
-  EVIDENCE_TMP=${EVIDENCE_JSON}.tmp.$$
+  EVIDENCE_TMP=$(mktemp "${EVIDENCE_PARENT}/.$(basename "${EVIDENCE_JSON}").tmp.XXXXXX")
   trap 'rm -f -- "${EVIDENCE_TMP:-}"; cleanup' EXIT INT TERM
   {
     printf '{\n'

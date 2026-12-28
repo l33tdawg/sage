@@ -22,6 +22,23 @@ func SameReleaseVersion(actual, expected string) bool {
 		strings.TrimPrefix(strings.TrimSpace(expected), "v")
 }
 
+// sanitizedUpdaterEnv strips SAGE_* secrets and dynamic-linker overrides from
+// child version/compatibility probes run against candidate update binaries.
+func sanitizedUpdaterEnv() []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		upper := strings.ToUpper(kv)
+		if strings.HasPrefix(upper, "SAGE_") ||
+			strings.HasPrefix(upper, "LD_") ||
+			strings.HasPrefix(upper, "DYLD_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // DiskBinaryVersion runs binPath with the "version" arg and parses the version
 // from its output. Returns "" on any failure — callers treat that as "unknown".
 func DiskBinaryVersion(ctx context.Context, binPath string) string {
@@ -32,7 +49,9 @@ func DiskBinaryVersion(ctx context.Context, binPath string) string {
 	defer cancel()
 	// G702: the executable is intentionally selected by the updater and was
 	// just proven to be a non-symlink, bounded, executable regular file.
-	out, err := exec.CommandContext(ctx, binPath, "version").Output() //nolint:gosec
+	cmd := exec.CommandContext(ctx, binPath, "version") //nolint:gosec
+	cmd.Env = sanitizedUpdaterEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -48,7 +67,9 @@ func DiskBinaryMaxSupportedAppVersion(ctx context.Context, binPath string) (uint
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, binPath, "version").Output() //nolint:gosec
+	cmd := exec.CommandContext(probeCtx, binPath, "version") //nolint:gosec
+	cmd.Env = sanitizedUpdaterEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return 0, fmt.Errorf("run replacement compatibility probe: %w", err)
 	}

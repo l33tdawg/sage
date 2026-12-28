@@ -220,9 +220,18 @@ def write_receipt(
         },
     }
     destination = output / "promotion-verification.json"
-    temporary = destination.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-    os.replace(temporary, destination)
+    import tempfile
+    fd, tmp_name = tempfile.mkstemp(dir=destination.parent, prefix=f".{destination.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp_name, destination)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     return destination
 
 

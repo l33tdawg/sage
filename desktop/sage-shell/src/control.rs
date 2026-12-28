@@ -363,12 +363,68 @@ fn verify_unix_peer(
     Ok(())
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn verify_unix_peer(
+    socket: &std::os::unix::net::UnixStream,
+    expected_uid: u32,
+) -> Result<(), String> {
+    use std::ffi::{c_int, c_void};
+    use std::os::unix::io::AsRawFd;
+
+    #[repr(C)]
+    struct UCred {
+        pid: i32,
+        uid: u32,
+        gid: u32,
+    }
+
+    unsafe extern "C" {
+        fn getsockopt(
+            sockfd: c_int,
+            level: c_int,
+            optname: c_int,
+            optval: *mut c_void,
+            optlen: *mut u32,
+        ) -> c_int;
+    }
+
+    const SOL_SOCKET: c_int = 1;
+    const SO_PEERCRED: c_int = 17;
+    let mut cred = UCred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<UCred>() as u32;
+    // SAFETY: socket.as_raw_fd() is a live connected Unix domain socket and
+    // cred/len are valid writable out-parameters sized for Linux ucred.
+    let rc = unsafe {
+        getsockopt(
+            socket.as_raw_fd(),
+            SOL_SOCKET,
+            SO_PEERCRED,
+            (&mut cred as *mut UCred).cast::<c_void>(),
+            &mut len,
+        )
+    };
+    if rc != 0 || len as usize != std::mem::size_of::<UCred>() {
+        return Err(format!(
+            "could not verify SAGE control peer identity: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if cred.uid != expected_uid {
+        return Err("unsafe SAGE control peer identity".into());
+    }
+    Ok(())
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 fn verify_unix_peer(
     _socket: &std::os::unix::net::UnixStream,
     _expected_uid: u32,
 ) -> Result<(), String> {
-    Ok(())
+    Err("unsupported Unix platform for SAGE control peer verification".into())
 }
 
 #[cfg(unix)]
@@ -411,7 +467,7 @@ struct WindowsPipe {
 
 #[cfg(windows)]
 impl WindowsPipe {
-    fn connect(path: &str, timeout: Duration) -> std::io::Result<Self> {
+    fn connect(path: &str, expected_sid: &str, timeout: Duration) -> std::io::Result<Self> {
         use std::os::windows::io::FromRawHandle;
         use std::time::Instant;
         use windows_sys::Win32::Foundation::{
@@ -440,6 +496,7 @@ impl WindowsPipe {
                 // SAFETY: a successful CreateFileW call returns a newly owned
                 // handle, and OwnedHandle becomes its sole closing owner.
                 let handle = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle) };
+                verify_windows_pipe_owner(&handle, expected_sid)?;
                 return Ok(Self { handle, timeout });
             }
             let error = std::io::Error::last_os_error();
@@ -599,12 +656,138 @@ fn remaining_timeout(deadline: std::time::Instant) -> std::io::Result<Duration> 
 }
 
 #[cfg(windows)]
+pub(crate) fn verify_windows_pipe_owner(
+    handle: &std::os::windows::io::OwnedHandle,
+    expected_sid: &str,
+) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::{ptr, slice};
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+
+    unsafe {
+        let mut owner_sid = ptr::null_mut();
+        let mut security_descriptor = ptr::null_mut();
+        let status = GetSecurityInfo(
+            handle.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner_sid,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut security_descriptor,
+        );
+        if status != ERROR_SUCCESS || owner_sid.is_null() {
+            if !security_descriptor.is_null() {
+                LocalFree(security_descriptor);
+            }
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "could not verify SAGE control pipe owner",
+            ));
+        }
+        let mut wide = ptr::null_mut();
+        let converted = ConvertSidToStringSidW(owner_sid, &mut wide);
+        if converted == 0 || wide.is_null() {
+            LocalFree(security_descriptor);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "could not format SAGE control pipe owner SID",
+            ));
+        }
+        let mut len = 0usize;
+        while *wide.add(len) != 0 {
+            len += 1;
+        }
+        let owner = String::from_utf16(slice::from_raw_parts(wide, len));
+        LocalFree(wide.cast());
+        LocalFree(security_descriptor);
+        let owner = owner.map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "invalid SAGE control pipe owner SID",
+            )
+        })?;
+        // Standard desktop runs own pipes as TokenUser; elevated Administrator
+        // runs assign TokenOwner (e.g. BUILTIN\Administrators) by default.
+        let matches_user = owner.eq_ignore_ascii_case(expected_sid);
+        let matches_elevated_owner = !matches_user
+            && current_user_sid()
+                .ok()
+                .is_some_and(|user_sid| user_sid.eq_ignore_ascii_case(expected_sid))
+            && current_token_owner_sid()
+                .ok()
+                .is_some_and(|token_owner| owner.eq_ignore_ascii_case(&token_owner));
+        if !matches_user && !matches_elevated_owner {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "unsafe SAGE control pipe owner identity",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn current_token_owner_sid() -> Result<String, String> {
+    use std::{ptr, slice};
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_OWNER, TOKEN_QUERY, TokenOwner};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err("cannot open process token".into());
+        }
+        let mut size = 0;
+        GetTokenInformation(token, TokenOwner, ptr::null_mut(), 0, &mut size);
+        if size == 0 {
+            CloseHandle(token);
+            return Err("cannot read process owner SID size".into());
+        }
+        let mut buffer = vec![0u8; size as usize];
+        if GetTokenInformation(
+            token,
+            TokenOwner,
+            buffer.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        ) == 0
+        {
+            CloseHandle(token);
+            return Err("cannot read process owner SID".into());
+        }
+        let owner = &*(buffer.as_ptr().cast::<TOKEN_OWNER>());
+        let mut wide = ptr::null_mut();
+        if ConvertSidToStringSidW(owner.Owner, &mut wide) == 0 || wide.is_null() {
+            CloseHandle(token);
+            return Err("cannot format process owner SID".into());
+        }
+        let mut len = 0usize;
+        while *wide.add(len) != 0 {
+            len += 1;
+        }
+        let sid = String::from_utf16(slice::from_raw_parts(wide, len))
+            .map_err(|error| error.to_string());
+        LocalFree(wide.cast());
+        CloseHandle(token);
+        sid
+    }
+}
+
+#[cfg(windows)]
 fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String> {
     let sid = current_user_sid()?;
     let home = windows_home_identity(sage_home)?;
     let suffix = windows_pipe_suffix(&sid, &home);
     let path = format!(r"\\.\pipe\sage-shell-control-{suffix}");
-    WindowsPipe::connect(&path, Duration::from_secs(1))
+    WindowsPipe::connect(&path, &sid, Duration::from_secs(1))
         .map(|pipe| Box::new(pipe) as Box<dyn ControlStream>)
         .map_err(|error| error.to_string())
 }
@@ -662,7 +845,7 @@ fn windows_pipe_suffix(sid: &str, canonical_home: &str) -> String {
 }
 
 #[cfg(windows)]
-fn current_user_sid() -> Result<String, String> {
+pub(crate) fn current_user_sid() -> Result<String, String> {
     use std::{ptr, slice};
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
@@ -676,6 +859,10 @@ fn current_user_sid() -> Result<String, String> {
         }
         let mut size = 0;
         GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut size);
+        if size == 0 {
+            CloseHandle(token);
+            return Err("cannot read process SID size".into());
+        }
         let mut buffer = vec![0u8; size as usize];
         if GetTokenInformation(
             token,
@@ -690,7 +877,7 @@ fn current_user_sid() -> Result<String, String> {
         }
         let user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
         let mut wide = ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut wide) == 0 {
+        if ConvertSidToStringSidW(user.User.Sid, &mut wide) == 0 || wide.is_null() {
             CloseHandle(token);
             return Err("cannot format process SID".into());
         }
@@ -699,10 +886,10 @@ fn current_user_sid() -> Result<String, String> {
             len += 1;
         }
         let sid = String::from_utf16(slice::from_raw_parts(wide, len))
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string());
         LocalFree(wide.cast());
         CloseHandle(token);
-        Ok(sid)
+        sid
     }
 }
 
@@ -1070,8 +1257,9 @@ mod tests {
     #[test]
     fn windows_pipe_deadline_cancels_a_stalled_frame() {
         let (name, server) = stalled_pipe_server(&[]);
+        let sid = current_user_sid().expect("current user SID");
         let mut pipe =
-            WindowsPipe::connect(&name, Duration::from_secs(1)).expect("connect test pipe");
+            WindowsPipe::connect(&name, &sid, Duration::from_secs(1)).expect("connect test pipe");
         pipe.set_timeouts(Duration::from_millis(50))
             .expect("set test deadline");
         let started = std::time::Instant::now();
@@ -1089,8 +1277,9 @@ mod tests {
     #[test]
     fn windows_pipe_deadline_cancels_a_stalled_write() {
         let (name, server) = stalled_pipe_server(&[]);
+        let sid = current_user_sid().expect("current user SID");
         let mut pipe =
-            WindowsPipe::connect(&name, Duration::from_secs(1)).expect("connect test pipe");
+            WindowsPipe::connect(&name, &sid, Duration::from_secs(1)).expect("connect test pipe");
         pipe.set_timeouts(Duration::from_millis(50))
             .expect("set test deadline");
         let started = std::time::Instant::now();
@@ -1108,8 +1297,9 @@ mod tests {
     #[test]
     fn windows_pipe_deadline_cancels_a_partial_frame() {
         let (name, server) = stalled_pipe_server(&[0, 0]);
+        let sid = current_user_sid().expect("current user SID");
         let mut pipe =
-            WindowsPipe::connect(&name, Duration::from_secs(1)).expect("connect test pipe");
+            WindowsPipe::connect(&name, &sid, Duration::from_secs(1)).expect("connect test pipe");
         pipe.set_timeouts(Duration::from_millis(50))
             .expect("set test deadline");
         let started = std::time::Instant::now();
@@ -1121,6 +1311,16 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(200));
         drop(pipe);
         server.join().expect("partial-frame server exits");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_pipe_rejects_mismatched_owner_sid() {
+        let (name, server) = stalled_pipe_server(&[]);
+        let error = WindowsPipe::connect(&name, "S-1-5-21-0-0-0-9999", Duration::from_secs(1))
+            .expect_err("foreign owner SID must be rejected");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        server.join().expect("stalled server exits");
     }
 
     #[cfg(unix)]
@@ -1145,8 +1345,8 @@ mod tests {
         // Matching owner, safe modes, and matching peer UID succeed.
         assert!(connect(&home).is_ok());
 
-        // Mismatched expected peer UID is rejected on macOS.
-        #[cfg(target_os = "macos")]
+        // Mismatched expected peer UID is rejected on macOS and Linux.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let client = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
             let err = verify_unix_peer(&client, current_euid().wrapping_add(1))

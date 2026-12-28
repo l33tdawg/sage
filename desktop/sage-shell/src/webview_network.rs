@@ -1,13 +1,14 @@
 use block2::RcBlock;
-use objc2::available;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
+use objc2::{MainThreadOnly, available};
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSDate, NSDefaultRunLoopMode, NSError, NSObjectNSKeyValueCoding,
     NSRunLoop, NSString, ns_string,
 };
 use objc2_web_kit::{
-    WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKWebViewConfiguration,
+    WKContentRuleList, WKContentRuleListStore, WKUserContentController, WKUserScript,
+    WKUserScriptInjectionTime, WKWebViewConfiguration,
 };
 use std::cell::RefCell;
 use std::ffi::CString;
@@ -28,12 +29,29 @@ pub(super) const ACTIVE_LOG_MARKER: &str =
 pub(super) const CONTENT_RULE_ACTIVE_LOG_MARKER: &str =
     "native-shell: WebKit non-loopback content rule active";
 
+// Defense-in-depth against WebRTC ICE/STUN UDP & DNS leaks (H2):
+// WKContentRuleList and HTTP CONNECT proxy confinement do not govern UDP/ICE.
+// Freeze and disable WebRTC constructors across every frame before page script
+// runs so local web content cannot initiate direct UDP/ICE probes.
+const DISABLE_WEBRTC_SCRIPT: &str = r#"(function(){
+  const blocked = ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate"];
+  for (const name of blocked) {
+    try {
+      Object.defineProperty(globalThis, name, {
+        value: undefined,
+        writable: false,
+        configurable: false,
+        enumerable: false,
+      });
+    } catch (_) {}
+  }
+})();"#;
+
 // WKContentRuleList is available on every supported macOS version (12+) while
 // WKWebsiteDataStore.proxyConfigurations starts at 14.0. Block remote web
 // resource loads before evaluation and then whitelist only the loopback origins
-// the dashboard can use. The bundled tauri://localhost recovery UI is not an
-// HTTP(S) URL, and the explicit tauri.localhost allowance keeps that boundary
-// valid if a future Tauri build uses its HTTP equivalent.
+// the dashboard can use. On macOS the bundled recovery UI uses the non-HTTP
+// tauri://localhost scheme, so https?://tauri.localhost is excluded here too.
 const CONTENT_RULE_LIST: &str = r#"[
   {
     "trigger": {
@@ -64,13 +82,6 @@ const CONTENT_RULE_LIST: &str = r#"[
   {
     "trigger": {
       "url-filter": "^https?://\\[::1\\](:[0-9]+)?/",
-      "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
-    },
-    "action": {"type": "ignore-previous-rules"}
-  },
-  {
-    "trigger": {
-      "url-filter": "^https?://tauri\\.localhost/",
       "resource-type": ["document", "image", "style-sheet", "script", "font", "raw", "svg-document", "media", "popup", "ping", "fetch", "websocket"]
     },
     "action": {"type": "ignore-previous-rules"}
@@ -285,13 +296,24 @@ fn install_content_rule(
     configuration: &WKWebViewConfiguration,
     pending: PendingRule,
 ) -> io::Result<()> {
+    let mtm = pending.mtm;
     let rule = content_rule_list(pending)?;
     // SAFETY: Both the configuration and its user content controller are
-    // main-thread WKWebView objects and the rule is retained through install.
+    // main-thread WKWebView objects and the rule/script are retained through install.
     let controller: Retained<WKUserContentController> =
         unsafe { configuration.userContentController() };
+    let source = NSString::from_str(DISABLE_WEBRTC_SCRIPT);
+    let webrtc_script = unsafe {
+        WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+            WKUserScript::alloc(mtm),
+            &source,
+            WKUserScriptInjectionTime::AtDocumentStart,
+            false,
+        )
+    };
     unsafe {
         controller.addContentRuleList(&rule);
+        controller.addUserScript(&webrtc_script);
     }
     Ok(())
 }
@@ -360,7 +382,7 @@ mod tests {
         let rules: serde_json::Value =
             serde_json::from_str(CONTENT_RULE_LIST).expect("valid content rule JSON");
         let rules = rules.as_array().expect("rule array");
-        assert_eq!(rules.len(), 9);
+        assert_eq!(rules.len(), 8);
         assert_eq!(rules[0]["action"]["type"], "block");
         assert_eq!(rules[0]["trigger"]["url-filter"], "^https?://");
         assert!(rules[0]["trigger"].get("resource-type").is_none());
@@ -380,9 +402,12 @@ mod tests {
         assert!(ignored.iter().any(|filter| filter.contains("localhost")));
         assert!(ignored.iter().any(|filter| filter.contains("\\[::1\\]")));
         assert!(
-            ignored
+            !ignored
                 .iter()
                 .any(|filter| filter.contains("tauri\\.localhost"))
         );
+        assert!(DISABLE_WEBRTC_SCRIPT.contains("RTCPeerConnection"));
+        assert!(DISABLE_WEBRTC_SCRIPT.contains("webkitRTCPeerConnection"));
+        assert!(DISABLE_WEBRTC_SCRIPT.contains("RTCDataChannel"));
     }
 }
