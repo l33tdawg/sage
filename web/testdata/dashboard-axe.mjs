@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
 const require = createRequire(import.meta.url);
-const axePath = require.resolve("axe-core/axe.min.js");
+const axeSource = await readFile(require.resolve("axe-core/axe.min.js"), "utf8");
 const axeTags = [
   "wcag2a",
   "wcag2aa",
@@ -53,8 +53,10 @@ const shellStates = [
 ];
 
 async function injectAxe(page) {
-  if (!(await page.evaluate(() => typeof window.axe !== "undefined")))
-    await page.addScriptTag({ path: axePath });
+  // Run the pinned test library through Playwright. An inline script element
+  // is correctly rejected by the dashboard's production content policy.
+  if (!(await page.evaluate(() => typeof window.axe?.run === "function")))
+    await page.evaluate(axeSource);
 }
 
 function summarizeNode(node) {
