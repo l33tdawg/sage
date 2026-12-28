@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+      # This signing-only tag runs mac-tester-rc.yml. Distribution remains on hold.
+      - '!v12.0.0-rc.1'
   workflow_dispatch:
     inputs:
       release_tag:
