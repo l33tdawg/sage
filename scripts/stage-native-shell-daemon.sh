@@ -79,18 +79,21 @@ fi
 
 rm -rf -- "${OUTPUT_DIR}"
 mkdir -p "${OUTPUT_DIR}"
+# Omit -trimpath here: Go suppresses -ldflags from `go version -m` build
+# metadata when -trimpath is set, and verify-native-shell-bundle.sh verifies
+# `-X main.version=...` via `go version -m` without executing the binary.
 if [[ "${VERSION_CORE}" == 12.* && "${GO_OS}" == darwin ]]; then
   env CGO_ENABLED=1 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
     MACOSX_DEPLOYMENT_TARGET=26.0 \
     CGO_CFLAGS=-mmacosx-version-min=26.0 \
     CGO_LDFLAGS=-mmacosx-version-min=26.0 \
-    GOCACHE="${GOCACHE}" go build -trimpath \
+    GOCACHE="${GOCACHE}" go build \
     -ldflags "-s -w -linkmode=external -extldflags=-mmacosx-version-min=26.0 -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
     -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
     ./cmd/sage-gui
 else
   env CGO_ENABLED=0 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
-    GOCACHE="${GOCACHE}" go build -trimpath \
+    GOCACHE="${GOCACHE}" go build \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
     -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
     ./cmd/sage-gui
