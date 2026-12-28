@@ -741,10 +741,13 @@ The 45-second watchdog still starts at launch, after helper compilation.
 These observations narrow the search; a missing heartbeat alone cannot
 distinguish a blocked page from a lost report.
 [Raw summary](mac-atlas-500-heartbeat-3b3e679c.json) records the ten runs.
-This narrows current-build reproducibility but does not close the stall task:
-the runs are synthetic/source-UI evidence, not an installed profile with a
-representative committed store, and no 4 s first-draw or 45 s no-report stall
-reproduced.
+Follow-up harness fixes (`d6894a68`, covered by `scripts/cerebrum-shell.test.mjs`)
+eliminated profile port-close, chunked-report, and hidden-`rAF` stalls in the
+diagnostic runner itself.
+This narrows current-build reproducibility but does not close the stall task
+(`3e724134`): the runs are synthetic/source-UI evidence, not an installed
+profile with a representative committed store, and no 4 s first-draw or
+45 s no-report stall reproduced.
 
 ### Installed profiling build with 250 committed tasks
 

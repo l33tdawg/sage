@@ -126,8 +126,8 @@ for (const call of [
   'remember_committed node-a "$remember_a_incremental"',
   'remember_committed node-b "$remember_b_incremental"',
 ]) assert.ok(runner.includes(call), `missing fail-closed source admission: ${call}`);
-assert.equal((runner.match(/remember_committed node-[ab] /g) || []).length, 5,
-  'the directional probe and all four source seeds must use the fail-closed admission helper');
+assert.equal((runner.match(/remember_committed node-[ab] /g) || []).length, 6,
+  'the directional probe, four source seeds, and hyphenated benchmark probe must use the fail-closed admission helper');
 const marker = name => runner.match(new RegExp(`${name}="([^"]+)"`))?.[1];
 const significant = value => {
   const seen = new Set();
@@ -166,7 +166,7 @@ for (const side of ['a', 'b']) {
   assert.ok(runner.includes(`offer_copy node-${side} "$chain_${side}" mynah-${side}-home`));
   assert.ok(runner.includes(`subscribe_${side}=$(subscription_body node-${side} "$chain_${side}" mynah-${peer}-home)`));
 }
-assert.equal((runner.match(/owner_review:process.argv\[3\]/g) || []).length, 2);
+assert.equal((runner.match(/owner_review:process.argv\[3\]/g) || []).length, 3);
 assert.ok(runner.includes('expected_version:process.argv[1],permissions:[{domain:process.argv[2],read:true,copy:true}]'));
 assert.ok(runner.includes('api "$1" PUT "/v1/dashboard/federation/connections/$2/permissions" "$permission"'));
 assert.ok(runner.includes('expected_version:process.argv[1],subscribe_domains:[process.argv[2]]'));
@@ -197,6 +197,20 @@ assert.match(runner, /\[ "\$app_a" -ge 26 \]/);
 assert.match(runner, /\[ "\$app_b" -ge 26 \]/);
 assert.match(runner, /read_status.*confirmed/);
 assert.match(runner, /workflow_status.*completed/);
+assert.match(runner, /docker network connect --alias node-a "\$LAN_ID" "\$\(container_id node-a\)"[\s\S]*verify_routes lan/,
+  'full acceptance must prove LAN -> relay -> LAN direct route recovery');
+assert.match(runner, /sage-autoresearch-benchmark/,
+  'full acceptance must cover hyphenated domain sage-autoresearch-benchmark');
+assert.match(runner, /unauthorized ordinary identity recalled excluded sage-autoresearch-benchmark/,
+  'full acceptance must assert denied ordinary-agent read before grant');
+assert.match(runner, /federated_live "\$chain_b" "\$agent_a" sage-autoresearch-benchmark "\$bench_origin" "\$bench_fact"/,
+  'full acceptance must verify full federated provenance for sage-autoresearch-benchmark');
+assert.match(runner, /POST "\/v1\/dashboard\/federation\/connections\/\$chain_b\/revoke"[\s\S]*wait_local_copy node-b "\$mirror_a_initial"/,
+  'full acceptance must verify Copy provenance survives trust revocation');
+assert.match(runner, /\/v1\/dashboard\/federation\/shareable-domains \/v1\/dashboard\/stats \/v1\/dashboard\/memory\/list \/v1\/dashboard\/memory\/graph/,
+  'full acceptance must check actual dashboard routes for hidden sage-syncaudit-* exclusion');
+assert.match(runner, /sage-syncaudit-/,
+  'full acceptance must assert hidden sage-syncaudit-* domains never appear in dashboard views');
 assert.match(runner, /v11\.17\.4 p2p_peers did not migrate/);
 assert.match(legacy, /p2p_peers:/);
 assert.doesNotMatch(legacy, /p2p_routes:/);

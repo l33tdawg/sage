@@ -2005,6 +2005,15 @@
       find(".mx-network canvas"),
     );
     button("Map corroborators").click();
+    await until("corroborator mode active", () =>
+      button("Back to traffic") &&
+      find('.mx-network button[aria-label="Inspect agent Atlas"]:not([hidden])'),
+    );
+    button("Back to traffic").click();
+    await until("returned to traffic mode", () =>
+      button("Map corroborators") && network.isConnected,
+    );
+    button("Map corroborators").click();
     const bridge = await until("corroborator on map", () =>
       find(
         '.mx-network button[aria-label="Inspect agent Atlas"]:not([hidden])',
@@ -2036,6 +2045,15 @@
       find(
         '.mx-network button[aria-label="Inspect agent Birch"]:not([hidden])',
       ),
+    );
+    const hide3d = await until("Hide 3D toggle", () => button("Hide 3D"));
+    hide3d.click();
+    await until("list-only accessible agent mode", () =>
+      !find(".mx-network canvas") && button("Show 3D"),
+    );
+    button("Show 3D").click();
+    await until("3D agent network restored", () =>
+      find(".mx-network canvas") && button("Hide 3D"),
     );
     const sent = button("Sent messages");
     sent.focus();

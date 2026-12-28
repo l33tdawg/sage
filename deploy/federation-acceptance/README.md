@@ -66,7 +66,31 @@ options disables the release PASS marker.
 | Copy backfill | each source independently offers Copy; each receiver independently subscribes | each receiver finds the exact committed source ID, domain, content, JOIN operator, chain and external trust label on a stored copy |
 | Copy incremental | create a new source memory after consent | receiver-local recall finds the new copy in both directions |
 | Copy restart | restart both nodes, then stop each source in turn | each receiver still recalls both backfilled and incremental copies locally while its source is offline |
+| Hyphenated domain & denied read | `sage-autoresearch-benchmark` shared to authorized peer; unrelated ordinary identity denied | authorized peer recalls exact committed `sage-autoresearch-benchmark` fact; unrelated identity fails closed; `sage-syncaudit-*` hidden across dashboard views |
+| LAN return | re-attach `lan` after relay churn/outage | direct route recovers (`p2p_direct`) in both directions |
+| Copy after revoke | revoke trust after Copy verification | receiver retains local Copy provenance after revocation while live reads stop; `sage-syncaudit-*` stays absent |
 | Offline inbox | recipient stopped after send | durable inbox delivery, read, reply, and final sender status |
+
+## Two-Mac Physical Qualification Sheet (`v12/13`)
+
+Do not mark the six user-reported rows in
+[docs/v11.12-clean-machine-acceptance.md](../../docs/v11.12-clean-machine-acceptance.md)
+as `Pass` from single-host loopback or Docker runs alone. Record both physical
+Apple Silicon Macs on the signed candidate below:
+
+- **Mac A**: model / macOS / candidate tag / DMG SHA-256 / node ID / ordinary agent ID
+- **Mac B**: model / macOS / candidate tag / DMG SHA-256 / node ID / ordinary agent ID
+- **`sage-autoresearch-benchmark` committed memory ID(s)**: `<record exact ID>`
+- **Route transitions observed**: `LAN (p2p_direct)` → `Secure relay` → `LAN (p2p_direct)`
+
+| Row (from `v11.12-clean-machine-acceptance.md`) | Physical two-Mac observation | Status |
+| --- | --- | --- |
+| 1. Already-shared domains rendered above Not shared (`sage-autoresearch-benchmark`, save, reload, filter `auto`) | _Pending physical two-Mac run_ | Open |
+| 2. Agent on B discovers & recalls `sage-autoresearch-benchmark` (plus intentional denial for unrelated ordinary identity & `sage_turn` notice) | _Pending physical two-Mac run_ | Open |
+| 3. Real B MCP client reconnects and queries `sage_federation` read-only without CEREBRUM/terminal | _Pending physical two-Mac run_ | Open |
+| 4. Physical LAN (`Direct`) → off-LAN (`Secure relay`) → LAN (`Direct`) migration & relay-outage fallback without topology chooser | _Pending physical two-Mac run_ | Open |
+| 5. Hidden `sage-syncaudit-*` absent across Home, Search, graph, stats, filters & shareable-domain controls after share/Copy/revoke | _Pending physical two-Mac run_ | Open |
+| 6. Main Brain separates local vs shared domains (`Shared domains` Read-only → `Saved here` Copy → retained `copied from` attribution after revoke) | _Pending physical two-Mac run_ | Open |
 
 The local checks do not require Docker:
 

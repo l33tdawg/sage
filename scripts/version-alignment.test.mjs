@@ -85,6 +85,7 @@ test('release-facing version metadata stays aligned', () => {
     ['docs/UPGRADING.md', '| v11.25.0 | Fresh chains start at the supported app version: '],
     ['docs/UPGRADING.md', `| v11.26.0 | App-v30 becomes the automatic upgrade ceiling`],
     ['docs/UPGRADING.md', '| v11.26.1 | Optional local [Secrets]'],
+    ['docs/reference/secrets.md', 'v11.26.1'],
     ['docs/UPGRADING.md', '| v11.26.3 | Embedding repair is bounded'],
     ['docs/UPGRADING.md', '| v11.26.4 | Python SDK accepts durable'],
     ['docs/UPGRADING.md', '| v11.26.5 | Durable canonical Messages use'],

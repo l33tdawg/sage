@@ -599,6 +599,66 @@ elif [ "$MODE" = full ]; then
   echo "verified exact offline delivery, reply and completed sender status"
 fi
 
+if [ "$MODE" = full ]; then
+  phase "LAN return: re-attach shared LAN after relay churn and verify direct route recovery"
+  docker network connect --alias node-a "$LAN_ID" "$(container_id node-a)"
+  docker network connect --alias node-b "$LAN_ID" "$(container_id node-b)"
+  verify_routes lan
+  echo "verified LAN -> relay -> LAN direct route recovery"
+
+  phase "hyphenated domain sage-autoresearch-benchmark: denied before grant, allowed after grant"
+  bench_exports=$(api node-a GET "/v1/dashboard/federation/connections/$chain_a/agent-exports")
+  bench_rev=$(node -e 'const x=JSON.parse(process.argv[1]); const a=(x.exports||[]).find(v=>v.local_agent_id===process.argv[2]); process.stdout.write(String(a?a.revision:0))' "$bench_exports" "$agent_a")
+  bench_review=$(jfield "$(api node-a GET "/v1/dashboard/federation/connections/$chain_a/pipe-contacts?live=0&agent_id=$agent_a")" owner_review)
+  bench_excl=$(node -e 'process.stdout.write(JSON.stringify({agent_id:process.argv[1],state:"active",owner_review:process.argv[3],max_classification:4,domain_exclusions:["sage-autoresearch-benchmark"],expected_revision:Number(process.argv[2])}))' "$agent_a" "$bench_rev" "$bench_review")
+  api node-a PUT "/v1/dashboard/federation/connections/$chain_a/agent-exports" "$bench_excl" >/dev/null
+  bench_fact="hyphenated benchmark probe sapphire compass $RUN_TOKEN"
+  bench_remember=$(node -e 'process.stdout.write(JSON.stringify({content:process.argv[1],domain:"sage-autoresearch-benchmark",type:"fact",confidence:0.96}))' "$bench_fact")
+  bench_origin=$(remember_committed node-a "$bench_remember")
+  bench_recall_args=$(node -e 'process.stdout.write(JSON.stringify({query:process.argv[1],domain:"sage-autoresearch-benchmark",scope:"federated",federate_chains:[process.argv[2]],top_k:5}))' "$bench_fact" "$chain_b")
+  bench_denied=$(mcp_call node-b sage_recall "$bench_recall_args")
+  printf '%s' "$bench_denied" | node -e '
+    const r = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    const hits = Array.isArray(r.memories) ? r.memories : [];
+    if (hits.some(x => x.id === process.argv[1] || x.origin_memory_id === process.argv[1] || String(x.content || "").includes(process.argv[2]))) {
+      throw Error("unauthorized ordinary identity recalled excluded sage-autoresearch-benchmark memory");
+    }
+  ' "$bench_origin" "$bench_fact"
+  ver_bench=$(jfield "$(api node-a GET "/v1/dashboard/federation/connections/$chain_a/permissions?live=0")" sharing_version)
+  perm_bench=$(node -e 'process.stdout.write(JSON.stringify({expected_version:process.argv[1],permissions:[{domain:"mynah-a-home",read:true,copy:true},{domain:"sage-autoresearch-benchmark",read:true,copy:false}]}))' "$ver_bench")
+  api node-a PUT "/v1/dashboard/federation/connections/$chain_a/permissions" "$perm_bench" >/dev/null
+  i=0
+  while :; do
+    if bench_allowed=$(mcp_call node-b sage_recall "$bench_recall_args") &&
+       printf '%s' "$bench_allowed" | node "$ROOT/scripts/federation-acceptance-memory.mjs" \
+         federated_live "$chain_b" "$agent_a" sage-autoresearch-benchmark "$bench_origin" "$bench_fact"; then
+      break
+    fi
+    i=$((i + 1)); [ "$i" -lt 30 ] || die "authorized peer could not recall hyphenated domain sage-autoresearch-benchmark"
+    sleep 2
+  done
+  echo "verified denied-then-allowed recall for hyphenated domain sage-autoresearch-benchmark"
+
+  check_no_syncaudit_leak() {
+    svc=$1
+    for ep in /v1/dashboard/federation/shareable-domains /v1/dashboard/stats /v1/dashboard/memory/list /v1/dashboard/memory/graph; do
+      body=$(api "$svc" GET "$ep")
+      if printf '%s' "$body" | grep -q 'sage-syncaudit-'; then
+        die "$svc leaked hidden sage-syncaudit-* domain in $ep"
+      fi
+    done
+  }
+
+  phase "hidden sage-syncaudit-* exclusion and Copy provenance after trust revocation"
+  check_no_syncaudit_leak node-a
+  check_no_syncaudit_leak node-b
+  api node-b POST "/v1/dashboard/federation/connections/$chain_b/revoke" '{}' >/dev/null
+  wait_local_copy node-b "$mirror_a_initial" mynah-a-home "$origin_a_initial"
+  wait_local_copy node-b "$mirror_a_incremental" mynah-a-home "$origin_a_incremental"
+  check_no_syncaudit_leak node-b
+  echo "verified Copy provenance survives revocation and sage-syncaudit-* stays hidden"
+fi
+
 if [ -n "${FED_ACCEPTANCE_PAIR_COMMAND:-}${FED_ACCEPTANCE_MIGRATION_COMMAND:-}${FED_ACCEPTANCE_FLOW_COMMAND:-}" ] ||
    [ "${FED_ACCEPTANCE_SKIP_BUILD:-0}" = 1 ]; then
   phase "diagnostic only ($MODE): custom command or unverified images"

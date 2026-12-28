@@ -94,3 +94,50 @@ export function assertReviewerGroupPolicy(
     group: group.revision,
   };
 }
+
+const SECRET_REF_RE = /^sage:\/\/secrets\/[0-9a-f]{32}$/;
+
+// v12/07: Verify local Secrets reference continuity across v11.26.1 -> v12
+// stopped-node backup/restore without ever echoing or logging plaintext secret
+// material. Both the committed memory's sage://secrets/<id> reference AND the
+// separate OS-account sage-secrets store must survive together; omitting the
+// separate sage-secrets backup must fail closed cleanly.
+export function assertLocalSecretsContinuity({
+  reference,
+  committedContent,
+  secretsStoreBackedUp,
+  resolvedMatchesExpected,
+  diagnosticText = "",
+  forbiddenPlaintext = "",
+}) {
+  assert.match(
+    String(reference || ""),
+    SECRET_REF_RE,
+    "Local secret reference must match canonical sage://secrets/<32-hex> format",
+  );
+  assert.ok(
+    String(committedContent || "").includes(reference),
+    "Restored committed memory must retain the exact sage://secrets reference",
+  );
+  if (forbiddenPlaintext) {
+    assert.ok(
+      !String(committedContent || "").includes(forbiddenPlaintext),
+      "Committed memory must never store the plaintext secret value",
+    );
+    assert.ok(
+      !String(diagnosticText || "").includes(forbiddenPlaintext),
+      "Upgrade diagnostics must never echo plaintext secret values",
+    );
+  }
+  assert.equal(
+    secretsStoreBackedUp,
+    true,
+    "Separate sage-secrets backup is required alongside stopped-node backup",
+  );
+  assert.equal(
+    resolvedMatchesExpected,
+    true,
+    "Local secrets show must resolve the restored reference after v12 upgrade",
+  );
+  return { reference, verified: true };
+}

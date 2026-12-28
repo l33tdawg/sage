@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   EXPECTED_APP_VERSION,
   assertBackupManifest,
+  assertLocalSecretsContinuity,
   assertRestoredApplication,
   assertReviewerGroupPolicy,
   checkWarmAppVersion,
@@ -298,4 +299,56 @@ spec.loader.exec_module(mod)
   );
   assert.equal(run.status, 0, run.stderr || run.stdout);
   assert.equal(run.stdout.trim(), "OK");
+});
+
+test("v12/07 local Secrets continuity check enforces separate backup and zero plaintext leakage", () => {
+  const ref = "sage://secrets/0123456789abcdef0123456789abcdef";
+  const secretValue = "synthetic-test-secret-never-logged";
+  const ok = assertLocalSecretsContinuity({
+    reference: ref,
+    committedContent: `Service credential stored at ${ref}`,
+    secretsStoreBackedUp: true,
+    resolvedMatchesExpected: true,
+    diagnosticText: `verified ${ref} after v12 restore`,
+    forbiddenPlaintext: secretValue,
+  });
+  assert.deepEqual(ok, { reference: ref, verified: true });
+
+  // Omitting separate sage-secrets backup must fail closed.
+  assert.throws(
+    () =>
+      assertLocalSecretsContinuity({
+        reference: ref,
+        committedContent: `Service credential stored at ${ref}`,
+        secretsStoreBackedUp: false,
+        resolvedMatchesExpected: false,
+        forbiddenPlaintext: secretValue,
+      }),
+    /Separate sage-secrets backup/,
+  );
+
+  // Leaking plaintext secret into committed memory or diagnostics must fail.
+  assert.throws(
+    () =>
+      assertLocalSecretsContinuity({
+        reference: ref,
+        committedContent: `Leaked ${secretValue} at ${ref}`,
+        secretsStoreBackedUp: true,
+        resolvedMatchesExpected: true,
+        forbiddenPlaintext: secretValue,
+      }),
+    /plaintext secret/,
+  );
+  assert.throws(
+    () =>
+      assertLocalSecretsContinuity({
+        reference: ref,
+        committedContent: `Stored at ${ref}`,
+        secretsStoreBackedUp: true,
+        resolvedMatchesExpected: true,
+        diagnosticText: `debug: ${secretValue}`,
+        forbiddenPlaintext: secretValue,
+      }),
+    /never echo plaintext/,
+  );
 });

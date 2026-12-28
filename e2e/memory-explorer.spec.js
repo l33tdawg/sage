@@ -2173,7 +2173,12 @@ test("live activity groups real notifications without rendering event content or
     emit("remember", { memory_id: "private", content: "sensitive body" });
     emit("remember", { memory_id: "0", data: { full_content: "sensitive body" } });
     emit("recall", { content: "7 memories" });
-    emit("pipeline_send", { content: "sensitive message" });
+    emit("pipeline_send", {
+      content: "sensitive message",
+      destination_chain_id: "south-secret",
+      source_chain_id: "north-secret",
+      delivered: true,
+    });
     emit("governance", { data: { action: "propose", target_id: "sensitive name" } });
     emit("block", { data: { height: "9007199254740993", transactions: 1 } });
     emit("block", { data: { height: "sensitive name", transactions: 1 } });
@@ -2184,7 +2189,7 @@ test("live activity groups real notifications without rendering event content or
   await expect(log).toContainText("Memory submitted");
   await expect(log).toContainText("7 results");
   await expect(log).toContainText("Proposal submitted");
-  await expect(feed).not.toContainText(/sensitive|private/);
+  await expect(feed).not.toContainText(/sensitive|private|south-secret|north-secret|delivered/i);
   expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && !el.getAnimations({subtree:true}).length)).toBe(true);
   await feed.getByLabel("Filter live activity").selectOption("Messages");
   await expect(log.locator("li")).toHaveCount(1);
@@ -8416,6 +8421,65 @@ test("federation board sends reviewed operator notes only to the selected local 
   expect(writes).toEqual([]);
 });
 
+test("network tour covers selected network and selected local agent entry states without writes", async ({
+  page,
+}) => {
+  const { writes } = await openSharingEditor(page, []);
+  const contact = {
+    agent_id: "birch", name: "Birch", display_name: "Birch", provider: "codex",
+    available: true, accepting: true, authorization_mode: "node-messaging-v1",
+  };
+  await page.route("**/south/pipe-contacts*", r => r.fulfill({ json: {
+    remote_chain_id: "south", remote_known: true,
+    local_node_contacts: { contacts: [contact] },
+    remote_contacts: { paused: false, contacts: [{ ...contact, address: "birch@south" }] },
+  } }));
+  await page.getByRole("button", { name: "Return to map" }).click();
+  await page.getByRole("button", { name: "Connect agent", exact: true }).click();
+  await page.getByRole("button", { name: /Pair independent SAGE networks/ }).click();
+  await page.locator("summary").filter({ hasText: "Explore agents" }).click();
+  const board = page.locator(".fed-connectome");
+  await board.getByRole("button", { name: "List", exact: true }).click();
+
+  // Entry state 1: selected remote network (.fc-vitals)
+  await board.locator(".fc-list-node").last().press("Enter");
+  await expect(board.locator(".fc-vitals")).toBeVisible();
+  const tour = board.getByRole("button", { name: "Network tour" });
+  await tour.press("Enter");
+  const coach = board.locator(".mx-tour");
+  const titlesNet = [];
+  for (let i = 0; i < 10; i++) {
+    titlesNet.push((await coach.locator("h2").textContent()).trim());
+    const nextBtn = coach.getByRole("button", { name: /Next|Done/ });
+    const label = (await nextBtn.textContent()).trim();
+    await nextBtn.press("Enter");
+    if (label === "Done") break;
+  }
+  expect(titlesNet).toContain("Check who runs this network");
+  await expect(tour).toBeFocused();
+
+  // Entry state 2: selected local agent (.fc-local-messages > .btn-primary + local contacts copy)
+  await board.locator(".fc-list-agent").first().press("Enter");
+  await expect(board.locator(".fc-local-messages > .btn-primary")).toBeVisible();
+  await tour.press("Enter");
+  const titlesLocal = [];
+  let sawLocalContactsCopy = false;
+  for (let i = 0; i < 10; i++) {
+    titlesLocal.push((await coach.locator("h2").textContent()).trim());
+    if ((await coach.textContent()).includes("Choose Check agent visibility under a network")) {
+      sawLocalContactsCopy = true;
+    }
+    const nextBtn = coach.getByRole("button", { name: /Next|Done/ });
+    const label = (await nextBtn.textContent()).trim();
+    await nextBtn.press("Enter");
+    if (label === "Done") break;
+  }
+  expect(titlesLocal).toContain("Send a note as yourself");
+  expect(sawLocalContactsCopy).toBe(true);
+  await expect(tour).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
 test("copy delivery retry uses the saved review and does not grant access twice", async ({
   page,
 }) => {
@@ -9060,6 +9124,9 @@ test("explorer named-agent local setup configures a Claude Code project without 
   ).toBeDisabled();
   await expect(projectReceipt).toContainText(
     "/example/project/.mcp.json",
+  );
+  await expect(projectReceipt).toContainText(
+    "Restart Claude Code in this folder. The agent connects as a restricted Member until you approve its policy in Agents.",
   );
   expect(writes).toEqual([
     { path: "/example/project", token: "local-claim-token" },
@@ -13447,6 +13514,52 @@ test("owner review checks the whole rule again before stopping only that agent",
   await expect(page.locator(".mx-topic-preview")).toContainText("No matching rule through the topic owner");
 });
 
+test("owner review blocks confirmation when concurrent owner transfer changes owner_agent_id", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  const filing = await mapFiling(page);
+  const originalOwner = "b".repeat(64);
+  const transferredOwner = "c".repeat(64);
+  let currentOwner = originalOwner;
+  const { writes } = await trainingNetwork(page, {
+    read(headers) {
+      const selected = headers["x-sage-review-owner"];
+      return {
+        sharing_version: "current",
+        permissions: [
+          { domain: filing.domain, read: true, copy: false },
+        ],
+        local_agent_review: {
+          topic: filing.domain,
+          operator: "operator",
+          rule: {
+            owner_agent_id: currentOwner,
+            owner_name: currentOwner === originalOwner ? "Desk" : "Vault",
+            max_classification: 2,
+            revision: 7,
+          },
+          ...(selected && { owned_topics: [filing.domain, "Payroll"], exclusions: [] }),
+        },
+      };
+    },
+  });
+  await page.getByText("View source trail").click();
+  const check = page.getByRole("button", { name: "Check network sharing" });
+  await check.press("Enter");
+  await page.getByRole("button", { name: "Review owner sharing with Studio · west" }).press("Enter");
+  const panel = page.getByRole("region", { name: "Owner sharing" });
+  await expect(panel).toContainText(originalOwner);
+  await panel.getByRole("button", { name: /Stop sharing through/ }).press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  // Simulate concurrent whole-domain transfer changing owner_agent_id mid-confirmation.
+  currentOwner = transferredOwner;
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Stop owner sharing" }).click();
+  await expect(panel.getByRole("alert")).toContainText("Nothing was sent");
+  expect(writes).toEqual([]);
+});
+
 test("agent sharing review rechecks the selected author before returning to a trail", async ({
   page,
 }) => {
@@ -13506,6 +13619,61 @@ test("agent sharing review rechecks the selected author before returning to a tr
   await expect(page.locator(".mx-trail")).toHaveCount(0);
   expect(authors.slice(-3)).toEqual(["Mira", "Mira", "Mira"]);
   expect(writes).toEqual([]);
+});
+
+test("rapid Escape and reopen while source-trail sharing lookup is in flight discards stale response", async ({
+  page,
+}) => {
+  await liveShell(page, (r) => r.fulfill({ json: evidenceGraph }));
+  const filing = await mapFiling(page);
+  await trainingNetwork(page);
+  let releaseFirst;
+  let calls = 0;
+  await page.route("**/federation/connections/west/permissions*", async (r) => {
+    calls += 1;
+    if (calls === 1) {
+      await new Promise((resolve) => { releaseFirst = resolve; });
+      return r.fulfill({
+        json: {
+          remote_chain_id: "west",
+          local_legacy: false,
+          local_paused: false,
+          copy_alignment_pending: false,
+          local_permissions: [
+            { domain: filing.domain, read: true, write: false, copy: true },
+          ],
+          remote_known: true,
+          remote_permissions: [],
+        },
+      });
+    }
+    return r.fulfill({
+      json: {
+        remote_chain_id: "west",
+        local_legacy: false,
+        local_paused: false,
+        copy_alignment_pending: false,
+        local_permissions: [],
+        remote_known: true,
+        remote_permissions: [],
+      },
+    });
+  });
+
+  await page.getByText("View source trail").click();
+  const check = page.getByRole("button", { name: "Check network sharing" });
+  await check.press("Enter");
+  await expect.poll(() => calls).toBe(1);
+  // Rapidly Escape out of source trail and reopen before first response settles.
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".mx-trail")).toHaveCount(0);
+  await page.getByText("View source trail").click();
+  const checkAgain = page.getByRole("button", { name: "Check network sharing" });
+  await checkAgain.press("Enter");
+  await expect.poll(() => calls).toBe(2);
+  releaseFirst();
+  await expect(page.locator(".mx-topic-preview")).toContainText("No matching domain rule");
+  await expect(page.locator(".mx-topic-preview")).not.toContainText("Read and copy offered");
 });
 
 for (const entry of ["Search", "Search library"]) {
