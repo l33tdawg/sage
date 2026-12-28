@@ -22,24 +22,24 @@ differently.
 The first upgrade from the tray app to the native window uses a **signed DMG**.
 The v11 update banner cannot switch app layouts. Use the
 [stable v11 release](https://github.com/l33tdawg/sage/releases/tag/v11.26.8)
-on your everyday Mac. **Beta 5 is in local testing.** Wait for a signed,
+on your everyday Mac. **RC 1 is in private testing.** Wait for a signed,
 approved disk image before following the steps below on a test Mac.
 
-**Already using a v12 beta?** Install each approved beta manually from its
+**Already using a v12 beta?** Install each approved build manually from its
 own signed DMG. Settings checks the stable channel only. Older betas can
 say “You're up to date” even when another beta is available.
 Keep the matching old app and follow the same backup steps before replacing it.
-See [Mac beta installation and rollback](mac-beta.md).
+See [Mac candidate installation and rollback](mac-beta.md).
 
 1. Check the [Mac requirements](design/macos-production-bundle.md#decision).
-   The beta requires an Apple Silicon Mac running macOS 26 or later on
+   The candidate requires an Apple Silicon Mac running macOS 26 or later on
    hardware eligible for macOS 28. Otherwise, stay on v11.
 2. Fully quit the installed app and stop its node. Keep a
    [full backup of the stopped node](#step-2--stop-the-node-and-take-a-real-backup)
    and a separate [local Secrets backup](reference/secrets.md#storage-and-recovery)
    if you use Secrets.
 3. [Verify the checksum](mac-beta.md#before-replacing-sage) before opening
-   `SAGE-v12.0.0-beta.5-macOS-arm64.dmg`. Drag **SAGE** to
+   `SAGE-v12.0.0-rc.1-macOS-arm64.dmg`. Drag **SAGE** to
    **Applications** and replace the old app. If macOS refuses to verify the
    app, stop and check the download against the release.
 4. Open **SAGE** from **Applications**. Check your existing agents, memories,
@@ -302,7 +302,7 @@ Use this to work out how far your chain has to climb.
 | v11.26.6 | Maintenance release: go dependencies move to x/crypto 0.61.0, x/text 0.45.0 (IDNA CheckJoiners infinite-loop fix), and x/tools 0.54.0; CodeQL Action moves to 4.39.7 for GHSA-r4rr-x8p7-qv2x while the audited CLI bundle remains pinned at 2.26.1; Playwright moves to 1.66.0. App-v30, consensus behavior, storage and configuration are unchanged; no migration. |
 | v11.26.7 | Ollama backpressure: each client allows four simultaneous embedding operations by default. REST writes and dashboard tasks wait up to five seconds for an optional Ollama vector. Semantic search can miss a committed memory until repair runs. If automatic repair is disabled, queued vectors remain pending. Use the final Ollama URL: redirects to another origin are refused. See [embedding settings](reference/environment-variables.md#embeddings). No model change, chain reset or migration; app-v30 is unchanged. |
 | v11.26.8 | Maintenance release: root and `natter` modules move to `go-libp2p` 0.54.0; the root module also moves to `klauspost/compress` 1.21.0 and `x/crypto` 0.62.0, with `quic-go` 0.66.0 and `webtransport-go` 0.14.0 pulled transitively. CI moves `golangci-lint-action` to 10.0.0, refreshes the pinned `rust-cache` action, and moves Playwright to 1.66.1. The open-access edition of *Between Sessions* is published in `book/`. App-v30, SAGE protocol, consensus behavior, storage and configuration are unchanged; no migration. |
-| v12.0.0-beta.5 | Native macOS app: use the [signed DMG for the first upgrade](#moving-from-v11-to-v12-on-mac). App-v30 remains the automatic ceiling. No chain reset. |
+| v12.0.0-rc.1 | Native macOS app: use the [signed DMG for the first upgrade](#moving-from-v11-to-v12-on-mac). App-v30 remains the automatic ceiling. No chain reset. |
 
 ### v11.18.3 — the signer fence, and what it does *not* cover
 

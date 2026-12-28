@@ -17,16 +17,16 @@ And because SAGE uses real consensus infrastructure (not just a JSON file), your
 ### Mac desktop
 
 Use [stable v11](https://github.com/l33tdawg/sage/releases/latest) on your everyday Mac.
-Beta 5 is in local testing. Wait for an approved signed build before
+RC 1 is in private testing. Wait for an approved signed build before
 trying v12 on an Apple Silicon test Mac running macOS 26 or later
 on hardware eligible for macOS 28.
 
-**Already using SAGE?** The beta replaces SAGE.app and reuses your data.
+**Already using SAGE?** The candidate replaces SAGE.app and reuses your data.
 [Stop the node, back it up and check the upgrade steps](UPGRADING.md#moving-from-v11-to-v12-on-mac)
 before installing anything. If you expected your existing node but see
 first-run setup, stop and check the data folder.
 
-**New test profile:** Follow the [Mac beta verification and installation steps](mac-beta.md#before-replacing-sage)
+**New test profile:** Follow the [Mac candidate verification and installation steps](mac-beta.md#before-replacing-sage)
 with the approved signed DMG. Open SAGE from Applications and choose
 **Start my own SAGE** to create a new personal node with sample data.
 
@@ -43,7 +43,7 @@ sudo mv sage-gui /usr/local/bin/  # or add to your PATH
 
 ```bash
 sage-gui version
-# sage-gui v12.0.0-beta.5
+# sage-gui v12.0.0-rc.1
 ```
 
 ---
@@ -227,7 +227,7 @@ sage-gui setup
 
 ### 3. Start using it
 
-Just chat normally. SAGE v12.0.0-beta.5 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
+Just chat normally. SAGE v12.0.0-rc.1 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
 
 | Tool | What it does |
 |------|-------------|

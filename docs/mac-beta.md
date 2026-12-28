@@ -1,12 +1,12 @@
-# Try the SAGE v12 Mac beta
+# Test the SAGE v12 Mac release candidate
 
-**Beta 5 is in local testing.** Stay on [stable SAGE v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8) until a signed beta is approved for testing. The steps below are for that signed build.
+**RC 1 is in private testing.** Stay on [stable SAGE v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8) until a signed candidate is approved for testing. The steps below are for that signed build.
 
 CEREBRUM opens in a standalone Mac window. Use sample data on an Apple Silicon test Mac running macOS 26 or later, on hardware eligible for macOS 28.
 
 ## Before replacing SAGE
 
-The beta replaces SAGE.app and reuses your data directory. Use the arm64 DMG and checksum from the same approved prerelease, even when moving from another beta. The in-app updater follows the stable channel.
+The candidate replaces SAGE.app and reuses your data directory. Use the arm64 DMG and checksum from the same approved prerelease, even when moving from another beta. The in-app updater follows the stable channel.
 
 1. If SAGE is installed, fully quit the app and stop its node. Keep the matching old app and a verified [full backup of the stopped node](UPGRADING.md#step-2--stop-the-node-and-take-a-real-backup) on encrypted storage. Save a [separate Secrets backup](reference/secrets.md#storage-and-recovery) if enabled. A portable export cannot restore your node.
 2. Download the DMG and its matching `.sha256` from Assets to the same folder. In Terminal, change to that folder and type `shasum -a 256 -c ` followed by the downloaded checksum filename, then press Return. Continue only if the exact DMG reports `OK`. Stop on a verification warning from macOS.
@@ -21,4 +21,4 @@ Reconnect your assistant. Review an import by keyboard in a small window. Minimi
 
 ## Roll back an upgrade
 
-Disconnect the test Mac, quit SAGE and stop the node. Save beta changes separately. Reinstall the matching old app **without launching it**. Restore the full pre-upgrade backup on APFS before starting that app. Restore the previous client path if needed. Never open beta data with an older app or run both nodes together.
+Disconnect the test Mac, quit SAGE and stop the node. Save test changes separately. Reinstall the matching old app **without launching it**. Restore the full pre-upgrade backup on APFS before starting that app. Restore the previous client path if needed. Never open v12 data with an older app or run both nodes together.
