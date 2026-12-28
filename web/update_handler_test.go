@@ -961,3 +961,72 @@ func TestDiskBinaryMaxSupportedAppVersion(t *testing.T) {
 		require.ErrorContains(t, err, "invalid app-version ceiling")
 	})
 }
+
+func TestTrustedGitHubReleaseURLAndDowngradeRejection(t *testing.T) {
+	assert.Equal(t,
+		"https://github.com/l33tdawg/sage/releases/tag/v11.26.9",
+		trustedGitHubReleaseURL("https://github.com/l33tdawg/sage/releases/tag/v11.26.9"),
+	)
+	assert.Empty(t, trustedGitHubReleaseURL("javascript:alert(1)"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://evil.example/l33tdawg/sage/releases/tag/v11.26.9"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com/other/repo/releases/tag/v11.26.9"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com/l33tdawg/sage/releases/../../../evil/repo"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com:8443/l33tdawg/sage/releases/tag/v11.26.9"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com/l33tdawg/sage/releases/tag/v11.26.9?next=evil"))
+	assert.Equal(t, "short", shortNodeID("short"))
+	assert.Equal(t, "123456789012", shortNodeID("1234567890123456"))
+
+	t.Setenv("SAGE_PASSPHRASE", "super-secret-value")
+	for _, kv := range sanitizedUpdaterEnv() {
+		assert.False(t, strings.HasPrefix(strings.ToUpper(kv), "SAGE_"))
+	}
+
+	if inAppUpdateSupported(runtime.GOOS) {
+		h := &DashboardHandler{Version: "v11.26.9"}
+		asset := findUpdateAssetName("11.26.8", runtime.GOOS, runtime.GOARCH)
+		if asset != "" {
+			checksum := strings.Repeat("a", 64)
+			payload := fmt.Sprintf(
+				`{"download_url":"https://github.com/l33tdawg/sage/releases/download/v11.26.8/%s","checksum":"%s"}`,
+				asset, checksum,
+			)
+			req := httptest.NewRequest(http.MethodPost, "/v1/dashboard/settings/update/apply", strings.NewReader(payload))
+			markUnencryptedLoopbackCEREBRUM(req)
+			w := httptest.NewRecorder()
+			h.handleApplyUpdate(w, req)
+			require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), "not newer")
+		}
+	}
+
+	h, _ := newTestHandler(t)
+	h.Encrypted.Store(true)
+	router := testRouter(h)
+	for _, ep := range []string{"/v1/mcp-config", "/v1/dashboard/chain/validators"} {
+		req := httptest.NewRequest(http.MethodGet, ep, nil)
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Host = "localhost:8080"
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusUnauthorized, w.Code, "%s: %s", ep, w.Body.String())
+	}
+
+	// Unencrypted /v1/dashboard/health must still refuse detailed disclosure to
+	// DNS-rebinding browser tabs and remote LAN callers.
+	h.Encrypted.Store(false)
+	dnsRebindReq := httptest.NewRequest(http.MethodGet, "/v1/dashboard/health", nil)
+	dnsRebindReq.RemoteAddr = "127.0.0.1:54321"
+	dnsRebindReq.Host = "attacker.example:8080"
+	dnsRebindReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	assert.False(t, h.shouldRevealHealthDetail(dnsRebindReq))
+
+	lanReq := httptest.NewRequest(http.MethodGet, "/v1/dashboard/health", nil)
+	lanReq.RemoteAddr = "192.168.1.50:54321"
+	lanReq.Host = "192.168.1.10:8080"
+	assert.False(t, h.shouldRevealHealthDetail(lanReq))
+
+	cliReq := httptest.NewRequest(http.MethodGet, "/v1/dashboard/health", nil)
+	cliReq.RemoteAddr = "127.0.0.1:54321"
+	cliReq.Host = "localhost:8080"
+	assert.True(t, h.shouldRevealHealthDetail(cliReq))
+}

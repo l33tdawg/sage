@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -82,7 +83,7 @@ func (h *DashboardHandler) handleCheckUpdate(w http.ResponseWriter, r *http.Requ
 	}
 
 	var release githubRelease
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&release); err != nil {
 		writeJSONResp(w, http.StatusOK, map[string]any{
 			"current_version": current,
 			"error":           "failed to parse release info",
@@ -132,8 +133,8 @@ func (h *DashboardHandler) handleCheckUpdate(w http.ResponseWriter, r *http.Requ
 		"update_available":         updateAvailable,
 		"release_name":             release.Name,
 		"release_notes":            release.Body,
-		"release_url":              release.HTMLURL,
-		"download_url":             downloadURL,
+		"release_url":              trustedGitHubReleaseURL(release.HTMLURL),
+		"download_url":             trustedGitHubReleaseURL(downloadURL),
 		"download_size":            assetSize,
 		"checksum":                 expectedChecksum,
 		"platform":                 runtime.GOOS + "/" + runtime.GOARCH,
@@ -198,7 +199,9 @@ func assetSHA256Digest(digest string) string {
 // selected and must never be activated under that release's pending marker.
 func releaseAssetVersion(rawURL string) (string, error) {
 	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Scheme != "https" || parsed.Host != "github.com" {
+	if err != nil || parsed.Scheme != "https" || parsed.Host != "github.com" ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" ||
+		parsed.RawPath != "" || parsed.Port() != "" || path.Clean(parsed.Path) != parsed.Path {
 		return "", errors.New("update URL is not a canonical GitHub release asset")
 	}
 	parts := strings.Split(strings.Trim(parsed.EscapedPath(), "/"), "/")
@@ -240,6 +243,113 @@ func releaseAssetMatchesPlatform(rawURL, version string) bool {
 	return assetName == findUpdateAssetName(strings.TrimPrefix(version, "v"), runtime.GOOS, runtime.GOARCH)
 }
 
+// trustedGitHubReleaseURL ensures release and download URLs surfaced by
+// handleCheckUpdate stay strictly on canonical HTTPS github.com/l33tdawg/sage/releases/
+// with no credentials, port override, query/fragment, or dot-segment traversal.
+func trustedGitHubReleaseURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil ||
+		!strings.EqualFold(parsed.Host, "github.com") || parsed.Port() != "" ||
+		parsed.RawQuery != "" || parsed.Fragment != "" || parsed.RawPath != "" {
+		return ""
+	}
+	cleaned := path.Clean(parsed.Path)
+	if cleaned != parsed.Path || !strings.HasPrefix(cleaned, "/l33tdawg/sage/releases/") {
+		return ""
+	}
+	return parsed.String()
+}
+
+// sanitizedUpdaterEnv strips SAGE_* secrets and dynamic-linker overrides from
+// child version/compatibility probes run against candidate update binaries.
+func sanitizedUpdaterEnv() []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		upper := strings.ToUpper(kv)
+		if strings.HasPrefix(upper, "SAGE_") ||
+			strings.HasPrefix(upper, "LD_") ||
+			strings.HasPrefix(upper, "DYLD_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// fetchAuthoritativeReleaseChecksum queries the canonical GitHub release API
+// for expectedVersion and resolves the authoritative SHA-256 digest for the
+// platform asset so caller-supplied checksums are never trusted unilaterally.
+func fetchAuthoritativeReleaseChecksum(ctx context.Context, expectedVersion, assetName string) (string, error) {
+	if expectedVersion == "" || assetName == "" {
+		return "", errors.New("missing release version or platform asset name")
+	}
+	tag := expectedVersion
+	if !strings.HasPrefix(tag, "v") {
+		tag = "v" + tag
+	}
+	allowedHosts := map[string]bool{
+		"api.github.com":                       true,
+		"github.com":                           true,
+		"objects.githubusercontent.com":        true,
+		"release-assets.githubusercontent.com": true,
+	}
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || req.URL.Scheme != "https" || !allowedHosts[req.URL.Host] {
+				return errors.New("redirect to non-GitHub URL blocked")
+			}
+			return nil
+		},
+	}
+	apiURL := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", githubAPI, githubOwner, githubRepo, url.PathEscape(tag))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/vnd.github.v3+json")
+	req.Header.Set("User-Agent", "sage-gui/updater")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("GitHub release metadata returned HTTP %d", resp.StatusCode)
+	}
+	var release githubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&release); err != nil {
+		return "", err
+	}
+	var assetDigest, assetChecksumURL, checksumsURL string
+	for _, a := range release.Assets {
+		if a.Name == assetName {
+			assetDigest = a.Digest
+		}
+		if a.Name == assetName+".sha256" {
+			assetChecksumURL = a.BrowserDownloadURL
+		}
+		if a.Name == "checksums.txt" {
+			checksumsURL = a.BrowserDownloadURL
+		}
+	}
+	if digest := assetSHA256Digest(assetDigest); digest != "" {
+		return digest, nil
+	}
+	if assetChecksumURL != "" {
+		if digest := fetchChecksumForAsset(ctx, client, assetChecksumURL, assetName); digest != "" {
+			return digest, nil
+		}
+	}
+	if checksumsURL != "" {
+		if digest := fetchChecksumForAsset(ctx, client, checksumsURL, assetName); digest != "" {
+			return digest, nil
+		}
+	}
+	return "", errors.New("GitHub release metadata did not provide an authoritative SHA-256 checksum")
+}
+
 func sameReleaseVersion(actual, expected string) bool {
 	return strings.TrimPrefix(strings.TrimSpace(actual), "v") ==
 		strings.TrimPrefix(strings.TrimSpace(expected), "v")
@@ -268,7 +378,9 @@ func diskBinaryVersion(ctx context.Context, binPath string) string {
 	defer cancel()
 	// G702: the executable is intentionally selected by the updater and was
 	// just proven to be a non-symlink, bounded, executable regular file.
-	out, err := exec.CommandContext(ctx, binPath, "version").Output() //nolint:gosec
+	cmd := exec.CommandContext(ctx, binPath, "version") //nolint:gosec
+	cmd.Env = sanitizedUpdaterEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -284,7 +396,9 @@ func diskBinaryMaxSupportedAppVersion(ctx context.Context, binPath string) (uint
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, binPath, "version").Output() //nolint:gosec
+	cmd := exec.CommandContext(probeCtx, binPath, "version") //nolint:gosec
+	cmd.Env = sanitizedUpdaterEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return 0, fmt.Errorf("run replacement compatibility probe: %w", err)
 	}
@@ -346,6 +460,7 @@ func (h *DashboardHandler) handleApplyUpdate(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, message)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var body struct {
 		DownloadURL string `json:"download_url"`
 		Checksum    string `json:"checksum"`
@@ -369,6 +484,10 @@ func (h *DashboardHandler) handleApplyUpdate(w http.ResponseWriter, r *http.Requ
 	requestedVersion, versionErr := releaseAssetVersion(body.DownloadURL)
 	if versionErr != nil || !releaseAssetMatchesPlatform(body.DownloadURL, requestedVersion) {
 		writeError(w, http.StatusBadRequest, "invalid download URL — must identify an exact GitHub release asset")
+		return
+	}
+	if h.Version != "" && h.Version != "dev" && !semverGreater(requestedVersion, h.Version) {
+		writeError(w, http.StatusConflict, "refusing update to a version that is not newer than the running release")
 		return
 	}
 
@@ -459,7 +578,9 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 	// The URL must be HTTPS and the host must be on a tight allowlist of
 	// GitHub-owned release-asset hosts.
 	parsedURL, err := url.Parse(downloadURL)
-	if err != nil || parsedURL.Scheme != "https" {
+	if err != nil || parsedURL.Scheme != "https" || parsedURL.User != nil ||
+		parsedURL.RawQuery != "" || parsedURL.Fragment != "" ||
+		parsedURL.RawPath != "" || parsedURL.Port() != "" {
 		h.sendUpdateProgress("download", "error", "Invalid download URL")
 		return
 	}
@@ -477,6 +598,17 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 		h.sendUpdateProgress("download", "error", "Download URL does not identify an exact SAGE release")
 		return
 	}
+	assetName := findUpdateAssetName(strings.TrimPrefix(expectedVersion, "v"), runtime.GOOS, runtime.GOARCH)
+	authoritativeChecksum, authErr := fetchAuthoritativeReleaseChecksum(ctx, expectedVersion, assetName)
+	if authErr != nil {
+		h.sendUpdateProgress("download", "error", "Could not verify authoritative GitHub release checksum: "+authErr.Error())
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(checksum), strings.TrimSpace(authoritativeChecksum)) {
+		h.sendUpdateProgress("download", "error", "Requested checksum does not match authoritative GitHub release digest")
+		return
+	}
+	checksum = authoritativeChecksum
 
 	client := &http.Client{
 		Timeout: 5 * time.Minute,
@@ -1464,11 +1596,29 @@ func parseSemver(v string) [3]int {
 // fetchChecksumForAsset downloads checksums.txt and returns the SHA-256 checksum
 // for the given asset name. Returns empty string if not found.
 func fetchChecksumForAsset(ctx context.Context, client *http.Client, checksumsURL, assetName string) string {
-	req, err := http.NewRequestWithContext(ctx, "GET", checksumsURL, nil)
+	safeURL := trustedGitHubReleaseURL(checksumsURL)
+	if safeURL == "" {
+		return ""
+	}
+	allowedHosts := map[string]bool{
+		"github.com":                           true,
+		"objects.githubusercontent.com":        true,
+		"release-assets.githubusercontent.com": true,
+	}
+	strictClient := &http.Client{
+		Timeout: client.Timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 || req.URL.Scheme != "https" || !allowedHosts[req.URL.Host] {
+				return errors.New("redirect to non-GitHub URL blocked")
+			}
+			return nil
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", safeURL, nil)
 	if err != nil {
 		return ""
 	}
-	resp, err := client.Do(req)
+	resp, err := strictClient.Do(req)
 	if err != nil || resp.StatusCode != 200 {
 		if resp != nil {
 			resp.Body.Close()

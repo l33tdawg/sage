@@ -227,3 +227,24 @@ func TestHTTPReranker_RejectsPublicEndpoint(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid reranker url")
 }
+
+func TestHTTPReranker_DoesNotFollowRedirects(t *testing.T) {
+	targetHits := 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits++
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]tEIRerankResponse{{Index: 0, Score: 1}})
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/rerank", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	rk := NewHTTPReranker(redirector.URL, "m", 2*time.Second)
+	_, err := rk.Rerank(context.Background(), "q", []string{"a"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rerank http 302")
+	assert.Zero(t, targetHits, "HTTPReranker must not follow HTTP redirects")
+}

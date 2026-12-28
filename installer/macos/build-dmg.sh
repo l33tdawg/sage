@@ -66,9 +66,16 @@ require_writable_apfs_path() {
 # input is absent.
 if [ "${NOTARIZE:-0}" = "1" ]; then
     : "${SIGN_IDENTITY:?NOTARIZE=1 requires SIGN_IDENTITY}"
-    : "${APPLE_ID:?NOTARIZE=1 requires APPLE_ID}"
     : "${APPLE_TEAM_ID:?NOTARIZE=1 requires APPLE_TEAM_ID}"
-    : "${APPLE_PASSWORD:?NOTARIZE=1 requires APPLE_PASSWORD}"
+    if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+        :
+    elif [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+        : "${APPLE_API_KEY_ID:?NOTARIZE=1 with APPLE_API_KEY_PATH requires APPLE_API_KEY_ID}"
+        : "${APPLE_API_ISSUER:?NOTARIZE=1 with APPLE_API_KEY_PATH requires APPLE_API_ISSUER}"
+    else
+        : "${APPLE_ID:?NOTARIZE=1 requires APPLE_ID (or NOTARY_KEYCHAIN_PROFILE / APPLE_API_KEY_PATH)}"
+        : "${APPLE_PASSWORD:?NOTARIZE=1 requires APPLE_PASSWORD (or NOTARY_KEYCHAIN_PROFILE / APPLE_API_KEY_PATH)}"
+    fi
 fi
 
 # Normalize arch names
@@ -169,6 +176,16 @@ else
     echo "    (No AppIcon.icns found — DMG will use default icon)"
 fi
 
+verify_hardened_runtime_and_entitlements() {
+    local target=$1 identity=$2 entitlements
+    printf '%s\n' "$identity" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-fA-F]+\([^)]*\bruntime\b[^)]*\)'
+    entitlements=$(codesign -d --entitlements - --xml "$target" 2>/dev/null)
+    if printf '%s\n' "$entitlements" | grep -Eq 'com\.apple\.security\.(get-task-allow|cs\.disable-library-validation|cs\.allow-unsigned-executable-memory|cs\.allow-dyld-environment-variables)'; then
+        echo "ERROR: disallowed entitlement found on $target" >&2
+        exit 1
+    fi
+}
+
 # Code sign if identity provided
 if [ -n "${SIGN_IDENTITY:-}" ]; then
     echo "==> Code signing with: ${SIGN_IDENTITY}"
@@ -198,6 +215,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
     codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
     app_identity=$(codesign -dv --verbose=4 "${APP_DIR}" 2>&1)
     printf '%s\n' "$app_identity" | grep -Fx "Identifier=com.sage.brain"
+    verify_hardened_runtime_and_entitlements "${APP_DIR}" "$app_identity"
     if [ "${NOTARIZE:-0}" = "1" ]; then
         printf '%s\n' "$app_identity" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}"
     fi
@@ -212,6 +230,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
         codesign --verify --strict --verbose=2 "$leaf"
         leaf_identity=$(codesign -dv --verbose=4 "$leaf" 2>&1)
         printf '%s\n' "$leaf_identity" | grep -Fx "Identifier=${expected_identifier}"
+        verify_hardened_runtime_and_entitlements "$leaf" "$leaf_identity"
         if [ "${NOTARIZE:-0}" = "1" ]; then
             printf '%s\n' "$leaf_identity" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}"
         fi
@@ -286,6 +305,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
     codesign --verify --deep --strict --verbose=2 "$VERIFY_MOUNT/SAGE.app"
     app_identity=$(codesign -dv --verbose=4 "$VERIFY_MOUNT/SAGE.app" 2>&1)
     printf '%s\n' "$app_identity" | grep -Fx "Identifier=com.sage.brain"
+    verify_hardened_runtime_and_entitlements "$VERIFY_MOUNT/SAGE.app" "$app_identity"
     if [ "${NOTARIZE:-0}" = "1" ]; then
         printf '%s\n' "$app_identity" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}"
     fi
@@ -300,6 +320,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
         codesign --verify --strict --verbose=2 "$leaf"
         leaf_identity=$(codesign -dv --verbose=4 "$leaf" 2>&1)
         printf '%s\n' "$leaf_identity" | grep -Fx "Identifier=${expected_identifier}"
+        verify_hardened_runtime_and_entitlements "$leaf" "$leaf_identity"
         if [ "${NOTARIZE:-0}" = "1" ]; then
             printf '%s\n' "$leaf_identity" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}"
         fi
@@ -320,6 +341,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
     codesign --verify --deep --strict --verbose=2 "$COPY_VERIFY_APP"
     app_identity=$(codesign -dv --verbose=4 "$COPY_VERIFY_APP" 2>&1)
     printf '%s\n' "$app_identity" | grep -Fx "Identifier=com.sage.brain"
+    verify_hardened_runtime_and_entitlements "$COPY_VERIFY_APP" "$app_identity"
     if [ "${NOTARIZE:-0}" = "1" ]; then
         printf '%s\n' "$app_identity" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}"
     fi
@@ -334,6 +356,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
         codesign --verify --strict --verbose=2 "$leaf"
         leaf_identity=$(codesign -dv --verbose=4 "$leaf" 2>&1)
         printf '%s\n' "$leaf_identity" | grep -Fx "Identifier=${expected_identifier}"
+        verify_hardened_runtime_and_entitlements "$leaf" "$leaf_identity"
         if [ "${NOTARIZE:-0}" = "1" ]; then
             printf '%s\n' "$leaf_identity" | grep -Fx "TeamIdentifier=${APPLE_TEAM_ID}"
         fi
@@ -351,13 +374,27 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
 fi
 
 # Notarize if requested
-if [ "${NOTARIZE:-}" = "1" ] && [ -n "${APPLE_ID:-}" ]; then
+if [ "${NOTARIZE:-}" = "1" ] && { [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ] || [ -n "${APPLE_API_KEY_PATH:-}" ] || [ -n "${APPLE_ID:-}" ]; }; then
     echo "==> Notarizing DMG..."
-    xcrun notarytool submit "${BUILD_DIR}/${DMG_NAME}.dmg" \
-        --apple-id "$APPLE_ID" \
-        --team-id "$APPLE_TEAM_ID" \
-        --password "$APPLE_PASSWORD" \
-        --wait
+    if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+        notary_args=(--keychain-profile "$NOTARY_KEYCHAIN_PROFILE")
+        if [ -n "${NOTARY_KEYCHAIN_PATH:-}" ]; then
+            notary_args+=(--keychain "$NOTARY_KEYCHAIN_PATH")
+        fi
+        xcrun notarytool submit "${BUILD_DIR}/${DMG_NAME}.dmg" "${notary_args[@]}" --wait
+    elif [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+        xcrun notarytool submit "${BUILD_DIR}/${DMG_NAME}.dmg" \
+            --key "$APPLE_API_KEY_PATH" \
+            --key-id "$APPLE_API_KEY_ID" \
+            --issuer "$APPLE_API_ISSUER" \
+            --wait
+    else
+        xcrun notarytool submit "${BUILD_DIR}/${DMG_NAME}.dmg" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_PASSWORD" \
+            --wait
+    fi
 
     echo "==> Stapling notarization ticket..."
     xcrun stapler staple "${BUILD_DIR}/${DMG_NAME}.dmg"

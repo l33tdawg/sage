@@ -2,6 +2,8 @@ package rest
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -201,4 +203,38 @@ func TestRetrievalActivityHasNoReplayForLateSubscriber(t *testing.T) {
 		t.Fatalf("a subscriber that connected after the broadcast must receive nothing, got: %s", msg)
 	case <-time.After(200 * time.Millisecond):
 	}
+}
+
+// TestRememberActivityFrameCarriesNoMemoryPlaintext ensures POST /v1/memory/submit
+// never broadcasts raw or truncated memory content onto the global SSE stream.
+func TestRememberActivityFrameCarriesNoMemoryPlaintext(t *testing.T) {
+	fixture := newAppV23RESTRouteFixture(t)
+	comet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeCometCommitFixture(t, w, r, 0, "", 0, "", 12)
+	}))
+	t.Cleanup(comet.Close)
+	fixture.server.cometbftRPC = comet.URL
+	h := newWireHarness(t, fixture.server)
+
+	body, err := json.Marshal(SubmitMemoryRequest{
+		Content:         sentinelPlaintext,
+		DomainTag:       "member.home",
+		MemoryType:      "fact",
+		ConfidenceScore: 0.9,
+	})
+	require.NoError(t, err)
+	req := appV23SignedRESTRouteRequest(
+		t, fixture, "member", http.MethodPost, "/v1/memory/submit", body, false,
+	)
+	rec := httptest.NewRecorder()
+	fixture.server.Router().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, "body: %s", rec.Body.String())
+
+	frames := h.frames(t)
+	require.NotEmpty(t, frames, "precondition: remember must still emit a metadata activity frame")
+	joined := strings.Join(frames, "\n")
+	require.NotContains(t, joined, sentinelPlaintext,
+		"serialized SSE remember frame must not contain raw memory plaintext")
+	require.NotContains(t, joined, "full_content",
+		"serialized SSE remember frame must not include full_content")
 }

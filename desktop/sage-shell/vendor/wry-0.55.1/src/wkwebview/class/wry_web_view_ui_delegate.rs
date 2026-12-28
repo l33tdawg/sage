@@ -127,13 +127,28 @@ define_class!(
     fn request_media_capture_permission(
       &self,
       _webview: &WryWebView,
-      _origin: &WKSecurityOrigin,
+      origin: &WKSecurityOrigin,
       _frame: &WKFrameInfo,
-      _capture_type: WKMediaCaptureType,
+      capture_type: WKMediaCaptureType,
       decision_handler: &Block<dyn Fn(WKPermissionDecision)>,
     ) {
-      //https://developer.apple.com/documentation/webkit/wkpermissiondecision?language=objc
-      (*decision_handler).call((WKPermissionDecision::Grant,));
+      // Only allow camera prompt for local loopback origins; deny microphone
+      // and any remote origin instead of silently auto-granting capture.
+      let decision = unsafe {
+        let protocol = origin.protocol().to_string();
+        let host = origin.host().to_string();
+        let is_local_http = protocol.eq_ignore_ascii_case("http")
+          && matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1" | "[::1]"
+          );
+        if is_local_http && capture_type == WKMediaCaptureType::Camera {
+          WKPermissionDecision::Prompt
+        } else {
+          WKPermissionDecision::Deny
+        }
+      };
+      (*decision_handler).call((decision,));
     }
 
     #[cfg(target_os = "macos")]
@@ -145,12 +160,12 @@ define_class!(
       action: &objc2_web_kit::WKNavigationAction,
       window_features: &objc2_web_kit::WKWindowFeatures,
     ) -> Option<Retained<objc2_web_kit::WKWebView>> {
-      if let Some(new_window_req_handler) = &self.ivars().new_window_req_handler {
+      (|| -> Option<Retained<objc2_web_kit::WKWebView>> {
+        let new_window_req_handler = self.ivars().new_window_req_handler.as_ref()?;
         let request = action.request();
-        let url = request.URL().unwrap().absoluteString().unwrap();
-
-        let current_window = webview.window().unwrap();
-        let screen = current_window.screen().unwrap();
+        let url = request.URL()?.absoluteString()?;
+        let current_window = webview.window()?;
+        let screen = current_window.screen()?;
         let screen_frame = screen.frame();
 
         match new_window_req_handler(
@@ -254,9 +269,7 @@ define_class!(
           NewWindowResponse::Create { webview } => Some(webview),
           NewWindowResponse::Deny => None,
         }
-      } else {
-        None
-      }
+      })()
     }
   }
 );

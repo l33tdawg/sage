@@ -175,7 +175,10 @@ func (h *DashboardHandler) handleListAgents(agentStore store.AgentStore) http.Ha
 				}
 			}
 		}
-		writeJSONResp(w, http.StatusOK, map[string]any{"agents": agents})
+		writeJSONResp(w, http.StatusOK, map[string]any{
+			"agents":                 agents,
+			"key_rotation_supported": !h.appV23IsActive(),
+		})
 	}
 }
 
@@ -1665,7 +1668,10 @@ func (h *DashboardHandler) handleUnregisteredAgents(agentStore store.AgentStore)
 			}
 		}
 
-		response := map[string]any{"unregistered": unregistered}
+		response := map[string]any{
+			"unregistered":       unregistered,
+			"reassign_supported": !h.appV23IsActive(),
+		}
 		if projection != nil {
 			response["projection"] = h.projectionResponseForRequest(r, projection)
 		}

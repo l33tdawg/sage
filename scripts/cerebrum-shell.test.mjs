@@ -10,6 +10,10 @@ const cssSource = await readFile(new URL('../web/static/css/sage.css', import.me
 const indexSource = await readFile(new URL('../web/static/index.html', import.meta.url), 'utf8');
 const mriSource = await readFile(new URL('../web/static/js/mri-brain.js', import.meta.url), 'utf8');
 const mriPageSource = await readFile(new URL('../web/static/mri.html', import.meta.url), 'utf8');
+const mriPageScriptSource = await readFile(new URL('../web/static/js/mri-page.js', import.meta.url), 'utf8');
+const bootstrapSource = await readFile(new URL('../web/static/js/bootstrap-shell.js', import.meta.url), 'utf8');
+const themeInitSource = await readFile(new URL('../web/static/js/theme-init.js', import.meta.url), 'utf8');
+const htmInitSource = await readFile(new URL('../web/static/js/htm-init.js', import.meta.url), 'utf8');
 const federationRouteSource = await readFile(new URL('../web/static/js/federation-route-state.js', import.meta.url), 'utf8');
 const federationPeerCapabilitiesSource = await readFile(new URL('../web/static/js/federation-peer-capabilities.js', import.meta.url), 'utf8');
 const bulkSequenceSource = await readFile(new URL('../web/static/js/bulk-sequence.js', import.meta.url), 'utf8');
@@ -46,31 +50,42 @@ const { normalizeFedPipeContactGrant, mergeFedPipeContactGrant } = new Function(
 )();
 
 test('CEREBRUM has a dependency-free bootstrap shell and sanitized failure state', () => {
-    const inlineScripts = inlineScriptBodies(indexSource)
-        .filter((source) => source.trim() !== '');
-    assert.ok(inlineScripts.length >= 3, 'theme, bootstrap, and HTM inline scripts must be present');
-    for (const source of inlineScripts) {
-        assert.doesNotThrow(() => new Function(source), 'inline bootstrap script must parse');
+    assert.deepEqual(
+        inlineScriptBodies(indexSource).filter((source) => source.trim() !== ''),
+        [],
+        'index.html must not contain inline scripts under strict script-src CSP',
+    );
+    assert.deepEqual(
+        inlineScriptBodies(mriPageSource).filter((source) => source.trim() !== ''),
+        [],
+        'mri.html must not contain inline scripts under strict script-src CSP',
+    );
+    for (const source of [themeInitSource, bootstrapSource, htmInitSource]) {
+        assert.doesNotThrow(() => new Function(source), 'external bootstrap script must parse');
     }
+    assert.match(mriPageScriptSource, /mountMriBrain/);
+    assert.match(indexSource, /<script src="\/ui\/js\/theme-init\.js"><\/script>/);
+    assert.match(indexSource, /<script src="\/ui\/js\/bootstrap-shell\.js"><\/script>/);
+    assert.match(indexSource, /<script src="\/ui\/js\/htm-init\.js"><\/script>/);
     assert.match(indexSource, /data-sage-bootstrap-state="pending"/);
     assert.match(indexSource, /Opening your SAGE brain/);
-    assert.match(indexSource, /ui-bootstrap\/module-load/);
-    assert.match(indexSource, /Diagnostic code: " \+ pendingCode/);
-    assert.match(indexSource, /pendingCode = diagnosticCodes\[code\] \|\| diagnosticCodes\.unknown/);
+    assert.match(bootstrapSource, /ui-bootstrap\/module-load/);
+    assert.match(bootstrapSource, /Diagnostic code: " \+ pendingCode/);
+    assert.match(bootstrapSource, /pendingCode = diagnosticCodes\[code\] \|\| diagnosticCodes\.unknown/);
     assert.doesNotMatch(
-        indexSource,
+        bootstrapSource,
         /diagnostic\.textContent\s*=.*(?:detail|event|error|message)/,
         'raw exceptions, rejected values, and messages must never reach the visible diagnostic',
     );
-    assert.match(indexSource, /textContent = "CEREBRUM could not start"/);
-    assert.match(indexSource, /window\.setTimeout\(\(\) => fail\("timeout"\), 10000\)/);
+    assert.match(bootstrapSource, /textContent = "CEREBRUM could not start"/);
+    assert.match(bootstrapSource, /window\.setTimeout\(\(\) => fail\("timeout"\), 10000\)/);
     assert.ok(
-        indexSource.indexOf('window.__sageBootstrap') <
+        indexSource.indexOf('/ui/js/bootstrap-shell.js') <
             indexSource.indexOf('/ui/js/vendor/preact.umd.js'),
         'the bootstrap guard must run before any vendor or application dependency',
     );
-    assert.match(indexSource, /const shell = document\.getElementById\("sage-bootstrap-shell"\)/);
-    assert.match(indexSource, /if \(shell\) shell\.remove\(\)/,
+    assert.match(bootstrapSource, /const shell = document\.getElementById\("sage-bootstrap-shell"\)/);
+    assert.match(bootstrapSource, /if \(shell\) shell\.remove\(\)/,
         'successful render must remove the dependency-free shell instead of covering the app forever');
     assert.match(appSource, /window\.__sageBootstrap\?\.ready\?\.\(\)/);
     assert.match(appSource, /window\.__sageBootstrap\?\.fail\?\.\('render', error\)/);
@@ -411,6 +426,18 @@ test('Agents has a separate exact-identity directory for federated agents', () =
         agentsPage.indexOf('<${FederatedAgentDirectory} />') < agentsPage.indexOf('agent-directory-toolbar'),
         'federated identities must be categorized before the active local directory',
     );
+});
+
+test('app-v23 agent overview hides retired Rotate Key modal when key_rotation_supported is false', () => {
+    const network = appSource.slice(appSource.indexOf('function NetworkPage('), appSource.indexOf('function AccessControlsPage('));
+    assert.match(network, /setKeyRotationSupported\(data\.key_rotation_supported !== false\)/,
+        'NetworkPage must honor key_rotation_supported from /v1/dashboard/network/agents');
+    assert.match(network, /res\.code === 'agent_key_rotation_requires_reenrollment'/,
+        'handleRotateKey must close and hide rotation if an older backend returns agent_key_rotation_requires_reenrollment');
+    assert.match(network, /Replace via Add Agent/,
+        'app-v23+ agent overview must guide operators to re-enrollment instead of a dead-end Rotate Key button');
+    assert.match(network, /\$\{showRotateConfirm && keyRotationSupported && html`/,
+        'legacy Rotate Agent Key modal must only render when key rotation is supported');
 });
 
 test('CEREBRUM Root is separate from agents and uses a two-stage one-time handover', () => {
@@ -924,6 +951,10 @@ test('chain activity exposes committed RBAC changes and remains usable while emp
     assert.match(activity, /height: \$\{logHeight\}px/);
     assert.match(activity, /↓ Expand/);
     assert.match(activity, /aria-label="Resize Chain Activity"/);
+    assert.doesNotMatch(activity, /ev\.data\?\.data\?\.full_content/,
+        'chain activity must never render raw memory full_content from the global SSE stream');
+    assert.match(activity, /setEvents\(\[\]\)/,
+        'chain activity must clear buffered events on SSE disconnect');
 });
 
 test('chain health recognizes app-v26 as the current consensus protocol', () => {
@@ -1865,7 +1896,8 @@ test('CEREBRUM waits beyond the daemon signing-drain budget before reporting res
 test('MRI uses one dense shared memory sample limit', () => {
     assert.match(mriSource, /export const DEFAULT_MRI_NODE_LIMIT = 1500/);
     assert.match(mriSource, /limit=\$\{DEFAULT_MRI_NODE_LIMIT\}/);
-    assert.match(mriPageSource, /String\(DEFAULT_MRI_NODE_LIMIT\)/);
+    assert.match(mriPageSource, /<script type="module" src="\/ui\/js\/mri-page\.js"><\/script>/);
+    assert.match(mriPageScriptSource, /String\(DEFAULT_MRI_NODE_LIMIT\)/);
     assert.match(mriSource,
         /\.nn'\)\.textContent = fmtN\(d\.total && d\.total > d\.nodes\.length \? d\.total : d\.nodes\.length\)/,
         'the HUD memory count must prefer the server total over the rendered sample size');
@@ -2025,4 +2057,18 @@ test('federation page leads with connections and folds exploration away', () => 
         'each connection row states its discovery posture without expanding');
     assert.match(page, /Explore agents[\s\S]*FederationConnectome/,
         'the connectome lives in the collapsible exploration section');
+});
+
+test('unregistered historical authors hide retired merge modal when reassign_supported is false', () => {
+    const network = appSource.slice(appSource.indexOf('function NetworkPage('), appSource.indexOf('function AccessControlsPage('));
+    assert.match(network, /setUnregisteredReassignSupported\(data\.reassign_supported !== false\)/,
+        'NetworkPage must honor reassign_supported from /v1/dashboard/network/unregistered');
+    assert.match(network, /res\.code === 'memory_reassign_retired'/,
+        'handleMerge must fall back cleanly if an older backend returns memory_reassign_retired');
+    assert.match(network, /Historical authors \(unregistered IDs\)/,
+        'app-v23+ chains must label unregistered authors honestly instead of promising removable ownership transfer');
+    assert.match(network, /\$\{mergeTarget && unregisteredReassignSupported && html`/,
+        'Choose the new owner modal must only open when reassignment is supported');
+    assert.match(network, /window\.location\.hash = '\/search\?agent=' \+ encodeURIComponent\(u\.agent_id\)/,
+        'historical authors must link directly to their memories in Search');
 });

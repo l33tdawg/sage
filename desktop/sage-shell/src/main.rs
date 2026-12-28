@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod control;
+mod reopen;
 
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -111,26 +112,70 @@ fn allows_existing_attachment_exit_code(code: Option<i32>) -> bool {
     code == Some(DAEMON_ALREADY_RUNNING_EXIT_CODE)
 }
 
+fn early_sage_home() -> PathBuf {
+    #[cfg(windows)]
+    let user_home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(not(windows))]
+    let user_home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let Some(path) = std::env::var_os("SAGE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+    else {
+        return user_home.join(".sage");
+    };
+    if let Ok(relative) = path.strip_prefix("~") {
+        return user_home.join(relative);
+    }
+    path
+}
+
 fn main() {
+    let initial_route = route_from_args(std::env::args());
+    let home = early_sage_home();
+    if reopen::try_handoff(&home, initial_route.as_deref()) {
+        return;
+    }
+
     let session = Arc::new(Mutex::new(ShellSession::default()));
-    if let Some(route) = route_from_args(std::env::args()) {
+    if let Some(route) = initial_route {
         enqueue_route(&session, route);
     }
 
-    let single_session = Arc::clone(&session);
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(
-            move |app, args, _cwd| {
-                if let Some(route) = route_from_args(args) {
-                    enqueue_route(&single_session, route);
-                }
-                focus_main_window(app);
-            },
-        ))
         .plugin(tauri_plugin_deep_link::init())
         .setup({
             let session = Arc::clone(&session);
             move |app| {
+                let reopen_session = Arc::clone(&session);
+                let reopen_handle = app.handle().clone();
+                match reopen::acquire_and_listen(&home, move |route| {
+                    if let Some(route) = route.filter(|r| valid_route(r)) {
+                        enqueue_route(&reopen_session, route);
+                    }
+                    focus_main_window(&reopen_handle);
+                }) {
+                    Ok(Some(guard)) => {
+                        app.manage(guard);
+                    }
+                    Ok(None) => {
+                        let _ = reopen::try_handoff(
+                            &home,
+                            route_from_args(std::env::args()).as_deref(),
+                        );
+                        app.handle().exit(0);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "SAGE shell: private single-instance listener unavailable: {error}"
+                        );
+                    }
+                }
                 // SSCP negotiation and daemon launch are control-plane work. Keep
                 // them independent of WebView construction: on Windows the
                 // renderer can transiently stall during initialization, but that
@@ -370,16 +415,92 @@ fn open_launch_log(sage_home: &std::path::Path) -> Result<File, String> {
     std::fs::create_dir_all(&log_dir)
         .map_err(|error| format!("create SAGE log directory: {error}"))?;
 
+    let log_path = log_dir.join("sage.log");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let euid = current_unix_euid();
+        let dir_meta = log_dir
+            .symlink_metadata()
+            .map_err(|error| format!("inspect SAGE log directory: {error}"))?;
+        if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() || dir_meta.uid() != euid {
+            return Err("refusing unsafe SAGE log directory".into());
+        }
+        if dir_meta.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|error| format!("tighten SAGE log directory mode: {error}"))?;
+        }
+        if let Ok(meta) = log_path.symlink_metadata()
+            && (meta.file_type().is_symlink() || !meta.is_file() || meta.uid() != euid)
+        {
+            return Err("refusing unsafe SAGE launch log path".into());
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        if let Ok(meta) = log_dir.symlink_metadata()
+            && meta.file_type().is_symlink()
+        {
+            return Err("refusing symlinked SAGE log directory".into());
+        }
+        if let Ok(meta) = log_path.symlink_metadata()
+            && meta.file_type().is_symlink()
+        {
+            return Err("refusing symlinked SAGE launch log".into());
+        }
+    }
     let mut options = OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
+        #[cfg(target_os = "macos")]
+        {
+            const O_NOFOLLOW: i32 = 0x0100;
+            options.custom_flags(O_NOFOLLOW);
+        }
+        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+        {
+            const O_NOFOLLOW: i32 = 0x8000;
+            options.custom_flags(O_NOFOLLOW);
+        }
+        #[cfg(all(
+            target_os = "linux",
+            not(any(target_arch = "aarch64", target_arch = "arm"))
+        ))]
+        {
+            const O_NOFOLLOW: i32 = 0x20000;
+            options.custom_flags(O_NOFOLLOW);
+        }
     }
-    options
-        .open(log_dir.join("sage.log"))
-        .map_err(|error| format!("open SAGE launch log: {error}"))
+    let file = options
+        .open(&log_path)
+        .map_err(|error| format!("open SAGE launch log: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = file
+            .metadata()
+            .map_err(|error| format!("stat SAGE launch log: {error}"))?;
+        if !meta.is_file() || meta.uid() != current_unix_euid() {
+            return Err("refusing non-regular or foreign-owned SAGE launch log".into());
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| format!("tighten SAGE launch log mode: {error}"))?;
+        }
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn current_unix_euid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: POSIX geteuid has no preconditions and cannot fail.
+    unsafe { geteuid() }
 }
 
 fn bundled_daemon_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
@@ -616,8 +737,31 @@ where
         .find_map(|arg| parse_deep_link(arg.as_ref()))
 }
 
+fn allowed_external_host(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if host.is_empty() || host.starts_with('.') || host.contains("..") {
+        return false;
+    }
+    matches!(
+        host.as_str(),
+        "github.com"
+            | "l33tdawg.github.io"
+            | "sageprotocol.ai"
+            | "sage.foundation"
+            | "platform.openai.com"
+            | "developers.openai.com"
+            | "chatgpt.com"
+            | "dash.cloudflare.com"
+    ) || host.ends_with(".sageprotocol.ai")
+        || host.ends_with(".sage.foundation")
+}
+
 fn safe_external_url(url: &Url) -> bool {
-    url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(allowed_external_host)
 }
 
 fn external_url_allowed(url: &Url, session: &SharedSession) -> bool {
@@ -633,14 +777,38 @@ fn external_url_allowed(url: &Url, session: &SharedSession) -> bool {
     })
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn scrub_sage_env(cmd: &mut Command) {
+    for (key, _) in std::env::vars_os() {
+        if key
+            .to_str()
+            .is_some_and(|name| name.to_ascii_uppercase().starts_with("SAGE_"))
+        {
+            cmd.env_remove(&key);
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn open_external(url: &str) {
-    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    scrub_sage_env(&mut cmd);
+    let _ = cmd.arg("--").arg(url).spawn();
 }
 
 #[cfg(target_os = "linux")]
 fn open_external(url: &str) {
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    // xdg-open does not accept `--`; require an explicit http(s):// scheme
+    // prefix so `url` can never be parsed as an option flag.
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
+    let mut cmd = std::process::Command::new("xdg-open");
+    scrub_sage_env(&mut cmd);
+    let _ = cmd.arg(url).spawn();
 }
 
 #[cfg(windows)]
@@ -760,11 +928,38 @@ mod tests {
         assert!(safe_external_url(
             &Url::parse("https://sage.foundation/docs").unwrap()
         ));
+        assert!(safe_external_url(
+            &Url::parse("https://github.com/l33tdawg/sage").unwrap()
+        ));
+        assert!(safe_external_url(
+            &Url::parse("https://l33tdawg.github.io/sage/").unwrap()
+        ));
+        assert!(safe_external_url(
+            &Url::parse("https://dash.cloudflare.com/sign-up").unwrap()
+        ));
+        assert!(safe_external_url(
+            &Url::parse("https://chatgpt.com/#settings/Connectors").unwrap()
+        ));
         assert!(!safe_external_url(
             &Url::parse("http://sage.foundation/docs").unwrap()
         ));
         assert!(!safe_external_url(
             &Url::parse("https://user@sage.foundation/docs").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://evil.example/exfil").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://github.com.evil.example/").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://github.com:8443/l33tdawg/sage").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://.sageprotocol.ai/docs").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://github.com../l33tdawg/sage").unwrap()
         ));
     }
 
@@ -831,6 +1026,12 @@ mod tests {
                 .permissions()
                 .mode();
             assert_eq!(mode & 0o077, 0);
+
+            std::fs::remove_file(&path).expect("remove log before symlink check");
+            let decoy = home.join("decoy.txt");
+            std::fs::write(&decoy, "decoy").expect("write decoy");
+            std::os::unix::fs::symlink(&decoy, &path).expect("create symlink");
+            assert!(open_launch_log(&home).is_err());
         }
         std::fs::remove_dir_all(home).expect("remove launch log fixture");
     }

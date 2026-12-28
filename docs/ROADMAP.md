@@ -1,6 +1,6 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.8 is the current release.** App-v30 is the
+**Status (2026-12):** **v11.26.9 is the current release.** App-v30 is the
 automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
@@ -165,6 +165,26 @@ ceiling is app-v27.
 upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
+
+## v11.26.9 release
+
+- Harden Go backend, updater, and sidecar boundaries: `os.Root` + real-parent
+  symlink extraction confinement, `SAGE_*` env scrubbing on sidecar and updater
+  probes, SSRF redirect blocking and bounded decode on embedding/reranker/join
+  clients, plaintext-free SSE chain activity, SSE disconnect on lock, encrypted
+  guards on `/v1/mcp-config`, `/v1/dashboard/chain/validators`, and
+  `/v1/dashboard/health`, and authoritative GitHub digest + downgrade checks.
+- Enforce strict CEREBRUM CSP (`script-src 'self' 'unsafe-eval'`, `base-uri
+  'none'`), sanitize update links, default-mask bearer tokens in MCP config
+  snippets, fail-closed clear stale UI views on auth/recovery events, and align
+  app-v23+ Historical Authors continuity and retired Rotate Key UI.
+- Harden Tauri Native Shell & release CI: HTTPS external allowlist, private
+  macOS single-instance IPC, Linux `SO_PEERCRED` + `O_NOFOLLOW`, loopback-only
+  camera `WKPermissionDecision::Prompt`, unconditional `cargo-audit`, macOS
+  keychain cleanup and Hardened Runtime / entitlements checks, and tag-commit
+  verification prior to GitHub release publication.
+- No SAGE protocol, consensus, app-version, database, or configuration
+  migration is required.
 
 ## v11.26.8 release
 

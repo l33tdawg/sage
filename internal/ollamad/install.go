@@ -175,17 +175,33 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 	return nil
 }
 
+func pathWithinRoot(root, candidate string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(candidate))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func binaryExistsIn(root string) bool {
 	exe := binaryName
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		resolvedRoot = filepath.Clean(root)
 	}
 	for _, p := range []string{
 		filepath.Join(root, exe),
 		filepath.Join(root, "bin", exe),
 		filepath.Join(root, "ollama", exe),
 	} {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		resolved, rerr := filepath.EvalSymlinks(p)
+		if rerr != nil {
+			continue
+		}
+		if !pathWithinRoot(resolvedRoot, resolved) {
+			continue
+		}
+		if st, serr := os.Stat(resolved); serr == nil && st.Mode().IsRegular() {
 			return true
 		}
 	}
@@ -223,7 +239,12 @@ func extractTarZst(src, dst string) error {
 func extractTar(r io.Reader, dst string) error {
 	tr := tar.NewReader(r)
 	root := filepath.Clean(dst)
-	var total int64
+	dstRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dstRoot.Close() }()
+	var total uint64
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -240,37 +261,54 @@ func extractTar(r io.Reader, dst string) error {
 		if err != nil {
 			return err
 		}
+		relName, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(path, 0o755); err != nil {
+			if err := dstRoot.MkdirAll(relName, 0o755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			total += hdr.Size
-			if total > maxExtractedBytes {
+			if hdr.Size < 0 {
+				return fmt.Errorf("archive entry has negative size: %s", name)
+			}
+			entrySize := uint64(hdr.Size)
+			if entrySize > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-entrySize {
 				return fmt.Errorf("archive expands past the %dGB safety cap", maxExtractedBytes>>30)
 			}
+			total += entrySize
 			mode := os.FileMode(0o644)
 			if hdr.FileInfo().Mode()&0o111 != 0 {
 				mode = 0o755
 			}
-			if err := writeLimitedFile(path, tr, hdr.Size, mode); err != nil {
+			if err := writeLimitedFileInRoot(dstRoot, relName, tr, hdr.Size, mode); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
-			// A symlink's target is resolved relative to the link's OWN directory.
-			// Confirm the resolved location stays inside the extract root — a target
-			// that escapes (even via a later write-through) is arbitrary file write.
-			// Validating the resolved path (not just the target string) closes the
-			// go/unsafe-unzip-symlink hole; the same cleaned target is used for the link.
+			// A symlink's target is resolved relative to the link's OWN real
+			// directory (after resolving any existing symlinks along its parent)
+			// so chained symlinks like a/b -> .. followed by a/b/x -> ../../out
+			// cannot escape the extraction root.
 			target := filepath.Clean(hdr.Linkname)
 			if !archiveTargetWithinRoot(root, filepath.Dir(path), target) {
 				continue
 			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return err
+			if dir := filepath.Dir(relName); dir != "." {
+				if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
 			}
-			_ = os.Symlink(target, path)
+			realRoot, rerr := filepath.EvalSymlinks(root)
+			if rerr != nil {
+				realRoot = root
+			}
+			realParent, perr := filepath.EvalSymlinks(filepath.Dir(path))
+			if perr != nil || !pathWithinRoot(realRoot, realParent) || !archiveTargetWithinRoot(realRoot, realParent, target) {
+				return fmt.Errorf("archive symlink %q escapes extract root", relName)
+			}
+			_ = dstRoot.Symlink(target, relName)
 		case tar.TypeLink:
 			// A hard link's target is an archive-relative path (relative to the root),
 			// referencing an already-extracted file. Confine it to the extract root too.
@@ -278,10 +316,12 @@ func extractTar(r io.Reader, dst string) error {
 			if !archiveTargetWithinRoot(root, root, target) {
 				continue
 			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				return err
+			if dir := filepath.Dir(relName); dir != "." {
+				if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
 			}
-			_ = os.Link(filepath.Join(root, target), path)
+			_ = dstRoot.Link(target, relName)
 		}
 	}
 }
@@ -292,7 +332,13 @@ func extractZip(src, dst string) error {
 		return err
 	}
 	defer func() { _ = zr.Close() }()
-	var total int64
+	root := filepath.Clean(dst)
+	dstRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dstRoot.Close() }()
+	var total uint64
 	for _, f := range zr.File {
 		name, ok := safeArchiveName(f.Name)
 		if !ok {
@@ -302,8 +348,12 @@ func extractZip(src, dst string) error {
 		if err != nil {
 			return err
 		}
+		relName, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
 		if f.FileInfo().IsDir() {
-			if mkdirErr := os.MkdirAll(path, 0o755); mkdirErr != nil {
+			if mkdirErr := dstRoot.MkdirAll(relName, 0o755); mkdirErr != nil {
 				return mkdirErr
 			}
 			continue
@@ -311,10 +361,10 @@ func extractZip(src, dst string) error {
 		if !f.Mode().IsRegular() {
 			continue
 		}
-		total += int64(f.UncompressedSize64)
-		if total > maxExtractedBytes {
+		if f.UncompressedSize64 > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-f.UncompressedSize64 {
 			return fmt.Errorf("archive expands past the %dGB safety cap", maxExtractedBytes>>30)
 		}
+		total += f.UncompressedSize64
 		rc, err := f.Open()
 		if err != nil {
 			return err
@@ -323,7 +373,7 @@ func extractZip(src, dst string) error {
 		if f.Mode()&0o111 != 0 || strings.HasSuffix(strings.ToLower(name), ".exe") {
 			mode = 0o755
 		}
-		err = writeLimitedFile(path, rc, int64(f.UncompressedSize64), mode)
+		err = writeLimitedFileInRoot(dstRoot, relName, rc, int64(f.UncompressedSize64), mode)
 		_ = rc.Close()
 		if err != nil {
 			return err
@@ -373,11 +423,13 @@ func safeArchivePath(dst, name string) (string, error) {
 	return path, nil
 }
 
-func writeLimitedFile(path string, r io.Reader, size int64, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+func writeLimitedFileInRoot(dstRoot *os.Root, relName string, r io.Reader, size int64, mode os.FileMode) error {
+	if dir := filepath.Dir(relName); dir != "." {
+		if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	f, err := dstRoot.OpenFile(relName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -389,7 +441,7 @@ func writeLimitedFile(path string, r io.Reader, size int64, mode os.FileMode) er
 		return cerr
 	}
 	if n > size {
-		return fmt.Errorf("%s: content exceeds declared size", filepath.Base(path))
+		return fmt.Errorf("%s: content exceeds declared size", filepath.Base(relName))
 	}
 	return nil
 }

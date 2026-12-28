@@ -88,20 +88,25 @@ while IFS='|' read -r allowed_hashes helper_name helper_url; do
   attempt=1
   while [ "${attempt}" -le "${MAX_ATTEMPTS}" ]; do
     temp_file=$(mktemp "${TOOLS_CACHE}/.${helper_name}.download.XXXXXX")
-    TEMP_FILES+=("${temp_file}")
+    curl_cfg=$(mktemp "${TOOLS_CACHE}/.${helper_name}.curlcfg.XXXXXX")
+    chmod 0600 "${curl_cfg}"
+    TEMP_FILES+=("${temp_file}" "${curl_cfg}")
     echo "tauri-appimage-tools: helper=${helper_name} attempt=${attempt}/${MAX_ATTEMPTS} downloading"
-    curl_headers=(--header "Accept: application/octet-stream")
-    case ${helper_url} in
-      https://api.github.com/*)
-        if [ -n "${GITHUB_TOKEN:-}" ]; then
-          curl_headers+=(--header "Authorization: Bearer ${GITHUB_TOKEN}")
-        fi
-        ;;
-    esac
+    {
+      printf 'header = "Accept: application/octet-stream"\n'
+      case ${helper_url} in
+        https://api.github.com/*)
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            printf 'header = "Authorization: Bearer %s"\n' "${GITHUB_TOKEN}"
+          fi
+          ;;
+      esac
+    } > "${curl_cfg}"
     if "${CURL_BIN}" --location --fail --silent --show-error \
-        "${curl_headers[@]}" \
+        --config "${curl_cfg}" \
         --connect-timeout 20 --max-time 180 \
         --output "${temp_file}" "${helper_url}"; then
+      rm -f -- "${curl_cfg}"
       actual_hash=$(hash_file "${temp_file}")
       if hash_allowed "${actual_hash}" "${allowed_hashes}"; then
         chmod 0755 "${temp_file}"
@@ -113,9 +118,10 @@ while IFS='|' read -r allowed_hashes helper_name helper_url; do
       echo "tauri-appimage-tools: helper=${helper_name} attempt=${attempt}/${MAX_ATTEMPTS} checksum_mismatch sha256=${actual_hash}" >&2
     else
       curl_status=$?
+      rm -f -- "${curl_cfg}"
       echo "tauri-appimage-tools: helper=${helper_name} attempt=${attempt}/${MAX_ATTEMPTS} curl_status=${curl_status}" >&2
     fi
-    rm -f -- "${temp_file}"
+    rm -f -- "${temp_file}" "${curl_cfg}"
     if [ "${attempt}" -lt "${MAX_ATTEMPTS}" ] && [ "${BASE_DELAY}" -gt 0 ]; then
       sleep $((BASE_DELAY * attempt))
     fi

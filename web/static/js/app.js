@@ -19,7 +19,7 @@ import {
     restartProgressMessage,
     requestedRestartIsReady,
 } from './restart-proof.js';
-import { buildUpdateBanner } from './update-banner.js';
+import { buildUpdateBanner, safeUpdateReleaseUrl } from './update-banner.js';
 import { describeSignerFences, describeLastFenceResolution, fenceSummary } from './signer-fences.js';
 import { describeMemoryGate, reviewItemState } from './memory-gate.js';
 import { fetchMemoryGateReviewQueue, decideMemoryGateReview } from './api.js';
@@ -88,7 +88,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v11.26.8';
+const SAGE_VERSION = 'v11.26.9';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -1155,6 +1155,27 @@ function MriView({ sse }) {
     const [graphAvailability, setGraphAvailability] = useState('loading');
     const [mriMode, setMriMode] = useState('memory');
     const [selectedDomain, setSelectedDomain] = useState('');
+    const [inventoryRevision, setInventoryRevision] = useState(0);
+    const selectDomain = useCallback(domain => {
+        const next = String(domain || '');
+        setSelectedDomain(next);
+        if (ref.current) {
+            ref.current.dispatchEvent(new CustomEvent('sage:mri-domain-select', {
+                detail: { domain: next },
+            }));
+        }
+    }, []);
+    useEffect(() => {
+        if (!sse || typeof sse.on !== 'function') return;
+        const reset = () => {
+            setInventory(null);
+            setProjectionAvailability('loading');
+            selectDomain('');
+            setInventoryRevision(v => v + 1);
+        };
+        const unsubs = ['access', 'recovery', 'forget'].map(evt => sse.on(evt, reset));
+        return () => { unsubs.forEach(u => { try { u && u(); } catch (_) {} }); };
+    }, [sse, selectDomain]);
     useEffect(() => {
         if (!ref.current) return;
         const element = ref.current;
@@ -1181,15 +1202,6 @@ function MriView({ sse }) {
             cleanup();
         };
     }, [sse]);
-    const selectDomain = domain => {
-        const next = String(domain || '');
-        setSelectedDomain(next);
-        if (ref.current) {
-            ref.current.dispatchEvent(new CustomEvent('sage:mri-domain-select', {
-                detail: { domain: next },
-            }));
-        }
-    };
     const noLocalMemories = inventory && inventory.localMemoryTotal === 0;
     const hasSharedDomains = inventory && inventory.sharedDomains.length > 0;
     const partialProjection = projectionAvailability === 'partial';
@@ -1201,7 +1213,7 @@ function MriView({ sse }) {
     const showingMemoryView = mriMode === 'memory';
     return html`<div class="mri-wrap">
         <div class="mri-stage" ref=${ref}></div>
-        <${BrainDomainInventory} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
+        <${BrainDomainInventory} key=${inventoryRevision} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
             selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} />
         ${showingMemoryView && memoryViewUnavailable && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"
@@ -5129,8 +5141,8 @@ function SoftwareUpdate() {
                 <div class="update-available">
                     <div class="update-release-name">${updateInfo.release_name || 'New version available'}</div>
                     ${updateInfo.download_size ? html`<span class="update-size">${formatSize(updateInfo.download_size)}</span>` : null}
-                    ${updateInfo.release_url && html`
-                        <a class="update-notes-link" href="${updateInfo.release_url}" target="_blank" rel="noopener">Release notes →</a>
+                    ${safeUpdateReleaseUrl(updateInfo.release_url) && html`
+                        <a class="update-notes-link" href="${safeUpdateReleaseUrl(updateInfo.release_url)}" target="_blank" rel="noopener noreferrer">Release notes →</a>
                     `}
                 </div>
             `}
@@ -5168,8 +5180,8 @@ function SoftwareUpdate() {
                     </button>
                 `}
 
-				${updateInfo?.in_app_update_supported === false && (updateInfo?.download_url || updateInfo?.release_url) && updateInfo?.update_available && !updateInfo?.restart_required && html`
-					<a class="btn btn-primary" href="${updateInfo.download_url || updateInfo.release_url}" target="_blank" rel="noopener">
+				${updateInfo?.in_app_update_supported === false && (safeUpdateReleaseUrl(updateInfo?.download_url) || safeUpdateReleaseUrl(updateInfo?.release_url)) && updateInfo?.update_available && !updateInfo?.restart_required && html`
+					<a class="btn btn-primary" href="${safeUpdateReleaseUrl(updateInfo?.download_url) || safeUpdateReleaseUrl(updateInfo?.release_url)}" target="_blank" rel="noopener noreferrer">
 						${updateInfo?.platform?.startsWith('darwin/') ? 'Download Signed DMG' : 'Download Signed Release'}
 					</a>
 				`}
@@ -7740,26 +7752,59 @@ function ChainActivityLog({ sse }) {
             });
         }
 
+        function dropRemembered(memoryId) {
+            setEvents(prev => prev.filter(ev => {
+                if (ev.type !== 'remember') return true;
+                if (memoryId) return ev.data?.memory_id !== memoryId;
+                return false;
+            }));
+            setExpandedEvent(null);
+        }
+
         let connectedOnce = false;
         const unsubs = [
             sse.on('remember', (data) => addEvent('remember', data)),
             sse.on('recall', (data) => addEvent('recall', data)),
-            sse.on('forget', (data) => addEvent('forget', data)),
+            sse.on('forget', (data) => {
+                dropRemembered(data?.memory_id);
+                addEvent('forget', data);
+            }),
             sse.on('vote', (data) => addEvent('vote', data)),
             sse.on('consensus', (data) => addEvent('consensus', data)),
             sse.on('agent', (data) => addEvent('agent', data)),
-            sse.on('access', (data) => addEvent('access', data)),
-            sse.on('recovery', (data) => addEvent('recovery', data)),
+            sse.on('access', (data) => {
+                const action = data?.data?.action;
+                if (action === 'access_revoked' || action === 'permissions_updated') {
+                    dropRemembered();
+                }
+                addEvent('access', data);
+            }),
+            sse.on('recovery', (data) => {
+                dropRemembered();
+                addEvent('recovery', data);
+            }),
             sse.on('connection', (data) => {
-                // Track connection state internally but don't show in chain activity
+                // Track connection state internally but don't show in chain activity;
+                // clear buffered activity on disconnect so stale events do not linger.
                 if (data.connected) {
                     connectedOnce = true;
                 } else {
                     connectedOnce = false;
+                    setEvents([]);
+                    setExpandedEvent(null);
                 }
             }),
         ];
-        return () => unsubs.forEach(u => u());
+        function onVisibilityChange() {
+            if (document.hidden) {
+                setExpandedEvent(null);
+            }
+        }
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        return () => {
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            unsubs.forEach(u => u());
+        };
     }, [sse]);
 
     function formatTs(ts) {
@@ -7813,12 +7858,11 @@ function ChainActivityLog({ sse }) {
                         const info = typeIcons[ev.type] || typeIcons.connection;
                         const isExpanded = expandedEvent === ev.id;
                         const accessDetail = ev.type === 'access' ? ev.data?.data : null;
-                        // NOTE: `retrieved` is deliberately absent. Retrieval activity events are
-                        // contentless by design — recall/search/hybrid results are filtered per
-                        // CALLER, while this stream is a global fan-out, so result bodies must
-                        // never be published to it. Keeping the branch alive here would silently
-                        // start rendering plaintext again the moment a payload reappeared.
-                        const hasDetail = ev.data?.data?.full_content || accessDetail;
+                        // NOTE: `retrieved` and `full_content` are deliberately absent. Activity
+                        // events are metadata-only by design — memory reads and writes are
+                        // authorization-scoped per caller, while this stream is a global fan-out,
+                        // so plaintext memory bodies must never be published or rendered here.
+                        const hasDetail = Boolean(accessDetail);
                         return html`
                             <div class="chain-event ${isExpanded ? 'expanded' : ''}" key=${ev.id}
                                  onClick=${() => hasDetail && setExpandedEvent(isExpanded ? null : ev.id)}>
@@ -7828,21 +7872,11 @@ function ChainActivityLog({ sse }) {
                                 <span class="chain-event-detail">
                                     ${ev.data?.memory_id ? html`<code>${ev.data.memory_id.slice(0, 12)}...</code>` : ''}
                                     ${ev.data?.domain ? html`<span class="chain-event-domain">${ev.data.domain}</span>` : ''}
-                                    ${ev.data?.content ? html`<span class="chain-event-content">${ev.data.content.slice(0, 60)}${ev.data.content.length > 60 ? '...' : ''}</span>` : ''}
+                                    ${ev.type !== 'remember' && ev.data?.content ? html`<span class="chain-event-content">${ev.data.content.slice(0, 60)}${ev.data.content.length > 60 ? '...' : ''}</span>` : ''}
                                     ${ev.data?.connected !== undefined ? (ev.data.connected ? 'Connected' : 'Disconnected') : ''}
                                     ${ev.data?.agent_id ? html`<span>Agent: <code>${ev.data.agent_id.slice(0, 8)}...</code></span>` : ''}
                                 </span>
                                 ${hasDetail ? html`<span class="chain-event-chevron ${isExpanded ? 'open' : ''}">▸</span>` : ''}
-                                ${isExpanded && ev.type === 'remember' && ev.data?.data?.full_content ? html`
-                                    <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
-                                        <div class="chain-event-expand-label">Full Content</div>
-                                        <div class="chain-event-expand-content">${ev.data.data.full_content}</div>
-                                        <div style="display:flex;gap:12px;margin-top:4px;">
-                                            ${ev.data.data.memory_type ? html`<span style="font-size:10px;color:var(--text-muted);">Type: <strong>${ev.data.data.memory_type}</strong></span>` : ''}
-                                            ${ev.data.data.confidence ? html`<span style="font-size:10px;color:var(--text-muted);">Confidence: <strong>${(ev.data.data.confidence * 100).toFixed(0)}%</strong></span>` : ''}
-                                        </div>
-                                    </div>
-                                ` : ''}
                                 ${isExpanded && accessDetail ? html`
                                     <div class="chain-event-expand" onClick=${(e) => e.stopPropagation()}>
                                         ${accessDetail.agent_name ? html`<div>Agent: <strong>${accessDetail.agent_name}</strong></div>` : ''}
@@ -11309,6 +11343,7 @@ function NetworkPage({ sse, accessMode = false }) {
     const toggleGroupCollapse = (groupId) => commitGroups({ ...groupModel, groups: groupModel.groups.map(g => g.id === groupId ? { ...g, collapsed: !g.collapsed } : g) });
     const dissolveGroup = (groupId) => commitGroups({ ...groupModel, groups: groupModel.groups.filter(g => g.id !== groupId) });
     const [showRemoveConfirm, setShowRemoveConfirm] = useState(null);
+    const [keyRotationSupported, setKeyRotationSupported] = useState(true);
     const [redeployStatus, setRedeployStatus] = useState(null);
     const [allDomains, setAllDomains] = useState([]);
     const recoveryAccessInitializedRef = useRef('');
@@ -11334,6 +11369,7 @@ function NetworkPage({ sse, accessMode = false }) {
     const [rotating, setRotating] = useState(false);
     // Unregistered agents state
     const [unregistered, setUnregistered] = useState([]);
+    const [unregisteredReassignSupported, setUnregisteredReassignSupported] = useState(true);
     const [mergeTarget, setMergeTarget] = useState(null); // {source, target}
     const [merging, setMerging] = useState(false);
 
@@ -11382,6 +11418,7 @@ function NetworkPage({ sse, accessMode = false }) {
         try {
             const data = await fetchAgents();
             setAgents(data.agents || []);
+            setKeyRotationSupported(data.key_rotation_supported !== false);
         } catch (e) { console.error(e); }
         finally { setLoading(false); }
     }, []);
@@ -11408,6 +11445,7 @@ function NetworkPage({ sse, accessMode = false }) {
         try {
             const data = await fetchUnregisteredAgents();
             setUnregistered(data.unregistered || []);
+            setUnregisteredReassignSupported(data.reassign_supported !== false);
         } catch (e) { console.error(e); }
     }, []);
 
@@ -11771,7 +11809,15 @@ function NetworkPage({ sse, accessMode = false }) {
         setRotating(true);
         try {
             const res = await rotateAgentKey(agent.agent_id);
-            if (res.error) { showToast(res.error, 'error'); setRotating(false); return; }
+            if (res.error) {
+                if (res.code === 'agent_key_rotation_requires_reenrollment') {
+                    setKeyRotationSupported(false);
+                    setShowRotateConfirm(null);
+                }
+                showToast(res.error, 'error');
+                setRotating(false);
+                return;
+            }
             if (res.new_agent_id) {
                 const downloaded = await downloadBundle(res.new_agent_id);
                 if (!downloaded) showToast('Rotation committed, but the recovery bundle could not be downloaded. Do not rotate again until it is secured.', 'warning', 10000);
@@ -11792,7 +11838,15 @@ function NetworkPage({ sse, accessMode = false }) {
         setMerging(true);
         try {
             const res = await mergeAgent(sourceId, targetId);
-            if (res.error) { showToast(res.error, 'error'); setMerging(false); return; }
+            if (res.error) {
+                if (res.code === 'memory_reassign_retired') {
+                    setUnregisteredReassignSupported(false);
+                    setMergeTarget(null);
+                }
+                showToast(res.error, 'error');
+                setMerging(false);
+                return;
+            }
             showToast(res.message || 'Memories merged successfully.', 'success');
             setMergeTarget(null);
             loadAgents();
@@ -12681,7 +12735,9 @@ function NetworkPage({ sse, accessMode = false }) {
                                                     const ok = await downloadBundle(agent.agent_id);
                                                     if (!ok) showToast('No bundle available for this agent. Bundles are only created when agents are added via the wizard.', 'warning');
                                                 }}>Download Bundle</button>
-                                                <button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>
+                                                ${keyRotationSupported
+                                                    ? html`<button class="btn" onClick=${() => setShowRotateConfirm(agent)}>Rotate Key</button>`
+                                                    : html`<button class="btn" onClick=${() => setShowWizard(true)} title="App-v23 agent identities are replaced via re-enrollment; manage domain access in Access Controls.">Replace via Add Agent</button>`}
                                                 ${isLastAdmin
                                                     ? html`<button class="btn btn-danger btn-disabled" disabled=${true} title="Cannot remove the last admin — network needs at least one admin">Remove</button>`
                                                     : html`<button class="btn btn-danger" onClick=${() => setShowRemoveConfirm(agent)}>Remove</button>`}
@@ -12732,27 +12788,38 @@ function NetworkPage({ sse, accessMode = false }) {
             ${unregistered.length > 0 && html`
                 <div class="unregistered-section">
                     <h3 style="color:var(--text-muted);font-size:14px;font-weight:500;margin-bottom:6px;display:flex;align-items:center;gap:8px;">
-                        <span style="color:var(--warning, #f5a623);">?</span> Leftover identities
+                        <span style="color:var(--warning, #f5a623);">?</span> ${unregisteredReassignSupported ? 'Leftover identities' : 'Historical authors (unregistered IDs)'}
                     </h3>
                     <p style="color:var(--text-dim);font-size:12px;margin:0 0 12px;max-width:760px;line-height:1.5;">
-                        These IDs wrote memories but were never registered as agents — usually old or per-project keys (e.g. a Claude Code session in another folder). They're harmless. To tidy up, hand their memories to one of your registered agents as the new owner. <strong style="color:var(--text-muted);">Nothing is deleted</strong> — the memories move over and the leftover ID disappears from this list.
+                        ${unregisteredReassignSupported
+                            ? html`These IDs wrote memories but were never registered as agents — usually old or per-project keys (e.g. a Claude Code session in another folder). They're harmless. To tidy up, hand their memories to one of your registered agents as the new owner. <strong style="color:var(--text-muted);">Nothing is deleted</strong> — the memories move over and the leftover ID disappears from this list.`
+                            : html`These IDs authored memories before registration or from older/per-project keys. <strong style="color:var(--text-muted);">Historical memory authorship is immutable</strong> on this chain — records stay attributed to their original signer, while access for active agents is managed through domain ownership and Access Controls.`}
                     </p>
                     <div class="unregistered-list">
                         ${unregistered.map(u => html`
                             <div class="unregistered-card" key=${u.agent_id}>
                                 <div class="unregistered-info">
-                                    <span class="mono" style="font-size:12px;color:var(--text-dim);">${u.short_id}</span>
-                                    <span style="font-size:12px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'} · no owner</span>
+                                    <span class="mono" style="font-size:12px;color:var(--text-dim);" title=${u.agent_id}>${u.short_id}</span>
+                                    <span style="font-size:12px;color:var(--text-muted);">${u.memory_count} memor${u.memory_count === 1 ? 'y' : 'ies'} · ${unregisteredReassignSupported ? 'no owner' : 'historical author'}</span>
                                 </div>
-                                <button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
-                                    Give to an agent & remove →
-                                </button>
+                                ${unregisteredReassignSupported
+                                    ? html`<button class="merge-btn" onClick=${() => setMergeTarget({ source: u.agent_id, sourceShort: u.short_id, memoryCount: u.memory_count })}>
+                                        Give to an agent & remove →
+                                    </button>`
+                                    : html`<div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/search?agent=' + encodeURIComponent(u.agent_id); }}>
+                                            View memories
+                                        </button>
+                                        <button class="btn btn-sm" onClick=${() => { window.location.hash = '/access'; }}>
+                                            Access Controls →
+                                        </button>
+                                    </div>`}
                             </div>
                         `)}
                     </div>
                 </div>
             `}
-            ${mergeTarget && html`
+            ${mergeTarget && unregisteredReassignSupported && html`
                 <div class="wizard-overlay" onClick=${e => { if (e.target === e.currentTarget) setMergeTarget(null); }}>
                     <div class="wizard-modal" style="max-width:480px;">
                         <div class="wizard-header">
@@ -12791,7 +12858,7 @@ function NetworkPage({ sse, accessMode = false }) {
                 onClose=${() => setShowConnectTool(false)} />`}
             ${showJoinGuest && html`<${NetworkJoinGuestPanel} onClose=${() => setShowJoinGuest(false)} />`}
             ${showRemoveConfirm && html`<${RemoveConfirmModal} agent=${showRemoveConfirm} onConfirm=${() => handleRemove(showRemoveConfirm)} onCancel=${() => setShowRemoveConfirm(null)} />`}
-            ${showRotateConfirm && html`
+            ${showRotateConfirm && keyRotationSupported && html`
                 <div class="wizard-overlay" onClick=${(e) => { if (e.target === e.currentTarget) setShowRotateConfirm(null); }}>
                     <div class="wizard-modal" style="max-width:440px;">
                         <div class="wizard-header"><h2>Rotate Agent Key</h2><button class="detail-close" onClick=${() => setShowRotateConfirm(null)}>×</button></div>
@@ -13856,14 +13923,7 @@ function CursorSetupPanel({ agents, onClose }) {
 
                         <h3 style="margin-top:24px;">2. Drop it in your client's config</h3>
                         <p style="font-size:12px;color:var(--text-dim);margin-bottom:6px;"><strong>Cursor / Cline</strong> — add to your MCP servers config (typically <code>~/.cursor/mcp.json</code> or via Settings → MCP):</p>
-                        <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">{
-  "mcpServers": {
-    "sage": {
-      "url": "https://localhost:8443/v1/mcp/sse",
-      "headers": { "Authorization": "Bearer ${mintedToken.token}" }
-    }
-  }
-}</pre>
+                        <${MaskedMcpSnippet} kind="url" url="https://localhost:8443/v1/mcp/sse" token=${mintedToken.token} selfSigned=${false} copyLabel="Copy Cursor/Cline JSON" />
                         <p style="font-size:12px;color:var(--text-dim);margin-top:14px;"><strong>Claude Desktop</strong> — Settings → Developer → Edit Config; add the same block. Restart Claude Desktop.</p>
                     `}
                 </div>
@@ -13902,38 +13962,84 @@ const SAME_MACHINE_PROVIDERS = [
 // self-signed LAN cert (there is no equivalent escape for url clients).
 function remoteMcpJson(kind, url, token, selfSigned) {
     if (kind === 'url') {
-        return `{
-  "mcpServers": {
-    "sage": {
-      "url": "${url}",
-      "headers": { "Authorization": "Bearer ${token}" }
+        return JSON.stringify({
+            mcpServers: {
+                sage: {
+                    url: String(url || ''),
+                    headers: { Authorization: `Bearer ${String(token || '')}` },
+                },
+            },
+        }, null, 2);
     }
-  }
-}`;
-    }
-    const env = [`"AUTH_HEADER": "Bearer ${token}"`];
-    if (selfSigned) env.push(`"NODE_TLS_REJECT_UNAUTHORIZED": "0"`);
-    return `{
-  "mcpServers": {
-    "sage": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "${url}", "--header", "Authorization:\${AUTH_HEADER}"],
-      "env": { ${env.join(', ')} }
-    }
-  }
-}`;
+    const env = { AUTH_HEADER: `Bearer ${String(token || '')}` };
+    if (selfSigned) env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    return JSON.stringify({
+        mcpServers: {
+            sage: {
+                command: 'npx',
+                args: ['-y', 'mcp-remote', String(url || ''), '--header', 'Authorization:${AUTH_HEADER}'],
+                env,
+            },
+        },
+    }, null, 2);
+}
+
+function MaskedMcpSnippet({ kind, url, token, selfSigned, copyLabel }) {
+    const [reveal, setReveal] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const preStyle = 'background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);';
+    const displayToken = reveal ? token : '<BEARER_TOKEN_HIDDEN>';
+    const onCopy = async () => {
+        try {
+            await navigator.clipboard.writeText(remoteMcpJson(kind, url, token, selfSigned));
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {}
+    };
+    return html`
+        <div style="display:flex;gap:8px;align-items:center;margin:8px 0 6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" onClick=${() => setReveal(v => !v)}>
+                ${reveal ? 'Hide bearer token' : 'Reveal bearer token'}
+            </button>
+            <button type="button" class="btn btn-sm" onClick=${onCopy}>
+                ${copied ? 'Copied JSON' : (copyLabel || 'Copy JSON')}
+            </button>
+        </div>
+        <pre style=${preStyle}>${remoteMcpJson(kind, url, displayToken, selfSigned)}</pre>
+    `;
 }
 
 // RemotePasteBlocks — renders BOTH client families' paste blocks for an
 // operator-managed HTTPS endpoint or a direct LAN URL.
 function RemotePasteBlocks({ url, token, selfSigned }) {
+    const [revealToken, setRevealToken] = useState(false);
+    const [copiedKind, setCopiedKind] = useState('');
     const preStyle = 'background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);';
+    const displayToken = revealToken ? token : '<BEARER_TOKEN_HIDDEN>';
+    const copyConfig = async (kind) => {
+        try {
+            await navigator.clipboard.writeText(remoteMcpJson(kind, url, token, selfSigned));
+            setCopiedKind(kind);
+            setTimeout(() => setCopiedKind(c => (c === kind ? '' : c)), 2000);
+        } catch {}
+    };
     return html`
+        <div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" onClick=${() => setRevealToken(v => !v)}>
+                ${revealToken ? 'Hide bearer token in snippets' : 'Reveal bearer token in snippets'}
+            </button>
+            <button type="button" class="btn btn-sm" onClick=${() => copyConfig('url')}>
+                ${copiedKind === 'url' ? 'Copied Cursor/Cline JSON' : 'Copy Cursor/Cline JSON'}
+            </button>
+            <button type="button" class="btn btn-sm" onClick=${() => copyConfig('mcp-remote')}>
+                ${copiedKind === 'mcp-remote' ? 'Copied Windsurf/Claude JSON' : 'Copy Windsurf/Claude JSON'}
+            </button>
+        </div>
         <p style="font-size:12px;color:var(--text-dim);margin:14px 0 4px;"><strong>Cursor / Cline</strong> — url + bearer header (Cursor: <code>~/.cursor/mcp.json</code> or Settings → MCP):</p>
-        <pre style=${preStyle}>${remoteMcpJson('url', url, token, selfSigned)}</pre>
-        ${selfSigned && html`<div class="warning-banner" style="margin-top:8px;">Stock Cursor/Cline will reject a self-signed certificate — use a trusted HTTPS endpoint for these.</div>`}
+        <pre style=${preStyle}>${remoteMcpJson('url', url, displayToken, selfSigned)}</pre>
+        ${selfSigned && html`<div class="warning-banner" style="margin-top:8px;">Stock Cursor/Cline will reject a self-signed certificate — use a trusted HTTPS endpoint for these. Disabling TLS verification via <code>NODE_TLS_REJECT_UNAUTHORIZED=0</code> should only be used on a private LAN you control.</div>`}
         <p style="font-size:12px;color:var(--text-dim);margin:16px 0 4px;"><strong>Windsurf / Claude Desktop</strong> — stdio via <code>mcp-remote</code> (needs Node.js on the other machine):</p>
-        <pre style=${preStyle}>${remoteMcpJson('mcp-remote', url, token, selfSigned)}</pre>
+        <pre style=${preStyle}>${remoteMcpJson('mcp-remote', url, displayToken, selfSigned)}</pre>
     `;
 }
 
@@ -14020,7 +14126,7 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
                     <strong>${selected.name}</strong> on the other computer — add this to its MCP servers config
                     (Cursor: <code>~/.cursor/mcp.json</code> or Settings → MCP; Cline: its MCP settings JSON):
                 </p>
-                <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">${remoteMcpJson('url', baseUrl, token, false)}</pre>
+                <${MaskedMcpSnippet} kind="url" url=${baseUrl} token=${token} selfSigned=${false} copyLabel="Copy Cursor/Cline JSON" />
                 <p style="font-size:11px;color:var(--text-muted);margin-top:6px;">Save the file, then reload or restart ${selected.name} — SAGE shows up in its MCP servers list.</p>
             `;
         }
@@ -14033,10 +14139,10 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
                 <strong>${selected.name}</strong> talks over stdio, so it bridges through <code>mcp-remote</code>
                 (requires Node.js on the other machine). Add this in ${where}, then restart it:
             </p>
-            <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">${remoteMcpJson('mcp-remote', baseUrl, token, isSelfSigned)}</pre>
+            <${MaskedMcpSnippet} kind="mcp-remote" url=${baseUrl} token=${token} selfSigned=${isSelfSigned} copyLabel="Copy Windsurf/Claude JSON" />
             ${isSelfSigned && html`<div class="warning-banner" style="margin-top:8px;">
                 This LAN URL uses a self-signed certificate — the <code>NODE_TLS_REJECT_UNAUTHORIZED</code> line above tells
-                mcp-remote to accept it. A trusted HTTPS endpoint has a real certificate and doesn't need it.
+                mcp-remote to accept it. Disabling TLS verification via <code>NODE_TLS_REJECT_UNAUTHORIZED=0</code> should only be used on a private LAN you control. A trusted HTTPS endpoint has a real certificate and doesn't need it.
             </div>`}
         `;
     };
@@ -14860,6 +14966,7 @@ function PipelineView({ onStats }) {
     const [composeIntent, setComposeIntent] = useState('');
     const [composeMsg, setComposeMsg] = useState('');
     const [sending, setSending] = useState(false);
+    const loadSeqRef = useRef(0);
 
     useEffect(() => { fetchAgents().then(d => setAgentList(d.agents || [])).catch(() => {}); }, []);
 
@@ -14879,6 +14986,7 @@ function PipelineView({ onStats }) {
     }
 
     const loadData = useCallback(async (background) => {
+        const seq = ++loadSeqRef.current;
         if (background !== true) setLoading(true); // interval refreshes must not blink the empty state
         setError(null);
         try {
@@ -14886,15 +14994,22 @@ function PipelineView({ onStats }) {
                 fetchPipeline({ status: filter || undefined, limit: 100 }),
                 fetchPipelineStats(),
             ]);
+            if (seq !== loadSeqRef.current) return;
             setItems(pipeData.items || []);
             setStats(statsData.stats || {});
             setTotal(statsData.total || 0);
             if (onStats) onStats(statsData.stats || {});
         } catch (e) {
+            if (seq !== loadSeqRef.current) return;
             console.error('Pipeline load error:', e);
+            setItems([]);
+            setStats({});
+            setTotal(0);
+            setExpanded(null);
+            if (onStats) onStats({});
             setError(e && e.message ? e.message : 'Failed to load messages');
         }
-        setLoading(false);
+        if (seq === loadSeqRef.current) setLoading(false);
     }, [filter]);
 
     useEffect(() => { loadData(); }, [loadData]);
@@ -15025,8 +15140,10 @@ function PipelineView({ onStats }) {
                                     <div style="flex:1;min-width:0;">
                                         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                                             <span style="font-weight:600;font-size:14px;color:var(--text);">${from}</span>
+                                            ${item.source_chain_id && html`<code style="font-size:10px;opacity:0.85;padding:1px 6px;border-radius:6px;background:var(--bg-elev);">${item.source_chain_id}</code>`}
                                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                                             <span style="font-weight:600;font-size:14px;color:var(--text);">${to}</span>
+                                            ${item.destination_chain_id && html`<code style="font-size:10px;opacity:0.85;padding:1px 6px;border-radius:6px;background:var(--bg-elev);">${item.destination_chain_id}</code>`}
                                             ${item.intent && html`
                                                 <span style="background:var(--accent-bg,rgba(59,130,246,0.1));color:var(--accent,#3b82f6);
                                                              padding:2px 10px;border-radius:12px;font-size:11px;font-weight:600;">
@@ -15139,11 +15256,17 @@ function OverviewPage({ sse }) {
                     }
                     prevBlockRef.current = { height: hgt, timeMs: t };
                 }
+            } else {
+                setHealth(null);
             }
             if (rStats.status === 'fulfilled') setStats(rStats.value);
+            else setStats(null);
             if (rAgents.status === 'fulfilled') setAgents(rAgents.value?.agents || []);
+            else setAgents([]);
             if (rValidators.status === 'fulfilled') setValidators(rValidators.value);
+            else setValidators(null);
             if (rFed.status === 'fulfilled') { setFed(rFed.value); fedEverRef.current = true; }
+            else setFed(null);
             setFailed({
                 health: rHealth.status !== 'fulfilled',
                 stats: rStats.status !== 'fulfilled',
@@ -15538,7 +15661,7 @@ function UpdateBanner({ onOpenUpdates }) {
             </div>
             <div class="release-update-actions">
                 ${update.release_url && !update.restart_required && html`
-                    <a href=${update.release_url} target="_blank" rel="noopener">Release notes</a>
+                    <a href=${update.release_url} target="_blank" rel="noopener noreferrer">Release notes</a>
                 `}
                 <button class="btn btn-primary release-update-button" onClick=${runPrimaryAction} disabled=${starting}>
                     ${starting ? 'Starting...' : update.banner_action}

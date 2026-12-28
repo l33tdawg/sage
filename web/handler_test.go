@@ -2022,13 +2022,15 @@ func TestHandleUnregisteredAgents(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 
 	var resp struct {
-		Unregistered []struct {
+		Unregistered      []struct {
 			AgentID     string `json:"agent_id"`
 			MemoryCount int    `json:"memory_count"`
 			ShortID     string `json:"short_id"`
 		} `json:"unregistered"`
+		ReassignSupported bool `json:"reassign_supported"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.True(t, resp.ReassignSupported, "legacy chains without app-v23 still advertise reassign_supported=true")
 	require.Len(t, resp.Unregistered, 1, "should find exactly one unregistered agent")
 	assert.Equal(t, "orphan-agent-id", resp.Unregistered[0].AgentID)
 	assert.Equal(t, 2, resp.Unregistered[0].MemoryCount)

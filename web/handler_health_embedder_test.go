@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -223,4 +224,44 @@ func TestHandleHealth_EmbedderNotConfigured(t *testing.T) {
 	require.True(t, ok, "embedder block must always be present, even when nil")
 	assert.Equal(t, "none", emb["provider"])
 	assert.Equal(t, false, emb["online"])
+}
+
+func TestSecurityHeaders_StrictScriptCSPWithoutUnsafeInline(t *testing.T) {
+	h, _ := newTestHandler(t)
+	r := testRouter(h)
+	req := httptest.NewRequest(http.MethodGet, "/v1/dashboard/health", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	csp := w.Header().Get("Content-Security-Policy")
+	assert.Contains(t, csp, "default-src 'self'")
+	assert.Contains(t, csp, "frame-ancestors 'none'")
+	assert.Contains(t, csp, "object-src 'none'")
+	// Extract the script-src directive and confirm 'unsafe-inline' is absent.
+	var scriptSrc string
+	for _, part := range strings.Split(csp, ";") {
+		p := strings.TrimSpace(part)
+		if strings.HasPrefix(p, "script-src ") {
+			scriptSrc = p
+			break
+		}
+	}
+	require.NotEmpty(t, scriptSrc, "CSP must declare script-src: %s", csp)
+	assert.NotContains(t, scriptSrc, "'unsafe-inline'")
+}
+
+func TestHandleHealth_RedactsSensitiveFieldsWhenEncryptedAndUnauthenticated(t *testing.T) {
+	h, _ := newTestHandler(t)
+	h.Encrypted.Store(true)
+	h.VaultLocked.Store(true)
+	h.RESTAddr = "127.0.0.1:8080"
+
+	resp := doHealth(t, h)
+	assert.Equal(t, "running", resp["sage"])
+	assert.Equal(t, true, resp["encrypted"])
+	assert.Equal(t, true, resp["vault_locked"])
+	assert.NotContains(t, resp, "rest_addr", "unauthenticated encrypted health must not leak rest_addr")
+	assert.NotContains(t, resp, "memories", "unauthenticated encrypted health must not leak memory/domain stats")
+	assert.NotContains(t, resp, "memory_projection", "unauthenticated encrypted health must not leak projection metadata")
 }

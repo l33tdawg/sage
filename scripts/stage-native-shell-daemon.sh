@@ -50,10 +50,17 @@ if [ "${OUTPUT_DIR}" != "${REPO_ROOT}/desktop/sage-shell/binaries" ]; then
   exit 2
 fi
 
+TEMP_GOCACHE=
+if [ -z "${GOCACHE:-}" ]; then
+  TEMP_GOCACHE=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-shell-gocache.XXXXXX")
+  trap 'rm -rf -- "${TEMP_GOCACHE}"' EXIT INT TERM
+  GOCACHE=${TEMP_GOCACHE}
+fi
+
 rm -rf -- "${OUTPUT_DIR}"
 mkdir -p "${OUTPUT_DIR}"
 env CGO_ENABLED=0 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
-  GOCACHE="${GOCACHE:-${TMPDIR:-/tmp}/sage-native-shell-gocache}" go build \
+  GOCACHE="${GOCACHE}" go build \
   -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
   -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
   ./cmd/sage-gui

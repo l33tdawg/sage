@@ -95,21 +95,24 @@ func (m *Manager) managedBinaryCandidates() []string {
 }
 
 func (m *Manager) managedBinaryPath() string {
+	root, err := filepath.EvalSymlinks(m.engineDir())
+	if err != nil {
+		root = filepath.Clean(m.engineDir())
+	}
 	for _, p := range m.managedBinaryCandidates() {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return p
+		resolved, rerr := filepath.EvalSymlinks(p)
+		if rerr != nil || !pathWithinRoot(root, resolved) {
+			continue
+		}
+		if st, serr := os.Stat(resolved); serr == nil && st.Mode().IsRegular() {
+			return resolved
 		}
 	}
 	return m.managedBinaryCandidates()[0]
 }
 
 func (m *Manager) EngineInstalled() bool {
-	for _, p := range m.managedBinaryCandidates() {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
-			return true
-		}
-	}
-	return false
+	return binaryExistsIn(m.engineDir())
 }
 
 func (m *Manager) BinaryPath() (string, bool) {

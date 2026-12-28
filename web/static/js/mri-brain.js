@@ -1675,20 +1675,23 @@ export function mountMriBrain(container, opts = {}) {
         // hiding cached content. Its response must never repaint revoked nodes
         // while the fresh authorized load is queued.
         graphLoads.invalidate();
+        if(typeof leaveFocusForGraphReplacement==='function') leaveFocusForGraphReplacement();
         if(mode==='connectome'&&selectedAgentID){
           bloomLoads.invalidate(); clearBloom(); hideTip();
           focusId=null; focusSet=null; clearFocusMarker();
           selectedAgentNode=null; selectedMemoryState={status:'loading'};
           renderAgentInspector(null);
         }
-        if(mode==='connectome'&&Graph){
-          Graph.graphData({nodes:[],links:[]}); rendered={nodes:[],links:[]};
-          refreshCounts(rendered); populateAgentPicker(rendered);
+        if(Graph){
+          Graph.graphData({nodes:[],links:[]}); rendered=null;
+          refreshCounts({nodes:[],links:[]}); populateAgentPicker({nodes:[],links:[]});
         }
         if(returnFocus){ const picker=$('.ai-select'); if(picker) picker.focus(); }
         load();
       };
       subs.push(opts.sse.on('access',reauthorize));
+      subs.push(opts.sse.on('recovery',reauthorize));
+      subs.push(opts.sse.on('forget',reauthorize));
 
       // LIVE CONNECTOME FIRING. The tick carries nothing, so the data comes
       // from re-fetching the AUTHORIZED snapshot through the existing load
