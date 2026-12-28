@@ -440,7 +440,15 @@ func (m *Manager) stopLocked() error {
 			return fmt.Errorf("read managed reranker PID: %w", err)
 		}
 		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-		if err != nil || pid <= 1 || !pidIsLlamaServer(pid) {
+		if err != nil || pid <= 1 {
+			_ = os.Remove(m.pidFilePath())
+			return nil
+		}
+		ours, err := pidIsLlamaServer(pid)
+		if err != nil {
+			return fmt.Errorf("verify managed reranker before stopping: %w", err)
+		}
+		if !ours {
 			_ = os.Remove(m.pidFilePath())
 			return nil
 		}
@@ -448,7 +456,14 @@ func (m *Manager) stopLocked() error {
 		m.stopping = pid
 	}
 	deadline := time.Now().Add(grace)
-	for pidIsLlamaServer(m.stopping) {
+	for {
+		running, err := pidIsLlamaServer(m.stopping)
+		if err != nil {
+			return fmt.Errorf("verify managed reranker shutdown: %w", err)
+		}
+		if !running {
+			break
+		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%s is still shutting down; retry in a moment", binaryName)
 		}

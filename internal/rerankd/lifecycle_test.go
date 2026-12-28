@@ -142,6 +142,27 @@ func TestStopWaitsForAdoptedSidecar(t *testing.T) {
 	require.NoFileExists(t, owner.pidFilePath())
 }
 
+func TestAdoptedStopKeepsPIDWhenProcessLookupFails(t *testing.T) {
+	owner := testSidecar(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err := owner.Start(ctx)
+	require.NoError(t, err)
+	before, err := os.ReadFile(owner.pidFilePath())
+	require.NoError(t, err)
+	adopted, err := NewAtPort(owner.dataDir, owner.port)
+	require.NoError(t, err)
+
+	// Model a service that cannot run ps. Lack of an answer does not
+	// establish either that the child is gone or that it is safe to stop.
+	t.Setenv("PATH", t.TempDir())
+	require.Error(t, adopted.Stop())
+	after, err := os.ReadFile(owner.pidFilePath())
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.True(t, adopted.Probe(ctx))
+}
+
 func TestStopWhileBootLoadsModel(t *testing.T) {
 	mgr := testSidecar(t)
 	require.NoError(t, os.WriteFile(filepath.Join(mgr.dataDir, "unavailable"), nil, 0600))
