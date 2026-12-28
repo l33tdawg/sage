@@ -24,19 +24,19 @@ func shortNodeID(id string) string {
 
 // shouldRevealHealthDetail returns true only when the caller is authorized to
 // inspect detailed host/domain/peer health fields:
-//   - when the vault is encrypted: requires an authenticated CEREBRUM session
-//   - when unencrypted: allows authenticated same-origin CEREBRUM requests or
-//     non-browser CLI/direct requests (no Origin and no cross-site Sec-Fetch-Site)
+//   - authenticated same-origin loopback CEREBRUM requests (both vault modes)
+//   - when unencrypted: direct non-browser loopback callers (CLI sage status)
+//     with empty Origin/Sec-Fetch-Site and verified loopback peer + Host.
 func (h *DashboardHandler) shouldRevealHealthDetail(r *http.Request) bool {
-	if h.Encrypted.Load() {
-		return h.isCEREBRUMReadRequest(r)
-	}
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	fetchSite := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))
-	if origin == "" && (fetchSite == "" || strings.EqualFold(fetchSite, "same-origin") || strings.EqualFold(fetchSite, "none")) {
+	if h.isCEREBRUMReadRequest(r) {
 		return true
 	}
-	return h.isCEREBRUMReadRequest(r)
+	if h.Encrypted.Load() {
+		return false
+	}
+	return strings.TrimSpace(r.Header.Get("Origin")) == "" &&
+		strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")) == "" &&
+		isLoopbackCEREBRUMRequest(r)
 }
 
 func (h *DashboardHandler) healthVisibleStatsAndActivity(r *http.Request) (*store.StoreStats, map[string]string, *appV23ProjectionResponse, error) {

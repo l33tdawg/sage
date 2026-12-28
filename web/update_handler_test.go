@@ -1010,4 +1010,23 @@ func TestTrustedGitHubReleaseURLAndDowngradeRejection(t *testing.T) {
 		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusUnauthorized, w.Code, "%s: %s", ep, w.Body.String())
 	}
+
+	// Unencrypted /v1/dashboard/health must still refuse detailed disclosure to
+	// DNS-rebinding browser tabs and remote LAN callers.
+	h.Encrypted.Store(false)
+	dnsRebindReq := httptest.NewRequest(http.MethodGet, "/v1/dashboard/health", nil)
+	dnsRebindReq.RemoteAddr = "127.0.0.1:54321"
+	dnsRebindReq.Host = "attacker.example:8080"
+	dnsRebindReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	assert.False(t, h.shouldRevealHealthDetail(dnsRebindReq))
+
+	lanReq := httptest.NewRequest(http.MethodGet, "/v1/dashboard/health", nil)
+	lanReq.RemoteAddr = "192.168.1.50:54321"
+	lanReq.Host = "192.168.1.10:8080"
+	assert.False(t, h.shouldRevealHealthDetail(lanReq))
+
+	cliReq := httptest.NewRequest(http.MethodGet, "/v1/dashboard/health", nil)
+	cliReq.RemoteAddr = "127.0.0.1:54321"
+	cliReq.Host = "localhost:8080"
+	assert.True(t, h.shouldRevealHealthDetail(cliReq))
 }
