@@ -1155,15 +1155,27 @@ function MriView({ sse }) {
     const [graphAvailability, setGraphAvailability] = useState('loading');
     const [mriMode, setMriMode] = useState('memory');
     const [selectedDomain, setSelectedDomain] = useState('');
+    const [inventoryRevision, setInventoryRevision] = useState(0);
+    const selectDomain = useCallback(domain => {
+        const next = String(domain || '');
+        setSelectedDomain(next);
+        if (ref.current) {
+            ref.current.dispatchEvent(new CustomEvent('sage:mri-domain-select', {
+                detail: { domain: next },
+            }));
+        }
+    }, []);
     useEffect(() => {
         if (!sse || typeof sse.on !== 'function') return;
         const reset = () => {
             setInventory(null);
             setProjectionAvailability('loading');
-            setSelectedDomain('');
+            selectDomain('');
+            setInventoryRevision(v => v + 1);
         };
-        return sse.on('recovery', reset);
-    }, [sse]);
+        const unsubs = ['access', 'recovery', 'forget'].map(evt => sse.on(evt, reset));
+        return () => { unsubs.forEach(u => { try { u && u(); } catch (_) {} }); };
+    }, [sse, selectDomain]);
     useEffect(() => {
         if (!ref.current) return;
         const element = ref.current;
@@ -1190,15 +1202,6 @@ function MriView({ sse }) {
             cleanup();
         };
     }, [sse]);
-    const selectDomain = domain => {
-        const next = String(domain || '');
-        setSelectedDomain(next);
-        if (ref.current) {
-            ref.current.dispatchEvent(new CustomEvent('sage:mri-domain-select', {
-                detail: { domain: next },
-            }));
-        }
-    };
     const noLocalMemories = inventory && inventory.localMemoryTotal === 0;
     const hasSharedDomains = inventory && inventory.sharedDomains.length > 0;
     const partialProjection = projectionAvailability === 'partial';
@@ -1210,7 +1213,7 @@ function MriView({ sse }) {
     const showingMemoryView = mriMode === 'memory';
     return html`<div class="mri-wrap">
         <div class="mri-stage" ref=${ref}></div>
-        <${BrainDomainInventory} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
+        <${BrainDomainInventory} key=${inventoryRevision} onInventory=${setInventory} onAvailability=${setProjectionAvailability}
             selectedDomain=${selectedDomain} onSelectDomain=${selectDomain} />
         ${showingMemoryView && memoryViewUnavailable && html`<div class="brain-empty-overlay" role="alert">
             <${EmptyState} icon="brain"
@@ -5177,8 +5180,8 @@ function SoftwareUpdate() {
                     </button>
                 `}
 
-				${updateInfo?.in_app_update_supported === false && safeUpdateReleaseUrl(updateInfo?.download_url || updateInfo?.release_url) && updateInfo?.update_available && !updateInfo?.restart_required && html`
-					<a class="btn btn-primary" href="${safeUpdateReleaseUrl(updateInfo?.download_url || updateInfo?.release_url)}" target="_blank" rel="noopener noreferrer">
+				${updateInfo?.in_app_update_supported === false && (safeUpdateReleaseUrl(updateInfo?.download_url) || safeUpdateReleaseUrl(updateInfo?.release_url)) && updateInfo?.update_available && !updateInfo?.restart_required && html`
+					<a class="btn btn-primary" href="${safeUpdateReleaseUrl(updateInfo?.download_url) || safeUpdateReleaseUrl(updateInfo?.release_url)}" target="_blank" rel="noopener noreferrer">
 						${updateInfo?.platform?.startsWith('darwin/') ? 'Download Signed DMG' : 'Download Signed Release'}
 					</a>
 				`}
@@ -13920,14 +13923,7 @@ function CursorSetupPanel({ agents, onClose }) {
 
                         <h3 style="margin-top:24px;">2. Drop it in your client's config</h3>
                         <p style="font-size:12px;color:var(--text-dim);margin-bottom:6px;"><strong>Cursor / Cline</strong> — add to your MCP servers config (typically <code>~/.cursor/mcp.json</code> or via Settings → MCP):</p>
-                        <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">{
-  "mcpServers": {
-    "sage": {
-      "url": "https://localhost:8443/v1/mcp/sse",
-      "headers": { "Authorization": "Bearer ${mintedToken.token}" }
-    }
-  }
-}</pre>
+                        <${MaskedMcpSnippet} kind="url" url="https://localhost:8443/v1/mcp/sse" token=${mintedToken.token} selfSigned=${false} copyLabel="Copy Cursor/Cline JSON" />
                         <p style="font-size:12px;color:var(--text-dim);margin-top:14px;"><strong>Claude Desktop</strong> — Settings → Developer → Edit Config; add the same block. Restart Claude Desktop.</p>
                     `}
                 </div>
@@ -13986,6 +13982,31 @@ function remoteMcpJson(kind, url, token, selfSigned) {
             },
         },
     }, null, 2);
+}
+
+function MaskedMcpSnippet({ kind, url, token, selfSigned, copyLabel }) {
+    const [reveal, setReveal] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const preStyle = 'background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);';
+    const displayToken = reveal ? token : '<BEARER_TOKEN_HIDDEN>';
+    const onCopy = async () => {
+        try {
+            await navigator.clipboard.writeText(remoteMcpJson(kind, url, token, selfSigned));
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {}
+    };
+    return html`
+        <div style="display:flex;gap:8px;align-items:center;margin:8px 0 6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm" onClick=${() => setReveal(v => !v)}>
+                ${reveal ? 'Hide bearer token' : 'Reveal bearer token'}
+            </button>
+            <button type="button" class="btn btn-sm" onClick=${onCopy}>
+                ${copied ? 'Copied JSON' : (copyLabel || 'Copy JSON')}
+            </button>
+        </div>
+        <pre style=${preStyle}>${remoteMcpJson(kind, url, displayToken, selfSigned)}</pre>
+    `;
 }
 
 // RemotePasteBlocks — renders BOTH client families' paste blocks for an
@@ -14105,7 +14126,7 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
                     <strong>${selected.name}</strong> on the other computer — add this to its MCP servers config
                     (Cursor: <code>~/.cursor/mcp.json</code> or Settings → MCP; Cline: its MCP settings JSON):
                 </p>
-                <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">${remoteMcpJson('url', baseUrl, token, false)}</pre>
+                <${MaskedMcpSnippet} kind="url" url=${baseUrl} token=${token} selfSigned=${false} copyLabel="Copy Cursor/Cline JSON" />
                 <p style="font-size:11px;color:var(--text-muted);margin-top:6px;">Save the file, then reload or restart ${selected.name} — SAGE shows up in its MCP servers list.</p>
             `;
         }
@@ -14118,10 +14139,10 @@ function RemoteConnectPanel({ agents, onOpenChatGPT }) {
                 <strong>${selected.name}</strong> talks over stdio, so it bridges through <code>mcp-remote</code>
                 (requires Node.js on the other machine). Add this in ${where}, then restart it:
             </p>
-            <pre style="background:var(--bg-elev);padding:10px;border-radius:4px;font-size:11px;overflow:auto;color:var(--text);">${remoteMcpJson('mcp-remote', baseUrl, token, isSelfSigned)}</pre>
+            <${MaskedMcpSnippet} kind="mcp-remote" url=${baseUrl} token=${token} selfSigned=${isSelfSigned} copyLabel="Copy Windsurf/Claude JSON" />
             ${isSelfSigned && html`<div class="warning-banner" style="margin-top:8px;">
                 This LAN URL uses a self-signed certificate — the <code>NODE_TLS_REJECT_UNAUTHORIZED</code> line above tells
-                mcp-remote to accept it. A trusted HTTPS endpoint has a real certificate and doesn't need it.
+                mcp-remote to accept it. Disabling TLS verification via <code>NODE_TLS_REJECT_UNAUTHORIZED=0</code> should only be used on a private LAN you control. A trusted HTTPS endpoint has a real certificate and doesn't need it.
             </div>`}
         `;
     };
@@ -14985,6 +15006,7 @@ function PipelineView({ onStats }) {
             setStats({});
             setTotal(0);
             setExpanded(null);
+            if (onStats) onStats({});
             setError(e && e.message ? e.message : 'Failed to load messages');
         }
         if (seq === loadSeqRef.current) setLoading(false);
@@ -15234,13 +15256,17 @@ function OverviewPage({ sse }) {
                     }
                     prevBlockRef.current = { height: hgt, timeMs: t };
                 }
+            } else {
+                setHealth(null);
             }
             if (rStats.status === 'fulfilled') setStats(rStats.value);
             else setStats(null);
             if (rAgents.status === 'fulfilled') setAgents(rAgents.value?.agents || []);
             else setAgents([]);
             if (rValidators.status === 'fulfilled') setValidators(rValidators.value);
+            else setValidators(null);
             if (rFed.status === 'fulfilled') { setFed(rFed.value); fedEverRef.current = true; }
+            else setFed(null);
             setFailed({
                 health: rHealth.status !== 'fulfilled',
                 stats: rStats.status !== 'fulfilled',

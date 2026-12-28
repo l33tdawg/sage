@@ -970,6 +970,16 @@ func TestTrustedGitHubReleaseURLAndDowngradeRejection(t *testing.T) {
 	assert.Empty(t, trustedGitHubReleaseURL("javascript:alert(1)"))
 	assert.Empty(t, trustedGitHubReleaseURL("https://evil.example/l33tdawg/sage/releases/tag/v11.26.9"))
 	assert.Empty(t, trustedGitHubReleaseURL("https://github.com/other/repo/releases/tag/v11.26.9"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com/l33tdawg/sage/releases/../../../evil/repo"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com:8443/l33tdawg/sage/releases/tag/v11.26.9"))
+	assert.Empty(t, trustedGitHubReleaseURL("https://github.com/l33tdawg/sage/releases/tag/v11.26.9?next=evil"))
+	assert.Equal(t, "short", shortNodeID("short"))
+	assert.Equal(t, "123456789012", shortNodeID("1234567890123456"))
+
+	t.Setenv("SAGE_PASSPHRASE", "super-secret-value")
+	for _, kv := range sanitizedUpdaterEnv() {
+		assert.False(t, strings.HasPrefix(strings.ToUpper(kv), "SAGE_"))
+	}
 
 	if inAppUpdateSupported(runtime.GOOS) {
 		h := &DashboardHandler{Version: "v11.26.9"}
@@ -992,10 +1002,12 @@ func TestTrustedGitHubReleaseURLAndDowngradeRejection(t *testing.T) {
 	h, _ := newTestHandler(t)
 	h.Encrypted.Store(true)
 	router := testRouter(h)
-	req := httptest.NewRequest(http.MethodGet, "/v1/mcp-config", nil)
-	req.RemoteAddr = "127.0.0.1:54321"
-	req.Host = "localhost:8080"
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	require.Equal(t, http.StatusUnauthorized, w.Code, w.Body.String())
+	for _, ep := range []string{"/v1/mcp-config", "/v1/dashboard/chain/validators"} {
+		req := httptest.NewRequest(http.MethodGet, ep, nil)
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Host = "localhost:8080"
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusUnauthorized, w.Code, "%s: %s", ep, w.Body.String())
+	}
 }

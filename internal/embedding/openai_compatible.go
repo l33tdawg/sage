@@ -55,6 +55,9 @@ func NewOpenAICompatibleClient(baseURL, model, apiKey string, dimension int) *Op
 		dimension: dimension,
 		httpClient: &http.Client{
 			Timeout: resolveHTTPTimeout(),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 		circuit: newProviderCircuit(),
 	}
@@ -140,7 +143,7 @@ func (c *OpenAICompatibleClient) embed(ctx context.Context, input any, count int
 	}
 
 	var embedResp openAIEmbedResponse
-	if err := json.NewDecoder(resp.Body).Decode(&embedResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&embedResp); err != nil {
 		return nil, fmt.Errorf("decode embed response: %w", err)
 	}
 

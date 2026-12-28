@@ -15,12 +15,15 @@ Only these source files differ from that archive:
 - `src/wkwebview/mod.rs`: return `Error::Io` when `WKWebView.URL` or its
   `absoluteString` is nil.
 - `src/wkwebview/navigation.rs`: cancel a navigation with a nil request URL or
-  `absoluteString`, invoking its decision handler once before returning; enforce
-  `navigation_policy_function` before permitting `shouldPerformDownload` actions;
-  and guard `/v1/dashboard/export` response policy handling.
+  `absoluteString`, invoking its decision handler once before returning; and
+  enforce `navigation_policy_function` before permitting `shouldPerformDownload`
+  actions.
 - `src/wkwebview/class/wry_web_view_ui_delegate.rs`: return `None` instead of
   panicking across FFI when `request.URL`, `absoluteString`, `webview.window`,
-  or `current_window.screen` is nil in `create_web_view_for_navigation_action`.
+  or `current_window.screen` is nil in `create_web_view_for_navigation_action`;
+  and restrict `request_media_capture_permission` to prompt only for
+  `WKMediaCaptureType::Camera` on loopback `http` origins (`127.0.0.1`,
+  `localhost`, `::1`, `[::1]`) while denying microphone and remote origins.
 
 These guards backport the nullable-URL changes from the official Wry PR
 [tauri-apps/wry#1857](https://github.com/tauri-apps/wry/pull/1857), commit

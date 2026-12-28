@@ -284,7 +284,63 @@ fn verify_unix_peer(
     Ok(())
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn verify_unix_peer(
+    socket: &std::os::unix::net::UnixStream,
+    expected_uid: u32,
+) -> Result<(), String> {
+    use std::ffi::{c_int, c_void};
+    use std::os::unix::io::AsRawFd;
+
+    #[repr(C)]
+    struct UCred {
+        pid: i32,
+        uid: u32,
+        gid: u32,
+    }
+
+    unsafe extern "C" {
+        fn getsockopt(
+            sockfd: c_int,
+            level: c_int,
+            optname: c_int,
+            optval: *mut c_void,
+            optlen: *mut u32,
+        ) -> c_int;
+    }
+
+    const SOL_SOCKET: c_int = 1;
+    const SO_PEERCRED: c_int = 17;
+    let mut cred = UCred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<UCred>() as u32;
+    // SAFETY: socket.as_raw_fd() is a live connected Unix domain socket and
+    // cred/len are valid writable out-parameters sized for Linux ucred.
+    let rc = unsafe {
+        getsockopt(
+            socket.as_raw_fd(),
+            SOL_SOCKET,
+            SO_PEERCRED,
+            (&mut cred as *mut UCred).cast::<c_void>(),
+            &mut len,
+        )
+    };
+    if rc != 0 || len as usize != std::mem::size_of::<UCred>() {
+        return Err(format!(
+            "could not verify SAGE control peer identity: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if cred.uid != expected_uid {
+        return Err("unsafe SAGE control peer identity".into());
+    }
+    Ok(())
+}
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 fn verify_unix_peer(
     _socket: &std::os::unix::net::UnixStream,
     _expected_uid: u32,

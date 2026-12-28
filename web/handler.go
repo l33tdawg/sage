@@ -1352,8 +1352,8 @@ func (h *DashboardHandler) RegisterRoutes(r chi.Router) {
 
 		// Health is public (needed by CLI status command).
 		r.Get("/v1/dashboard/health", h.handleHealth)
-		// Validator set is public chain data — same publicness as /health.
-		r.Get("/v1/dashboard/chain/validators", h.handleChainValidators)
+		// Validator set is gated when encrypted — matches /health privacy.
+		r.With(cerebrumLoopbackOnly).Get("/v1/dashboard/chain/validators", h.handleChainValidatorsGuarded)
 
 		// MCP config — public so AI agents can self-configure.
 		r.With(cerebrumLoopbackOnly).Get("/v1/mcp-config", h.handleMCPConfigGuarded)
@@ -2078,7 +2078,7 @@ func (h *DashboardHandler) handleLock(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate the session token.
 	if cookie, err := r.Cookie(sessionCookieName); err == nil {
-		h.sessions.Delete(cookie.Value)
+		h.revokeSessionAndSSE(cookie.Value)
 	}
 
 	// Clear the cookie. Mirror the Secure attribute logic from
@@ -5054,7 +5054,7 @@ func (h *DashboardHandler) handleHealth(w http.ResponseWriter, r *http.Request) 
 	health["embedder"] = embedderInfo
 
 	// Get memory stats
-	stats, _, projection, err := h.cerebrumVisibleStatsAndActivity(r.Context())
+	stats, _, projection, err := h.healthVisibleStatsAndActivity(r)
 	if err != nil {
 		if writeAppV23DashboardProjectionFailure(w, err) {
 			return
@@ -5211,7 +5211,7 @@ func (h *DashboardHandler) handleHealth(w http.ResponseWriter, r *http.Request) 
 			for _, p := range netInfo.Result.Peers {
 				peerList = append(peerList, map[string]any{
 					"moniker":    p.NodeInfo.Moniker,
-					"id":         p.NodeInfo.ID[:12],
+					"id":         shortNodeID(p.NodeInfo.ID),
 					"remote_ip":  p.RemoteIP,
 					"outbound":   p.IsOutbound,
 					"duration":   p.ConnectionStatus.Duration,
@@ -5225,7 +5225,7 @@ func (h *DashboardHandler) handleHealth(w http.ResponseWriter, r *http.Request) 
 	if len(chain) > 0 {
 		health["chain"] = chain
 	}
-	redactUnauthenticatedHealth(health, !h.Encrypted.Load() || h.isCEREBRUMReadRequest(r))
+	redactUnauthenticatedHealth(health, h.shouldRevealHealthDetail(r))
 	writeJSONResp(w, http.StatusOK, health)
 }
 

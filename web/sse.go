@@ -160,6 +160,17 @@ func (b *SSEBroadcaster) ClientCount() int {
 	return len(b.clients)
 }
 
+// DisconnectAll closes every active client stream without permanently closing
+// the broadcaster, allowing newly authenticated sessions to reconnect later.
+func (b *SSEBroadcaster) DisconnectAll() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for ch := range b.clients {
+		delete(b.clients, ch)
+		close(ch)
+	}
+}
+
 // CloseAll disconnects every connected client and rejects new subscriptions.
 // The dashboard holds its event stream open for the whole tab lifetime, so a
 // coordinated shutdown must drain these handlers explicitly — otherwise

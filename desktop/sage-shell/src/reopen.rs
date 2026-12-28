@@ -193,13 +193,30 @@ pub fn acquire_and_listen(
     let (dir, socket_path, lock_path) = private_socket_paths(sage_home);
     ensure_private_dir(&dir)?;
 
+    if let Ok(meta) = lock_path.symlink_metadata()
+        && (meta.file_type().is_symlink() || !meta.is_file() || meta.uid() != current_euid())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refusing unsafe SAGE single-instance lockfile path",
+        ));
+    }
+    const O_NOFOLLOW: i32 = 0x0100;
     let lock_file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
+        .custom_flags(O_NOFOLLOW)
         .open(&lock_path)?;
+    let lock_meta = lock_file.metadata()?;
+    if !lock_meta.is_file() || lock_meta.uid() != current_euid() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "unsafe SAGE single-instance lockfile",
+        ));
+    }
     // SAFETY: lock_file owns a valid open fd for the non-blocking flock call.
     let rc = unsafe { flock(lock_file.as_raw_fd(), LOCK_EX | LOCK_NB) };
     if rc != 0 {
@@ -211,10 +228,13 @@ pub fn acquire_and_listen(
     }
 
     if let Ok(meta) = socket_path.symlink_metadata() {
-        if meta.file_type().is_symlink() {
+        if meta.file_type().is_symlink()
+            || !meta.file_type().is_socket()
+            || meta.uid() != current_euid()
+        {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "refusing symlink at SAGE single-instance socket path",
+                "refusing unsafe SAGE single-instance socket path",
             ));
         }
         let _ = std::fs::remove_file(&socket_path);

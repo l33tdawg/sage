@@ -238,7 +238,7 @@ func sanitizedSidecarEnv() []string {
 	env := os.Environ()
 	childEnv := make([]string, 0, len(env))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "SAGE_") {
+		if strings.HasPrefix(strings.ToUpper(kv), "SAGE_") {
 			continue
 		}
 		childEnv = append(childEnv, kv)
@@ -393,7 +393,13 @@ func extractTarGzFlat(r io.Reader, dst string) error {
 			return pErr
 		}
 		if os.Symlink(target, linkPath) != nil {
-			// Filesystem without symlinks: copy the bytes instead.
+			// Filesystem without symlinks: charge copied bytes against the
+			// cumulative extraction cap so link fan-out cannot bypass maxExtractedBytes.
+			copySize := uint64(st.Size())
+			if copySize > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-copySize {
+				return fmt.Errorf("archive expands past the %dMB safety cap", maxExtractedBytes>>20)
+			}
+			total += copySize
 			data, rerr := os.ReadFile(targetPath)
 			if rerr != nil {
 				return rerr

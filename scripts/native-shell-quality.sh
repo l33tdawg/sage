@@ -6,7 +6,13 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 MANIFEST=${REPO_ROOT}/desktop/sage-shell/Cargo.toml
-SHELL_GOCACHE=${GOCACHE:-${TMPDIR:-/tmp}/sage-native-shell-gocache}
+TEMP_GOCACHE=
+if [ -z "${GOCACHE:-}" ]; then
+  TEMP_GOCACHE=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-shell-gocache.XXXXXX")
+  SHELL_GOCACHE=${TEMP_GOCACHE}
+else
+  SHELL_GOCACHE=${GOCACHE}
+fi
 SHELL_TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-shell-test.XXXXXX")
 SAGE_GUI_TEST_BIN=${SHELL_TEST_DIR}/sage-gui.test
 if [ "${OS:-}" = "Windows_NT" ]; then
@@ -15,6 +21,9 @@ fi
 cleanup_test_binary() {
   rm -f -- "${SAGE_GUI_TEST_BIN}"
   rmdir -- "${SHELL_TEST_DIR}" 2>/dev/null || true
+  if [ -n "${TEMP_GOCACHE}" ]; then
+    rm -rf -- "${TEMP_GOCACHE}"
+  fi
 }
 trap cleanup_test_binary EXIT INT TERM
 

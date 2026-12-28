@@ -430,15 +430,38 @@ fn open_launch_log(sage_home: &std::path::Path) -> Result<File, String> {
         .map_err(|error| format!("create SAGE log directory: {error}"))?;
 
     let log_path = log_dir.join("sage.log");
-    if let Ok(meta) = log_dir.symlink_metadata()
-        && meta.file_type().is_symlink()
+    #[cfg(unix)]
     {
-        return Err("refusing symlinked SAGE log directory".into());
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let euid = current_unix_euid();
+        let dir_meta = log_dir
+            .symlink_metadata()
+            .map_err(|error| format!("inspect SAGE log directory: {error}"))?;
+        if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() || dir_meta.uid() != euid {
+            return Err("refusing unsafe SAGE log directory".into());
+        }
+        if dir_meta.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|error| format!("tighten SAGE log directory mode: {error}"))?;
+        }
+        if let Ok(meta) = log_path.symlink_metadata()
+            && (meta.file_type().is_symlink() || !meta.is_file() || meta.uid() != euid)
+        {
+            return Err("refusing unsafe SAGE launch log path".into());
+        }
     }
-    if let Ok(meta) = log_path.symlink_metadata()
-        && meta.file_type().is_symlink()
+    #[cfg(not(unix))]
     {
-        return Err("refusing symlinked SAGE launch log".into());
+        if let Ok(meta) = log_dir.symlink_metadata()
+            && meta.file_type().is_symlink()
+        {
+            return Err("refusing symlinked SAGE log directory".into());
+        }
+        if let Ok(meta) = log_path.symlink_metadata()
+            && meta.file_type().is_symlink()
+        {
+            return Err("refusing symlinked SAGE launch log".into());
+        }
     }
     let mut options = OpenOptions::new();
     options.create(true).append(true);
@@ -451,10 +474,47 @@ fn open_launch_log(sage_home: &std::path::Path) -> Result<File, String> {
             const O_NOFOLLOW: i32 = 0x0100;
             options.custom_flags(O_NOFOLLOW);
         }
+        #[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+        {
+            const O_NOFOLLOW: i32 = 0x8000;
+            options.custom_flags(O_NOFOLLOW);
+        }
+        #[cfg(all(
+            target_os = "linux",
+            not(any(target_arch = "aarch64", target_arch = "arm"))
+        ))]
+        {
+            const O_NOFOLLOW: i32 = 0x20000;
+            options.custom_flags(O_NOFOLLOW);
+        }
     }
-    options
-        .open(log_path)
-        .map_err(|error| format!("open SAGE launch log: {error}"))
+    let file = options
+        .open(&log_path)
+        .map_err(|error| format!("open SAGE launch log: {error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = file
+            .metadata()
+            .map_err(|error| format!("stat SAGE launch log: {error}"))?;
+        if !meta.is_file() || meta.uid() != current_unix_euid() {
+            return Err("refusing non-regular or foreign-owned SAGE launch log".into());
+        }
+        if meta.permissions().mode() & 0o077 != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| format!("tighten SAGE launch log mode: {error}"))?;
+        }
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+fn current_unix_euid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: POSIX geteuid has no preconditions and cannot fail.
+    unsafe { geteuid() }
 }
 
 fn bundled_daemon_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
@@ -692,7 +752,10 @@ where
 }
 
 fn allowed_external_host(host: &str) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if host.is_empty() || host.starts_with('.') || host.contains("..") {
+        return false;
+    }
     matches!(
         host.as_str(),
         "github.com"
@@ -742,6 +805,9 @@ fn scrub_sage_env(cmd: &mut Command) {
 
 #[cfg(target_os = "macos")]
 fn open_external(url: &str) {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
     let mut cmd = std::process::Command::new("/usr/bin/open");
     scrub_sage_env(&mut cmd);
     let _ = cmd.arg("--").arg(url).spawn();
@@ -749,9 +815,14 @@ fn open_external(url: &str) {
 
 #[cfg(target_os = "linux")]
 fn open_external(url: &str) {
+    // xdg-open does not accept `--`; require an explicit http(s):// scheme
+    // prefix so `url` can never be parsed as an option flag.
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return;
+    }
     let mut cmd = std::process::Command::new("xdg-open");
     scrub_sage_env(&mut cmd);
-    let _ = cmd.arg("--").arg(url).spawn();
+    let _ = cmd.arg(url).spawn();
 }
 
 #[cfg(windows)]
@@ -897,6 +968,12 @@ mod tests {
         ));
         assert!(!safe_external_url(
             &Url::parse("https://github.com:8443/l33tdawg/sage").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://.sageprotocol.ai/docs").unwrap()
+        ));
+        assert!(!safe_external_url(
+            &Url::parse("https://github.com../l33tdawg/sage").unwrap()
         ));
     }
 

@@ -2,7 +2,7 @@ export function safeUpdateReleaseUrl(raw) {
     if (typeof raw !== 'string') return '';
     try {
         const parsed = new URL(raw.trim());
-        if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return '';
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return '';
         const host = parsed.hostname.toLowerCase();
         if (host === 'github.com' && parsed.pathname.startsWith('/l33tdawg/sage/releases/')) {
             return parsed.href;
@@ -24,9 +24,7 @@ export function buildUpdateBanner(data, dismissedRelease = '') {
 
     const version = String(data.disk_version || data.latest_version || '').replace(/^v/, '');
     const restartRequired = !!data.restart_required;
-    const safeDownloadUrl = typeof data.download_url === 'string' && /^https:\/\//i.test(data.download_url.trim())
-        ? data.download_url.trim()
-        : '';
+    const safeDownloadUrl = safeUpdateReleaseUrl(data.download_url);
     const canInstall = !restartRequired
         && data.in_app_update_supported !== false
         && !!safeDownloadUrl
