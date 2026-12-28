@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 // Serve only local dashboard assets and synthetic API responses. Never call
 // the installed node, release service, updater or restart endpoint.
 const releasePage = "https://github.com/l33tdawg/sage/releases/tag/v12.0.0";
+const releaseDownload = "https://github.com/l33tdawg/sage/releases/download/v12.0.0/SAGE-v12.0.0-macOS-arm64.dmg";
 async function updateFixture(page, release = {}, held = {}) {
   const info = release.error ? release : {
     current_version: "12.0.0-beta.17",
@@ -11,7 +12,7 @@ async function updateFixture(page, release = {}, held = {}) {
     in_app_update_supported: true,
     in_app_restart_supported: true,
     release_url: releasePage,
-    download_url: "https://releases.test/package.dmg",
+    download_url: releaseDownload,
     checksum: "a".repeat(64),
     ...release,
   };
@@ -263,6 +264,7 @@ for (const [reason, release] of [
   ["unsupported platform", { in_app_update_supported: false }],
   ["missing checksum", { checksum: "" }],
   ["missing installer", { download_url: "" }],
+  ["untrusted installer", { download_url: "https://releases.test/package.dmg" }],
 ]) {
   test("Settings uses manual upgrade guidance for " + reason, async ({ page }) => {
     const fixture = await updateFixture(page, release);
@@ -281,6 +283,7 @@ test("manual upgrade guidance stays available without an official release link",
   const fixture = await updateFixture(page, {
     in_app_update_supported: false,
     release_url: "https://releases.test/v12",
+    download_url: "https://releases.test/package.dmg",
   });
   await page.getByRole("button", { name: "View update", exact: true }).click();
   const panel = page.locator(".update-section");

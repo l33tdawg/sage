@@ -254,8 +254,8 @@ func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string,
 	if info.Size() != asset.size {
 		return fmt.Errorf("local Ollama runtime archive size mismatch (got %d, expected %d) - refusing it", info.Size(), asset.size)
 	}
-	if err := os.MkdirAll(m.dataDir, 0o700); err != nil {
-		return err
+	if mkErr := os.MkdirAll(m.dataDir, 0o700); mkErr != nil {
+		return mkErr
 	}
 	file, err := os.Open(archivePath) //nolint:gosec // operator-supplied local archive is staged into m.dataDir and hashed before use
 	if err != nil {
