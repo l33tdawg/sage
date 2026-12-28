@@ -100,7 +100,7 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.8`.
+Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.9`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -317,7 +317,46 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.8 and earlier)</summary>
+<summary>Recent release notes (v11.26.9 and earlier)</summary>
+
+## What's New in v11.26.9
+
+This security hardening and CEREBRUM maintenance patch addresses all findings
+from the pre-v12 security audit across the Go backend, CEREBRUM web dashboard,
+Tauri native shell, and CI/release pipeline, and aligns the app-v23+ CEREBRUM
+UX with immutable memory authorship:
+
+- **Go backend & updater hardening:** Confines Ollama/reranker archive
+  extraction with `os.Root` and real-parent symlink verification, enforces
+  cumulative size caps and case-insensitive `SAGE_*` env scrubbing on sidecar
+  and updater binary probes, disables HTTP redirects and bounds JSON decode on
+  embedding/reranker/guest-join clients, redacts plaintext memory content from
+  SSE chain-activity events, closes open SSE streams on vault lock, guards
+  `/v1/mcp-config` and `/v1/dashboard/chain/validators` when encrypted,
+  enforces loopback locality and encrypted redaction on `/v1/dashboard/health`
+  (fixing a short node-ID slice panic), and verifies in-app updates against
+  canonical GitHub release URLs, downgrade rejection, and authoritative GitHub
+  release digests.
+- **CEREBRUM CSP, frontend & app-v23+ UI:** Enforces strict CSP (`script-src
+  'self' 'unsafe-eval'` without `'unsafe-inline'`, `base-uri 'none'`),
+  sanitizes update links, default-masks bearer tokens in MCP config snippets
+  with `JSON.stringify`, adds fail-closed clears on `PipelineView`, `MriView`,
+  and `OverviewPage`, replaces the retired app-v23+ leftover-identity `/merge`
+  modal with Historical Authors + Access Controls continuity guidance, and
+  replaces the retired Rotate Key modal with Add Agent re-enrollment.
+- **Native Shell & CI/release hardening:** Restricts external popups to an
+  explicit HTTPS allowlist, isolates macOS single-instance IPC into a `0700`
+  private socket with `getpeereid` + `LOCAL_PEERPID`/`proc_pidpath` peer
+  verification, adds Linux `SO_PEERCRED` control verification and `O_NOFOLLOW`
+  launch-log hardening, restricts vendored Wry media capture to loopback-only
+  camera `WKPermissionDecision::Prompt`, adds unconditional `cargo-audit` in
+  CI, hardens macOS signing keychain cleanup and Hardened Runtime /
+  entitlements verification, moves `GITHUB_TOKEN` out of `curl` argv, pins
+  Python release tooling, and re-verifies the immutable tag commit before
+  publishing the GitHub release.
+
+No SAGE protocol, consensus, app-version, database, or configuration migration
+is required. Container: `ghcr.io/l33tdawg/sage:11.26.9`. SDK 11.26.9.
 
 ## What's New in v11.26.8
 
