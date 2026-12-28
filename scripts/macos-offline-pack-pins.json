@@ -1,0 +1,49 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-pins/v1",
+  "architectures": {
+    "arm64": [
+      {
+        "name": "ollama-darwin.tgz",
+        "size_bytes": 129037451,
+        "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"
+      },
+      {
+        "name": "llama-b9870-bin-macos-arm64.tar.gz",
+        "size_bytes": 11138009,
+        "sha256": "9384fc29bfad58a665a617f3c5e490d5ab9f1f5506383b011d912f1bcc92804a"
+      },
+      {
+        "name": "nomic-embed-text.gguf",
+        "size_bytes": 274290656,
+        "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+      },
+      {
+        "name": "bge-reranker-v2-m3-Q8_0.gguf",
+        "size_bytes": 635676416,
+        "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+      }
+    ],
+    "x86_64": [
+      {
+        "name": "ollama-darwin.tgz",
+        "size_bytes": 129037451,
+        "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"
+      },
+      {
+        "name": "llama-b9870-bin-macos-x64.tar.gz",
+        "size_bytes": 11452018,
+        "sha256": "8f12b275bec2083caa13643471bd86083549659f48b2d1fad72c61e84bd5ee59"
+      },
+      {
+        "name": "nomic-embed-text.gguf",
+        "size_bytes": 274290656,
+        "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+      },
+      {
+        "name": "bge-reranker-v2-m3-Q8_0.gguf",
+        "size_bytes": 635676416,
+        "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+      }
+    ]
+  }
+}

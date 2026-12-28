@@ -1,0 +1,106 @@
+{
+  "schema": "dev.sage.native-shell.macos-performance-evidence/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "96a79e6d6fab9ab331713daaab6cca0d6bf000ba",
+  "status": "passed",
+  "host": {
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "candidate": {
+    "version": "12.0.0-rc.1",
+    "bundle_identifier": "com.sage.launchprobe.20261216",
+    "shell_sha256": "4b00843ca6196cda53d2c0461174af4f12fd83bdde7b31e66b528d0cb7ff8c4d",
+    "daemon_sha256": "a8e1ed350daff34a9960d876b80095b6ee415428db60b5eb5a5265fd30b96a13",
+    "notarized": false,
+    "gatekeeper": "rejected: Unnotarized Developer ID"
+  },
+  "runs": [
+    {
+      "scene": "embedded-home",
+      "route": "",
+      "after_ready": {
+        "samples": 39,
+        "span_seconds": 11.945,
+        "shell_idle_cpu_percent": {
+          "p50": 0.0,
+          "p95": 3.0
+        },
+        "shell_rss_kib": {
+          "p50": 105568,
+          "p95": 105824,
+          "max": 105824
+        },
+        "daemon_rss_kib": {
+          "p50": 121712,
+          "p95": 132608
+        },
+        "shell_process_count_max": 1
+      },
+      "sustained": {
+        "samples": 96,
+        "span_seconds": 29.825,
+        "shell_idle_cpu_percent": {
+          "p50": 0.0,
+          "p95": 0.0
+        },
+        "shell_rss_kib": {
+          "p50": 105488,
+          "p95": 105568,
+          "max": 105584
+        },
+        "daemon_rss_kib": {
+          "p50": 141568,
+          "p95": 142240
+        },
+        "shell_process_count_max": 1
+      }
+    },
+    {
+      "scene": "embedded-explorer",
+      "route": "sage://explore",
+      "after_ready": {
+        "samples": 39,
+        "span_seconds": 11.878,
+        "shell_idle_cpu_percent": {
+          "p50": 0.0,
+          "p95": 4.2
+        },
+        "shell_rss_kib": {
+          "p50": 105600,
+          "p95": 105776,
+          "max": 105776
+        },
+        "daemon_rss_kib": {
+          "p50": 125200,
+          "p95": 136032
+        },
+        "shell_process_count_max": 1
+      },
+      "sustained": {
+        "samples": 96,
+        "span_seconds": 29.779,
+        "shell_idle_cpu_percent": {
+          "p50": 0.0,
+          "p95": 0.0
+        },
+        "shell_rss_kib": {
+          "p50": 105504,
+          "p95": 105568,
+          "max": 105584
+        },
+        "daemon_rss_kib": {
+          "p50": 143264,
+          "p95": 144688
+        },
+        "shell_process_count_max": 1
+      }
+    }
+  ],
+  "budgets": {
+    "shell_rss_kib_ceiling": 204800,
+    "idle_cpu_percent_ceiling": 1.0
+  },
+  "limits": "Both 12-second after_ready windows include the WebKit startup burst and are not claimed as settled idle. Both 30-second sustained windows measure the exact signed shell executable only at 0.00% p95 CPU and 105,568 KiB p95 RSS (daemon excluded, WebKit XPC processes not attributed). This is a Developer ID-signed-only disposable arm64 rehearsal from 96a79e6d, not the notarized installed production candidate, native Intel, full nine-budget performance qualification, or representative-store evidence."
+}

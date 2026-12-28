@@ -1,0 +1,156 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-models/v1",
+  "recorded_on": "2026-12-16",
+  "harness_commit": "e83691c7c2300647d2c142c2809747f7649da8cf",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "artifact": {
+    "kind": "isolated unsigned production-layout SAGE.app using the existing arm64 11.26.1 bridge shell with the daemon rebuilt from e83691c7",
+    "expected_daemon_version": "11.26.2",
+    "pair_arch": "arm64",
+    "shell_sha256": "013a624f69960d8b5422fba563a3d93334dc9fb12a01b7797779cf15d673bc3a",
+    "daemon_sha256": "c7463f0f42f6f47b9d0916010e2406247995223af7c8ae71085d6cb62197122c",
+    "signed": false
+  },
+  "local_models": {
+    "downloaded_by_harness": false,
+    "bundled_in_app": false,
+    "runtime": {
+      "name": "llama-server",
+      "sha256": "1579d2139003a9f1b5ddccbab0a019054859fa546f724657ca7c301819240cf5",
+      "version": "0.6.0 build 11429 commit d81235049",
+      "external_egress_policy": "same Seatbelt deny-network-outbound profile as the shell and daemon"
+    },
+    "embedding": {
+      "name": "nomic-embed-text",
+      "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6",
+      "dimension": 768,
+      "vector_space": "openai-compatible:nomic-embed-text:768",
+      "dialect": "openai-compatible /v1/embeddings"
+    },
+    "reranker": {
+      "name": "bge-reranker-v2-m3-Q8_0.gguf",
+      "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
+      "dialect": "llamacpp",
+      "timeout_ms": 15000,
+      "max_candidates": 8
+    }
+  },
+  "sandbox": {
+    "tool": "/usr/bin/sandbox-exec",
+    "network_outbound_default": "deny",
+    "allowed_outbound": [
+      "loopback",
+      "exact <SAGE_HOME>/run/shell-control.sock"
+    ],
+    "negative_controls": {
+      "external_tcp": {
+        "target": "192.0.2.1:9",
+        "errno": "EPERM"
+      },
+      "dns_resolver_socket": {
+        "target": "/private/var/run/mDNSResponder",
+        "errno": "EPERM"
+      }
+    }
+  },
+  "workflow": [
+    "fresh-home onboarding false -> true -> readback",
+    "create one planned task through the local CEREBRUM browser boundary and wait for commit",
+    "register and explicitly approve one disposable local agent",
+    "commit four synthetic facts through signed MCP sage_remember calls in the agent's home domain",
+    "verify five memories carry the real nomic-embed-text 768-d semantic vector space with zero errors",
+    "require signed MCP sage_recall to report hybrid mode without semantic degradation and return the expected top fact",
+    "hot-disable the reranker, re-run recall, confirm the same candidate set changes order, re-enable, and confirm the original order returns",
+    "SIGKILL the exact verified bundled daemon PID and wait for a new PID and instance generation in ready state",
+    "verify onboarding, task, vector space, reranker preference and the same hybrid recall order survive restart",
+    "five-second initial and post-restart settle windows with continuous socket sampling"
+  ],
+  "result": {
+    "task": {
+      "memory_id": "f8ce8373-5955-4d32-a39c-763af41b555b",
+      "content": "[TASK] Offline persistence check",
+      "task_status": "planned",
+      "memory_status": "committed",
+      "persisted_after_restart": true
+    },
+    "agent_id": "d6f3f48fcc99bbba6323ef2af6abc2db970c7bb3234534bd03502bdd87c571f0",
+    "seeded_memory_ids": [
+      "14a0d490-44ff-444e-abac-f0ed1aa6f7ee",
+      "a86a9626-4698-4bbf-b879-ec3d49157b98",
+      "a8851f44-a219-4fd2-9b80-1113e8ef126a",
+      "4ae39b6c-d00e-4661-9f3d-104318989e7e"
+    ],
+    "embedded_memories": 5,
+    "recall_mode": "hybrid",
+    "semantic_degraded": false,
+    "query": "How do astronomers clean the main mirror of an observatory telescope before stargazing?",
+    "expected_top_content": "The orbital telescope primary reflector is cleaned with isopropyl alcohol before observation.",
+    "with_reranker_order": [
+      "14a0d490-44ff-444e-abac-f0ed1aa6f7ee",
+      "a86a9626-4698-4bbf-b879-ec3d49157b98",
+      "a8851f44-a219-4fd2-9b80-1113e8ef126a",
+      "4ae39b6c-d00e-4661-9f3d-104318989e7e"
+    ],
+    "without_reranker_order": [
+      "14a0d490-44ff-444e-abac-f0ed1aa6f7ee",
+      "a86a9626-4698-4bbf-b879-ec3d49157b98",
+      "4ae39b6c-d00e-4661-9f3d-104318989e7e",
+      "a8851f44-a219-4fd2-9b80-1113e8ef126a"
+    ],
+    "reranker_restored_order_after_reenable": true,
+    "same_hybrid_order_after_restart": true,
+    "supervised_restart": {
+      "shell_pid": 74494,
+      "before_pid": 74502,
+      "after_pid": 74778,
+      "before_generation": "qFPejHNs3YQhunXpGmqeGR_eew6sMDdMo0PXefWQXGI",
+      "after_generation": "fK9iyq9Gf--GWQiGscwdC72YdoxvrU6lG96odVw14Mc",
+      "after_state": "ready"
+    },
+    "initial_settle_seconds": 5,
+    "post_restart_settle_seconds": 5,
+    "socket_observations": 759,
+    "non_loopback_observations": 0,
+    "sampled_processes": [
+      "staged shell",
+      "bundled daemon",
+      "embedding llama-server",
+      "reranker llama-server"
+    ],
+    "model_log_task_entries": {
+      "embedding": 35,
+      "reranker": 22
+    },
+    "passed": true
+  },
+  "diagnostic_sha256": {
+    "preflight.json": "bac6ef19abb324fb2faaec1079c5c1cc0fada8574366b8050b0b911d1cb3a468",
+    "sandbox-negative-control.txt": "94827678304ee96f2804f3c1806b5b0819d5a99012b4e90c2b54c6985349c04e",
+    "offline-workflow.json": "2e925184c7b7f9067f6daf2c95707d043b015fba776d08ef91fa5b401ac1b4ed",
+    "offline-restart.json": "169b99519641777f902127feb8cae50ab88eb90a35caa9b3edba1cad1dfbda40",
+    "socket-samples.txt": "b17e2d65832438e93a1197bb947e26aee65ad1c0b61d4f8074cba61a53167b99",
+    "embed-model.log": "86c80b569497195c1d57bc46d43085703cef86d176fa74f0e13e3d3813456e9e",
+    "rerank-model.log": "45d06202d2a438d8164db8307944b67eb3a3b9f1c98e0b7339764d0984602a2a"
+  },
+  "limits": {
+    "signed_installed_candidate": false,
+    "native_intel_hardware": false,
+    "rendered_native_ui_exercised": false,
+    "model_weights_bundled_in_app": false,
+    "model_weights_selected_and_pinned_by_operator": true,
+    "semantic_model_embedding_exercised": true,
+    "reranker_invocation_and_order_effect_exercised": true,
+    "reranker_quality_improvement_claimed": false,
+    "representative_large_corpus": false,
+    "webkit_xpc_outside_sandbox": true,
+    "webkit_xpc_outside_socket_sampler": true,
+    "remaining_gate": "App-provisioned runtime and weight packaging, WKWebView XPC containment, signed installed candidate, and real hardware/UI acceptance remain required for v12/09 sign-off."
+  }
+}

@@ -1043,7 +1043,9 @@ func (s *Server) handlePipeSend(w http.ResponseWriter, r *http.Request) {
 		s.publishMessageWake(msg.ToAgent, msg.WakeSeq)
 	}
 
-	if s.OnEvent != nil {
+	// A retry can also originate on /v1/messages. Only the first admission
+	// represents new activity, regardless of which route returns the receipt.
+	if !idempotentReplay && s.OnEvent != nil {
 		// OnEvent feeds the dashboard Chain Activity stream, which is a single
 		// global fan-out: web.SSEBroadcaster.Subscribe takes no subscriber
 		// identity and Broadcast writes identical bytes to every attached
@@ -1095,7 +1097,7 @@ func (s *Server) writeRemotePipeTargetError(w http.ResponseWriter, err error) {
 	case errors.Is(err, federation.ErrRemotePipePeerUnsupported):
 		writeProblem(w, http.StatusNotImplemented, "Peer update required", "The receiving SAGE does not support federated pipeline delivery.")
 	case errors.Is(err, federation.ErrRemotePipeResolutionIncomplete):
-		writeProblem(w, http.StatusServiceUnavailable, "Federated agent lookup incomplete", "One or more trusted SAGE peers could not be checked. Use the exact agent@chain address or try again.")
+		writeProblem(w, http.StatusServiceUnavailable, "Federated agent lookup incomplete", "Use an agent@chain address this sender verified earlier, or run sage_find_agent when the peer is online and retry.")
 	default:
 		writeProblem(w, http.StatusBadGateway, "Federated agent lookup failed", "The target could not be verified against the active federation connection.")
 	}

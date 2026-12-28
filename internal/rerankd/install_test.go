@@ -150,6 +150,107 @@ func TestInstallEngine_ChecksumMismatchRefuses(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "nothing may be installed on mismatch")
 }
 
+func TestInstallEngineFromFile_VerifiesPinnedArchive(t *testing.T) {
+	payload := makeTarGz(t, serverBinaryName())
+	withFakeEngine(t, payload, "tar.gz")
+	archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+	require.NoError(t, os.WriteFile(archivePath, payload, 0o600))
+
+	m := New(t.TempDir())
+	var lastDone int64
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, func(done, _ int64) {
+		lastDone = done
+	}))
+	assert.Equal(t, int64(len(payload)), lastDone)
+	assert.True(t, m.EngineInstalled())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+}
+
+func TestInstallEngineFromFile_RepairsUnusableInstalledBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fixture is only executable on Unix")
+	}
+	payload := makeTarGz(t, serverBinaryName())
+	// This is a local archive test: no download server or external runtime.
+	sum := sha256.Sum256(payload)
+	previous := engineAssetFor
+	engineAssetFor = func() (engineAsset, bool) {
+		return engineAsset{name: "test.tar.gz", sha256: hex.EncodeToString(sum[:]), size: int64(len(payload)), format: "tar.gz"}, true
+	}
+	t.Cleanup(func() { engineAssetFor = previous })
+	archivePath := filepath.Join(t.TempDir(), "llama-test.tar.gz")
+	require.NoError(t, os.WriteFile(archivePath, payload, 0o600))
+
+	m := New(t.TempDir())
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	original, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(m.managedBinaryPath(), []byte("corrupt installed runtime"), 0o755))
+
+	require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+	repaired, err := os.ReadFile(m.managedBinaryPath())
+	require.NoError(t, err)
+	assert.Equal(t, original, repaired)
+
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
+		return
+	}
+	path := m.managedBinaryPath()
+	for _, fault := range []string{"wrong size but runnable", "not executable"} {
+		t.Run(fault, func(t *testing.T) {
+			if fault == "wrong size but runnable" {
+				require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n# stale\n"), 0o755))
+				require.True(t, m.managedEngineRuns(context.Background()))
+			} else {
+				require.NoError(t, os.Truncate(path, DarwinARM64ExecutableBytes))
+				require.True(t, m.OfflineEngineIntact())
+				require.NoError(t, os.Chmod(path, 0o644))
+			}
+			require.NoError(t, m.InstallEngineFromFile(context.Background(), archivePath, nil))
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, original, got)
+			require.True(t, m.managedEngineRuns(context.Background()))
+		})
+	}
+}
+
+func TestInstallEngineFromFile_RefusesWrongSizeOrChecksum(t *testing.T) {
+	payload := makeTarGz(t, serverBinaryName())
+	for _, tc := range []struct {
+		name   string
+		mutate func([]byte) []byte
+		want   string
+	}{
+		{
+			name: "wrong size",
+			mutate: func([]byte) []byte {
+				return payload[:len(payload)-1]
+			},
+			want: "size mismatch",
+		},
+		{
+			name: "wrong checksum",
+			mutate: func(in []byte) []byte {
+				out := append([]byte(nil), in...)
+				out[len(out)-1] ^= 0xff
+				return out
+			},
+			want: "checksum mismatch",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withFakeEngine(t, payload, "tar.gz")
+			archivePath := filepath.Join(t.TempDir(), PinnedEngineFilename())
+			require.NoError(t, os.WriteFile(archivePath, tc.mutate(payload), 0o600))
+			m := New(t.TempDir())
+			err := m.InstallEngineFromFile(context.Background(), archivePath, nil)
+			require.ErrorContains(t, err, tc.want)
+			assert.False(t, m.EngineInstalled())
+		})
+	}
+}
+
 func TestInstallEngine_MissingServerBinaryRefuses(t *testing.T) {
 	payload := makeTarGz(t, "some-other-tool") // archive without llama-server
 	withFakeEngine(t, payload, "tar.gz")
@@ -174,6 +275,9 @@ func TestSafeArchivePathRejectsEscapes(t *testing.T) {
 }
 
 func TestExtractZipFlat_RejectsUint64OverflowSize(t *testing.T) {
+	// Build a minimal valid zip with a single entry, then forge a ZIP64
+	// uncompressed size >= 1<<63 in the central directory to verify unsigned
+	// bounds checking rejects it instead of wrapping signed int64 negative.
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	w, err := zw.Create("llama-server")
@@ -183,12 +287,15 @@ func TestExtractZipFlat_RejectsUint64OverflowSize(t *testing.T) {
 	require.NoError(t, zw.Close())
 
 	raw := buf.Bytes()
+	// Patch the central directory header (PK\x01\x02) with ZIP64 extra field
+	// carrying uncompressed size 1<<63.
 	cdOff := bytes.Index(raw, []byte{0x50, 0x4b, 0x01, 0x02})
 	require.Greater(t, cdOff, 0)
 	eocdOff := bytes.Index(raw, []byte{0x50, 0x4b, 0x05, 0x06})
 	require.Greater(t, eocdOff, cdOff)
 
 	extra := make([]byte, 12)
+	// Header ID 0x0001 (ZIP64), data size 8, uncompressed size 1<<63.
 	extra[0], extra[1] = 0x01, 0x00
 	extra[2], extra[3] = 0x08, 0x00
 	extra[11] = 0x80
@@ -201,9 +308,11 @@ func TestExtractZipFlat_RejectsUint64OverflowSize(t *testing.T) {
 	patched = append(patched, raw[:insertAt]...)
 	patched = append(patched, extra...)
 	patched = append(patched, raw[insertAt:]...)
+	// Set uncompressed size field in CD to 0xffffffff so zip reader reads ZIP64.
 	patched[cdOff+24], patched[cdOff+25], patched[cdOff+26], patched[cdOff+27] = 0xff, 0xff, 0xff, 0xff
 	patched[cdOff+30] = byte(newExtraLen)
 	patched[cdOff+31] = byte(newExtraLen >> 8)
+	// Update EOCD central directory size.
 	newEocd := eocdOff + len(extra)
 	oldCDSize := uint32(patched[newEocd+12]) | uint32(patched[newEocd+13])<<8 | uint32(patched[newEocd+14])<<16 | uint32(patched[newEocd+15])<<24
 	newCDSize := oldCDSize + uint32(len(extra))

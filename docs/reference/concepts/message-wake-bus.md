@@ -9,7 +9,7 @@ claim, presence, or workflow evidence.
 
 ## Durable sequence
 
-The canonical `POST /v1/messages` path uses `SendLocalMessage` (`internal/store/messages.go:332-410`)
+The canonical `POST /v1/messages` path uses `SendLocalMessage` (`internal/store/messages.go:363-441`)
 to insert the pending `msg-*` row,
 caller-scoped idempotency binding, and the recipient's next
 `message_wake_state.seq` in one SQLite transaction. A fresh recipient begins at
@@ -18,8 +18,8 @@ advance the sequence. A rollback advances nothing.
 
 The deprecated `POST /v1/pipe/send` route now preserves the same wake invariant
 for exact local recipients. A request carrying `idempotency_key` uses the keyed
-`SendLocalMessage` (`internal/store/messages.go:332-410`) path. An unkeyed request uses
-`AdmitLocalMessage` (`internal/store/messages.go:411-447`), which inserts the row and allocates the
+`SendLocalMessage` (`internal/store/messages.go:363-441`) path. An unkeyed request uses
+`AdmitLocalMessage` (`internal/store/messages.go:442-478`), which inserts the row and allocates the
 sequence in one transaction without creating a replay mapping. After either
 fresh path commits, `handlePipeSend` (`api/rest/pipe_handler.go:656-1070`) publishes only the
 returned process-local non-zero generation. A keyed replay loads
@@ -188,15 +188,21 @@ command hook for Claude Code and Codex that reads the signed, lease-free
 `/v1/messages/wake-state` snapshot as the verified continuation path. The check is on by default when
 `SAGE_PROVIDER=claude-code` or `SAGE_PROVIDER=codex`; legacy installed Stop
 hooks with no provider label also default on. Set `SAGE_STOP_NUDGE=0` (or another accepted false
-spelling) to opt out (`stopNudgeEnabled`, `cmd/sage-gui/hook.go:701`).
+spelling) to opt out (`stopNudgeEnabled`, `cmd/sage-gui/hook.go:682`).
 
 When the durable cursor has advanced and unfinished work exists, the hook emits
 Codex's documented top-level `{"decision":"block","reason":"..."}` result.
 The host converts that result into one continuation prompt for the same thread, so
 the agent calls the canonical inbox operation before the turn becomes idle
-(`runHookStopCheck`, `cmd/sage-gui/hook.go:717`). The check never acquires the
+(`runHookStopCheck`, `cmd/sage-gui/hook.go:698`). The check never acquires the
 SSE lease, never sees message content or sender, refuses `SubagentStop`, blocks
 at most once per newer cursor and session, and fails open on every error.
+
+When Stop hooks overlap, only the writer that advances the session’s marker
+can request a continuation (`publishStopNudgeState`, `cmd/sage-gui/hook.go:862`).
+A hook waits up to 200 ms for another process to release the marker lock.
+If it cannot record the new cursor, it lets the turn end. The durable work
+remains available to the next inbox check.
 
 This is a turn-boundary continuation, not an out-of-band resurrection API. A
 message committed after a thread is already fully idle waits durably for

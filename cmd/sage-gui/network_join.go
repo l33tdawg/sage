@@ -371,9 +371,9 @@ func pendingJoinPath() string {
 	return filepath.Join(SageHome(), "pending-join.json")
 }
 
-// WritePendingJoin persists a decrypted bundle for apply-on-next-restart.
-// Exported so the web guest-ceremony driver can call it via a callback.
-func WritePendingJoin(bundleJSON []byte) error {
+// Check a host approval without arming the destructive startup transition.
+// The same checks run again when the operator confirms the join.
+func validatePendingJoin(bundleJSON []byte) error {
 	cfg, err := LoadConfig()
 	if err != nil {
 		return fmt.Errorf("load config before staging network join: %w", err)
@@ -393,10 +393,15 @@ func WritePendingJoin(bundleJSON []byte) error {
 	// Version-check at STAGE time so the dashboard surfaces a clear error DURING
 	// the ceremony instead of silently no-op'ing on the next restart (the
 	// startup apply also discards a mismatch, but the user would see nothing).
-	if compatibilityErr := validateNodeJoinCompatibility(b); compatibilityErr != nil {
-		return compatibilityErr
+	return validateNodeJoinCompatibility(b)
+}
+
+// WritePendingJoin atomically arms a validated join for the next restart.
+func WritePendingJoin(bundleJSON []byte) error {
+	if err := validatePendingJoin(bundleJSON); err != nil {
+		return err
 	}
-	return os.WriteFile(pendingJoinPath(), bundleJSON, 0600)
+	return safeWriteFile(pendingJoinPath(), bundleJSON, 0600)
 }
 
 // RemovePendingJoin deletes any staged join bundle (backout). Not an error if

@@ -2,17 +2,23 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/l33tdawg/sage/internal/embedding"
+	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/metrics"
+	"github.com/l33tdawg/sage/internal/store"
+	"github.com/l33tdawg/sage/web"
 )
 
 type fakeProviderCounter struct {
@@ -110,12 +116,15 @@ type fakeSemanticProvider struct {
 	dim         int
 }
 
-func (f fakeSemanticProvider) Embed(context.Context, string) ([]float32, error) { return nil, nil }
-func (f fakeSemanticProvider) Dimension() int                                   { return f.dim }
-func (f fakeSemanticProvider) Ready() bool                                      { return true }
-func (f fakeSemanticProvider) Semantic() bool                                   { return true }
-func (f fakeSemanticProvider) Name() string                                     { return f.name }
-func (f fakeSemanticProvider) Model() string                                    { return f.model }
+func (f fakeSemanticProvider) Embed(ctx context.Context, text string) ([]float32, error) {
+	return embedding.NewHashProvider(f.dim).Embed(ctx, text)
+}
+
+func (f fakeSemanticProvider) Dimension() int { return f.dim }
+func (f fakeSemanticProvider) Ready() bool    { return true }
+func (f fakeSemanticProvider) Semantic() bool { return true }
+func (f fakeSemanticProvider) Name() string   { return f.name }
+func (f fakeSemanticProvider) Model() string  { return f.model }
 
 // A foreign space that is the ACTIVE model under a different name (the active
 // model carries an "Alibaba-NLP/" org prefix the stored rows lack) must be
@@ -128,8 +137,8 @@ func TestCheckEmbeddingSpaceConsistency_ClassifiesLikelyAlias(t *testing.T) {
 
 	counter := fakeProviderCounter{counts: map[string]int{
 		"openai-compatible:Alibaba-NLP/gte-Qwen2-1.5B-instruct:1536": 1659, // active — reachable
-		"openai-compatible:gte-Qwen2-1.5B-instruct:1536":            12,    // same model, no org prefix — alias
-		"hash": 3, // genuinely different space — not an alias
+		"openai-compatible:gte-Qwen2-1.5B-instruct:1536":             12,   // same model, no org prefix — alias
+		"hash": 3,  // genuinely different space — not an alias
 		"":     35, // repair queue — excluded
 	}}
 	checkEmbeddingSpaceConsistency(context.Background(), counter, active, h, zerolog.Nop())
@@ -144,4 +153,101 @@ func TestCheckEmbeddingSpaceConsistency_ClassifiesLikelyAlias(t *testing.T) {
 	assert.EqualValues(t, 12, aliases["openai-compatible:gte-Qwen2-1.5B-instruct:1536"])
 	_, hashAliased := aliases["hash"]
 	assert.False(t, hashAliased, "a genuinely different space is not an alias")
+}
+
+// Fail only after the actual SQLite repair has changed the provider stamp.
+// This is independent of how many times the job counted rows before starting.
+type embeddingRecountStore struct {
+	*store.SQLiteStore
+	failOnceFor string
+	countsRead  int
+}
+
+func (s *embeddingRecountStore) CountMemoriesByProvider(ctx context.Context) (map[string]int, error) {
+	s.countsRead++
+	counts, err := s.SQLiteStore.CountMemoriesByProvider(ctx)
+	if err == nil && s.failOnceFor != "" && counts[s.failOnceFor] > 0 {
+		s.failOnceFor = ""
+		return nil, assert.AnError
+	}
+	return counts, err
+}
+
+func TestEmbeddingSpaceReadinessAfterAutomaticRepair(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		failCount bool
+		outage    bool
+	}{
+		{name: "repair clears the boot mismatch"},
+		{name: "failed recount waits for a no-work retry", failCount: true},
+		{name: "repair cannot clear a semantic outage", outage: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db, err := store.NewSQLiteStore(ctx, filepath.Join(t.TempDir(), "memories.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+			const content = "An observation written before the provider changed"
+			digest := sha256.Sum256([]byte(content))
+			old := embedding.NewHashProvider(768)
+			vector, err := old.Embed(ctx, content)
+			require.NoError(t, err)
+			require.NoError(t, db.InsertMemory(ctx, &memory.MemoryRecord{
+				MemoryID: "old-space", SubmittingAgent: "agent", DomainTag: "test",
+				MemoryType: memory.TypeObservation, Status: memory.StatusCommitted, CreatedAt: time.Now().UTC(),
+				Content: content, ContentHash: digest[:], Embedding: vector, EmbeddingProvider: embedding.SpaceID(old),
+			}))
+
+			active := fakeSemanticProvider{name: "ollama", model: "bge-m3", dim: 3}
+			target := embedding.SpaceID(active)
+			s := &embeddingRecountStore{SQLiteStore: db}
+			if tc.failCount {
+				s.failOnceFor = target
+			}
+			health := metrics.NewHealthChecker()
+			checkEmbeddingSpaceConsistency(ctx, s, active, health, zerolog.Nop())
+			dashboard := web.NewDashboardHandler(s, "test")
+			dashboard.SetEmbedder(active)
+			dashboard.RunBackground = func(fn func(context.Context)) { fn(ctx) }
+			bindEmbeddingSpaceHealth(dashboard, active, health)
+
+			const strict = "/ready?strict=1"
+			code, before := readyBody(t, health, strict)
+			require.Equal(t, http.StatusServiceUnavailable, code)
+			require.Equal(t, map[string]any{"hash": float64(1)}, before["embedding_space"].(map[string]any)["foreign_spaces"])
+
+			if tc.outage {
+				health.SetEmbedderHealth(metrics.EmbedderStatus{Semantic: true, OK: false, Provider: active.Name()})
+			}
+			started, err := dashboard.StartEmbeddingRepairIfNeeded(ctx)
+			require.NoError(t, err)
+			require.True(t, started)
+			counts, err := db.CountMemoriesByProvider(ctx)
+			require.NoError(t, err)
+			require.Equal(t, map[string]int{target: 1}, counts)
+			if tc.failCount {
+				require.Empty(t, s.failOnceFor, "expected a recount after the repair")
+				staleCode, stale := readyBody(t, health, strict)
+				require.Equal(t, http.StatusServiceUnavailable, staleCode)
+				require.Equal(t, before["embedding_space"], stale["embedding_space"])
+				started, err = dashboard.StartEmbeddingRepairIfNeeded(ctx)
+				require.NoError(t, err)
+				require.False(t, started, "the repaired row needs no second embedding")
+			}
+
+			reads := s.countsRead
+			code, after := readyBody(t, health, strict)
+			require.Equal(t, reads, s.countsRead, "readiness must not recount SQLite rows")
+			require.Equal(t, map[string]any{"checked": true, "ok": true, "active_space": target}, after["embedding_space"])
+			if tc.outage {
+				require.Equal(t, http.StatusServiceUnavailable, code)
+				require.Equal(t, "degraded", after["status"])
+				require.Equal(t, false, after["embedder"].(map[string]any)["ok"])
+			} else {
+				require.Equal(t, http.StatusOK, code)
+				require.Equal(t, "ready", after["status"])
+			}
+		})
+	}
 }

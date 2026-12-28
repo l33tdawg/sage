@@ -1,0 +1,198 @@
+{
+  "recorded_on": "2026-12-15",
+  "source_commit": "2848269ba5b8c90abbb2e34508e59efcf2f907da",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os": "macOS 27.2.1 (26B131)",
+    "architecture": "arm64"
+  },
+  "artifact": {
+    "kind": "disposable unsigned instrumented recovery build",
+    "bundle_identifier": "com.sage.recovery.profile",
+    "url_scheme": "sage-recovery-profile",
+    "shell_sha256": "d83ee07942583afa686cf9475486f546ad7cbff8fd3e01324e5f61fe6d887769",
+    "daemon_sha256": "9471c2eed682f1b283c7c9f5680495a3ab2a708db2efae7506a5ffcbe369a8b2",
+    "instrumentation": {
+      "profile_script_sha256": "52069c81b37ff5de844cb9d388fc4a01f36d76cfa184bc29a2fd6c456967ba3a",
+      "runner_script_sha256": "411cdd2ecaf7963b3d29983ace213c411534b7efa6d99a2491914c4f285991ec"
+    }
+  },
+  "runs": [
+    {
+      "scenario": "automatic",
+      "startingMs": 732,
+      "explorerMs": 1232,
+      "interruptions": [
+        {
+          "state": "retrying",
+          "lossToHelpMs": 321,
+          "lossToExplorerMs": 2623
+        }
+      ],
+      "launches": 2
+    },
+    {
+      "scenario": "stop",
+      "startingMs": 317,
+      "explorerMs": 551,
+      "interruptions": [
+        {
+          "state": "unavailable",
+          "lossToHelpMs": 321
+        }
+      ],
+      "launches": 1
+    },
+    {
+      "scenario": "exhaust",
+      "startingMs": 304,
+      "explorerMs": 556,
+      "interruptions": [
+        {
+          "state": "retrying",
+          "lossToHelpMs": 340,
+          "lossToExplorerMs": 2657
+        },
+        {
+          "state": "retrying",
+          "lossToHelpMs": 96,
+          "lossToExplorerMs": 4464
+        },
+        {
+          "state": "retrying",
+          "lossToHelpMs": 121,
+          "lossToExplorerMs": 8523
+        },
+        {
+          "state": "exhausted",
+          "lossToHelpMs": 116
+        }
+      ],
+      "launches": 4
+    },
+    {
+      "scenario": "handoff",
+      "startingMs": 316,
+      "explorerMs": 558,
+      "interruptions": [
+        {
+          "state": "retrying",
+          "lossToHelpMs": 324,
+          "lossToExplorerMs": 609
+        }
+      ],
+      "launches": 1
+    },
+    {
+      "scenario": "coordinated",
+      "startingMs": 369,
+      "explorerMs": 804,
+      "settingsReturnedMs": 651,
+      "interruptions": [
+        {
+          "state": "retrying",
+          "lossToHelpMs": 97,
+          "lossToExplorerMs": 2432
+        }
+      ],
+      "launches": 2
+    },
+    {
+      "scenario": "dock-first",
+      "startingMs": 304,
+      "explorerMs": 550,
+      "interruptions": [
+        {
+          "state": "unavailable",
+          "lossToHelpMs": 327,
+          "startToExplorerMs": 528
+        }
+      ],
+      "dockLaunches": 2,
+      "launches": 0
+    },
+    {
+      "scenario": "shell-first",
+      "startingMs": 322,
+      "explorerMs": 814,
+      "interruptions": [],
+      "dockLaunches": 0,
+      "launches": 1
+    },
+    {
+      "scenario": "stale-control",
+      "startingMs": 439,
+      "explorerMs": 832,
+      "interruptions": [],
+      "launches": 1
+    },
+    {
+      "scenario": "interrupted-startup",
+      "startingMs": 321,
+      "interruptions": [
+        {
+          "state": "failed",
+          "lossToHelpMs": 67
+        }
+      ],
+      "launches": 1
+    },
+    {
+      "scenario": "version-skew",
+      "startingMs": 300,
+      "interruptions": [
+        {
+          "state": "version-mismatch",
+          "startToMismatchMs": 366
+        }
+      ],
+      "launches": 0
+    },
+    {
+      "scenario": "incompatible",
+      "startingMs": 300,
+      "interruptions": [
+        {
+          "state": "incompatible",
+          "startToHelpMs": 367
+        }
+      ],
+      "launches": 0
+    },
+    {
+      "scenario": "locked",
+      "startingMs": 297,
+      "interruptions": [
+        {
+          "state": "locked",
+          "startToHelpMs": 379
+        }
+      ],
+      "launches": 0
+    },
+    {
+      "scenario": "draining",
+      "startingMs": 341,
+      "interruptions": [
+        {
+          "state": "draining",
+          "startToHelpMs": 392
+        }
+      ],
+      "launches": 0
+    },
+    {
+      "scenario": "dashboard-delayed",
+      "startingMs": 309,
+      "interruptions": [
+        {
+          "state": "dashboard-delayed",
+          "startToHelpMs": 10525
+        }
+      ],
+      "launches": 0
+    }
+  ]
+}

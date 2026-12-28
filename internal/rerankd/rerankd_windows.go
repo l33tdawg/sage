@@ -25,10 +25,10 @@ func killSidecar(pid int) {
 // pidIsLlamaServer reports whether pid is still our llama-server process, so an
 // adopted-sidecar Stop can't kill a recycled, unrelated pid. tasklist prints the
 // image name for the given pid; we match it against the platform binary name.
-func pidIsLlamaServer(pid int) bool {
+func pidIsLlamaServer(pid int) (bool, error) {
 	out, err := exec.Command("tasklist", "/FI", "PID eq "+strconv.Itoa(pid), "/FO", "CSV", "/NH").Output()
 	if err != nil {
-		return false
+		return false, err
 	}
-	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(serverBinaryName()))
+	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(serverBinaryName())), nil
 }

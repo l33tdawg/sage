@@ -1,7 +1,7 @@
-use std::{env::current_dir, ptr::null_mut};
+use std::{path::PathBuf, ptr::null};
 
 use objc2::{rc::Retained, runtime::ProtocolObject, DeclaredClass};
-use objc2_foundation::{NSData, NSError, NSString, NSURLResponse, NSURL};
+use objc2_foundation::{NSHTTPURLResponse, NSData, NSError, NSString, NSURLResponse, NSURL};
 use objc2_web_kit::{WKDownload, WKNavigationAction, WKNavigationResponse};
 
 #[cfg(target_os = "ios")]
@@ -43,80 +43,62 @@ pub(crate) fn navigation_download_response(
   }
 }
 
+// SAGE shell: the only supported attachment is a sealed dashboard backup.
+// An HTTP error or redirected response must never be offered as a backup.
+pub(crate) fn backup_response(response: &NSURLResponse) -> bool {
+  let Some(http) = response.downcast_ref::<NSHTTPURLResponse>() else { return false };
+  http.statusCode() == 200
+    && http.MIMEType().is_some_and(|v| v.to_string() == "application/x-ndjson")
+    && http.valueForHTTPHeaderField(&NSString::from_str("Content-Disposition"))
+      .is_some_and(|v| v.to_string().split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment")))
+}
+
+fn original_url(download: &WKDownload) -> Option<String> {
+  unsafe { Some(download.originalRequest()?.URL()?.absoluteString()?.to_string()) }
+}
+
 pub(crate) fn download_policy(
   this: &WryDownloadDelegate,
   download: &WKDownload,
-  _response: &NSURLResponse,
-  suggested_filename: &NSString,
+  response: &NSURLResponse,
+  _suggested_filename: &NSString,
   completion_handler: &block2::Block<dyn Fn(*const NSURL)>,
 ) {
-  unsafe {
-    let request = download.originalRequest().unwrap();
-    let url = request.URL().unwrap().absoluteString().unwrap();
-    let suggested_filename = suggested_filename.to_string();
-    let mut download_destination =
-      dirs::download_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
-
-    download_destination.push(&suggested_filename);
-
-    let (suggested_filename, ext) = suggested_filename
-      .split_once('.')
-      .map(|(base, ext)| (base, format!(".{ext}")))
-      .unwrap_or((&suggested_filename, "".to_string()));
-
-    // WebView2 does not overwrite files but appends numbers
-    let mut counter = 1;
-    while download_destination.exists() {
-      download_destination.set_file_name(format!("{suggested_filename} ({counter}){ext}"));
-      counter += 1;
+  let destination = (|| {
+    let url = original_url(download)?;
+    if !backup_response(response) || response.URL()?.absoluteString()?.to_string() != url {
+      return None;
     }
-
-    let started_fn = &this.ivars().started;
-    if let Some(started_fn) = started_fn {
-      let mut started_fn = started_fn.borrow_mut();
-      match started_fn(url.to_string(), &mut download_destination) {
-        true => {
-          let path = NSString::from_str(&download_destination.display().to_string());
-          let ns_url = NSURL::fileURLWithPath_isDirectory(&path, false);
-          (*completion_handler).call((Retained::as_ptr(&ns_url),))
-        }
-        false => (*completion_handler).call((null_mut(),)),
-      };
-    } else {
-      #[cfg(feature = "tracing")]
-      tracing::warn!("WebView instance is dropped! This navigation handler shouldn't be called.");
-      (*completion_handler).call((null_mut(),));
+    // A save panel can run the event loop again before this callback returns.
+    let mut started = this.ivars().started.as_ref()?.try_borrow_mut().ok()?;
+    let mut path = PathBuf::new();
+    if !started(url, &mut path) || !path.is_absolute() {
+      return None;
     }
+    NSURL::from_file_path(path)
+  })();
+  if destination.is_none() {
+    // WebKit can send didFail after a nil destination. A deliberate cancel
+    // must not generate the same alert as a failed write.
+    unsafe { download.setDelegate(None) };
   }
+  let ptr = destination.as_ref().map_or(null(), Retained::as_ptr);
+  completion_handler.call((ptr,));
 }
 
 pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
-  unsafe {
-    let original_request = download.originalRequest().unwrap();
-    let url = original_request.URL().unwrap().absoluteString().unwrap();
-    if let Some(completed_fn) = this.ivars().completed.clone() {
-      completed_fn(url.to_string(), None, true);
-    }
+  if let (Some(url), Some(callback)) = (original_url(download), this.ivars().completed.clone()) {
+    callback(url, None, true);
   }
 }
 
 pub(crate) fn download_did_fail(
   this: &WryDownloadDelegate,
   download: &WKDownload,
-  error: &NSError,
-  _resume_data: &NSData,
+  _error: &NSError,
+  _resume_data: Option<&NSData>,
 ) {
-  unsafe {
-    #[cfg(debug_assertions)]
-    {
-      let description = error.localizedDescription().to_string();
-      eprintln!("Download failed with error: {description}");
-    }
-
-    let original_request = download.originalRequest().unwrap();
-    let url = original_request.URL().unwrap().absoluteString().unwrap();
-    if let Some(completed_fn) = this.ivars().completed.clone() {
-      completed_fn(url.to_string(), None, false);
-    }
+  if let (Some(url), Some(callback)) = (original_url(download), this.ivars().completed.clone()) {
+    callback(url, None, false);
   }
 }

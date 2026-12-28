@@ -353,10 +353,11 @@ func (s *SQLiteStore) migrateSyncTables(ctx context.Context) {
 	// Existing admitted rows predate the immutable metadata columns above.
 	// Backfill from the locally committed copy instead of accepting the column
 	// defaults (notably classification=0, which would relabel confidential
-	// retained copies as PUBLIC in recall provenance).
+	// retained copies as PUBLIC in recall provenance). Never replace an admitted
+	// hash or wire type: a task is intentionally stored locally as a fact.
 	_, _ = s.writeExecContext(ctx, `
 		UPDATE sync_origin
-		   SET content_hash = COALESCE((
+		   SET content_hash = COALESCE(NULLIF(content_hash, ''), (
 		           SELECT lower(hex(m.content_hash)) FROM memories m
 		            WHERE m.memory_id = sync_origin.local_memory_id
 		       ), content_hash),
@@ -364,7 +365,7 @@ func (s *SQLiteStore) migrateSyncTables(ctx context.Context) {
 		           SELECT m.classification FROM memories m
 		            WHERE m.memory_id = sync_origin.local_memory_id
 		       ), classification),
-		       memory_type = COALESCE((
+		       memory_type = COALESCE(NULLIF(memory_type, ''), (
 		           SELECT m.memory_type FROM memories m
 		            WHERE m.memory_id = sync_origin.local_memory_id
 		       ), memory_type)
@@ -485,7 +486,18 @@ func (s *SQLiteStore) GetFederationConnectionEvent(ctx context.Context, remoteCh
 	return event, nil
 }
 
+// ActivatePrivateSyncControl installs a hidden directory before a new JOIN or
+// introduction becomes visible. Retrying an active epoch preserves operator edits.
+func (s *SQLiteStore) ActivatePrivateSyncControl(ctx context.Context, remoteChainID, epoch string) error {
+	return s.activateSyncControl(ctx, remoteChainID, epoch, true)
+}
+
+// ActivateSyncControl retains the original unconfigured directory for legacy bindings.
 func (s *SQLiteStore) ActivateSyncControl(ctx context.Context, remoteChainID, epoch string) error {
+	return s.activateSyncControl(ctx, remoteChainID, epoch, false)
+}
+
+func (s *SQLiteStore) activateSyncControl(ctx context.Context, remoteChainID, epoch string, private bool) error {
 	unlock := s.LockSyncPolicyWrite()
 	defer unlock()
 	return s.RunInTx(ctx, func(txStore OffchainStore) error {
@@ -497,6 +509,24 @@ func (s *SQLiteStore) ActivateSyncControl(ctx context.Context, remoteChainID, ep
 		}
 		if state == "active" {
 			return nil
+		}
+		if private {
+			if _, err := tx.writeExecContext(ctx, `DELETE FROM federated_agent_exposure_agent WHERE remote_chain_id=?`, remoteChainID); err != nil {
+				return err
+			}
+			result, err := tx.writeExecContext(ctx, `INSERT INTO federated_agent_exposure
+				(remote_chain_id, peer_agent_id, policy_epoch, remote_ca_pin, mode, revision)
+				SELECT remote_chain_id, peer_agent_id, policy_epoch, remote_ca_pin, 'none', 1
+				FROM sync_control WHERE remote_chain_id=? AND policy_epoch=? AND peer_agent_id<>'' AND remote_ca_pin<>''
+				ON CONFLICT(remote_chain_id) DO UPDATE SET peer_agent_id=excluded.peer_agent_id,
+					policy_epoch=excluded.policy_epoch, remote_ca_pin=excluded.remote_ca_pin,
+					mode='none', revision=revision+1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, remoteChainID, epoch)
+			if err != nil {
+				return fmt.Errorf("initialize private directory: %w", err)
+			}
+			if n, err := result.RowsAffected(); err != nil || n != 1 {
+				return fmt.Errorf("private directory requires a bound peer")
+			}
 		}
 		if _, err := tx.writeExecContext(ctx, `DELETE FROM sync_domains WHERE remote_chain_id=?`, remoteChainID); err != nil {
 			return err
@@ -1666,7 +1696,7 @@ func (s *SQLiteStore) IsSyncedCopy(ctx context.Context, localMemoryID string) (b
 	}
 	var n int
 	err := s.conn.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM sync_origin WHERE local_memory_id = ?) +
+		(SELECT COUNT(*) FROM sync_origin WHERE local_memory_id <> '' AND local_memory_id = ?) +
 		(SELECT COUNT(*) FROM sync_origin_pending WHERE local_memory_id = ?)`, localMemoryID, localMemoryID).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("check synced copy: %w", err)

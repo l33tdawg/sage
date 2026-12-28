@@ -1,0 +1,61 @@
+{
+  "schema": "dev.sage.v12.macos-shell-hardening-ci/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "6501b4984f2d50cd14b0e305f18948f4da6eb790",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49943670479,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49943670479",
+    "event": "workflow_dispatch",
+    "head_sha": "6501b4984f2d50cd14b0e305f18948f4da6eb790",
+    "attempt": 1,
+    "created_at": "2026-12-17T00:41:23Z",
+    "completed_at": "2026-12-17T01:00:34Z",
+    "final_status": "success",
+    "final_jobs_successful": 4,
+    "final_jobs_total": 4
+  },
+  "hardening": {
+    "etxtbsy_fixture_lock": {
+      "commit": "eca87ebb3f2ca549b62fc95be4ef2a9d8224a5eb",
+      "observed_before": "In run 49929202593 attempt 1, the Linux Rust suite failed selected_offline_pack_folder_is_passed_to_bundled_daemon with Text file busy (os error 26) after a sibling cargo test thread forked while the fake daemon script was being written and briefly inherited its write descriptor.",
+      "change": "A shared test-only mutex serializes executable fixture writes and test process launches across the shell main and restart test modules, so no sibling fork can hold a fixture write descriptor while it is executed.",
+      "local_verification": [
+        "cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml: 45 passed",
+        "20/20 repeated parallel cargo test runs passed",
+        "cargo clippy --locked --manifest-path desktop/sage-shell/Cargo.toml --all-targets -- -D warnings: passed"
+      ]
+    },
+    "macho_minimum_macos_floor": {
+      "commit": "6501b4984f2d50cd14b0e305f18948f4da6eb790",
+      "change": "scripts/verify-native-shell-bundle.sh now parses each thin executable's Mach-O LC_BUILD_VERSION or LC_VERSION_MIN_MACOSX load command for v12 bundles. It requires LSMinimumSystemVersion and the minimum version declared by sage-shell, sage-gui, and sage-update-helper to be exactly 26.0. The production packager runs this verifier before signing.",
+      "regression_tests": [
+        "scripts/verify-native-shell-bundle.test.sh rejects 25.0 and 27.0 declarations independently on sage-shell, sage-gui, and sage-update-helper",
+        "scripts/package-native-shell-macos-production.test.sh rejects a shell below the macOS 26 floor before signing",
+        "The tightened verifier accepted the actual signed-only arm64 staging app and DMG from 53318dab, whose shell, daemon, helper, and Info.plist all report 26.0"
+      ]
+    }
+  },
+  "local_verification": {
+    "native_shell_quality": "scripts/native-shell-quality.sh passed on 6501b498, including 45 Rust tests, Clippy with warnings denied, release build, Go/Python/Node suites, package verifiers, offline-pack checks, and assembly/LaunchServices diagnostics",
+    "node_contract_suites": "60/60 passed in scripts/release-workflow.test.mjs and scripts/native-shell-production.test.mjs"
+  },
+  "native_ci": {
+    "gate_definition": "passed",
+    "macos_arm64": {
+      "runner": "macos-15",
+      "result": "passed",
+      "completed_at": "2026-12-17T01:00:33Z",
+      "recovery_matrix_scenarios": 16,
+      "following_steps": [
+        "installed macOS package lifecycle smoke",
+        "macOS offline startup smoke",
+        "in-process macOS shell performance budgets",
+        "production Tauri overlay build and bundle verification"
+      ]
+    },
+    "linux": "passed",
+    "windows": "passed"
+  },
+  "limits": "This verifies hosted Linux, Windows, and arm64 macOS compile/contract coverage plus the disposable arm64 macOS recovery, offline, performance, and production-overlay steps on 6501b498. The checked-in preview build exercised at runtime remains the 11.26.5 shell, while the v12 production overlay is built and verified rather than launched. The signed-only staging rehearsal came from 53318dab and remains unnotarized; this does not qualify a Gatekeeper-installed notarized v12 candidate, human VoiceOver/keyboard acceptance, an exact macOS 26.0 installation run, or the ordered three-host production rollout."
+}

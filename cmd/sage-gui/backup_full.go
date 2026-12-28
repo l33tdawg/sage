@@ -96,6 +96,10 @@ func extractFullBackupFlag(args []string) ([]string, bool, error) {
 // vault key) plus the data directory (badger, cometbft, sqlite) when it lives
 // outside SAGE_HOME.
 func runBackupFull(args []string) error {
+	return runBackupFullWithWriter(args, writeBackupArchive)
+}
+
+func runBackupFullWithWriter(args []string, writeArchive func(string, []string, backupManifest) (os.FileInfo, int, error)) error {
 	fs := flag.NewFlagSet("backup --full", flag.ContinueOnError)
 	out := fs.String("out", "", "archive path to write (default: <SAGE_HOME>/backups/sage-full-<timestamp>.tar.gz)")
 	force := fs.Bool("force", false, "archive even if the node appears to be running (produces a TORN, unrestorable copy — do not use)")
@@ -106,24 +110,28 @@ func runBackupFull(args []string) error {
 		return err
 	}
 
-	cfg, err := LoadConfig()
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
 	home := SageHome()
-	dataDir := cfg.DataDir
-
-	if probeErr := requireStoppedNode(home); probeErr != nil {
+	// A one-time liveness probe lets a second launcher reopen the stores
+	// mid-copy. Keep serve excluded from config read through verification.
+	lock, lockErr := lockStoppedNode(home)
+	if lockErr != nil {
 		if !*force {
 			return fmt.Errorf("%w\n\n"+
 				"A complete backup requires a stopped node: archiving a live Badger LSM tree\n"+
 				"captures a torn state that will not restore. Stop SAGE and run this again.\n"+
-				"(--force overrides this and produces a backup you should not rely on.)", probeErr)
+				"(--force overrides this and produces a backup you should not rely on.)", lockErr)
 		}
-		fmt.Fprintf(os.Stderr, "WARNING: %v\n", probeErr)
+		fmt.Fprintf(os.Stderr, "WARNING: %v\n", lockErr)
 		fmt.Fprintln(os.Stderr, "WARNING: --force given; this archive may be torn and unrestorable.")
+	} else {
+		defer func() { _ = lock.Close() }()
 	}
 
+	cfg, err := LoadConfig()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	dataDir := cfg.DataDir
 	height, appVersion := readNodeMetadata(filepath.Join(dataDir, "badger"))
 
 	roots, nested, err := backupRoots(home, dataDir)
@@ -158,8 +166,24 @@ func runBackupFull(args []string) error {
 		// documented Docker invocation does exactly this).
 		return fmt.Errorf("create directory for %s: %w", archivePath, mkErr)
 	}
-	if _, statErr := os.Stat(archivePath); statErr == nil {
-		return fmt.Errorf("refusing to overwrite existing archive %s", archivePath)
+	database, err := resolveRoot(filepath.Join(dataDir, "badger"))
+	if err != nil {
+		return fmt.Errorf("resolve database: %w", err)
+	}
+	outputDir, err := resolveRoot(filepath.Dir(archivePath))
+	if err != nil {
+		return fmt.Errorf("resolve backup directory: %w", err)
+	}
+	if pathWithin(outputDir, database) {
+		return errors.New("choose a backup destination outside the node's badger database")
+	}
+	sidecar := archivePath + ".manifest.json"
+	for _, path := range []string{archivePath, sidecar} {
+		if _, statErr := os.Lstat(path); statErr == nil {
+			return fmt.Errorf("refusing to overwrite existing backup file %s", path)
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("check backup destination: %w", statErr)
+		}
 	}
 
 	manifest := backupManifest{
@@ -185,14 +209,13 @@ func runBackupFull(args []string) error {
 		fmt.Printf("  app version: app-v%d\n", appVersion)
 	}
 
-	written, torn, err := writeBackupArchive(archivePath, roots, manifest)
+	written, torn, err := writeArchive(archivePath, roots, manifest)
 	if err != nil {
-		// Never leave a half-written archive that looks like a good backup.
-		_ = os.Remove(archivePath)
+		// Only the successful exclusive creator may remove a partial file.
 		return err
 	}
 	if torn > 0 && !*force {
-		_ = os.Remove(archivePath)
+		removeBackupOutput(archivePath, written)
 		return fmt.Errorf("%d file(s) changed size while being archived — the node is almost "+
 			"certainly still running and this archive would not restore. Stop SAGE and retry "+
 			"(--force accepts a torn archive)", torn)
@@ -200,49 +223,67 @@ func runBackupFull(args []string) error {
 
 	// A "complete" backup with no consensus database in it is the single most
 	// dangerous outcome here: it looks like insurance and restores nothing.
-	if err := verifyArchiveHasConsensusState(archivePath); err != nil {
+	var databasePath string
+	for i, root := range roots {
+		if pathWithin(database, root) {
+			rel, err := filepath.Rel(root, database)
+			if err != nil {
+				return fmt.Errorf("locate database in archive: %w", err)
+			}
+			databasePath = filepath.ToSlash(filepath.Join(fmt.Sprintf("root%d", i), rel))
+			break
+		}
+	}
+	if err := verifyArchiveHasConsensusState(archivePath, databasePath); err != nil {
 		if !*force {
-			_ = os.Remove(archivePath)
+			removeBackupOutput(archivePath, written)
 			return fmt.Errorf("%w\n\nRefusing to report a complete backup that contains no "+
 				"consensus state. Check that data_dir (%s) is correct", err, dataDir)
 		}
 		fmt.Fprintf(os.Stderr, "WARNING: %v\n", err)
 	}
 
-	sidecar := archivePath + ".manifest.json"
-	payload, _ := json.MarshalIndent(manifest, "", "  ")
-	if writeErr := os.WriteFile(sidecar, payload, 0600); writeErr != nil {
-		fmt.Fprintf(os.Stderr, "warning: could not write manifest sidecar: %v\n", writeErr)
+	if current, err := os.Lstat(archivePath); err != nil || !os.SameFile(written, current) {
+		return errors.New("backup destination changed during the save; check the destination and try again")
 	}
-
-	fmt.Printf("\nBackup written: %s (%s)\n", archivePath, humanBytes(written))
-	fmt.Printf("Manifest      : %s\n", sidecar)
+	fmt.Printf("\nBackup written: %s (%s)\n", archivePath, humanBytes(written.Size()))
+	if writeErr := writeBackupSidecar(sidecar, manifest); writeErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: use the manifest inside the archive; could not save a separate copy: %v\n", writeErr)
+	} else {
+		fmt.Printf("Manifest      : %s\n", sidecar)
+	}
 	fmt.Println("\nThis archive is UNENCRYPTED and contains agent keys, the vault key, TLS keys,")
 	fmt.Println("and MCP tokens. Treat it as a secret: keep it on an encrypted volume.")
 	fmt.Printf("\nRestore with: sage-gui restore --from %s --force\n", archivePath)
 	return nil
 }
 
-// requireStoppedNode reports an error when a SAGE node currently owns the
-// instance lock. This is the authoritative, cross-platform liveness signal: the
-// serve process holds it exclusively for its whole lifetime.
-func requireStoppedNode(sageHome string) error {
+// The caller owns the same exclusive lock that serve holds for its lifetime.
+func lockStoppedNode(sageHome string) (*instanceLock, error) {
 	lock, err := acquireInstanceLock(sageHome)
 	if err != nil {
 		if errors.Is(err, errInstanceLockHeld) {
-			return fmt.Errorf("SAGE is running (it owns %s)",
+			return nil, fmt.Errorf("SAGE is running (it owns %s)",
 				filepath.Join(sageHome, "sage.instance.lock"))
 		}
 		// Could not evaluate the lock at all (permissions, unwritable home).
 		// Fail closed rather than assume the node is stopped.
-		return fmt.Errorf("cannot determine whether SAGE is running: %w", err)
+		return nil, fmt.Errorf("cannot determine whether SAGE is running: %w", err)
 	}
-	// Release immediately: this process is not the node.
+	return lock, nil
+}
+
+// requireStoppedNode is a point-in-time probe, not an exclusion guarantee.
+func requireStoppedNode(sageHome string) error {
+	lock, err := lockStoppedNode(sageHome)
+	if err != nil {
+		return err
+	}
 	_ = lock.Close()
 	return nil
 }
 
-// readNodeMetadata best-effort reads the height and highest applied app version
+// readNodeMetadata best-effort reads the height and active app version
 // for the manifest. It must never block a backup: Badger refuses read-only opens
 // on Windows entirely, and an unclean shutdown needs a replay this command will
 // not perform. Zero values simply mean "unknown".
@@ -259,7 +300,26 @@ func readNodeMetadata(badgerPath string) (height int64, appVersion uint64) {
 	if state, stateErr := sageabci.LoadState(bs); stateErr == nil && state != nil {
 		height = state.Height
 	}
+	// A chain born at a version has no applied upgrade for that version.
+	// Use its validated origin as a floor, preserving any later upgrades.
 	appVersion = highestAppliedVersion(bs, sageabci.MaxCompiledAppVersion())
+	fresh, err := bs.GetFreshGenesisActivation()
+	if err != nil {
+		return height, 0
+	}
+	if fresh != nil {
+		if bs.ValidateFreshGenesisLineage() != nil {
+			return height, 0
+		}
+		appVersion = max(appVersion, fresh.AppVersion)
+	} else if legacy, err := bs.GetAppV23GenesisActivation(); err != nil {
+		return height, 0
+	} else if legacy != nil {
+		if bs.ValidateAppV23GenesisLineage() != nil {
+			return height, 0
+		}
+		appVersion = max(appVersion, 23)
+	}
 	return height, appVersion
 }
 
@@ -304,74 +364,111 @@ func resolveRoot(path string) (string, error) {
 	return abs, nil
 }
 
+// Both paths are created exclusively. Never clean up a different file that
+// took the same name, including after the user selected it in the Mac picker.
+func finishBackupOutput(f *os.File, result *error) {
+	info, statErr := f.Stat()
+	if closeErr := f.Close(); closeErr != nil && *result == nil {
+		*result = fmt.Errorf("close backup file: %w", closeErr)
+	}
+	if *result != nil && statErr == nil {
+		removeBackupOutput(f.Name(), info)
+	}
+}
+
+func removeBackupOutput(path string, created os.FileInfo) {
+	if current, err := os.Lstat(path); err == nil && os.SameFile(created, current) {
+		_ = os.Remove(path)
+	}
+}
+
+func writeBackupSidecar(path string, manifest backupManifest) (err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer finishBackupOutput(f, &err)
+	encoder := json.NewEncoder(f)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(manifest)
+}
+
 // writeBackupArchive streams roots into a tar.gz. Entries are stored under a
 // per-root prefix so restore can place each tree back where it belongs. The
 // backups directory itself is skipped: archiving prior archives balloons the
 // output and serves no recovery purpose. torn counts files whose size changed
 // mid-read — the most reliable evidence the node was not actually stopped.
-func writeBackupArchive(archivePath string, roots []string, manifest backupManifest) (int64, int, error) {
-	torn := 0
+func writeBackupArchive(archivePath string, roots []string, manifest backupManifest) (info os.FileInfo, torn int, err error) {
 	f, openErr := os.OpenFile(archivePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if openErr != nil {
-		return 0, 0, fmt.Errorf("create archive: %w", openErr)
+		return nil, 0, fmt.Errorf("create archive: %w", openErr)
 	}
-	defer func() { _ = f.Close() }()
+	defer finishBackupOutput(f, &err)
 
+	// The picker can save anywhere under a source root, including via a
+	// symlinked directory. Never restore an unfinished copy of this archive.
+	output, statErr := f.Stat()
+	if statErr != nil {
+		return nil, 0, fmt.Errorf("identify archive: %w", statErr)
+	}
 	gz := gzip.NewWriter(f)
 	tw := tar.NewWriter(gz)
 
 	payload, marshalErr := json.MarshalIndent(manifest, "", "  ")
 	if marshalErr != nil {
-		return 0, 0, fmt.Errorf("encode manifest: %w", marshalErr)
+		return nil, 0, fmt.Errorf("encode manifest: %w", marshalErr)
 	}
 	if err := tw.WriteHeader(&tar.Header{
 		Name: backupManifestName, Mode: 0600,
 		Size: int64(len(payload)), ModTime: manifest.CreatedAt, Typeflag: tar.TypeReg,
 	}); err != nil {
-		return 0, 0, fmt.Errorf("write manifest header: %w", err)
+		return nil, 0, fmt.Errorf("write manifest header: %w", err)
 	}
 	if _, err := tw.Write(payload); err != nil {
-		return 0, 0, fmt.Errorf("write manifest: %w", err)
+		return nil, 0, fmt.Errorf("write manifest: %w", err)
 	}
 
 	for i, root := range roots {
 		prefix := fmt.Sprintf("root%d", i)
-		n, treeErr := archiveTree(tw, root, prefix, filepath.Join(root, "backups"))
+		n, treeErr := archiveTree(tw, root, prefix, filepath.Join(root, "backups"), output)
 		if treeErr != nil {
-			return 0, 0, treeErr
+			return nil, 0, treeErr
 		}
 		torn += n
 	}
 
 	if err := tw.Close(); err != nil {
-		return 0, 0, fmt.Errorf("finalize tar: %w", err)
+		return nil, 0, fmt.Errorf("finalize tar: %w", err)
 	}
 	if err := gz.Close(); err != nil {
-		return 0, 0, fmt.Errorf("finalize gzip: %w", err)
+		return nil, 0, fmt.Errorf("finalize gzip: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		return 0, 0, fmt.Errorf("sync archive: %w", err)
+		return nil, 0, fmt.Errorf("sync archive: %w", err)
 	}
-	info, statErr := f.Stat()
+	info, statErr = f.Stat()
 	if statErr != nil {
-		return 0, 0, fmt.Errorf("stat archive: %w", statErr)
+		return nil, 0, fmt.Errorf("stat archive: %w", statErr)
 	}
-	return info.Size(), torn, nil
+	return info, torn, nil
 }
 
 // archiveTree walks root and writes regular files, directories, and symlinks.
 // Sockets, pipes, and devices are skipped — a live node's control socket is not
 // part of the consensus state and cannot be tarred meaningfully. It returns the
 // number of files whose size changed between the header stat and the read.
-func archiveTree(tw *tar.Writer, root, prefix, skipDir string) (int, error) {
+func archiveTree(tw *tar.Writer, root, prefix, skipDir string, output os.FileInfo) (int, error) {
 	torn := 0
 	err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			// A vanished temp file must not abort an otherwise-good backup.
-			if os.IsNotExist(walkErr) {
+			if path != root && os.IsNotExist(walkErr) {
 				return nil
 			}
 			return fmt.Errorf("walk %s: %w", path, walkErr)
+		}
+		if os.SameFile(info, output) {
+			return nil
 		}
 		if skipDir != "" && path == skipDir {
 			return filepath.SkipDir
@@ -495,7 +592,7 @@ func normalizeSymlinkTarget(target, linkPath, root string) (string, bool) {
 
 // verifyArchiveHasConsensusState refuses to call an archive complete unless it
 // actually contains a Badger database.
-func verifyArchiveHasConsensusState(archivePath string) error {
+func verifyArchiveHasConsensusState(archivePath, databasePath string) error {
 	f, err := os.Open(archivePath) //nolint:gosec // path this command just wrote
 	if err != nil {
 		return fmt.Errorf("reopen archive for verification: %w", err)
@@ -516,8 +613,19 @@ func verifyArchiveHasConsensusState(archivePath string) error {
 		if err != nil {
 			return fmt.Errorf("verify archive: %w", err)
 		}
-		if strings.Contains(hdr.Name, "/badger/") && hdr.Typeflag == tar.TypeReg {
+		if databasePath == "" || hdr.Typeflag != tar.TypeReg || hdr.Size == 0 ||
+			filepath.ToSlash(filepath.Dir(hdr.Name)) != databasePath {
+			continue
+		}
+		name := filepath.Base(hdr.Name)
+		if name == "MANIFEST" {
 			return nil
+		}
+		switch ext := filepath.Ext(name); ext {
+		case ".sst", ".vlog", ".mem":
+			if _, err := strconv.ParseUint(strings.TrimSuffix(name, ext), 10, 64); err == nil {
+				return nil
+			}
 		}
 	}
 }
@@ -558,8 +666,12 @@ func runRestore(args []string) error {
 	if _, statErr := os.Stat(home); statErr != nil {
 		homeExisted = false
 	}
-	if probeErr := requireStoppedNode(home); probeErr != nil {
-		return fmt.Errorf("%w\n\nStop SAGE before restoring", probeErr)
+	guard, err := lockForRestore(home)
+	if err != nil {
+		return fmt.Errorf("%w\n\nStop SAGE before restoring", err)
+	}
+	if guard != nil {
+		defer func() { _ = guard.Close() }()
 	}
 
 	// The restore layout comes from the MANIFEST, not from the current config.
@@ -625,47 +737,8 @@ func runRestore(args []string) error {
 		}
 	}
 
-	// Extract into staging directories first, then swap. A failure part-way
-	// through must never leave a half-populated tree at the live path.
-	staging := make([]string, len(targets))
-	for i, target := range targets {
-		staging[i] = fmt.Sprintf("%s.restore-%s", target, stamp)
-		if _, statErr := os.Stat(staging[i]); statErr == nil {
-			return fmt.Errorf("staging path %s already exists", staging[i])
-		}
-	}
-	cleanupStaging := func() {
-		for _, s := range staging {
-			_ = os.RemoveAll(s)
-		}
-	}
-	if err := extractBackupArchive(absFrom, staging); err != nil {
-		cleanupStaging()
+	if err := restoreTrees(absFrom, targets, stamp, manifest); err != nil {
 		return err
-	}
-
-	for i, target := range targets {
-		if _, statErr := os.Stat(target); statErr == nil {
-			aside := fmt.Sprintf("%s.pre-restore-%s", target, stamp)
-			if renameErr := os.Rename(target, aside); renameErr != nil {
-				cleanupStaging()
-				return fmt.Errorf("move existing %s aside: %w", target, renameErr)
-			}
-			fmt.Printf("  moved aside: %s -> %s\n", target, aside)
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return fmt.Errorf("create parent of %s: %w", target, err)
-		}
-		if renameErr := os.Rename(staging[i], target); renameErr != nil {
-			return fmt.Errorf("move restored tree into place at %s: %w (the restored data is at %s)",
-				target, renameErr, staging[i])
-		}
-	}
-
-	if err := restoreDataDirLink(manifest, targets); err != nil {
-		// The trees are already in place; a missing link is recoverable by hand,
-		// so report it loudly rather than failing the whole restore.
-		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
 
 	fmt.Printf("\nRestored %d tree(s).\n", len(targets))

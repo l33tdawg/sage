@@ -26,7 +26,7 @@ var expectedDashboardEventTypes = []string{
 	"remember", "recall", "forget", "vote", "consensus", "agent",
 	"import", "update", "governance", "task", "recovery", "access",
 	"connectome", "reinstate", "cocommit", "search", "hybrid",
-	"pipeline_send", "pipeline_complete", "redeploy",
+	"pipeline_send", "pipeline_complete", "redeploy", "block",
 }
 
 type typedWiringObjects struct {
@@ -86,7 +86,7 @@ func TestSSEEventWiring(t *testing.T) {
 	registry := eventTypeStrings(AllEventTypes)
 
 	t.Run("intended dashboard vocabulary is exact", func(t *testing.T) {
-		require.Len(t, registry, 20)
+		require.Len(t, registry, 21)
 		assertNoDuplicates(t, registry, "web.AllEventTypes")
 		assertSameEventSet(t, expectedDashboardEventTypes, registry,
 			"the intended dashboard vocabulary", "web.AllEventTypes", "")

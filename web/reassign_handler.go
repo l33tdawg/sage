@@ -1011,6 +1011,7 @@ func (h *DashboardHandler) handleReassignDomainOwnership(agentStore store.AgentS
 				break
 			}
 		}
+		h.emitAccessInvalidation()
 		msg := fmt.Sprintf("Domain %q ownership transferred to %s. The new owner has immediate access through ownership. %d unrelated prior grants were purged, and authorship is unchanged.", req.Domain, shortID(req.TargetAgentID), purged)
 		if grantMsg != "" {
 			msg = msg + " Note: " + grantMsg + "."

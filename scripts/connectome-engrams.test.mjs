@@ -6,6 +6,7 @@ import {
   agentNodeID,
   applyEngramBloom,
   createEngramBloomCoordinator,
+  createGraphLoadCoordinator,
   engramNodeID,
   mapConnectome,
   mapEngrams,
@@ -209,6 +210,136 @@ test('stale bloom responses are rejected before mapping, rendering, or replacing
     'every accepted replacement must move both graph focus and marker to the rebound node');
 });
 
+// Keep the actual request, projection and graph replacement paths. Only the
+// transport and the WebGL/DOM outputs are stand-ins.
+function bloomInspector() {
+  const author = { id: agentNodeID('alice'), agent_id: 'alice', isNeuron: true };
+  let graph = { nodes: [author], links: [] };
+  const Graph = {
+    graphData(next) { if (next) graph = next; return graph; },
+    nodeColor() {},
+  };
+  const cards = [];
+  const render = state => cards.push([state.status, ...(state.memories || []).map(m => m.label)]);
+  const make = new Function('Graph', 'render', 'bloomLoads', 'mapEngrams', 'applyEngramBloom', 'stripBloom', `
+    const mode = 'connectome', disposed = false, ENGRAMS_URL = '/memory/engrams';
+    const rendered = Graph.graphData(), selectedAgentID = 'alice', selectedConnectionPeerID = null;
+    let selectedAgentNode = rendered.nodes[0], selectedMemoryState, focusId, focusSet, fetch;
+    function renderMemoryState() { render(selectedMemoryState); }
+    function nodeColorRGBA() {}
+    function placeNear() {}
+    function setFocusMarkerNode() {}
+    function focusNeuron(n) { ${functionBody(mriSource, 'focusNeuron')} }
+    function clearBloom() { ${functionBody(mriSource, 'clearBloom')} }
+    async function bloomEngrams(n, options) { ${functionBody(mriSource, 'bloomEngrams')} }
+    return {
+      request(response, preserve = false) {
+        fetch = () => response;
+        return bloomEngrams(selectedAgentNode, { preserve });
+      },
+      accessChanged() {
+        bloomLoads.invalidate();
+        clearBloom();
+        selectedMemoryState = { status: 'loading' };
+        selectedAgentNode = { ...selectedAgentNode };
+      },
+    };
+  `);
+  return {
+    ...make(Graph, render, createEngramBloomCoordinator(), mapEngrams, applyEngramBloom, stripBloom),
+    cards,
+    labels: () => graph.nodes.filter(n => n._engram).map(n => n.label),
+  };
+}
+
+const memories = content => Response.json({ engrams: [{ id: 'm1', content }] });
+for (const [outcome, finish] of [
+  ['HTTP 503', () => new Response(null, { status: 503 })],
+  ['aborted fetch', () => Promise.reject(new DOMException('aborted', 'AbortError'))],
+  ['invalid JSON', () => new Response('{')],
+  ['success', () => memories('late result')],
+]) {
+  test(`a pre-access engram refresh cannot replace newer cards for the same agent: ${outcome}`, async () => {
+    const ui = bloomInspector();
+    await ui.request(memories('formerly visible'));
+    let release;
+    const old = ui.request(new Promise(resolve => { release = resolve; }), true);
+    assert.deepEqual(ui.cards.at(-1), ['updating', 'formerly visible']);
+
+    ui.accessChanged();
+    await ui.request(memories('fresh'));
+    assert.deepEqual(ui.cards.at(-1), ['ready', 'fresh']);
+    const renders = ui.cards.length;
+    release(finish());
+    await old;
+    assert.deepEqual(ui.cards.slice(renders), [], 'a late response must not repaint the inspector');
+    assert.deepEqual(ui.labels(), ['fresh']);
+  });
+}
+
+test('a current failed engram refresh labels the still-authorized snapshot stale', async () => {
+  const ui = bloomInspector();
+  await ui.request(memories('verified'));
+  await ui.request(new Response(null, { status: 503 }), true);
+  assert.deepEqual(ui.cards.at(-1), ['stale', 'verified']);
+  assert.deepEqual(ui.labels(), ['verified']);
+});
+
+test('a late related-memory response cannot replace a newer card or undo Back', async () => {
+  // Exercise the renderer with delayed JSON reads, without requiring a GPU.
+  const changes = [];
+  let onRead;
+  const fetch = async () => ({
+    ok: true,
+    json: () => new Promise(resolve => onRead(resolve)),
+  });
+  const makeInspector = new Function('fetch', 'changes', 'createGraphLoadCoordinator', 'stripBloom', `
+    const mode = 'memory', renderedMode = mode, disposed = false, reduceMotion = false, relatedBase = '/memory/';
+    const relatedLoads = createGraphLoadCoordinator(), bloomLoads = createGraphLoadCoordinator();
+    const rendered = { nodes: [], links: [] };
+    let focusId = null, focusSet = null, selectedAgentID = null;
+    const Graph = {
+      graphData(value) { if (value) changes.push('graph'); return rendered; },
+      nodeColor() {}, cameraPosition() { changes.push('camera'); },
+    };
+    const $ = () => null;
+    function nodeColorRGBA() {}
+    function setFocusMarkerNode() {}
+    function clearFocusMarker() {}
+    function clearAgentSelection() {}
+    function zoomOut() {}
+    function renderExplorePanel(data) { changes.push(data.content); }
+    function hideExplorePanel() { ${functionBody(mriSource, 'hideExplorePanel')} }
+    function exitFocus() { ${functionBody(mriSource, 'exitFocus')} }
+    async function exploreNode(n) { ${functionBody(mriSource, 'exploreNode')} }
+    return { exploreNode, exitFocus };
+  `);
+  const ui = makeInspector(fetch, changes, createGraphLoadCoordinator, stripBloom);
+  async function select(id) {
+    const reading = new Promise(resolve => { onRead = resolve; });
+    const done = ui.exploreNode({ id, x: 1, y: 1, z: 1 });
+    const respond = await reading;
+    return content => { respond({ content, related: [] }); return done; };
+  }
+
+  const first = await select('alpha');
+  ui.exitFocus(); // Back before any panel exists.
+  await first('cancelled');
+  assert.deepEqual(changes, []);
+
+  const older = await select('beta');
+  const latest = await select('gamma');
+  await latest('newer');
+  await older('outdated');
+  assert.deepEqual(changes, ['graph', 'newer', 'camera']);
+
+  const closed = await select('beta');
+  ui.exitFocus();
+  changes.length = 0;
+  await closed('closed');
+  assert.deepEqual(changes, [], 'must not reopen, move the camera or add links');
+});
+
 test('every renderer focus-exit path strips bridges and invalidates in-flight blooms', () => {
   const body = functionBody(mriSource, 'exitFocus');
   assert.match(body, /bloomLoads\.invalidate\(\)/);
@@ -258,12 +389,13 @@ test('failed graph replacements cannot strand a distributed-engram bloom', async
 test('reload and mode-switch replacement paths tear down the bloom before fetching', () => {
   const loadBody = functionBody(mriSource, 'load');
   const reloadCleanup = loadBody.indexOf('leaveFocusForGraphReplacement()');
-  const reloadFetch = loadBody.indexOf('fetchActive(request.mode)');
+  const reloadFetch = loadBody.indexOf('fetchActive(request.mode, controller.signal)');
   assert.ok(reloadCleanup !== -1 && reloadFetch !== -1 && reloadCleanup < reloadFetch,
     'an SSE/domain reload must strip its bloom before the fallible replacement fetch');
 
   const modeBody = functionBody(mriSource, 'setMode');
-  const modeCleanup = modeBody.indexOf('leaveFocusForGraphReplacement()');
+  const modeCleanup = modeBody.indexOf('resetGraphScope()');
+  assert.match(functionBody(mriSource, 'resetGraphScope'), /leaveFocusForGraphReplacement\(\)/);
   const modeFetch = modeBody.indexOf('load()');
   assert.ok(modeCleanup !== -1 && modeFetch !== -1 && modeCleanup < modeFetch,
     'a mode switch must strip its bloom before the fallible replacement load');

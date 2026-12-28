@@ -19,12 +19,13 @@ ARG COMETBFT_SOURCE_COMMIT=feb2aea4dc271d612129afc958cb844713ec792b
 RUN git clone --branch "v${COMETBFT_VERSION}" --depth 1 https://github.com/cometbft/cometbft.git . \
     && test "$(git rev-parse HEAD)" = "${COMETBFT_SOURCE_COMMIT}"
 
-# Keep the standalone validator image on the same six documented state-sync
+# Keep the standalone validator image on the same seven documented CometBFT
 # overlays as the in-process sage-gui binary: inactive-syncer rejection,
 # graceful seal-failure abort, a durable effective-height bridge across repeated
 # empty-blockstore restarts, commit-first atomic bootstrap persistence, and the
-# durable post-switch completion marker. See
+# durable post-switch completion marker, plus consensus peer shutdown. See
 # third_party/cometbft/README-SAGE.md.
+COPY third_party/cometbft/consensus/reactor.go /src/consensus/reactor.go
 COPY third_party/cometbft/statesync/reactor.go /src/statesync/reactor.go
 COPY third_party/cometbft/blocksync/reactor.go /src/blocksync/reactor.go
 COPY third_party/cometbft/node/node.go /src/node/node.go

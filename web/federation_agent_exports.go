@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -16,7 +18,26 @@ type federatedAgentExportDriver interface {
 	SetFederatedAgentExport(context.Context, string, string, string, uint8, []string, int64) (*store.FederatedAgentExport, error)
 }
 
+// The export revision covers edits to this agent's rule, but not a new
+// pairing, a pause, or a change to which topics the agent owns.
+func (h *DashboardHandler) ownerReview(ctx context.Context, agreement *store.CrossFedRecord, agent string, topics []string) string {
+	reader, ok := h.Federation.(interface {
+		GetPeerRBACPolicy(context.Context, string) (*store.PeerRBACPolicy, error)
+	})
+	if !ok || len(topics) == 0 {
+		return ""
+	}
+	policy, err := reader.GetPeerRBACPolicy(ctx, agreement.RemoteChainID)
+	if err != nil || policy == nil || policy.RemoteChainID != agreement.RemoteChainID {
+		return ""
+	}
+	body, _ := json.Marshal([]any{sharingVersion(agreement, policy), strings.ToLower(agent), topics})
+	digest := sha256.Sum256(body)
+	return hex.EncodeToString(digest[:])
+}
+
 type fedAgentExportPutRequest struct {
+	OwnerReview       string   `json:"owner_review,omitempty"`
 	AgentID           string   `json:"agent_id"`
 	State             string   `json:"state"`
 	MaxClassification *uint8   `json:"max_classification,omitempty"`
@@ -61,11 +82,6 @@ func (h *DashboardHandler) handleFedAgentExportsPut(w http.ResponseWriter, r *ht
 	if !h.fedReady(w) {
 		return
 	}
-	chain := chi.URLParam(r, "chain_id")
-	if h.findAgreement(chain) == nil {
-		fedWriteErr(w, http.StatusConflict, "No active agreement for this connection.")
-		return
-	}
 	var req fedAgentExportPutRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10))
 	dec.DisallowUnknownFields()
@@ -82,14 +98,30 @@ func (h *DashboardHandler) handleFedAgentExportsPut(w http.ResponseWriter, r *ht
 		fedWriteErr(w, http.StatusBadRequest, "Expected revision must not be negative.")
 		return
 	}
+	h.federationPolicyMu.Lock()
+	defer h.federationPolicyMu.Unlock()
+	chain := chi.URLParam(r, "chain_id")
+	agreement := h.findAgreement(chain)
+	if agreement == nil {
+		fedWriteErr(w, http.StatusConflict, "No active agreement for this connection.")
+		return
+	}
 	if req.State == store.FederatedAgentExportStateActive {
 		owned, err := h.federatedAgentOwnedShareableDomains(r.Context(), req.AgentID)
 		if err != nil || len(owned) == 0 {
 			fedWriteErr(w, http.StatusConflict, "Only an active local agent that owns a shareable domain can be exported.")
 			return
 		}
+		if req.OwnerReview == "" {
+			fedWriteErr(w, http.StatusPreconditionRequired, "Review this agent’s topics before sharing.")
+			return
+		}
+		if req.OwnerReview != h.ownerReview(r.Context(), agreement, req.AgentID, owned) {
+			fedWriteErr(w, http.StatusPreconditionFailed, "The connection or owned topics changed or could not be verified. Nothing was shared. Choose the agent again.")
+			return
+		}
 	}
-	maxClassification := uint8(store.ClearanceTopSecret)
+	maxClassification := uint8(store.ClearancePublic)
 	if req.MaxClassification != nil {
 		maxClassification = *req.MaxClassification
 	}

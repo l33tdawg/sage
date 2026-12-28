@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,6 +20,9 @@ import (
 )
 
 const engineRelease = "v0.31.1"
+
+// DarwinARM64ExecutableBytes is the unpacked ollama in the pinned Mac archive.
+const DarwinARM64ExecutableBytes int64 = 66_986_864
 
 type engineAsset struct {
 	name   string
@@ -51,12 +55,78 @@ func (m *Manager) InstallSupported() bool {
 	return ok
 }
 
+// PinnedEngineFilename returns the exact Ollama runtime archive name expected
+// for this host, so an offline pack can stage the same verified artifact.
+func PinnedEngineFilename() string {
+	asset, ok := engineAssetFor()
+	if !ok {
+		return ""
+	}
+	return asset.name
+}
+
 func (m *Manager) EngineSizeBytes() int64 {
 	a, ok := engineAssetFor()
 	if !ok {
 		return 0
 	}
 	return a.size
+}
+
+// OfflineEngineIntact checks the installed binary without starting it. On
+// Apple Silicon check the same candidate that managedBinaryPath will launch:
+// a second copy must not hide a broken higher-priority executable.
+func (m *Manager) OfflineEngineIntact() bool {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		st, err := os.Stat(m.managedBinaryPath())
+		return err == nil && st.Mode().IsRegular() && st.Size() == DarwinARM64ExecutableBytes && st.Mode()&0o100 != 0
+	}
+	for _, path := range m.managedBinaryCandidates() {
+		if st, err := os.Stat(path); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) installedRuntimeRuns(ctx context.Context) bool {
+	cmd := exec.CommandContext(ctx, m.managedBinaryPath(), "--version")
+	cmd.Env = m.childEnv()
+	return cmd.Run() == nil
+}
+
+func (m *Manager) installVerifiedEngineArchive(ctx context.Context, asset engineAsset, archivePath string, installed func() bool) error {
+	tmpDir := m.engineDir() + ".part"
+	_ = os.RemoveAll(tmpDir)
+	if mkdirErr := os.MkdirAll(tmpDir, 0o755); mkdirErr != nil {
+		return fmt.Errorf("create runtime dir: %w", mkdirErr)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	var err error
+	switch asset.format {
+	case "tar.gz":
+		err = extractTarGz(archivePath, tmpDir)
+	case "tar.zst":
+		err = extractTarZst(archivePath, tmpDir)
+	case "zip":
+		err = extractZip(archivePath, tmpDir)
+	default:
+		err = fmt.Errorf("unknown archive format %q", asset.format)
+	}
+	if err != nil {
+		return fmt.Errorf("extract Ollama runtime: %w", err)
+	}
+	if !binaryExistsIn(tmpDir) {
+		return fmt.Errorf("ollama runtime archive did not contain %s", binaryName)
+	}
+	if installed() && m.installedRuntimeRuns(ctx) {
+		return nil
+	}
+	_ = os.RemoveAll(m.engineDir())
+	if err := os.Rename(tmpDir, m.engineDir()); err != nil {
+		return fmt.Errorf("install Ollama runtime: %w", err)
+	}
+	return nil
 }
 
 func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total int64)) error {
@@ -143,36 +213,105 @@ func (m *Manager) InstallEngine(ctx context.Context, progress func(done, total i
 		return fmt.Errorf("close runtime archive: %w", closeErr)
 	}
 
-	tmpDir := m.engineDir() + ".part"
-	_ = os.RemoveAll(tmpDir)
-	if mkdirErr := os.MkdirAll(tmpDir, 0o755); mkdirErr != nil {
-		return fmt.Errorf("create runtime dir: %w", mkdirErr)
+	return m.installVerifiedEngineArchive(ctx, asset, tmpArchive, m.EngineInstalled)
+}
+
+// InstallEngineFromFile installs the pinned Ollama runtime archive from local
+// storage after verifying its exact size and SHA-256. It never uses the
+// network and never changes the node's model directory.
+func (m *Manager) InstallEngineFromFile(ctx context.Context, archivePath string, progress func(done, total int64)) error {
+	installed := m.EngineInstalled
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		installed = m.OfflineEngineIntact
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-	switch asset.format {
-	case "tar.gz":
-		err = extractTarGz(tmpArchive, tmpDir)
-	case "tar.zst":
-		err = extractTarZst(tmpArchive, tmpDir)
-	case "zip":
-		err = extractZip(tmpArchive, tmpDir)
-	default:
-		err = fmt.Errorf("unknown archive format %q", asset.format)
-	}
-	if err != nil {
-		return fmt.Errorf("extract Ollama runtime: %w", err)
-	}
-	if !binaryExistsIn(tmpDir) {
-		return fmt.Errorf("ollama runtime archive did not contain %s", binaryName)
-	}
-	if m.EngineInstalled() {
+	if installed() && m.installedRuntimeRuns(ctx) {
 		return nil
 	}
-	_ = os.RemoveAll(m.engineDir())
-	if err := os.Rename(tmpDir, m.engineDir()); err != nil {
-		return fmt.Errorf("install Ollama runtime: %w", err)
+	m.dlMu.Lock()
+	if m.installing {
+		m.dlMu.Unlock()
+		return fmt.Errorf("an Ollama runtime install is already in progress")
 	}
-	return nil
+	m.installing = true
+	m.dlDone, m.dlTotal = 0, m.EngineSizeBytes()
+	m.dlMu.Unlock()
+	defer func() {
+		m.dlMu.Lock()
+		m.installing = false
+		m.dlMu.Unlock()
+	}()
+	asset, ok := engineAssetFor()
+	if !ok {
+		return fmt.Errorf("no pinned Ollama runtime for %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		return fmt.Errorf("inspect Ollama runtime archive: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("expected a regular file for the Ollama runtime archive")
+	}
+	if info.Size() != asset.size {
+		return fmt.Errorf("local Ollama runtime archive size mismatch (got %d, expected %d) - refusing it", info.Size(), asset.size)
+	}
+	if mkErr := os.MkdirAll(m.dataDir, 0o700); mkErr != nil {
+		return mkErr
+	}
+	file, err := os.Open(archivePath) //nolint:gosec // operator-supplied local archive is staged into m.dataDir and hashed before use
+	if err != nil {
+		return fmt.Errorf("open Ollama runtime archive: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	staged, err := os.CreateTemp(m.dataDir, ".ollama-offline-*.archive")
+	if err != nil {
+		return fmt.Errorf("create staged Ollama runtime archive: %w", err)
+	}
+	stagedPath := staged.Name()
+	defer func() {
+		_ = staged.Close()
+		_ = os.Remove(stagedPath)
+	}()
+	hasher := sha256.New()
+	var done int64
+	buf := make([]byte, 1<<20)
+	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		n, rerr := file.Read(buf)
+		if n > 0 {
+			done += int64(n)
+			if done > asset.size {
+				return fmt.Errorf("local Ollama runtime archive grew past expected %d bytes - refusing it", asset.size)
+			}
+			if _, werr := staged.Write(buf[:n]); werr != nil {
+				return fmt.Errorf("stage Ollama runtime archive: %w", werr)
+			}
+			_, _ = hasher.Write(buf[:n])
+			m.dlMu.Lock()
+			m.dlDone = done
+			m.dlMu.Unlock()
+			if progress != nil {
+				progress(done, asset.size)
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return fmt.Errorf("read Ollama runtime archive: %w", rerr)
+		}
+	}
+	if done != asset.size {
+		return fmt.Errorf("ollama runtime archive incomplete: got %d of %d bytes", done, asset.size)
+	}
+	if sum := hex.EncodeToString(hasher.Sum(nil)); sum != asset.sha256 {
+		return fmt.Errorf("ollama runtime checksum mismatch (got %s) - refusing to install it", sum)
+	}
+	if closeErr := staged.Close(); closeErr != nil {
+		return fmt.Errorf("close staged Ollama runtime archive: %w", closeErr)
+	}
+	return m.installVerifiedEngineArchive(ctx, asset, stagedPath, installed)
 }
 
 func pathWithinRoot(root, candidate string) bool {
@@ -261,29 +400,25 @@ func extractTar(r io.Reader, dst string) error {
 		if err != nil {
 			return err
 		}
-		relName, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := dstRoot.MkdirAll(relName, 0o755); err != nil {
+			if err := dstRoot.MkdirAll(name, 0o755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
 			if hdr.Size < 0 {
-				return fmt.Errorf("archive entry has negative size: %s", name)
+				return fmt.Errorf("archive entry %q has negative size", name)
 			}
-			entrySize := uint64(hdr.Size)
-			if entrySize > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-entrySize {
+			size := uint64(hdr.Size)
+			if size > uint64(maxExtractedBytes) || total > uint64(maxExtractedBytes)-size {
 				return fmt.Errorf("archive expands past the %dGB safety cap", maxExtractedBytes>>30)
 			}
-			total += entrySize
+			total += size
 			mode := os.FileMode(0o644)
 			if hdr.FileInfo().Mode()&0o111 != 0 {
 				mode = 0o755
 			}
-			if err := writeLimitedFileInRoot(dstRoot, relName, tr, hdr.Size, mode); err != nil {
+			if err := writeLimitedFileInRoot(dstRoot, name, tr, hdr.Size, mode); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -295,7 +430,7 @@ func extractTar(r io.Reader, dst string) error {
 			if !archiveTargetWithinRoot(root, filepath.Dir(path), target) {
 				continue
 			}
-			if dir := filepath.Dir(relName); dir != "." {
+			if dir := filepath.Dir(name); dir != "." {
 				if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
 					return err
 				}
@@ -306,22 +441,22 @@ func extractTar(r io.Reader, dst string) error {
 			}
 			realParent, perr := filepath.EvalSymlinks(filepath.Dir(path))
 			if perr != nil || !pathWithinRoot(realRoot, realParent) || !archiveTargetWithinRoot(realRoot, realParent, target) {
-				return fmt.Errorf("archive symlink %q escapes extract root", relName)
+				return fmt.Errorf("archive symlink %q escapes extract root", name)
 			}
-			_ = dstRoot.Symlink(target, relName)
+			_ = dstRoot.Symlink(target, name)
 		case tar.TypeLink:
 			// A hard link's target is an archive-relative path (relative to the root),
-			// referencing an already-extracted file. Confine it to the extract root too.
+			// referencing an already-extracted file. Confine it inside os.Root too.
 			target := filepath.Clean(hdr.Linkname)
 			if !archiveTargetWithinRoot(root, root, target) {
 				continue
 			}
-			if dir := filepath.Dir(relName); dir != "." {
+			if dir := filepath.Dir(name); dir != "." {
 				if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
 					return err
 				}
 			}
-			_ = dstRoot.Link(target, relName)
+			_ = dstRoot.Link(target, name)
 		}
 	}
 }
@@ -332,8 +467,7 @@ func extractZip(src, dst string) error {
 		return err
 	}
 	defer func() { _ = zr.Close() }()
-	root := filepath.Clean(dst)
-	dstRoot, err := os.OpenRoot(root)
+	dstRoot, err := os.OpenRoot(filepath.Clean(dst))
 	if err != nil {
 		return err
 	}
@@ -344,16 +478,11 @@ func extractZip(src, dst string) error {
 		if !ok {
 			continue
 		}
-		path, err := safeArchivePath(dst, name)
-		if err != nil {
-			return err
-		}
-		relName, err := filepath.Rel(root, path)
-		if err != nil {
+		if _, err := safeArchivePath(dst, name); err != nil {
 			return err
 		}
 		if f.FileInfo().IsDir() {
-			if mkdirErr := dstRoot.MkdirAll(relName, 0o755); mkdirErr != nil {
+			if mkdirErr := dstRoot.MkdirAll(name, 0o755); mkdirErr != nil {
 				return mkdirErr
 			}
 			continue
@@ -373,7 +502,7 @@ func extractZip(src, dst string) error {
 		if f.Mode()&0o111 != 0 || strings.HasSuffix(strings.ToLower(name), ".exe") {
 			mode = 0o755
 		}
-		err = writeLimitedFileInRoot(dstRoot, relName, rc, int64(f.UncompressedSize64), mode)
+		err = writeLimitedFileInRoot(dstRoot, name, rc, int64(f.UncompressedSize64), mode)
 		_ = rc.Close()
 		if err != nil {
 			return err
@@ -423,13 +552,13 @@ func safeArchivePath(dst, name string) (string, error) {
 	return path, nil
 }
 
-func writeLimitedFileInRoot(dstRoot *os.Root, relName string, r io.Reader, size int64, mode os.FileMode) error {
-	if dir := filepath.Dir(relName); dir != "." {
+func writeLimitedFileInRoot(dstRoot *os.Root, name string, r io.Reader, size int64, mode os.FileMode) error {
+	if dir := filepath.Dir(name); dir != "." {
 		if err := dstRoot.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	f, err := dstRoot.OpenFile(relName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	f, err := dstRoot.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -441,7 +570,7 @@ func writeLimitedFileInRoot(dstRoot *os.Root, relName string, r io.Reader, size 
 		return cerr
 	}
 	if n > size {
-		return fmt.Errorf("%s: content exceeds declared size", filepath.Base(relName))
+		return fmt.Errorf("%s: content exceeds declared size", filepath.Base(name))
 	}
 	return nil
 }

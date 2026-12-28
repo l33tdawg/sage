@@ -21,6 +21,17 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "fixture" {
+		if len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "usage: federation-acceptance-client fixture expire|legacy|fresh REMOTE_CHAIN_ID")
+			os.Exit(2)
+		}
+		if err := routeFixture("/root/.sage", os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) < 3 || len(os.Args) > 4 {
 		fmt.Fprintln(os.Stderr, "usage: federation-acceptance-client METHOD PATH [JSON_BODY]")
 		os.Exit(2)

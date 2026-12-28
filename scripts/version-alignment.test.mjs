@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const root = new URL('../', import.meta.url);
-const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const read = (path) => readFileSync(new URL(path, root), 'utf8').replaceAll('\r\n', '\n');
 const server = JSON.parse(read('server.json'));
 const version = server.version;
 const federationProjectVersion = version
@@ -42,7 +42,7 @@ test('release-facing version metadata stays aligned', () => {
     ['README.md', 'App-v24 closes the canonical terminal-hash lifecycle defect'],
     ['README.md', `SDK ${version}.`],
     ['README.md', `ghcr.io/l33tdawg/sage:${version}`],
-    ['README.md', `Pin a specific version with \`ghcr.io/l33tdawg/sage:${version}\`.`],
+    ['README.md', `pin a specific version with \`ghcr.io/l33tdawg/sage:${version}\`.`],
     ['sdk/python/README.md', `SAGE v${version} SDK`],
     ['docs/reference/INDEX.md', `reconciled for SAGE v${version}`],
     ['docs/reference/INDEX.md', `reconciled through v${version}`],
@@ -85,14 +85,16 @@ test('release-facing version metadata stays aligned', () => {
     ['docs/UPGRADING.md', '| v11.25.0 | Fresh chains start at the supported app version: '],
     ['docs/UPGRADING.md', `| v11.26.0 | App-v30 becomes the automatic upgrade ceiling`],
     ['docs/UPGRADING.md', '| v11.26.1 | Optional local [Secrets]'],
+    ['docs/reference/secrets.md', 'v11.26.1'],
     ['docs/UPGRADING.md', '| v11.26.3 | Embedding repair is bounded'],
     ['docs/UPGRADING.md', '| v11.26.4 | Python SDK accepts durable'],
     ['docs/UPGRADING.md', '| v11.26.5 | Durable canonical Messages use'],
     ['docs/UPGRADING.md', '| v11.26.6 | Maintenance release:'],
     ['docs/UPGRADING.md', '| v11.26.7 | Ollama backpressure:'],
     ['docs/UPGRADING.md', '| v11.26.8 | Maintenance release:'],
-    ['docs/UPGRADING.md', `| v${version} | Security hardening and CEREBRUM app-v23+ UI alignment:`],
-    ['docs/ROADMAP.md', `## v${version} release`],
+    ['docs/UPGRADING.md', `| v${version} | Native macOS app:`],
+    ['docs/UPGRADING.md', `SAGE-v${version}-macOS-arm64.dmg`],
+    ['docs/ROADMAP.md', `## v${version} ${version.includes('-beta.') ? 'Mac beta' : 'release'}`],
     ['docs/UPGRADING.md', 'The recovery commands in this guide require SAGE v11.18.0 or later.'],
     ['docs/UPGRADING.md', '`backup --full`, `restore --from`,'],
     ['docs/UPGRADING.md', '`upgrade lineage status|doctor|verify`'],
@@ -105,9 +107,9 @@ test('release-facing version metadata stays aligned', () => {
     ['internal/abci/app.go', 'const maxSupportedAppVersion uint64 = 30'],
     [
       'docs/ROADMAP.md',
-      version.includes('-')
-        ? `v${version} is the current release candidate`
-        : `v${version} is the current release`,
+      version.includes('-beta.')
+        ? `v${version} is the current Mac beta build`
+        : `v${version} is the current release${version.includes('-') ? ' candidate' : ''}`,
     ],
   ];
   for (const [path, marker] of exact) {

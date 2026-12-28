@@ -1,0 +1,173 @@
+{
+  "schema": "dev.sage.v12.macos-signed-staging/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "ce6d9424bb45cacb3790965138dea826bc4ce7cb",
+  "status": "passed",
+  "host": {
+    "model": "Mac17,6",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "toolchain": {
+    "rustc_cargo": "1.97.1",
+    "tauri_cli": "2.11.4",
+    "go": "go1.26.12 darwin/arm64"
+  },
+  "rehearsal": {
+    "build_root": "disposable local clone of the exact source commit",
+    "metadata_only_changes": [
+      "Cargo, Cargo.lock, and tauri.conf.json rehearsal version 12.0.0-rc.1",
+      "temporary production-overlay bundle identifier com.sage.stageprobe.20261217"
+    ],
+    "version": "12.0.0-rc.1",
+    "product_name": "SAGE",
+    "bundle_identifier": "com.sage.stageprobe.20261217",
+    "url_scheme": "sage",
+    "minimum_macos": "12.0",
+    "production_overlay": true,
+    "strip_profile": "checked-in release strip with build-override strip=false",
+    "signing": {
+      "method": "Developer ID Application",
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "hardened_runtime": true,
+      "secure_timestamp": true,
+      "camera_entitlement": true
+    },
+    "shell_ui_sha256": {
+      "index.html": "390f9bd881271553f20019f4fbc15910b8bf9f61a61073ca36919b65535cc615",
+      "recovery.css": "6bed69cd835396fba78f3f0a31f2227e3d959ba4adebc6c34d2656bee799912d",
+      "recovery.js": "9ed1156e678154a20469d3e9df33c29cf0a41436d44aa85e8da274cb7f1a0cc6"
+    }
+  },
+  "architectures": {
+    "arm64": {
+      "target": "aarch64-apple-darwin",
+      "dmg": {
+        "name": "SAGE-v12.0.0-rc.1-macOS-arm64-stageprobe.dmg",
+        "size_bytes": 44402794,
+        "sha256": "5809a16b52cffe73d9e0b68f454d2dbf4c70b0020a76a87e21151f6ab8a8d58d",
+        "cdhash_full": "0dad7149d7d763460bc665f144bb55a6f0a9fbbc0a58f505cd86f842c1aca162",
+        "signature_timestamp": "17 Dec 2026 at 03:20:52",
+        "strict_codesign_verified": true
+      },
+      "app_bundle": {
+        "identifier": "com.sage.stageprobe.20261217",
+        "cdhash_full": "fad2d070d780e34f3afa9d58d89acdc81a2dc7866419c2b2eeb4516cd023fc78",
+        "signature_timestamp": "17 Dec 2026 at 03:20:45",
+        "strict_codesign_verified": true,
+        "mounted_copy_strict_codesign_verified": true,
+        "mounted_copy_byte_and_mode_parity": true
+      },
+      "shell": {
+        "identifier": "com.sage.stageprobe.20261217",
+        "size_bytes": 3234368,
+        "sha256": "1b0e12ca9b3d90a4805bde5c36079f16c67df180402cd68b65af32cef1b399db",
+        "cdhash_full": "fad2d070d780e34f3afa9d58d89acdc81a2dc7866419c2b2eeb4516cd023fc78",
+        "macho_arch": "arm64",
+        "minos": "12.0",
+        "mode": "755",
+        "strict_codesign_verified": true
+      },
+      "daemon": {
+        "identifier": "sage-gui",
+        "size_bytes": 72562560,
+        "sha256": "e05e3b00733cb75ce8cbc25a3b834f10d7c283788458429dc4b46e75fe30c2a0",
+        "cdhash_full": "50eff3cfd6122c8cf7ecc73a2e78393efd205e459c253db6aff5609c310483de",
+        "macho_arch": "arm64",
+        "minos": "12.0",
+        "mode": "755",
+        "strict_codesign_verified": true,
+        "version_output": "sage-gui 12.0.0-rc.1 (commit ce6d9424, built 2026-12-16T19:19:45Z, max-app-v31, auto-vote-v30)"
+      },
+      "update_helper": {
+        "identifier": "sage-update-helper",
+        "size_bytes": 29596112,
+        "sha256": "70125fb9b3cb4468152372aa7ed6f63f1c7a74264d8069899ab5016028edec2d",
+        "cdhash_full": "05c702ffe0098054c1a2a4798b5c7b1a09ae01e896fde8ab88cdf7f351b01cce",
+        "macho_arch": "arm64",
+        "minos": "12.0",
+        "mode": "755",
+        "strict_codesign_verified": true
+      },
+      "bundle_contract": {
+        "app_verifier": "passed",
+        "dmg_verifier": "passed",
+        "release_pair_app": "passed",
+        "release_pair_dmg": "passed",
+        "single_bundled_daemon": true,
+        "required_update_helper_present": true
+      }
+    },
+    "x86_64": {
+      "target": "x86_64-apple-darwin",
+      "dmg": {
+        "name": "SAGE-v12.0.0-rc.1-macOS-x86_64-stageprobe.dmg",
+        "size_bytes": 49633995,
+        "sha256": "c47ff7332f711c6d55be0ac2cafd7393b106bb742bfb41ea4c66b9846a0dad2f",
+        "cdhash_full": "611d0aacbf5833c6ff8d32e8641db7806cd1440e53de5eae457fd09d2f8ba1ff",
+        "signature_timestamp": "17 Dec 2026 at 03:22:34",
+        "strict_codesign_verified": true
+      },
+      "app_bundle": {
+        "identifier": "com.sage.stageprobe.20261217",
+        "cdhash_full": "ef9b4c71601fb73ae2422cac88a7a7784add8eace97c3e35929fff4553ae557d",
+        "signature_timestamp": "17 Dec 2026 at 03:22:27",
+        "strict_codesign_verified": true,
+        "mounted_copy_strict_codesign_verified": true,
+        "mounted_copy_byte_and_mode_parity": true
+      },
+      "shell": {
+        "identifier": "com.sage.stageprobe.20261217",
+        "size_bytes": 3545120,
+        "sha256": "dba3a1fe6717774c285a91aa24cb73188f2339f211764a897f158d310fc774f8",
+        "cdhash_full": "ef9b4c71601fb73ae2422cac88a7a7784add8eace97c3e35929fff4553ae557d",
+        "macho_arch": "x86_64",
+        "minos": "12.0",
+        "mode": "755",
+        "strict_codesign_verified": true
+      },
+      "daemon": {
+        "identifier": "sage-gui",
+        "size_bytes": 78370784,
+        "sha256": "b787550cf7bf471a2e1090416085b1bd8ecdb33989a88995c350d422e07179e9",
+        "cdhash_full": "01bde91242ae65f8f44cd207e64f52498fbf316c6e42fc576d4890c39054e676",
+        "macho_arch": "x86_64",
+        "minos": "12.0",
+        "mode": "755",
+        "strict_codesign_verified": true,
+        "version_output": "sage-gui 12.0.0-rc.1 (commit ce6d9424, built 2026-12-16T19:21:01Z, max-app-v31, auto-vote-v30)"
+      },
+      "update_helper": {
+        "identifier": "sage-update-helper",
+        "size_bytes": 31883728,
+        "sha256": "1b0ecc821f1bc7955aa88beaf8b94790346ff6b53b5d9fccc24dc2abac832e8a",
+        "cdhash_full": "e8c7ca82e04c5cb189d8c7b7579f7cd8acea8ea5e232bc0801631366a70382f4",
+        "macho_arch": "x86_64",
+        "minos": "12.0",
+        "mode": "755",
+        "strict_codesign_verified": true
+      },
+      "bundle_contract": {
+        "app_verifier": "passed",
+        "dmg_verifier": "passed",
+        "release_pair_app": "passed",
+        "release_pair_dmg": "passed",
+        "single_bundled_daemon": true,
+        "required_update_helper_present": true
+      }
+    }
+  },
+  "notarization": {
+    "attempted": false,
+    "reason": "No local Apple notarization credentials; production candidate must run through the protected native-shell-production workflow.",
+    "notarized": false,
+    "ticket_stapled": false,
+    "gatekeeper_app": "rejected: Unnotarized Developer ID",
+    "gatekeeper_dmg": "rejected: Unnotarized Developer ID",
+    "gatekeeper_mounted_app": "rejected: Unnotarized Developer ID",
+    "stapler": "no ticket stapled"
+  },
+  "limits": "This verifies current-HEAD production-overlay staging, Developer ID signing, helper/layout pairing, Mach-O floor, and DMG byte parity for both architectures in a disposable temp clone with a temporary bundle identifier. It does not qualify notarization, Gatekeeper-installed acceptance, native Intel execution on Intel hardware, LaunchServices/deep links, GUI/runtime recovery while the desktop is locked, VoiceOver, human acceptance, or the ordered three-host production rollout."
+}

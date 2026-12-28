@@ -1,1 +1,1 @@
-window.html = htm.bind(preact.h);
+window.html = htm.bind(sageElement);

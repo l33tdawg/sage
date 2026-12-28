@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -43,12 +44,28 @@ const (
 	SyncPolicyVersionPeerRBAC    = 3
 )
 
+var ErrSubscriptionChanged = errors.New("saved copy choices changed")
+
+// SubscriptionVersion identifies only the local receiver's reviewed choices.
+// The shared delivery revision also advances on unrelated Publish edits.
+// Both store reads and canonical writes provide domains in sorted order.
+func SubscriptionVersion(control *store.SyncControl, domains []string) string {
+	if control == nil || control.BindingState != "active" || control.PolicyEpoch == "" ||
+		control.PeerAgentID == "" || control.RemoteCAPin == "" {
+		return ""
+	}
+	data, _ := json.Marshal([]any{control.RemoteChainID, control.PolicyEpoch,
+		control.PeerAgentID, control.RemoteCAPin, append([]string{}, domains...)})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
 type DirectionalSyncPolicyResult struct {
-	Version          int      `json:"version"`
-	Revision         int64    `json:"revision"`
-	PublishDomains   []string `json:"publish_domains"`
-	SubscribeDomains []string `json:"subscribe_domains"`
-	State            string   `json:"state"`
+	SubscriptionVersion string   `json:"-"`
+	Version             int      `json:"version"`
+	Revision            int64    `json:"revision"`
+	PublishDomains      []string `json:"publish_domains"`
+	SubscribeDomains    []string `json:"subscribe_domains"`
+	State               string   `json:"state"`
 }
 
 // canonicalSyncDomainsFormat validates only the host-controlled copy-policy
@@ -303,7 +320,16 @@ func (m *Manager) SetDirectionalSyncPolicy(ctx context.Context, remoteChainID st
 // authored lanes. A nil pointer preserves that lane under the same store lease;
 // callers therefore never need a racy read-modify-write around this method.
 func (m *Manager) UpdateDirectionalSyncPolicy(ctx context.Context, remoteChainID string, rawPublish, rawSubscribe *[]string) (*DirectionalSyncPolicyResult, error) {
-	return m.mutateDirectionalSyncPolicy(ctx, remoteChainID, rawPublish, rawSubscribe, false)
+	return m.mutateDirectionalSyncPolicy(ctx, remoteChainID, rawPublish, rawSubscribe, false, "")
+}
+
+// UpdateReviewedSyncPolicy compares the incoming selection under the same
+// writer lock as the replacement. Publish-only edits preserve subscriptions.
+func (m *Manager) UpdateReviewedSyncPolicy(ctx context.Context, remoteChainID string, publish, subscribe *[]string, expected string) (*DirectionalSyncPolicyResult, error) {
+	if subscribe != nil && expected == "" {
+		return nil, ErrSubscriptionChanged
+	}
+	return m.mutateDirectionalSyncPolicy(ctx, remoteChainID, publish, subscribe, false, expected)
 }
 
 // ReconcileDirectionalPublishToPeerRBAC is the fail-closed first half of a
@@ -312,10 +338,10 @@ func (m *Manager) UpdateDirectionalSyncPolicy(ctx context.Context, remoteChainID
 // atomically. A later RBAC replacement can therefore never momentarily activate
 // an old/stale Publish lane.
 func (m *Manager) ReconcileDirectionalPublishToPeerRBAC(ctx context.Context, remoteChainID string) (*DirectionalSyncPolicyResult, error) {
-	return m.mutateDirectionalSyncPolicy(ctx, remoteChainID, nil, nil, true)
+	return m.mutateDirectionalSyncPolicy(ctx, remoteChainID, nil, nil, true, "")
 }
 
-func (m *Manager) mutateDirectionalSyncPolicy(ctx context.Context, remoteChainID string, rawPublish, rawSubscribe *[]string, intersectPublish bool) (*DirectionalSyncPolicyResult, error) {
+func (m *Manager) mutateDirectionalSyncPolicy(ctx context.Context, remoteChainID string, rawPublish, rawSubscribe *[]string, intersectPublish bool, expected string) (*DirectionalSyncPolicyResult, error) {
 	ss := m.syncStore()
 	if ss == nil {
 		return nil, fmt.Errorf("domain sync requires SQLite")
@@ -343,6 +369,19 @@ func (m *Manager) mutateDirectionalSyncPolicy(ctx context.Context, remoteChainID
 	currentSubscribe, err := ss.GetDirectionalSyncDomains(ctx, remoteChainID, store.SyncDirectionLocalSubscribe)
 	if err != nil {
 		return nil, fmt.Errorf("read current subscription policy: %w", err)
+	}
+	if expected != "" {
+		reviewed := currentSubscribe
+		if control.PolicyVersion < SyncPolicyVersionPeerRBAC && control.RemotePolicyVersion < SyncPolicyVersionPeerRBAC {
+			// Before migration GET displays the bilateral legacy choices.
+			reviewed, err = ss.GetSyncDomains(ctx, remoteChainID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if expected != SubscriptionVersion(control, reviewed) {
+			return nil, ErrSubscriptionChanged
+		}
 	}
 	publishRaw := currentPublish
 	if rawPublish != nil {
@@ -427,7 +466,8 @@ func (m *Manager) mutateDirectionalSyncPolicy(ctx context.Context, remoteChainID
 		m.nudgeSync()
 	}
 	return &DirectionalSyncPolicyResult{Version: SyncPolicyVersionPeerRBAC, Revision: revision,
-		PublishDomains: publish, SubscribeDomains: subscribe, State: state}, nil
+		SubscriptionVersion: SubscriptionVersion(control, subscribe),
+		PublishDomains:      publish, SubscribeDomains: subscribe, State: state}, nil
 }
 
 func (m *Manager) SetHostSyncPolicy(ctx context.Context, remoteChainID string, raw []string) (*HostSyncPolicyResult, error) {

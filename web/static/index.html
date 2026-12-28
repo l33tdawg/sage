@@ -6,13 +6,15 @@
     <script src="/ui/js/theme-init.js"></script>
     <title>CEREBRUM — Your SAGE Brain</title>
     <link rel="icon" type="image/svg+xml" href="/ui/favicon.svg">
-    <link rel="stylesheet" href="/ui/css/sage.css?v=774">
     <style>
         /* This shell must remain readable when every application dependency fails. */
+        body { margin: 0; }
+        #sage-bootstrap-shell, #sage-bootstrap-shell * { box-sizing: border-box; }
         #sage-bootstrap-shell {
-            min-height: 100vh;
-            display: grid;
-            place-items: center;
+            height: 100vh;
+            width: 100%;
+            display: flex;
+            overflow: auto;
             padding: 24px;
             background: #0a0e17;
             color: #e5e7eb;
@@ -20,6 +22,9 @@
         }
         #sage-bootstrap-card {
             width: min(520px, 100%);
+            flex: none;
+            margin: auto;
+            overflow-wrap: anywhere;
             padding: 28px;
             border: 1px solid #334155;
             border-radius: 12px;
@@ -53,11 +58,15 @@
             padding: 9px 14px;
             border: 1px solid #0891b2;
             border-radius: 8px;
-            background: #0891b2;
+            background: #036986;
             color: #fff;
             cursor: pointer;
             font: inherit;
             font-weight: 650;
+        }
+        #sage-bootstrap-reload:focus-visible {
+            outline: 3px solid currentColor;
+            outline-offset: -5px;
         }
         #sage-bootstrap-pulse {
             width: 9px;
@@ -84,7 +93,31 @@
             box-shadow: 0 12px 36px rgba(15, 23, 42, 0.12);
         }
         :root[data-theme="light"] #sage-bootstrap-card p { color: #475569; }
+        :root[data-theme="light"] #sage-bootstrap-diagnostic { color: #92400e !important; }
+        @media (max-height: 380px), (max-width: 360px) {
+            #sage-bootstrap-shell { padding: 8px; }
+            #sage-bootstrap-card { padding: 14px; }
+            #sage-bootstrap-card .eyebrow { display: none; }
+            #sage-bootstrap-card h1 { margin-bottom: 6px; font-size: 17px; }
+            #sage-bootstrap-card p { line-height: 1.35; }
+            #sage-bootstrap-diagnostic, #sage-bootstrap-reload { margin-top: 10px !important; }
+        }
     </style>
+</head>
+<body>
+    <div id="app" data-sage-bootstrap-state="pending" aria-busy="true">
+        <main id="sage-bootstrap-shell" role="status" aria-live="polite">
+            <section id="sage-bootstrap-card" aria-labelledby="sage-bootstrap-title">
+                <p class="eyebrow">CEREBRUM</p>
+                <h1 id="sage-bootstrap-title">Opening your SAGE brain</h1>
+                <p id="sage-bootstrap-message">Loading local controls…</p>
+                <p id="sage-bootstrap-diagnostic" hidden></p>
+                <button id="sage-bootstrap-reload" type="button" tabindex="0" hidden>Reload CEREBRUM</button>
+                <div id="sage-bootstrap-pulse" aria-hidden="true"></div>
+                <noscript><p>JavaScript is required to open CEREBRUM.</p></noscript>
+            </section>
+        </main>
+    </div>
     <script src="/ui/js/bootstrap-shell.js"></script>
     <!-- Core runtime + QR + 3D brain graph: all vendored locally (no CDN) so the
          packaged app loads, the join wizards render/scan QR, and the MRI brain
@@ -96,22 +129,8 @@
     <script src="/ui/js/vendor/htm.umd.js"></script>
     <script src="/ui/js/vendor/qrcode.min.js"></script>
     <script src="/ui/js/vendor/jsQR.min.js"></script>
+    <script src="/ui/js/keyboard-controls.js"></script>
     <script src="/ui/js/htm-init.js"></script>
-</head>
-<body>
-    <div id="app" data-sage-bootstrap-state="pending" aria-busy="true">
-        <main id="sage-bootstrap-shell" role="status" aria-live="polite">
-            <section id="sage-bootstrap-card" aria-labelledby="sage-bootstrap-title">
-                <p class="eyebrow">CEREBRUM</p>
-                <h1 id="sage-bootstrap-title">Opening your SAGE brain</h1>
-                <p id="sage-bootstrap-message">Loading local controls…</p>
-                <p id="sage-bootstrap-diagnostic" hidden></p>
-                <button id="sage-bootstrap-reload" type="button" hidden>Reload CEREBRUM</button>
-                <div id="sage-bootstrap-pulse" aria-hidden="true"></div>
-                <noscript><p>JavaScript is required to open CEREBRUM.</p></noscript>
-            </section>
-        </main>
-    </div>
-    <script type="module" src="/ui/js/app.js?v=774"></script>
+    <script type="module" src="/ui/js/app.js?v=802"></script>
 </body>
 </html>

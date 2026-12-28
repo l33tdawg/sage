@@ -1,0 +1,89 @@
+{
+  "arch": "arm64",
+  "baseline_machine": "M5-Max-27.2.1",
+  "budgets": {
+    "idle_cpu_blocking_from": "first-native-distribution-v12",
+    "idle_cpu_enforced": true,
+    "idle_cpu_percent_ceiling": 1.0,
+    "shell_rss_blocking_from": "v11.11",
+    "shell_rss_kib_ceiling": 204800
+  },
+  "build_version": "11.26.1",
+  "daemon_rss_kib_excluded_from_budget": {
+    "p50": 142000,
+    "p95": 143424
+  },
+  "max_gap_seconds": 0.325,
+  "measurement_limits": [
+    "RSS covers processes running the exact shell executable path. macOS WebKit content/GPU/network processes are XPC services rather than children and are not attributed here; the ADR baseline of 142,544 KiB was likewise a single process, so this is comparable to it but is not whole-system cost.",
+    "CPU covers the shell only. The fixed observation window does not verify WebKit interactivity or that a particular screen is open."
+  ],
+  "os_build": "26B131",
+  "os_version": "27.2.1",
+  "samples": 97,
+  "schema": "dev.sage.native-shell.macos-performance/v1",
+  "shell_cpu_windows": [
+    {
+      "p95_percent": 0.1,
+      "samples": 10,
+      "start_seconds": 0
+    },
+    {
+      "p95_percent": 0.3,
+      "samples": 10,
+      "start_seconds": 3
+    },
+    {
+      "p95_percent": 0.0,
+      "samples": 9,
+      "start_seconds": 6
+    },
+    {
+      "p95_percent": 0.1,
+      "samples": 10,
+      "start_seconds": 9
+    },
+    {
+      "p95_percent": 0.1,
+      "samples": 10,
+      "start_seconds": 12
+    },
+    {
+      "p95_percent": 0.1,
+      "samples": 9,
+      "start_seconds": 15
+    },
+    {
+      "p95_percent": 0.4,
+      "samples": 10,
+      "start_seconds": 18
+    },
+    {
+      "p95_percent": 0.8,
+      "samples": 10,
+      "start_seconds": 21
+    },
+    {
+      "p95_percent": 0.0,
+      "samples": 9,
+      "start_seconds": 24
+    },
+    {
+      "p95_percent": 0.1,
+      "samples": 10,
+      "start_seconds": 27
+    }
+  ],
+  "shell_idle_cpu_percent": {
+    "p50": 0.0,
+    "p95": 0.1
+  },
+  "shell_process_count_max": 1,
+  "shell_rss_kib": {
+    "max": 105888,
+    "p50": 105824,
+    "p95": 105872
+  },
+  "span_seconds": 29.813,
+  "window": "sustained"
+}

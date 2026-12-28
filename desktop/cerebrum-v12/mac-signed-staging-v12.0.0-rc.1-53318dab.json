@@ -1,0 +1,141 @@
+{
+  "schema": "dev.sage.v12.macos-signed-staging/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "53318dababb69e2f0286a4b3e6463301768cae56",
+  "status": "passed",
+  "host": {
+    "model": "Mac17,6",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "toolchain": {
+    "rustc": "1.97.1",
+    "cargo": "1.97.1",
+    "tauri_cli": "2.11.4",
+    "go": "go1.26.12 darwin/arm64"
+  },
+  "rehearsal": {
+    "build_root": "disposable local clone of the exact source commit",
+    "metadata_only_changes": [
+      "Cargo.toml, Cargo.lock, and tauri.conf.json rehearsal version 12.0.0-rc.1",
+      "temporary production-overlay bundle identifier com.sage.stageprobe.20261217"
+    ],
+    "version": "12.0.0-rc.1",
+    "product_name": "SAGE",
+    "bundle_identifier": "com.sage.stageprobe.20261217",
+    "url_scheme": "sage",
+    "minimum_macos": "26.0",
+    "production_overlay": true,
+    "strip_profile": "checked-in release strip with build-override strip=false",
+    "go_build_linkage": {
+      "applies_to": [
+        "sage-gui",
+        "sage-update-helper"
+      ],
+      "cgo_enabled": true,
+      "goos": "darwin",
+      "goarch": "arm64",
+      "macosx_deployment_target": "26.0",
+      "cgo_cflags": "-mmacosx-version-min=26.0",
+      "cgo_ldflags": "-mmacosx-version-min=26.0",
+      "linkmode": "external",
+      "extldflags": "-mmacosx-version-min=26.0",
+      "note": "v12 Go daemon and update-helper builds use external linking and target the macOS 26 floor; the v11 stager path stays cgo-free and unchanged."
+    },
+    "shell_ui_sha256": {
+      "index.html": "390f9bd881271553f20019f4fbc15910b8bf9f61a61073ca36919b65535cc615",
+      "recovery.css": "6bed69cd835396fba78f3f0a31f2227e3d959ba4adebc6c34d2656bee799912d",
+      "recovery.js": "9ed1156e678154a20469d3e9df33c29cf0a41436d44aa85e8da274cb7f1a0cc6"
+    },
+    "signing": {
+      "method": "Developer ID Application",
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "hardened_runtime": true,
+      "secure_timestamp": true,
+      "camera_entitlement": true
+    }
+  },
+  "architecture": {
+    "arm64": {
+      "target": "aarch64-apple-darwin",
+      "dmg": {
+        "name": "SAGE-v12.0.0-rc.1-macOS-arm64-stageprobe.dmg",
+        "size_bytes": 45083737,
+        "sha256": "914bbb20e0a65d3290cf8a07856a7448e21ccb26797f4a3840df932c61feb16e",
+        "cdhash_full": "6244dafb2fe31a89748a22d19509a7c92eb3266e75310bdea5334f43701f8f70",
+        "signature_timestamp": "17 Dec 2026 at 08:29:32",
+        "strict_codesign_verified": true
+      },
+      "app_bundle": {
+        "identifier": "com.sage.stageprobe.20261217",
+        "minimum_macos": "26.0",
+        "cdhash_full": "2d854bb07a536190092f1df418db0d2ee5f52dda51bc9ead5e584b67f041ea3e",
+        "signature_timestamp": "17 Dec 2026 at 08:29:25",
+        "strict_codesign_verified": true,
+        "mounted_copy_strict_codesign_verified": true,
+        "copied_from_mounted_dmg_strict_codesign_verified": true,
+        "mounted_copy_byte_and_mode_parity": true
+      },
+      "shell": {
+        "identifier": "com.sage.stageprobe.20261217",
+        "size_bytes": 3234160,
+        "sha256": "18f15463871f041535af7e0b7cd2197bc72d8b2fb8ad3a505859a3ddd5bd09f6",
+        "cdhash_full": "2d854bb07a536190092f1df418db0d2ee5f52dda51bc9ead5e584b67f041ea3e",
+        "macho_arch": "arm64",
+        "minos": "26.0",
+        "mode": "755",
+        "strict_codesign_verified": true
+      },
+      "daemon": {
+        "identifier": "sage-gui",
+        "size_bytes": 73512544,
+        "sha256": "9856733514823e01773a5f5672e2c470d02b61d6ca62135e1963c29789fb90d9",
+        "cdhash_full": "023e7878dc3051295a78d129f15ba9188d4bfcc7417b1daee7ee0d4f0e47a763",
+        "macho_arch": "arm64",
+        "minos": "26.0",
+        "mode": "755",
+        "strict_codesign_verified": true,
+        "version_output": "sage-gui 12.0.0-rc.1 (commit 53318da, built 2026-12-17T00:28:05Z, max-app-v31, auto-vote-v30)"
+      },
+      "update_helper": {
+        "identifier": "sage-update-helper",
+        "size_bytes": 30815824,
+        "sha256": "2cfccbd4861da1c9cf08ff1e33dd641fe505e08be6db59d952617b7c35b0a447",
+        "cdhash_full": "1563f3226b19c2f0777bdeecef44cd9d3bd6d722ebe1d65489df93facca76dac",
+        "macho_arch": "arm64",
+        "minos": "26.0",
+        "mode": "755",
+        "strict_codesign_verified": true
+      },
+      "bundle_contract": {
+        "app_verifier": "passed",
+        "dmg_verifier": "passed",
+        "release_pair_app": "passed",
+        "release_pair_dmg": "passed",
+        "single_bundled_daemon": true,
+        "required_update_helper_present": true,
+        "all_executable_leaves_minos_26_0": true,
+        "info_plist_ls_minimum_system_version": "26.0"
+      }
+    }
+  },
+  "local_gates": {
+    "focused_node_tests": "60/60 passed in scripts/release-workflow.test.mjs and scripts/native-shell-production.test.mjs",
+    "production_packaging_contract": "scripts/package-native-shell-macos-production.test.sh passed",
+    "native_shell_quality": "scripts/native-shell-quality.sh passed, including 45 Rust tests, Clippy with warnings denied, release build, Go/Python/Node contract suites, offline pack checks, and assembly/LaunchServices diagnostics",
+    "direct_go_126_12_check": "The daemon and update helper were independently built with Go 1.26.12 and both reported thin arm64 Mach-O minos 26.0 with no host-SDK object-version linker warnings."
+  },
+  "notarization": {
+    "attempted": false,
+    "reason": "No local Apple notarization credentials; the production candidate must run through the protected native-shell-production workflow.",
+    "notarized": false,
+    "ticket_stapled": false,
+    "gatekeeper_app": "rejected: Unnotarized Developer ID",
+    "gatekeeper_dmg": "rejected: Unnotarized Developer ID",
+    "gatekeeper_mounted_app": "rejected: Unnotarized Developer ID",
+    "stapler": "no ticket stapled"
+  },
+  "limits": "This verifies a signed-only arm64 production-overlay rehearsal from 53318dab in a disposable temp clone with a temporary bundle identifier. It proves strict codesign integrity, signed DMG/mounted-copy parity, production bundle/helper layout, arm64 executables, and that the shell, bundled daemon, update helper, and Info.plist all declare the macOS 26.0 floor. It is NOT notarized or stapled, and Gatekeeper rejects the app and DMG as Unnotarized Developer ID. It does not qualify Gatekeeper installation, running on a macOS 26.0 installation specifically, installed update/rollback, LaunchServices, GUI/runtime recovery while the desktop is locked, VoiceOver, human acceptance, or the ordered production rollout on this Mac, the Ableton Mac mini, and DKAN-TII."
+}

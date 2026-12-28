@@ -46,6 +46,7 @@ pub enum StatusError {
     Unavailable(String),
     Incompatible {
         message: String,
+        version_mismatch: bool,
         browser_origin: Option<Box<url::Url>>,
         startup_proof: Option<String>,
     },
@@ -80,9 +81,12 @@ impl std::fmt::Display for StatusError {
     }
 }
 
-pub fn status(sage_home: &std::path::Path) -> Result<Status, StatusError> {
+pub fn status(sage_home: &std::path::Path) -> Result<(Status, Option<u32>), StatusError> {
     let request = br#"{"control_protocol":1,"shell_protocol":1,"operation":"status"}"#;
     let mut stream = connect(sage_home).map_err(StatusError::Unavailable)?;
+    // The server closes this one-request socket as soon as it writes the
+    // response. Query the live connection before sending any bytes.
+    let peer = stream.peer_pid();
     stream
         .set_timeouts(Duration::from_secs(1))
         .map_err(|error| StatusError::Unavailable(error.to_string()))?;
@@ -91,20 +95,28 @@ pub fn status(sage_home: &std::path::Path) -> Result<Status, StatusError> {
     let status: Status =
         serde_json::from_slice(&response).map_err(|error| StatusError::Incompatible {
             message: error.to_string(),
+            version_mismatch: false,
             browser_origin: None,
             startup_proof: None,
         })?;
-    if let Err(message) = validate(&status) {
-        let browser_origin = browser_fallback_origin(&status).map(Box::new);
-        let startup_proof =
-            valid_startup_proof(&status.startup_proof).then(|| status.startup_proof.clone());
-        return Err(StatusError::Incompatible {
-            message,
-            browser_origin,
-            startup_proof,
-        });
+    validate(&status)?;
+    Ok((status, peer))
+}
+
+fn validate(status: &Status) -> Result<(), StatusError> {
+    let contract = validate_contract(status);
+    if contract.is_ok() && supported_daemon_version(&status.daemon_version) {
+        return Ok(());
     }
-    Ok(status)
+    Err(StatusError::Incompatible {
+        version_mismatch: contract.is_ok(),
+        message: contract
+            .err()
+            .unwrap_or_else(|| "unsupported SAGE daemon version".into()),
+        browser_origin: browser_fallback_origin(status).map(Box::new),
+        startup_proof: valid_startup_proof(&status.startup_proof)
+            .then(|| status.startup_proof.clone()),
+    })
 }
 
 fn browser_fallback_origin(status: &Status) -> Option<url::Url> {
@@ -115,14 +127,13 @@ fn browser_fallback_origin(status: &Status) -> Option<url::Url> {
     }
 }
 
-fn validate(status: &Status) -> Result<(), String> {
+fn validate_contract(status: &Status) -> Result<(), String> {
     if status.control_protocol != 1
         || status.api_schema != 1
         || status.min_shell_protocol > 1
         || status.max_shell_protocol < 1
         || status.min_shell_protocol > status.max_shell_protocol
         || !valid_generation(&status.instance_generation)
-        || !supported_daemon_version(&status.daemon_version)
     {
         return Err("incompatible SAGE daemon control response".into());
     }
@@ -170,6 +181,10 @@ fn supported_daemon_version(value: &str) -> bool {
     if cfg!(debug_assertions) && value == "dev" {
         return true;
     }
+    compatible_release(value, env!("CARGO_PKG_VERSION"))
+}
+
+fn compatible_release(value: &str, shell: &str) -> bool {
     let value = value.strip_prefix('v').unwrap_or(value);
     let (without_build, build) = value
         .split_once('+')
@@ -189,7 +204,9 @@ fn supported_daemon_version(value: &str) -> bool {
     }
     let major = parts[0].parse::<u64>().ok();
     let minor = parts[1].parse::<u64>().ok();
-    major == Some(11) && matches!(minor, Some(10..=26))
+    // Keep v11 bridge compatibility, but only qualify exact v12.0 pairs.
+    (major == Some(11) && matches!(minor, Some(10..=26)))
+        || (major == Some(12) && minor == Some(0) && value == shell)
 }
 
 fn valid_semver_number(value: &str) -> bool {
@@ -209,7 +226,8 @@ fn valid_semver_identifiers(value: &str) -> bool {
 
 pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
     let parsed = url::Url::parse(raw).map_err(|error| error.to_string())?;
-    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"));
+    // Url::host_str retains brackets around an IPv6 literal.
+    let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     if parsed.scheme() != "http"
         || !loopback
         || parsed.port().is_none()
@@ -224,21 +242,81 @@ pub fn validate_origin(raw: &str) -> Result<url::Url, String> {
     Ok(parsed)
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn local_peer_pid(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let size = std::mem::size_of_val(&pid) as libc::socklen_t;
+    let mut len = size;
+    // SAFETY: the connected stream owns this fd for the call and both
+    // output pointers have the sizes required by LOCAL_PEERPID.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            std::ptr::addr_of_mut!(pid).cast(),
+            &mut len,
+        )
+    };
+    (result == 0 && len == size && pid > 0).then_some(pid as u32)
+}
+
 trait ControlStream: Send {
+    fn peer_pid(&self) -> Option<u32> {
+        None
+    }
     fn set_timeouts(&mut self, duration: Duration) -> std::io::Result<()>;
     fn write_all(&mut self, payload: &[u8]) -> std::io::Result<()>;
     fn read_exact(&mut self, payload: &mut [u8]) -> std::io::Result<()>;
 }
 
 #[cfg(unix)]
-impl ControlStream for std::os::unix::net::UnixStream {
+struct UnixControlStream {
+    socket: std::os::unix::net::UnixStream,
+    deadline: std::time::Instant,
+}
+
+#[cfg(unix)]
+impl Read for UnixControlStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // A socket timeout applies per read. Keep one deadline for the
+        // status response, including a fragmented header and body.
+        let remaining = remaining_timeout(self.deadline)?;
+        let timeout = self.socket.set_read_timeout(Some(remaining));
+        #[cfg(target_os = "macos")]
+        let timeout = timeout.or_else(|err| {
+            // A peer may already have closed after sending its response.
+            // macOS then rejects SO_RCVTIMEO with EINVAL even when the
+            // frame is buffered. Never wait without a deadline; EOF still
+            // rejects a truncated frame.
+            if err.raw_os_error() == Some(libc::EINVAL) {
+                self.socket.set_nonblocking(true)
+            } else {
+                Err(err)
+            }
+        });
+        timeout?;
+        let count = self.socket.read(buf)?;
+        remaining_timeout(self.deadline)?;
+        Ok(count)
+    }
+}
+
+#[cfg(unix)]
+impl ControlStream for UnixControlStream {
+    #[cfg(target_os = "macos")]
+    fn peer_pid(&self) -> Option<u32> {
+        local_peer_pid(&self.socket)
+    }
+
     fn set_timeouts(&mut self, duration: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(duration))?;
-        self.set_write_timeout(Some(duration))
+        self.deadline = std::time::Instant::now() + duration;
+        self.socket.set_write_timeout(Some(duration))
     }
 
     fn write_all(&mut self, payload: &[u8]) -> std::io::Result<()> {
-        Write::write_all(self, payload)
+        self.socket.write_all(payload)
     }
 
     fn read_exact(&mut self, payload: &mut [u8]) -> std::io::Result<()> {
@@ -246,7 +324,13 @@ impl ControlStream for std::os::unix::net::UnixStream {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn current_euid() -> u32 {
     unsafe extern "C" {
         fn geteuid() -> u32;
@@ -260,18 +344,13 @@ fn verify_unix_peer(
     socket: &std::os::unix::net::UnixStream,
     expected_uid: u32,
 ) -> Result<(), String> {
-    use std::ffi::c_int;
     use std::os::unix::io::AsRawFd;
 
-    unsafe extern "C" {
-        fn getpeereid(fildes: c_int, euid: *mut u32, egid: *mut u32) -> c_int;
-    }
-
-    let mut peer_uid: u32 = 0;
-    let mut peer_gid: u32 = 0;
+    let mut peer_uid: libc::uid_t = 0;
+    let mut peer_gid: libc::gid_t = 0;
     // SAFETY: socket.as_raw_fd() is a live connected Unix domain socket and
     // peer_uid/peer_gid are valid writable out-parameters.
-    let rc = unsafe { getpeereid(socket.as_raw_fd(), &mut peer_uid, &mut peer_gid) };
+    let rc = unsafe { libc::getpeereid(socket.as_raw_fd(), &mut peer_uid, &mut peer_gid) };
     if rc != 0 {
         return Err(format!(
             "could not verify SAGE control peer identity: {}",
@@ -345,7 +424,7 @@ fn verify_unix_peer(
     _socket: &std::os::unix::net::UnixStream,
     _expected_uid: u32,
 ) -> Result<(), String> {
-    Ok(())
+    Err("unsupported Unix platform for SAGE control peer verification".into())
 }
 
 #[cfg(unix)]
@@ -371,10 +450,13 @@ fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String
     {
         return Err("unsafe SAGE control socket".into());
     }
-    let stream =
+    let socket =
         std::os::unix::net::UnixStream::connect(endpoint).map_err(|error| error.to_string())?;
-    verify_unix_peer(&stream, euid)?;
-    Ok(Box::new(stream) as Box<dyn ControlStream>)
+    verify_unix_peer(&socket, euid)?;
+    Ok(Box::new(UnixControlStream {
+        socket,
+        deadline: std::time::Instant::now(),
+    }) as Box<dyn ControlStream>)
 }
 
 #[cfg(windows)]
@@ -385,7 +467,7 @@ struct WindowsPipe {
 
 #[cfg(windows)]
 impl WindowsPipe {
-    fn connect(path: &str, timeout: Duration) -> std::io::Result<Self> {
+    fn connect(path: &str, expected_sid: &str, timeout: Duration) -> std::io::Result<Self> {
         use std::os::windows::io::FromRawHandle;
         use std::time::Instant;
         use windows_sys::Win32::Foundation::{
@@ -414,6 +496,7 @@ impl WindowsPipe {
                 // SAFETY: a successful CreateFileW call returns a newly owned
                 // handle, and OwnedHandle becomes its sole closing owner.
                 let handle = unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(handle) };
+                verify_windows_pipe_owner(&handle, expected_sid)?;
                 return Ok(Self { handle, timeout });
             }
             let error = std::io::Error::last_os_error();
@@ -499,7 +582,7 @@ impl WindowsPipe {
                 }
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    "SAGE control pipe operation timed out",
+                    "SAGE control operation timed out",
                 ));
             }
             if wait != WAIT_OBJECT_0 {
@@ -560,16 +643,141 @@ fn timeout_millis(duration: Duration) -> u32 {
     duration.as_millis().min(u128::from(u32::MAX)) as u32
 }
 
-#[cfg(windows)]
 fn remaining_timeout(deadline: std::time::Instant) -> std::io::Result<Duration> {
     let remaining = deadline.saturating_duration_since(std::time::Instant::now());
     if remaining.is_zero() {
         Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
-            "SAGE control pipe operation timed out",
+            "SAGE control operation timed out",
         ))
     } else {
         Ok(remaining)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn verify_windows_pipe_owner(
+    handle: &std::os::windows::io::OwnedHandle,
+    expected_sid: &str,
+) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::{ptr, slice};
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+
+    unsafe {
+        let mut owner_sid = ptr::null_mut();
+        let mut security_descriptor = ptr::null_mut();
+        let status = GetSecurityInfo(
+            handle.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner_sid,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut security_descriptor,
+        );
+        if status != ERROR_SUCCESS || owner_sid.is_null() {
+            if !security_descriptor.is_null() {
+                LocalFree(security_descriptor);
+            }
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "could not verify SAGE control pipe owner",
+            ));
+        }
+        let mut wide = ptr::null_mut();
+        let converted = ConvertSidToStringSidW(owner_sid, &mut wide);
+        if converted == 0 || wide.is_null() {
+            LocalFree(security_descriptor);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "could not format SAGE control pipe owner SID",
+            ));
+        }
+        let mut len = 0usize;
+        while *wide.add(len) != 0 {
+            len += 1;
+        }
+        let owner = String::from_utf16(slice::from_raw_parts(wide, len));
+        LocalFree(wide.cast());
+        LocalFree(security_descriptor);
+        let owner = owner.map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "invalid SAGE control pipe owner SID",
+            )
+        })?;
+        // Standard desktop runs own pipes as TokenUser; elevated Administrator
+        // runs assign TokenOwner (e.g. BUILTIN\Administrators) by default.
+        let matches_user = owner.eq_ignore_ascii_case(expected_sid);
+        let matches_elevated_owner = !matches_user
+            && current_user_sid()
+                .ok()
+                .is_some_and(|user_sid| user_sid.eq_ignore_ascii_case(expected_sid))
+            && current_token_owner_sid()
+                .ok()
+                .is_some_and(|token_owner| owner.eq_ignore_ascii_case(&token_owner));
+        if !matches_user && !matches_elevated_owner {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "unsafe SAGE control pipe owner identity",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn current_token_owner_sid() -> Result<String, String> {
+    use std::{ptr, slice};
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_OWNER, TOKEN_QUERY, TokenOwner};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err("cannot open process token".into());
+        }
+        let mut size = 0;
+        GetTokenInformation(token, TokenOwner, ptr::null_mut(), 0, &mut size);
+        if size == 0 {
+            CloseHandle(token);
+            return Err("cannot read process owner SID size".into());
+        }
+        let mut buffer = vec![0u8; size as usize];
+        if GetTokenInformation(
+            token,
+            TokenOwner,
+            buffer.as_mut_ptr().cast(),
+            size,
+            &mut size,
+        ) == 0
+        {
+            CloseHandle(token);
+            return Err("cannot read process owner SID".into());
+        }
+        let owner = &*(buffer.as_ptr().cast::<TOKEN_OWNER>());
+        let mut wide = ptr::null_mut();
+        if ConvertSidToStringSidW(owner.Owner, &mut wide) == 0 || wide.is_null() {
+            CloseHandle(token);
+            return Err("cannot format process owner SID".into());
+        }
+        let mut len = 0usize;
+        while *wide.add(len) != 0 {
+            len += 1;
+        }
+        let sid =
+            String::from_utf16(slice::from_raw_parts(wide, len)).map_err(|error| error.to_string());
+        LocalFree(wide.cast());
+        CloseHandle(token);
+        sid
     }
 }
 
@@ -579,7 +787,7 @@ fn connect(sage_home: &std::path::Path) -> Result<Box<dyn ControlStream>, String
     let home = windows_home_identity(sage_home)?;
     let suffix = windows_pipe_suffix(&sid, &home);
     let path = format!(r"\\.\pipe\sage-shell-control-{suffix}");
-    WindowsPipe::connect(&path, Duration::from_secs(1))
+    WindowsPipe::connect(&path, &sid, Duration::from_secs(1))
         .map(|pipe| Box::new(pipe) as Box<dyn ControlStream>)
         .map_err(|error| error.to_string())
 }
@@ -637,7 +845,7 @@ fn windows_pipe_suffix(sid: &str, canonical_home: &str) -> String {
 }
 
 #[cfg(windows)]
-fn current_user_sid() -> Result<String, String> {
+pub(crate) fn current_user_sid() -> Result<String, String> {
     use std::{ptr, slice};
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
@@ -651,6 +859,10 @@ fn current_user_sid() -> Result<String, String> {
         }
         let mut size = 0;
         GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut size);
+        if size == 0 {
+            CloseHandle(token);
+            return Err("cannot read process SID size".into());
+        }
         let mut buffer = vec![0u8; size as usize];
         if GetTokenInformation(
             token,
@@ -665,7 +877,7 @@ fn current_user_sid() -> Result<String, String> {
         }
         let user = &*(buffer.as_ptr().cast::<TOKEN_USER>());
         let mut wide = ptr::null_mut();
-        if ConvertSidToStringSidW(user.User.Sid, &mut wide) == 0 {
+        if ConvertSidToStringSidW(user.User.Sid, &mut wide) == 0 || wide.is_null() {
             CloseHandle(token);
             return Err("cannot format process SID".into());
         }
@@ -673,11 +885,11 @@ fn current_user_sid() -> Result<String, String> {
         while *wide.add(len) != 0 {
             len += 1;
         }
-        let sid = String::from_utf16(slice::from_raw_parts(wide, len))
-            .map_err(|error| error.to_string())?;
+        let sid =
+            String::from_utf16(slice::from_raw_parts(wide, len)).map_err(|error| error.to_string());
         LocalFree(wide.cast());
         CloseHandle(token);
-        Ok(sid)
+        sid
     }
 }
 
@@ -710,6 +922,100 @@ fn read_frame(stream: &mut dyn ControlStream) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_peer_may_leave_a_complete_status_frame_buffered() {
+        use std::os::unix::net::UnixStream;
+        for payload in [b"done".as_slice(), b"don"] {
+            let (socket, mut peer) = UnixStream::pair().unwrap();
+            let mut stream = UnixControlStream {
+                socket,
+                deadline: std::time::Instant::now(),
+            };
+            stream.set_timeouts(Duration::from_secs(1)).unwrap();
+            Write::write_all(&mut peer, &4u32.to_be_bytes()).unwrap();
+            Write::write_all(&mut peer, payload).unwrap();
+            // The daemon closes immediately after sending its one response.
+            drop(peer);
+            let result = read_frame(&mut stream);
+            if payload.len() == 4 {
+                assert_eq!(result.unwrap(), payload);
+            } else {
+                assert!(result.is_err(), "truncated reply accepted");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn partial_status_cannot_extend_the_response_deadline() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        use std::os::unix::net::UnixListener;
+        use std::thread;
+
+        let mut id = [0u8; 8];
+        getrandom::fill(&mut id).unwrap();
+        let home = std::env::temp_dir().join(format!("ss-{:x}", u64::from_ne_bytes(id)));
+        let run = home.join("run");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&run)
+            .unwrap();
+        let socket = run.join("shell-control.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // If a client cannot connect, don't block the test runner in join().
+        listener.set_nonblocking(true).unwrap();
+        let server = thread::spawn(move || {
+            let reply = format!(
+                r#"{{"control_protocol":1,"daemon_version":"{}","api_schema":1,"min_shell_protocol":1,"max_shell_protocol":1,"instance_generation":"{}","state":"starting"}}"#,
+                env!("CARGO_PKG_VERSION"),
+                "A".repeat(43)
+            );
+            for delay in [600, 5] {
+                let until = std::time::Instant::now() + Duration::from_secs(5);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                std::time::Instant::now() < until,
+                                "no test client connected"
+                            );
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(e) => panic!("accepting test client: {e}"),
+                    }
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut size = [0; 4];
+                Read::read_exact(&mut socket, &mut size).unwrap();
+                let mut request = vec![0; u32::from_be_bytes(size) as usize];
+                Read::read_exact(&mut socket, &mut request).unwrap();
+                let header = (reply.len() as u32).to_be_bytes();
+                Write::write_all(&mut socket, &header[..2]).unwrap();
+                thread::sleep(Duration::from_millis(delay));
+                if Write::write_all(&mut socket, &header[2..]).is_err()
+                    || Write::write_all(&mut socket, &reply.as_bytes()[..1]).is_err()
+                {
+                    continue;
+                }
+                thread::sleep(Duration::from_millis(delay));
+                let _ = Write::write_all(&mut socket, &reply.as_bytes()[1..]);
+            }
+        });
+        let slow = status(&home);
+        let fast = status(&home);
+        server.join().unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(matches!(slow, Err(StatusError::Unavailable(_))), "{slow:?}");
+        assert_eq!(fast.unwrap().0.state, DaemonState::Starting);
+    }
 
     #[test]
     fn origin_is_exact_loopback_http() {
@@ -771,6 +1077,7 @@ mod tests {
         assert!(supported_daemon_version("11.25.0"));
         assert!(supported_daemon_version("v11.25.1-rc.1+build.7"));
         assert!(supported_daemon_version("11.26.0"));
+        assert!(supported_daemon_version("11.26.2"));
         assert!(!supported_daemon_version("11.27.0"));
         assert!(!supported_daemon_version("eleven"));
         assert!(valid_generation(&"A".repeat(43)));
@@ -779,10 +1086,24 @@ mod tests {
     }
 
     #[test]
-    fn release_11_26_preserves_protocol_validation() {
+    fn v12_requires_an_exact_supported_pair() {
+        let shell = "12.0.0-rc.1";
+        assert!(compatible_release("v12.0.0-rc.1", shell));
+        assert!(compatible_release("12.0.0", "12.0.0"));
+        assert!(compatible_release("11.26.1", shell));
+        assert!(compatible_release("11.26.2", shell));
+        assert!(!compatible_release(shell, "11.26.1"));
+        assert!(!compatible_release("12.0.0", shell));
+        assert!(!compatible_release("12.0.0-rc.2", shell));
+        assert!(!compatible_release("12.1.0", "12.1.0"));
+        assert!(!compatible_release("12.0.01", "12.0.01"));
+    }
+
+    #[test]
+    fn packaged_release_preserves_protocol_validation() {
         let status = || Status {
             control_protocol: 1,
-            daemon_version: "11.26.0".into(),
+            daemon_version: env!("CARGO_PKG_VERSION").into(),
             api_schema: 1,
             min_shell_protocol: 1,
             max_shell_protocol: 1,
@@ -792,6 +1113,16 @@ mod tests {
             startup_proof: String::new(),
         };
         assert!(validate(&status()).is_ok());
+        assert!(matches!(
+            validate(&Status {
+                daemon_version: "11.27.0".into(),
+                ..status()
+            }),
+            Err(StatusError::Incompatible {
+                version_mismatch: true,
+                ..
+            })
+        ));
         for incompatible in [
             Status {
                 control_protocol: 2,
@@ -812,10 +1143,17 @@ mod tests {
             },
             Status {
                 daemon_version: "11.27.0".into(),
+                api_schema: 2,
                 ..status()
             },
         ] {
-            assert!(validate(&incompatible).is_err());
+            assert!(matches!(
+                validate(&incompatible),
+                Err(StatusError::Incompatible {
+                    version_mismatch: false,
+                    ..
+                })
+            ));
         }
     }
 
@@ -919,8 +1257,9 @@ mod tests {
     #[test]
     fn windows_pipe_deadline_cancels_a_stalled_frame() {
         let (name, server) = stalled_pipe_server(&[]);
+        let sid = current_user_sid().expect("current user SID");
         let mut pipe =
-            WindowsPipe::connect(&name, Duration::from_secs(1)).expect("connect test pipe");
+            WindowsPipe::connect(&name, &sid, Duration::from_secs(1)).expect("connect test pipe");
         pipe.set_timeouts(Duration::from_millis(50))
             .expect("set test deadline");
         let started = std::time::Instant::now();
@@ -938,8 +1277,9 @@ mod tests {
     #[test]
     fn windows_pipe_deadline_cancels_a_stalled_write() {
         let (name, server) = stalled_pipe_server(&[]);
+        let sid = current_user_sid().expect("current user SID");
         let mut pipe =
-            WindowsPipe::connect(&name, Duration::from_secs(1)).expect("connect test pipe");
+            WindowsPipe::connect(&name, &sid, Duration::from_secs(1)).expect("connect test pipe");
         pipe.set_timeouts(Duration::from_millis(50))
             .expect("set test deadline");
         let started = std::time::Instant::now();
@@ -957,8 +1297,9 @@ mod tests {
     #[test]
     fn windows_pipe_deadline_cancels_a_partial_frame() {
         let (name, server) = stalled_pipe_server(&[0, 0]);
+        let sid = current_user_sid().expect("current user SID");
         let mut pipe =
-            WindowsPipe::connect(&name, Duration::from_secs(1)).expect("connect test pipe");
+            WindowsPipe::connect(&name, &sid, Duration::from_secs(1)).expect("connect test pipe");
         pipe.set_timeouts(Duration::from_millis(50))
             .expect("set test deadline");
         let started = std::time::Instant::now();
@@ -970,5 +1311,59 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(200));
         drop(pipe);
         server.join().expect("partial-frame server exits");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_pipe_rejects_mismatched_owner_sid() {
+        let (name, server) = stalled_pipe_server(&[]);
+        let Err(error) = WindowsPipe::connect(&name, "S-1-5-21-0-0-0-9999", Duration::from_secs(1))
+        else {
+            panic!("foreign owner SID must be rejected");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        server.join().expect("stalled server exits");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_connect_verifies_owner_mode_and_peer_identity() {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        use std::os::unix::net::UnixListener;
+
+        let mut id = [0u8; 8];
+        getrandom::fill(&mut id).unwrap();
+        let home = std::env::temp_dir().join(format!("ss-uid-{:x}", u64::from_ne_bytes(id)));
+        let run = home.join("run");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&run)
+            .unwrap();
+        let socket_path = run.join("shell-control.sock");
+        let _listener = UnixListener::bind(&socket_path).unwrap();
+        std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        // Matching owner, safe modes, and matching peer UID succeed.
+        assert!(connect(&home).is_ok());
+
+        // Mismatched expected peer UID is rejected on macOS and Linux.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            let client = std::os::unix::net::UnixStream::connect(&socket_path).unwrap();
+            let err = verify_unix_peer(&client, current_euid().wrapping_add(1))
+                .expect_err("foreign peer UID must be rejected");
+            assert!(err.contains("peer identity"));
+        }
+
+        // World-accessible socket is rejected.
+        std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o666)).unwrap();
+        let err = match connect(&home) {
+            Ok(_) => panic!("permissive socket must be rejected"),
+            Err(err) => err,
+        };
+        assert!(err.contains("unsafe SAGE control socket"));
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

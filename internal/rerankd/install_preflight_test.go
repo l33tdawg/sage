@@ -63,4 +63,11 @@ func TestEngineProbesScrubSageEnv(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "SAGE_PASSPHRASE")
 	require.NotContains(t, string(raw), "SAGE_EMBEDDING_API_KEY")
+
+	require.NoError(t, os.Remove(outFile))
+	require.True(t, m.managedEngineRuns(context.Background()))
+	raw, err = os.ReadFile(outFile)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "SAGE_PASSPHRASE")
+	require.NotContains(t, string(raw), "SAGE_EMBEDDING_API_KEY")
 }

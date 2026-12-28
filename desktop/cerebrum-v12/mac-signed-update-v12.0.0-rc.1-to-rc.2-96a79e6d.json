@@ -1,0 +1,99 @@
+{
+  "schema": "dev.sage.native-shell.macos-signed-update-rehearsal/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "96a79e6d6fab9ab331713daaab6cca0d6bf000ba",
+  "test_harness_base_commit": "43845842bbaaa1fcfd4b78c6a5dce69d65916288",
+  "status": "passed",
+  "test": "web/update_darwin_signed_rehearsal_test.go",
+  "host": {
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "old": {
+    "version": "12.0.0-rc.1",
+    "bundle_identifier": "com.sage.brain",
+    "shell": {
+      "size_bytes": 3184544,
+      "sha256": "20dcf52f67e8532227ccf9a28e637cd863f5b4a41e646f772d722936d8e30159"
+    },
+    "update_helper": {
+      "size_bytes": 29928784,
+      "sha256": "6cdcb74e04d466498ea6c0db256de519dad8dcecb720e8ac4075bf5e5317a64b"
+    },
+    "daemon": {
+      "size_bytes": 71799856,
+      "sha256": "5ff31c174f0fac4dfcabd536d21c3a3aa509e3db2376ea225e3522426fb52976"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "cdhash": "2ec71fb577dbcff869dd303e7ca483f934f84fc4",
+      "timestamp": "16 Dec 2026 at 02:22:37",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "new": {
+    "version": "12.0.0-rc.2",
+    "bundle_identifier": "com.sage.brain",
+    "shell": {
+      "size_bytes": 3184544,
+      "sha256": "ac46ef5c178f805e7d9365ee9b104c4a2afbf883381342e4735a3866654e6e54"
+    },
+    "update_helper": {
+      "size_bytes": 29928784,
+      "sha256": "14634a0e7b0415cd5c62f70c89bcfdbaac8d5df00cca3d112b23595003f1c12b"
+    },
+    "daemon": {
+      "size_bytes": 71799856,
+      "sha256": "4a70ade79096ad11ed4dd5e623167b382a2c5fcc41ee20a27cc0cd28b1691ebd"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "cdhash": "2c065d004a75675038dcb3a76d4e3248ff1a390b",
+      "timestamp": "16 Dec 2026 at 02:23:21",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "cases": [
+    {
+      "name": "TestSignedNativeShellPendingUpdateInstallAndRollback",
+      "result": "passed",
+      "duration_seconds": 3.0,
+      "verified": [
+        "pending marker records rc.2 with rc.1 rollback version",
+        "activated destination passes cryptographic Developer ID verification and reports rc.2",
+        "rollback archive passes cryptographic verification and reports rc.1",
+        "rollback restores rc.1 at the final launch path and clears marker and backup"
+      ]
+    },
+    {
+      "name": "TestSignedNativeShellPendingUpdateRestoresAfterActivationFailure",
+      "result": "passed",
+      "duration_seconds": 2.52,
+      "verified": [
+        "post-activation verification failure triggers restoration of signed rc.1",
+        "restored destination passes cryptographic Developer ID verification",
+        "pending marker and rollback archive are removed after restore"
+      ]
+    },
+    {
+      "name": "TestSignedNativeShellDetachedHelperConfirmsStartup",
+      "result": "passed",
+      "duration_seconds": 2.2,
+      "verified": [
+        "signed rc.2 update helper is copied to SAGE.app.update-helper and its Developer ID leaf is verified",
+        "production startPendingUpdateRecovery launches the signed helper with updater PID and kernel start identity",
+        "signed helper remains alive across multiple polls while the updater is live and leaves the pending rc.2 app and rollback copy intact",
+        "MarkPendingUpdateStartup writes SAGE.app.update-started and the signed helper exits without rolling back rc.2",
+        "ConfirmPendingUpdate clears the pending marker, rollback copy and external helper while retaining the startup marker",
+        "activated destination still passes cryptographic bundle verification and reports rc.2"
+      ]
+    }
+  ],
+  "verification_scope": "Both candidates are real Developer-ID-signed-only arm64 production-layout apps with the production identifier, hardened runtime, secure timestamps, camera entitlement, and signed daemon/helper leaves. The tests deliberately use verifySignedSAGEAppCryptographic instead of spctl so they can exercise the production pending-update, rollback and signed-helper startup-confirmation paths without a notarization ticket. They launch the real signed rc.2 helper through startPendingUpdateRecovery and confirm startup via MarkPendingUpdateStartup and ConfirmPendingUpdate. They do not exercise the signed helper's failed-start automatic rollback-and-relaunch branch, the socket-derived installed update flow, or Gatekeeper acceptance.",
+  "limits": "This is a signed-only package-transition and helper startup rehearsal on an arm64 host. Both apps are rejected by Gatekeeper as Unnotarized Developer ID. No notarized candidate, installed /Applications replacement, signed failed-start helper relaunch, native Intel execution, or human acceptance is claimed."
+}

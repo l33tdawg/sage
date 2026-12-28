@@ -335,6 +335,9 @@ func TestDirectionalPartialUpdatesPreserveConcurrentOppositeLane(t *testing.T) {
 		return &SyncPolicyResponse{Status: "applied", Revision: req.Revision}, nil
 	}
 
+	control, err := ss.GetSyncControl(ctx, "chain-peer")
+	require.NoError(t, err)
+	initial := SubscriptionVersion(control, nil)
 	publish := []string{"copy.docs"}
 	subscribe := []string{"peer.notes"}
 	errCh := make(chan error, 2)
@@ -347,7 +350,7 @@ func TestDirectionalPartialUpdatesPreserveConcurrentOppositeLane(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		_, updateErr := m.UpdateDirectionalSyncPolicy(ctx, "chain-peer", nil, &subscribe)
+		_, updateErr := m.UpdateReviewedSyncPolicy(ctx, "chain-peer", nil, &subscribe, initial)
 		errCh <- updateErr
 	}()
 	wg.Wait()
@@ -362,6 +365,31 @@ func TestDirectionalPartialUpdatesPreserveConcurrentOppositeLane(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, publish, storedPublish)
 	assert.Equal(t, subscribe, storedSubscribe)
+
+	// Two drafts based on the same selection cannot both replace it.
+	version := SubscriptionVersion(control, subscribe)
+	outcomes := make(chan error, 2)
+	for _, choice := range [][]string{{}, {"peer.other"}} {
+		go func(next []string) {
+			_, err := m.UpdateReviewedSyncPolicy(ctx, "chain-peer", nil, &next, version)
+			outcomes <- err
+		}(choice)
+	}
+	first, second := <-outcomes, <-outcomes
+	if first != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first)
+	require.ErrorIs(t, second, ErrSubscriptionChanged)
+	after, err := ss.GetDirectionalSyncDomains(ctx, "chain-peer", store.SyncDirectionLocalSubscribe)
+	require.NoError(t, err)
+	stale := *control
+	stale.PolicyEpoch = "previous-pairing"
+	_, err = m.UpdateReviewedSyncPolicy(ctx, "chain-peer", nil, &subscribe, SubscriptionVersion(&stale, after))
+	require.ErrorIs(t, err, ErrSubscriptionChanged)
+	storedPublish, err = ss.GetDirectionalSyncDomains(ctx, "chain-peer", store.SyncDirectionLocalPublish)
+	require.NoError(t, err)
+	require.Equal(t, publish, storedPublish)
 }
 
 func preparePendingPeerRBACPolicy(t *testing.T, m *Manager, ss *store.SQLiteStore, bs *store.BadgerStore, chainID string) {

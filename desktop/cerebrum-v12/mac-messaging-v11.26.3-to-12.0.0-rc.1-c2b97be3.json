@@ -1,0 +1,89 @@
+{
+  "schema": "dev.sage.v12.messaging-compatibility/v1",
+  "recorded_on": "2026-12-16",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "v12_artifact": {
+    "version": "12.0.0-rc.1",
+    "build_commit": "c2b97be364a43f2b7e214366fb1b2b3083f4af60",
+    "sha256": "3dded7be74ce8b4a2a0f1cd407f003942e68cea185ece2489571f127d5d48873",
+    "source": "disposable arm64 sage-gui built from the current v12 branch head with rehearsal version stamp; includes v11.26.3 merged at 6ec8dd3e"
+  },
+  "v11_artifact": {
+    "version": "11.26.3",
+    "release_dmg_sha256": "6473108ff3284a3944bbb8623a2a789f2c9722dec4ec0fcb3dd0f3b5623c58ae",
+    "daemon_sha256": "97c6f672f36fac0d944a304803bc5b225376d2608cb5d4b5ff843cbb6c36b0fb",
+    "source": "SAGE.app/Contents/MacOS/sage-gui extracted read-only from the published arm64 release DMG",
+    "python_sdk": {
+      "package": "sage-agent-sdk",
+      "version": "11.26.3",
+      "sdist_sha256": "f413b8efbeee8789413973f38db55eae346da573c27e13d2778d30f972091ed2",
+      "wheel_sha256": "cd4ae8999829944255322e0a3f63a6e701dda42c4960d75f03a71e7a53dc0570"
+    }
+  },
+  "runs": [
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-sage-gui> --messages",
+      "server": "v12.0.0-rc.1",
+      "clients": ["v12.0.0-rc.1 MCP"],
+      "surfaces": [
+        "operator note to exact local recipient and close without reply",
+        "canonical sage_message_send idempotency",
+        "passive sage_inbox inspection without claim",
+        "sage_message_claim and signed read confirmation before reply",
+        "sage_message_reply completion and status",
+        "same-tab disconnect, withdrawn evidence and reconnect",
+        "daemon restart with retained completion",
+        "fresh Explorer history readback"
+      ],
+      "result": "PASS: distinct reply and no-reply evidence survived restart",
+      "paused_evidence_withdrawn_ms": 26,
+      "passed": true
+    },
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-sage-gui> --messages <v11.26.3-sage-gui>",
+      "server": "v12.0.0-rc.1",
+      "clients": ["v11.26.3 MCP", "v12.0.0-rc.1 MCP", "v12.0.0-rc.1 SDK"],
+      "surfaces": [
+        "same-key canonical replay returns the original message ID",
+        "retained legacy sage_pipe send against the v12 daemon",
+        "both v11.26.3 and v12 clients observe one pending inbox item without claiming",
+        "v11.26.3 client completes the request through legacy sage_pipe_result",
+        "bounded sage_turn returns only unread pointer/count, never pipe bodies",
+        "both clients read attributed replies through sage_message_replies",
+        "one combined dashboard completion history"
+      ],
+      "result": "PASS: cross-version replay, legacy reply, passive turns and one dashboard history",
+      "paused_evidence_withdrawn_ms": 23,
+      "passed": true
+    },
+    {
+      "command": "node web/testdata/explorer-live.mjs <v12-sage-gui> --message-sdk <v11.26.3-sdist>/src",
+      "server": "v12.0.0-rc.1",
+      "clients": ["v11.26.3 Python SDK", "v12 Python SDK"],
+      "surfaces": [
+        "v11.26.3 parser rejects a successful durable receipt that omits expires_at (known released-SDK limitation)",
+        "v12 SDK replays the same idempotency key and recovers the original message ID",
+        "daemon restart preserves the pending original",
+        "v12 SDK replies with the same ID and attributed result",
+        "v11.26.3 client verifies the reply and status",
+        "timed send from v11.26.3 and fresh durable send from v12 produce three retained entries"
+      ],
+      "result": "PASS: Python SDK recovery, reply attribution and one entry per durable or timed send",
+      "v11_receipt_outcome": "missing expiry rejected",
+      "passed": true
+    }
+  ],
+  "limits": {
+    "local_signed_mcp_clients_only": true,
+    "installed_signed_mac_app": false,
+    "mixed_network_federation_delivery": false,
+    "evidence_scope": "This qualifies local v12-to-v12 and exact published v11.26.3-to-v12 client/daemon messaging compatibility. The published v11.26.3 Python parser still rejects durable receipts; the v12 parser accepts them and recovers the original ID with the same key. Distributing the v12 parser fix through a future SDK package remains the v12/12 follow-up."
+  }
+}

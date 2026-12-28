@@ -161,3 +161,36 @@ func TestFederatedAgentExposureRequiresActiveSyncControl(t *testing.T) {
 		ctx, binding, FederatedAgentExposureModeNone, nil, 0)
 	require.True(t, errors.Is(err, ErrFederatedAgentExposureBindingMismatch), "got %v", err)
 }
+
+func TestFederatedAgentExposurePrivateJoinAndRepair(t *testing.T) {
+	ctx := context.Background()
+	s := newSyncTestStore(t)
+	b := federatedReaderTestBinding(t, "dept", "first", "cd")
+	activate := func() {
+		require.NoError(t, s.PrepareSyncControl(ctx, SyncControl{
+			RemoteChainID: b.RemoteChainID, Role: "guest", ControllerChainID: "chain-local",
+			ControllerAgentID: b.PeerAgentID, PeerAgentID: b.PeerAgentID, PolicyEpoch: b.PolicyEpoch,
+			RemoteCAPin: b.RemoteCAPin, PolicyVersion: CurrentPeerRBACPolicyVersion,
+		}))
+		require.NoError(t, s.ActivatePrivateSyncControl(ctx, b.RemoteChainID, b.PolicyEpoch))
+	}
+	activate()
+	initial, err := s.GetFederatedAgentExposure(ctx, b)
+	require.NoError(t, err)
+	require.Equal(t, FederatedAgentExposureModeNone, initial.Mode)
+	selected, err := s.SetBoundFederatedAgentExposure(ctx, b, FederatedAgentExposureModeSelected, []string{testPeerAgentID(t)}, initial.Revision)
+	require.NoError(t, err)
+	require.NoError(t, s.ActivatePrivateSyncControl(ctx, b.RemoteChainID, b.PolicyEpoch))
+	retry, err := s.GetFederatedAgentExposure(ctx, b)
+	require.NoError(t, err)
+	require.Equal(t, selected, retry)
+	require.NoError(t, s.DeleteSyncControl(ctx, b.RemoteChainID))
+	b.PolicyEpoch = "second"
+	activate()
+	reset, err := s.GetFederatedAgentExposure(ctx, b)
+	require.NoError(t, err)
+	require.Equal(t, FederatedAgentExposureModeNone, reset.Mode)
+	require.Empty(t, reset.AgentIDs)
+	_, err = s.SetBoundFederatedAgentExposure(ctx, b, FederatedAgentExposureModeAll, nil, selected.Revision)
+	require.ErrorIs(t, err, ErrFederatedAgentExposureRevisionConflict)
+}

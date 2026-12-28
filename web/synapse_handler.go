@@ -128,6 +128,11 @@ func listCurrentConnectomeAgents(badgerStore *store.BadgerStore) ([]store.OnChai
 	if err != nil {
 		return nil, err
 	}
+	return currentConnectomeAgents(badgerStore, agents)
+}
+
+// Keep exact-ID checks and the full visible roster on one enrollment policy.
+func currentConnectomeAgents(badgerStore *store.BadgerStore, agents []store.OnChainAgent) ([]store.OnChainAgent, error) {
 	root, err := badgerStore.GetAppV23Root()
 	if err != nil {
 		return nil, err

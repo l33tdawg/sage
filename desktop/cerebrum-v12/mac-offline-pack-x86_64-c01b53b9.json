@@ -1,0 +1,74 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-x86_64/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "c01b53b9cba25d122222125fb81ea7167dc04514",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "packaging": {
+    "script": "scripts/package-macos-offline-pack.sh",
+    "command": "SAGE_OFFLINE_PACK_ARCH=x86_64 scripts/package-macos-offline-pack.sh v12.0.0-rc.1 /private/tmp/sage-v12-offline-pack-verify-x64 /private/tmp/sage-offline-pack-distribution-x64",
+    "mode": "cross-architecture pinned-byte verification on arm64 host",
+    "native_execution_verified": false,
+    "downloaded_runtime": {
+      "name": "llama-b9870-bin-macos-x64.tar.gz",
+      "source": "https://github.com/ggml-org/llama.cpp/releases/download/b9870/llama-b9870-bin-macos-x64.tar.gz",
+      "size_bytes": 11452018,
+      "sha256": "8f12b275bec2083caa13643471bd86083549659f48b2d1fad72c61e84bd5ee59",
+      "extracted_binary": "llama-b9870/llama-server",
+      "extracted_binary_format": "Mach-O 64-bit executable x86_64",
+      "version": "9870 (2d973636e), built with AppleClang 17.0.0.17000013 for Darwin x86_64",
+      "rosetta_version_probe_passed": true
+    },
+    "archive": {
+      "name": "SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-x86_64.tar.gz",
+      "size_bytes": 991849244,
+      "sha256": "3c2d2a21d2afc30e8a5b1ddf95662831feb63967911587b1a79ed83b58c52313"
+    },
+    "outer_checksum": "3c2d2a21d2afc30e8a5b1ddf95662831feb63967911587b1a79ed83b58c52313  SAGE-Offline-Model-Pack-v12.0.0-rc.1-macOS-x86_64.tar.gz",
+    "archive_listing_clean": true,
+    "extracted_inner_checksums_verified": true,
+    "manifest": {
+      "schema": "dev.sage.native-shell.macos-offline-pack/v1",
+      "version": "12.0.0-rc.1",
+      "arch": "x86_64",
+      "sha256": "433e6bbcf539096d8e97b98532c63e20abb9d8e53a83bde090a8547eebd50165"
+    },
+    "sha256sums_file_sha256": "0129288c3d9923e53b0682ee998d8a17e876549eedd83e1c5ac341f07ec93e0a",
+    "artifacts": [
+      {
+        "name": "ollama-darwin.tgz",
+        "size_bytes": 129037451,
+        "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"
+      },
+      {
+        "name": "llama-b9870-bin-macos-x64.tar.gz",
+        "size_bytes": 11452018,
+        "sha256": "8f12b275bec2083caa13643471bd86083549659f48b2d1fad72c61e84bd5ee59"
+      },
+      {
+        "name": "nomic-embed-text.gguf",
+        "size_bytes": 274290656,
+        "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+      },
+      {
+        "name": "bge-reranker-v2-m3-Q8_0.gguf",
+        "size_bytes": 635676416,
+        "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+      }
+    ]
+  },
+  "limits": {
+    "native_intel_hardware_execution": false,
+    "native_intel_provision_and_semantic_smoke": false,
+    "signed_installed_candidate": false,
+    "rendered_native_ui_exercised": false,
+    "human_menu_picker_and_onboarding": false,
+    "remaining_gate": "Run this x86_64 pack with a native x86_64 SAGE app on Intel hardware and retain the signed installed UI, human picker/VoiceOver, and WKWebView containment gates before v12/09 sign-off."
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "schema": "dev.sage.native-shell.macos-launchservices-result/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "96a79e6d6fab9ab331713daaab6cca0d6bf000ba",
+  "status": "passed",
+  "os_version": "27.2.1",
+  "os_build": "26B131",
+  "arch": "arm64",
+  "webkit_system_version": "22625.2.8.11.9",
+  "expected_version": "12.0.0-rc.1",
+  "bundle_identifier": "com.sage.launchprobe.20261216",
+  "url_scheme": "sage",
+  "app_codesign_valid": true,
+  "candidate": {
+    "version": "12.0.0-rc.1",
+    "architecture": "arm64",
+    "production_overlay": true,
+    "minimum_macos": "12.0",
+    "bundle_identifier": "com.sage.launchprobe.20261216",
+    "url_scheme": "sage",
+    "signing": {
+      "method": "Developer ID Application",
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "cdhash_full": "f06dbb3f3c9f94337c96c4a7100fc33105abdc979158864d5269779d1b737811",
+      "timestamp": "16 Dec 2026 at 02:14:15",
+      "hardened_runtime": true
+    },
+    "artifacts": {
+      "shell": {
+        "size_bytes": 3184576,
+        "sha256": "4b00843ca6196cda53d2c0461174af4f12fd83bdde7b31e66b528d0cb7ff8c4d"
+      },
+      "update_helper": {
+        "size_bytes": 29928784,
+        "sha256": "f28dd696b0ec018ccfb7c978749f9b50100e7802037b9af2d9d63ca12539e52b"
+      },
+      "daemon": {
+        "size_bytes": 71799856,
+        "sha256": "a8e1ed350daff34a9960d876b80095b6ee415428db60b5eb5a5265fd30b96a13"
+      }
+    }
+  },
+  "notarization": {
+    "notarized": false,
+    "ticket_stapled": false,
+    "gatekeeper": "rejected: Unnotarized Developer ID"
+  },
+  "shell_sha256": "4b00843ca6196cda53d2c0461174af4f12fd83bdde7b31e66b528d0cb7ff8c4d",
+  "daemon_sha256": "a8e1ed350daff34a9960d876b80095b6ee415428db60b5eb5a5265fd30b96a13",
+  "single_shell_pid": 47707,
+  "daemon_restart": {
+    "before_pid": 47717,
+    "after_pid": 47777,
+    "before_generation": "twZ1Fy3cPWoyefSvObf--8LUBAoVwttjD115FXebo3Y",
+    "after_generation": "2zBwb8EMn6ta5o5U95qxgW9O4U2spstByQD8orx0olk"
+  },
+  "observations": [
+    {
+      "agent_filter": "agent-cold",
+      "frontmost": true,
+      "frontmost_pid": 47707,
+      "heading": "CEREBRUM - Search",
+      "mode": "route",
+      "pid": 47707
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 107.38391667837277,
+      "frontmost": true,
+      "heading": "CEREBRUM - Tasks",
+      "matched_ms": 357.37783333752304,
+      "mode": "warm",
+      "pid": 47707,
+      "url": "sage://tasks"
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 59.402166662039235,
+      "frontmost": true,
+      "heading": "CEREBRUM - Tasks",
+      "matched_ms": 59.402166662039235,
+      "mode": "warm",
+      "pid": 47707,
+      "url": "sage://admin/root"
+    },
+    {
+      "agent_filter": "agent-warm",
+      "focused_ms": 58.06783333537169,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 302.33916666475125,
+      "mode": "warm",
+      "pid": 47707,
+      "url": "sage://search/agent-warm"
+    },
+    {
+      "agent_filter": "agent-warm-2",
+      "focused_ms": 104.51183334225789,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 338.1772499997169,
+      "mode": "warm",
+      "pid": 47707,
+      "url": "sage://search/agent-warm-2"
+    },
+    {
+      "agent_filter": "",
+      "focused_ms": 106.51100001996383,
+      "frontmost": true,
+      "heading": "CEREBRUM - Memory explorer",
+      "matched_ms": 360.7046250253916,
+      "mode": "warm",
+      "pid": 47707,
+      "url": "sage://explore"
+    },
+    {
+      "agent_filter": "agent-restart",
+      "focused_ms": 108.72179167927243,
+      "frontmost": true,
+      "heading": "CEREBRUM - Search",
+      "matched_ms": 300.8969583315775,
+      "mode": "warm",
+      "pid": 47707,
+      "url": "sage://search/agent-restart"
+    },
+    {
+      "agent_filter": "agent-restart",
+      "frontmost": true,
+      "frontmost_pid": 47707,
+      "heading": "CEREBRUM - Search",
+      "mode": "route",
+      "pid": 47707
+    }
+  ],
+  "tests": {
+    "rust": "28 passed; Clippy warnings denied",
+    "node": "476 passed",
+    "playwright_focused": "4 passed",
+    "launchservices_contract": "passed"
+  },
+  "harness": {
+    "script": "scripts/native-shell-macos-launchservices-smoke.sh",
+    "accessibility_helper": "scripts/native-shell-macos-launchservices.swift",
+    "contract_test": "scripts/native-shell-macos-launchservices-smoke.test.sh"
+  },
+  "limits": "This is a Developer ID-signed-only, arm64 disposable rehearsal built from 96a79e6d with a temporary bundle identifier and a freshly built 12.0.0-rc.1 production-overlay pair. It does not install into /Applications, is not notarized or stapled, and is rejected by Gatekeeper as Unnotarized Developer ID. It verifies LaunchServices cold-start and warm deep-link delivery, the agent-scoped Search mapping, replacement of an active agent filter while Search is already open, invalid-route refusal, repeated-launch focus, single-shell supervision, and route restoration after an exact SIGKILLed daemon was restarted on this host. It does not qualify the notarized production identity, Gatekeeper-launched installation, native Intel hardware, VoiceOver, or human acceptance."
+}

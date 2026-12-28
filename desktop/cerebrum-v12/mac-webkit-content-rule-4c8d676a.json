@@ -1,0 +1,57 @@
+{
+  "schema": "dev.sage.native-shell.macos-webkit-content-rule/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "4c8d676a48991318750ef5e7e7cc4b9ea1ebaaa1",
+  "status": "passed",
+  "artifact_kind": "unsigned local WKWebView engine and main-thread configuration probe",
+  "host": {
+    "model": "Mac17,6",
+    "chip": "Apple M5 Max",
+    "memory_gib": 128,
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "content_rule": {
+    "identifier": "dev.sage.native-shell.egress-v1",
+    "rule_count": 9,
+    "normalized_rule_list_sha256": "e3b50c343f20aea19fd21beef4857e0a7afbdbd47690d21c284286d15d4d4f59",
+    "blocked_schemes": ["http", "https", "ws", "wss"],
+    "allowed_hosts": ["127.0.0.1", "localhost", "[::1]", "tauri.localhost"],
+    "compiled_with_wkcontentrulestore": true,
+    "installed_in_main_thread_configuration": true
+  },
+  "proxy_symbol_resolution": {
+    "runtime_availability_gate": "macos >= 14.0",
+    "proxy_active_on_host": true,
+    "macos14_proxy_functions_resolved_with_dlsym": [
+      "nw_proxy_config_create_http_connect",
+      "nw_proxy_config_set_failover_allowed",
+      "nw_proxy_config_get_failover_allowed"
+    ],
+    "load_time_imports_for_macos14_proxy_symbols": 0
+  },
+  "standalone_probe": {
+    "allowed_navigation_get_status": 200,
+    "allowed_http_image_request_observed": true,
+    "allowed_websocket_request_observed": true,
+    "blocked_http_image_request_observed": false,
+    "blocked_websocket_request_observed": false,
+    "blocked_probe_host": "localhost. (non-whitelisted trailing-dot alias)",
+    "temporary_server_bind": "127.0.0.1 only, empty temporary directory"
+  },
+  "tests": [
+    "cargo test --locked --manifest-path desktop/sage-shell/Cargo.toml: 43 passed",
+    "cargo clippy --locked --manifest-path desktop/sage-shell/Cargo.toml --all-targets -- -D warnings: passed",
+    "python3 scripts/verify-native-shell-macos-offline.test.py: 5 passed",
+    "python3 scripts/verify-native-shell-macos-promotion.test.py: 21 passed",
+    "python3 scripts/record-native-shell-macos-offline-qualification.test.py: 5 passed",
+    "bash scripts/native-shell-macos-offline-smoke.test.sh: passed",
+    "node --test scripts/native-shell-production.test.mjs: 8 passed",
+    "bash scripts/package-native-shell-macos-production.test.sh: passed with cached Go 1.26.12 and GOTOOLCHAIN=local",
+    "bash scripts/package-macos-offline-pack.test.sh: passed",
+    "bash scripts/verify-macos-offline-pack.test.sh: passed",
+    "bash scripts/prepare-tauri-appimage-tools.test.sh: passed"
+  ],
+  "limits": "This is an unsigned local engine probe on macOS 27.2.1. It proves the ordered WKContentRuleList compiled and stopped non-whitelisted HTTP image and WebSocket requests before the temporary server observed them while allowing loopback requests, and that the macOS 14+ proxy activates through runtime symbol resolution with no load-time import of those newer symbols. It is not a signed installed candidate, actual macOS 12 or 13 hardware execution, native Intel acceptance, or human VoiceOver acceptance. The content rule is WebKit engine enforcement rather than a kernel policy for WebKit XPC processes."
+}

@@ -1,0 +1,194 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-pack-e2e/v1",
+  "recorded_on": "2026-12-16",
+  "base_commit": "a953b89e2e129c28007a67eaff05c4752bd50cc8",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "artifact": {
+    "kind": "isolated unsigned production-layout SAGE.app using the existing arm64 11.26.3 bridge shell with the daemon rebuilt from a953b89e",
+    "expected_version": "11.26.3",
+    "pair_arch": "arm64",
+    "shell_sha256": "3cfcbd7769d29b90574551ab4ceca2a0b633e988b685be2dd7f6ee849e9f1e25",
+    "daemon_sha256": "05299c53338012a3e096b112d1b7e72ebc03a4a2a1bfe420d3cf7360f5f7baa0",
+    "signed": false
+  },
+  "offline_pack": {
+    "source": "local pinned folder, not bundled in the app",
+    "artifacts": [
+      {
+        "name": "ollama-darwin.tgz",
+        "size_bytes": 129037451,
+        "sha256": "0c4f92389fcc1f651c17282e2eaffd68c8d3d06e1f7b307604102ad0e09a10c9"
+      },
+      {
+        "name": "llama-b9870-bin-macos-arm64.tar.gz",
+        "size_bytes": 11138009,
+        "sha256": "9384fc29bfad58a665a617f3c5e490d5ab9f1f5506383b011d912f1bcc92804a"
+      },
+      {
+        "name": "nomic-embed-text.gguf",
+        "size_bytes": 274290656,
+        "sha256": "970aa74c0a90ef7482477cf803618e776e173c007bf957f635f1015bfcfef0e6"
+      },
+      {
+        "name": "bge-reranker-v2-m3-Q8_0.gguf",
+        "size_bytes": 635676416,
+        "sha256": "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3"
+      }
+    ],
+    "installed_runtime": {
+      "ollama": {
+        "path": "ollama/ollama",
+        "version": "0.31.1",
+        "sha256": "70d5359868104050bcfd6bcd4876913baa86e32d543a0f6ddb0e9d64f515bf70"
+      },
+      "reranker": {
+        "path": "llama.cpp/llama-server",
+        "version": "9870 (2d973636e), built with AppleClang 21 for Darwin arm64",
+        "sha256": "12df97ffa9d48545e96cd3237a71f78efd1cc0222f971cbd65f7ab57e793b128"
+      }
+    }
+  },
+  "isolation": {
+    "managed_ports": {
+      "embedding": 57123,
+      "reranker": 57124
+    },
+    "host_default_ports_avoided": [11434, 8082],
+    "host_default_port_note": "The host already had unrelated listeners on 11434 and 8082 before the run; they remained in place after the run and the harness observed no traffic to either port.",
+    "kernel_egress_block": true,
+    "enforcement": "sandbox-exec kernel network-outbound block (loopback + exact shell-control socket allowed) + proxy sinkhole + continuous socket sampling",
+    "negative_controls": {
+      "external_tcp": "192.0.2.1:9 denied with EPERM",
+      "dns_resolver_socket": "/private/var/run/mDNSResponder denied with EPERM"
+    },
+    "sampled_socket_observations_by_process": {
+      "sage-gui": 757,
+      "ollama": 248,
+      "llama-server": 177
+    },
+    "socket_observations": 1182,
+    "non_loopback_observations": 0,
+    "default_port_observations": 0
+  },
+  "workflow": [
+    "stage the pinned four-file offline pack under the shell's <SAGE_HOME>/offline-pack path",
+    "let the staged native shell auto-provision all four artifacts and write offline-pack.installed before first daemon launch",
+    "prove a fresh node starts in hash mode with the managed Ollama engine staged but not yet running",
+    "commit one planned task while hash embeddings are active",
+    "start managed Ollama through /v1/dashboard/embeddings/start-ollama on the isolated loopback port",
+    "switch Smart memory through /v1/dashboard/embeddings/enable, wait for the coordinated in-process restart, and explicitly re-embed the existing task into the ollama vector space",
+    "start the staged managed reranker through /v1/dashboard/reranker/setup/start on its isolated loopback port",
+    "register and explicitly approve one disposable local agent",
+    "commit four synthetic facts through signed MCP sage_remember calls",
+    "verify five memories carry the real nomic-embed-text Ollama vector space with zero unreadable or errored rows",
+    "require signed MCP sage_recall to report hybrid mode without semantic degradation and return the expected top fact",
+    "disable the reranker, verify the candidate set changes order, restart the managed reranker, and verify the original order returns",
+    "SIGKILL the exact verified bundled daemon PID and wait for a new PID and instance generation in ready state",
+    "verify onboarding, task, Ollama vector space, managed reranker preference and the same hybrid recall order survive supervised recovery",
+    "five-second initial and post-restart settle windows with continuous socket sampling of the shell, daemon and home-contained managed sidecars"
+  ],
+  "result": {
+    "task": {
+      "memory_id": "0105a263-c751-4d77-a8b3-91072632674e",
+      "content": "[TASK] Offline persistence check",
+      "task_status": "planned",
+      "memory_status": "committed",
+      "reembedded_from_hash_to_ollama": true,
+      "persisted_after_restart": true
+    },
+    "offline_pack_setup": {
+      "marker_present": true,
+      "initial_embedding_provider": "hash",
+      "started_without_download": true,
+      "provider_after_switch": "ollama",
+      "vector_space": "ollama",
+      "reembed_endpoint_called": true,
+      "reranker_staged_before_start": true,
+      "reranker_managed": true,
+      "reranker_running": true
+    },
+    "agent_id": "3bdc5e888a021d6c73fcd70f7e910702fee1399fa52163d0b6b4c3c33f0bafbf",
+    "seeded_memory_ids": [
+      "a8ad203e-dd26-4424-8d53-2999451b1b68",
+      "95a85ee9-853d-4591-8295-fd3b12040e37",
+      "0d703534-0e89-4d80-9ba2-dda85ac7709b",
+      "2a5a5f8c-edf2-417e-b71b-c1af69b0e1fd"
+    ],
+    "embedded_memories": 5,
+    "embedding_provider": "ollama",
+    "vector_space": "ollama",
+    "recall_mode": "hybrid",
+    "semantic_degraded": false,
+    "query": "How do astronomers clean the main mirror of an observatory telescope before stargazing?",
+    "expected_top_content": "The orbital telescope primary reflector is cleaned with isopropyl alcohol before observation.",
+    "with_reranker_order": [
+      "a8ad203e-dd26-4424-8d53-2999451b1b68",
+      "95a85ee9-853d-4591-8295-fd3b12040e37",
+      "0d703534-0e89-4d80-9ba2-dda85ac7709b",
+      "2a5a5f8c-edf2-417e-b71b-c1af69b0e1fd"
+    ],
+    "without_reranker_order": [
+      "a8ad203e-dd26-4424-8d53-2999451b1b68",
+      "95a85ee9-853d-4591-8295-fd3b12040e37",
+      "2a5a5f8c-edf2-417e-b71b-c1af69b0e1fd",
+      "0d703534-0e89-4d80-9ba2-dda85ac7709b"
+    ],
+    "reranker_restored_order_after_managed_restart": true,
+    "same_hybrid_order_after_daemon_recovery": true,
+    "supervised_restart": {
+      "shell_pid": 7988,
+      "before_pid": 8275,
+      "after_pid": 8650,
+      "before_generation": "elXCung_t3VDK4tp21ipL0KHk_Zcen6nA1wHIMxYkLk",
+      "after_generation": "hcDdOGJ5hGLeadvcrtlxfltt53YYqNDIMk-1gJhV_cU",
+      "after_state": "ready"
+    },
+    "managed_runtime_after_restart": {
+      "embedding_provider": "ollama",
+      "vector_space": "ollama",
+      "embedded_memories": 5,
+      "reranker_running": true,
+      "reranker_managed": true,
+      "reranker_url": "http://127.0.0.1:57124"
+    },
+    "initial_settle_seconds": 5,
+    "post_restart_settle_seconds": 5,
+    "passed": true
+  },
+  "regression_explicit_llama_server_mode": {
+    "model_mode": "llama-server",
+    "task_memory_id": "f7c3534c-c7d3-4915-86bd-8c646fef4942",
+    "socket_observations": 771,
+    "non_loopback_observations": 0,
+    "passed": true
+  },
+  "diagnostic_sha256": {
+    "preflight.json": "224e00a5686e244781a0a505edea8bd4a5c7a8565d31f4ffe30f49a39860eb5d",
+    "offline-pack-runtime.json": "ba084c7c99c676eecb545d30863bfb9fb12a7099706733516baf520ef3a9bdc8",
+    "offline-workflow.json": "c39a80d8590069a5d7f5f8e9913e79a2d8579d1ca2e3b9bf2f58cbed24b11583",
+    "offline-restart.json": "9693240902821da03475a5527454f2a403e772bab7fd7e2da497dce709da5ca8",
+    "offline-status.json": "528ef79bd76d737c218cf306bb7b66793a2fd8f7c52f5436a7d9a254aad83ef9",
+    "offline-status-after-restart.json": "1bdcb479c12ebfdf76f85ad6327a8cc01366c8742b2e680e2a3fa2cec2837bf7",
+    "socket-samples.txt": "ab688d7800a580a06f00799bfeead9acbe50f06a8a07d1d4db157e9b7cc43480",
+    "sandbox-negative-control.txt": "94827678304ee96f2804f3c1806b5b0819d5a99012b4e90c2b54c6985349c04e"
+  },
+  "limits": {
+    "signed_installed_candidate": false,
+    "native_intel_hardware": false,
+    "rendered_native_ui_exercised": false,
+    "human_menu_picker_and_onboarding": false,
+    "model_weights_bundled_in_app": false,
+    "retrieval_quality_claim": false,
+    "representative_large_corpus": false,
+    "webkit_xpc_outside_sandbox": true,
+    "webkit_xpc_outside_socket_sampler": true,
+    "remaining_gate": "Package or offer the complete offline pack from the signed notarized installed candidate, qualify native Intel and WKWebView XPC containment, and complete human menu/setup acceptance before v12/09 sign-off."
+  }
+}

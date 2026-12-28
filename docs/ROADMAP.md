@@ -1,7 +1,10 @@
 # SAGE Roadmap
 
-**Status (2026-12):** **v11.26.9 is the current release.** App-v30 is the
-automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
+**Status (December 27, 2026):** **v11.26.8 is the current release.**
+**v12.0.0-beta.5 is the current Mac beta build.** January 1, 2027 is the
+next release decision. The [macOS release checks](#v12---product-roadmap-capstone)
+are still open.
+App-v30 is the automatic upgrade ceiling after native arm64, native amd64, mixed-architecture,
 real-process fault, replay, restart, and exact-state state-sync evidence
 passed. App-v31 remains compiled, explicit, and dormant. The Native Shell
 accepts v11.26 daemons, and `serde_json` 1.0.157 clears
@@ -166,25 +169,17 @@ upgrade in place across all future releases. Routine personal-node upgrades
 remain automatic; the exceptional legacy-lineage repair is deliberately an
 explicit, reviewed operator ceremony rather than a silent mutation.
 
-## v11.26.9 release
+## v12.0.0-beta.5 Mac beta
 
-- Harden Go backend, updater, and sidecar boundaries: `os.Root` + real-parent
-  symlink extraction confinement, `SAGE_*` env scrubbing on sidecar and updater
-  probes, SSRF redirect blocking and bounded decode on embedding/reranker/join
-  clients, plaintext-free SSE chain activity, SSE disconnect on lock, encrypted
-  guards on `/v1/mcp-config`, `/v1/dashboard/chain/validators`, and
-  `/v1/dashboard/health`, and authoritative GitHub digest + downgrade checks.
-- Enforce strict CEREBRUM CSP (`script-src 'self' 'unsafe-eval'`, `base-uri
-  'none'`), sanitize update links, default-mask bearer tokens in MCP config
-  snippets, fail-closed clear stale UI views on auth/recovery events, and align
-  app-v23+ Historical Authors continuity and retired Rotate Key UI.
-- Harden Tauri Native Shell & release CI: HTTPS external allowlist, private
-  macOS single-instance IPC, Linux `SO_PEERCRED` + `O_NOFOLLOW`, loopback-only
-  camera `WKPermissionDecision::Prompt`, unconditional `cargo-audit`, macOS
-  keychain cleanup and Hardened Runtime / entitlements checks, and tag-commit
-  verification prior to GitHub release publication.
-- No SAGE protocol, consensus, app-version, database, or configuration
-  migration is required.
+Beta 5 builds on v11.26.8 and adds the native Mac window for
+[CEREBRUM Explorer](../desktop/cerebrum-v12/README.md). It keeps later
+acknowledgments out of earlier audit views and checks that reopening SAGE
+returns to the original window. First-launch Help and restore from the Dock
+still need to meet the [performance requirements](native-shell-quality-gates.md).
+
+Stay on v11 for everyday use. See the [Mac beta guide](mac-beta.md) for
+backup and rollback and the [bundle contract](design/macos-production-bundle.md)
+for the checks required before distribution.
 
 ## v11.26.8 release
 

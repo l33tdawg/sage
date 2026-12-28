@@ -26,7 +26,7 @@ pip install -r bench/requirements-test.txt
 python3 -m unittest discover -s bench -p 'test_*.py' -v
 ```
 
-Ordinary tagged integration and 191 legacy browser tests are manual surfaces with disposable deployment prerequisites and known modernization gaps. They are not verified by the default unit tests or the nine CI browser fixtures. Follow the linked guide; do not start/recreate a shared personal node to run tests.
+Ordinary tagged integration and 191 legacy browser tests are manual surfaces with disposable deployment prerequisites and known modernization gaps. They are not verified by the default unit tests or the isolated browser fixtures. Follow the linked guide; do not start/recreate a shared personal node to run tests.
 
 Python SDK development uses `cd sdk/python`, `pip install -e ".[dev]"`, and `pytest -v`.
 

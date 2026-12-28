@@ -197,12 +197,16 @@ func (s *SQLiteStore) migrateMessages(ctx context.Context) error {
 	// matches a real row and would rescue nothing. Seconds are precise enough:
 	// the old default stamped exactly +24h, and a 30-minute TTL is 85800s away.
 	//
-	// A caller who chose exactly 1440 minutes is indistinguishable from the old
+	// Outbound federated sends have a signed lifetime. Their transport migration
+	// rescues the old retry cutoff, and the worker can reconcile the actual TTL
+	// when the vault unlocks. Never re-stamp a delivered 1440-minute send here:
+	// its receipt digest binds the exact expiry even while awaiting a reply.
+	// For inbox items a caller who chose 1440 minutes is indistinguishable from the old
 	// default by construction and is still extended. That is the one ambiguous
 	// case and it is preferred over losing unread work on upgrade.
 	if _, err := s.writeExecContext(ctx, `UPDATE pipeline_messages
 		SET expires_at=strftime('%Y-%m-%dT%H:%M:%fZ',created_at,'+100 years')
-		WHERE pipe_id LIKE 'msg-%' AND status IN ('pending','claimed')
+		WHERE pipe_id LIKE 'msg-%' AND status IN ('pending','claimed') AND destination_chain_id=''
 		  AND strftime('%s',expires_at)=strftime('%s',created_at,'+24 hours')`); err != nil {
 		return fmt.Errorf("extend canonical message inbox retention: %w", err)
 	}
@@ -216,6 +220,33 @@ func (s *SQLiteStore) migrateMessages(ctx context.Context) error {
 		return fmt.Errorf("backfill canonical message wake state: %w", err)
 	}
 	return nil
+}
+
+// RepairPendingSendExpiry keeps the retry cutoff and receipt-bound message
+// lifetime together. A concurrent revoke or terminal transition wins.
+func (s *SQLiteStore) RepairPendingSendExpiry(ctx context.Context, eventID, pipeID string, expires time.Time) error {
+	return s.runPipelineTx(ctx, func(raw OffchainStore) error {
+		tx := raw.(*SQLiteStore)
+		res, err := tx.writeExecContext(ctx, `UPDATE pipeline_transport_outbox SET expires_at=?
+			WHERE event_id=? AND pipe_id=? AND event_kind='send' AND state='pending'
+			  AND julianday(expires_at)>=julianday(?)`, formatTime(expires), eventID, pipeID, formatTime(expires))
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errors.New("signed send no longer pending")
+		}
+		res, err = tx.writeExecContext(ctx, `UPDATE pipeline_messages SET expires_at=?
+			WHERE pipe_id=? AND status='pending' AND source_chain_id='' AND destination_chain_id!=''`,
+			formatTime(expires), pipeID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errors.New("signed send workflow no longer pending")
+		}
+		return nil
+	})
 }
 
 func messageKeyHash(value string) string {

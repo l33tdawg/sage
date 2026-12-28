@@ -1,0 +1,46 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-evidence/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "96a79e6d6fab9ab331713daaab6cca0d6bf000ba",
+  "status": "passed",
+  "expected_version": "12.0.0-rc.1",
+  "host": {
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64",
+    "pair_arch": "arm64"
+  },
+  "artifacts": {
+    "shell_sha256": "4b00843ca6196cda53d2c0461174af4f12fd83bdde7b31e66b528d0cb7ff8c4d",
+    "daemon_sha256": "a8e1ed350daff34a9960d876b80095b6ee415428db60b5eb5a5265fd30b96a13"
+  },
+  "enforcement": {
+    "kernel_egress_block": true,
+    "sandbox_negative_control": "external TCP + DNS resolver socket denied (EPERM)",
+    "socket_samples": 179,
+    "external_sockets": 0,
+    "wkwebview_xpc_covered": false
+  },
+  "workflow": {
+    "onboarding_done": true,
+    "embedding_provider": "hash",
+    "embedded_memories": 1,
+    "task_memory_id": "d47149fa-cf53-4f02-a944-d515da2154cf",
+    "task_status": "planned",
+    "memory_status": "committed",
+    "supervised_restart": {
+      "shell_pid": 61024,
+      "before_pid": 61030,
+      "after_pid": 61168,
+      "before_generation": "q91FDi52fNkLZU-8TBiCUUud-ckBKK-jCgeNujUhvuM",
+      "after_generation": "xuah1GTOwhynAYst-pXau3OCLJzty1zsBTWjbqUOYIs",
+      "state_after_restart": "ready",
+      "task_survived": true
+    }
+  },
+  "notarization": {
+    "notarized": false,
+    "gatekeeper": "rejected: Unnotarized Developer ID"
+  },
+  "limits": "This is a signed-only disposable arm64 rehearsal with hash embedding only. It does not exercise semantic embeddings, reranking, bundled local models, WKWebView XPC network processes (which remain outside the Seatbelt profile and sampler), Gatekeeper installation, native Intel, or the signed installed release candidate."
+}

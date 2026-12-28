@@ -121,13 +121,16 @@ func launchdPlistExists() bool {
 }
 
 func appBundlePathForExecutable(executable string) string {
-	normalized := filepath.ToSlash(executable)
-	const marker = "/Contents/MacOS/"
-	index := strings.Index(normalized, marker)
-	if index < 0 {
-		return ""
+	normalized := filepath.ToSlash(filepath.Clean(executable))
+	for _, marker := range []string{
+		"/Contents/MacOS/",
+		"/Contents/Resources/binaries/",
+	} {
+		if index := strings.LastIndex(normalized, marker); index > 0 {
+			return filepath.FromSlash(normalized[:index])
+		}
 	}
-	return filepath.FromSlash(normalized[:index])
+	return ""
 }
 
 func launchdProgramArgumentsForExecutable(executable string) []string {

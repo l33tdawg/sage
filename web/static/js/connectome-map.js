@@ -62,9 +62,11 @@ export function mapConnectome(g) {
   const srcSynapses = (g && Array.isArray(g.synapses)) ? g.synapses : [];
   const ids = new Set(srcNeurons.map(n => n.agent_id));
 
-  const weight = {};
-  const incoming = {}, outgoing = {}, peers = {}, peerTraffic = {};
-  const activity = {};   // most recent last_fired across a neuron's incident edges
+  // Agent IDs are opaque, including names inherited from Object.prototype.
+  const weight = Object.create(null);
+  const incoming = Object.create(null), outgoing = Object.create(null);
+  const peers = Object.create(null), peerTraffic = Object.create(null);
+  const activity = Object.create(null);   // most recent last_fired across a neuron's incident edges
   let maxWeight = 0, maxCount = 0;
   for (const s of srcSynapses) {
     if (!ids.has(s.from_agent) || !ids.has(s.to_agent)) continue;
@@ -74,9 +76,9 @@ export function mapConnectome(g) {
     if (s.from_agent !== s.to_agent) {
       (peers[s.from_agent] ||= new Set()).add(s.to_agent);
       (peers[s.to_agent] ||= new Set()).add(s.from_agent);
-      (peerTraffic[s.from_agent] ||= {})[s.to_agent] = peerTraffic[s.from_agent][s.to_agent] || 0;
+      (peerTraffic[s.from_agent] ||= Object.create(null))[s.to_agent] = peerTraffic[s.from_agent][s.to_agent] || 0;
       peerTraffic[s.from_agent][s.to_agent] += c;
-      (peerTraffic[s.to_agent] ||= {})[s.from_agent] = peerTraffic[s.to_agent][s.from_agent] || 0;
+      (peerTraffic[s.to_agent] ||= Object.create(null))[s.from_agent] = peerTraffic[s.to_agent][s.from_agent] || 0;
       peerTraffic[s.to_agent][s.from_agent] += c;
     }
     weight[s.from_agent] = (weight[s.from_agent] || 0) + c;

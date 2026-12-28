@@ -95,7 +95,7 @@ type appV25MaintenanceProvider func() AppV25MaintenanceStatus
 // queryable degraded status and a loud boot log rather than a refusal to start,
 // which would brick a deliberate re-embed migration (the exact legitimate case).
 type EmbeddingSpaceStatus struct {
-	Checked       bool           `json:"checked"`                  // has the boot check run?
+	Checked       bool           `json:"checked"`                  // has a store check succeeded?
 	OK            bool           `json:"ok"`                       // no committed rows in a foreign non-empty space
 	ActiveSpace   string         `json:"active_space,omitempty"`   // SpaceID the node writes and queries now
 	ForeignRows   int            `json:"foreign_rows,omitempty"`   // committed rows the active space cannot see
@@ -114,7 +114,7 @@ type HealthChecker struct {
 	postgresOK     atomic.Bool
 	cometbftOK     atomic.Bool
 	embedder       atomic.Value // EmbedderStatus, set by SetEmbedderHealth
-	embeddingSpace atomic.Value // EmbeddingSpaceStatus, set once at boot by the store-vs-config space check
+	embeddingSpace atomic.Value // EmbeddingSpaceStatus, refreshed by the repair worker
 	voter          atomic.Value // VoterStatus, set by SetVoterStatus
 	scoped         atomic.Value // ScopedProjectionStatus, set by recovery wiring
 	vendored       atomic.Value // VendoredAgentEnrollmentStatus, set by bootstrap/repair wiring
@@ -142,9 +142,8 @@ func (h *HealthChecker) embedderStatus() EmbedderStatus {
 	return EmbedderStatus{}
 }
 
-// SetEmbeddingSpaceStatus records the boot-time comparison of the store's
-// committed vector spaces against the active embedder's space. Called once at
-// startup; until then the check reads as not-yet-run.
+// SetEmbeddingSpaceStatus publishes the latest successful comparison of the
+// store's vector spaces against the active embedder at boot or during repair.
 func (h *HealthChecker) SetEmbeddingSpaceStatus(s EmbeddingSpaceStatus) {
 	s.Checked = true
 	h.embeddingSpace.Store(s)

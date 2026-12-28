@@ -51,6 +51,19 @@ func TestFederatedAgentExportOwnershipPauseAndUnexportOverMTLS(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	checkRule := func(wantOwner string) {
+		t.Helper()
+		policy, err := destination.mgr.GetPeerRBACPolicy(ctx, source.chainID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rule, err := destination.mgr.LocalAgentTopicRule(ctx, policy, domain+".child")
+		if err != nil || (wantOwner == "" && rule != nil) ||
+			(wantOwner != "" && (rule == nil || rule.Owner != wantOwner || rule.MaxClassification != 2)) {
+			t.Fatalf("local topic review: want owner %q, got %+v err=%v", wantOwner, rule, err)
+		}
+	}
+	checkRule(ownerID)
 	if got, availabilityErr := source.mgr.AvailableRecallDomains(
 		ctx, destination.chainID, readerID, []string{domain, "manual-only"},
 	); availabilityErr != nil || !reflect.DeepEqual(got, []string{domain, "manual-only"}) {
@@ -71,6 +84,7 @@ func TestFederatedAgentExportOwnershipPauseAndUnexportOverMTLS(t *testing.T) {
 	if err != nil || paused.Revision != 2 {
 		t.Fatalf("pause export: export=%+v err=%v", paused, err)
 	}
+	checkRule("")
 	if got, availabilityErr := source.mgr.AvailableRecallDomains(
 		ctx, destination.chainID, readerID, []string{domain},
 	); availabilityErr != nil || len(got) != 0 {
@@ -92,6 +106,7 @@ func TestFederatedAgentExportOwnershipPauseAndUnexportOverMTLS(t *testing.T) {
 	if transferErr := destination.badger.TransferDomainAppV23(domain, newOwnerID, "", 31, false); transferErr != nil {
 		t.Fatal(transferErr)
 	}
+	checkRule("")
 	if got, availabilityErr := source.mgr.AvailableRecallDomains(
 		ctx, destination.chainID, readerID, []string{domain},
 	); availabilityErr != nil || len(got) != 0 {
@@ -107,8 +122,25 @@ func TestFederatedAgentExportOwnershipPauseAndUnexportOverMTLS(t *testing.T) {
 	); availabilityErr != nil || !reflect.DeepEqual(got, []string{domain}) {
 		t.Fatalf("explicit replacement-owner export: domains=%v err=%v", got, availabilityErr)
 	}
+	checkRule(newOwnerID)
+	if _, err := destination.mgr.SetFederatedAgentExport(
+		ctx, source.chainID, newOwnerID, store.FederatedAgentExportStateActive, 2,
+		[]string{domain + ".child.private"}, 1,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// A query for child could contain child.private. Its sibling is independent.
+	checkRule("")
+	policy, err := destination.mgr.GetPeerRBACPolicy(ctx, source.chainID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := destination.mgr.LocalAgentTopicRule(ctx, policy, domain+".sibling")
+	if err != nil || sibling == nil || sibling.Owner != newOwnerID {
+		t.Fatalf("unrelated topic exclusion hid sibling: %+v err=%v", sibling, err)
+	}
 	if _, revokeErr := destination.mgr.SetFederatedAgentExport(
-		ctx, source.chainID, newOwnerID, store.FederatedAgentExportStateRevoked, 2, nil, 1,
+		ctx, source.chainID, newOwnerID, store.FederatedAgentExportStateRevoked, 2, nil, 2,
 	); revokeErr != nil {
 		t.Fatal(revokeErr)
 	}
@@ -117,6 +149,7 @@ func TestFederatedAgentExportOwnershipPauseAndUnexportOverMTLS(t *testing.T) {
 	); availabilityErr != nil || len(got) != 0 {
 		t.Fatalf("unexported owner remained readable: domains=%v err=%v", got, availabilityErr)
 	}
+	checkRule("")
 }
 
 func insertCommittedClassified(

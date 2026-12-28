@@ -1055,12 +1055,116 @@ wait_exact_peer_set() {
   return 1
 }
 
+summarize_peer_mesh_round() {
+  local round_num=$1
+  local elapsed_s=$2
+  local consecutive=$3
+  local actual0=$4 actual1=$5 actual2=$6 actual3=$7
+  local expected0=$8 expected1=$9 expected2=${10} expected3=${11}
+  local actuals=("${actual0}" "${actual1}" "${actual2}" "${actual3}")
+  local expecteds=("${expected0}" "${expected1}" "${expected2}" "${expected3}")
+  local rpc_err="" mismatch="" missing_pairs="" extra_nodes=""
+  local i j miss_ij miss_ji status peer
+  local peers=()
+
+  ROUND_HAS_RPC_ERROR=0
+  ROUND_HAS_MISMATCH=0
+  for i in 0 1 2 3; do
+    if [ "${actuals[${i}]}" = "ERROR" ]; then
+      ROUND_HAS_RPC_ERROR=1
+      rpc_err="${rpc_err:+${rpc_err},}${i}"
+    elif [ "${actuals[${i}]}" != "${expecteds[${i}]}" ]; then
+      ROUND_HAS_MISMATCH=1
+      mismatch="${mismatch:+${mismatch},}${i}"
+    fi
+  done
+
+  if [ "${ROUND_HAS_RPC_ERROR}" -eq 0 ] && [ "${ROUND_HAS_MISMATCH}" -eq 0 ]; then
+    status="exact"
+  elif [ "${ROUND_HAS_RPC_ERROR}" -eq 1 ] && [ "${ROUND_HAS_MISMATCH}" -eq 1 ]; then
+    status="rpc_error+mismatch"
+  elif [ "${ROUND_HAS_RPC_ERROR}" -eq 1 ]; then
+    status="rpc_error"
+  else
+    status="mismatch"
+  fi
+
+  for i in 0 1 2; do
+    for j in 1 2 3; do
+      [ "${j}" -gt "${i}" ] || continue
+      miss_ij=0
+      miss_ji=0
+      if [ "${actuals[${i}]}" != "ERROR" ]; then
+        case ",${actuals[${i}]}," in
+          *,"${NODE_IDS[${j}]}",*) ;;
+          *) miss_ij=1 ;;
+        esac
+      fi
+      if [ "${actuals[${j}]}" != "ERROR" ]; then
+        case ",${actuals[${j}]}," in
+          *,"${NODE_IDS[${i}]}",*) ;;
+          *) miss_ji=1 ;;
+        esac
+      fi
+      if [ "${miss_ij}" -eq 1 ] && [ "${miss_ji}" -eq 1 ]; then
+        missing_pairs="${missing_pairs:+${missing_pairs},}${i}<->${j}"
+      elif [ "${miss_ij}" -eq 1 ]; then
+        missing_pairs="${missing_pairs:+${missing_pairs},}${i}->${j}"
+      elif [ "${miss_ji}" -eq 1 ]; then
+        missing_pairs="${missing_pairs:+${missing_pairs},}${j}->${i}"
+      fi
+    done
+  done
+
+  for i in 0 1 2 3; do
+    if [ "${actuals[${i}]}" != "ERROR" ] && [ "${actuals[${i}]}" != "NONE" ] && [ -n "${actuals[${i}]}" ]; then
+      IFS=',' read -r -a peers <<< "${actuals[${i}]}"
+      for peer in "${peers[@]}"; do
+        case ",${expecteds[${i}]}," in
+          *,"${peer}",*) ;;
+          *)
+            extra_nodes="${extra_nodes:+${extra_nodes},}${i}"
+            break
+            ;;
+        esac
+      done
+    fi
+  done
+
+  ROUND_SUMMARY="round=${round_num} elapsed=${elapsed_s}s status=${status} consecutive=${consecutive} rpc_err=${rpc_err:-none} mismatch=${mismatch:-none} missing_pairs=${missing_pairs:-none} extra=${extra_nodes:-none}"
+}
+
+# A gap during isolation says nothing about whether that edge existed before
+# the fault. Take one observation per node without waiting for convergence.
+record_peer_mesh_baseline() {
+  local i ids
+  local samples=() expected=() others=()
+  local ROUND_SUMMARY="" ROUND_HAS_RPC_ERROR=0 ROUND_HAS_MISMATCH=0
+  for i in 0 1 2 3; do
+    others=("${NODE_IDS[@]}")
+    unset "others[${i}]"
+    ids=$(expected_peer_ids "${others[@]}") || return 1
+    expected+=("${ids}")
+    ids=$(rpc_peer_ids "${RPC_PORTS[${i}]}" 2>/dev/null) || ids=ERROR
+    samples+=("${ids}")
+  done
+  summarize_peer_mesh_round 0 0 0 "${samples[@]}" "${expected[@]}"
+  echo "pre-fault peer mesh: status=${ROUND_SUMMARY#* status=}"
+}
+
 wait_full_peer_mesh() {
   local timeout=${1:-90}
   local required_rounds=${2:-2}
-  local deadline=$((SECONDS + timeout))
+  local start_seconds=${SECONDS}
+  local deadline=$((start_seconds + timeout))
   local consecutive=0
-  local service id
+  local round_num=0 max_consecutive=0 exact_rounds=0 rpc_error_rounds=0 mismatch_rounds=0
+  # Bound failure logs even if discovery never converges.
+  local head_limit=4 tail_limit=12 omitted_rounds=0 retained_count=0
+  local history_limit=$((head_limit + tail_limit))
+  local head_rounds=() tail_rounds=()
+  local ROUND_SUMMARY="" ROUND_HAS_RPC_ERROR=0 ROUND_HAS_MISMATCH=0
+  local service id line
   local expected0 expected1 expected2 expected3
   local actual0=ERROR actual1=ERROR actual2=ERROR actual3=ERROR
   expected0=$(expected_peer_ids "${NODE_IDS[1]}" "${NODE_IDS[2]}" "${NODE_IDS[3]}")
@@ -1078,6 +1182,10 @@ wait_full_peer_mesh() {
        [ "${actual2}" = "${expected2}" ] &&
        [ "${actual3}" = "${expected3}" ]; then
       consecutive=$((consecutive + 1))
+      exact_rounds=$((exact_rounds + 1))
+      if [ "${consecutive}" -gt "${max_consecutive}" ]; then
+        max_consecutive=${consecutive}
+      fi
       if [ "${consecutive}" -ge "${required_rounds}" ]; then
         echo "all four RPCs reported the exact full peer mesh for ${consecutive} consecutive rounds"
         return 0
@@ -1085,12 +1193,50 @@ wait_full_peer_mesh() {
     else
       consecutive=0
     fi
+    round_num=$((round_num + 1))
+    summarize_peer_mesh_round "${round_num}" "$((SECONDS - start_seconds))" "${consecutive}" \
+      "${actual0}" "${actual1}" "${actual2}" "${actual3}" \
+      "${expected0}" "${expected1}" "${expected2}" "${expected3}"
+    if [ "${ROUND_HAS_RPC_ERROR}" -eq 1 ]; then
+      rpc_error_rounds=$((rpc_error_rounds + 1))
+    fi
+    if [ "${ROUND_HAS_MISMATCH}" -eq 1 ]; then
+      mismatch_rounds=$((mismatch_rounds + 1))
+    fi
+    if [ "${round_num}" -le "${head_limit}" ]; then
+      head_rounds+=("${ROUND_SUMMARY}")
+    else
+      tail_rounds+=("${ROUND_SUMMARY}")
+      if [ "${#tail_rounds[@]}" -gt "${tail_limit}" ]; then
+        tail_rounds=("${tail_rounds[@]:1}")
+        omitted_rounds=$((omitted_rounds + 1))
+      fi
+    fi
     sleep 1
   done
 
+  retained_count=$((${#head_rounds[@]} + ${#tail_rounds[@]}))
   echo "ERROR: full peer mesh did not remain exact for ${required_rounds} consecutive rounds within ${timeout}s" >&2
   echo "ERROR: configured persistent-peer max dial is ${PERSISTENT_PEER_MAX_DIAL_PERIOD}; recovery budget is ${timeout}s" >&2
   echo "ERROR: RPC peer snapshots: 0=${actual0} 1=${actual1} 2=${actual2} 3=${actual3}" >&2
+  echo "ERROR: full peer mesh round summary: total_rounds=${round_num} exact_rounds=${exact_rounds} max_consecutive=${max_consecutive} rpc_error_rounds=${rpc_error_rounds} mismatch_rounds=${mismatch_rounds} retained=${retained_count} omitted=${omitted_rounds} limit=${history_limit}" >&2
+  if [ "${#head_rounds[@]}" -gt 0 ]; then
+    for line in "${head_rounds[@]}"; do
+      echo "ERROR: full peer mesh ${line}" >&2
+    done
+  fi
+  if [ "${omitted_rounds}" -gt 0 ]; then
+    echo "ERROR: full peer mesh ... omitted ${omitted_rounds} middle rounds (retained first ${#head_rounds[@]} and last ${#tail_rounds[@]} of ${round_num})" >&2
+  fi
+  if [ "${#tail_rounds[@]}" -gt 0 ]; then
+    for line in "${tail_rounds[@]}"; do
+      echo "ERROR: full peer mesh ${line}" >&2
+    done
+  fi
+  # Collect only on failure, outside the timing gate. The generic log tail
+  # can lose the initial disconnect and any backoff transition.
+  python3 deploy/scripts/v11.9-mesh-events.py "${mesh_trace_since}" "${mesh_gate_open}" \
+    "${NODE_IDS[@]}" "${COMPOSE[@]}" >&2 || echo "ERROR: mesh switch trace incomplete" >&2
   for service in cometbft0 cometbft1 cometbft2 cometbft3; do
     id=$(service_container "${service}" 2>/dev/null || true)
     echo "ERROR: ${service} firewall diagnostics:" >&2
@@ -1744,6 +1890,8 @@ assert_abci_validator_state "post-rejected-removed-vote ABCI state" "${REMOVED_S
 echo "proved removed node2's restarted key is rejected by consensus as a governance voter"
 
 echo "--- fault 1: isolate lower-power validator1; node0+updated-node3 retain strict >2/3 ---"
+mesh_trace_since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+record_peer_mesh_baseline || echo "pre-fault peer mesh: unavailable" >&2
 before_one_partition=$(rpc_height "${RPC_PORTS[0]}")
 install_partition_firewall cometbft0 "${COMET_IPS[1]}"
 install_partition_firewall cometbft1 "${COMET_IPS[0]}" "${COMET_IPS[2]}" "${COMET_IPS[3]}"
@@ -1774,6 +1922,7 @@ for service in cometbft0 cometbft1 cometbft2 cometbft3; do
 done
 assert_matched_apphash "post-one-validator partition" 180
 wait_all_app_version 23 180
+mesh_gate_open=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 wait_full_peer_mesh "${FULL_MESH_RECOVERY_TIMEOUT}" 2
 echo "proved the full peer mesh recovered before the next partition"
 

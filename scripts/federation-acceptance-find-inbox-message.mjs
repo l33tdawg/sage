@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export function findInboxMessage(inbox, { intent, payload, senderAgent, sourceChain }) {
@@ -11,7 +12,7 @@ export function findInboxMessage(inbox, { intent, payload, senderAgent, sourceCh
   );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [inboxJSON, intent, payload, senderAgent, sourceChain] = process.argv.slice(2);
   const item = findInboxMessage(JSON.parse(inboxJSON), {
     intent,

@@ -14,6 +14,22 @@ And because SAGE uses real consensus infrastructure (not just a JSON file), your
 
 ## Quick Install
 
+### Mac desktop
+
+Use [stable v11](https://github.com/l33tdawg/sage/releases/latest) on your everyday Mac.
+Beta 5 is in local testing. Wait for an approved signed build before
+trying v12 on an Apple Silicon test Mac running macOS 26 or later
+on hardware eligible for macOS 28.
+
+**Already using SAGE?** The beta replaces SAGE.app and reuses your data.
+[Stop the node, back it up and check the upgrade steps](UPGRADING.md#moving-from-v11-to-v12-on-mac)
+before installing anything. If you expected your existing node but see
+first-run setup, stop and check the data folder.
+
+**New test profile:** Follow the [Mac beta verification and installation steps](mac-beta.md#before-replacing-sage)
+with the approved signed DMG. Open SAGE from Applications and choose
+**Start my own SAGE** to create a new personal node with sample data.
+
 ### From Source (Go 1.26.12+)
 
 ```bash
@@ -27,7 +43,7 @@ sudo mv sage-gui /usr/local/bin/  # or add to your PATH
 
 ```bash
 sage-gui version
-# sage-gui v11.26.9
+# sage-gui v12.0.0-beta.5
 ```
 
 ---
@@ -96,7 +112,7 @@ The first time you open a fresh node's dashboard (empty brain, setup not yet don
 1. **Choose how to start** - create a private SAGE on this computer, or join an existing SAGE network with a pairing code.
 2. **Smart search** - optionally turn on recall by meaning. It runs privately on this computer, and SAGE handles setup.
 3. **Connect an AI tool** - connect Claude Code, Codex, Cursor, ChatGPT, or another client so it gets persistent memory.
-4. **Choose private or shared** - private is the default; pairing alone shares nothing, and you choose people and topics separately.
+4. **Review sharing?** - skip this step or add a shortcut to Federation at the end of setup. Neither choice changes existing access. Use Federation to check or remove access.
 5. **Protect and recover** - turn on encryption and save the recovery key needed if you forget the passphrase.
 6. **Finish** - import existing conversations, open the guide, or continue into sharing setup.
 
@@ -165,11 +181,11 @@ For ChatGPT desktop **Codex mode**, Claude Code, Codex CLI, Cursor, Windsurf, or
 
 For ChatGPT Work on the web or in the desktop app, the dashboard uses an OpenAI plugin and **Secure MCP Tunnel**; ChatGPT cannot invoke SAGE's local stdio MCP server directly. CEREBRUM downloads the pinned `tunnel-client` release if needed, writes the local profile for the running SAGE app, and starts the tunnel daemon in the background. You only open the OpenAI Platform and ChatGPT tabs, paste the real tunnel ID/runtime key, and click **Set up and start tunnel**. SAGE does not store the runtime key. For other tools on a different machine, use the LAN/VPN flow or a reachable HTTPS endpoint you manage. Bearer-only clients that run on the same machine (Cursor, Cline, Claude Desktop) can also connect directly to `https://localhost:8443` without a tunnel.
 
-### 3. LAN pairing (another computer on your network joins your SAGE)
+### 3. Another computer joins your SAGE network
 
-For making another computer on your local network a **node in your SAGE network** - it runs its own SAGE and shares this node's memory. The host mints a **pairing code (shown as a QR plus a short code)** over a temporary LAN listener that only exists while a pairing is active. The joining machine proves it holds the code, then the two sides **compare a six-digit code** to confirm they reached each other and not an impostor. Only after that does the host hand over the (encrypted) join bundle. The session expires in about 10 minutes if you leave it. This is a peer node, not a validator; it shares the same memory ledger.
+To add a computer as a **node in your SAGE network**, open **Connect agent → Add a SAGE node** on the host. On the other computer, open **Federation → Join a SAGE network** and paste the full pairing code. Compare the six digits on both screens before approving. Keep the host window open until the other computer shows **Approved**. On that computer, choose **Restart & finish joining** to replace its network history and join as a peer. It keeps its stored memories and does not become a validator. A headless guest can run `sage-gui pair <full pairing code>` instead of using the app.
 
-> The older per-agent LAN pairing (`sage-gui pair CODE`) is still available from the **Agents** page for wiring up a single agent identity on another machine - see [Multi-Agent Network](#multi-agent-network) below.
+The legacy per-agent pairing-code endpoint remains available for compatibility, but the managed app no longer presents a short `SAG-…` code as a `sage-gui pair` argument. Named-agent registration offers local project setup or a downloadable bundle.
 
 ---
 
@@ -211,7 +227,7 @@ sage-gui setup
 
 ### 3. Start using it
 
-Just chat normally. SAGE v11.26.9 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
+Just chat normally. SAGE v12.0.0-beta.5 advertises 38 MCP tools. Use `sage_message_close(message_id, reason)` for reviewed notices that need no answer; closing keeps history and clears future inbox reminders without sending a reply. The core workflow is:
 
 | Tool | What it does |
 |------|-------------|
@@ -366,16 +382,28 @@ Open `http://localhost:8080/ui/` and go to **Access Controls**. The governed flo
 3. **Approve a home domain** — Each ordinary local agent owns one non-shared home domain. The immutable agent ID and registered name stay fixed; **Rename agent** changes only its display label.
 4. **Add Access Groups when needed** — Choose exact members, domains, and one explicit authority: Read, Read + write, or Read + write + modify. Ownership never moves merely because a group changes.
 
-### LAN pairing quick setup
+### Add another computer to your SAGE network
 
-The fastest way to connect a new machine:
+Joining replaces the joining computer’s network history. Its stored memories
+are kept. If you’ve used SAGE on that computer, make a backup in **Settings →
+Maintenance** first. To share selected memories while keeping two independent
+networks, use Federation instead.
 
-1. On your main SAGE node, click **Add Agent** and select **LAN Pairing**
-2. You get a pairing code (valid for 15 minutes)
-3. On the new machine, run `sage-gui pair ABC123` (replacing with your code)
-4. The new machine automatically receives its config, keys, and connects to your network
+1. On the host, open **Connect agent → Add a SAGE node** and start pairing.
+2. Copy the full pairing code shown there.
+3. On the other computer, open **Federation → Join a SAGE network**, paste the code, and select **Join**.
+4. Compare the six-digit code on both screens. Approve on the host only if the codes match.
+5. Keep the host window open until the joining computer shows **Approved**. Closing it earlier can interrupt delivery.
+6. On the joining computer, select **Restart & finish joining** to confirm the change.
 
-No port forwarding, no config files to copy, no keys to email around. Everything happens over your local network.
+In the v12 dashboard, approving on the host alone does not change the joining
+computer’s network. The approval expires after five minutes. If you close
+the page, use **Resume pending join** to check its status. To stop, select
+**Cancel join**. If cancellation fails, retry it before restarting SAGE.
+
+Use a fresh pairing code for each computer or new attempt. If the host’s code expires after the joining computer shows **Approved**, finish on that computer while its approval is valid.
+
+The app requires no terminal or port forwarding. On a headless guest, stop its node before running `sage-gui pair <full pairing code>`. The command applies the join directly after host approval. Wait for **Joined the network** before closing the host window, then start the guest.
 
 ### Access Group configuration
 

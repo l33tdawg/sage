@@ -32,6 +32,42 @@ func appV23CanonicalMutationRequest(
 	return rec
 }
 
+func TestAppV23CerebrumForgetReviewedMemory(t *testing.T) {
+	f := newAppV23DashboardRouteFixture(t)
+	f.handler.LineageChainID = "sage"
+	f.handler.AppV30ActiveFn = func() bool { return true }
+	insertTestTask(t, f.sql, "reviewed", "work", "codex")
+	publishAppV23DashboardRecord(t, f.sql, f.badger, "reviewed", uint8(store.ClearancePublic), true)
+	m, err := f.sql.GetMemory(context.Background(), "reviewed")
+	require.NoError(t, err)
+	hash := hex.EncodeToString(m.ContentHash)
+	rpc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeCommitOKAt(w, r, 9, "challenged")
+	}))
+	t.Cleanup(rpc.Close)
+	f.handler.CometBFTRPC = rpc.URL
+	submit := func(chain, digest string) *httptest.ResponseRecorder {
+		return appV23CanonicalMutationRequest(t, f, http.MethodPost, "/v1/dashboard/memory/reviewed/forget",
+			[]byte(`{"chain_id":"`+chain+`","content_hash":"`+digest+`"}`))
+	}
+	require.Equal(t, http.StatusPreconditionFailed, submit("other", hash).Code)
+	require.Equal(t, http.StatusPreconditionFailed, submit("sage", strings.Repeat("0", 64)).Code)
+	clearTask := func(status string) int {
+		return appV23CanonicalMutationRequest(t, f, http.MethodPost, "/v1/dashboard/memory/reviewed/forget",
+			[]byte(`{"chain_id":"sage","content_hash":"`+hash+`","terminal_status":"`+status+`"}`)).Code
+	}
+	require.Equal(t, 412, clearTask("planned"))
+	require.NoError(t, f.sql.UpdateTaskStatus(context.Background(), "reviewed", memory.TaskStatusDone))
+	require.Equal(t, 412, clearTask("dropped"))
+	require.Equal(t, 200, clearTask("done"))
+	require.NoError(t, f.sql.UpdateTaskStatus(context.Background(), "reviewed", memory.TaskStatusPlanned))
+	require.Equal(t, 412, clearTask("done"))
+	rec := submit("sage", hash)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "challenge_opened")
+	require.Contains(t, rec.Body.String(), `"memory_id":"reviewed"`)
+}
+
 func TestAppV23CerebrumForgetBroadcastsConsensusWithoutMutatingSQLite(t *testing.T) {
 	fixture := newAppV23DashboardRouteFixture(t)
 	insertTestMemory(t, fixture.sql, "forget-through-consensus", "member.home")

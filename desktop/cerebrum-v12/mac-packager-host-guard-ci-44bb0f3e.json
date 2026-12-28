@@ -1,0 +1,35 @@
+{
+  "schema": "dev.sage.v12.macos-packager-host-guard-ci/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "44bb0f3ec123ffff1238e0dde2a8775b7aaf82f0",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49953215039,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49953215039",
+    "event": "workflow_dispatch",
+    "head_sha": "44bb0f3ec123ffff1238e0dde2a8775b7aaf82f0",
+    "attempt": 1,
+    "created_at": "2026-12-17T01:44:17Z",
+    "completed_at": "2026-12-17T02:00:40Z",
+    "final_status": "success",
+    "final_jobs_successful": 4,
+    "final_jobs_total": 4
+  },
+  "change": {
+    "packager_guard": "scripts/package-native-shell-macos-production.sh now requires sw_vers, reads the host product version, and fails closed before building or signing unless the host major version is at least 26.",
+    "contract_test": "scripts/package-native-shell-macos-production.test.sh mocks sw_vers and rejects a macOS 15.8.3 host with 'v12 production macOS packaging requires macOS 26 or later'.",
+    "docs": "The production bundle contract and quality gates record the packager-level host guard in addition to the workflow runner guard."
+  },
+  "local_verification": {
+    "full_gate": "scripts/native-shell-quality.sh passed",
+    "packaging_contract": "scripts/package-native-shell-macos-production.test.sh passed",
+    "node_contract": "scripts/native-shell-production.test.mjs passed"
+  },
+  "native_ci": {
+    "gate_definition": "passed",
+    "macos_arm64": "passed",
+    "linux": "passed",
+    "windows": "passed"
+  },
+  "limits": "This verifies the packager host-floor contract and ordinary native-shell CI on 44bb0f3e. The ordinary CI matrix still exercises the checked-in v11.26.5 preview on macos-15; the protected production candidate workflow remains gated on an owner-approved v12.0.x tag. No v12 tag, signed/notarized candidate, live release, or production-host change was made."
+}

@@ -2,10 +2,13 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/l33tdawg/sage/internal/federation"
+	"github.com/l33tdawg/sage/internal/memory"
 	"github.com/l33tdawg/sage/internal/store"
 )
 
@@ -61,6 +65,11 @@ func (h *DashboardHandler) handleFedShareableDomains(w http.ResponseWriter, r *h
 }
 
 func (h *DashboardHandler) federationShareableDomains(ctx context.Context) ([]federationShareableDomain, error) {
+	return h.federationDomainCatalogue(ctx, true)
+}
+
+// Permission changes need domain authority, not the history of every copy.
+func (h *DashboardHandler) federationDomainCatalogue(ctx context.Context, includeSources bool) ([]federationShareableDomain, error) {
 	counts := map[string]int{}
 	copySources := map[string][]federationDomainCopySource{}
 	if h.store != nil {
@@ -75,7 +84,11 @@ func (h *DashboardHandler) federationShareableDomains(ctx context.Context) ([]fe
 				}
 			}
 		}
-		if lister, ok := h.store.(syncCopySourceLister); ok {
+		if includeSources && h.appV23IsActive() {
+			if err := h.visibleCopySources(ctx, copySources); err != nil {
+				return nil, err
+			}
+		} else if lister, ok := h.store.(syncCopySourceLister); includeSources && ok {
 			sources, sourceErr := lister.ListAdmittedSyncCopySources(ctx)
 			if sourceErr != nil {
 				return nil, sourceErr
@@ -178,6 +191,45 @@ func legacyDomainPermissions(domains []string) []store.PeerRBACDomainPermission 
 	return out
 }
 
+// An admission can outlive a visible record. Match Source trail's binding
+// and classification checks in batches without querying a peer.
+func (h *DashboardHandler) visibleCopySources(ctx context.Context, out map[string][]federationDomainCopySource) error {
+	pager, ok := h.store.(interface {
+		ListSyncCopyProjectionPage(context.Context, string, string) ([]*memory.MemoryRecord, []store.SyncOrigin, error)
+	})
+	if !ok {
+		return nil
+	}
+	var chain, id string
+	for {
+		records, origins, err := pager.ListSyncCopyProjectionPage(ctx, chain, id)
+		if err != nil {
+			return err
+		}
+		if len(records) == 0 {
+			return nil
+		}
+		checks, err := h.BadgerStore.ClassifyMemoryProjections(records)
+		if err != nil {
+			return err
+		}
+		for i, r := range records {
+			o := &origins[i]
+			chain, id = o.OriginChainID, o.OriginMemoryID
+			if checks[i].Err != nil || chain == h.LineageChainID || isCerebrumInternalMemoryDomain(r.DomainTag) ||
+				!federation.MatchesSyncOrigin(o, r.MemoryID, r.DomainTag, hex.EncodeToString(r.ContentHash)) {
+				continue
+			}
+			rows := out[r.DomainTag]
+			if len(rows) == 0 || rows[len(rows)-1].ChainID != chain {
+				rows = append(rows, federationDomainCopySource{ChainID: chain})
+			}
+			rows[len(rows)-1].MemoryCount++
+			out[r.DomainTag] = rows
+		}
+	}
+}
+
 func clonePeerPermissions(in []store.PeerRBACDomainPermission) []store.PeerRBACDomainPermission {
 	out := append([]store.PeerRBACDomainPermission(nil), in...)
 	for i := range out {
@@ -206,6 +258,26 @@ func peerRBACGrantPermissions(in []federation.PeerRBACDomainGrant) []store.PeerR
 	return clonePeerPermissions(out)
 }
 
+// The editor replaces every outgoing rule. Bind the review to this pairing,
+// including legacy grants, pause state and the monotonically advancing revision.
+// Do not include remote offers or subscriptions: they are separate edits.
+func sharingVersion(agreement *store.CrossFedRecord, policy *store.PeerRBACPolicy) string {
+	if policy != nil {
+		snapshot := *policy
+		snapshot.Domains = clonePeerPermissions(policy.Domains)
+		policy = &snapshot
+	}
+	data, _ := json.Marshal(struct {
+		Agreement *store.CrossFedRecord
+		Policy    *store.PeerRBACPolicy
+	}{agreement, policy})
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+type agentTopicRuleDriver interface {
+	LocalAgentTopicRule(context.Context, *store.PeerRBACPolicy, string) (*federation.AgentTopicRule, error)
+}
+
 // handleFedPermissionsGet presents the two independent directions together:
 // local grants are editable here; remote grants are an authenticated snapshot
 // advertised by the peer and remain read-only on this node.
@@ -218,6 +290,14 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		return
 	}
 	chain := chi.URLParam(r, "chain_id")
+	// Keep the operator's selected topic out of URLs and never forward it.
+	topic, err := url.PathUnescape(r.Header.Get("X-SAGE-Local-Topic"))
+	owner := r.Header.Get("X-SAGE-Review-Owner")
+	if err != nil || (owner != "" && topic == "") || topic != "" && (r.URL.Query().Get("live") != "0" || store.ValidateAppV23DomainName(topic) != nil) {
+		fedWriteErr(w, http.StatusBadRequest, "Topic review requires a valid local topic and live=0.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	agreement := h.findAgreement(chain)
 	if agreement == nil {
 		fedWriteErr(w, http.StatusConflict, "No active agreement for this connection.")
@@ -242,7 +322,32 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		return
 	}
 	localPublish, publishErr := ss.GetDirectionalSyncDomains(r.Context(), chain, store.SyncDirectionLocalPublish)
+	var topicReview map[string]any
+	var selected *federation.AgentTopicRule
+	if topic != "" && localPolicy != nil && localPolicy.RemoteChainID == chain {
+		if reviewer, ok := driver.(agentTopicRuleDriver); ok {
+			if rule, reviewErr := reviewer.LocalAgentTopicRule(r.Context(), localPolicy, topic); reviewErr == nil {
+				topicReview = map[string]any{"topic": topic, "operator": localPolicy.PeerAgentID, "rule": rule}
+				if owner != "" && rule != nil && rule.Owner == owner {
+					selected = rule
+				}
+			}
+		}
+	}
 	unlock()
+	if owner != "" {
+		if selected == nil {
+			fedWriteErr(w, http.StatusConflict, "The topic owner or sharing rule changed.")
+			return
+		}
+		owned, err := h.federatedAgentOwnedShareableDomains(r.Context(), owner)
+		if err != nil || len(owned) == 0 {
+			fedWriteErr(w, http.StatusConflict, "Could not verify the owner's topics.")
+			return
+		}
+		topicReview["owned_topics"] = owned
+		topicReview["exclusions"] = append([]string{}, selected.Exclusions...)
+	}
 	if publishErr != nil {
 		fedWriteErr(w, http.StatusInternalServerError, "Failed to verify Copy delivery alignment.")
 		return
@@ -282,9 +387,10 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		}
 	}
 
-	fedWriteJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"remote_chain_id":        chain,
 		"local_permissions":      local,
+		"sharing_version":        sharingVersion(agreement, localPolicy),
 		"local_legacy":           localLegacy,
 		"local_paused":           localPolicy != nil && localPolicy.Paused,
 		"copy_alignment_pending": copyAlignmentPending,
@@ -292,7 +398,11 @@ func (h *DashboardHandler) handleFedPermissionsGet(w http.ResponseWriter, r *htt
 		"remote_known":           remoteKnown,
 		"remote_legacy":          remoteLegacy,
 		"remote_paused":          statusErr == nil && status != nil && status.PeerRBACGrant != nil && status.PeerRBACGrant.Paused,
-	})
+	}
+	if topicReview != nil {
+		response["local_agent_review"] = topicReview
+	}
+	fedWriteJSON(w, http.StatusOK, response)
 }
 
 // handleFedPause is the everyday temporary disconnect control. It preserves
@@ -309,7 +419,8 @@ func (h *DashboardHandler) handleFedPause(w http.ResponseWriter, r *http.Request
 	h.federationPolicyMu.Lock()
 	defer h.federationPolicyMu.Unlock()
 	chain := chi.URLParam(r, "chain_id")
-	if h.findAgreement(chain) == nil {
+	agreement := h.findAgreement(chain)
+	if agreement == nil {
 		fedWriteErr(w, http.StatusConflict, "No active agreement for this connection.")
 		return
 	}
@@ -330,10 +441,16 @@ func (h *DashboardHandler) handleFedPause(w http.ResponseWriter, r *http.Request
 		fedWriteErr(w, http.StatusConflict, err.Error())
 		return
 	}
+	// Let the requesting editor advance only from this exact snapshot with
+	// the opposite pause state. A different revision or pairing still conflicts.
+	opposite := *policy
+	opposite.Paused = !policy.Paused
 	fedWriteJSON(w, http.StatusOK, map[string]any{
-		"remote_chain_id": chain,
-		"paused":          policy.Paused,
-		"permissions":     clonePeerPermissions(policy.Domains),
+		"opposite_pause_version": sharingVersion(agreement, &opposite),
+		"sharing_version":        sharingVersion(agreement, policy),
+		"remote_chain_id":        chain,
+		"paused":                 policy.Paused,
+		"permissions":            clonePeerPermissions(policy.Domains),
 	})
 }
 
@@ -394,10 +511,28 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		return
 	}
 	var body struct {
-		Permissions []store.PeerRBACDomainPermission `json:"permissions"`
+		Permissions     []store.PeerRBACDomainPermission `json:"permissions"`
+		ExpectedVersion string                           `json:"expected_version"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
 		fedWriteErr(w, http.StatusBadRequest, "Expected {\"permissions\": [...]}.")
+		return
+	}
+	if body.Permissions == nil {
+		fedWriteErr(w, http.StatusBadRequest, "Provide the complete permissions list. Use an empty list to stop sharing all topics.")
+		return
+	}
+	if body.ExpectedVersion == "" {
+		fedWriteErr(w, http.StatusPreconditionRequired, "Reload sharing rules before saving changes.")
+		return
+	}
+	currentPolicy, err := driver.GetPeerRBACPolicy(r.Context(), chain)
+	if err != nil {
+		fedWriteErr(w, http.StatusInternalServerError, "Failed to recheck the local peer policy.")
+		return
+	}
+	if body.ExpectedVersion != sharingVersion(agreement, currentPolicy) {
+		fedWriteErr(w, http.StatusPreconditionFailed, "Sharing rules changed since you opened this review. Your changes were not saved.")
 		return
 	}
 	desired, err := normalizeRequestedPeerPermissions(body.Permissions)
@@ -406,7 +541,7 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		return
 	}
 
-	catalog, err := h.federationShareableDomains(r.Context())
+	catalog, err := h.federationDomainCatalogue(r.Context(), false)
 	if err != nil {
 		fedWriteErr(w, http.StatusInternalServerError, "Failed to verify the local domain catalogue.")
 		return
@@ -460,11 +595,6 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		fedWriteErr(w, http.StatusConflict, "Permissions were not changed because existing Copy delivery could not be made safe. Retry Save what I share. ("+reconcileErr.Error()+")")
 		return
 	}
-	currentPolicy, err := driver.GetPeerRBACPolicy(r.Context(), chain)
-	if err != nil {
-		fedWriteErr(w, http.StatusInternalServerError, "Failed to recheck the local peer policy.")
-		return
-	}
 	policyChanged := currentPolicy == nil || currentPolicy.Revision <= 0 || !slices.Equal(clonePeerPermissions(currentPolicy.Domains), desired)
 	policy := currentPolicy
 	if policyChanged {
@@ -475,7 +605,14 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 		}
 	}
 	if _, syncErr := syncDriver.UpdateDirectionalSyncPolicy(r.Context(), chain, &copyDomains, nil); syncErr != nil {
-		fedWriteErr(w, http.StatusConflict, "Permissions were saved, but Copy delivery could not finish. No new copies will be sent until it is aligned. Retry Save what I share. ("+syncErr.Error()+")")
+		fedWriteJSON(w, http.StatusConflict, map[string]any{
+			"error":                  "Permissions were saved, but Copy delivery could not finish. Retry copy delivery to apply the saved rules.",
+			"remote_chain_id":        chain,
+			"local_permissions":      clonePeerPermissions(policy.Domains),
+			"sharing_version":        sharingVersion(agreement, policy),
+			"policy_replaced":        policyChanged,
+			"copy_alignment_pending": true,
+		})
 		return
 	}
 	warnings := make([]string, 0)
@@ -530,6 +667,7 @@ func (h *DashboardHandler) handleFedPermissionsPut(w http.ResponseWriter, r *htt
 	fedWriteJSON(w, http.StatusOK, map[string]any{
 		"remote_chain_id":   chain,
 		"local_permissions": clonePeerPermissions(policy.Domains),
+		"sharing_version":   sharingVersion(agreement, policy),
 		"local_paused":      policy.Paused,
 		"grant_results":     grantResults,
 		"warnings":          warnings,

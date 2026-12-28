@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SAGE",
+  "identifier": "com.sage.brain",
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "26.0"
+    }
+  }
+}

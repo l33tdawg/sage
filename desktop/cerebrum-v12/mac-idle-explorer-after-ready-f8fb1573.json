@@ -1,0 +1,59 @@
+{
+  "arch": "arm64",
+  "baseline_machine": null,
+  "budgets": {
+    "idle_cpu_blocking_from": "first-native-distribution-v12",
+    "idle_cpu_enforced": false,
+    "idle_cpu_percent_ceiling": 1.0,
+    "shell_rss_blocking_from": "v11.11",
+    "shell_rss_kib_ceiling": 204800
+  },
+  "build_version": "11.26.1",
+  "daemon_rss_kib_excluded_from_budget": {
+    "p50": 123920,
+    "p95": 134656
+  },
+  "max_gap_seconds": 0.327,
+  "measurement_limits": [
+    "RSS covers processes running the exact shell executable path. macOS WebKit content/GPU/network processes are XPC services rather than children and are not attributed here; the ADR baseline of 142,544 KiB was likewise a single process, so this is comparable to it but is not whole-system cost.",
+    "CPU covers the shell only. The fixed observation window does not verify WebKit interactivity or that a particular screen is open."
+  ],
+  "os_build": "26B131",
+  "os_version": "27.2.1",
+  "samples": 39,
+  "schema": "dev.sage.native-shell.macos-performance/v1",
+  "shell_cpu_windows": [
+    {
+      "p95_percent": 25.1,
+      "samples": 10,
+      "start_seconds": 0
+    },
+    {
+      "p95_percent": 0.0,
+      "samples": 10,
+      "start_seconds": 3
+    },
+    {
+      "p95_percent": 0.0,
+      "samples": 9,
+      "start_seconds": 6
+    },
+    {
+      "p95_percent": 0.0,
+      "samples": 10,
+      "start_seconds": 9
+    }
+  ],
+  "shell_idle_cpu_percent": {
+    "p50": 0.0,
+    "p95": 4.0
+  },
+  "shell_process_count_max": 1,
+  "shell_rss_kib": {
+    "max": 106000,
+    "p50": 105856,
+    "p95": 106000
+  },
+  "span_seconds": 11.804,
+  "window": "after_ready"
+}

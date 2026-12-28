@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 const workflowPath = new URL('../.github/workflows/release.yml', import.meta.url);
@@ -22,6 +25,11 @@ const faultWorkflow = readFileSync(
 );
 const dependabot = readFileSync(new URL('../.github/dependabot.yml', import.meta.url), 'utf8');
 const macosBuild = readFileSync(new URL('../installer/macos/build-dmg.sh', import.meta.url), 'utf8');
+const hdiutilHelper = readFileSync(new URL('../scripts/macos-hdiutil.sh', import.meta.url), 'utf8');
+const hdiutilWrapper = readFileSync(
+  new URL('../scripts/macos-hdiutil-wrapper.sh', import.meta.url),
+  'utf8',
+);
 const windowsBuild = readFileSync(new URL('../installer/windows/build-exe.sh', import.meta.url), 'utf8');
 const windowsInstaller = readFileSync(
   new URL('../installer/windows/sage-installer.nsi', import.meta.url),
@@ -312,19 +320,85 @@ test('CI runs only the tagged canonical ladder helpers alongside the ordinary su
   assert.doesNotMatch(suite, /-run ['"]?\^?TestAppHashDeterminism_AppV30Activation/);
 });
 
+test('native daemon staging rejects unsupported pairs before replacing resources', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'sage-staging-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'scripts'));
+  mkdirSync(join(cwd, 'desktop/sage-shell'), { recursive: true });
+  writeFileSync(join(cwd, 'scripts/stage.sh'), daemonStager);
+  writeFileSync(join(cwd, 'desktop/sage-shell/Cargo.toml'), 'version = "12.0.0-rc.1"\n');
+  writeFileSync(join(cwd, 'git'), '#!/bin/sh\necho abc123\n', { mode: 0o755 });
+  writeFileSync(join(cwd, 'go'), '#!/bin/sh\nprintf "%s\\n" "CGO_ENABLED=${CGO_ENABLED:-}" "MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-}" "CGO_CFLAGS=${CGO_CFLAGS:-}" "CGO_LDFLAGS=${CGO_LDFLAGS:-}" "$@" > go-args.txt\nwhile [ "$1" != -o ]; do shift || exit 1; done\necho "$SAGE_DAEMON_VERSION" > "$2"\necho "$GOOS/$GOARCH" > target.txt\n', { mode: 0o755 });
+  const resource = join(cwd, 'desktop/sage-shell/binaries/sage-gui');
+  function stage(version, status, target = 'aarch64-apple-darwin') {
+    const result = spawnSync('bash', ['scripts/stage.sh', target], {
+      cwd, env: { PATH: cwd + ':' + process.env.PATH, SAGE_DAEMON_VERSION: version },
+    });
+    assert.equal(result.status, status, version + ': ' + result.stderr);
+  }
+  stage(undefined, 0);
+  assert.match(readFileSync(join(cwd, 'go-args.txt'), 'utf8'), /-X main\.version=12\.0\.0-rc\.1 /);
+  for (const version of ['11.10.0', '11.26.1', '11.26.2', 'v12.0.0-rc.1']) {
+    stage(version, 0);
+    assert.equal(readFileSync(resource, 'utf8').trim(), version);
+  }
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
+  stage('v12.0.0-rc.1', 2, 'x86_64-apple-darwin');
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
+  stage('v11.26.1', 0, 'x86_64-apple-darwin');
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/amd64');
+  stage('v12.0.0-rc.1', 0);
+  assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), 'darwin/arm64');
+  const v12GoArgs = readFileSync(join(cwd, 'go-args.txt'), 'utf8');
+  assert.match(v12GoArgs, /^CGO_ENABLED=1$/m);
+  assert.match(v12GoArgs, /^MACOSX_DEPLOYMENT_TARGET=26\.0$/m);
+  assert.match(v12GoArgs, /^CGO_CFLAGS=-mmacosx-version-min=26\.0$/m);
+  assert.match(v12GoArgs, /^CGO_LDFLAGS=-mmacosx-version-min=26\.0$/m);
+  assert.match(v12GoArgs, /-linkmode=external/);
+  assert.match(v12GoArgs, /-extldflags=-mmacosx-version-min=26\.0/);
+  for (const [target, platform, executable] of [
+    ['x86_64-pc-windows-msvc', 'windows/amd64', 'sage-gui.exe'],
+    ['x86_64-unknown-linux-gnu', 'linux/amd64', 'sage-gui'],
+  ]) {
+    stage('v12.0.0-rc.1', 0, target);
+    assert.equal(readFileSync(join(cwd, 'target.txt'), 'utf8').trim(), platform);
+    const args = readFileSync(join(cwd, 'go-args.txt'), 'utf8');
+    assert.match(args, /^CGO_ENABLED=0$/m);
+    assert.doesNotMatch(args, /mmacosx-version-min|-linkmode=external/);
+    stage('v12.0.0-rc.2', 2, target);
+    assert.equal(readFileSync(join(cwd, 'desktop/sage-shell/binaries', executable), 'utf8').trim(), 'v12.0.0-rc.1');
+  }
+  for (const version of ['11.27.0', '12.0.0-rc.2', '12.0.0', '12.1.0', '12.0.01']) {
+    stage(version, 2);
+    assert.equal(readFileSync(resource, 'utf8').trim(), 'v12.0.0-rc.1');
+  }
+});
+
 test('native shell evidence is version-locked, private, and cannot promote an unsigned standalone release', () => {
   const metadata = job('release-metadata');
   const evidence = job('native-shell-release-evidence');
   const promotion = job('native-shell-production-promotion');
+  const productionRelease = job('native-shell-production-release');
   const publication = job('publication-gate');
+  const stagedVerifier = job('verify-staged-macos-release');
 
   assert.match(metadata, /NATIVE_SHELL_VERSION=.*tauri\.conf\.json/);
   assert.match(metadata, /NATIVE_SHELL_CRATE_VERSION=.*Cargo\.toml/);
   assert.match(metadata, /Native shell metadata drift/);
   assert.match(metadata, /SAGE Native Preview/);
-  assert.match(metadata, /native_shell_release_class=unsigned-preview-evidence/);
+  assert.match(metadata, /NATIVE_SHELL_RELEASE_CLASS=unsigned-preview-evidence/);
+  assert.match(metadata, /NATIVE_SHELL_RELEASE_CLASS=production-promoted/);
   assert.match(metadata, /native_shell_required=\$\{NATIVE_SHELL_REQUIRED\}/);
+  assert.match(metadata, /native_shell_production_required=\$\{NATIVE_SHELL_PRODUCTION_REQUIRED\}/);
+  assert.match(metadata, /native_shell_preview_evidence=\$\{NATIVE_SHELL_PREVIEW_EVIDENCE\}/);
+  assert.match(metadata, /native_shell_promotion_run_id=\$\{NATIVE_SHELL_PROMOTION_RUN_ID\}/);
+  assert.match(metadata, /native_shell_rollout_run_id=\$\{NATIVE_SHELL_ROLLOUT_RUN_ID\}/);
+  assert.match(metadata, /NATIVE_SHELL_PROMOTION_RUN_ID_INPUT:.*inputs\.native_shell_promotion_run_id/);
+  assert.match(metadata, /NATIVE_SHELL_ROLLOUT_RUN_ID_INPUT:.*inputs\.native_shell_rollout_run_id/);
   assert.match(metadata, /VERSION_MINOR.*-ge 11/);
+  assert.match(metadata, /VERSION_MAJOR.*-ge 12/);
+  assert.match(metadata, /v12 native distribution is held until signing\/promotion and the ordered three-host production rollout pass/);
+  assert.match(metadata, /native_shell_promotion_run_id and native_shell_rollout_run_id must identify distinct successful runs/);
   const nativeRequirement = metadata.indexOf('NATIVE_SHELL_REQUIRED=false');
   const gatedNativeReads = metadata.indexOf(
     'if [ "${NATIVE_SHELL_REQUIRED}" = true ]; then\n            NATIVE_SHELL_VERSION=',
@@ -333,11 +407,18 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.doesNotMatch(metadata.slice(0, nativeRequirement), /desktop\/sage-shell/);
 
   assertNeeds('native-shell-release-evidence', ['quality-gate', 'release-metadata']);
-  assert.match(evidence, /if: needs\.release-metadata\.outputs\.native_shell_required == 'true'/);
+  assert.match(evidence, /if: needs\.release-metadata\.outputs\.native_shell_preview_evidence == 'true'/);
   assert.match(evidence, /id: macos-arm64/);
   assert.match(evidence, /id: windows-x64/);
   assert.match(evidence, /id: macos-arm64\n\s+os: macos-15/);
-  assert.match(nativeShellWorkflow, /- os: macos-15/);
+  const preview = JSON.parse(readFileSync(new URL('../desktop/sage-shell/tauri.conf.json', import.meta.url)));
+  assert.equal(preview.bundle.macOS.minimumSystemVersion, '26.0');
+  assert.match(
+    nativeShellWorkflow,
+    /- os: macos-26\n\s+host-arch: arm64\n\s+rust-target: aarch64-apple-darwin/,
+  );
+  assert.doesNotMatch(nativeShellWorkflow, /macos-15-intel|x86_64-apple-darwin/);
+  assert.match(nativeShellWorkflow, /uname -m.*matrix\.host-arch/);
   assert.doesNotMatch(workflow, /macos-14/);
   assert.doesNotMatch(nativeShellWorkflow, /macos-14/);
   // macOS and Windows are the shell's target platforms; Linux is not. (v11.11
@@ -350,11 +431,6 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   // docs/native-shell-quality-gates.md being revisited.
   assert.doesNotMatch(evidence, /id: linux-x64/);
   assert.match(evidence, /SAGE_DAEMON_VERSION/);
-  assert.match(
-    daemonStager,
-    /SEMVER_PATTERN='\^11\\\.\(10\|11\|12\|13\|14\|15\|16\|17\|18\|19\|20\|21\|22\|23\|24\|25\|26\)\\\./,
-    'the tagged daemon stager must accept the current v11.26 release series',
-  );
   assert.match(evidence, /Repair v11\.12\.0 native staging helper for immutable-tag recovery/);
   assert.match(evidence, /github\.event_name == 'workflow_dispatch'.*RELEASE_TAG == 'v11\.12\.0'/);
   assert.match(evidence, /grep -Fq "SEMVER_PATTERN='\^11\\\\\.\(10\|11\)\\\\\."/);
@@ -406,16 +482,59 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   // every other channel is held hostage to an artifact no user receives.
   assert.doesNotMatch(promotion, /whole-release hold/);
   assert.match(promotion, /is alpha CI evidence and is not distributed/);
-  // ...but it must still fail closed the moment a release intends to DISTRIBUTE
-  // the shell without the signing/runtime/rollback/recovery evidence.
-  assert.match(promotion, /NATIVE_SHELL_RELEASE_CLASS\}" != "unsigned-preview-evidence"/);
+  assert.match(promotion, /production-promoted\)/);
+  assert.match(promotion, /native-shell-production-release/);
+  // Unknown or unfinished distribution classes still fail closed.
   assert.match(promotion, /Distribution requires signed\/notarized packages/);
   assert.match(promotion, /exit 1/);
 
-  assertNeeds('publication-gate', ['native-shell-production-promotion']);
+  assertNeeds('native-shell-production-release', ['quality-gate', 'release-metadata']);
+  assert.match(
+    productionRelease,
+    /if: needs\.release-metadata\.outputs\.native_shell_production_required == 'true'/,
+  );
+  assert.match(productionRelease, /environment: native-shell-production/);
+  assert.match(productionRelease, /permissions:\n\s+actions: read\n\s+contents: read\n\s+deployments: read/);
+  assert.match(productionRelease, /select\(\.type == "required_reviewers"\)/);
+  assert.match(productionRelease, /\.path == "\.github\/workflows\/native-shell-promotion\.yml"/);
+  assert.match(productionRelease, /\.path == "\.github\/workflows\/native-shell-production-rollout\.yml"/);
+  assert.match(productionRelease, /\.event == "workflow_dispatch"/);
+  assert.match(productionRelease, /\.head_branch == "main"/);
+  assert.match(productionRelease, /promotion_sha=\$\(jq -er '\.head_sha' promotion-run\.json\)/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{promotion_sha\}" HEAD/);
+  assert.match(productionRelease, /rollout_sha=\$\(jq -er '\.head_sha' rollout-run\.json\)/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{rollout_sha\}" HEAD/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{tag_commit\}" "\$\{PROMOTION_HEAD_SHA\}"/);
+  assert.match(productionRelease, /git merge-base --is-ancestor "\$\{tag_commit\}" "\$\{ROLLOUT_HEAD_SHA\}"/);
+  assert.match(productionRelease, /name: native-shell-macos-promotion-verification-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
+  assert.match(productionRelease, /name: native-shell-macos-production-rollout-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
+  assert.match(productionRelease, /name: native-shell-production-arm64-\$\{\{ needs\.release-metadata\.outputs\.tag \}\}/);
+  assert.doesNotMatch(productionRelease, /x86_64/i);
+  assert.match(productionRelease, /\.head_sha == \$sha/);
+  assert.match(productionRelease, /verify-native-shell-macos-release-handoff\.py/);
+  assert.match(productionRelease, /--promotion-run-id "\$\{PROMOTION_RUN_ID\}"/);
+  assert.match(productionRelease, /--rollout-run-id "\$\{ROLLOUT_RUN_ID\}"/);
+  assert.match(productionRelease, /name: release-assets-macos-arm64/);
+  assert.doesNotMatch(productionRelease, /release-assets-macos-x86_64/);
+  assert.match(productionRelease, /name: release-evidence-native-shell-production/);
+
+  assertNeeds('publication-gate', [
+    'native-shell-production-promotion',
+    'native-shell-production-release',
+  ]);
+  assert.match(publication, /always\(\) && !cancelled\(\)/);
+  assert.match(publication, /needs\.native-shell-production-release\.result == 'success'/);
+  assert.match(publication, /needs\.native-shell-production-release\.result == 'skipped'/);
   assert.match(publication, /verify_native_release_pair\(\)/);
   assert.match(publication, /NATIVE_SHELL_REQUIRED:.*native_shell_required/);
-  assert.match(publication, /if \[ "\$\{NATIVE_SHELL_REQUIRED\}" = true \]; then/);
+  assert.match(publication, /NATIVE_SHELL_RELEASE_CLASS:.*native_shell_release_class/);
+  assert.match(publication, /if \[ "\$\{NATIVE_SHELL_RELEASE_CLASS\}" = "unsigned-preview-evidence" \]; then/);
+  assert.match(publication, /if \[ "\$\{NATIVE_SHELL_RELEASE_CLASS\}" = "production-promoted" \]; then/);
+  assert.match(publication, /staged\/release-evidence-native-shell-production\/handoff-verification\.json/);
+  assert.match(publication, /ordered_production_rollout_passed == true/);
+  assert.match(publication, /cmp -s "\$\{versioned\}" "\$\{stable\}"/);
+  assert.match(publication, /test ! -e staged\/release-assets-macos-x86_64/);
+  assert.match(publication, /\(\(\.architectures \| keys \| sort\) == \["arm64"\]\)/);
   // The publication gate must not verify Linux evidence that is never produced:
   // a missing linux-x64 artifact would fail the gate on a missing file.
   assert.doesNotMatch(publication, /native-shell-release-pair-deb\.json/);
@@ -425,8 +544,17 @@ test('native shell evidence is version-locked, private, and cannot promote an un
   assert.match(publication, /sha256sum -c SHA256SUMS/);
   assert.match(publication, /native-shell-\$\{evidence_id\}\.cdx\.json/);
 
+  assert.match(stagedVerifier, /runs-on: macos-26/);
+  assert.match(stagedVerifier, /actions: read/);
+  assert.match(stagedVerifier, /name: release-evidence-native-shell-production/);
+  assert.match(stagedVerifier, /NATIVE_SHELL_RELEASE_CLASS:.*native_shell_release_class/);
+  assert.match(stagedVerifier, /expected_executable=sage-shell/);
+  assert.match(stagedVerifier, /Contents\/MacOS\/sage-shell:com\.sage\.brain/);
+  assert.match(stagedVerifier, /Contents\/Resources\/binaries\/sage-gui:sage-gui/);
+  assert.match(stagedVerifier, /\.architectures\[\$arch\]\.dmg_sha256/);
+
   const publicStaging = job('stage-github-release');
-  assert.match(publicStaging, /pattern: release-assets-\*/);
+  assert.match(publicStaging, /pattern: .*mac_beta_only == 'true' && 'release-assets-macos-arm64' \|\| 'release-assets-\*'/);
   assert.doesNotMatch(publicStaging, /release-evidence-native-shell/);
 });
 
@@ -467,16 +595,65 @@ test('manual release recovery checks out the immutable tag in every source job',
   assert.match(job('v119-fault-gates'), /release_ref:.*inputs\.release_tag.*github\.ref/);
 
   const checkoutCount = (workflow.match(/actions\/checkout@/g) || []).length;
+  const mainRefCount = (workflow.match(/ref: \$\{\{ github\.sha \}\}/g) || []).length;
   const recoveryRefCount = (
     workflow.match(/\$\{\{ github\.event_name == 'workflow_dispatch' && format\('refs\/tags\/\{0\}', inputs\.release_tag\) \|\| github\.ref \}\}/g)
     || []
   ).length;
-  assert.equal(recoveryRefCount, checkoutCount + 1);
+  assert.equal(mainRefCount, 1, 'only the production handoff verifier may check out protected main');
+  assert.equal(recoveryRefCount, checkoutCount - mainRefCount + 1);
   assert.match(faultWorkflow, /release_ref:\n[\s\S]*?type: string/);
   assert.equal(
     (faultWorkflow.match(/ref: \$\{\{ inputs\.release_ref \|\| github\.ref \}\}/g) || []).length,
     (faultWorkflow.match(/actions\/checkout@/g) || []).length,
   );
+});
+
+test('v12.0 Mac betas use only the verified GitHub path, never the registry chain', (t) => {
+  const work = mkdtempSync(join(tmpdir(), 'sage-channel-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const metadata = job('release-metadata');
+  const start = metadata.indexOf('PRERELEASE=false');
+  const end = metadata.indexOf('if [ "$PRERELEASE" = false ]; then', start);
+  assert.ok(start > 0 && end > start);
+  for (const [release, kind, want] of [
+    ['v12.0.0-beta.4', 'production-promoted', 'true'],
+    ['v12.0.1-beta.12', 'production-promoted', 'true'],
+    ['v12.0.0-beta.4', 'unsigned-preview-evidence', null],
+    ['v12.0.0-beta.04', 'production-promoted', null],
+    ['v12.0.0-Beta.4', 'production-promoted', null],
+    ['v12.0.0-beta', 'production-promoted', null],
+    ['v12.0.0-b4', 'production-promoted', null],
+    ['v12.0.0-B.4', 'production-promoted', null],
+    ['v12.0.0-b-4', 'production-promoted', null],
+    ['v12.0.1-b', 'production-promoted', null],
+    ['v12.0.1-b4.post1', 'production-promoted', null],
+    ['v12.0.1-Bdev1', 'production-promoted', null],
+    ['v12.0.1-rc.4', 'production-promoted', 'false'],
+    ['v12.0.1-build.4', 'production-promoted', 'false'],
+    ['v11.26.8-b4', 'unsigned-preview-evidence', 'false'],
+    ['v11.26.8', 'unsigned-preview-evidence', 'false'],
+    ['v12.0.0', 'production-promoted', 'false'],
+  ]) {
+    const result = spawnSync('bash', ['-euc', metadata.slice(start, end)], {
+      encoding: 'utf8',
+      env: { RELEASE_TAG: release, VERSION: release.slice(1), NATIVE_SHELL_RELEASE_CLASS: kind, GITHUB_OUTPUT: join(work,release) },
+    });
+    if (want === null) {
+      assert.notEqual(result.status, 0, release);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(join(work,release), 'utf8').trim(), 'mac_beta_only=' + want, release);
+    }
+  }
+  for (const id of ['publish-docker-version', 'publish-github-release']) {
+    assert.match(job(id), /if: needs\.release-metadata\.outputs\.mac_beta_only == 'false'/);
+  }
+  assertNeeds('publish-mac-beta', ['verify-staged-macos-release', 'release-metadata']);
+  assert.match(job('publish-mac-beta'), /mac_beta_only == 'true'/);
+  assert.match(job('publish-mac-beta'), /prerelease == 'true'/);
+  assert.match(job('publish-mac-beta'), /native_shell_release_class == 'production-promoted'/);
+  assert.doesNotMatch(job('publish-mac-beta'), /always\(|packages: write|id-token: write/);
 });
 
 test('wheel smoke installs declared runtime dependencies and verifies durable message receipts', () => {
@@ -920,9 +1097,21 @@ test('Dependabot ignores only incompatible post-v0 go-libp2p versions', () => {
   );
 });
 
+test('the staged Mac verifier gets its mount helper from the release tag before use', () => {
+  const body = job('verify-staged-macos-release');
+  const helper = body.indexOf('. scripts/macos-hdiutil.sh');
+  assert.ok(helper >= 0);
+  const checkout = body.slice(0, helper).split(/^      - /m)
+    .find(step => step.includes('uses: actions/checkout@'));
+  assert.ok(checkout, 'the draft verifier starts on a clean Mac without the mount helper');
+  assert.match(checkout, /ref: .*inputs\.release_tag.*github\.ref/);
+  assert.match(checkout, /persist-credentials: false/);
+});
+
 test('macOS release artifacts must be signed, notarized, stapled, and assessed', () => {
   const body = job('macos-dmg');
   const stagedBody = job('verify-staged-macos-release');
+  assert.match(body, /if: needs\.release-metadata\.outputs\.native_shell_production_required != 'true'/);
   assert.match(body, /APPLE_CERTIFICATE_BASE64/);
   assert.match(body, /APPLE_CERTIFICATE_PASSWORD/);
   assert.match(body, /NOTARIZE: '1'/);
@@ -951,7 +1140,14 @@ test('macOS release artifacts must be signed, notarized, stapled, and assessed',
     /codesign --force[^\n]*--deep/,
     'nested executables must be signed leaf-first; signing-time --deep can invalidate the outer seal',
   );
-  assert.match(macosBuild, /hdiutil attach -readonly -nobrowse -mountpoint/);
+  assert.match(macosBuild, /\. "\$\{PROJECT_ROOT\}\/scripts\/macos-hdiutil\.sh"/);
+  assert.match(macosBuild, /sage_hdiutil_attach -readonly -nobrowse -mountpoint/);
+  assert.match(body, /\. scripts\/macos-hdiutil\.sh/);
+  assert.match(body, /sage_hdiutil_attach -readonly -nobrowse -mountpoint/);
+  assert.match(stagedBody, /\. scripts\/macos-hdiutil\.sh/);
+  assert.match(stagedBody, /sage_hdiutil_attach -readonly -nobrowse -mountpoint/);
+  assert.match(hdiutilHelper, /Resource temporarily unavailable/);
+  assert.match(hdiutilHelper, /Resource busy/);
   assert.match(macosBuild, /codesign --verify --deep --strict --verbose=2 "\$VERIFY_MOUNT\/SAGE\.app"/);
   assert.match(macosBuild, /Contents\/MacOS\/sage-gui:sage-gui/);
   assert.match(macosBuild, /Contents\/MacOS\/sage-update-helper:sage-update-helper/);
@@ -990,6 +1186,35 @@ test('macOS release artifacts must be signed, notarized, stapled, and assessed',
   assert.match(stagedBody, /Print :CFBundleShortVersionString/);
   assert.match(body, /stapler validate/);
   assert.match(body, /spctl --assess --type execute/);
+});
+
+test('Tauri DMG packaging routes hdiutil attach through the retry wrapper', () => {
+  assert.match(hdiutilWrapper, /SAGE_HDIUTIL_REAL_BIN:-\/usr\/bin\/hdiutil/);
+  assert.match(hdiutilWrapper, /if \[ "\$\{1:-\}" = "attach" \]/);
+  assert.match(hdiutilWrapper, /exec "\$\{REAL_HDIUTIL\}" "\$@"/);
+  for (const [label, yaml, marker] of [
+    ['native-shell', nativeShellWorkflow, 'Build unsigned installable package smoke'],
+    ['release', workflow, 'Build unsigned preview package evidence'],
+  ]) {
+    const start = yaml.indexOf(marker);
+    assert.ok(start >= 0, `${label} workflow is missing ${marker}`);
+    const next = yaml.indexOf('\n      - name:', start + 1);
+    const step = yaml.slice(start, next === -1 ? yaml.length : next);
+    assert.match(step, /if \[ "\$\{\{ runner\.os \}\}" = "macOS" \]/);
+    assert.match(step, /hdiutil_shim=\$\(mktemp -d "\$\{RUNNER_TEMP\}\/sage-hdiutil-shim\.XXXXXX"\)/);
+    assert.match(
+      step,
+      /cp "\$\{GITHUB_WORKSPACE\}\/scripts\/macos-hdiutil-wrapper\.sh" "\$\{hdiutil_shim\}\/hdiutil"/,
+    );
+    assert.match(step, /export PATH="\$\{hdiutil_shim\}:\$\{PATH\}"/);
+    assert.match(
+      step,
+      /export SAGE_HDIUTIL_HELPER="\$\{GITHUB_WORKSPACE\}\/scripts\/macos-hdiutil\.sh"/,
+    );
+    assert.match(step, /cargo tauri build --ci/);
+    assert.match(step, /-- --locked/);
+    assert.match(step, /rm -rf -- "\$\{hdiutil_shim\}"/);
+  }
 });
 
 test('the exact GoReleaser Linux archive crosses extraction and atomic updater swap', () => {
@@ -1293,6 +1518,240 @@ test('the real-Comet fixture proves full mesh recovery before the 2+2 split', ()
   );
 });
 
+test('one pre-fault snapshot separates an existing gap from a later recovery failure', () => {
+  const firstFault = v119Chaos.indexOf('--- fault 1: isolate');
+  const baseline = v119Chaos.indexOf('\nrecord_peer_mesh_baseline ||', firstFault);
+  assert.ok(firstFault >= 0 && baseline > firstFault &&
+    baseline < v119Chaos.indexOf('\ninstall_partition_firewall ', firstFault));
+  const helpers = ['expected_peer_ids', 'summarize_peer_mesh_round', 'record_peer_mesh_baseline']
+    .map(name => `${name}() {\n${shellFunction(v119Chaos, name)}\n}`);
+  const code = [
+    'set -euo pipefail', ...helpers,
+    'NODE_IDS=(a b c d)', 'RPC_PORTS=(0 1 2 3)', 'exec 3>&1',
+    'rpc_peer_ids() { echo "sample $1" >&3; [ "${rows[$1]}" != failed ] || return 1; echo "${rows[$1]}"; }',
+    'rows=(b,c,d a,c,d a,b,d a,b,c)', 'record_peer_mesh_baseline',
+    'rows=(c,d c,d a,b,d a,b,c)', 'record_peer_mesh_baseline',
+    'rows=(failed a,c,d a,b,d a,b,c)', 'record_peer_mesh_baseline',
+  ].join('\n');
+  const result = spawnSync('bash', ['-c', code], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.match(/^sample \d$/gm), Array(3).fill(['sample 0', 'sample 1', 'sample 2', 'sample 3']).flat());
+  assert.match(result.stdout, /status=exact .*missing_pairs=none/);
+  assert.match(result.stdout, /status=mismatch .*missing_pairs=0<->1/);
+  assert.match(result.stdout, /status=rpc_error .*rpc_err=0 .*missing_pairs=none/);
+});
+
+test('wait_full_peer_mesh retains bounded per-round evidence and enforces the 90s two-round gate synthetically', () => {
+  const syntax = spawnSync('bash', ['-n', 'deploy/scripts/run-v11.9-chaos.sh'], {
+    cwd: new URL('..', import.meta.url),
+    encoding: 'utf8',
+  });
+  assert.equal(syntax.status, 0, syntax.stderr);
+
+  const timeoutMatch = v119Chaos.match(/^FULL_MESH_RECOVERY_TIMEOUT=(\d+)$/m);
+  assert.ok(timeoutMatch, 'FULL_MESH_RECOVERY_TIMEOUT must be defined');
+  assert.equal(timeoutMatch[1], '90', '90s recovery gate must stay unchanged');
+
+  const wrapFn = (name) => `${name}() {\n${shellFunction(v119Chaos, name)}\n}`;
+  const expectedFn = wrapFn('expected_peer_ids');
+  const summarizeFn = wrapFn('summarize_peer_mesh_round');
+  const waitFn = wrapFn('wait_full_peer_mesh');
+  const ids = ['0', '1', '2', '3'].map(digit => digit.repeat(40));
+
+  function runSyntheticMesh(rpcCaseBody, callArgs, logs = null) {
+    const dir = mkdtempSync(join(tmpdir(), 'sage-mesh-diag-'));
+    const rpcCountFile = join(dir, 'rpc-calls.txt');
+    try {
+      // Never contact a Docker daemon, including on diagnostic errors.
+      writeFileSync(join(dir, 'docker'), [
+        '#!/bin/sh',
+        'echo "$*" >> "$MESH_FIXTURE/log-calls"',
+        logs === null ? 'exit 17' : 'cat "$MESH_FIXTURE/logs"',
+      ].join('\n'), { mode: 0o755 });
+      if (logs !== null) writeFileSync(join(dir, 'logs'), logs);
+      const script = [
+        '#!/usr/bin/env bash',
+        'set -euo pipefail',
+        'PERSISTENT_PEER_MAX_DIAL_PERIOD=5s',
+        `FULL_MESH_RECOVERY_TIMEOUT=${timeoutMatch[1]}`,
+        'RPC_PORTS=(37657 37757 37857 37957)',
+        `NODE_IDS=(${ids.join(' ')})`,
+        'mesh_trace_since=2026-11-03T13:09:33Z',
+        'mesh_gate_open=2026-11-03T13:09:55Z',
+        'COMPOSE=(docker compose -p mesh-fixture)',
+        // Unsetting Bash's special clock makes SECONDS an ordinary variable.
+        // A slow runner must not change the number or timestamps of simulated rounds.
+        'unset SECONDS',
+        'SECONDS=0',
+        'sleep() { SECONDS=$((SECONDS + $1)); }',
+        'service_container() { return 1; }',
+        'rpc_peer_ids() {',
+        '  local port=$1',
+        `  echo 1 >> "${rpcCountFile}"`,
+        '  local round=$((SECONDS + 1))',
+        rpcCaseBody.replace(/node([0-3])/g, (_, index) => ids[index]),
+        '}',
+        expectedFn,
+        summarizeFn,
+        waitFn,
+        `wait_full_peer_mesh ${callArgs}`,
+      ].join('\n');
+      const scriptPath = join(dir, 'run.sh');
+      writeFileSync(scriptPath, script, 'utf8');
+      const result = spawnSync('bash', [scriptPath], {
+        cwd: new URL('..', import.meta.url),
+        encoding: 'utf8',
+        env: { ...process.env, PATH: dir + ':' + process.env.PATH, MESH_FIXTURE: dir },
+      });
+      const logCalls = readdirSync(dir).includes('log-calls')
+        ? readFileSync(join(dir, 'log-calls'), 'utf8') : '';
+      const rpcCalls = readFileSync(rpcCountFile, 'utf8').trim().split('\n').filter(Boolean).length;
+      return { ...result, rpcCalls, logCalls };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 1. Missing 0<->1 edge across the full unchanged 90s / 2-round gate.
+  const event = (node, second, message, fields) =>
+    `cometbft${node}-1  | 2026-11-03T13:09:${second}.000Z I[2026-11-03|13:09:${second}.000] ${message}    module=p2p ${fields}`;
+  const target = `addr=${ids[1]}@127.0.0.1:26656`;
+  const retry = 'Error reconnecting to peer. Trying again';
+  const missing01 = runSyntheticMesh(
+    `  case "\${port}" in
+    37657) echo "node2,node3" ;;
+    37757) echo "node2,node3" ;;
+    37857) echo "node0,node1,node3" ;;
+    37957) echo "node0,node1,node2" ;;
+  esac`,
+    '"${FULL_MESH_RECOVERY_TIMEOUT}" 2',
+    [
+      event(1, 35, 'Stopping peer for error', `peer="Peer{MConn{loopback} ${ids[0]} in}"`),
+      event(0, 36, 'Reconnecting to peer', target),
+      ...[37, 38, 39].map((s, i) => event(0, s, retry, `tries=${i} err="private detail" ${target}`)),
+      event(0, 40, 'Failed to reconnect to peer. Beginning exponential backoff', target),
+      ...[41, 42, 43].map((s, i) => event(0, s, retry, `tries=${i + 1} ${target}`)),
+      event(2, 44, 'Reconnecting to peer', 'addr=unrecognized@127.0.0.1:26656'),
+      'cometbft2-1  | 2026-11-03T13:11:18.000Z unrelated consensus log\n'.repeat(4095),
+    ].join('\n'),
+  );
+  assert.equal(missing01.status, 1, 'persistent missing 0<->1 edge must fail the 90s two-round gate');
+  assert.equal(missing01.rpcCalls, 90 * 4, 'diagnostics must not introduce any extra RPC traffic');
+  assert.equal(missing01.logCalls,
+    'compose -p mesh-fixture logs --no-color --timestamps --since=2026-11-03T13:09:33Z --tail=4096 cometbft0 cometbft1 cometbft2 cometbft3\n');
+  assert.match(missing01.stderr, /mesh switch trace: edges=2 unmatched=1/);
+  assert.match(missing01.stderr, /mesh log node=2 lines=4096 first=2026-11-03T13:09:44.000Z .*at_limit=1/);
+  assert.match(missing01.stderr, /mesh log node=3 lines=0 first=none last=none at_limit=0/);
+  assert.match(missing01.stderr, /mesh switch 1->0 disconnect=1 .*\/disconnect:in/);
+  assert.match(missing01.stderr, /mesh switch 0->1 disconnect=0 start=1 retry=6 backoff=1 gave_up=0 omitted=3/);
+  assert.match(missing01.stderr, /13:09:40\.000Z\/backoff .*13:09:43\.000Z\/retry:3/);
+  assert.doesNotMatch(missing01.stderr, /127\.0\.0\.1|private detail|unrelated consensus log/);
+  assert.match(
+    missing01.stderr,
+    /ERROR: full peer mesh did not remain exact for 2 consecutive rounds within 90s/,
+  );
+  assert.match(
+    missing01.stderr,
+    /ERROR: full peer mesh round summary: total_rounds=90 exact_rounds=0 max_consecutive=0 rpc_error_rounds=0 mismatch_rounds=90 retained=16 omitted=74 limit=16/,
+  );
+  assert.match(
+    missing01.stderr,
+    /ERROR: full peer mesh \.\.\. omitted 74 middle rounds \(retained first 4 and last 12 of 90\)/,
+  );
+  const retainedLines = missing01.stderr
+    .split('\n')
+    .filter((line) => line.startsWith('ERROR: full peer mesh round='));
+  assert.equal(retainedLines.length, 16, 'per-round failure output must stay bounded to 16 lines');
+  assert.match(
+    retainedLines[0],
+    /^ERROR: full peer mesh round=1 elapsed=0s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+  assert.match(
+    retainedLines[3],
+    /^ERROR: full peer mesh round=4 elapsed=3s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+  assert.match(
+    retainedLines[4],
+    /^ERROR: full peer mesh round=79 elapsed=78s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+  assert.match(
+    retainedLines[15],
+    /^ERROR: full peer mesh round=90 elapsed=89s status=mismatch consecutive=0 rpc_err=none mismatch=0,1 missing_pairs=0<->1 extra=none$/,
+  );
+
+  // 2. Distinguish RPC errors vs mismatches, one-way edges, extra peers, and non-consecutive exact resets.
+  const mixed = runSyntheticMesh(
+    `  case "\${round}:\${port}" in
+    1:37657) return 1 ;;
+    1:37757) echo "node0,node2,node3" ;;
+    1:37857) echo "node0,node1,node3" ;;
+    1:37957) echo "node0,node1,node2" ;;
+    2:37657|6:37657) echo "node1,node2,node3" ;;
+    2:37757|6:37757) echo "node0,node2,node3" ;;
+    2:37857|6:37857) echo "node0,node1,node3" ;;
+    2:37957|6:37957) echo "node0,node1,node2" ;;
+    3:37657) echo "node2,node3" ;;
+    3:37757) echo "node0,node2,node3" ;;
+    3:37857) echo "node0,node1,node3" ;;
+    3:37957) echo "node0,node1,node2" ;;
+    4:37657) return 1 ;;
+    4:37757) echo "node2,node3" ;;
+    4:37857) echo "node0,node1,node3" ;;
+    4:37957) echo "node0,node1,node2" ;;
+    5:37657) echo "node1,node2,node3" ;;
+    5:37757) echo "node0,node2,node3" ;;
+    5:37857) echo "node0,node1,node3,zzzz" ;;
+    5:37957) echo "node0,node1,node2" ;;
+  esac`,
+    '6 2',
+  );
+  assert.equal(mixed.status, 1, 'non-consecutive exact rounds must not satisfy the two-round gate');
+  assert.equal(mixed.rpcCalls, 6 * 4);
+  assert.match(mixed.stderr, /mesh switch trace unavailable: CalledProcessError/);
+  assert.match(
+    mixed.stderr,
+    /ERROR: full peer mesh round summary: total_rounds=6 exact_rounds=2 max_consecutive=1 rpc_error_rounds=2 mismatch_rounds=3 retained=6 omitted=0 limit=16/,
+  );
+  assert.doesNotMatch(mixed.stderr, /middle rounds/);
+  for (const expectedLine of [
+    'ERROR: full peer mesh round=1 elapsed=0s status=rpc_error consecutive=0 rpc_err=0 mismatch=none missing_pairs=none extra=none',
+    'ERROR: full peer mesh round=2 elapsed=1s status=exact consecutive=1 rpc_err=none mismatch=none missing_pairs=none extra=none',
+    'ERROR: full peer mesh round=3 elapsed=2s status=mismatch consecutive=0 rpc_err=none mismatch=0 missing_pairs=0->1 extra=none',
+    'ERROR: full peer mesh round=4 elapsed=3s status=rpc_error+mismatch consecutive=0 rpc_err=0 mismatch=1 missing_pairs=1->0 extra=none',
+    'ERROR: full peer mesh round=5 elapsed=4s status=mismatch consecutive=0 rpc_err=none mismatch=2 missing_pairs=none extra=2',
+    'ERROR: full peer mesh round=6 elapsed=5s status=exact consecutive=1 rpc_err=none mismatch=none missing_pairs=none extra=none',
+  ]) {
+    assert.ok(mixed.stderr.includes(expectedLine), `missing expected round line: ${expectedLine}\n${mixed.stderr}`);
+  }
+
+  // 3. Recovery succeeds only after two consecutive exact rounds following a missing 0<->1 edge.
+  const recovered = runSyntheticMesh(
+    `  if [ "\${round}" -eq 1 ] || [ "\${round}" -eq 3 ]; then
+    case "\${port}" in
+      37657|37757) echo "node2,node3" ;;
+      37857) echo "node0,node1,node3" ;;
+      37957) echo "node0,node1,node2" ;;
+    esac
+  else
+    case "\${port}" in
+      37657) echo "node1,node2,node3" ;;
+      37757) echo "node0,node2,node3" ;;
+      37857) echo "node0,node1,node3" ;;
+      37957) echo "node0,node1,node2" ;;
+    esac
+  fi`,
+    '"${FULL_MESH_RECOVERY_TIMEOUT}" 2',
+  );
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(recovered.rpcCalls, 5 * 4, 'must stop immediately on the second consecutive exact round');
+  assert.match(
+    recovered.stdout,
+    /all four RPCs reported the exact full peer mesh for 2 consecutive rounds/,
+  );
+  assert.equal(recovered.stderr, '');
+  assert.equal(recovered.logCalls, '', 'a passing gate must not collect diagnostic logs');
+});
+
 test('App-v26 fixtures bound persistent-peer retries below their recovery assertions', () => {
   const chaosConfig = v119Chaos.slice(
     v119Chaos.indexOf('python3 - "${APP_V20_MEMPOOL_MAX_TX_BYTES}"'),
@@ -1371,6 +1830,7 @@ test('all private artifacts converge at one publication gate', () => {
     'python-package',
     'mcp-package',
     'native-shell-production-promotion',
+    'native-shell-production-release',
   ]);
   assert.match(job('publication-gate'), /sha256sum -c checksums\.txt/);
   // The gate used to require a PyPI token; publishing is Trusted Publishing
@@ -1436,7 +1896,7 @@ test('public mutations are serial, resumable, and downstream of the gate', () =>
   assert.match(job('stage-github-release'), /GH_REPO:.*github\.repository/);
   assert.match(
     job('verify-staged-macos-release'),
-    /repos\/\$\{GH_REPO\}\/releases\?per_page=100/,
+    /repos\/\$\{GH_REPO\}\/releases\/\$\{release_id\}"/,
   );
   assert.match(
     job('verify-staged-macos-release'),
@@ -1492,6 +1952,7 @@ test('release workflow hardens signing keychain cleanup, Python pins, and tag-co
 
   const pythonPkg = job('python-package');
   assert.match(pythonPkg, /"build==1\.2\.2\.post1" "twine==6\.1\.0"/);
+  assert.match(pythonPkg, /"packaging==24\.2"/);
 
   const publishGh = job('publish-github-release');
   assert.match(publishGh, /TAG_COMMIT: \$\{\{ needs\.release-metadata\.outputs\.tag_commit \}\}/);

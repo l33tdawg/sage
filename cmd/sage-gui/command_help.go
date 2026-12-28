@@ -80,6 +80,7 @@ chains use the normal startup/upgrade route, not fresh initialization.`)
 			"snapshot": "snapshot list | prune [--keep N]",
 			"recover":  "recover --key <recovery-key> --passphrase <new-passphrase>",
 			"pair":     "pair <token>",
+			"models":   "models provision-offline [--dir DIR] [--ollama-runtime PATH] [--embedding-model PATH] [--reranker-runtime PATH] [--reranker-model PATH]",
 		}[args[0]]
 		if usage == "" {
 			usage = args[0]

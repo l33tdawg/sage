@@ -36,6 +36,9 @@ type SageNodeController struct {
 	logger    zerolog.Logger
 	dataDir   string
 	running   bool
+
+	// Closed on the next successful start, protected by mu.
+	chainStarted chan struct{}
 }
 
 // Ensure SageNodeController implements orchestrator.NodeController at compile time.
@@ -143,6 +146,10 @@ func (c *SageNodeController) StartChain() error {
 
 	c.cometNode = cometNode
 	c.running = true
+	if c.chainStarted != nil {
+		close(c.chainStarted)
+		c.chainStarted = nil
+	}
 	c.logger.Info().
 		Str("node_id", string(cometNode.NodeInfo().ID())).
 		Msg("CometBFT node started")

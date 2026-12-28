@@ -164,3 +164,43 @@ func TestSQLiteHybridCandidateFilterLeafErrorCannotDegradeToPartialSuccess(t *te
 	require.ErrorIs(t, err, policyErr,
 		"a successful text leaf must not hide a governed vector-leaf authorization failure")
 }
+
+func TestSQLiteRankedTextPagesRespectAuthorAndVisibility(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for i := 0; i < 235; i++ {
+		rec := testMemory(fmt.Sprintf("row-%03d", i), "Atlas", "blueprint draft", "design")
+		require.NoError(t, s.InsertMemory(ctx, rec))
+	}
+	page := &RankedTextPage{}
+	opts := QueryOptions{TextPage: page, TextAuthor: "Atlas", TopK: 200, SubmittingAgents: []string{"Mira"},
+		CandidateFilter: func(m *memory.MemoryRecord) (bool, error) {
+			return !strings.HasSuffix(m.MemoryID, "0"), nil
+		}}
+	hits, err := s.SearchByText(ctx, "blueprint", opts)
+	require.NoError(t, err)
+	require.Empty(t, hits)
+	opts.SubmittingAgents = []string{"Atlas", "Mira"}
+	var ids []string
+	for i := 0; i < 4; i++ {
+		hits, err = s.SearchByText(ctx, "blueprint", opts)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(hits), 100)
+		for _, hit := range hits {
+			ids = append(ids, hit.MemoryID)
+		}
+		if page.Next == 0 {
+			break
+		}
+		require.Greater(t, page.Next, page.Offset)
+		page.Offset = page.Next
+	}
+	require.Zero(t, page.Next)
+	var want []string
+	for i := 0; i < 235; i++ {
+		if i%10 != 0 {
+			want = append(want, fmt.Sprintf("row-%03d", i))
+		}
+	}
+	require.Equal(t, want, ids)
+}

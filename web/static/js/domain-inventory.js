@@ -97,6 +97,7 @@ export function buildBrainDomainInventory({
   const states = peerStates && typeof peerStates === 'object' ? peerStates : {};
   const sharedByDomain = new Map();
   const unavailablePeers = [];
+  const inactiveSubscriptions = [];
 
   for (const connection of activeConnections(connections)) {
     const chainID = text(connection.remote_chain_id);
@@ -106,8 +107,11 @@ export function buildBrainDomainInventory({
     const permissions = state.permissions || {};
     const sync = state.sync || {};
     const remoteKnown = permissions.remote_known === true;
-    const remotePaused = permissions.remote_paused === true;
-    const subscribed = new Set(stringList(sync.subscribe_domains));
+    const paused = permissions.remote_paused === true ||
+      permissions.local_paused === true || connection.sharing_paused === true;
+    const choicesKnown = Array.isArray(sync.subscribe_domains) &&
+      sync.subscribe_domains.every(d => typeof d === 'string' && d && d === d.trim());
+    const subscribed = choicesKnown ? stringList(sync.subscribe_domains) : [];
     const grants = [];
 
     if (remoteKnown) {
@@ -124,6 +128,18 @@ export function buildBrainDomainInventory({
       // that the current remote RBAC grant is still active, so label it stale.
       for (const domain of stringList(sync.remote_publish_domains)) {
         grants.push({ domain, read: false, copy: true, lastKnown: true });
+      }
+    }
+
+    // A saved local choice is not a grant. During a pause the peer hides
+    // its offers, so only describe domains the receiver already selected.
+    if (remoteKnown) {
+      const offers = grants.filter(g => g.copy).map(g => g.domain);
+      for (const domain of subscribed) {
+        if (paused || !domainCoveredBy(offers, domain)) {
+          const partial = !paused && offers.some(topic => domainCoveredBy([domain], topic));
+          inactiveSubscriptions.push({ domain, chainID, peerName, paused, partial });
+        }
       }
     }
 
@@ -154,8 +170,12 @@ export function buildBrainDomainInventory({
         peerName,
         read: grant.read,
         copy: grant.copy,
-        savedHere: domainCoveredBy(Array.from(subscribed), grant.domain),
-        paused: remotePaused,
+        choicesKnown,
+        savedHere: domainCoveredBy(subscribed, grant.domain),
+        narrowerChoices: subscribed.filter(topic =>
+          topic !== grant.domain && domainCoveredBy([grant.domain], topic),
+        ),
+        paused,
         lastKnown: grant.lastKnown,
       };
       domain.sources.push(source);
@@ -180,6 +200,7 @@ export function buildBrainDomainInventory({
       : localDomains.reduce((sum, domain) => sum + domain.memoryCount, 0),
     localDomains,
     sharedDomains,
+    inactiveSubscriptions,
     unavailablePeers: unavailablePeers.sort((a, b) => a.peerName.localeCompare(b.peerName)),
     activePeerCount: activeConnections(connections).length,
   };

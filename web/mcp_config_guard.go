@@ -1,6 +1,37 @@
 package web
 
-import "net/http"
+import (
+	"net/http"
+	"sync"
+	"time"
+)
+
+type loginAttemptBucket struct {
+	mu       sync.Mutex
+	attempts []time.Time
+}
+
+// allowLoginAttempt enforces the per-IP 5-attempts/minute login rate limit
+// with per-bucket synchronization so concurrent requests cannot data-race.
+func (h *DashboardHandler) allowLoginAttempt(ip string, now time.Time) bool {
+	val, _ := h.loginAttempts.LoadOrStore(ip, &loginAttemptBucket{})
+	bucket := val.(*loginAttemptBucket)
+	cutoff := now.Add(-1 * time.Minute)
+	bucket.mu.Lock()
+	defer bucket.mu.Unlock()
+	recent := bucket.attempts[:0]
+	for _, t := range bucket.attempts {
+		if t.After(cutoff) {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= 5 {
+		bucket.attempts = recent
+		return false
+	}
+	bucket.attempts = append(recent, now)
+	return true
+}
 
 // handleMCPConfigGuarded enforces operator authentication on /v1/mcp-config
 // when the node vault is encrypted so host paths (ExecPath, SAGE_HOME) are

@@ -1,0 +1,87 @@
+{
+  "schema": "dev.sage.native-shell.macos-signed-update-rehearsal/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "d8509a5cc55b9f8028656ddfd90544a8f2d055f4",
+  "test_harness_base_commit": "d8509a5cc55b9f8028656ddfd90544a8f2d055f4",
+  "status": "passed",
+  "test": "web/update_darwin_signed_rehearsal_test.go",
+  "host": {
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64",
+    "execution": "x86_64 test binary and signed x86_64 app/helper leaves executed under Rosetta"
+  },
+  "old": {
+    "version": "12.0.0-rc.1",
+    "bundle_identifier": "com.sage.brain",
+    "shell": {
+      "size_bytes": 3545104,
+      "sha256": "cd51c1051df69cbe7074d07b3e789bd266f906ded1a0a9e20761420885f2c961",
+      "cdhash_full": "5ea0fe21ac6953628fdeb3a46dd5487c5c5625343203f3c450e015ab956ec7e2"
+    },
+    "update_helper": {
+      "size_bytes": 31883728,
+      "sha256": "bf6ff28b32ab2af29119b708f3d238f7af49666fc25672ec3c0279e0488a80ad",
+      "cdhash_full": "af90a10e366d9340f1b3fb93d5dea5dde245d9f74c720b1b2558e708ab3a37ab"
+    },
+    "daemon": {
+      "size_bytes": 78370784,
+      "sha256": "9f7df7bee94989d1657050636a025a68c3de326356f8f9085510418009d8e242",
+      "cdhash_full": "5cb43021b88bbf5cd72150201012e2226f69344dc07c0bc87ece0d19eb6442f5",
+      "version_output": "sage-gui 12.0.0-rc.1 (commit d8509a5c, built 2026-12-16T20:43:47Z, max-app-v31, auto-vote-v30)"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "timestamp": "17 Dec 2026 at 04:44:39",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "new": {
+    "version": "12.0.0-rc.2",
+    "bundle_identifier": "com.sage.brain",
+    "shell": {
+      "size_bytes": 3545104,
+      "sha256": "054234258f423c97403967c39b2ecb0708085b45949b51bab7b9a3bd55482f60",
+      "cdhash_full": "6d24c207ef4ed7bea8bb0362defa40fe4bc0681535847d8228e3dd7af3abc161"
+    },
+    "update_helper": {
+      "size_bytes": 31883728,
+      "sha256": "af181d62a34597054de12b91163147ea66178d915263910a504a17d4f25afa21",
+      "cdhash_full": "af90a10e366d9340f1b3fb93d5dea5dde245d9f74c720b1b2558e708ab3a37ab"
+    },
+    "daemon": {
+      "size_bytes": 78370784,
+      "sha256": "f826de5521938e55c881b6b1cac0cbd3723df096bff5cd8a3b55ddfa99bb6c26",
+      "cdhash_full": "9de670506b2e32af838bdd65e7976a566bd2c0a212c583f2238879eea7f06288",
+      "version_output": "sage-gui 12.0.0-rc.2 (commit d8509a5c, built 2026-12-16T20:44:47Z, max-app-v31, auto-vote-v30)"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "timestamp": "17 Dec 2026 at 04:45:21",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "cases": [
+    {
+      "name": "TestSignedNativeShellPendingUpdateInstallAndRollback",
+      "result": "passed",
+      "duration_seconds": 14.51
+    },
+    {
+      "name": "TestSignedNativeShellPendingUpdateRestoresAfterActivationFailure",
+      "result": "passed",
+      "duration_seconds": 11.87
+    },
+    {
+      "name": "TestSignedNativeShellDetachedHelperConfirmsStartup",
+      "result": "passed",
+      "duration_seconds": 6.83
+    }
+  ],
+  "verification_scope": "An x86_64 Go test binary and fresh Developer-ID-signed-only x86_64 rc.1/rc.2 production-layout apps were executed under Rosetta on an arm64 host. The three opt-in signed tests verified pending install/rollback, post-activation restoration, and real signed x86_64 helper startup confirmation. The apps were not launched, installed into /Applications, or connected to the live node.",
+  "limits": "This is translated x86_64 compatibility evidence on an arm64 host. It does not qualify native Intel hardware, Gatekeeper/notarized acceptance, the signed helper's failed-start automatic relaunch, or human acceptance."
+}

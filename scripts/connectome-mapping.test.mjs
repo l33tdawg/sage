@@ -260,7 +260,8 @@ test('renderer wires mode invalidation into both initial acquisition and reloads
     'initial acquisition must fetch from the captured mode');
   assert.match(initialAcquire, /graphLoads\.isCurrent\(request, mode\)/,
     'a stale initial response must fail closed after a mode change');
-  assert.match(mriSource, /function setMode\(next\)\{[\s\S]*graphLoads\.invalidate\(\);[\s\S]*else acquireInitialGraph\(\);/,
+  assert.match(bracedBlock(mriSource, 'function resetGraphScope(').body, /graphLoads\.invalidate\(\);/);
+  assert.match(mriSource, /function setMode\(next\)\{[\s\S]*resetGraphScope\(\);[\s\S]*else acquireInitialGraph\(\);/,
     'a toggle must invalidate old work and refetch even before Graph exists');
 });
 
@@ -423,8 +424,8 @@ test('memory mutations request a selected-memory refresh while traffic ticks reu
   let cleared = null, scheduled = null;
   const load = () => {};
   const runReload = new Function(
-    'mode', 'selectedAgentID', 'selectedMemoryRefreshPending', 'clearTimeout', 't', 'setTimeout', 'load',
-    `${reloadBody}\nreturn { selectedMemoryRefreshPending, t };`,
+    'mode', 'selectedAgentID', 'selectedMemoryRefreshPending', 'clearTimeout', 'memoryRefreshTimer', 'setTimeout', 'load',
+    `${reloadBody}\nreturn { selectedMemoryRefreshPending, t:memoryRefreshTimer };`,
   );
   const afterMutation = runReload(
     'connectome', 'alice', false,
@@ -463,40 +464,66 @@ test('access invalidation ignores event payload and fences pre-access graph and 
   const body = bracedBlock(mriSource, 'const reauthorize=()=>').body;
   assert.match(mriSource, /const reauthorize=\(\)=>\{/,
     'access payloads are untrusted invalidation ticks, never replacement graph or identity data');
-  const calls = [];
-  const graphLoads = { invalidate(){ calls.push('graph-invalidate'); } };
-  const bloomLoads = { invalidate(){ calls.push('bloom-invalidate'); } };
+  const leave = bracedBlock(mriSource, 'function leaveFocusForGraphReplacement(').body;
+  const reset = bracedBlock(mriSource, 'function resetGraphScope(').body;
   const run = new Function(
-    'eventPayload', 'clearTimeout', 't', 'selectedMemoryRefreshPending', 'mode', 'selectedAgentID',
-    'graphLoads', 'bloomLoads', 'clearBloom', 'hideTip', 'focusId', 'focusSet', 'clearFocusMarker',
+    'eventPayload', 'clearTimeout', 'memoryRefreshTimer', 'selectedMemoryRefreshPending', 'mode', 'selectedAgentID',
+    'graphLoads', 'bloomLoads', 'clearBloom', 'hideExplorePanel', 'focusId', 'focusSet', 'clearFocusMarker',
     'selectedAgentNode', 'selectedMemoryState', 'renderAgentInspector', 'Graph', 'rendered',
-    'refreshCounts', 'populateAgentPicker', '$', 'document', 'load',
-    `${body}\nreturn { selectedMemoryRefreshPending, focusId, focusSet, selectedAgentNode, selectedMemoryState };`,
+    'reportGraphAvailability', 'populateAgentPicker', '$', 'document', 'load', 'selectedConnectionPeerID', 'renderedMode', 'buildLobes',
+    'graphLoadInFlight', 'hideTip',
+    `let currentDomain = 'former-domain', graphReloadPending = true;
+      const deepLinkTimer = 14, graphRetryTimer = 15, resetGraphRetry = () => {};
+      function leaveFocusForGraphReplacement(){ ${leave} }
+      function resetGraphScope(){ ${reset} }
+      ${body}
+      return { currentDomain, graphLoadInFlight, graphReloadPending, selectedMemoryRefreshPending, focusId, focusSet, selectedAgentNode,
+               selectedMemoryState, selectedConnectionPeerID, renderedMode };`,
   );
-  const state = run(
-    { detail:{ nodes:[{ agent_id:'attacker' }], engrams:[{ content:'inject' }] } },
-    () => calls.push('timer-clear'), 12, true, 'connectome', 'alice', graphLoads, bloomLoads,
-    () => calls.push('bloom-clear'), () => calls.push('tip-hide'), 'agent:alice', new Set(['agent:alice']),
-    () => calls.push('marker-clear'), { agent_id:'alice' }, { status:'ready', memories:[{ id:'secret' }] },
-    value => calls.push(value === null ? 'inspector-hide' : 'payload-rendered'),
-    { graphData:value => calls.push(value.nodes.length===0?'graph-clear':'payload-rendered') }, null,
-    value => calls.push(value.nodes.length===0?'counts-clear':'payload-rendered'),
-    value => calls.push(value.nodes.length===0?'picker-clear':'payload-rendered'),
-    () => null, { activeElement:null }, () => calls.push('load'),
-  );
-  assert.deepEqual(calls, [
-    'timer-clear', 'graph-invalidate', 'bloom-invalidate', 'bloom-clear', 'tip-hide',
-    'marker-clear', 'inspector-hide', 'graph-clear', 'counts-clear', 'picker-clear', 'load',
-  ], 'access must invalidate both request generations before any fresh authorized load');
-  assert.deepEqual(state, {
-    selectedMemoryRefreshPending:false,
-    focusId:null,
-    focusSet:null,
-    selectedAgentNode:null,
-    selectedMemoryState:{ status:'loading' },
-  });
-  assert.doesNotMatch(calls.join(' '), /payload|attacker|inject|secret/,
-    'no access-event field may populate UI or graph state');
+  for (const mode of ['connectome', 'memory']) {
+    const calls = [];
+    const graphLoads = { invalidate(){ calls.push('graph-invalidate'); } };
+    const bloomLoads = { invalidate(){ calls.push('bloom-invalidate'); } };
+    const status = { textContent: 'Selected agent alice' };
+    const flag = { textContent: 'private domain' };
+    const counts = { '.nn': {}, '.nc': {}, '.ne': {} };
+    const tip = { replaceChildren() { calls.push('tip-clear'); } };
+    const recordClear = name => value => {
+      assert.deepEqual(value, { nodes:[], links:[] });
+      calls.push(name);
+    };
+    const state = run(
+      { detail:{ nodes:[{ agent_id:'attacker' }], engrams:[{ content:'inject' }] } },
+      () => calls.push('timer-clear'), 12, true, mode, mode === 'memory' ? null : 'alice', graphLoads, bloomLoads,
+      () => calls.push('bloom-clear'), () => calls.push('panel-hide'), 'agent:alice', new Set(['agent:alice']),
+      () => calls.push('marker-clear'), { agent_id:'alice' }, { status:'ready', memories:[{ id:'secret' }] },
+      value => calls.push(value === null ? 'inspector-hide' : 'payload-rendered'),
+      { graphData:recordClear('graph-clear') }, null,
+      state => calls.push(state), recordClear('picker-clear'),
+      sel => ({ ...counts, '.tip':tip, '.sr-status':status, '.flag':flag }[sel]), { activeElement:null }, () => calls.push('load'),
+      'former-peer', 'connectome', recordClear('legend-clear'),
+      { abort() { calls.push('abort'); } }, () => calls.push('tip-hide'),
+    );
+    assert.deepEqual(calls, [
+      'graph-invalidate', 'timer-clear', 'timer-clear', 'abort', 'timer-clear', 'bloom-invalidate',
+      'bloom-clear', 'panel-hide', 'marker-clear', 'tip-hide', 'tip-clear', 'graph-clear',
+      'legend-clear', 'picker-clear', 'loading', 'inspector-hide', 'load',
+    ], 'access must invalidate both requests and clear even hidden controls before reloading');
+    for (const element of Object.values(counts)) assert.equal(element.textContent, '—');
+    assert.deepEqual(state, {
+      currentDomain:null, graphLoadInFlight:null, graphReloadPending:false,
+      selectedMemoryRefreshPending:false,
+      focusId:null,
+      focusSet:null,
+      selectedAgentNode:null,
+      selectedMemoryState:mode === 'memory' ? null : { status:'loading' },
+      selectedConnectionPeerID:null,
+      renderedMode:null,
+    });
+    assert.equal(flag.textContent, 'Loading…');
+    assert.doesNotMatch(status.textContent, /alice|attacker|inject|secret/,
+      'no previous selection or access-event field may remain in the live region');
+  }
 });
 
 test('selection dismissal hides the large inspector and returns keyboard focus to the picker', () => {
@@ -567,7 +594,9 @@ test('connectome mode suppresses memory-only empty and unavailable overlays', ()
   const overlayStart = appSource.indexOf('const showingMemoryView = mriMode');
   const overlayEnd = appSource.indexOf('// Global tooltips state', overlayStart);
   const overlayBlock = appSource.slice(overlayStart, overlayEnd);
-  assert.equal((overlayBlock.match(/showingMemoryView &&/g) || []).length, 3,
+  assert.match(overlayBlock, /showingMemoryView && html`<\$\{BrainDomainInventory\}/,
+    'memory filters must not compete with the agent inspector');
+  assert.equal((overlayBlock.match(/showingMemoryView && [^\n]*<div class="brain-empty-overlay"/g) || []).length, 3,
     'all three memory-only overlays must be gated by the active MRI mode');
 });
 
@@ -683,7 +712,7 @@ test('mode chrome exposes coherent toggle state, active guidance, and live statu
   const modeAnnouncements = [];
   const runSetMode = new Function(
     'next', 'mode', 'allowConnectome', 'graphLoads', 'bloomLoads', 'connectomeActivity',
-    'connectomeReloadIntent', 'neuronBirths', 'currentDomain', 'container', 'CustomEvent', 'leaveFocusForGraphReplacement', 'clearAgentSelection',
+    'connectomeReloadIntent', 'neuronBirths', 'currentDomain', 'container', 'CustomEvent', 'resetGraphScope', 'clearAgentSelection',
     'hideExplorePanel', 'clearFocusMarker', 'updateModeChrome', 'hullState', '$',
     'sliderUnits', 'setHullOpacity', 'Graph', 'load', 'zoomOut', 'acquireInitialGraph',
     executableSetMode,
@@ -852,4 +881,82 @@ test('mri-brain refetches the authorized snapshot on a connectome tick', () => {
     'retries must consult persistent tick intent when they begin');
   assert.match(mriSource, /connectomeReloadIntent\.settle\(request\.mode, tickGeneration, true\)/,
     'a successful production fetch must acknowledge exactly its captured generation');
+});
+
+test('mri-brain syncs HUD controls, camera duration, and live matchMedia changes under reduced motion', () => {
+  const syncBody = bracedBlock(mriSource, 'function syncMotionButtons(').body;
+  const rot = { textContent: '⏸ pause' };
+  const flw = { textContent: '⚡ flow: on' };
+  const $ = (sel) => ({ '.b-rot': rot, '.b-flow': flw }[sel]);
+  const runSync = new Function('$', 'scanning', 'flow', syncBody);
+  runSync($, false, false);
+  assert.equal(rot.textContent, '▶ scan');
+  assert.equal(flw.textContent, '⚡ flow: off');
+  runSync($, true, true);
+  assert.equal(rot.textContent, '⏸ pause');
+  assert.equal(flw.textContent, '⚡ flow: on');
+
+  const changeBody = bracedBlock(mriSource, 'const onMotionChange = () =>').body;
+  const media = { matches: true };
+  const controls = { autoRotate: true };
+  let particleUpdates = 0;
+  const Graph = { linkDirectionalParticles() { particleUpdates += 1; } };
+  const runChange = new Function(
+    'motionMedia', 'controls', 'Graph', 'linkParticlesFor', 'syncMotionButtons',
+    `let reduceMotion = false, scanning = true, flow = true;
+     ${changeBody}
+     return { reduceMotion, scanning, flow };`,
+  );
+  const next = runChange(media, controls, Graph, () => 0, () => runSync($, false, false));
+  assert.deepEqual(next, { reduceMotion: true, scanning: false, flow: false });
+  assert.equal(controls.autoRotate, false);
+  assert.equal(particleUpdates, 1);
+  const particles = new Function('flow', 'l', bracedBlock(mriSource, 'function linkParticlesFor(').body);
+  assert.equal(particles(true, { link_type: 'focus' }), 3);
+  for (const link_type of ['focus', 'synapse', 'contradicts']) {
+    assert.equal(particles(next.flow, { link_type }), 0, link_type);
+  }
+  assert.equal(rot.textContent, '▶ scan');
+  assert.equal(flw.textContent, '⚡ flow: off');
+
+  assert.match(mriSource, /motionMedia\.addEventListener\('change', onMotionChange\)/);
+  assert.match(mriSource, /subs\.push\(\(\) => motionMedia\.removeEventListener\('change', onMotionChange\)\)/);
+  assert.match(mriSource, /function zoomOut\(\)\{\s*if \(Graph\) Graph\.cameraPosition\(\{ x: 0, y: 60, z: 620 \}, \{ x: 0, y: 0, z: 0 \}, reduceMotion \? 0 : 900\);/);
+  assert.match(mriSource, /Graph\.cameraPosition\(\{ x: n\.x\*\(1\+d\/r\), y: n\.y\*\(1\+d\/r\), z: n\.z\*\(1\+d\/r\) \}, n, reduceMotion \? 0 : 900\);/);
+});
+
+test('3D Agent connections clears revoked selection, reacts to access/forget events, and guards overview links', async () => {
+  const [connectionsSource, accessSource, networkSource] = await Promise.all([
+    readFile(new URL('../web/static/js/memory-connections.js', import.meta.url), 'utf8'),
+    readFile(new URL('../web/static/js/agent-access.js', import.meta.url), 'utf8'),
+    readFile(new URL('../web/static/js/memory-network.js', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(connectionsSource, /"forget",\s*"reinstate"/,
+    'useAuthored must refresh when memories are forgotten or reinstated');
+  assert.match(connectionsSource, /sse\?\.on\("access", \(\) => \{[\s\S]*?set\(null\);[\s\S]*?bridge\(null\);[\s\S]*?open\(null\);[\s\S]*?reload\(\(v\) => v \+ 1\);/,
+    'Connections must fail closed and reload immediately on SSE access revocation');
+  assert.match(connectionsSource, /if \(!graph \|\| !id \|\| agent\) return;[\s\S]*?choose\(""\);[\s\S]*?The selected agent is no longer in the visible roster\./,
+    'withdrawing a selected agent must clear the stale ID instead of latching it across future snapshots');
+  assert.match(accessSource, /\["agent", "connection", "access"\]\.map\(\(type\) =>\s*sse\?\.on\(type, \(\) => setOpen\(false\)\)/,
+    'AgentAccess must close its cached policy view on SSE access changes');
+
+  const overviewBody = bracedBlock(networkSource, 'function overview(graph)').body;
+  const runOverview = new Function('graph', 'sent', 'quiet', overviewBody);
+  const nodes = runOverview({
+    nodes: [
+      { id: 'n1', agent_id: 'a1', label: 'A1', _w: 2, _deg: 1 },
+      { id: 'n2', agent_id: 'a2', label: 'A2', _w: 0, _deg: 0 },
+    ],
+    links: [
+      { source: { id: 'n1' }, target: { id: 'n2' }, _w: 1 },
+      { source: 'n1', target: 'missing', _w: 1 },
+      { source: 'missing', target: 'n2', _w: 1 },
+      { source: 'n1', target: 'n1', _w: 1 },
+    ],
+  }, '#60bbff', '#a7b8c8');
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes[0].links.length, 1);
+  assert.equal(nodes[0].links[0].id, 'n2');
+  assert.match(networkSource, /else if \(nodes\.length && id === nodes\[0\]\.id\)/);
 });

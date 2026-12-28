@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { restartServer } from '../web/static/js/api.js';
 
 import {
   RESTART_WAIT_MS,
@@ -63,11 +64,11 @@ test('restart progress exposes a bounded, readable countdown', () => {
   assert.match(restartProgressMessage('restarting'), /replacement process/i);
 });
 
-test('restart countdown keeps moving while the restart request is pending', async () => {
+function restartFlow({ restart, now, startCountdown, stopCountdown, delay, fetch }) {
   const restartStart = appSource.indexOf('async function restartAndWaitForNewBoot(');
   const restartEnd = appSource.indexOf('function SoftwareUpdate()', restartStart);
   assert.ok(restartStart >= 0 && restartEnd > restartStart);
-  const restartAndWaitForNewBoot = Function(
+  return Function(
     'RESTART_WAIT_MS', 'RESTART_SAFETY_RECHECK_MESSAGE', 'restartServer',
     'restartBaselineBootID', 'requestedRestartIsReady', 'Date', 'setInterval',
     'clearInterval', 'setTimeout', 'fetch',
@@ -75,25 +76,32 @@ test('restart countdown keeps moving while the restart request is pending', asyn
   )(
     RESTART_WAIT_MS,
     'restart safety failed',
-    () => new Promise(resolve => { resolveRestart = resolve; }),
+    restart,
     restartBaselineBootID,
     requestedRestartIsReady,
-    { now: () => clock },
-    callback => {
+    { now }, startCountdown, stopCountdown, delay, fetch,
+  );
+}
+
+test('restart countdown keeps moving while the restart request is pending', async () => {
+  const restartAndWaitForNewBoot = restartFlow({
+    restart: () => new Promise(resolve => { resolveRestart = resolve; }),
+    now: () => clock,
+    startCountdown: callback => {
       countdownCallback = callback;
       return 42;
     },
-    id => { clearedTimer = id; },
-    () => { throw new Error('unexpected poll'); },
-    () => { throw new Error('unexpected fetch'); },
-  );
+    stopCountdown: id => { clearedTimer = id; },
+    delay: () => { throw new Error('unexpected poll'); },
+    fetch: () => { throw new Error('unexpected fetch'); },
+  });
   let clock = 1_000_000;
   let resolveRestart;
   let countdownCallback;
   let clearedTimer;
   const updates = [];
 
-  const restartPromise = restartAndWaitForNewBoot('', update => updates.push(update));
+  const restartPromise = restartAndWaitForNewBoot({ onProgress: update => updates.push(update) });
   assert.deepEqual(updates[0], { phase: 'requesting', remainingMs: RESTART_WAIT_MS });
   assert.equal(typeof countdownCallback, 'function');
 
@@ -112,6 +120,75 @@ test('restart countdown keeps moving while the restart request is pending', asyn
   });
   assert.equal(clearedTimer, 42);
 });
+
+test('restart waits through the three-minute signing drain and proves a replacement boot', async () => {
+  let clock = 0;
+  let probes = 0;
+  const run = restartFlow({
+    restart: async () => ({ ok: true, boot_id: 'original', update_version: 'v12.0.0' }),
+    now: () => clock,
+    startCountdown: () => {},
+    stopCountdown: () => {},
+    delay: callback => { clock += 10000; callback(); },
+    fetch: async () => {
+      probes++;
+      if (clock === 190000) throw new Error('listener restarting');
+      const boot_id = clock <= 180000 ? 'original' : 'replacement';
+      return { ok: true, json: async () => ({ boot_id, sage: 'running', version: '12.0.0' }) };
+    },
+  });
+  const result = await run({ applyUpdate: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.health.boot_id, 'replacement');
+  assert.ok(probes > 1);
+});
+
+for (const stalled of ['restart request', 'restart body', 'health request', 'health body']) {
+  test(`restart deadline releases the UI on a stalled ${stalled} without a second POST`, async t => {
+    let clock = 0;
+    let tick;
+    let posts = 0;
+    let pending;
+    const updates = [];
+    function hang(signal) {
+      pending = signal;
+      return new Promise((_, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    }
+    const request = t.mock.method(globalThis, 'fetch', async (path, { method, signal }) => {
+      const restart = path.endsWith('/restart');
+      if (method === 'POST') posts++;
+      const step = restart ? 'restart' : 'health';
+      if (stalled === step + ' request') return hang(signal);
+      return {
+        ok: true,
+        json: async () => stalled === step + ' body' ? hang(signal) : { ok: true, boot_id: 'old' },
+      };
+    });
+    const run = restartFlow({
+      restart: restartServer,
+      now: () => clock,
+      startCountdown: callback => { tick = callback; },
+      stopCountdown: () => { tick = null; },
+      delay: callback => callback(),
+      fetch: request,
+    });
+    const result = run({ onProgress: update => updates.push(update) });
+    await new Promise(setImmediate);
+    assert.ok(pending instanceof AbortSignal, 'the blocked fetch must share the restart deadline');
+    clock = RESTART_WAIT_MS - 1;
+    tick();
+    assert.equal(pending.aborted, false);
+    clock = RESTART_WAIT_MS;
+    tick();
+    assert.equal(pending.aborted, true);
+    assert.deepEqual(await result, { ok: false, message: 'restart safety failed' });
+    assert.equal(posts, 1);
+    assert.deepEqual(updates.at(-1), { phase: 'timeout', remainingMs: 0 });
+    assert.equal(tick, null);
+  });
+}
 
 test('retained completion replaces an initial check snapshot when a fence rises and clears', () => {
   const initialCheck = {
@@ -173,5 +250,38 @@ test('an accepted coordinated restart that is later vetoed never recommends the 
     'Hash embeddings were saved. Fully quit',
   ]) {
     assert.equal(appSource.includes(unsafe), false, `manual restart fallback survived: ${unsafe}`);
+  }
+});
+
+test('update restarts require the version accepted by the local daemon on a new boot', async t => {
+  for (const [name, target, current, ok] of [
+    ['rolled back', 'v12.0.0', '12.0.0-beta.4', false],
+    ['missing target', undefined, '12.0.0', false],
+    ['no version from health', 'v12.0.0', undefined, false],
+    ['verified offline', 'v12.0.0', '12.0.0', true],
+  ]) {
+    await t.test(name, async () => {
+      let posts = 0;
+      let clock = 0;
+      const run = restartFlow({
+        restart: async () => {
+          posts++;
+          return { ok: true, boot_id: 'old', update_version: target };
+        },
+        now: () => clock,
+        startCountdown: () => {},
+        stopCountdown: () => {},
+        delay: callback => { clock += 500; callback(); },
+        fetch: async () => ({
+          ok: true,
+          json: async () => ({ boot_id: clock === 500 ? 'old' : 'new', sage: 'running', version: current }),
+        }),
+      });
+      const result = await run({ applyUpdate: true });
+      assert.equal(result.ok, ok);
+      if (!ok) assert.match(result.message, /update could not be verified/);
+      assert.equal(clock, 1000);
+      assert.equal(posts, 1);
+    });
   }
 });

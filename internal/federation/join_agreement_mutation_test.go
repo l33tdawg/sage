@@ -5,12 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"net/url"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/l33tdawg/sage/internal/tx"
 )
@@ -368,6 +376,165 @@ func TestGuestConfirmQueuesRevokeUntilPeerActivation(t *testing.T) {
 	}
 	if _, ok := guest.mgr.getGuestDraft(sessionID); ok {
 		t.Fatal("queued revoke retained the completed guest ceremony receipt")
+	}
+}
+
+func TestGuestConfirmDroppedReply(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		activateFirst bool
+		truncated     int
+		invalidReply  string
+		dropBoth      bool
+		wantPosts     int32
+		wantFailure   bool
+	}{
+		{name: "lost before host activation", wantPosts: 2},
+		{name: "lost after host activation", activateFirst: true, wantPosts: 2},
+		{name: "truncated success", activateFirst: true, truncated: http.StatusOK, wantPosts: 2},
+		{name: "both replies lost", activateFirst: true, dropBoth: true, wantPosts: 2, wantFailure: true},
+		{name: "truncated rejection", truncated: http.StatusForbidden, wantPosts: 1, wantFailure: true},
+		{name: "truncated outage", truncated: http.StatusServiceUnavailable, wantPosts: 1, wantFailure: true},
+		{name: "empty acknowledgement", invalidReply: `{}`, wantPosts: 1, wantFailure: true},
+		{name: "wrong host", invalidReply: `{"status":"active","host_chain":"other"}`, wantPosts: 1, wantFailure: true},
+		{name: "not yet active", invalidReply: `{"status":"pending","host_chain":"host-drop01"}`, wantPosts: 1, wantFailure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := newCeremonyNode(t, "host-drop01")
+			guest := newCeremonyNode(t, "guest-drop2")
+			hostTLS, err := host.mgr.ServerTLSConfig()
+			require.NoError(t, err)
+			router := host.mgr.Router()
+			var posts atomic.Int32
+			var firstBody []byte
+			var first sync.Once
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/fed/v1/join/confirm" {
+					router.ServeHTTP(w, r)
+					return
+				}
+				body, readErr := io.ReadAll(r.Body)
+				if readErr != nil {
+					t.Errorf("read confirm: %v", readErr)
+					return
+				}
+				first.Do(func() { firstBody = body })
+				if !bytes.Equal(body, firstBody) {
+					t.Error("confirm replay changed the signed request")
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				if n := posts.Add(1); n > 1 && (!tc.dropBoth || n > 2) {
+					router.ServeHTTP(w, r)
+					return
+				}
+				if tc.activateFirst {
+					// Commit through the real host router, but lose its receipt.
+					rec := httptest.NewRecorder()
+					router.ServeHTTP(rec, r)
+					if rec.Code != http.StatusOK {
+						t.Errorf("host activation: %d %s", rec.Code, rec.Body.String())
+					}
+				}
+				if tc.invalidReply != "" {
+					_, _ = io.WriteString(w, tc.invalidReply)
+					return
+				}
+				if tc.truncated != 0 {
+					w.Header().Set("Content-Length", "200")
+					w.WriteHeader(tc.truncated)
+					_, _ = w.Write([]byte("{"))
+					return
+				}
+				panic(http.ErrAbortHandler)
+			}))
+			server.TLS = hostTLS
+			server.StartTLS()
+			t.Cleanup(server.Close)
+
+			const endpoint = "https://127.0.0.1:20444"
+			id := prepareApprovedGuestConfirm(t, host, guest, server.URL, endpoint)
+			guestTx, confirmErr := guest.mgr.GuestConfirm(t.Context(), id, endpoint, trustOnlyJoinScope)
+			require.NotEmpty(t, guestTx, "guest must commit locally before confirming")
+			require.Equal(t, tc.wantPosts, posts.Load())
+			require.Equal(t, 1, guest.count())
+			draft, ok := guest.mgr.getGuestDraft(id)
+			require.True(t, ok)
+			wantPosts := tc.wantPosts
+			if tc.wantFailure {
+				require.Error(t, confirmErr)
+				require.Equal(t, guestDraftLocalActive, draft.state)
+				if !tc.activateFirst {
+					require.Zero(t, host.count())
+					return
+				}
+				// A later explicit retry must recover a lost second receipt
+				// without repeating either side's consensus transaction.
+				require.Equal(t, 1, host.count())
+				recoveredTx, retryErr := guest.mgr.GuestConfirm(t.Context(), id, endpoint, trustOnlyJoinScope)
+				require.NoError(t, retryErr)
+				require.Equal(t, guestTx, recoveredTx)
+				wantPosts++
+				draft, ok = guest.mgr.getGuestDraft(id)
+				require.True(t, ok)
+			} else {
+				require.NoError(t, confirmErr)
+			}
+			require.Equal(t, guestDraftActive, draft.state)
+			require.Empty(t, draft.seed)
+			again, replayErr := guest.mgr.GuestConfirm(t.Context(), id, endpoint, trustOnlyJoinScope)
+			require.NoError(t, replayErr)
+			require.Equal(t, guestTx, again)
+			require.Equal(t, wantPosts, posts.Load(), "completed guest should use its local receipt")
+			require.Equal(t, 1, guest.count())
+			require.Equal(t, 1, host.count())
+			require.Equal(t, "active", host.mgr.crossFedStatus(guest.mgr.localChainID))
+			require.Equal(t, "active", guest.mgr.crossFedStatus(host.mgr.localChainID))
+		})
+	}
+}
+
+func TestJoinConfirmationRetryBudgetAndBoundaries(t *testing.T) {
+	reset := &url.Error{Op: "Post", Err: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}}
+	for _, tc := range []struct {
+		name      string
+		err       error
+		handshake bool
+		cancel    bool
+		wantCalls int
+	}{
+		{name: "established read reset", err: reset, wantCalls: 2},
+		{name: "handshake EOF", err: io.EOF, handshake: true, wantCalls: 1},
+		{name: "handshake reset", err: reset, handshake: true, wantCalls: 1},
+		{name: "security failure", err: fmt.Errorf("tls: authentication failed: %w", io.EOF), wantCalls: 1},
+		{name: "caller canceled", err: reset, cancel: true, wantCalls: 1},
+		{name: "malformed response", err: &json.SyntaxError{}, wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var firstDeadline time.Time
+			calls := 0
+			err := sendJoinConfirmation(ctx, func(attempt context.Context) error {
+				calls++
+				deadline, ok := attempt.Deadline()
+				require.True(t, ok)
+				if calls == 1 {
+					firstDeadline = deadline
+					require.LessOrEqual(t, time.Until(deadline), JoinConfirmationPeerTimeout())
+					if !tc.handshake {
+						httptrace.ContextClientTrace(attempt).GotConn(httptrace.GotConnInfo{})
+					}
+					if tc.cancel {
+						cancel()
+					}
+				} else {
+					require.Equal(t, firstDeadline, deadline, "retry must not extend the peer budget")
+				}
+				return tc.err
+			})
+			require.ErrorIs(t, err, tc.err)
+			require.Equal(t, tc.wantCalls, calls)
+		})
 	}
 }
 

@@ -65,7 +65,8 @@ type SubmitMemoryRequest struct {
 	// supported by it (docs/reference/write-gate.md). Only this random id is
 	// part of the signed body; the evidence itself never enters a transaction.
 	// Not accepted for tasks.
-	EvidenceID string `json:"evidence_id,omitempty"`
+	EvidenceID        string `json:"evidence_id,omitempty"`
+	MessageCitationID string `json:"message_citation_id,omitempty"`
 	// DerivedFrom is the authenticated app-v30 lineage extension. Content hashes
 	// are lowercase 32-byte hex and refs are canonicalized before signing.
 	DerivedFrom []SubmitMemoryParent `json:"derived_from,omitempty"`
@@ -1347,7 +1348,7 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 			"confidence_score must be between 0 and 1.")
 		return
 	}
-	if req.EvidenceID != "" && req.MemoryType == string(memory.TypeTask) {
+	if (req.EvidenceID != "" || req.MessageCitationID != "") && req.MemoryType == string(memory.TypeTask) {
 		writeProblem(w, http.StatusBadRequest, "Invalid evidence", "evidence is not accepted for task memories.")
 		return
 	}
@@ -1647,7 +1648,26 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 	// Evidence is attached before the transaction is signed, so this node's
 	// gate can never judge the memory without it, and released again only if
 	// nothing was signed or sent (releaseUnsentEvidence).
+	var citations citationStore
+	if req.MessageCitationID != "" {
+		citations = s.citationWriter(w, agentID)
+		if citations == nil {
+			return
+		}
+		if claimErr := citations.ClaimMessageCitation(r.Context(), req.MessageCitationID, agentID, memoryID, contentHash[:], s.citationVisible); claimErr != nil {
+			writeProblem(w, 400, "Citation unavailable", "Cannot attach this message citation.")
+			return
+		}
+	}
+	releaseCitation := func() {
+		if citations != nil {
+			if releaseErr := citations.ReleaseMessageCitation(context.Background(), req.MessageCitationID, memoryID); releaseErr != nil {
+				s.logger.Warn().Err(releaseErr).Msg("release unsent citation")
+			}
+		}
+	}
 	if !s.claimSubmittedEvidence(w, r, req.EvidenceID, agentID, memoryID) {
+		releaseCitation()
 		return
 	}
 	stage, err := s.submitConsensusTx(context.Background(), submitTx, func(encoded []byte) error {
@@ -1657,6 +1677,9 @@ func (s *Server) handleSubmitMemory(w http.ResponseWriter, r *http.Request) {
 		return submitErr
 	})
 	s.releaseUnsentEvidence(req.EvidenceID, memoryID, stage, err)
+	if err != nil && stage != consensusTxSubmit {
+		releaseCitation()
+	}
 	if err != nil {
 		if stage != consensusTxSubmit {
 			s.writeConsensusTxError(w, stage, "submit", err)

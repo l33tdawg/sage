@@ -1,4 +1,4 @@
-Reconciled against internal/mcp for SAGE v11.26.9, with the unified agent lookup contract verified against current source.
+Reconciled against internal/mcp for SAGE v12.0.0-beta.5, with the unified agent lookup contract verified against current source.
 
 [Local Secrets and credential checks](secrets.md): share only opaque references. Neither REST nor MCP can resolve them.
 
@@ -248,10 +248,12 @@ management is intended, Root/Admin placement in an Access Group whose explicit
 tier is Read + write or Read + write + modify. Clients must surface the exact typed remedy and must not
 replace it with the obsolete blanket advice to “grant level 2.”
 
-**Recall path:** Uses hybrid BM25+vector (RRF) by default; falls back to FTS5
-full-text search if `/v1/memory/hybrid` is unavailable; falls back to semantic
-vector search if the vault-encrypted marker is detected. Controlled by
-`SAGE_RECALL_HYBRID` env var (`internal/mcp/tools.go`,
+**Recall path:** Tries hybrid BM25+vector (RRF, including any configured
+cross-encoder reranker) by default. If `/v1/memory/hybrid` is unavailable on a
+node with a semantic embedder, falls back to vector-only `semantic_only`
+recall. On a non-semantic hash node, falls back to FTS5 (`keyword_only`,
+`semantic_degraded: true`); a vault-encrypted marker still retries the semantic
+path. Controlled by the `SAGE_RECALL_HYBRID` env var (`internal/mcp/tools.go`,
 `hybridRecallEnabled`).
 
 The MCP tools do not expose the REST `expansions` array. For any direct hybrid
@@ -338,6 +340,7 @@ replacement first, old-memory challenge second.
 | `type` | string | no | `fact`, `observation`, `inference`, or `task`. Default: `observation`; a correction inherits the original type when omitted. |
 | `confidence` | number | no | Score 0–1. Defaults to 0.90 for tasks, including an inherited task correction type; otherwise 0.80. Explicit values, including 0, are preserved. Supplied non-numeric, non-finite, or out-of-range values are rejected. |
 | `tags` | string[] | no | User-defined labels (e.g. `important`, `project-x`). Git branch is auto-appended. |
+| `message_source` | object | no | Cite a retained local direct message, e.g. `{"message_id":"pipe-…","part":"request"}`. Either participant can cite the request; only the original sender can cite a reply. Non-task memories only. |
 | `evidence` | string | no | Optional source text, up to 32 KiB, for non-task memories. Uploaded separately and kept on this node; an enabled memory gate checks whether it supports the claim. |
 | `replaces_memory_id` | string | no | Live committed/challenged memory this content corrects. The replacement is pre-validated like any other write, so a body byte-identical to its source is refused as a duplicate — the voter would have deprecated it — and the correction must actually change the content. |
 | `replacement_reason` | string | no | Audit reason used when challenging the old memory after the replacement commits. |
@@ -397,6 +400,7 @@ until its first explicit policy review; this does not authorize MCP challenge,
 deprecate, reinstate, or any other level-3 Modify operation.
 
 **REST:** `POST /v1/memory/pre-validate` (optional), `POST /v1/embed`,
+`POST /v1/memory/message-citation` when a local message is cited,
 `POST /v1/memory/evidence` when evidence is supplied,
 `POST /v1/memory/submit`, and for a correction
 `GET /v1/memory/{memory_id}` plus
@@ -1135,7 +1139,18 @@ persisted: MCP signs and queues only the resolved agent ID and chain. Mutable
 display-name renames therefore do not alter an agent's registered-name or exact
 `agent_id@chain` address.
 
-**REST:** `POST /v1/messages`.
+To prepare for an outage, use `sage_find_agent` as the sending agent while
+the peer is online. Keep the exact `to` address from the matching result.
+SAGE can queue a message for a known contact while the peer is offline. Typing an
+address alone does not verify a new contact. If lookup is incomplete, repeat
+the lookup when the peer is online and reuse the original idempotency key
+for the same send. Queued work still requires a live authorization check
+before delivery (`availableFederationConnectionForCaller`, `api/rest/federation_handler.go:1186`;
+`knownRemoteMessageTarget`, `internal/federation/pipe_targets.go:523`).
+
+**REST:** `POST /v1/pipe/resolve` first, then `POST /v1/messages` for a
+local recipient or `POST /v1/pipe/send` for a federated recipient
+(`toolMessageSend`, `internal/mcp/tools.go:5424`).
 
 ---
 
@@ -1661,24 +1676,24 @@ that is unknown, stale, ambiguous, paused, unavailable, or not accepting fails
 without falling through to local name resolution (`internal/mcp/tools.go`,
 `Server.toolPipe`; `api/rest/pipe_handler.go`, pipe-resolution handlers).
 
-An exact `agent@chain` address can still be resolved and durably queued while
-that one peer is genuinely offline only from a previous authenticated,
-encrypted legacy-status contact snapshot bound to the unchanged
-JOIN/CA/operator/policy generation. Targeted lookup, friendly handles, and
-bare names remain live-only. A cached route is not transmit authority: the
+While a peer is offline, SAGE can queue work for an exact `agent@chain`
+address using the sender's saved contact if the agreement and policy
+binding remain valid. A matching encrypted legacy contact snapshot can also support an
+exact address during an outage. Friendly handles and bare names require
+a live lookup. A saved contact cannot authorize transmission: the
 outbox performs a fresh authenticated contact and policy match before payload
 bytes can leave the node
 (`internal/federation/client.go:47-67`;
-`internal/federation/pipe_targets.go:87-295`;
-`internal/federation/pipe_outbox.go:171-220`).
+`resolveRemotePipeTarget`, `internal/federation/pipe_targets.go:636`;
+`buildPipelineEvent`, `internal/federation/pipe_outbox.go:616`).
 
 **Returns:**
 - `pipe_id`, `status`, `expires_at`, `destination_chain_id`, and `message`.
 - Local acceptance says **Sent**. Federated acceptance says **Queued** because
   durable local enqueue is not a delivery receipt (`internal/mcp/tools.go`,
   `Server.toolPipe`).
-- If the remote node is offline, use its exact `agent@chain` address. A friendly
-  handle deliberately cannot resolve from cached display metadata.
+- If an exact address fails while the peer is offline, use `sage_find_agent`
+  as the sender once the peer reconnects. Check the match before retrying.
 
 The legacy pipe workflow status is not a receipt. v11.17's canonical same-node
 Messages surface provides exact sender-queryable delivery/read evidence through

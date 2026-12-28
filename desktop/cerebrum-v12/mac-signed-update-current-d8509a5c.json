@@ -1,0 +1,104 @@
+{
+  "schema": "dev.sage.native-shell.macos-signed-update-rehearsal/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "d8509a5cc55b9f8028656ddfd90544a8f2d055f4",
+  "test_harness_base_commit": "d8509a5cc55b9f8028656ddfd90544a8f2d055f4",
+  "status": "passed",
+  "test": "web/update_darwin_signed_rehearsal_test.go",
+  "host": {
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "arch": "arm64"
+  },
+  "old": {
+    "version": "12.0.0-rc.1",
+    "bundle_identifier": "com.sage.brain",
+    "shell": {
+      "size_bytes": 3234352,
+      "sha256": "fa1e9ca99d002da3cb545400ca79dcd8e70dddea772ec121c431ef56144c7607",
+      "cdhash_full": "56e5045a16e761f822490979563d366268ab46c868c0dc87abc9e5d2444202f6"
+    },
+    "update_helper": {
+      "size_bytes": 29596112,
+      "sha256": "fdaddf83a2a71f555e22577cb88e522c721ea53f88c98944fdf97d4431eca7f5",
+      "cdhash_full": "58362553b99c0cae48ca33764fb98f125413d91dcd24653c4723ad346a026906"
+    },
+    "daemon": {
+      "size_bytes": 72578976,
+      "sha256": "c55831329998006cc97d35969c2d60a4ab2c4279cbe9694c388a63b11b1387c6",
+      "cdhash_full": "9f4d9896a2e4cabb1041a0e5768372989a9a1ba38536cfde1cb25c21c16ea373",
+      "version_output": "sage-gui 12.0.0-rc.1 (commit d8509a5c, built 2026-12-16T20:40:14Z, max-app-v31, auto-vote-v30)"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "timestamp": "17 Dec 2026 at 04:41:01",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "new": {
+    "version": "12.0.0-rc.2",
+    "bundle_identifier": "com.sage.brain",
+    "shell": {
+      "size_bytes": 3234352,
+      "sha256": "dd3249df17207ae3f7453d7c082dd68793d1bd55f7f18b5eaae8673c4a0a0fa1",
+      "cdhash_full": "93a3d2ef637cb5f5d2bde82567b555eb18a319852b78c5a3aa307d24c7fbc352"
+    },
+    "update_helper": {
+      "size_bytes": 29596112,
+      "sha256": "b77b501c69aae2e8ad64a31af3a9672ab8e0c6b0030f910bcc6360e1703d04f4",
+      "cdhash_full": "58362553b99c0cae48ca33764fb98f125413d91dcd24653c4723ad346a026906"
+    },
+    "daemon": {
+      "size_bytes": 72578976,
+      "sha256": "80407b316a98039138ef840cd1022aceca1d1e0834e5f46804b6985cef2e9604",
+      "cdhash_full": "2f28f63b9b279f69436e609bf52ec8530e905e26e5ba47f7915f074184b995d7",
+      "version_output": "sage-gui 12.0.0-rc.2 (commit d8509a5c, built 2026-12-16T20:41:07Z, max-app-v31, auto-vote-v30)"
+    },
+    "signing": {
+      "identity": "Developer ID Application: Dhillon Kannabhiran (2N7GKZ8D8Z)",
+      "team_id": "2N7GKZ8D8Z",
+      "timestamp": "17 Dec 2026 at 04:41:42",
+      "notarized": false,
+      "gatekeeper": "rejected: Unnotarized Developer ID"
+    }
+  },
+  "cases": [
+    {
+      "name": "TestSignedNativeShellPendingUpdateInstallAndRollback",
+      "result": "passed",
+      "duration_seconds": 3.51,
+      "verified": [
+        "pending marker records rc.2 with rc.1 rollback version",
+        "activated destination passes cryptographic Developer ID verification and reports rc.2",
+        "rollback archive passes cryptographic verification and reports rc.1",
+        "rollback restores rc.1 at the final launch path and clears marker and backup"
+      ]
+    },
+    {
+      "name": "TestSignedNativeShellPendingUpdateRestoresAfterActivationFailure",
+      "result": "passed",
+      "duration_seconds": 2.87,
+      "verified": [
+        "post-activation verification failure triggers restoration of signed rc.1",
+        "restored destination passes cryptographic Developer ID verification",
+        "pending marker and rollback archive are removed after restore"
+      ]
+    },
+    {
+      "name": "TestSignedNativeShellDetachedHelperConfirmsStartup",
+      "result": "passed",
+      "duration_seconds": 2.65,
+      "verified": [
+        "signed rc.2 helper is copied to SAGE.app.update-helper and its Developer ID leaf is verified",
+        "production startPendingUpdateRecovery launches the signed helper with updater PID and kernel start identity",
+        "signed helper remains alive across multiple polls while the updater is live and leaves pending rc.2 and rollback copy intact",
+        "MarkPendingUpdateStartup writes SAGE.app.update-started and the signed helper exits without rolling back rc.2",
+        "ConfirmPendingUpdate clears pending marker, rollback copy and external helper while retaining startup marker"
+      ]
+    }
+  ],
+  "verification_scope": "Both candidates are real Developer-ID-signed-only arm64 production-layout apps with the production identifier, hardened runtime, secure timestamps, camera entitlement, and signed daemon/helper leaves. The tests use the cryptographic bundle verifier because spctl rejects both as Unnotarized Developer ID. They exercise the pending-update, rollback, activation-failure restoration and real signed-helper startup-confirmation paths without launching either app or touching /Applications or the live node.",
+  "limits": "This is an arm64 signed-only filesystem/helper rehearsal on the current source commit. It does not exercise the signed helper's failed-start automatic rollback-and-relaunch branch, socket-derived installed update flow, Gatekeeper acceptance, native Intel execution, or human acceptance."
+}

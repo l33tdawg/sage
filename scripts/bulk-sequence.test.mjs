@@ -141,6 +141,14 @@ test('dropped-column reports partial success instead of losing it', () => {
     assert.equal(allFailed.message, '0 tasks moved to Dropped; 2 need attention: offline');
 });
 
+test('bulk forget counts only final verdicts even when every HTTP call succeeds', async () => {
+    const results = await runSequential(['deprecated', 'challenge_opened', 'confirmation_pending',
+        'consensus_submitted', 'unexpected'], async status => ({ status }));
+    assert.deepEqual(summarizeForgottenMemories(results), {
+        tone: 'warning', message: '1 memory forgotten; 1 awaiting another reviewer; 3 unconfirmed',
+    });
+});
+
 test('bulk forget stays silent on full success so runBulk keeps its own message', () => {
     const ok = { id: 'a', status: 'fulfilled', value: { status: 'deprecated' } };
     assert.equal(summarizeForgottenMemories([ok, ok]), null);

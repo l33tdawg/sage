@@ -106,17 +106,20 @@ export function summarizeDroppedTasks({ results, total, label }) {
     };
 }
 
-// Toast for bulk memory forget. Returns null when every id succeeded, which
-// tells runBulk to keep its own flat success message; a summary is produced
-// only when there is partial failure to describe.
+// Legacy Search: only a final verdict can use runBulk's "Forgot" toast.
 export function summarizeForgottenMemories(results) {
     const rejected = rejections(results);
-    if (!rejected.length) return null;
-    const forgotten = (Array.isArray(results) ? results.length : 0) - rejected.length;
+    const statuses = (results || []).filter(r => r.status === 'fulfilled').map(r => r.value?.status);
+    const forgotten = statuses.filter(s => s === 'deprecated' || s === 'deleted').length;
+    const challenges = statuses.filter(s => s === 'challenge_opened').length;
+    const pending = statuses.length - forgotten - challenges;
+    if (!rejected.length && !pending && !challenges) return null;
+    const parts = [`${forgotten} ${forgotten === 1 ? 'memory' : 'memories'} forgotten`];
+    if (challenges) parts.push(`${challenges} awaiting another reviewer`);
+    if (pending) parts.push(`${pending} unconfirmed`);
+    if (rejected.length) parts.push(`${rejected.length} need${rejected.length === 1 ? 's' : ''} attention: ` + firstFailureDetail(rejected));
     return {
-        tone: 'error',
-        message: `${forgotten} ${forgotten === 1 ? 'memory' : 'memories'} forgotten; `
-            + `${rejected.length} need${rejected.length === 1 ? 's' : ''} attention: `
-            + firstFailureDetail(rejected),
+        tone: rejected.length ? 'error' : 'warning',
+        message: parts.join('; '),
     };
 }

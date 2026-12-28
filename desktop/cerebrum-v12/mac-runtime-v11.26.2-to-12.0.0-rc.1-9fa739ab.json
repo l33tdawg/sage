@@ -1,0 +1,87 @@
+{
+  "recorded_on": "2026-12-15",
+  "source_commit": "9fa739abb3b8f086bba2aa63b7e45c61feb06915",
+  "host": {
+    "model": "MacBook Pro",
+    "chip": "Apple M5 Max",
+    "memory": "128 GiB",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "host_arch": "arm64",
+    "webkit_system_version": "22625.2.8.11.9"
+  },
+  "bridge": {
+    "tag": "v11.26.2",
+    "commit": "1891fb818d42ffde86e47846ce6d0f018c8735ca",
+    "version": "11.26.2",
+    "bundle_identifier": "com.sage.native-preview",
+    "shell": {
+      "size_bytes": 3170448,
+      "sha256": "dd0e826a62541ea282927d059553b2534bb80cb94638786c5b77e240887dd072"
+    },
+    "daemon": {
+      "size_bytes": 71104258,
+      "sha256": "b39717fca9b84ecee988ea9f148fc3f6ffc8e41e316c5e0b4500fe52985dc491"
+    }
+  },
+  "candidate": {
+    "rehearsal_version": "12.0.0-rc.1",
+    "unsigned": true,
+    "disposable_checkout": true,
+    "metadata": "Cargo, Cargo.lock, Tauri and bundled daemon aligned to 12.0.0-rc.1 in a disposable copy only",
+    "bundle_identifier": "com.sage.brain",
+    "minimum_system_version": "12.0",
+    "url_scheme": "sage"
+  },
+  "artifacts": {
+    "dmg": {
+      "size_bytes": 32527416,
+      "sha256": "195519318e3bb842829d331f45b3c4834d2ce48505cd5eb99c78310fd93d15a8"
+    },
+    "shell": {
+      "size_bytes": 3184304,
+      "sha256": "bb0e92b4b56c3b600349dd5aa1cb799900034ade1b2ffa8254a86dff085013b1"
+    },
+    "daemon": {
+      "size_bytes": 72184802,
+      "sha256": "124d379633947035ac06851c40385e539671f7fd082be60df6b62bf83d53ad82"
+    }
+  },
+  "runtime_result": {
+    "schema": "dev.sage.native-shell.macos-runtime-result/v1",
+    "status": "passed",
+    "version": "12.0.0-rc.1",
+    "host_arch": "arm64",
+    "pair_arch": "arm64",
+    "dmg_sha256": "195519318e3bb842829d331f45b3c4834d2ce48505cd5eb99c78310fd93d15a8",
+    "shell_sha256": "bb0e92b4b56c3b600349dd5aa1cb799900034ade1b2ffa8254a86dff085013b1",
+    "daemon_sha256": "124d379633947035ac06851c40385e539671f7fd082be60df6b62bf83d53ad82",
+    "generations": {
+      "install": "uWbUAjbGssbEYZcP2K9XqPXH8VrYPpWPwxzRqiIdIV8",
+      "staged": "xtXJz4NIJbBNbGSwEYZLFLpzEzAIT5hQ9u1_biDDW5c",
+      "reinstall": "nsniBve5VzUmP1LdAIwNboUbFiAgw5m568KfYwwvCyo"
+    }
+  },
+  "board": {
+    "seed": {
+      "tasks": 2,
+      "app_version": 30,
+      "chain_id": "sage-personal-7gztttrqnyo3qh2dy2qed5ut5x",
+      "anchor_height": 5,
+      "anchor_hash": "B3A81FE2D590D433B26E888037AC943E9846C01ECBBC9A2991E1E4503F4B23EB",
+      "task_ids": [
+        "5021275e-55da-4163-8144-02d2b1566ce9",
+        "9a0f5dfa-1d3c-4f86-befb-965765dd77eb"
+      ]
+    },
+    "upgrade_added_task_id": "0a8e959f-b445-472c-8de0-7f0dc3d5173f",
+    "phases": {
+      "seed": "2 tasks, app-v30, original block 5 verified",
+      "upgrade": "3 tasks, app-v30, original block 5 verified",
+      "staged": "3 tasks, app-v30, original block 5 verified",
+      "reinstall": "3 tasks, app-v30, original block 5 verified",
+      "rollback": "2 tasks, app-v30, original block 5 verified"
+    }
+  },
+  "limits": "This is an unsigned disposable arm64 rehearsal. It verifies dynamic v11.26.2 bridge version handling, one-daemon lifecycle handoff, upgrade data preservation and stopped-copy rollback. It is not signed/notarized promotion evidence, LaunchServices acceptance, native Intel, in-app v11-to-v12 update, VoiceOver or an installed human study. The candidate has no update helper."
+}

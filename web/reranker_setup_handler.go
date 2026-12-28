@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -204,6 +205,35 @@ func (h *DashboardHandler) streamRerankerDownloadProgress(ctx context.Context, l
 	}
 }
 
+// Start can take 150s. Don't queue a stale settings change (or outwait the
+// HTTP write deadline) behind it. The caller holds this lock through both
+// the manager operation and publication of the live and saved settings.
+func (h *DashboardHandler) beginRerankerChange(w http.ResponseWriter) bool {
+	if !h.rerankerMu.TryLock() {
+		writeError(w, http.StatusConflict, "another reranker change is in progress; try again when it finishes")
+		return false
+	}
+	return true
+}
+
+// Keep ownership and the current recall path intact unless the manager
+// confirms it has stopped the server.
+func (h *DashboardHandler) stopManagedReranker(w http.ResponseWriter) bool {
+	if h.Rerankd == nil {
+		writeError(w, http.StatusNotImplemented, "managed reranker not available on this node")
+		return false
+	}
+	if err := h.Rerankd.Stop(); err != nil {
+		if errors.Is(err, rerankd.ErrBusy) {
+			writeError(w, http.StatusConflict, err.Error())
+			return false
+		}
+		writeError(w, http.StatusBadGateway, "could not stop managed reranker; settings unchanged: "+err.Error())
+		return false
+	}
+	return true
+}
+
 // handleRerankerSetupStart spawns (or adopts) the sidecar, waits for it to
 // come healthy, then enables + persists the reranker in llama.cpp dialect so
 // it survives restarts (node boot re-starts a managed sidecar).
@@ -217,6 +247,10 @@ func (h *DashboardHandler) handleRerankerSetupStart(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusNotImplemented, "reranker not supported on this store")
 		return
 	}
+	if !h.beginRerankerChange(w) {
+		return
+	}
+	defer h.rerankerMu.Unlock()
 	// Start blocks up to 150s waiting for the sidecar to load the model, but the
 	// http.Server's 15s WriteTimeout would fail the final JSON write - making the
 	// UI report "start" as failed even though the sidecar came up and prefs were
@@ -249,14 +283,16 @@ func (h *DashboardHandler) handleRerankerSetupStart(w http.ResponseWriter, r *ht
 
 // handleRerankerSetupStop stops the sidecar and turns the reranker off.
 func (h *DashboardHandler) handleRerankerSetupStop(w http.ResponseWriter, r *http.Request) {
-	if h.Rerankd == nil {
-		writeError(w, http.StatusNotImplemented, "managed reranker not available on this node")
+	if !h.beginRerankerChange(w) {
+		return
+	}
+	defer h.rerankerMu.Unlock()
+	if !h.stopManagedReranker(w) {
 		return
 	}
 	if setter, ok := h.store.(rerankerSetter); ok {
 		setter.SetReranker(nil, 0)
 	}
-	_ = h.Rerankd.Stop()
 	if h.prefStore != nil {
 		_ = h.prefStore.SetPreference(r.Context(), "reranker_enabled", "0")
 		_ = h.prefStore.SetPreference(r.Context(), "reranker_managed", "0")

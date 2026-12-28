@@ -1,0 +1,42 @@
+{
+  "schema": "dev.sage.native-shell.macos-accessibility-metadata-check/v1",
+  "recorded_on": "2026-12-16",
+  "basis_commit": "0b616b1f5d8a85774eb4c14414fbd2c9561772e2",
+  "change_under_verification": "uncommitted accessibility qualification promotion-gate slice",
+  "harness": {
+    "command": "SAGE_A11Y_REPORT=/private/tmp/sage-axe-accessibility-gate-20261216.json node web/testdata/explorer-live.mjs desktop/sage-shell/binaries/sage-gui --a11y",
+    "explorer_live_sha256": "191b45a0d7737ea644f33a6235da09115c2e47ef16382e0ff66017ceda5da2f7",
+    "dashboard_axe_sha256": "685618a2ab1777b27c72af05a5745da5a3cedbd8b6b047ba9130942dbb7f9174"
+  },
+  "daemon": {
+    "path": "desktop/sage-shell/binaries/sage-gui",
+    "sha256": "4506e3efd4df76069ed25374bd0f23b9769557b04349f1455818790cf380aec3",
+    "reported_version": "v11.26.3-357-g0b616b1f"
+  },
+  "report": {
+    "sha256": "e86c282de6eb5a6d00335b0f880ee11379359fa3d81b9c935b57c4d234d871bf",
+    "size_bytes": 271630,
+    "surfaces": 84,
+    "contrast_more_surfaces": 38,
+    "totals": {
+      "critical": 0,
+      "serious": 0,
+      "moderate": 0,
+      "minor": 0,
+      "incompleteCritical": 0,
+      "incompleteSerious": 498,
+      "incompleteUnresolved": 0
+    },
+    "severe": []
+  },
+  "captured_candidate_metadata": {
+    "version": "v11.26.3-357-g0b616b1f",
+    "daemon_sha256": "4506e3efd4df76069ed25374bd0f23b9769557b04349f1455818790cf380aec3",
+    "shell_ui_sha256": {
+      "index.html": "646822c9792f9595f3e614efea690e2d231238773c2c55c848b4f4a631d3ef6f",
+      "recovery.css": "6bed69cd835396fba78f3f0a31f2227e3d959ba4adebc6c34d2656bee799912d",
+      "recovery.js": "9ed1156e678154a20469d3e9df33c29cf0a41436d44aa85e8da274cb7f1a0cc6"
+    }
+  },
+  "limits": "This validates the updated axe harness metadata fields and an 84-surface zero-finding Chromium scan against the current worktree-built daemon. It is not a signed v12 candidate qualification or the required human VoiceOver/keyboard attestation."
+}

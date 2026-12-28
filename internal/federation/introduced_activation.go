@@ -533,7 +533,7 @@ func (m *Manager) bindIntroLocked(ctx context.Context, row *store.IntroducedLink
 		}
 	} else {
 		epoch := introEpochOf(row)
-		if err := ss.ActivateSyncControl(ctx, row.RemoteChainID, epoch); err != nil {
+		if err := ss.ActivatePrivateSyncControl(ctx, row.RemoteChainID, epoch); err != nil {
 			return fail("sync control", err)
 		}
 		if len(routes) > 0 {

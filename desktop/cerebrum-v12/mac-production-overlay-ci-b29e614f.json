@@ -1,0 +1,110 @@
+{
+  "schema": "dev.sage.v12.macos-production-overlay-ci/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "b29e614f3668fbab575609929591d471659b226d",
+  "status": "passed",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49884853740,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49884853740",
+    "event": "workflow_dispatch",
+    "head_sha": "b29e614f3668fbab575609929591d471659b226d",
+    "final_status": "success",
+    "final_attempt": 2,
+    "final_jobs_successful": 5,
+    "final_jobs_total": 5,
+    "attempt_1": {
+      "arm64_job_id": 153729950266,
+      "arm64_conclusion": "failure",
+      "arm64_failed_step": "Check the full native recovery matrix in disposable macOS builds",
+      "arm64_failure": "handoff lossToHelpMs=2362 exceeded the unchanged 2000 ms gate; automatic 1818 ms, stop 1303 ms, exhaust 868/811/420/967 ms during a 3-4x hosted-runner slowdown",
+      "x86_64_conclusion": "success",
+      "linux_conclusion": "success",
+      "windows_conclusion": "success",
+      "gate_definition_conclusion": "success",
+      "x86_64_production_overlay": "passed in the original run",
+      "rerun_scope": "failed arm64 job only; no shell code or recovery threshold changed"
+    },
+    "attempt_2": {
+      "arm64_job_id": 153758337537,
+      "arm64_conclusion": "success",
+      "arm64_started_at": "2026-12-16T20:12:44Z",
+      "arm64_completed_at": "2026-12-16T20:37:13Z",
+      "arm64_recovery_matrix": {
+        "conclusion": "success",
+        "scenarios": 16,
+        "automatic_loss_to_help_ms": 816,
+        "stop_loss_to_help_ms": 661,
+        "exhaust_loss_to_help_ms": [
+          684,
+          756,
+          659,
+          351
+        ],
+        "handoff_loss_to_help_ms": 556,
+        "coordinated_loss_to_help_ms": 850,
+        "dock_first_loss_to_help_ms": 885,
+        "max_non_stop_loss_to_help_ms": 885
+      },
+      "arm64_production_overlay": {
+        "conclusion": "success",
+        "started_at": "2026-12-16T20:35:27Z",
+        "completed_at": "2026-12-16T20:37:01Z",
+        "workspace_version": "11.26.5",
+        "verified_daemon_sha256": "5c98d0383fc89b65379906aa98eed3bbc53c95d43f268b309d9052ef969739d4"
+      }
+    }
+  },
+  "x86_64": {
+    "conclusion": "success",
+    "recovery_matrix": {
+      "conclusion": "success",
+      "scenarios": 16,
+      "automatic_loss_to_help_ms": 1358,
+      "stop_loss_to_help_ms": 206,
+      "exhaust_loss_to_help_ms": [
+        524,
+        444,
+        592,
+        316
+      ],
+      "handoff_loss_to_help_ms": 267,
+      "coordinated_loss_to_help_ms": 497,
+      "dock_first_loss_to_help_ms": 748,
+      "max_non_stop_loss_to_help_ms": 1358
+    },
+    "production_overlay": {
+      "conclusion": "success",
+      "started_at": "2026-12-16T20:02:22Z",
+      "completed_at": "2026-12-16T20:06:23Z",
+      "workspace_version": "11.26.5",
+      "verified_daemon_sha256": "25a40784d7979b2aad4d5b974ce5ec6f4efb4f35f13b01a565b2f3a029e10b21"
+    }
+  },
+  "ci_step": {
+    "name": "Exercise production Tauri overlay build",
+    "platforms": [
+      "macos-15 arm64",
+      "macos-15-intel x86_64"
+    ],
+    "build_command": "cargo tauri build --ci --no-sign --target <triple> --bundles app --config <desktop/sage-shell/tauri.production.conf.json>",
+    "verification": "scripts/verify-native-shell-bundle.sh <triple> <isolated-production-root> <NATIVE_SHELL_VERSION> <release-pair.json> app",
+    "behavior": [
+      "moves the verified preview bundle aside",
+      "builds SAGE.app from the real production overlay",
+      "copies SAGE.app into an isolated verification root",
+      "requires exactly one arch-matching bundled daemon with matching version and production identity/minimum OS",
+      "restores the preview bundle",
+      "asserts the preview app is present and production SAGE.app is absent before final artifact upload"
+    ]
+  },
+  "local_verification": {
+    "host": "Mac17,6 macOS 27.2.1 (26B131) arm64",
+    "target": "aarch64-apple-darwin",
+    "workspace_version": "11.26.5",
+    "result": "passed",
+    "production_overlay_verification": "verified bundled sage-gui version=11.26.5",
+    "preview_bundle_restored": true
+  },
+  "limits": "This is continuous unsigned CI compile/layout coverage of the real production Tauri overlay using the checked-in 11.26.5 workspace version and preview daemon. It does not sign, notarize, install through Gatekeeper, replace the protected v12 signed candidate, or qualify human/hardware checks or production rollout. The first arm64 timing failure is retained in the record; the unchanged 2-second gate passed on the failed-only rerun."
+}

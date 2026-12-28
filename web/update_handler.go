@@ -13,16 +13,18 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/l33tdawg/sage/internal/appupdate"
 	"github.com/l33tdawg/sage/internal/tx"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -260,23 +262,6 @@ func trustedGitHubReleaseURL(raw string) string {
 	return parsed.String()
 }
 
-// sanitizedUpdaterEnv strips SAGE_* secrets and dynamic-linker overrides from
-// child version/compatibility probes run against candidate update binaries.
-func sanitizedUpdaterEnv() []string {
-	env := os.Environ()
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		upper := strings.ToUpper(kv)
-		if strings.HasPrefix(upper, "SAGE_") ||
-			strings.HasPrefix(upper, "LD_") ||
-			strings.HasPrefix(upper, "DYLD_") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return out
-}
-
 // fetchAuthoritativeReleaseChecksum queries the canonical GitHub release API
 // for expectedVersion and resolves the authoritative SHA-256 digest for the
 // platform asset so caller-supplied checksums are never trusted unilaterally.
@@ -350,11 +335,6 @@ func fetchAuthoritativeReleaseChecksum(ctx context.Context, expectedVersion, ass
 	return "", errors.New("GitHub release metadata did not provide an authoritative SHA-256 checksum")
 }
 
-func sameReleaseVersion(actual, expected string) bool {
-	return strings.TrimPrefix(strings.TrimSpace(actual), "v") ==
-		strings.TrimPrefix(strings.TrimSpace(expected), "v")
-}
-
 // runningBinaryDiskVersion returns the version reported by the binary currently
 // on disk at this process's executable path, or "" if it cannot be determined.
 func runningBinaryDiskVersion(ctx context.Context) string {
@@ -365,70 +345,7 @@ func runningBinaryDiskVersion(ctx context.Context) string {
 	if resolved, rerr := filepath.EvalSymlinks(execPath); rerr == nil {
 		execPath = resolved
 	}
-	return diskBinaryVersion(ctx, execPath)
-}
-
-// diskBinaryVersion runs binPath with the "version" arg and parses the version
-// from its output. Returns "" on any failure — callers treat that as "unknown".
-func diskBinaryVersion(ctx context.Context, binPath string) string {
-	if _, err := requireUpdateBinaryFile(binPath, "version probe binary"); err != nil {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	// G702: the executable is intentionally selected by the updater and was
-	// just proven to be a non-symlink, bounded, executable regular file.
-	cmd := exec.CommandContext(ctx, binPath, "version") //nolint:gosec
-	cmd.Env = sanitizedUpdaterEnv()
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return parseVersionOutput(string(out))
-}
-
-// diskBinaryMaxSupportedAppVersion asks the exact replacement executable for
-// its consensus compatibility ceiling. A release version alone cannot prove
-// this property, so missing or malformed capability output fails closed.
-func diskBinaryMaxSupportedAppVersion(ctx context.Context, binPath string) (uint64, error) {
-	if _, err := requireUpdateBinaryFile(binPath, "compatibility probe binary"); err != nil {
-		return 0, err
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(probeCtx, binPath, "version") //nolint:gosec
-	cmd.Env = sanitizedUpdaterEnv()
-	out, err := cmd.Output()
-	if err != nil {
-		return 0, fmt.Errorf("run replacement compatibility probe: %w", err)
-	}
-	for _, field := range strings.Fields(string(out)) {
-		field = strings.Trim(field, "(),")
-		if !strings.HasPrefix(field, "max-app-v") {
-			continue
-		}
-		value, parseErr := strconv.ParseUint(strings.TrimPrefix(field, "max-app-v"), 10, 64)
-		if parseErr != nil || value == 0 {
-			return 0, fmt.Errorf("replacement binary reported invalid app-version ceiling %q", field)
-		}
-		return value, nil
-	}
-	return 0, errors.New("replacement binary did not report its max supported app version")
-}
-
-// parseVersionOutput extracts the version from sage-gui's version line,
-// e.g. "sage-gui v10.4.4 (commit abc1234, built 2026-06-11)".
-// Returns "" if the output doesn't look like that.
-func parseVersionOutput(out string) string {
-	line := strings.TrimSpace(out)
-	if idx := strings.IndexByte(line, '\n'); idx >= 0 {
-		line = strings.TrimSpace(line[:idx])
-	}
-	fields := strings.Fields(line)
-	if len(fields) < 2 || fields[0] != "sage-gui" {
-		return ""
-	}
-	return fields[1]
+	return appupdate.DiskBinaryVersion(ctx, execPath)
 }
 
 // restartRequired reports whether the on-disk binary differs from the running
@@ -649,13 +566,13 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 	defer os.Remove(archiveTmp.Name())
 
 	hasher := sha256.New()
-	written, copyErr := io.Copy(archiveTmp, io.TeeReader(io.LimitReader(resp.Body, maxUpdateBinarySize+1), hasher))
+	written, copyErr := io.Copy(archiveTmp, io.TeeReader(io.LimitReader(resp.Body, appupdate.MaxBinarySize+1), hasher))
 	if copyErr != nil {
 		_ = archiveTmp.Close()
 		h.sendUpdateProgress("download", "error", "Download interrupted: "+copyErr.Error())
 		return
 	}
-	if written > maxUpdateBinarySize {
+	if written > appupdate.MaxBinarySize {
 		_ = archiveTmp.Close()
 		h.sendUpdateProgress("download", "error", "Release archive exceeds the updater size limit")
 		return
@@ -682,7 +599,7 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 		return
 	}
 	prepareCandidate := func(candidatePath string) (func(), error) {
-		replacementMaxAppVersion, capabilityErr := diskBinaryMaxSupportedAppVersion(ctx, candidatePath)
+		replacementMaxAppVersion, capabilityErr := appupdate.DiskBinaryMaxSupportedAppVersion(ctx, candidatePath)
 		if capabilityErr != nil {
 			return nil, fmt.Errorf("verify replacement binary compatibility: %w", capabilityErr)
 		}
@@ -723,8 +640,8 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 	if runtime.GOOS == "darwin" {
 		_ = archiveTmp.Close()
 		h.sendUpdateProgress("extract", "active", "Opening signed SAGE app update...")
-		stagedVersion, installErr := installDarwinAppUpdate(ctx, archiveTmp.Name(), execPath, expectedVersion, prepareCandidate) //nolint:staticcheck // !darwin stub is unreachable behind runtime.GOOS
-		if installErr != nil {                                                                                                   //nolint:staticcheck // the !darwin build-tag stub always errors, but this runtime branch is Darwin-only
+		stagedVersion, installErr := appupdate.InstallDarwinAppUpdate(ctx, archiveTmp.Name(), execPath, expectedVersion, prepareCandidate) //nolint:staticcheck // !darwin stub is unreachable behind runtime.GOOS
+		if installErr != nil {                                                                                                             //nolint:staticcheck // the !darwin build-tag stub always errors, but this runtime branch is Darwin-only
 			h.sendUpdateProgress("install", "error", installErrorMessage("Failed to install signed app update", installErr, downloadURL))
 			return
 		}
@@ -750,12 +667,12 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 	defer os.Remove(newBinary)
 
 	h.sendUpdateProgress("extract", "done", "Binary extracted")
-	stagedVersion := diskBinaryVersion(context.Background(), newBinary)
+	stagedVersion := appupdate.DiskBinaryVersion(context.Background(), newBinary)
 	if stagedVersion == "" || stagedVersion == "dev" {
 		h.sendUpdateProgress("extract", "error", "The verified archive did not contain a runnable release build. Use the signed release installer instead.")
 		return
 	}
-	if !sameReleaseVersion(stagedVersion, expectedVersion) {
+	if !appupdate.SameReleaseVersion(stagedVersion, expectedVersion) {
 		h.sendUpdateProgress("extract", "error", fmt.Sprintf(
 			"Verified archive reports %s but the selected release is %s", stagedVersion, expectedVersion,
 		))
@@ -771,7 +688,7 @@ func (h *DashboardHandler) performUpdate(ctx context.Context, downloadURL, check
 	// Step 4: Install
 	h.sendUpdateProgress("install", "active", "Installing new binary...")
 
-	if err := installPendingBinary(execPath, newBinary, stagedVersion); err != nil {
+	if err := appupdate.InstallPendingBinary(execPath, newBinary, stagedVersion); err != nil {
 		h.sendUpdateProgress("install", "error", installErrorMessage("Failed to install", err, downloadURL))
 		return
 	}
@@ -818,505 +735,14 @@ func pendingUpdateConflictMessage(pending string) string {
 		manualRestartAdvice("restart SAGE before installing another update")
 }
 
-const (
-	pendingUpdateSuffix = ".update-pending"
-	maxUpdateBinarySize = int64(500 << 20)
-)
-
-// installPendingBinary stages the verified executable in the destination
-// directory, durably snapshots the current executable, then atomically replaces
-// it. The backup remains until the replacement process proves its own boot ID
-// healthy. Automatic binary downgrades are intentionally disabled after the
-// chain-compatibility safety floor; the retained evidence is for prepared-state
-// reconciliation and explicit operator recovery only.
-func installPendingBinary(execPath, extractedPath, version string) error {
-	if markerPath, exists, err := existingPendingUpdateMarker(execPath); err != nil {
-		return fmt.Errorf("inspect pending update state: %w", err)
-	} else if exists {
-		pending := PendingUpdateVersion(execPath)
-		if pending == "" {
-			pending = "with an unreadable marker at " + markerPath
-		}
-		return fmt.Errorf("update %s is still pending boot confirmation", pending)
-	}
-	version = strings.TrimSpace(version)
-	installedInfo, err := requireUpdateBinaryFile(execPath, "installed binary")
-	if err != nil {
-		return err
-	}
-	extractedInfo, err := requireUpdateBinaryFile(extractedPath, "verified update binary")
-	if err != nil {
-		return err
-	}
-	rollbackVersion := diskBinaryVersion(context.Background(), execPath)
-	if version == "" || version == "dev" || rollbackVersion == "" || rollbackVersion == "dev" {
-		return fmt.Errorf("binary update requires exact pending and rollback release versions")
-	}
-	if stagedVersion := diskBinaryVersion(context.Background(), extractedPath); !sameReleaseVersion(stagedVersion, version) {
-		return fmt.Errorf("verified update binary reports %s, expected %s", stagedVersion, version)
-	}
-	dir := filepath.Dir(execPath)
-	mode := installedInfo.Mode().Perm()
-	staged, err := os.CreateTemp(dir, ".sage-gui-staged-*")
-	if err != nil {
-		return fmt.Errorf("stage beside installed binary: %w", err)
-	}
-	stagedPath := staged.Name()
-	defer func() { _ = os.Remove(stagedPath) }()
-	copyErr := copyUpdateBinaryContents(extractedPath, extractedInfo, staged, mode)
-	closeStageErr := staged.Close()
-	if copyErr == nil {
-		copyErr = closeStageErr
-	}
-	if copyErr != nil {
-		return fmt.Errorf("stage verified binary: %w", copyErr)
-	}
-	if stagedVersion := diskBinaryVersion(context.Background(), stagedPath); !sameReleaseVersion(stagedVersion, version) {
-		return fmt.Errorf("staged update binary reports %s, expected %s", stagedVersion, version)
-	}
-
-	backupPath := execPath + ".old"
-	markerPath := platformPendingUpdateMarker(execPath)
-	if backupInfo, statErr := os.Lstat(backupPath); statErr == nil {
-		if backupInfo.Mode()&os.ModeSymlink != 0 || !backupInfo.Mode().IsRegular() {
-			return fmt.Errorf("existing rollback binary must be a real regular file")
-		}
-		if removeErr := removeFileDurable(backupPath); removeErr != nil {
-			return fmt.Errorf("remove previous rollback binary: %w", removeErr)
-		}
-	} else if !os.IsNotExist(statErr) {
-		return fmt.Errorf("inspect previous rollback binary: %w", statErr)
-	}
-	if err = copyFileDurable(execPath, backupPath, mode); err != nil {
-		return fmt.Errorf("preserve rollback binary: %w", err)
-	}
-	if backupVersion := diskBinaryVersion(context.Background(), backupPath); !sameReleaseVersion(backupVersion, rollbackVersion) {
-		// G703: backupPath is a fixed sibling of the already validated executable.
-		cleanupErr := removeFileDurable(backupPath) //nolint:gosec
-		return errors.Join(
-			fmt.Errorf("preserved rollback binary reports %s, expected %s", backupVersion, rollbackVersion),
-			cleanupErr,
-		)
-	}
-	markerData, err := json.Marshal(pendingUpdateRecord{
-		Version:         version,
-		RollbackVersion: rollbackVersion,
-	})
-	if err != nil {
-		cleanupErr := removeFileDurable(backupPath)
-		return errors.Join(fmt.Errorf("encode pending update: %w", err), cleanupErr)
-	}
-	markerData = append(markerData, '\n')
-	if err = writeFileAtomicDurable(markerPath, markerData, 0600); err != nil {
-		cleanupErr := cleanupPreparedBinaryUpdate(markerPath, backupPath)
-		return errors.Join(fmt.Errorf("record pending update: %w", err), cleanupErr)
-	}
-	if err = os.Rename(stagedPath, execPath); err != nil {
-		cleanupErr := cleanupPreparedBinaryUpdate(markerPath, backupPath)
-		return errors.Join(fmt.Errorf("atomically replace installed binary: %w", err), cleanupErr)
-	}
-	return syncDirectory(dir)
-}
-
-func requireUpdateBinaryFile(path, label string) (os.FileInfo, error) {
-	// G703: callers constrain path to os.Executable-derived update paths or a
-	// private os.CreateTemp result; Lstat is also a non-mutating validation step.
-	info, err := os.Lstat(path) //nolint:gosec
-	if err != nil {
-		return nil, fmt.Errorf("%s is unavailable: %w", label, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s must be a real regular file, not a link", label)
-	}
-	if info.Size() <= 0 || info.Size() > maxUpdateBinarySize {
-		return nil, fmt.Errorf("%s has an invalid size", label)
-	}
-	if info.Mode().Perm()&0111 == 0 {
-		return nil, fmt.Errorf("%s is not executable", label)
-	}
-	return info, nil
-}
-
-func copyUpdateBinaryContents(srcPath string, expectedInfo os.FileInfo, dst *os.File, mode os.FileMode) error {
-	src, err := os.Open(srcPath) //nolint:gosec // G703: caller passes the path whose exact FileInfo was just Lstat-verified.
-	if err != nil {
-		return err
-	}
-	openedInfo, statErr := src.Stat()
-	if statErr != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(expectedInfo, openedInfo) ||
-		openedInfo.Size() != expectedInfo.Size() {
-		_ = src.Close()
-		if statErr != nil {
-			return statErr
-		}
-		return fmt.Errorf("source binary changed while it was being opened")
-	}
-	written, copyErr := io.Copy(dst, io.LimitReader(src, maxUpdateBinarySize+1))
-	closeSrcErr := src.Close()
-	if copyErr == nil {
-		copyErr = closeSrcErr
-	}
-	if copyErr == nil && written != expectedInfo.Size() {
-		copyErr = fmt.Errorf("copied %d bytes, expected %d", written, expectedInfo.Size())
-	}
-	if copyErr == nil {
-		copyErr = dst.Chmod(mode.Perm())
-	}
-	if copyErr == nil {
-		copyErr = dst.Sync()
-	}
-	return copyErr
-}
-
-func removeFileDurable(path string) error {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return syncDirectory(filepath.Dir(path))
-}
-
-// The marker is the recovery key. Make its removal durable before discarding
-// the backup so a power loss can leave, at worst, an unreferenced old binary --
-// never a resurrected marker whose only rollback artifact is gone.
-func cleanupPreparedBinaryUpdate(markerPath, backupPath string) error {
-	if err := removeFileDurable(markerPath); err != nil {
-		return fmt.Errorf("clear pending update marker: %w", err)
-	}
-	if err := removeFileDurable(backupPath); err != nil {
-		return fmt.Errorf("remove prepared rollback binary: %w", err)
-	}
-	return nil
-}
-
-func existingPendingUpdateMarker(execPath string) (string, bool, error) {
-	paths := []string{platformPendingUpdateMarker(execPath), execPath + pendingUpdateSuffix}
-	for i, path := range paths {
-		if i > 0 && path == paths[0] {
-			continue
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return path, false, err
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return path, true, fmt.Errorf("pending update marker must be a real regular file")
-		}
-		if info.Size() <= 0 || info.Size() > 4096 {
-			return path, true, fmt.Errorf("pending update marker has an invalid size")
-		}
-		return path, true, nil
-	}
-	return "", false, nil
-}
-
-// ReconcilePreparedPendingBinaryUpdate handles the only crash window in which
-// the durable marker exists but the atomic executable rename did not happen.
-// It never rolls a binary backward. Exact pending/rollback versions plus the
-// preserved sibling prove that the executable at the launch path is still the
-// captured old release; clearing the marker lets that intact release boot.
-// App-bundle markers are handled by the macOS recovery path instead.
-func ReconcilePreparedPendingBinaryUpdate(execPath string) (bool, error) {
-	markerPath := platformPendingUpdateMarker(execPath)
-	if markerPath != execPath+pendingUpdateSuffix {
-		return false, nil
-	}
-	_, exists, err := existingPendingUpdateMarker(execPath)
-	if err != nil || !exists {
-		return false, err
-	}
-	data, err := os.ReadFile(markerPath) //nolint:gosec // Lstat-verified executable sibling.
-	if err != nil {
-		return false, fmt.Errorf("read pending update marker: %w", err)
-	}
-	record := decodePendingUpdateRecord(data)
-	if record.Version == "" {
-		return false, fmt.Errorf("pending update marker is unreadable")
-	}
-	// Legacy one-line markers do not contain enough evidence to distinguish a
-	// prepared install from an unrelated on-disk replacement. Leave them alone.
-	if record.RollbackVersion == "" {
-		return false, nil
-	}
-	if _, err := requireUpdateBinaryFile(execPath, "installed binary"); err != nil {
-		return false, err
-	}
-	installedVersion := diskBinaryVersion(context.Background(), execPath)
-	if sameReleaseVersion(installedVersion, record.Version) {
-		return false, nil
-	}
-	if !sameReleaseVersion(installedVersion, record.RollbackVersion) {
-		return false, fmt.Errorf(
-			"installed binary reports %s; pending update expected either %s or rollback %s",
-			installedVersion, record.Version, record.RollbackVersion,
-		)
-	}
-	backupPath := execPath + ".old"
-	if _, err := requireUpdateBinaryFile(backupPath, "prepared rollback binary"); err != nil {
-		return false, err
-	}
-	if backupVersion := diskBinaryVersion(context.Background(), backupPath); !sameReleaseVersion(backupVersion, record.RollbackVersion) {
-		return false, fmt.Errorf("prepared rollback binary reports %s, expected %s", backupVersion, record.RollbackVersion)
-	}
-	if err := os.Remove(markerPath); err != nil {
-		return false, fmt.Errorf("clear prepared update marker: %w", err)
-	}
-	if err := syncDirectory(filepath.Dir(execPath)); err != nil {
-		return true, fmt.Errorf("prepared update cleared but directory sync failed: %w", err)
-	}
-	return true, nil
-}
-
-func copyUpdateBinaryToTemp(srcPath, dir, pattern string, mode os.FileMode) (string, error) {
-	srcInfo, err := requireUpdateBinaryFile(srcPath, "source binary")
-	if err != nil {
-		return "", err
-	}
-	dst, err := os.CreateTemp(dir, pattern)
-	if err != nil {
-		return "", err
-	}
-	path := dst.Name()
-	keep := false
-	defer func() {
-		if !keep {
-			_ = os.Remove(path)
-		}
-	}()
-	if err = copyUpdateBinaryContents(srcPath, srcInfo, dst, mode); err != nil {
-		_ = dst.Close()
-		return "", err
-	}
-	if err = dst.Close(); err != nil {
-		return "", err
-	}
-	keep = true
-	return path, nil
-}
-
-func copyFileDurable(srcPath, dstPath string, mode os.FileMode) error {
-	srcInfo, err := requireUpdateBinaryFile(srcPath, "source binary")
-	if err != nil {
-		return err
-	}
-	dst, err := os.OpenFile(dstPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode) //nolint:gosec // sibling rollback path
-	if err != nil {
-		return err
-	}
-	err = copyUpdateBinaryContents(srcPath, srcInfo, dst, mode)
-	closeErr := dst.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		cleanupErr := removeFileDurable(dstPath)
-		return errors.Join(err, cleanupErr)
-	}
-	return err
-}
-
-func writeFileAtomicDurable(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".sage-update-marker-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err = tmp.Chmod(mode); err == nil {
-		_, err = tmp.Write(data)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(tmpPath, path)
-	}
-	if err != nil {
-		return err
-	}
-	return syncDirectory(filepath.Dir(path))
-}
-
-func syncDirectory(dir string) error {
-	f, err := os.Open(dir) //nolint:gosec // trusted executable directory
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-
-// PendingUpdateVersion reports the release awaiting boot confirmation.
-func PendingUpdateVersion(execPath string) string {
-	paths := []string{platformPendingUpdateMarker(execPath), execPath + pendingUpdateSuffix}
-	for i, path := range paths {
-		if i > 0 && path == paths[0] {
-			continue
-		}
-		info, err := os.Lstat(path)
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() ||
-			info.Size() <= 0 || info.Size() > 4096 {
-			continue
-		}
-		data, readErr := os.ReadFile(path) //nolint:gosec // Lstat-verified executable/app sibling.
-		if readErr == nil {
-			if version := decodePendingUpdateRecord(data).Version; version != "" {
-				return version
-			}
-		}
-	}
-	return ""
-}
-
-type pendingUpdateRecord struct {
-	Version         string `json:"version"`
-	RollbackVersion string `json:"rollback_version,omitempty"`
-}
-
-func decodePendingUpdateRecord(data []byte) pendingUpdateRecord {
-	trimmed := strings.TrimSpace(string(data))
-	if trimmed == "" {
-		return pendingUpdateRecord{}
-	}
-	var record pendingUpdateRecord
-	if strings.HasPrefix(trimmed, "{") {
-		if json.Unmarshal([]byte(trimmed), &record) != nil {
-			return pendingUpdateRecord{}
-		}
-		record.Version = strings.TrimSpace(record.Version)
-		record.RollbackVersion = strings.TrimSpace(record.RollbackVersion)
-		return record
-	}
-	// Binary updates and app-bundle markers written before the structured
-	// format contain only the pending version. Keep them readable, but they do
-	// not gain an invented rollback identity.
-	return pendingUpdateRecord{Version: trimmed}
-}
-
-// ConfirmPendingUpdate removes rollback state only after the replacement node
-// has served a new, matching boot identity and version.
-func ConfirmPendingUpdate(execPath string) error {
-	if handled, err := confirmPendingAppBundle(execPath); handled {
-		return err
-	}
-	if PendingUpdateVersion(execPath) == "" {
-		return nil
-	}
-	// Make the installed executable + rollback copy durable before committing.
-	// Keep .old as a one-generation recovery artifact; the next update replaces
-	// it only after confirming no update is currently pending.
-	if err := syncDirectory(filepath.Dir(execPath)); err != nil {
-		return err
-	}
-	for _, path := range []string{platformPendingUpdateMarker(execPath), execPath + pendingUpdateSuffix} {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	// A post-unlink fsync failure is not a boot failure: the replacement already
-	// proved healthy, and a crash may at worst leave the marker to reconfirm.
-	_ = syncDirectory(filepath.Dir(execPath))
-	return nil
-}
-
-// RollbackPendingUpdate atomically restores the previous executable after an
-// exec or early-boot failure. It returns false when no update is pending.
-func RollbackPendingUpdate(execPath string) (bool, error) {
-	// App-bundle recovery must inspect the marker itself before the generic
-	// PendingUpdateVersion fast path. A malformed or unreadable external marker
-	// otherwise looks like "no update" and silently strands the rollback bundle.
-	if handled, rolledBack, err := rollbackPendingAppBundle(execPath); handled {
-		return rolledBack, err
-	}
-	markerPath, markerExists, markerInspectErr := existingPendingUpdateMarker(execPath)
-	if markerInspectErr != nil {
-		return false, fmt.Errorf("inspect pending update marker before rollback: %w", markerInspectErr)
-	}
-	if !markerExists {
-		return false, nil
-	}
-	markerData, err := os.ReadFile(markerPath) //nolint:gosec // Marker was Lstat-verified above.
-	if err != nil {
-		return false, fmt.Errorf("read pending update marker before rollback: %w", err)
-	}
-	record := decodePendingUpdateRecord(markerData)
-	if record.Version == "" {
-		return false, fmt.Errorf("pending update marker is empty or unreadable")
-	}
-	backupPath := execPath + ".old"
-	backupInfo, err := requireUpdateBinaryFile(backupPath, "pending update rollback binary")
-	if err != nil {
-		return false, err
-	}
-	if record.RollbackVersion != "" {
-		if backupVersion := diskBinaryVersion(context.Background(), backupPath); !sameReleaseVersion(backupVersion, record.RollbackVersion) {
-			return false, fmt.Errorf("rollback binary reports %s, expected %s", backupVersion, record.RollbackVersion)
-		}
-		installedVersion := diskBinaryVersion(context.Background(), execPath)
-		if installedVersion != "" && !sameReleaseVersion(installedVersion, record.Version) {
-			return false, fmt.Errorf(
-				"installed binary reports %s; pending update expected %s before rollback",
-				installedVersion, record.Version,
-			)
-		}
-	}
-	dir := filepath.Dir(execPath)
-	restorePath, err := copyUpdateBinaryToTemp(backupPath, dir, ".sage-gui-rollback-*", backupInfo.Mode().Perm())
-	if err != nil {
-		return false, fmt.Errorf("prepare rollback binary: %w", err)
-	}
-	defer func() { _ = os.Remove(restorePath) }()
-	if record.RollbackVersion != "" {
-		if stagedVersion := diskBinaryVersion(context.Background(), restorePath); !sameReleaseVersion(stagedVersion, record.RollbackVersion) {
-			return false, fmt.Errorf("staged rollback binary reports %s, expected %s", stagedVersion, record.RollbackVersion)
-		}
-	}
-	if err := os.Rename(restorePath, execPath); err != nil {
-		return false, fmt.Errorf("atomically restore rollback binary: %w", err)
-	}
-	// Make the restored executable durable and validate the exact launch path
-	// before removing either the recovery marker or its source bundle.
-	if err := syncDirectory(dir); err != nil {
-		return true, fmt.Errorf("rollback binary restored but directory sync failed: %w", err)
-	}
-	if record.RollbackVersion != "" {
-		if restoredVersion := diskBinaryVersion(context.Background(), execPath); !sameReleaseVersion(restoredVersion, record.RollbackVersion) {
-			return true, fmt.Errorf("restored binary reports %s, expected %s", restoredVersion, record.RollbackVersion)
-		}
-	}
-	var markerCleanupErr error
-	for _, path := range []string{platformPendingUpdateMarker(execPath), execPath + pendingUpdateSuffix} {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) && markerCleanupErr == nil {
-			markerCleanupErr = err
-		}
-	}
-	markerSyncErr := syncDirectory(dir)
-	if markerCleanupErr != nil || markerSyncErr != nil {
-		var cleanupErr error
-		if markerCleanupErr != nil {
-			cleanupErr = fmt.Errorf("rollback binary restored but pending marker cleanup failed: %w", markerCleanupErr)
-		}
-		if markerSyncErr != nil {
-			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("sync pending marker cleanup: %w", markerSyncErr))
-		}
-		return true, cleanupErr
-	}
-	if err := removeFileDurable(backupPath); err != nil {
-		return true, fmt.Errorf("rollback binary restored but rollback artifact cleanup failed: %w", err)
-	}
-	return true, nil
-}
-
 // handleRestart asks the main serve lifecycle to drain and restart. The handler
 // never execs from an HTTP goroutine: that skipped defers and could leave
 // consensus, stores, listeners, and sidecars in an indeterminate state.
 func (h *DashboardHandler) handleRestart(w http.ResponseWriter, r *http.Request) {
+	h.handleRestartWithRecovery(w, r, appupdate.StartPendingUpdateRecovery)
+}
+
+func (h *DashboardHandler) handleRestartWithRecovery(w http.ResponseWriter, r *http.Request, startRecovery func(string) (func(), func(), error)) {
 	if !h.isCEREBRUMReadRequest(r) {
 		writeCEREBRUMOperatorForbidden(w, "Restarting SAGE requires operator authority.")
 		return
@@ -1362,14 +788,14 @@ func (h *DashboardHandler) handleRestart(w http.ResponseWriter, r *http.Request)
 	diskVersion := ""
 	diskExecPath := h.ExecPath
 	if h.ExecPath != "" {
-		diskVersion = diskBinaryVersion(r.Context(), h.ExecPath)
+		diskVersion = appupdate.DiskBinaryVersion(r.Context(), h.ExecPath)
 	} else {
 		if currentExecPath, execErr := os.Executable(); execErr == nil {
 			if resolved, resolveErr := filepath.EvalSymlinks(currentExecPath); resolveErr == nil {
 				currentExecPath = resolved
 			}
 			diskExecPath = currentExecPath
-			diskVersion = diskBinaryVersion(r.Context(), diskExecPath)
+			diskVersion = appupdate.DiskBinaryVersion(r.Context(), diskExecPath)
 		}
 	}
 	if diskVersion == "" {
@@ -1388,62 +814,73 @@ func (h *DashboardHandler) handleRestart(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	preparedOwned := true
+	var release func()
 	defer func() {
 		if preparedOwned {
 			abortDrain()
+			if release != nil {
+				release()
+			}
 		}
 	}()
-	if restartRequired(h.Version, diskVersion) {
+	versionTransition := restartRequired(h.Version, diskVersion)
+	if versionTransition {
 		if h.PrepareVersionTransition == nil {
 			writeError(w, http.StatusServiceUnavailable, "SAGE cannot verify a pre-update recovery snapshot; restart was not requested")
 			return
 		}
-		replacementMaxAppVersion, capabilityErr := diskBinaryMaxSupportedAppVersion(r.Context(), diskExecPath)
+		replacementMaxAppVersion, capabilityErr := appupdate.DiskBinaryMaxSupportedAppVersion(r.Context(), diskExecPath)
 		if capabilityErr != nil {
 			writeError(w, http.StatusServiceUnavailable, "SAGE could not verify the installed replacement binary capability; restart was not requested: "+capabilityErr.Error())
 			return
 		}
-		release, err := h.PrepareVersionTransition(r.Context(), diskVersion, replacementMaxAppVersion)
+		unlock, err := h.PrepareVersionTransition(r.Context(), diskVersion, replacementMaxAppVersion)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "SAGE could not verify a pre-update recovery snapshot; restart was not requested: "+err.Error())
 			return
 		}
-		if release == nil {
-			if release != nil {
-				release()
-			}
+		if unlock == nil {
 			writeError(w, http.StatusServiceUnavailable, "SAGE cannot preserve the recovery boundary through restart; restart was not requested")
 			return
 		}
-		commitHelper, abortHelper, helperErr := startPendingUpdateRecovery(h.ExecPath)
+		release = sync.OnceFunc(unlock)
+		commitHelper, abortHelper, helperErr := startRecovery(h.ExecPath)
 		if helperErr != nil {
-			release()
 			writeError(w, http.StatusServiceUnavailable, "SAGE could not start the external update recovery helper; restart was not requested: "+helperErr.Error())
 			return
 		}
-		if err := h.RequestRestartPrepared(release, commitDrain, abortDrain); err != nil {
-			abortHelper()
-			release()
-			writeError(w, http.StatusServiceUnavailable, "SAGE could not begin a clean restart: "+err.Error())
-			return
+
+		// Queue acceptance can still be vetoed by the signing drain. Keep the
+		// helper reversible until the node commits, and share one decision
+		// across enqueue failures, shutdown adoption and deferred cleanup.
+		var decision sync.Once
+		commit, abort := commitDrain, abortDrain
+		commitDrain = func() {
+			decision.Do(func() {
+				commit()
+				commitHelper()
+			})
 		}
-		commitHelper()
-		preparedOwned = false
-		writeJSONResp(w, http.StatusAccepted, map[string]any{
-			"ok": true, "status": "draining", "boot_id": h.BootID,
-			"message": "SAGE is closing cleanly, then restarting…",
-		})
-		return
+		abortDrain = func() {
+			decision.Do(func() {
+				abortHelper()
+				abort()
+			})
+		}
 	}
-	if err := h.RequestRestartPrepared(nil, commitDrain, abortDrain); err != nil {
+	if err := h.RequestRestartPrepared(release, commitDrain, abortDrain); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "SAGE could not begin a clean restart: "+err.Error())
 		return
 	}
 	preparedOwned = false
-	writeJSONResp(w, http.StatusAccepted, map[string]any{
+	response := map[string]any{
 		"ok": true, "status": "draining", "boot_id": h.BootID,
 		"message": "SAGE is closing cleanly, then restarting…",
-	})
+	}
+	if versionTransition {
+		response["update_version"] = diskVersion
+	}
+	writeJSONResp(w, http.StatusAccepted, response)
 }
 
 // isPermissionDenied reports whether err is a permission-style failure
@@ -1526,7 +963,7 @@ func extractBinaryFromTarGz(reader io.Reader, binaryName string) (string, error)
 		// Match the binary name (could be in a subdirectory)
 		base := filepath.Base(header.Name)
 		if base == binaryName && header.Typeflag == tar.TypeReg {
-			if header.Size <= 0 || header.Size > maxUpdateBinarySize {
+			if header.Size <= 0 || header.Size > appupdate.MaxBinarySize {
 				return "", fmt.Errorf("binary %q has an invalid size", binaryName)
 			}
 			tmpFile, err := os.CreateTemp("", "sage-update-*")
@@ -1558,39 +995,12 @@ func extractBinaryFromTarGz(reader io.Reader, binaryName string) (string, error)
 	return "", fmt.Errorf("binary %q not found in archive", binaryName)
 }
 
-// semverGreater returns true if version a is strictly greater than version b.
-// Handles versions like "3.6.0", "3.10.0", "3.6.0-rc1" (pre-release ignored).
+// A stable release must supersede a beta of the same version. Ignore build
+// metadata and never suggest an update based on an unparseable version.
 func semverGreater(a, b string) bool {
-	aParts := parseSemver(a)
-	bParts := parseSemver(b)
-	for i := 0; i < 3; i++ {
-		if aParts[i] > bParts[i] {
-			return true
-		}
-		if aParts[i] < bParts[i] {
-			return false
-		}
-	}
-	return false // equal
-}
-
-// parseSemver extracts [major, minor, patch] from a version string.
-// Strips any pre-release suffix (e.g., "3.6.0-rc1" -> [3, 6, 0]).
-func parseSemver(v string) [3]int {
-	v = strings.TrimPrefix(v, "v")
-	// Strip pre-release suffix
-	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
-		v = v[:idx]
-	}
-	parts := strings.SplitN(v, ".", 3)
-	var result [3]int
-	for i := 0; i < 3 && i < len(parts); i++ {
-		n, err := strconv.Atoi(parts[i])
-		if err == nil {
-			result[i] = n
-		}
-	}
-	return result
+	a = "v" + strings.TrimPrefix(a, "v")
+	b = "v" + strings.TrimPrefix(b, "v")
+	return semver.IsValid(a) && semver.IsValid(b) && semver.Compare(a, b) > 0
 }
 
 // fetchChecksumForAsset downloads checksums.txt and returns the SHA-256 checksum

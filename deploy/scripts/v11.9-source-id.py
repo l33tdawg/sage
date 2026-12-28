@@ -43,6 +43,7 @@ EVIDENCE_CONTROL_FILES = (
     "deploy/scripts/v11.9-source-id.py",
     "deploy/scripts/v11.9-source-id-test.py",
     "deploy/scripts/run-v11.9-chaos.sh",
+    "deploy/scripts/v11.9-mesh-events.py",
     "deploy/scripts/run-v11.9-state-sync.sh",
     "deploy/scripts/run-v11.9-multiprocess.sh",
     "deploy/init-testnet.sh",

@@ -74,12 +74,20 @@ func TestMRIPostRenderInitializationFailureKeepsVerifiedGraphVisible(t *testing.
 	require.NoError(t, err)
 	mri := string(mriBytes)
 
-	coreReady := strings.Index(mri, "Graph.graphData(data);\n    refreshCounts(data);\n    reportGraphAvailability('ready')")
-	require.NotEqual(t, -1, coreReady,
-		"readiness must be published only after the core graph and truthful HUD exist")
+	start := strings.Index(mri, "function initializeGraph(data)")
+	require.NotEqual(t, -1, start)
+	mri = mri[start:]
+	coreData := strings.Index(mri, "Graph.graphData(data);")
+	require.NotEqual(t, -1, coreData)
+	counts := strings.Index(mri, "refreshCounts(data);")
+	published := strings.Index(mri, "rendered = data;")
+	coreReady := strings.Index(mri, "reportGraphAvailability('ready')")
+	assert.Greater(t, counts, coreData)
+	assert.Greater(t, published, counts, "a failed first draw must not become a retained snapshot")
+	assert.Greater(t, coreReady, published, "only a verified snapshot may report ready")
 	forceGraph := strings.Index(mri, "Graph = ForceGraph3D({ controlType:'orbit' })($('.mrib-graph'));")
 	require.NotEqual(t, -1, forceGraph)
-	assert.Greater(t, coreReady, forceGraph)
+	assert.Greater(t, coreData, forceGraph)
 	optionalChain := strings.Index(mri, "Graph.backgroundColor(mriBgColor())")
 	require.NotEqual(t, -1, optionalChain)
 	assert.Greater(t, optionalChain, coreReady,

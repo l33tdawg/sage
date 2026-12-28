@@ -406,6 +406,45 @@ mod imp {
             drop(guard);
             let _ = std::fs::remove_dir_all(&root);
         }
+        #[test]
+        fn relaunch_via_directory_alias_reaches_the_existing_process() {
+            const CHILD_HOME: &str = "SAGE_TEST_REOPEN_HOME";
+            if let Ok(home) = std::env::var(CHILD_HOME) {
+                assert!(try_handoff(Path::new(&home), Some("/network")));
+                return;
+            }
+
+            let root =
+                std::env::temp_dir().join(format!("sage-reopen-alias-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+
+            let (tx, rx) = mpsc::channel();
+            let guard = acquire_and_listen(&root, move |route| {
+                let _ = tx.send(route);
+            })
+            .unwrap()
+            .unwrap();
+
+            let executable = std::env::current_exe().unwrap();
+            let alias = root.join("alias-dir");
+            std::os::unix::fs::symlink(executable.parent().unwrap(), &alias).unwrap();
+            let status = std::process::Command::new(alias.join(executable.file_name().unwrap()))
+                .args([
+                    "--exact",
+                    "reopen::imp::tests::relaunch_via_directory_alias_reaches_the_existing_process",
+                ])
+                .env(CHILD_HOME, &root)
+                .status();
+            assert!(status.unwrap().success());
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+                Some("/network".into())
+            );
+
+            drop(guard);
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }
 
@@ -435,8 +474,10 @@ mod imp {
         _mutex: OwnedHandle,
     }
 
-    fn profile_tag(sage_home: &Path) -> String {
+    fn profile_tag(sid: &str, sage_home: &Path) -> String {
         let mut hash = Sha256::new();
+        hash.update(sid.as_bytes());
+        hash.update([0]);
         hash.update(sage_home.to_string_lossy().to_ascii_lowercase().as_bytes());
         let digest = hash.finalize();
         digest[..8].iter().map(|b| format!("{b:02x}")).collect()
@@ -446,16 +487,22 @@ mod imp {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    fn pipe_name(sage_home: &Path) -> String {
-        format!(r"\\.\pipe\sage-shell-reopen-{}", profile_tag(sage_home))
+    fn pipe_name(sid: &str, sage_home: &Path) -> String {
+        format!(
+            r"\\.\pipe\sage-shell-reopen-{}",
+            profile_tag(sid, sage_home)
+        )
     }
 
-    fn mutex_name(sage_home: &Path) -> String {
-        format!(r"Local\sage-shell-instance-{}", profile_tag(sage_home))
+    fn mutex_name(sid: &str, sage_home: &Path) -> String {
+        format!(r"Local\sage-shell-instance-{}", profile_tag(sid, sage_home))
     }
 
     pub fn try_handoff(sage_home: &Path, route: Option<&str>) -> bool {
-        let wide = to_wide(&pipe_name(sage_home));
+        let Ok(sid) = crate::control::current_user_sid() else {
+            return false;
+        };
+        let wide = to_wide(&pipe_name(&sid, sage_home));
         // SAFETY: wide is NUL-terminated; CreateFileW returns INVALID_HANDLE_VALUE on error.
         let raw = unsafe {
             CreateFileW(
@@ -473,6 +520,9 @@ mod imp {
         }
         // SAFETY: raw is a valid newly opened handle.
         let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+        if crate::control::verify_windows_pipe_owner(&handle, &sid).is_err() {
+            return false;
+        }
         let payload = format!("{}\n", route.unwrap_or(""));
         let bytes = &payload.as_bytes()[..payload.len().min(MAX_REOPEN_PAYLOAD_BYTES)];
         let mut written: u32 = 0;
@@ -508,7 +558,9 @@ mod imp {
         sage_home: &Path,
         on_reopen: impl Fn(Option<String>) + Send + 'static,
     ) -> io::Result<Option<InstanceGuard>> {
-        let wide_mutex = to_wide(&mutex_name(sage_home));
+        let sid = crate::control::current_user_sid()
+            .map_err(|err| io::Error::new(io::ErrorKind::PermissionDenied, err))?;
+        let wide_mutex = to_wide(&mutex_name(&sid, sage_home));
         // SAFETY: wide_mutex is NUL-terminated.
         let raw_mutex = unsafe { CreateMutexW(std::ptr::null(), 0, wide_mutex.as_ptr()) };
         if raw_mutex.is_null() {
@@ -521,7 +573,7 @@ mod imp {
             return Ok(None);
         }
 
-        let wide_pipe = to_wide(&pipe_name(sage_home));
+        let wide_pipe = to_wide(&pipe_name(&sid, sage_home));
         // SAFETY: wide_pipe is NUL-terminated; local-only first-instance named pipe.
         let raw_pipe = unsafe {
             CreateNamedPipeW(
@@ -590,3 +642,32 @@ mod imp {
 }
 
 pub use imp::{acquire_and_listen, try_handoff};
+
+#[cfg(target_os = "macos")]
+// The single-instance listener runs on a worker. Resolve the window on the
+// main thread so a queued request cannot activate an already closed window.
+pub fn focus_existing<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_window("main") else {
+            return;
+        };
+        let Some(main) = objc2_foundation::MainThreadMarker::new() else {
+            return;
+        };
+        let app = objc2_app_kit::NSApplication::sharedApplication(main);
+        // Tao's set_focus checks isMiniaturized and can silently skip
+        // activation while the Dock is restoring the window. Request app
+        // activation independently, then order the same window front once.
+        if !app.isActive() {
+            // An executable relaunch has no cooperating foreground app to
+            // yield activation. Match Tao's explicit focus request here:
+            // NSApp.activate() can leave the original window behind it.
+            #[allow(deprecated)]
+            app.activateIgnoringOtherApps(true);
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+    });
+}

@@ -19,6 +19,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source=../../scripts/macos-hdiutil.sh
+. "${PROJECT_ROOT}/scripts/macos-hdiutil.sh"
 ASSET_VERSION="${SAGE_VERSION:-dev}"
 VERSION="${ASSET_VERSION#v}"
 ARCH="${SAGE_ARCH:-$(uname -m)}"
@@ -99,13 +101,13 @@ mkdir -p "$BUILD_DIR"
 # Build the binary
 echo "==> Compiling sage-gui..."
 LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=$(git -C "$PROJECT_ROOT" rev-parse --short HEAD) -X main.date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-CGO_ENABLED=0 GOOS=darwin GOARCH="$GOARCH" go build \
+CGO_ENABLED=0 GOOS=darwin GOARCH="$GOARCH" go build -trimpath \
     -ldflags "$LDFLAGS" \
     -o "${BUILD_DIR}/sage-gui" \
     "${PROJECT_ROOT}/cmd/sage-gui"
 
 echo "==> Compiling external update recovery helper..."
-CGO_ENABLED=0 GOOS=darwin GOARCH="$GOARCH" go build \
+CGO_ENABLED=0 GOOS=darwin GOARCH="$GOARCH" go build -trimpath \
     -ldflags "-s -w" \
     -o "${BUILD_DIR}/sage-update-helper" \
     "${PROJECT_ROOT}/cmd/sage-update-helper"
@@ -300,7 +302,7 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
         rmdir "$VERIFY_MOUNT" >/dev/null 2>&1 || true
     }
     trap cleanup_verify_mount EXIT
-    hdiutil attach -readonly -nobrowse -mountpoint "$VERIFY_MOUNT" \
+    sage_hdiutil_attach -readonly -nobrowse -mountpoint "$VERIFY_MOUNT" \
         "${BUILD_DIR}/${DMG_NAME}.dmg" >/dev/null
     codesign --verify --deep --strict --verbose=2 "$VERIFY_MOUNT/SAGE.app"
     app_identity=$(codesign -dv --verbose=4 "$VERIFY_MOUNT/SAGE.app" 2>&1)

@@ -16,7 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func (d *agentExportContractDriver) GetPeerRBACPolicy(_ context.Context, chain string) (*store.PeerRBACPolicy, error) {
+	return &store.PeerRBACPolicy{RemoteChainID: chain, PolicyEpoch: d.epoch}, nil
+}
+
 type agentExportContractDriver struct {
+	epoch string
 	FederationJoinDriver
 	exports     map[string]store.FederatedAgentExport
 	eligible    map[string]bool
@@ -168,9 +173,35 @@ func TestFederatedAgentExportDashboardIsOperatorOnlyAndAgreementBound(t *testing
 	require.Zero(t, missing.driver.setCalls)
 }
 
+func (f agentExportDashboardFixture) review(t *testing.T) string {
+	t.Helper()
+	topics, err := f.h.federatedAgentOwnedShareableDomains(context.Background(), f.ownerID)
+	require.NoError(t, err)
+	review := f.h.ownerReview(context.Background(), f.h.findAgreement("chain-peer"), f.ownerID, topics)
+	require.NotEmpty(t, review)
+	return review
+}
+
+func TestFederatedAgentExportDashboardRequiresCurrentOwnerReview(t *testing.T) {
+	f := newAgentExportDashboardFixture(t, true)
+	activate := func(review string) int {
+		body := `{"agent_id":"` + f.ownerID + `","state":"active","owner_review":"` + review + `","expected_revision":0}`
+		return agentExportDashboardRequest(t, f.h, http.MethodPut, body, true).Code
+	}
+	require.Equal(t, http.StatusPreconditionRequired, activate(""))
+	before := f.review(t)
+	require.NoError(t, f.h.BadgerStore.RegisterDomain("other.project", f.ownerID, "", 5))
+	require.Equal(t, http.StatusPreconditionFailed, activate(before))
+	revised := f.review(t)
+	f.driver.epoch = "new-pairing"
+	require.Equal(t, http.StatusPreconditionFailed, activate(revised))
+	require.Zero(t, f.driver.setCalls)
+	require.Equal(t, http.StatusOK, activate(f.review(t)))
+}
+
 func TestFederatedAgentExportDashboardLifecycleCASAndPolicyFields(t *testing.T) {
 	fixture := newAgentExportDashboardFixture(t, true)
-	active := `{"agent_id":"` + fixture.ownerID + `","state":"active",` +
+	active := `{"agent_id":"` + fixture.ownerID + `","owner_review":"` + fixture.review(t) + `","state":"active",` +
 		`"max_classification":2,"domain_exclusions":["owner.work.private","owner.work.secret"],` +
 		`"expected_revision":0}`
 	rr := agentExportDashboardRequest(t, fixture.h, http.MethodPut, active, true)
@@ -204,12 +235,12 @@ func TestFederatedAgentExportDashboardLifecycleCASAndPolicyFields(t *testing.T) 
 	require.Equal(t, store.FederatedAgentExportStatePaused, fixture.driver.exports[fixture.ownerID].State)
 
 	fixture.driver.eligible[fixture.ownerID] = true
-	resume := `{"agent_id":"` + fixture.ownerID + `","state":"active",` +
+	resume := `{"agent_id":"` + fixture.ownerID + `","owner_review":"` + fixture.review(t) + `","state":"active",` +
 		`"domain_exclusions":[],"expected_revision":2}`
 	rr = agentExportDashboardRequest(t, fixture.h, http.MethodPut, resume, true)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Equal(t, uint8(store.ClearanceTopSecret), fixture.driver.lastMax,
-		"omitting the ceiling must use the documented top-secret default")
+	require.Equal(t, uint8(store.ClearancePublic), fixture.driver.lastMax,
+		"omitting the ceiling must limit the export to public records")
 	require.Equal(t, int64(3), fixture.driver.exports[fixture.ownerID].Revision)
 
 	stale := `{"agent_id":"` + fixture.ownerID + `","state":"paused","expected_revision":1}`
@@ -231,7 +262,7 @@ func TestFederatedAgentExportDashboardRequiresOwnedDomainAndActiveOrdinaryAgent(
 
 	fixture.driver.eligible[fixture.ownerID] = false
 	rr = agentExportDashboardRequest(t, fixture.h, http.MethodPut,
-		`{"agent_id":"`+fixture.ownerID+`","state":"active","expected_revision":0}`, true)
+		`{"agent_id":"`+fixture.ownerID+`","owner_review":"`+fixture.review(t)+`","state":"active","expected_revision":0}`, true)
 	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), "no longer authorized")
 	require.Equal(t, 1, fixture.driver.setCalls,

@@ -56,6 +56,10 @@ and [Security FAQ](SECURITY_FAQ.md).
 
 ## Quick Start
 
+**v12.0.0-beta.5 is a Mac candidate in testing.** The stable release is [v11.26.8](https://github.com/l33tdawg/sage/releases/tag/v11.26.8).
+Use an isolated test Mac or account with sample data. This beta replaces the v11 app and opens the same SAGE home. Back up the stopped node before changing apps.
+Testing an approved build? Read [install and rollback instructions](docs/mac-beta.md) and select v12 in the [Mac connection guide](https://l33tdawg.github.io/sage/connect.html?mac=v12#client-guides).
+
 **Desktop:** [Download the latest release](https://github.com/l33tdawg/sage/releases/latest),
 open SAGE and complete setup in CEREBRUM. Choose your memory engine, connect an
 AI client and review agent access. Follow the
@@ -100,7 +104,8 @@ docker run -d --name sage \
   ghcr.io/l33tdawg/sage:latest
 ```
 
-Pin a specific version with `ghcr.io/l33tdawg/sage:11.26.9`.
+For the published build, use `ghcr.io/l33tdawg/sage:11.26.8`.
+This Mac beta does not publish a Docker image. For a locally built image you can pin a specific version with `ghcr.io/l33tdawg/sage:12.0.0-beta.5`.
 
 The SAGE server stays in that container. To give a local MCP client a stdio
 bridge, start a second process **inside the same running container**:
@@ -143,11 +148,13 @@ not an unauthenticated MCP endpoint.
 
 ### Upgrading from an older version?
 
-**Upgrading an existing node — including the v10.x → v11 jump — is
-[docs/UPGRADING.md](docs/UPGRADING.md).** In the desktop app, accept the update:
-SAGE verifies canonical upgrade compatibility, captures a full recovery
-snapshot, installs, and restarts automatically. Headless and quorum operators
-have separate technical procedures in the guide.
+**For stable desktop updates within the same app layout**, use the in-app
+update when offered. For a v11 to v12 Mac upgrade or a newer Mac beta,
+use the verified signed DMG manually. In-app checks only look for stable releases.
+Keep the old app and a full backup of the stopped node before changing versions.
+
+See [the upgrade guide](docs/UPGRADING.md) for the v10 to v11 transition,
+headless or quorum upgrades and recovery steps.
 Your chain advances in place; a personal node climbs the consensus fork ladder by
 itself. Read the guide before a multi-admin chain crosses app-v23 — that
 activation re-derives administrator authority.
@@ -317,46 +324,21 @@ uses re-enrollment; historical memory authorship is preserved.
 ---
 
 <details>
-<summary>Recent release notes (v11.26.9 and earlier)</summary>
+<summary>Release notes and the v12 candidate</summary>
 
-## What's New in v11.26.9
+## What's New in v12.0.0-beta.5 (candidate)
 
-This security hardening and CEREBRUM maintenance patch addresses all findings
-from the pre-v12 security audit across the Go backend, CEREBRUM web dashboard,
-Tauri native shell, and CI/release pipeline, and aligns the app-v23+ CEREBRUM
-UX with immutable memory authorship:
+SAGE opens CEREBRUM in its own Mac window. Pick a memory and choose
+**View source trail** to see who filed it and follow the sources they cited.
+For a task, **Task ownership** distinguishes assignment, pickup, and completion.
+Move back in time to see which records were already on the map at a given date.
+The [Explorer guide](desktop/cerebrum-v12/README.md) explains how to read a
+partial history and how to practice sharing without changing access.
 
-- **Go backend & updater hardening:** Confines Ollama/reranker archive
-  extraction with `os.Root` and real-parent symlink verification, enforces
-  cumulative size caps and case-insensitive `SAGE_*` env scrubbing on sidecar
-  and updater binary probes, disables HTTP redirects and bounds JSON decode on
-  embedding/reranker/guest-join clients, redacts plaintext memory content from
-  SSE chain-activity events, closes open SSE streams on vault lock, guards
-  `/v1/mcp-config` and `/v1/dashboard/chain/validators` when encrypted,
-  enforces loopback locality and encrypted redaction on `/v1/dashboard/health`
-  (fixing a short node-ID slice panic), and verifies in-app updates against
-  canonical GitHub release URLs, downgrade rejection, and authoritative GitHub
-  release digests.
-- **CEREBRUM CSP, frontend & app-v23+ UI:** Enforces strict CSP (`script-src
-  'self' 'unsafe-eval'` without `'unsafe-inline'`, `base-uri 'none'`),
-  sanitizes update links, default-masks bearer tokens in MCP config snippets
-  with `JSON.stringify`, adds fail-closed clears on `PipelineView`, `MriView`,
-  and `OverviewPage`, replaces the retired app-v23+ leftover-identity `/merge`
-  modal with Historical Authors + Access Controls continuity guidance, and
-  replaces the retired Rotate Key modal with Add Agent re-enrollment.
-- **Native Shell & CI/release hardening:** Restricts external popups to an
-  explicit HTTPS allowlist, isolates macOS single-instance IPC into a `0700`
-  private socket with `getpeereid` + `LOCAL_PEERPID`/`proc_pidpath` peer
-  verification, adds Linux `SO_PEERCRED` control verification and `O_NOFOLLOW`
-  launch-log hardening, restricts vendored Wry media capture to loopback-only
-  camera `WKPermissionDecision::Prompt`, adds unconditional `cargo-audit` in
-  CI, hardens macOS signing keychain cleanup and Hardened Runtime /
-  entitlements verification, moves `GITHUB_TOKEN` out of `curl` argv, pins
-  Python release tooling, and re-verifies the immutable tag commit before
-  publishing the GitHub release.
-
-No SAGE protocol, consensus, app-version, database, or configuration migration
-is required. Container: `ghcr.io/l33tdawg/sage:11.26.9`. SDK 11.26.9.
+The native app targets Apple Silicon on macOS 26 or later. The first upgrade
+from the v11 tray app uses the signed DMG. Browser CEREBRUM remains available.
+This candidate keeps app-v30 as the automatic upgrade ceiling.
+Source tree: SDK 12.0.0-beta.5. No SDK or container is distributed with this Mac beta.
 
 ## What's New in v11.26.8
 
@@ -433,7 +415,12 @@ CPU model for tens of seconds. `amid` batches repair calls, throttles retries of
 errored rows, coordinates with a PostgreSQL advisory lock so only one replica
 repairs at a time, and exposes `SAGE_EMBEDDING_REPAIR_ENABLED` as a kill switch
 (enabled by default; set `0` to pause). App-v30 and the consensus state machine
-are unchanged. Container: `ghcr.io/l33tdawg/sage:11.26.3`. SDK 11.26.3.
+are unchanged. The Python SDK now accepts durable `MessageSendResponse`
+receipts (`retention=durable_until_handled`, `expires_at=None`). If the
+v11.26.1 SDK raised a missing-`expires_at` validation error, the durable send
+may already have succeeded: upgrade and retry the identical request under the
+same sender identity and the same idempotency key. Container:
+`ghcr.io/l33tdawg/sage:11.26.3`. SDK 11.26.3.
 
 ## What's New in v11.26.2
 

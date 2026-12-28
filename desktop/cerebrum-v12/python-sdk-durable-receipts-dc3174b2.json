@@ -1,0 +1,65 @@
+{
+  "schema": "dev.sage.v12.python-sdk-durable-receipts-evidence/v1",
+  "recorded_on": "2026-12-16",
+  "basis_commit": "c2e21c4bd44d0bddedf90b9fec46e5000d180a62",
+  "change_under_verification": "uncommitted packaged-wheel durable receipt verification and same-key recovery release-note slice",
+  "package": {
+    "name": "sage-agent-sdk",
+    "version": "11.26.3",
+    "build_python": "CPython 3.12.9",
+    "wheel_tag": "py3-none-any"
+  },
+  "artifacts": [
+    {
+      "kind": "wheel",
+      "name": "sage_agent_sdk-11.26.3-py3-none-any.whl",
+      "size_bytes": 64145,
+      "sha256": "dc3174b23ed09815ce270e51090ab7f396206c706c6b2ed0fc33ee6432fed451"
+    },
+    {
+      "kind": "sdist",
+      "name": "sage_agent_sdk-11.26.3.tar.gz",
+      "size_bytes": 130867,
+      "sha256": "79ef71dd3e95326b86a3f3bc4f641a2cca425411d3a7f8e755230cfcdd2aa62a"
+    }
+  ],
+  "source_parity": {
+    "models_source_sha256": "b51a2ba8d47fc1efbf2b480e66dae7b1dcfb32ddfb949db6a0a5a2fe2b4d706f",
+    "wheel_models_sha256": "b51a2ba8d47fc1efbf2b480e66dae7b1dcfb32ddfb949db6a0a5a2fe2b4d706f",
+    "sdist_models_sha256": "b51a2ba8d47fc1efbf2b480e66dae7b1dcfb32ddfb949db6a0a5a2fe2b4d706f",
+    "sdk_readme_source_sha256": "22e409210e8c0f226006d847e4490ae0daad1ff30a220410dbd469b60d217692",
+    "wheel_metadata_description_sha256": "22e409210e8c0f226006d847e4490ae0daad1ff30a220410dbd469b60d217692"
+  },
+  "installed_wheel_verification": {
+    "verifier": "scripts/verify-python-sdk-wheel.py",
+    "verifier_sha256": "9a6167bcebf7b8423f456f417599bc4b0e5d7dd2f54708bd2056dc9b87c8fb08",
+    "command": "/private/tmp/sage-python-sdk-wheel.HMlQof/venv/bin/python scripts/verify-python-sdk-wheel.py 11.26.3",
+    "observed_import": "/private/tmp/sage-python-sdk-wheel.HMlQof/venv/lib/python3.12/site-packages/sage_sdk/__init__.py",
+    "durable_receipts_verified": true,
+    "timed_receipts_verified": true,
+    "idempotent_replay_verified": true,
+    "ambiguous_lifetimes_rejected": true,
+    "twine_check": "wheel and sdist PASSED",
+    "installed_wheel_test_suite": {
+      "command": "/private/tmp/sage-python-sdk-wheel.HMlQof/venv/bin/python -m pytest -q sdk/python/tests",
+      "passed": 608,
+      "failed": 0
+    }
+  },
+  "release_contract": {
+    "workflow_job": ".github/workflows/release.yml python-package",
+    "wheel_smoke_runs_installed_verifier": true,
+    "same_key_recovery_explained_in": [
+      "sdk/python/README.md",
+      "docs/UPGRADING.md",
+      "README.md",
+      "docs/reference/python-sdk.md"
+    ],
+    "workflow_contract_test": "scripts/release-workflow.test.mjs"
+  },
+  "limits": {
+    "published_to_pypi": false,
+    "installed_mac_native_signoff": false,
+    "recovery_requirement": "The caller must retain the original signed sender identity and idempotency key and retry the identical request; a new key can enqueue a second copy."
+  }
+}

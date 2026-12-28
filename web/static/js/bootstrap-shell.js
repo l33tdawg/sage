@@ -5,6 +5,7 @@
         timeout: "ui-bootstrap/timeout",
         "module-load": "ui-bootstrap/module-load",
         "script-load": "ui-bootstrap/script-load",
+        "style-load": "ui-bootstrap/style-load",
         runtime: "ui-bootstrap/runtime",
         rejection: "ui-bootstrap/rejection",
         render: "ui-bootstrap/render",
@@ -17,10 +18,7 @@
     function presentFailure() {
         if (isReady || !pendingCode) return;
         const shell = document.getElementById("sage-bootstrap-shell");
-        if (!shell) {
-            document.addEventListener("DOMContentLoaded", presentFailure, { once: true });
-            return;
-        }
+        if (!shell) return;
         const root = document.getElementById("app");
         const title = document.getElementById("sage-bootstrap-title");
         const message = document.getElementById("sage-bootstrap-message");
@@ -34,16 +32,17 @@
         shell.setAttribute("role", "alert");
         if (title) title.textContent = "CEREBRUM could not start";
         if (message) {
-            message.textContent = "Your SAGE node is still running and your memories were not changed. Reload once; if this repeats, install the latest SAGE update and include the diagnostic code below.";
+            message.textContent = "Try reloading. If it still won’t open, share this code when asking for help.";
         }
         if (diagnostic) {
             diagnostic.textContent = "Diagnostic code: " + pendingCode;
             diagnostic.hidden = false;
         }
         if (pulse) pulse.hidden = true;
-        if (reload) {
+        if (reload && reload.hidden) {
             reload.hidden = false;
             reload.onclick = () => window.location.reload();
+            reload.focus();
         }
     }
 
@@ -59,7 +58,32 @@
         presentFailure();
     }
 
+    // WebKit can suspend even animation frames while it waits for a
+    // render-blocking stylesheet. Let the recovery card paint immediately,
+    // but never mount the dashboard before its two local styles are ready.
+    function loadStyle(href) {
+        return new Promise(resolve => {
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.media = "print";
+            link.href = href;
+            link.onload = () => {
+                link.media = "all";
+                resolve(true);
+            };
+            link.onerror = () => {
+                fail("style-load");
+                resolve(false);
+            };
+            document.head.append(link);
+        });
+    }
+
     window.__sageBootstrap = Object.freeze({
+        stylesReady: Promise.all([
+            loadStyle("/ui/css/sage.css?v=779"),
+            loadStyle("/ui/css/memory-explorer.css?v=18"),
+        ]).then(results => results.every(Boolean)),
         ready() {
             isReady = true;
             if (timeoutID) window.clearTimeout(timeoutID);

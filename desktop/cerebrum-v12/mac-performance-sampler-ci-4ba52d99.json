@@ -1,0 +1,116 @@
+{
+  "schema": "dev.sage.v12.macos-performance-sampler-ci/v1",
+  "recorded_on": "2026-12-17",
+  "source_commit": "4ba52d9940303d42f23f78bc14b8c0bcc47d34de",
+  "workflow_run": {
+    "name": "Native shell quality",
+    "run_id": 49929202593,
+    "url": "https://github.com/l33tdawg/sage/actions/runs/49929202593",
+    "event": "workflow_dispatch",
+    "head_sha": "4ba52d9940303d42f23f78bc14b8c0bcc47d34de",
+    "attempt": 2,
+    "final_status": "success",
+    "final_jobs_successful": 4,
+    "final_jobs_total": 4,
+    "attempt_1": {
+      "gate_definition": "passed",
+      "windows": "passed",
+      "linux": "failed in an existing script-based Rust test with transient ETXTBSY",
+      "macos_arm64": "failed in the intermittent dock-first recovery scenario; shell kept the prior draining view after the control socket disappeared"
+    },
+    "attempt_2": "failed-only rerun passed Linux Rust tests, package lifecycle and the arm64 16-scenario recovery matrix, then completed offline, performance, and production-overlay steps"
+  },
+  "support_cut": {
+    "architecture": "arm64 (Apple Silicon only)",
+    "minimum_macos": "26.0",
+    "x86_64": "not built, packaged, distributed, or qualified for v12"
+  },
+  "sampler_change": {
+    "before": "The libproc sampler called proc_pidpath for every PID and reset its cadence to now after an oversleep, producing catch-up samples and a rare 1.098-second hosted-runner gap on the now-retired Intel job.",
+    "after": "The in-process libproc sampler uses the kernel pbi_comm field as a cheap candidate prefilter, calls proc_pidpath only for matching names and still requires the exact absolute executable path. CPU identity includes process start time, and the sampler keeps an absolute 10 Hz phase while dropping missed whole slots.",
+    "strict_gate_unchanged": "At least 29 seconds of coverage, at least 60 timestamped samples, no gap over 1 second, and shell RSS p95 at or below 204,800 KiB."
+  },
+  "local_verification": {
+    "dynamic_sampler_runs": [
+      {
+        "samples": 16,
+        "span_seconds": 1.509,
+        "max_gap_seconds": 0.109,
+        "spinner_cpu_percent_max": 105.9
+      },
+      {
+        "samples": 16,
+        "span_seconds": 1.510,
+        "max_gap_seconds": 0.109,
+        "spinner_cpu_percent_max": 104.3
+      },
+      {
+        "samples": 16,
+        "span_seconds": 1.510,
+        "max_gap_seconds": 0.109,
+        "spinner_cpu_percent_max": 104.2
+      }
+    ],
+    "duplicate_exact_path_shells_detected": 2,
+    "same_name_other_path_excluded": true,
+    "full_native_shell_quality_gate": "passed",
+    "node_contract_suite_tests": 68,
+    "chromium_playwright_fixtures": 370,
+    "automated_axe_surfaces": 84,
+    "automated_axe_severe_or_unresolved": 0,
+    "production_overlay_build": "local arm64 Tauri production overlay built and verified with LSMinimumSystemVersion=26.0 and thin arm64 shell and daemon"
+  },
+  "artifact": {
+    "kind": "unsigned disposable macOS arm64 preview app built from the exact commit by native-shell CI",
+    "version": "11.26.5",
+    "baseline_machine": null,
+    "idle_cpu_enforced": false,
+    "shell_rss_ceiling_kib": 204800
+  },
+  "runs": {
+    "arm64": {
+      "hosted_runner": "macos-15",
+      "os_version": "15.8.3",
+      "os_build": "24H241",
+      "after_ready": {
+        "samples": 87,
+        "span_seconds": 12.002,
+        "max_gap_seconds": 0.242,
+        "shell_process_count_max": 1,
+        "shell_rss_kib": {
+          "p50": 72320,
+          "p95": 72432,
+          "max": 72432
+        },
+        "shell_idle_cpu_percent": {
+          "p50": 0.9,
+          "p95": 6.6
+        }
+      },
+      "sustained": {
+        "samples": 187,
+        "span_seconds": 29.935,
+        "max_gap_seconds": 0.246,
+        "shell_process_count_max": 1,
+        "shell_rss_kib": {
+          "p50": 72240,
+          "p95": 72320,
+          "max": 72320
+        },
+        "shell_idle_cpu_percent": {
+          "p50": 0.3,
+          "p95": 1.0
+        },
+        "reproduced_from_raw_samples": "byte-for-byte identical to downloaded sustained.json"
+      },
+      "artifact_sha256": {
+        "process-samples.txt": "2dddbcb5559423e04b08344d088f215448e07a53f5a2efdc814e9050f3d0a479",
+        "sustained-samples.txt": "5b909ceea18e859c396c0c27547d7ec81a08db6be7ac2593ceb9291cca34e657",
+        "performance.json": "4368e250d01321372cf1990fe24f491e9c5f682c2d9b80723d070e2574740d72",
+        "sustained.json": "72592a0cac6a621576a406b8c34abbab238b65726f21443d8bedcced0029cc17"
+      }
+    }
+  },
+  "privacy": "Records only aggregate process counts, resource use, cadence, and public build metadata; no message content, user paths, identities, or secrets.",
+  "limits": "This is hosted-runner sampler and shell resource evidence on an unsigned disposable arm64 preview app. Hosted-runner CPU is diagnostic and cannot satisfy the named-baseline 1% idle budget, the nine-budget real-GPU qualification, or the signed-candidate install/rollback and three-host production gates. WKWebView XPC processes remain outside shell RSS accounting. The x86_64 architecture is outside v12 support."
+}

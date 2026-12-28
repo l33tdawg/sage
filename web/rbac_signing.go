@@ -370,8 +370,8 @@ func broadcastTxCommitWebContext(parent context.Context, cometRPC string, signin
 		// and COMMIT, executing late a transaction whose caller was told it
 		// failed. See tx.ClearSubmittedTx.
 		tx.ClearSubmittedTx(signingKey)
-		return "", 0, "", fmt.Errorf("tx rejected in CheckTx (code %d): %s",
-			*result.Result.CheckTx.Code, tx.ScrubBroadcastText(result.Result.CheckTx.Log, txBytes))
+		return "", 0, "", &commitRefusal{fmt.Errorf("tx rejected in CheckTx (code %d): %s",
+			*result.Result.CheckTx.Code, tx.ScrubBroadcastText(result.Result.CheckTx.Log, txBytes))}
 	}
 	if *result.Result.TxResult.Code != 0 {
 		// An in-block rejection additionally needs its block: a FinalizeBlock
@@ -388,8 +388,8 @@ func broadcastTxCommitWebContext(parent context.Context, cometRPC string, signin
 		// flight. Retired for the same panic-window reason as the CheckTx
 		// branch above.
 		tx.ClearSubmittedTx(signingKey)
-		return "", 0, "", fmt.Errorf("tx rejected in FinalizeBlock (code %d): %s",
-			*result.Result.TxResult.Code, tx.ScrubBroadcastText(result.Result.TxResult.Log, txBytes))
+		return "", 0, "", &commitRefusal{fmt.Errorf("tx rejected in FinalizeBlock (code %d): %s",
+			*result.Result.TxResult.Code, tx.ScrubBroadcastText(result.Result.TxResult.Log, txBytes))}
 	}
 
 	// ZERO CODES ARE NOT PROOF OF COMMIT. Every field above zero-values, so a
@@ -752,6 +752,10 @@ type commitIndeterminateError struct{ err error }
 func (e *commitIndeterminateError) Error() string { return e.err.Error() }
 
 func (e *commitIndeterminateError) Unwrap() error { return e.err }
+
+// commitRefusal identifies only a transaction-bound negative consensus response.
+// Local preparation failures and missing receipts are not rejections.
+type commitRefusal struct{ error }
 
 func indeterminateCommit(err error) error {
 	if err == nil {

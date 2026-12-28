@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/l33tdawg/sage/internal/auth"
 	"github.com/l33tdawg/sage/internal/store"
 )
@@ -879,4 +881,27 @@ func TestPeerRBACReadPermissionUsesDomainSubtrees(t *testing.T) {
 	if peerRBACAllowsRead(policy, "researcher") || peerRBACAllowsRead(policy, "") || peerRBACAllowsRead(policy, "other") {
 		t.Fatal("peer RBAC read widened outside the exact dotted subtree")
 	}
+}
+
+func TestPeerRBACQueryOnlyOffersLocalOriginals(t *testing.T) {
+	ctx := t.Context()
+	m, ss, bs := newDrainTestManager(t)
+	peerID := newPeerOperatorID(t)
+	agreement := configurePeerRBACConnection(t, m, ss, bs, "chain-peer", peerID, "host", nil, 4)
+	for _, id := range []string{"local", "copied", "pending"} {
+		seedPublishedCommitted(t, ss, bs, id, "reports", "orchid "+id)
+	}
+	require.NoError(t, ss.RecordSyncOrigin(ctx, store.SyncOrigin{OriginChainID: "other", OriginMemoryID: "upstream", LocalMemoryID: "copied", DomainTag: "reports", Outcome: store.SyncOutcomeAdmitted}))
+	require.NoError(t, ss.StageSyncOrigin(ctx, store.SyncOriginPending{OriginChainID: "other", OriginMemoryID: "second", LocalMemoryID: "pending", DomainTag: "reports", ContentHash: "hash", SubmittingAgent: "seed-agent", MemoryType: "fact"}))
+	_, err := m.ReplacePeerRBACPolicy(ctx, "chain-peer", []store.PeerRBACDomainPermission{{Domain: "reports", Read: true, Copy: true}})
+	require.NoError(t, err)
+	local, err := ss.SearchByText(ctx, "orchid", store.QueryOptions{DomainTag: "reports"})
+	require.NoError(t, err)
+	require.Len(t, local, 3)
+	reply := peerRBACQuery(t, m, ss, agreement, "chain-peer", peerID, "reports", "orchid")
+	require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
+	var result QueryResponse
+	require.NoError(t, json.Unmarshal(reply.Body.Bytes(), &result))
+	require.Len(t, result.Results, 1)
+	require.Equal(t, "local", result.Results[0].MemoryID)
 }

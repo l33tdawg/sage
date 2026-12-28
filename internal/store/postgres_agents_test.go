@@ -271,6 +271,10 @@ func TestPostgresAgentStatusAndLastSeen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "active", got.Status)
 	require.NotNil(t, got.LastSeen)
+	observed, err := s.AgentLastSeen(ctx, a.AgentID)
+	require.NoError(t, err)
+	require.NotNil(t, observed)
+	require.True(t, got.LastSeen.Equal(*observed))
 }
 
 // TestPostgresBackfillFirstSeen verifies the "only when NULL" semantics.

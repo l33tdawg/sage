@@ -1,0 +1,182 @@
+{
+  "schema": "dev.sage.v12.explorer-retention-diagnostics/v1",
+  "recorded_on": "2026-12-16",
+  "source_commit": "a0a680838581b2cc520c05e5dee1e654bf62c91d",
+  "diagnostic_commits": [
+    "55320513442bf46d92767969ea5ebbb77efa3e9a",
+    "a0a680838581b2cc520c05e5dee1e654bf62c91d"
+  ],
+  "status": "passed",
+  "scope": "Temporary Explorer journeys against the embedded Go fixture. These runs do not install the app, start the live personal node, or qualify VoiceOver or the signed candidate.",
+  "diagnostic_contract": {
+    "prefix": "Retention: ",
+    "privacy": "No cursor values, request URLs or message contents are reported. Cursor diagnostics record presence and equality only.",
+    "fields": [
+      "startedHidden",
+      "hidden",
+      "visibilityChanges",
+      "offline",
+      "retryClicked",
+      "elapsedMs",
+      "sameCursor",
+      "timings[].phase",
+      "timings[].ms",
+      "timings[].finished",
+      "timings[].hasCursor",
+      "timings[].limit"
+    ]
+  },
+  "runs": [
+    {
+      "engine": "Chromium",
+      "host": "local Apple M5 Max, macOS 27.2.1 (26B131), arm64",
+      "command": "go test ./web -tags=explorerchromium -run '^TestExplorerChromium$' -count=1 -v",
+      "passed": true,
+      "elapsed_seconds": 47.33,
+      "server_log": [
+        "sent history after retention: request=1 status=200 rows=0",
+        "sent history after retention: request=2 status=200 rows=0"
+      ],
+      "retention": {
+        "hidden": false,
+        "startedHidden": false,
+        "visibilityChanges": [],
+        "offline": false,
+        "retryClicked": true,
+        "elapsedMs": 15053,
+        "sameCursor": true,
+        "timings": [
+          {"phase": "check", "ms": 1, "finished": true, "hasCursor": true, "limit": 25},
+          {"phase": "retry", "ms": 1, "finished": true, "hasCursor": true, "limit": 25}
+        ]
+      }
+    },
+    {
+      "engine": "WebKit",
+      "host": "GitHub macos-15 arm64",
+      "job_url": "https://github.com/l33tdawg/sage/actions/runs/49833866084/job/153548943382",
+      "command": "go test ./web -tags=webkit -run '^TestExplorerMacWebKit$' -count=1 -v",
+      "passed": true,
+      "elapsed_seconds": 56.92,
+      "server_log": [
+        "sent history after retention: request=1 status=200 rows=0",
+        "sent history after retention: request=2 status=200 rows=0"
+      ],
+      "retention": {
+        "hidden": false,
+        "startedHidden": false,
+        "visibilityChanges": [],
+        "offline": false,
+        "retryClicked": true,
+        "elapsedMs": 15051,
+        "sameCursor": true,
+        "timings": [
+          {"phase": "check", "ms": 5, "finished": true, "hasCursor": true, "limit": 25},
+          {"phase": "retry", "ms": 2, "finished": true, "hasCursor": true, "limit": 25}
+        ]
+      }
+    },
+    {
+      "engine": "Tauri",
+      "host": "GitHub macos-15 arm64",
+      "job_url": "https://github.com/l33tdawg/sage/actions/runs/49833866084/job/153548943382",
+      "command": "go test ./web -tags=webkit -run '^TestExplorerMacTauri$' -count=1 -v",
+      "passed": true,
+      "elapsed_seconds": 66.66,
+      "server_log": [
+        "sent history after retention: request=1 status=200 rows=0",
+        "sent history after retention: request=2 status=200 rows=0"
+      ],
+      "retention": {
+        "hidden": false,
+        "startedHidden": false,
+        "visibilityChanges": [],
+        "offline": false,
+        "retryClicked": true,
+        "elapsedMs": 15077,
+        "sameCursor": true,
+        "timings": [
+          {"phase": "check", "ms": 15, "finished": true, "hasCursor": true, "limit": 25},
+          {"phase": "retry", "ms": 3, "finished": true, "hasCursor": true, "limit": 25}
+        ]
+      }
+    },
+    {
+      "engine": "WebKit",
+      "host": "GitHub macos-15-intel x86_64",
+      "job_url": "https://github.com/l33tdawg/sage/actions/runs/49833866084/job/153548943727",
+      "command": "go test ./web -tags=webkit -run '^TestExplorerMacWebKit$' -count=1 -v",
+      "passed": true,
+      "elapsed_seconds": 63.97,
+      "server_log": [
+        "sent history after retention: request=1 status=200 rows=0",
+        "sent history after retention: request=2 status=200 rows=0"
+      ],
+      "retention": {
+        "hidden": false,
+        "startedHidden": false,
+        "visibilityChanges": [],
+        "offline": false,
+        "retryClicked": true,
+        "elapsedMs": 15047,
+        "sameCursor": true,
+        "timings": [
+          {"phase": "check", "ms": 2, "finished": true, "hasCursor": true, "limit": 25},
+          {"phase": "retry", "ms": 3, "finished": true, "hasCursor": true, "limit": 25}
+        ]
+      }
+    },
+    {
+      "engine": "Tauri",
+      "host": "GitHub macos-15-intel x86_64",
+      "job_url": "https://github.com/l33tdawg/sage/actions/runs/49833866084/job/153548943727",
+      "command": "go test ./web -tags=webkit -run '^TestExplorerMacTauri$' -count=1 -v",
+      "passed": true,
+      "elapsed_seconds": 81.75,
+      "server_log": [
+        "sent history after retention: request=1 status=200 rows=0",
+        "sent history after retention: request=2 status=200 rows=0"
+      ],
+      "retention": {
+        "hidden": false,
+        "startedHidden": false,
+        "visibilityChanges": [],
+        "offline": false,
+        "retryClicked": true,
+        "elapsedMs": 15120,
+        "sameCursor": true,
+        "timings": [
+          {"phase": "check", "ms": 21, "finished": true, "hasCursor": true, "limit": 25},
+          {"phase": "retry", "ms": 4, "finished": true, "hasCursor": true, "limit": 25}
+        ]
+      }
+    }
+  ],
+  "ci_verification": {
+    "workflow": "Native shell quality",
+    "run_id": 49833866084,
+    "run_url": "https://github.com/l33tdawg/sage/actions/runs/49833866084",
+    "source_commit": "a0a680838581b2cc520c05e5dee1e654bf62c91d",
+    "conclusion": "success",
+    "jobs_successful": 5,
+    "jobs_total": 5,
+    "earlier_attempt": "Run 49832600252 caught that the Swift WebKit helper treated the new Retention progress line as terminal. Commit a0a68083 fixed that runner integration before the green run."
+  },
+  "concurrency_recheck": {
+    "source_commit": "67ed26e0",
+    "description": "One native Tauri, one native Swift WebKit and one headless Chromium Explorer ran concurrently against separate fixture servers.",
+    "elapsed_seconds": {
+      "tauri": 48.34,
+      "webkit": 48.16,
+      "chromium": 46.72
+    },
+    "all_passed": true
+  },
+  "os_lock_observation": {
+    "observed_at": "2026-12-16T23:22:20+08:00",
+    "failure": "TestExplorerMacTauri timed out later at 'inspect linked original' with Visibility: hidden; visibility changed to hidden at 19616 ms.",
+    "native_evidence": "WebKit logged window occluded=1, macOS reported CGSSessionScreenIsLocked=1 from 23:22:20, and loginwindow became frontmost.",
+    "conclusion": "That run was interrupted by the Mac's idle screen lock. It was not a retention cursor failure and does not by itself prove the cause of the earlier December 13 intermittent timeout."
+  },
+  "limits": "These are fixture journeys in temporary WebKit and headless browser surfaces. They are not an installed signed app, a live-node production check, VoiceOver, or human acceptance. The earlier concurrent timeout's exact cause remains unproven; these changes make visibility and cursor-retry behavior explicit on every pass and failure."
+}

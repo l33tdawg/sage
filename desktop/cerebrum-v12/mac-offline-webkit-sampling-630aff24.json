@@ -1,0 +1,120 @@
+{
+  "schema": "dev.sage.native-shell.macos-offline-webkit-sampling/v1",
+  "recorded_on": "2026-12-16",
+  "source_base_commit": "630aff24518f57dcf6d3196917005d3f8e4f11dc",
+  "harness": "scripts/native-shell-macos-offline-smoke.sh",
+  "method": {
+    "attribution": "LaunchServices app display name; every WebKit XPC entry must equal '<CFBundleName> <role>'",
+    "sampling": "lsof internet sockets every 200ms across exact shell/daemon/model PIDs and attributed WebKit XPC PIDs",
+    "kernel_block": "sandbox-exec network-outbound deny for shell/daemon/models; WebKit XPC services do not inherit the shell profile",
+    "limits": [
+      "Periodic lsof sampling is not a syscall trace and can miss a connection opened and closed between sample instants.",
+      "WebKit XPC services remain outside the Seatbelt kernel block; their network usage is observed rather than kernel-denied.",
+      "These are isolated unsigned rehearsal apps, not the signed installed candidate or native Intel hardware."
+    ]
+  },
+  "runs": [
+    {
+      "architecture": "arm64",
+      "app_version": "11.26.3",
+      "daemon_source_commit": "a953b89e",
+      "shell_sha256": "3cfcbd7769d29b90574551ab4ceca2a0b633e988b685be2dd7f6ee849e9f1e25",
+      "daemon_sha256": "05299c53338012a3e096b112d1b7e72ebc03a4a2a1bfe420d3cf7360f5f7baa0",
+      "kernel_egress_block": true,
+      "socket_observations": 166,
+      "all_observed_sockets_loopback": true,
+      "disallowed_socket_observations": 0,
+      "webkit_xpc_processes": [
+        {
+          "pid": 41645,
+          "bundle_id": "com.apple.WebKit.Networking",
+          "launchservices_name": "SAGE Networking"
+        },
+        {
+          "pid": 41642,
+          "bundle_id": "com.apple.WebKit.GPU",
+          "launchservices_name": "SAGE Graphics and Media"
+        },
+        {
+          "pid": 41643,
+          "bundle_id": "com.apple.WebKit.WebContent",
+          "launchservices_name": "SAGE Web Content"
+        }
+      ],
+      "webkit_socket_observations": 0,
+      "result": "passed",
+      "diagnostics": "/private/tmp/sage-native-shell-macos-offline.shk8i1/diagnostics"
+    },
+    {
+      "architecture": "x86_64",
+      "execution": "Rosetta on arm64",
+      "app_version": "11.26.3",
+      "daemon_source_commit": "382e7fb2",
+      "shell_sha256": "4638bc978f4025af2be0bd7433629d3ebd80f1304c6b8c7b3b5a1687b7260933",
+      "daemon_sha256": "d204fd71e196bff85351bac23d3ff1930ad8220b3108217bbd7db45c43e38e15",
+      "kernel_egress_block": true,
+      "socket_observations": 177,
+      "all_observed_sockets_loopback": true,
+      "disallowed_socket_observations": 0,
+      "webkit_xpc_processes": [
+        {
+          "pid": 41979,
+          "bundle_id": "com.apple.WebKit.Networking",
+          "launchservices_name": "SAGE Networking"
+        },
+        {
+          "pid": 41976,
+          "bundle_id": "com.apple.WebKit.GPU",
+          "launchservices_name": "SAGE Graphics and Media"
+        },
+        {
+          "pid": 41977,
+          "bundle_id": "com.apple.WebKit.WebContent",
+          "launchservices_name": "SAGE Web Content"
+        }
+      ],
+      "webkit_socket_observations": 0,
+      "result": "passed",
+      "diagnostics": "/private/tmp/sage-native-shell-macos-offline.Z0CR25/diagnostics"
+    },
+    {
+      "architecture": "arm64",
+      "mode": "complete offline pack with managed Ollama and llama-server",
+      "app_version": "11.26.3",
+      "daemon_source_commit": "70965293",
+      "shell_sha256": "cb812f7c109ecd03a4a0a637ec8b6ea44e3dbefee64e87aecb4ccdc340f780c9",
+      "daemon_sha256": "832dfd2c8f7e25e0d0bd663ab91ac75c9626fa770ca0bd81b9fea54c6fcee0c8",
+      "kernel_egress_block": true,
+      "socket_observations": 977,
+      "all_observed_sockets_loopback": true,
+      "disallowed_socket_observations": 0,
+      "webkit_xpc_processes": [
+        {
+          "pid": 43930,
+          "bundle_id": "com.apple.WebKit.Networking",
+          "launchservices_name": "SAGE Networking"
+        },
+        {
+          "pid": 43927,
+          "bundle_id": "com.apple.WebKit.GPU",
+          "launchservices_name": "SAGE Graphics and Media"
+        },
+        {
+          "pid": 43928,
+          "bundle_id": "com.apple.WebKit.WebContent",
+          "launchservices_name": "SAGE Web Content"
+        }
+      ],
+      "webkit_socket_observations": 0,
+      "result": "passed",
+      "diagnostics": "/private/tmp/sage-native-shell-macos-offline.TuG0Qj/diagnostics"
+    }
+  ],
+  "webkit_socket_sampler_visibility_check": {
+    "test": "go test ./web -tags=webkit -run '^TestExplorerMacWebKit$' -count=1",
+    "result": "passed",
+    "observed_process": "com.apple.WebKit.Networking pid 37030",
+    "observed_sockets": "multiple established TCP 127.0.0.1:<ephemeral> -> 127.0.0.1:54945 connections",
+    "interpretation": "lsof observes live WebKit Networking internet sockets during active WKWebView traffic. In these offline smoke runs, the embedded page was idle after startup and no WebKit socket was open at a 200ms sample instant."
+  }
+}
