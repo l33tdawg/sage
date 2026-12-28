@@ -773,8 +773,8 @@ fn current_token_owner_sid() -> Result<String, String> {
         while *wide.add(len) != 0 {
             len += 1;
         }
-        let sid = String::from_utf16(slice::from_raw_parts(wide, len))
-            .map_err(|error| error.to_string());
+        let sid =
+            String::from_utf16(slice::from_raw_parts(wide, len)).map_err(|error| error.to_string());
         LocalFree(wide.cast());
         CloseHandle(token);
         sid
@@ -885,8 +885,8 @@ pub(crate) fn current_user_sid() -> Result<String, String> {
         while *wide.add(len) != 0 {
             len += 1;
         }
-        let sid = String::from_utf16(slice::from_raw_parts(wide, len))
-            .map_err(|error| error.to_string());
+        let sid =
+            String::from_utf16(slice::from_raw_parts(wide, len)).map_err(|error| error.to_string());
         LocalFree(wide.cast());
         CloseHandle(token);
         sid
@@ -1317,8 +1317,10 @@ mod tests {
     #[test]
     fn windows_pipe_rejects_mismatched_owner_sid() {
         let (name, server) = stalled_pipe_server(&[]);
-        let error = WindowsPipe::connect(&name, "S-1-5-21-0-0-0-9999", Duration::from_secs(1))
-            .expect_err("foreign owner SID must be rejected");
+        let Err(error) = WindowsPipe::connect(&name, "S-1-5-21-0-0-0-9999", Duration::from_secs(1))
+        else {
+            panic!("foreign owner SID must be rejected");
+        };
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         server.join().expect("stalled server exits");
     }

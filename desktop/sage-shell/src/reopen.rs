@@ -414,7 +414,8 @@ mod imp {
                 return;
             }
 
-            let root = std::env::temp_dir().join(format!("sage-reopen-alias-{}", std::process::id()));
+            let root =
+                std::env::temp_dir().join(format!("sage-reopen-alias-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
 
@@ -487,7 +488,10 @@ mod imp {
     }
 
     fn pipe_name(sid: &str, sage_home: &Path) -> String {
-        format!(r"\\.\pipe\sage-shell-reopen-{}", profile_tag(sid, sage_home))
+        format!(
+            r"\\.\pipe\sage-shell-reopen-{}",
+            profile_tag(sid, sage_home)
+        )
     }
 
     fn mutex_name(sid: &str, sage_home: &Path) -> String {
