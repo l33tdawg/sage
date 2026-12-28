@@ -315,6 +315,17 @@ if BUILD_INFO=$(go version -m "${DAEMON_PATH}" 2>/dev/null); then
     echo "bundled daemon target mismatch: expected ${EXPECTED_GOOS}/${EXPECTED_GOARCH}, got ${BUILD_GOOS:-unknown}/${BUILD_GOARCH:-unknown}" >&2
     exit 1
   fi
+  # Go suppresses linker flags under -trimpath. Only accept the stager's
+  # explicit version marker for those builds. Never execute a Mac bundle.
+  if [ -z "${BUILD_VERSION}" ] && printf '%s\n' "${BUILD_INFO}" | awk '$1=="build" && $2=="-trimpath=true" { found=1 } END { exit !found }'; then
+    BUILD_VERSION=$(printf '%s\n' "${BUILD_INFO}" | awk '
+      $1 == "build" && $2 ~ /^-tags=sage_version_[A-Za-z0-9._]+$/ {
+        sub(/^-tags=sage_version_/, "", $2)
+        gsub(/_dash_/, "-", $2)
+        gsub(/_plus_/, "+", $2)
+        print $2
+      }')
+  fi
   if [ "${BUILD_VERSION}" != "${EXPECTED_VERSION}" ]; then
     echo "bundled daemon metadata version mismatch: expected ${EXPECTED_VERSION}, got ${BUILD_VERSION:-unknown}" >&2
     exit 1

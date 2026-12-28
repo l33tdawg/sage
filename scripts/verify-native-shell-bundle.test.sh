@@ -102,6 +102,20 @@ grep -F '"path": "macos/SAGE.app/Contents/MacOS/sage-shell"' "${EVIDENCE_PATH}" 
 grep -F '"package_path": "SAGE.app/Contents/Resources/binaries/sage-gui"' "${EVIDENCE_PATH}" >/dev/null
 grep -E '"sha256": "[0-9a-f]{64}"' "${EVIDENCE_PATH}" >/dev/null
 
+# Trimmed Go builds omit -ldflags from go version -m. A matching explicit
+# marker is required; the app's Info.plist is not proof of the daemon version.
+build_trimmed() {
+  env CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath \
+    -tags "$1" -ldflags "-X main.version=$2" -o "${DAEMON_PATH}" "${FIXTURE_ROOT}/fixture.go"
+  python3 "${PATCH_MINOS}" "${DAEMON_PATH}" 26.0
+}
+build_trimmed sage_version_12.0.0_dash_rc.1 12.0.0-rc.1
+verify aarch64
+build_trimmed sage_version_12.0.0_dash_rc.10 12.0.0-rc.10
+reject 'daemon metadata version mismatch'
+build_trimmed unrelated 12.0.0-rc.1
+reject 'daemon metadata version mismatch'
+
 # A real prerelease containing "t" catches the BSD sed bracket-expression
 # difference on macOS. Verify the full version, not just its prefix.
 sed 's/12\.0\.0-rc\.1/12.0.0-beta.1/' "${CONFIG}" > "${CONFIG}.beta"

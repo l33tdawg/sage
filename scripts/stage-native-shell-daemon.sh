@@ -70,6 +70,12 @@ if [ "${OUTPUT_DIR}" != "${REPO_ROOT}/desktop/sage-shell/binaries" ]; then
   exit 2
 fi
 
+# -trimpath omits -ldflags from Go build info. Keep a non-executable
+# version marker for package inspection, derived from the same validated
+# value as main.version. SemVer cannot contain underscores.
+VERSION_TAG=sage_version_${VERSION//-/_dash_}
+VERSION_TAG=${VERSION_TAG//+/_plus_}
+
 TEMP_GOCACHE=
 if [ -z "${GOCACHE:-}" ]; then
   TEMP_GOCACHE=$(mktemp -d "${TMPDIR:-/tmp}/sage-native-shell-gocache.XXXXXX")
@@ -84,13 +90,13 @@ if [[ "${VERSION_CORE}" == 12.* && "${GO_OS}" == darwin ]]; then
     MACOSX_DEPLOYMENT_TARGET=26.0 \
     CGO_CFLAGS=-mmacosx-version-min=26.0 \
     CGO_LDFLAGS=-mmacosx-version-min=26.0 \
-    GOCACHE="${GOCACHE}" go build -trimpath \
+    GOCACHE="${GOCACHE}" go build -trimpath -tags "${VERSION_TAG}" \
     -ldflags "-s -w -linkmode=external -extldflags=-mmacosx-version-min=26.0 -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
     -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
     ./cmd/sage-gui
 else
   env CGO_ENABLED=0 GOOS="${GO_OS}" GOARCH="${GO_ARCH}" \
-    GOCACHE="${GOCACHE}" go build -trimpath \
+    GOCACHE="${GOCACHE}" go build -trimpath -tags "${VERSION_TAG}" \
     -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${BUILD_DATE}" \
     -o "${OUTPUT_DIR}/${DAEMON_NAME}" \
     ./cmd/sage-gui
