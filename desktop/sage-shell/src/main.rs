@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod control;
-#[cfg(target_os = "macos")]
 mod reopen;
 
 use std::collections::VecDeque;
@@ -113,8 +112,13 @@ fn allows_existing_attachment_exit_code(code: Option<i32>) -> bool {
     code == Some(DAEMON_ALREADY_RUNNING_EXIT_CODE)
 }
 
-#[cfg(target_os = "macos")]
-fn early_macos_sage_home() -> PathBuf {
+fn early_sage_home() -> PathBuf {
+    #[cfg(windows)]
+    let user_home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(not(windows))]
     let user_home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -132,10 +136,8 @@ fn early_macos_sage_home() -> PathBuf {
 
 fn main() {
     let initial_route = route_from_args(std::env::args());
-    #[cfg(target_os = "macos")]
-    let macos_home = early_macos_sage_home();
-    #[cfg(target_os = "macos")]
-    if reopen::try_handoff(&macos_home, initial_route.as_deref()) {
+    let home = early_sage_home();
+    if reopen::try_handoff(&home, initial_route.as_deref()) {
         return;
     }
 
@@ -144,50 +146,34 @@ fn main() {
         enqueue_route(&session, route);
     }
 
-    let builder = tauri::Builder::default();
-    #[cfg(not(target_os = "macos"))]
-    let builder = {
-        let single_session = Arc::clone(&session);
-        builder.plugin(tauri_plugin_single_instance::init(
-            move |app, args, _cwd| {
-                if let Some(route) = route_from_args(args) {
-                    enqueue_route(&single_session, route);
-                }
-                focus_main_window(app);
-            },
-        ))
-    };
-    builder
+    tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .setup({
             let session = Arc::clone(&session);
             move |app| {
-                #[cfg(target_os = "macos")]
-                {
-                    let reopen_session = Arc::clone(&session);
-                    let reopen_handle = app.handle().clone();
-                    match reopen::acquire_and_listen(&macos_home, move |route| {
-                        if let Some(route) = route.filter(|r| valid_route(r)) {
-                            enqueue_route(&reopen_session, route);
-                        }
-                        focus_main_window(&reopen_handle);
-                    }) {
-                        Ok(Some(guard)) => {
-                            app.manage(guard);
-                        }
-                        Ok(None) => {
-                            let _ = reopen::try_handoff(
-                                &macos_home,
-                                route_from_args(std::env::args()).as_deref(),
-                            );
-                            app.handle().exit(0);
-                            return Ok(());
-                        }
-                        Err(error) => {
-                            eprintln!(
-                                "SAGE shell: private single-instance listener unavailable: {error}"
-                            );
-                        }
+                let reopen_session = Arc::clone(&session);
+                let reopen_handle = app.handle().clone();
+                match reopen::acquire_and_listen(&home, move |route| {
+                    if let Some(route) = route.filter(|r| valid_route(r)) {
+                        enqueue_route(&reopen_session, route);
+                    }
+                    focus_main_window(&reopen_handle);
+                }) {
+                    Ok(Some(guard)) => {
+                        app.manage(guard);
+                    }
+                    Ok(None) => {
+                        let _ = reopen::try_handoff(
+                            &home,
+                            route_from_args(std::env::args()).as_deref(),
+                        );
+                        app.handle().exit(0);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "SAGE shell: private single-instance listener unavailable: {error}"
+                        );
                     }
                 }
                 // SSCP negotiation and daemon launch are control-plane work. Keep
