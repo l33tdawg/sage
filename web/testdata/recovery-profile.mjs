@@ -133,10 +133,20 @@ function observe(startingMarker) {
       } else if (first && !closed && visible('[aria-label="Close setup"]')) {
         closed = true;
         document.querySelector('[aria-label="Close setup"]').click();
-      } else if (first && !switched && visible('[aria-label="Memory explorer"]')) {
+      } else if (
+        first &&
+        !switched &&
+        document.querySelector(".mri-wrap") &&
+        visible('[aria-label="Memory explorer"]')
+      ) {
         switched = true;
         document.querySelector('[aria-label="Memory explorer"]').click();
-      } else if (first && !switched && visible(".mx-menu")) {
+      } else if (
+        first &&
+        !switched &&
+        document.querySelector(".mri-wrap") &&
+        visible(".mx-menu")
+      ) {
         document.querySelector(".mx-menu").click();
       } else if (
         location.hash === "#/explore" &&
