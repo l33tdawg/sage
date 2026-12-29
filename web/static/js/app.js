@@ -117,7 +117,7 @@ const html = window.html;
 // `go build` dev binary where main.version is "dev"). Keep in sync with the
 // release being built; stamped release builds override this via the live
 // /health read below.
-const SAGE_VERSION = 'v12.0.0-rc.2';
+const SAGE_VERSION = 'v12.0.0-rc.3';
 
 // Promise-based, themed replacement for the browser's blocking confirmation API.
 // Requests are immutable and serialized so independent actions cannot replace
@@ -7004,16 +7004,20 @@ function RerankerControl() {
                         <button ref=${setupRef} class="btn btn-primary" disabled=${busy} onClick=${() => setShowSetup(true)}>Set up for me (recommended)</button>
                         <span style="font-size:11px;color:var(--text-muted);">SAGE guides the one-time install, downloads the model, and runs it locally.</span>
                     </div>
-                    <div style="font-size:11px;color:var(--text-muted);">Or point at your own TEI-compatible server:</div>
                 ` : ''}
-                <input style=${inputStyle} placeholder="Reranker URL (e.g. http://localhost:8081)" value=${url} onInput=${e => { dirty.current = true; setUrl(e.target.value); }} />
-                <input style=${inputStyle} placeholder="Model (default BAAI/bge-reranker-v2-m3)" value=${model} onInput=${e => { dirty.current = true; setModel(e.target.value); }} />
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                    <button class="btn" disabled=${busy} onClick=${test}>Test connection</button>
-                    <button class="btn" disabled=${busy} onClick=${() => save(true)}>Save & enable</button>
-                    ${testResult ? html`<span style="font-size:12px;color:${testResult.ok ? 'var(--accent)' : 'var(--danger)'};">${testResult.ok ? 'Reachable' : ('Failed: ' + String(testResult.error || '').slice(0, 100))}</span>` : ''}
-                    ${msg ? html`<span style="font-size:12px;color:var(--text-muted);">${msg}</span>` : ''}
-                </div>
+                <details class="reranker-manual-config" open=${Boolean(cfg.enabled || url.trim() || unknown)}>
+                    <summary>Manual TEI server configuration</summary>
+                    <div style="margin-top:8px;display:flex;flex-direction:column;gap:8px;">
+                        <input style=${inputStyle} placeholder="Reranker URL (e.g. http://localhost:8081)" value=${url} onInput=${e => { dirty.current = true; setUrl(e.target.value); }} />
+                        <input style=${inputStyle} placeholder="Model (default BAAI/bge-reranker-v2-m3)" value=${model} onInput=${e => { dirty.current = true; setModel(e.target.value); }} />
+                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                            <button class="btn" disabled=${busy} onClick=${test}>Test connection</button>
+                            <button class="btn" disabled=${busy} onClick=${() => save(true)}>Save & enable</button>
+                            ${testResult ? html`<span style="font-size:12px;color:${testResult.ok ? 'var(--accent)' : 'var(--danger)'};">${testResult.ok ? 'Reachable' : ('Failed: ' + String(testResult.error || '').slice(0, 100))}</span>` : ''}
+                            ${msg ? html`<span style="font-size:12px;color:var(--text-muted);">${msg}</span>` : ''}
+                        </div>
+                    </div>
+                </details>
                 ${detected && !cfg.enabled ? html`
                     <div style="font-size:12px;color:var(--accent);">Found a reranker running at ${detected} - the URL was filled in for you. Click Save & enable to start using it (the connection is verified on save).</div>
                 ` : ''}
@@ -8114,9 +8118,7 @@ function SettingsPage({ onRunSetup, requestedTab }) {
 
             ${settingsTab === 'updates' && html`
                 <div class="settings-tab-content">
-                    <div class="settings-section">
-                        ${html`<${SoftwareUpdate} />`}
-                    </div>
+                    ${html`<${SoftwareUpdate} />`}
                     <div class="settings-section" style="margin-top:16px">
                         <h2>About</h2>
                         <div class="settings-row"><span class="label">Full Name</span><span class="value">(Sovereign) Agent Governed Experience</span></div>
@@ -8340,84 +8342,6 @@ function ImportPage({ sse }) {
                 <p class="import-subtitle">Bring your AI conversations into SAGE</p>
             </div>
 
-            <div class="provider-cards">
-                <div class="provider-card">
-                    <div class="provider-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-                            <circle cx="12" cy="12" r="10"/>
-                            <path d="M8 12l2-4h4l2 4-2 4h-4l-2-4z"/>
-                        </svg>
-                    </div>
-                    <h3>ChatGPT</h3>
-                    <p>Export from <strong>Settings</strong> > <strong>Data Controls</strong> > <strong>Export Data</strong>. Upload the ZIP.</p>
-                    <span class="provider-file-type">.zip</span>
-                </div>
-                <div class="provider-card">
-                    <div class="provider-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-                            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-                            <path d="M2 17l10 5 10-5"/>
-                            <path d="M2 12l10 5 10-5"/>
-                        </svg>
-                    </div>
-                    <h3>Claude.ai</h3>
-                    <p>Export from <strong>Settings</strong> > <strong>Privacy</strong> > <strong>Export Data</strong>. Upload the JSON.</p>
-                    <span class="provider-file-type">.json</span>
-                </div>
-                <div class="provider-card">
-                    <div class="provider-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-                            <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
-                        </svg>
-                    </div>
-                    <h3>Gemini</h3>
-                    <p>Export from <strong>Google Takeout</strong> > <strong>My Activity</strong> > <strong>Gemini Apps</strong>. Upload the JSON.</p>
-                    <span class="provider-file-type">.json</span>
-                </div>
-                <div class="provider-card">
-                    <div class="provider-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-                            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-                        </svg>
-                    </div>
-                    <h3>Grok</h3>
-                    <p>Export from <strong>accounts.x.ai/data</strong>. Upload the <strong>prod-grok-backend.json</strong> file.</p>
-                    <span class="provider-file-type">.json</span>
-                </div>
-                <div class="provider-card">
-                    <div class="provider-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-                            <path d="M4 4h16v16H4z"/>
-                            <path d="M8 8h8M8 12h6M8 16h4"/>
-                        </svg>
-                    </div>
-                    <h3>Claude Code</h3>
-                    <p>Upload session <strong>.jsonl</strong> files from <strong>~/.claude/projects/</strong> or <strong>MEMORY.md</strong> files.</p>
-                    <span class="provider-file-type">.jsonl .md .txt</span>
-                </div>
-                <div class="provider-card">
-                    <div class="provider-icon">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-                            <circle cx="12" cy="12" r="10"/>
-                            <path d="M12 6v6l4 2"/>
-                        </svg>
-                    </div>
-                    <h3>Any AI / API</h3>
-                    <p>Works with <strong>OpenAI API</strong>, <strong>Mistral</strong>, <strong>DeepSeek</strong>, browser extensions, and any <strong>role/content</strong> JSON format.</p>
-                    <span class="provider-file-type">.json .jsonl</span>
-                </div>
-                <div class="provider-card" style="border-color: rgba(6,182,212,0.4)">
-                    <div class="provider-icon" style="color: var(--accent)">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32">
-                            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
-                        </svg>
-                    </div>
-                    <h3>SAGE Backup</h3>
-                    <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Only memories owned by the SAGE that made the backup become new records here. Synchronized copies stay in the file. To receive them again, set up sync with their owner. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored. Keep full backups and local Secrets out of Import.</p>
-                    <span class="provider-file-type">.jsonl</span>
-                </div>
-            </div>
-
             <div class="drop-zone ${dragging ? 'drop-zone-active' : ''} ${selectedFile ? 'drop-zone-has-file' : ''} ${(importing || previewing) ? 'drop-zone-disabled' : ''}"
                  onDragOver=${handleDragOver} onDragLeave=${handleDragLeave} onDrop=${handleDrop}
                  onClick=${e => {
@@ -8461,6 +8385,87 @@ function ImportPage({ sse }) {
                     </button>
                 </div>
             `}
+
+            <details class="import-guides-disclosure">
+                <summary>Where to find your export (ChatGPT, Claude, Gemini, Grok, SAGE backup)</summary>
+                <div class="provider-cards">
+                    <div class="provider-card">
+                        <div class="provider-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="24" height="24">
+                                <circle cx="12" cy="12" r="10"/>
+                                <path d="M8 12l2-4h4l2 4-2 4h-4l-2-4z"/>
+                            </svg>
+                        </div>
+                        <h3>ChatGPT</h3>
+                        <p>Export from <strong>Settings</strong> > <strong>Data Controls</strong> > <strong>Export Data</strong>. Upload the ZIP.</p>
+                        <span class="provider-file-type">.zip</span>
+                    </div>
+                    <div class="provider-card">
+                        <div class="provider-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="24" height="24">
+                                <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                                <path d="M2 17l10 5 10-5"/>
+                                <path d="M2 12l10 5 10-5"/>
+                            </svg>
+                        </div>
+                        <h3>Claude.ai</h3>
+                        <p>Export from <strong>Settings</strong> > <strong>Privacy</strong> > <strong>Export Data</strong>. Upload the JSON.</p>
+                        <span class="provider-file-type">.json</span>
+                    </div>
+                    <div class="provider-card">
+                        <div class="provider-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="24" height="24">
+                                <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/>
+                            </svg>
+                        </div>
+                        <h3>Gemini</h3>
+                        <p>Export from <strong>Google Takeout</strong> > <strong>My Activity</strong> > <strong>Gemini Apps</strong>. Upload the JSON.</p>
+                        <span class="provider-file-type">.json</span>
+                    </div>
+                    <div class="provider-card">
+                        <div class="provider-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="24" height="24">
+                                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+                            </svg>
+                        </div>
+                        <h3>Grok</h3>
+                        <p>Export from <strong>accounts.x.ai/data</strong>. Upload the <strong>prod-grok-backend.json</strong> file.</p>
+                        <span class="provider-file-type">.json</span>
+                    </div>
+                    <div class="provider-card">
+                        <div class="provider-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="24" height="24">
+                                <path d="M4 4h16v16H4z"/>
+                                <path d="M8 8h8M8 12h6M8 16h4"/>
+                            </svg>
+                        </div>
+                        <h3>Claude Code</h3>
+                        <p>Upload session <strong>.jsonl</strong> files from <strong>~/.claude/projects/</strong> or <strong>MEMORY.md</strong> files.</p>
+                        <span class="provider-file-type">.jsonl .md .txt</span>
+                    </div>
+                    <div class="provider-card">
+                        <div class="provider-icon">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="24" height="24">
+                                <circle cx="12" cy="12" r="10"/>
+                                <path d="M12 6v6l4 2"/>
+                            </svg>
+                        </div>
+                        <h3>Any AI / API</h3>
+                        <p>Works with <strong>OpenAI API</strong>, <strong>Mistral</strong>, <strong>DeepSeek</strong>, browser extensions, and any <strong>role/content</strong> JSON format.</p>
+                        <span class="provider-file-type">.json .jsonl</span>
+                    </div>
+                    <div class="provider-card">
+                        <div class="provider-icon" style="color: var(--primary)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="24" height="24">
+                                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+                            </svg>
+                        </div>
+                        <h3>SAGE Backup</h3>
+                        <p><strong>Recreate memories on this SAGE.</strong> Upload a <strong>.jsonl</strong> memory backup from Settings → Maintenance. Only memories owned by the SAGE that made the backup become new records here. Synchronized copies stay in the file. To receive them again, set up sync with their owner. Tasks become observations without assignments or handoffs. Memories you chose to forget are not restored. Trusted connections, sharing groups, access rules, credentials, settings, and chain history are not restored. Keep full backups and local Secrets out of Import.</p>
+                        <span class="provider-file-type">.jsonl</span>
+                    </div>
+                </div>
+            </details>
 
             ${preview && !importing && !result && html`
                 <div ref=${reviewCard} class="import-preview-card fade-in" tabIndex="-1" role="region" aria-label="Review import">
@@ -17281,10 +17286,25 @@ function StartupStatus({ failed, retry, locking = false }) {
     </main>`;
 }
 
+function pageFromHash(requestedHash) {
+    const hash = (String(requestedHash || '').slice(1) || '/').split('?')[0];
+    if (hash === '/overview') return 'overview';
+    if (hash === '/brain') return 'brain';
+    if (hash === '/explore' || hash === '/' || hash === '') return 'explore';
+    if (hash === '/search') return 'search';
+    if (hash === '/tasks' || hash === '/pipeline') return 'tasks';
+    if (hash === '/settings') return 'settings';
+    if (hash === '/import') return 'import';
+    if (hash === '/network') return 'network';
+    if (hash === '/access') return 'access';
+    if (hash === '/federation') return 'federation';
+    return 'explore';
+}
+
 function App() {
     const [authState, setAuthState] = useState('loading'); // loading | error | login | ready
     const [isEncrypted, setIsEncrypted] = useState(false);
-    const [page, setPage] = useState('brain');
+    const [page, setPage] = useState(() => pageFromHash(window.location.hash));
     const menuRef = useRef(null);
     const [compact, setCompact] = useState(() => matchMedia('(max-width: 1149px)').matches);
     useEffect(() => {
@@ -17294,7 +17314,7 @@ function App() {
         sync();
         return () => query.removeEventListener('change', sync);
     }, []);
-    const compactMenu = compact && page === 'explore';
+    const compactMenu = compact;
     const [explorerPanel, showPanel] = useState(null);
     useEffect(() => { if (page !== 'explore' || authState !== 'ready') showPanel(null); }, [page, authState]);
     const [hashRouteRevision, setHashRouteRevision] = useState(0);
@@ -17307,16 +17327,16 @@ function App() {
     // active editors and returning dialog openers during those transitions.
     const previousSurface = useRef(null);
     const surface = authState !== 'ready' || showOnboarding === null ? null
-        : showHelp || showOnboarding ? 'overlay' : compactMenu ? 'compact' : page;
+        : showHelp || showOnboarding ? 'overlay' : (compactMenu ? 'compact:' + page : page);
     useLayoutEffect(() => {
         const previous = previousSurface.current;
         previousSurface.current = surface;
         if (!previous || !surface || surface === 'overlay' ||
             document.querySelector('dialog[open], [aria-modal="true"]')) return;
         const active = document.activeElement;
-        // The compact Explorer hides the Try v12 button on narrow screens.
-        // Move focus before the browser drops it on the document body.
-        const enteringMenu = surface === 'compact' && active?.matches('.top-bar .mx-switch, .top-bar h1');
+        // Moving into compact navigation hides the full sidebar; move focus
+        // before the browser drops it on the document body.
+        const enteringMenu = surface.startsWith('compact:') && active?.matches('.mx-sidebar .sidebar-btn, .top-bar h1');
         if (active !== document.body && !enteringMenu && (previous === 'overlay' || !active?.matches('.sidebar-btn'))) return;
         // Focusing a sidebar icon here would pin its tooltip over the new page.
         const target = document.querySelector('.top-bar .mx-menu, .top-bar h1');
@@ -17363,6 +17383,7 @@ function App() {
         try { return localStorage.getItem('sage-tooltips') !== '0'; } catch (e) { return true; }
     });
     const sseRef = useRef(null);
+    const [sseClient, setSseClient] = useState(null);
     const hashNavigatorRef = useRef(null);
     const [unsavedPreferences, setUnsavedPreferences] = useState([]);
     function savePreference(key, value) {
@@ -17580,6 +17601,7 @@ function App() {
         const sse = new SSEClient();
         sse.connect();
         sseRef.current = sse;
+        setSseClient(sse);
         sse.on('connection', (data) => setSseConnected(data.connected));
 
         // Hash routing. Every same-document entry gets a stable position so a
@@ -17588,7 +17610,8 @@ function App() {
         function applyHash(requestedHash) {
             const hash = (requestedHash.slice(1) || '/').split('?')[0]; // strip ?query (e.g. /search?agent=…) for page matching
             if (hash === '/overview') setPage('overview');
-            else if (hash === '/explore') setPage('explore');
+            else if (hash === '/brain') setPage('brain');
+            else if (hash === '/explore' || hash === '/' || hash === '') setPage('explore');
             else if (hash === '/search') { setPage('search'); setHashRouteRevision(current => current + 1); }
             else if (hash === '/tasks') setPage('tasks');
             else if (hash === '/settings') setPage('settings');
@@ -17600,7 +17623,7 @@ function App() {
             }
             else if (hash === '/pipeline') setPage('tasks'); // legacy deep-link: the message bus lives in Tasks > Messages now
             else if (hash === '/federation') setPage('federation');
-            else setPage('brain');
+            else setPage('explore');
         }
         const navigator = createAccessControlHistoryNavigator({
             getHash: () => window.location.hash || '#/',
@@ -17624,6 +17647,7 @@ function App() {
 
         return () => {
             sse.disconnect();
+            setSseClient(null);
             window.removeEventListener('hashchange', onHash);
             window.removeEventListener('popstate', onPop);
             if (hashNavigatorRef.current === navigator) hashNavigatorRef.current = null;
@@ -17659,7 +17683,7 @@ function App() {
     }
 
     function navigate(p) {
-        const requestedHash = p === 'brain' ? '#/' : '#/' + p;
+        const requestedHash = '#/' + p;
         if (hashNavigatorRef.current) {
             hashNavigatorRef.current.navigate(requestedHash);
         } else {
@@ -17672,37 +17696,34 @@ function App() {
         navigate('settings');
     }
 
-    // Keep a stable wrapper around both navigation layouts. A dialog that
-    // locks the sidebar must keep it locked across viewport changes.
+    // Persistent v12 macOS source-list sidebar across every screen so navigating
+    // to any section keeps the unified v12 shell instead of snapping to v11.
     const navigation = html`
-        <nav aria-label="Dashboard" class=${page === 'explore' ? 'sidebar mx-sidebar' : 'sidebar'}>
-            <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
-            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" onClick=${e => {
-                    if (page !== 'explore') return navigate('overview');
-                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
-                    showPanel('readings');
-                }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
-                data-tooltip-title=${page === 'explore' ? 'Node health' : 'Overview'} data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
-                ${icons.overview}
-            </button>
-            ${page === 'explore' && html`<span class="sidebar-btn active" aria-current="page" data-tooltip-title="Memory explorer">
+        <nav aria-label="Dashboard" class="sidebar mx-sidebar">
+            <div class="sidebar-logo-row">
+                <div class="sidebar-logo" data-tooltip-title="SAGE" data-tooltip="Your sovereign, consensus-governed memory node." data-tooltip-placement="right">S</div>
+                <span class="sidebar-brand">SAGE</span>
+            </div>
+            <div class="sidebar-section-label">Workspace</div>
+            <button class="sidebar-btn ${page === 'explore' ? 'active' : ''}" aria-current=${page === 'explore' ? 'page' : undefined} onClick=${() => navigate('explore')} title="Memory explorer" aria-label="Memory explorer"
+                data-tooltip-title="Memory explorer" data-tooltip="Browse, inspect, and trace committed memories with map and timeline views." data-tooltip-placement="right">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
                     <circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 11l6-4M9 13l6 4"/>
                 </svg>
-            </span>`}
-            <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
-                data-tooltip-title="CEREBRUM" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
+            </button>
+            <button class="sidebar-btn ${page === 'brain' ? 'active' : ''}" aria-current=${page === 'brain' ? 'page' : undefined} onClick=${() => navigate('brain')} title="Cerebrum - your brain home" aria-label="Cerebrum - your brain home"
+                data-tooltip-title="3D Brain" data-tooltip="Explore your memories as a living 3D brain. Select a memory to inspect its content and relationships." data-tooltip-placement="right">
                 ${icons.brain}
             </button>
-            <button class="sidebar-btn ${page === 'search' ? 'active' : ''}" onClick=${() => navigate('search')} title="Search - find memories" aria-label="Search - find memories"
+            <button class="sidebar-btn ${page === 'search' ? 'active' : ''}" aria-current=${page === 'search' ? 'page' : undefined} onClick=${() => navigate('search')} title="Search - find memories" aria-label="Search - find memories"
                 data-tooltip-title="Search" data-tooltip="Find, filter, inspect, tag, transfer, or forget memories across the whole node." data-tooltip-placement="right">
                 ${icons.search}
             </button>
-            <button class="sidebar-btn ${page === 'tasks' ? 'active' : ''}" onClick=${() => navigate('tasks')} title="Tasks - task board + agent messages" aria-label="Tasks - task board + agent messages"
+            <button class="sidebar-btn ${page === 'tasks' ? 'active' : ''}" aria-current=${page === 'tasks' ? 'page' : undefined} onClick=${() => navigate('tasks')} title="Tasks - task board + agent messages" aria-label="Tasks - task board + agent messages"
                 data-tooltip-title="Tasks & messages" data-tooltip="Track work through the task board and send or monitor local agent-to-agent pipeline messages." data-tooltip-placement="right">
                 ${icons.tasks}
             </button>
-            <button class="sidebar-btn ${page === 'import' ? 'active' : ''}" onClick=${e => {
+            <button class="sidebar-btn ${page === 'import' ? 'active' : ''}" aria-current=${page === 'import' ? 'page' : undefined} onClick=${e => {
                     if (page !== 'explore') return navigate('import');
                     if (!compactMenu) e.currentTarget.focus({preventScroll:true});
                     showPanel('import');
@@ -17710,19 +17731,29 @@ function App() {
                 data-tooltip-title="Import" data-tooltip="Bring in ChatGPT, Claude, Gemini, JSONL backups, and other conversation exports as structured memories." data-tooltip-placement="right">
                 ${icons.import}
             </button>
-            <button class="sidebar-btn ${page === 'network' ? 'active' : ''}" onClick=${() => navigate('network')} title="Agents - your agents, RBAC and validator quorum" aria-label="Agents - your agents, RBAC and validator quorum"
+            <div class="sidebar-section-label">Network</div>
+            <button class="sidebar-btn ${page === 'network' ? 'active' : ''}" aria-current=${page === 'network' ? 'page' : undefined} onClick=${() => navigate('network')} title="Agents - your agents, RBAC and validator quorum" aria-label="Agents - your agents, RBAC and validator quorum"
                 data-tooltip-title="Agents" data-tooltip="Manage the AI identities on this node: roles, domain permissions, keys, activity, and validator participation." data-tooltip-placement="right">
                 ${icons.network}
             </button>
-            <button class="sidebar-btn ${page === 'access' ? 'active' : ''}" onClick=${() => navigate('access')} title="Access Controls - agent permissions" aria-label="Access Controls - agent permissions"
+            <button class="sidebar-btn ${page === 'access' ? 'active' : ''}" aria-current=${page === 'access' ? 'page' : undefined} onClick=${() => navigate('access')} title="Access Controls - agent permissions" aria-label="Access Controls - agent permissions"
                 data-tooltip-title="Access Controls" data-tooltip="Review and change each local agent's domain permissions, clearance, and visibility." data-tooltip-placement="right">
                 ${icons.access}
             </button>
-            <button class="sidebar-btn ${page === 'federation' ? 'active' : ''}" onClick=${() => navigate('federation')} title="Federation - connect your whole node to another SAGE" aria-label="Federation - connect your whole node to another SAGE"
+            <button class="sidebar-btn ${page === 'federation' ? 'active' : ''}" aria-current=${page === 'federation' ? 'page' : undefined} onClick=${() => navigate('federation')} title="Federation - connect your whole node to another SAGE" aria-label="Federation - connect your whole node to another SAGE"
                 data-tooltip-title="Federation" data-tooltip="Connect this entire SAGE brain to another independent node with human-verified trust, scoped domains, and revocable access." data-tooltip-placement="right">
                 ${icons.federation}
             </button>
-            <button class="sidebar-btn ${page === 'settings' ? 'active' : ''}" onClick=${() => navigate('settings')} title="Settings - node configuration" aria-label="Settings - node configuration"
+            <div class="sidebar-section-label">System</div>
+            <button class="sidebar-btn ${page === 'overview' ? 'active' : ''}" aria-current=${page === 'overview' ? 'page' : undefined} onClick=${e => {
+                    if (page !== 'explore') return navigate('overview');
+                    if (!compactMenu) e.currentTarget.focus({preventScroll:true});
+                    showPanel('readings');
+                }} title=${page === 'explore' ? 'Node health' : 'Overview - node control board'} aria-label=${page === 'explore' ? 'Node health' : 'Overview - node control board'}
+                data-tooltip-title="Node health" data-tooltip="See node health, consensus progress, local agents, federation links, and the memory engine at a glance." data-tooltip-placement="right">
+                ${icons.overview}
+            </button>
+            <button class="sidebar-btn ${page === 'settings' ? 'active' : ''}" aria-current=${page === 'settings' ? 'page' : undefined} onClick=${() => navigate('settings')} title="Settings - node configuration" aria-label="Settings - node configuration"
                 data-tooltip-title="Settings" data-tooltip="Configure connections, semantic recall, encryption, maintenance, backups, updates, and accessibility preferences." data-tooltip-placement="right">
                 ${icons.settings}
             </button>
@@ -17770,13 +17801,6 @@ function App() {
                         }
                     }}>CEREBRUM <span class="sage-version" title="SAGE release">${sageVersion}</span> <span class="topbar-sep" aria-hidden="true">/</span> <span class="topbar-page">${PAGE_LABELS[page] || 'Your SAGE Brain'}</span></h1>
                 <div class="spacer"></div>
-                ${(page === 'brain' || page === 'explore') && html`<button class="mx-switch"
-                    onBlur=${event => {
-                        // CSS can hide Home before the browser fires resize.
-                        if (!event.relatedTarget && !event.currentTarget.getClientRects().length)
-                            event.currentTarget.parentElement?.querySelector('.mx-menu')?.focus({ preventScroll: true });
-                    }}
-                    onClick=${() => navigate(page === 'brain' ? 'explore' : 'brain')}>${page === 'brain' ? 'Try v12' : 'Home'}</button>`}
                 ${isEncrypted && html`
                     <button class="lock-btn" title="Lock CEREBRUM" aria-label="Lock CEREBRUM" onClick=${requestLock}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="16" height="16" aria-hidden="true" focusable="false">
@@ -17809,12 +17833,12 @@ function App() {
             `}
             <${UpdateBanner} onOpenUpdates=${openUpdateSettings} />
             <${HealthBar} paused=${showOnboarding !== false || showHelp} />
-            <${ChainActivityLog} sse=${sseRef.current} />
+            ${page !== 'explore' && html`<${ChainActivityLog} sse=${sseRef.current} />`}
 
             ${page === 'overview' && html`<${OverviewPage} sse=${sseRef.current} />`}
-            ${page === 'explore' && html`
+            ${page === 'explore' && sseClient && html`
                 <${ExplorerLockContext.Provider} value=${isEncrypted ? requestLock : null}>
-                    <${ExplorerPage} checkRoster=${height => showPanel({ rosterHeight: height })} panelOpen=${!!explorerPanel} sse=${sseRef.current} />
+                    <${ExplorerPage} checkRoster=${height => showPanel({ rosterHeight: height })} panelOpen=${!!explorerPanel} sse=${sseClient} />
                 </${ExplorerLockContext.Provider}>
                 ${explorerPanel === 'import' && html`<${ImportReview} sse=${sseRef.current} close=${()=>showPanel(null)} legacy=${()=>navigate('import')} />`}
                 ${(explorerPanel === 'readings' || explorerPanel?.rosterHeight) && html`<${NodeHealth} targetHeight=${explorerPanel.rosterHeight} sse=${sseRef.current} close=${()=>showPanel(null)}

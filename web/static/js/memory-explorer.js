@@ -2,7 +2,7 @@ import { ExplorerActivity } from "./explorer-activity.js?v=1";
 import { useHistoricalRepair } from "./historical-repair.js?v=1";
 import { Activity, hourOf } from "./memory-activity.js?v=1";
 import { Connections } from "./memory-connections.js?v=9";
-import { byline, filingLabel, linksFrom, ThreadRail, ThreadPath, useThreadNames, when } from "./memory-thread.js?v=2";
+import { byline, compactFilingLabel, filingLabel, linksFrom, shortAuthorID, ThreadRail, ThreadPath, useThreadNames, when } from "./memory-thread.js?v=2";
 import { DomainBrowser, domainIndex } from "./memory-domains.js?v=4";
 import { ExplorerTour } from "./memory-tour.js?v=4";
 import { Evidence } from "./memory-evidence.js?v=1";
@@ -257,8 +257,18 @@ function Inspector({
       Change the filters or move forward in time.
     </aside>`;
   const links = n.links.filter((l) => scope.has(l.id));
+  const [copiedField, setCopiedField] = useState("");
+  function copyValue(field, value) {
+    if (!value) return;
+    navigator.clipboard?.writeText(value).then(() => {
+      setCopiedField(field);
+      setTimeout(() => setCopiedField(cur => cur === field ? "" : cur), 1600);
+    }).catch(() => {});
+  }
+  const authorLabel = byline(n, names);
+  const authorIsRawID = !n.agent_label && authorLabel === n.agent;
   return html`<aside aria-label="Memory details" tabindex="-1" ref=${inspector}>
-    <div class="mx-row">
+    <div class="mx-row mx-inspector-head">
       <h2>Memory details</h2>
       <small class="mx-committed">Committed</small>
     </div>
@@ -275,11 +285,10 @@ function Inspector({
         Show in list
       </button>
     </div>
-    <p>
+    <p class="mx-inspector-meta">
       ${colors && swatch(n.domain)}${n.domain || "No domain"} ·
       ${n.memory_type || "Memory"}
     </p>
-    <small>Record excerpt</small>
     <blockquote>${n.content}</blockquote>
     ${start && html`<${ThreadPath}
       names=${names}
@@ -295,15 +304,23 @@ function Inspector({
     />`}
     <dl data-tour="author">
       <dt>Filed by</dt>
-      <dd>${byline(n, names)}${n.agent && byline(n, names) !== n.agent && html`<small>${n.agent}</small>`}</dd>
+      <dd class="mx-id-dd">
+        ${authorIsRawID
+          ? html`<span class="mx-id-chip" title=${n.agent}>${shortAuthorID(n.agent)}</span>`
+          : html`<span>${authorLabel}</span>${n.agent && authorLabel !== n.agent && html`<small class="mx-id-chip" title=${n.agent}>${n.agent}</small>`}`}
+        ${n.agent && html`<button type="button" class="mx-copy-btn" aria-label="Copy author ID" title="Copy full author ID" onClick=${() => copyValue("agent", n.agent)}>${copiedField === "agent" ? "Copied" : "Copy"}</button>`}
+      </dd>
       <dt>Created</dt>
       <dd>${when(n.time, utc)}</dd>
-      <dt>Reported confidence</dt>
+      <dt>Confidence</dt>
       <dd>${confidenceLabel(n)}</dd>
       <dt>Corroborations</dt>
       <dd>${backingLabel(n)}</dd>
       <dt>Memory ID</dt>
-      <dd>${n.id}</dd>
+      <dd class="mx-id-dd">
+        <span class="mx-id-chip" title=${n.id}>${n.id}</span>
+        <button type="button" class="mx-copy-btn" aria-label="Copy memory ID" title="Copy full memory ID" onClick=${() => copyValue("id", n.id)}>${copiedField === "id" ? "Copied" : "Copy"}</button>
+      </dd>
     </dl>
     <details class="mx-signals">
       <summary>How to read these signals</summary>
@@ -355,17 +372,17 @@ function Inspector({
         ${forget.previous(n.id) ? html`<small>Forget request · ${forget.previous(n.id)}</small>` : html`<button disabled=${forget.sending} onClick=${() => inspect("forget", n)}>Review forget request</button>`}
       </div>`
     }
-    <h3>Recorded links · ${links.length}</h3>
     ${
       links.length
-        ? links.map(
+        ? html`<h3>Recorded links · ${links.length}</h3>
+          ${links.map(
             (l) =>
               html`<button class="mx-item" onClick=${() => select(l.id)}>
                 <b>${l.label} →</b><span>${scope.get(l.id).content}</span
-                ><small>${filingLabel(scope.get(l.id), names)}</small>
+                ><small>${compactFilingLabel(scope.get(l.id), names)}</small>
               </button>`,
-          )
-        : html`<p>No recorded links in this view.</p>`
+          )}`
+        : html`<p class="mx-links-empty">Recorded links · 0</p>`
     }
   </aside>`;
 }
@@ -914,9 +931,6 @@ function Workspace({
               change=${chooseHours}
               loadedAt=${loadedAt}
             />
-            <small
-              >Memories filed at the same time appear together. Lines show recorded links, not proximity. Links and status reflect the loaded snapshot.</small
-            >
           </div>
         </div>
         <div class="mx-panel mx-list" ref=${list} onKeyDown=${browseRows}>
@@ -924,7 +938,7 @@ function Workspace({
             ${anchor ? "Thread · Oldest first" : "Memories · Newest first"}
           </h3>
           ${!records.length && html`<p>${entries.length ? "No records in view." : "No committed records returned."}</p>`}
-          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => selectRow(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${filingLabel(n, names)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
+          ${records.map((n) => html`<button class="mx-item" key=${n.id} aria-pressed=${n === active} onClick=${() => selectRow(n.id)}><span>${n.content}</span><small>${nextArrival && batch.ids.has(n.id) && html`<b class="mx-arrival-label">New to view</b>`}${display.value.colors && swatch(n.domain)}${n.domain || "No domain"} · ${compactFilingLabel(n, names)} · ${when(n.time, utc)}${display.value.backing && html`<br />${backingLabel(n)}`}${display.value.signal !== "none" && html`<br />${signalLabel(n, display.value.signal, loadedAt)}`}</small></button>`)}
         </div>
       </section>
       <${PanelDivider} display=${display} details=${true} />

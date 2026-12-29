@@ -248,22 +248,22 @@ body {
 
 /* Top bar */
 .top-bar {
-    height: 52px;
+    height: 48px;
     background: var(--bg-surface);
     border-bottom: 1px solid var(--border);
     display: flex;
     align-items: center;
-    padding: 0 20px;
-    gap: 16px;
+    padding: 0 16px;
+    gap: 10px;
     flex-shrink: 0;
     z-index: 50;
 }
 
 .top-bar h1 {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 600;
     color: var(--text);
-    letter-spacing: -0.3px;
+    letter-spacing: -0.2px;
 }
 
 .top-bar .spacer { flex: 1; }
@@ -450,11 +450,11 @@ body {
 .health-bar {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 6px 20px;
-    background: var(--bg-elevated);
+    gap: 10px;
+    padding: 4px 16px;
+    background: var(--bg-surface);
     border-bottom: 1px solid var(--border);
-    font-size: 12px;
+    font-size: 11.5px;
     color: var(--text-dim);
     flex-shrink: 0;
 }
@@ -1587,12 +1587,16 @@ body {
 .settings-page {
     flex: 1;
     overflow-y: auto;
-    padding: 24px;
+    padding: 20px clamp(16px, 3vw, 32px);
+}
+.settings-page > * {
+    max-width: 820px;
+    margin-inline: auto;
 }
 .settings-tabs {
     display: flex;
     gap: 4px;
-    margin-bottom: 20px;
+    margin-bottom: 18px;
     border-bottom: 1px solid var(--border);
     padding-bottom: 0;
 }
@@ -1669,9 +1673,25 @@ body {
 .settings-section {
     background: var(--bg-surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    padding: 20px;
-    margin-bottom: 16px;
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+}
+
+.settings-section .settings-row + .settings-row {
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.reranker-manual-config {
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    font-size: 12.5px;
+}
+.reranker-manual-config summary {
+    cursor: pointer;
+    color: var(--text-dim);
+    font-weight: 500;
 }
 
 .settings-recovery-guide {
@@ -2966,18 +2986,18 @@ body {
     display: block;
     width: 100%;
     margin-top: 16px;
-    padding: 12px;
-    border-radius: var(--radius);
+    padding: 11px 14px;
+    border-radius: 10px;
     border: none;
-    background: #036b82;
-    color: #fff;
-    font-size: 0.95rem;
+    background: var(--primary);
+    color: var(--on-accent, #fff);
+    font-size: 0.92rem;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.2s, opacity 0.2s;
+    transition: filter 0.16s ease, opacity 0.16s ease;
 }
 .login-btn:hover:not(:disabled) {
-    background: #05566b;
+    filter: brightness(1.08);
 }
 .login-btn:disabled {
     opacity: 0.5;
@@ -2985,20 +3005,21 @@ body {
 }
 .login-recover-link {
     display: block;
-    margin: 16px auto 0;
+    margin: 14px auto 0;
     background: none;
     border: none;
-    color: var(--text-muted, #888);
+    color: var(--text-muted);
     font-size: 0.85em;
     cursor: pointer;
+    text-decoration: none;
+}
+.login-recover-link:hover {
+    color: var(--primary);
     text-decoration: underline;
     text-underline-offset: 2px;
 }
-.login-recover-link:hover {
-    color: var(--accent, #a78bfa);
-}
 .login-success {
-    color: #22c55e;
+    color: var(--accent, #22c55e);
     font-size: 0.9em;
     text-align: center;
     margin-top: 8px;
@@ -8659,4 +8680,87 @@ input[type="range"]::-moz-range-thumb {
 .setup-choice:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
     .setup-overlay { animation: none; }
+}
+
+/* --- Unified v12 Apple HIG Polish Across Secondary Screens --- */
+.import-inner {
+    max-width: 780px;
+    margin-inline: auto;
+}
+.import-guides-disclosure {
+    margin-top: 20px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-surface);
+    padding: 12px 16px;
+}
+.import-guides-disclosure > summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-dim);
+}
+.import-guides-disclosure .provider-cards {
+    margin-top: 14px;
+    margin-bottom: 0;
+}
+.chain-stat-card {
+    background: var(--bg-elevated);
+    border-color: var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+.chain-stat-value {
+    font-variant-numeric: tabular-nums;
+}
+.access-control-tab {
+    min-height: 36px;
+    padding: 6px 12px;
+}
+.access-control-summary {
+    padding: 10px 14px;
+    font-size: 12.5px;
+    background: var(--bg-elevated);
+    border-color: var(--border);
+}
+.v23-root-card {
+    background: var(--bg-elevated);
+    border-color: var(--border);
+}
+.fed-page {
+    padding: 20px clamp(16px, 3vw, 32px);
+}
+.fed-page > * {
+    max-width: 1040px;
+    margin-inline: auto;
+}
+.guide-detail-grid {
+    max-width: 66ch;
+}
+.search-page {
+    padding: 16px clamp(16px, 3vw, 28px);
+}
+.search-page > * {
+    max-width: 1060px;
+    margin-inline: auto;
+}
+.library-filters {
+    padding: 8px 12px;
+    gap: 8px;
+}
+.library-filters label {
+    font-size: 11px;
+    gap: 3px;
+}
+.library-filters select {
+    padding: 5px 8px;
+    font-size: 12.5px;
+    min-height: 30px;
+}
+.network-page {
+    padding: 18px clamp(16px, 3vw, 28px);
+}
+.network-page > * {
+    max-width: 1060px;
+    margin-inline: auto;
 }

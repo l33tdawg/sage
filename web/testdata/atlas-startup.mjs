@@ -213,7 +213,7 @@ export async function probe(
     const { taskSnapshot } = await import("/ui/js/memory-evidence.js");
     const { fetchOnboarding } = await import("/ui/js/api.js");
     await wait(() => find('[aria-label="Close setup"]')).then((b) => b.click());
-    await wait(() => find(".mx-switch"));
+    await wait(() => find(".memory-explorer"));
     if (!(await fetchOnboarding()).done) throw Error("setup");
     const ids = new Set();
     async function create(content, domain) {
@@ -259,9 +259,8 @@ export async function probe(
 
   async function reopen(id) {
     stage = "home";
-    const open = await wait(() => button("Try v12"));
-    let drawn;
     const ctx = CanvasRenderingContext2D.prototype;
+    let drawn;
     const original = ctx.drawImage;
     ctx.drawImage = function (...args) {
       const result = original.apply(this, args);
@@ -271,7 +270,6 @@ export async function probe(
     };
     stage = "map";
     const start = performance.now();
-    open.click();
     const record = await wait(() => {
       const rows = [...document.querySelectorAll(".mx-list button")];
       const row = rows.find((b) => b.textContent.includes(title));
@@ -480,13 +478,9 @@ export async function probe(
         find('[aria-label="Close setup"]'),
     );
     await post(stage, performance.now() - clicked);
-    stage = "home";
-    find('[aria-label="Close setup"]').click();
-    const open = await wait(() => find(".mx-switch"));
-    if (open.textContent.trim() !== "Try v12") throw Error("home");
     stage = "explorer";
     const switched = performance.now();
-    open.click();
+    find('[aria-label="Close setup"]').click();
     const domains = await wait(() =>
       [...document.querySelectorAll(".memory-explorer button")].find(
         (b) => b.textContent.trim() === "Browse domains",

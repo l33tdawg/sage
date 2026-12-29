@@ -133,11 +133,8 @@ function observe(startingMarker) {
       } else if (first && !closed && visible('[aria-label="Close setup"]')) {
         closed = true;
         document.querySelector('[aria-label="Close setup"]').click();
-      } else if (first && !switched && visible(".mx-switch")) {
-        switched = true;
-        document.querySelector(".mx-switch").click();
       } else if (
-        location.hash === "#/explore" &&
+        (location.hash === "#/explore" || location.hash === "#/" || location.hash === "") &&
         visible('[data-tour="domains"]')
       ) {
         report(first ? "explorer" : "restored");

@@ -24,14 +24,13 @@ try {
   async function unlock() {
     const field = page.getByLabel("Vault passphrase", { exact: true });
     await expect(field).toBeFocused();
-    await expect(button("Try v12")).toHaveCount(0);
+    await expect(button("Quick tour")).toHaveCount(0);
     // Avoid including input in a Playwright error report.
     await field.fill(fixture).catch(() => { throw Error("Could not fill disposable secure field"); });
     await field.press("Enter");
     await expect(button("Lock CEREBRUM")).toBeVisible();
   }
   if (encrypted && phase === "reinstall") await unlock();
-  await button("Try v12").click();
   const tour = button("Quick tour");
   await tour.press("Enter");
   await button("Next").press("Enter");

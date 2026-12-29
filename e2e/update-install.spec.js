@@ -72,6 +72,7 @@ for (const [version, latest, beta] of [
       current_version: version, latest_version: latest, update_available: false,
       platform: "darwin/arm64",
     });
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("button", { name: "Settings - node configuration" }).click();
     await page.getByRole("button", { name: "Updates", exact: true }).click();
     const section = page.locator(".update-section");

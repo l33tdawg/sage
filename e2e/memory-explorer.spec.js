@@ -1323,7 +1323,7 @@ test("Home to guided setup keeps the filtered explorer mounted through cancellat
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.goto("http://explorer.test/ui/#/brain");
-  await button("Try v12").click();
+  await button("Memory explorer").click();
   const search = page.getByRole("searchbox", {
     name: "Search loaded memories",
   });

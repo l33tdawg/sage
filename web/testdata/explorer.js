@@ -178,7 +178,6 @@
       location.reload();
       return;
     }
-    (await until("Home", () => button("Try v12"))).click();
     await until("memory graph", () => find(".mx-list button"));
     const counts = () => find(".mx-map-summary summary")?.textContent;
     await until(
