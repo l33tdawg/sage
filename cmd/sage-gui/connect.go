@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -351,6 +352,7 @@ func selfHealKnownMCPConfigs(sageHome, execPath string) []error {
 		for _, linkPath := range []string{
 			filepath.Join(sageHome, "bin", "sage-gui"),
 			"/usr/local/bin/sage-gui",
+			"/opt/homebrew/bin/sage-gui",
 		} {
 			if symErr := refreshLegacyMacCLISymlink(linkPath, execPath); symErr != nil {
 				errs = append(errs, symErr)
@@ -477,15 +479,34 @@ func selfHealLegacyMacClientPaths(home, execPath string) []error {
 		errs = append(errs, fmt.Errorf("inspect %s: %w", claudeJSONPath, readErr))
 	}
 
-	// 2. Collect trusted Codex project roots from ~/.codex/config.toml.
+	// 2. Heal other global JSON MCP configs that v11 / AI clients may point at
+	// the removed Contents/MacOS/sage-gui path (without installing hooks in HOME).
+	for _, globalJSON := range []string{
+		filepath.Join(home, ".mcp.json"),
+		filepath.Join(home, ".gemini", "config", "mcp_config.json"),
+		filepath.Join(home, ".gemini", "antigravity", "mcp_config.json"),
+		filepath.Join(home, ".gemini", "settings.json"),
+	} {
+		if healErr := healLegacySageMCPJSONFile(globalJSON, legacyTarget, cleanExec, 1<<20); healErr != nil {
+			errs = append(errs, healErr)
+		}
+	}
+
+	// 3. Collect trusted Codex and Cursor project roots.
 	codexGlobalPath := filepath.Join(home, ".codex", "config.toml")
 	if codexData, readErr := readBoundedConfig(codexGlobalPath, 1<<20); readErr == nil {
 		for _, projPath := range extractCodexProjectPaths(string(codexData)) {
 			addProject(projPath)
 		}
 	}
+	cursorStoragePath := filepath.Join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "storage.json")
+	if cursorData, readErr := readBoundedConfig(cursorStoragePath, 8<<20); readErr == nil {
+		for _, projPath := range extractCursorProjectPaths(cursorData) {
+			addProject(projPath)
+		}
+	}
 
-	// 3. Refresh stale v11 paths inside each registered project directory.
+	// 4. Refresh stale v11 paths inside each registered project directory.
 	knownHooks := []string{
 		"sage-session-start.sh",
 		"sage-session-end.sh",
@@ -498,16 +519,13 @@ func selfHealLegacyMacClientPaths(home, execPath string) []error {
 		if statErr != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		// Project .mcp.json
-		mcpPath := filepath.Join(projDir, ".mcp.json")
-		if raw, readErr := readBoundedConfig(mcpPath, 1<<20); readErr == nil && strings.Contains(string(raw), legacyTarget) {
-			var doc map[string]any
-			if jsonErr := json.Unmarshal(raw, &doc); jsonErr == nil && replaceSageMCPCommandInJSON(doc, legacyTarget, cleanExec) {
-				if out, marshalErr := json.MarshalIndent(doc, "", "  "); marshalErr == nil {
-					if writeErr := safeWriteFilePreservingMode(mcpPath, append(out, '\n'), 0o600); writeErr != nil {
-						errs = append(errs, fmt.Errorf("refresh %s: %w", mcpPath, writeErr))
-					}
-				}
+		// Project .mcp.json and .cursor/mcp.json
+		for _, projJSON := range []string{
+			filepath.Join(projDir, ".mcp.json"),
+			filepath.Join(projDir, ".cursor", "mcp.json"),
+		} {
+			if healErr := healLegacySageMCPJSONFile(projJSON, legacyTarget, cleanExec, 1<<20); healErr != nil {
+				errs = append(errs, healErr)
 			}
 		}
 		// Project .codex/config.toml
@@ -519,26 +537,92 @@ func selfHealLegacyMacClientPaths(home, execPath string) []error {
 				}
 			}
 		}
-		// Project .claude/hooks/sage-*.sh
-		for _, hookName := range knownHooks {
-			hookPath := filepath.Join(projDir, ".claude", "hooks", hookName)
-			raw, readErr := readBoundedConfig(hookPath, 64<<10)
-			if readErr != nil {
-				continue
-			}
-			oldSnippet := `SAGE_GUI_BIN="${SAGE_GUI_BIN:-` + legacyTarget + `}"`
-			newSnippet := `SAGE_GUI_BIN="${SAGE_GUI_BIN:-` + cleanExec + `}"`
-			text := string(raw)
-			if !strings.Contains(text, oldSnippet) {
-				continue
-			}
-			updated := strings.ReplaceAll(text, oldSnippet, newSnippet)
-			if writeErr := safeWriteFilePreservingMode(hookPath, []byte(updated), 0o755); writeErr != nil {
-				errs = append(errs, fmt.Errorf("refresh %s: %w", hookPath, writeErr))
+		// Project .claude/hooks/sage-*.sh and .codex/hooks/sage-*.sh
+		for _, hookDir := range []string{
+			filepath.Join(projDir, ".claude", "hooks"),
+			filepath.Join(projDir, ".codex", "hooks"),
+		} {
+			for _, hookName := range knownHooks {
+				hookPath := filepath.Join(hookDir, hookName)
+				raw, readErr := readBoundedConfig(hookPath, 64<<10)
+				if readErr != nil {
+					continue
+				}
+				oldSnippet := `SAGE_GUI_BIN="${SAGE_GUI_BIN:-` + legacyTarget + `}"`
+				newSnippet := `SAGE_GUI_BIN="${SAGE_GUI_BIN:-` + cleanExec + `}"`
+				text := string(raw)
+				if !strings.Contains(text, oldSnippet) {
+					continue
+				}
+				updated := strings.ReplaceAll(text, oldSnippet, newSnippet)
+				if writeErr := safeWriteFilePreservingMode(hookPath, []byte(updated), 0o755); writeErr != nil {
+					errs = append(errs, fmt.Errorf("refresh %s: %w", hookPath, writeErr))
+				}
 			}
 		}
 	}
 	return errs
+}
+
+func healLegacySageMCPJSONFile(path, legacyTarget, cleanExec string, limit int64) error {
+	raw, readErr := readBoundedConfig(path, limit)
+	if readErr != nil {
+		if os.IsNotExist(readErr) || os.IsPermission(readErr) {
+			return nil
+		}
+		return fmt.Errorf("inspect %s: %w", path, readErr)
+	}
+	if !strings.Contains(string(raw), legacyTarget) {
+		return nil
+	}
+	var doc map[string]any
+	if jsonErr := json.Unmarshal(raw, &doc); jsonErr != nil {
+		return fmt.Errorf("inspect %s: %w", path, jsonErr)
+	}
+	if !replaceSageMCPCommandInJSON(doc, legacyTarget, cleanExec) {
+		return nil
+	}
+	out, marshalErr := json.MarshalIndent(doc, "", "  ")
+	if marshalErr != nil {
+		return fmt.Errorf("encode %s: %w", path, marshalErr)
+	}
+	if writeErr := safeWriteFilePreservingMode(path, append(out, '\n'), 0o600); writeErr != nil {
+		return fmt.Errorf("refresh %s: %w", path, writeErr)
+	}
+	return nil
+}
+
+func extractCursorProjectPaths(raw []byte) []string {
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	var paths []string
+	var collect func(any)
+	collect = func(v any) {
+		switch typed := v.(type) {
+		case string:
+			if strings.HasPrefix(typed, "file://") {
+				if parsed, err := url.Parse(typed); err == nil && parsed.Path != "" {
+					paths = append(paths, parsed.Path)
+				}
+			}
+		case []any:
+			for _, item := range typed {
+				collect(item)
+			}
+		case map[string]any:
+			for k, item := range typed {
+				if k == "folderUri" || k == "folder" || k == "backupWorkspaces" || k == "folders" || k == "profileAssociations" || k == "workspaces" {
+					collect(item)
+				} else if strings.HasPrefix(k, "file://") {
+					collect(k)
+				}
+			}
+		}
+	}
+	collect(doc)
+	return paths
 }
 
 func replaceSageMCPCommandInJSON(doc map[string]any, legacyTarget, newExec string) bool {
@@ -571,14 +655,9 @@ func replaceSageMCPCommandInJSON(doc map[string]any, legacyTarget, newExec strin
 func extractCodexProjectPaths(tomlText string) []string {
 	var paths []string
 	for _, line := range strings.Split(tomlText, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, `[projects."`) || !strings.HasSuffix(trimmed, `"]`) {
-			continue
-		}
-		quoted := strings.TrimSuffix(strings.TrimPrefix(trimmed, `[projects.`), `]`)
-		var unquoted string
-		if jsonErr := json.Unmarshal([]byte(quoted), &unquoted); jsonErr == nil && unquoted != "" {
-			paths = append(paths, unquoted)
+		parts, ok := tomlTableHeader(line)
+		if ok && len(parts) == 2 && parts[0] == "projects" && parts[1] != "" {
+			paths = append(paths, parts[1])
 		}
 	}
 	return paths
@@ -589,14 +668,14 @@ func replaceCodexSageCommand(tomlText, legacyTarget, newExec string) (string, bo
 	inSageSection := false
 	changed := false
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			inSageSection = trimmed == "[mcp_servers.sage]" || trimmed == `[mcp_servers."sage"]`
+		if parts, ok := tomlTableHeader(line); ok {
+			inSageSection = len(parts) == 2 && parts[0] == "mcp_servers" && parts[1] == "sage"
 			continue
 		}
 		if !inSageSection {
 			continue
 		}
+		trimmed := strings.TrimSpace(line)
 		if !strings.HasPrefix(trimmed, "command") {
 			continue
 		}

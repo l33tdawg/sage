@@ -64,9 +64,11 @@ func TestSelfHealLegacyMacClientPaths(t *testing.T) {
 
 	projA := filepath.Join(home, "projects", "alpha")
 	projB := filepath.Join(home, "projects", "beta")
+	projC := filepath.Join(home, "projects", "gamma")
 	require.NoError(t, os.MkdirAll(filepath.Join(projA, ".claude", "hooks"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(projA, ".codex"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(projB, ".codex"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(projA, ".codex", "hooks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(projB, ".codex", "hooks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(projC, ".cursor"), 0o755))
 
 	// ~/.claude.json with both global and project-scoped sage MCP servers + unrelated server.
 	claudeJSON := map[string]any{
@@ -88,6 +90,18 @@ func TestSelfHealLegacyMacClientPaths(t *testing.T) {
 	claudePath := filepath.Join(home, ".claude.json")
 	require.NoError(t, os.WriteFile(claudePath, claudeBytes, 0o600))
 
+	// Global ~/.gemini/config/mcp_config.json and ~/.mcp.json (wizard-written).
+	geminiMCP := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(geminiMCP), 0o755))
+	require.NoError(t, os.WriteFile(geminiMCP, []byte(`{"mcpServers":{"sage":{"command":"`+v11Legacy+`","args":["mcp"]}}}`), 0o600))
+	homeMCP := filepath.Join(home, ".mcp.json")
+	require.NoError(t, os.WriteFile(homeMCP, []byte(`{"mcpServers":{"sage":{"command":"`+v11Legacy+`","args":["mcp"]}}}`), 0o600))
+	// Home-level hook must NOT be touched even though home appears in projects.
+	homeHook := filepath.Join(home, ".claude", "hooks", "sage-session-start.sh")
+	require.NoError(t, os.MkdirAll(filepath.Dir(homeHook), 0o755))
+	homeHookOrig := "#!/bin/sh\nSAGE_GUI_BIN=\"${SAGE_GUI_BIN:-" + v11Legacy + "}\"\n"
+	require.NoError(t, os.WriteFile(homeHook, []byte(homeHookOrig), 0o755))
+
 	// Project A .mcp.json + hook + custom hook (custom hook must stay untouched).
 	projMCP := filepath.Join(projA, ".mcp.json")
 	require.NoError(t, os.WriteFile(projMCP, []byte(`{
@@ -105,19 +119,23 @@ func TestSelfHealLegacyMacClientPaths(t *testing.T) {
 	customHook := filepath.Join(projA, ".claude", "hooks", "custom.sh")
 	require.NoError(t, os.WriteFile(customHook, []byte("#!/bin/sh\nSAGE_GUI_BIN=\"${SAGE_GUI_BIN:-"+v11Legacy+"}\"\n"), 0o755))
 
-	// ~/.codex/config.toml pointing to Project B, plus Project B .codex/config.toml.
+	// ~/.codex/config.toml pointing to Project B (single-quoted TOML + comment!), plus Project B .codex/config.toml & .codex/hooks.
 	require.NoError(t, os.MkdirAll(filepath.Join(home, ".codex"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".codex", "config.toml"),
-		[]byte("[projects.\""+projB+"\"]\ntrust_level = \"trusted\"\n"), 0o600))
+		[]byte("[projects.'"+projB+"'] # trusted\ntrust_level = \"trusted\"\n"), 0o600))
 	projBCodex := filepath.Join(projB, ".codex", "config.toml")
 	require.NoError(t, os.WriteFile(projBCodex, []byte(
-		"[mcp_servers.sage]\ncommand = \""+v11Legacy+"\"\nargs = [\"mcp\"]\n\n[mcp_servers.other]\ncommand = \""+v11Legacy+"\"\n",
+		"[mcp_servers.sage] # primary\ncommand = \""+v11Legacy+"\"\nargs = [\"mcp\"]\n\n[mcp_servers.other]\ncommand = \""+v11Legacy+"\"\n",
 	), 0o600))
+	codexHookPath := filepath.Join(projB, ".codex", "hooks", "sage-session-start.sh")
+	require.NoError(t, os.WriteFile(codexHookPath, []byte("#!/bin/sh\nSAGE_GUI_BIN=\"${SAGE_GUI_BIN:-"+v11Legacy+"}\"\n"), 0o755))
 
-	// Home-level .mcp.json must NOT be touched even though home appears in projects.
-	homeMCP := filepath.Join(home, ".mcp.json")
-	homeMCPOrig := `{"mcpServers":{"sage":{"command":"` + v11Legacy + `"}}}`
-	require.NoError(t, os.WriteFile(homeMCP, []byte(homeMCPOrig), 0o600))
+	// Cursor storage.json pointing to Project C + Project C .cursor/mcp.json.
+	cursorStorage := filepath.Join(home, "Library", "Application Support", "Cursor", "User", "globalStorage", "storage.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursorStorage), 0o755))
+	require.NoError(t, os.WriteFile(cursorStorage, []byte(`{"backupWorkspaces":{"folders":[{"folderUri":"file://`+projC+`"}]}}`), 0o600))
+	projCCursor := filepath.Join(projC, ".cursor", "mcp.json")
+	require.NoError(t, os.WriteFile(projCCursor, []byte(`{"mcpServers":{"sage":{"command":"`+v11Legacy+`","args":["mcp"]}}}`), 0o600))
 
 	errs := selfHealLegacyMacClientPaths(home, v12Exec)
 	require.Empty(t, errs)
@@ -132,6 +150,19 @@ func TestSelfHealLegacyMacClientPaths(t *testing.T) {
 	require.Equal(t, v11Legacy, globalServers["other"].(map[string]any)["command"])
 	projAServers := gotClaude["projects"].(map[string]any)[projA].(map[string]any)["mcpServers"].(map[string]any)
 	require.Equal(t, v12Exec, projAServers["sage"].(map[string]any)["command"])
+
+	// Verify global ~/.gemini/config/mcp_config.json and ~/.mcp.json updated.
+	rawGemini, err := os.ReadFile(geminiMCP)
+	require.NoError(t, err)
+	require.Contains(t, string(rawGemini), v12Exec)
+	rawHomeMCP, err := os.ReadFile(homeMCP)
+	require.NoError(t, err)
+	require.Contains(t, string(rawHomeMCP), v12Exec)
+
+	// Verify home-level hook was never touched.
+	rawHomeHook, err := os.ReadFile(homeHook)
+	require.NoError(t, err)
+	require.Equal(t, homeHookOrig, string(rawHomeHook))
 
 	// Verify Project A .mcp.json and known sage hook updated, custom hook untouched.
 	rawProjMCP, err := os.ReadFile(projMCP)
@@ -150,14 +181,17 @@ func TestSelfHealLegacyMacClientPaths(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(rawCustomHook), v11Legacy)
 
-	// Verify Project B .codex/config.toml updated ONLY [mcp_servers.sage].
+	// Verify Project B .codex/config.toml (single-quoted TOML + comment!) & .codex/hooks updated.
 	rawProjBCodex, err := os.ReadFile(projBCodex)
 	require.NoError(t, err)
-	require.Contains(t, string(rawProjBCodex), "[mcp_servers.sage]\ncommand = \""+v12Exec+"\"")
+	require.Contains(t, string(rawProjBCodex), "[mcp_servers.sage] # primary\ncommand = \""+v12Exec+"\"")
 	require.Contains(t, string(rawProjBCodex), "[mcp_servers.other]\ncommand = \""+v11Legacy+"\"")
-
-	// Verify home .mcp.json was never touched.
-	rawHomeMCP, err := os.ReadFile(homeMCP)
+	rawCodexHook, err := os.ReadFile(codexHookPath)
 	require.NoError(t, err)
-	require.Equal(t, homeMCPOrig, string(rawHomeMCP))
+	require.Contains(t, string(rawCodexHook), v12Exec)
+
+	// Verify Project C .cursor/mcp.json discovered from Cursor storage.json and updated.
+	rawProjCCursor, err := os.ReadFile(projCCursor)
+	require.NoError(t, err)
+	require.Contains(t, string(rawProjCCursor), v12Exec)
 }
