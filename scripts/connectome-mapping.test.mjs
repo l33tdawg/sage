@@ -609,9 +609,9 @@ test('mode controls retain visible pressed and keyboard-focus styling in both th
   const lightPressed = cssDeclarations(style, ':root[data-theme="light"] .mrib .hud .b-mode[aria-pressed="true"]');
   const focus = cssDeclarations(style, '.mrib .hud .btn:focus-visible,.mrib .lg-toggle:focus-visible');
 
-  assert.deepEqual(darkPressed, { background: '#0e2943', 'border-color': '#39d0ff' });
-  assert.deepEqual(lightPressed, { background: '#dff5fb', 'border-color': '#0e7490' });
-  assert.deepEqual(focus, { outline: '2px solid #39d0ff', 'outline-offset': '2px' });
+  assert.deepEqual(darkPressed, { background: 'rgba(92,174,255,.18)', 'border-color': '#5caeff' });
+  assert.deepEqual(lightPressed, { background: 'rgba(0,92,197,.12)', 'border-color': '#005cc5' });
+  assert.deepEqual(focus, { outline: '2px solid #5caeff', 'outline-offset': '2px' });
 });
 
 test('memory mode isolates typed reasoning links behind the ◈ filter toggle', () => {
@@ -686,7 +686,7 @@ test('mode chrome exposes coherent toggle state, active guidance, and live statu
   const $ = selector => elements[selector];
 
   runChrome($, root, 'connectome', true, () => {}, () => {}, null);
-  assert.equal(elements['.b-mode'].textContent, '◉ connectome',
+  assert.equal(elements['.b-mode'].textContent, 'Connectome',
     'a toggle button keeps one visible label; aria-pressed carries its state');
   assert.equal(elements['.b-mode'].attrs['aria-label'], 'Connectome view',
     'aria-pressed needs a stable toggle name, not a changing action label');
@@ -699,7 +699,7 @@ test('mode chrome exposes coherent toggle state, active guidance, and live statu
   assert.deepEqual(labels.map(label => label.textContent), ['neurons', 'synapses', 'hubs']);
 
   runChrome($, root, 'memory', true, () => {}, () => {}, null);
-  assert.equal(elements['.b-mode'].textContent, '◉ connectome');
+  assert.equal(elements['.b-mode'].textContent, 'Connectome');
   assert.equal(elements['.b-mode'].attrs['aria-label'], 'Connectome view');
   assert.equal(elements['.b-mode'].attrs['aria-pressed'], 'false');
   assert.equal(elements['.guide-memory'].hidden, false);
@@ -885,16 +885,16 @@ test('mri-brain refetches the authorized snapshot on a connectome tick', () => {
 
 test('mri-brain syncs HUD controls, camera duration, and live matchMedia changes under reduced motion', () => {
   const syncBody = bracedBlock(mriSource, 'function syncMotionButtons(').body;
-  const rot = { textContent: '⏸ pause' };
-  const flw = { textContent: '⚡ flow: on' };
+  const rot = { textContent: 'Pause' };
+  const flw = { textContent: 'Flow: on' };
   const $ = (sel) => ({ '.b-rot': rot, '.b-flow': flw }[sel]);
   const runSync = new Function('$', 'scanning', 'flow', syncBody);
   runSync($, false, false);
-  assert.equal(rot.textContent, '▶ scan');
-  assert.equal(flw.textContent, '⚡ flow: off');
+  assert.equal(rot.textContent, 'Scan');
+  assert.equal(flw.textContent, 'Flow: off');
   runSync($, true, true);
-  assert.equal(rot.textContent, '⏸ pause');
-  assert.equal(flw.textContent, '⚡ flow: on');
+  assert.equal(rot.textContent, 'Pause');
+  assert.equal(flw.textContent, 'Flow: on');
 
   const changeBody = bracedBlock(mriSource, 'const onMotionChange = () =>').body;
   const media = { matches: true };
@@ -916,8 +916,8 @@ test('mri-brain syncs HUD controls, camera duration, and live matchMedia changes
   for (const link_type of ['focus', 'synapse', 'contradicts']) {
     assert.equal(particles(next.flow, { link_type }), 0, link_type);
   }
-  assert.equal(rot.textContent, '▶ scan');
-  assert.equal(flw.textContent, '⚡ flow: off');
+  assert.equal(rot.textContent, 'Scan');
+  assert.equal(flw.textContent, 'Flow: off');
 
   assert.match(mriSource, /motionMedia\.addEventListener\('change', onMotionChange\)/);
   assert.match(mriSource, /subs\.push\(\(\) => motionMedia\.removeEventListener\('change', onMotionChange\)\)/);

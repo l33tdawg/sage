@@ -8,6 +8,8 @@ const MIN_SIZE: (f64, f64) = (720., 520.);
 pub fn startup(app: &tauri::App) -> tauri::Result<tauri::Window> {
     tauri::WindowBuilder::new(app, "main")
         .title("SAGE")
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
         .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
         .build()
