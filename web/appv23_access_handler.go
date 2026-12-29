@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -315,7 +316,7 @@ func (h *DashboardHandler) handleAppV26AgentDisplayName() http.HandlerFunc {
 				return
 			}
 			if isIndeterminateCommitError(broadcastErr) {
-				reconciled = waitForAppV23CommittedState(func() bool {
+				reconciled = waitForAppV23CommittedState(r.Context(), func() bool {
 					updated, lookupErr := h.BadgerStore.GetRegisteredAgent(agentID)
 					return lookupErr == nil && updated != nil && updated.Name == req.Name &&
 						updated.BootBio == current.BootBio &&
@@ -734,21 +735,40 @@ func (h *DashboardHandler) signAndBroadcastAppV23ControlContext(
 	return h.signAndBroadcastCommitContext(ctx, ptx, actor.Key)
 }
 
-const appV23CommitReconcileTimeout = 2 * time.Second
+var appV23CommitReconcileTimeoutNanos atomic.Int64
 
-func waitForAppV23CommittedState(check func() bool) bool {
-	deadline := time.NewTimer(appV23CommitReconcileTimeout)
+func init() {
+	appV23CommitReconcileTimeoutNanos.Store(int64(12 * time.Second))
+}
+
+func appV23CommitReconcileTimeoutDuration() time.Duration {
+	if d := time.Duration(appV23CommitReconcileTimeoutNanos.Load()); d > 0 {
+		return d
+	}
+	return 12 * time.Second
+}
+
+func waitForAppV23CommittedState(ctx context.Context, check func() bool) bool {
+	if check() {
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	deadline := time.NewTimer(appV23CommitReconcileTimeoutDuration())
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer deadline.Stop()
 	defer ticker.Stop()
 	for {
-		if check() {
-			return true
-		}
 		select {
-		case <-deadline.C:
+		case <-ctx.Done():
 			return false
+		case <-deadline.C:
+			return check()
 		case <-ticker.C:
+			if check() {
+				return true
+			}
 		}
 	}
 }
@@ -1270,7 +1290,7 @@ func (h *DashboardHandler) handleAppV23AgentPolicy() http.HandlerFunc {
 				return
 			}
 			if isIndeterminateCommitError(err) {
-				reconciled = waitForAppV23CommittedState(func() bool {
+				reconciled = waitForAppV23CommittedState(r.Context(), func() bool {
 					return h.appV23PolicyMatches(ptx)
 				})
 				if !reconciled {
@@ -1428,7 +1448,7 @@ func (h *DashboardHandler) handleAppV23AccessGroupPut() http.HandlerFunc {
 				return
 			}
 			if isIndeterminateCommitError(err) {
-				reconciled = waitForAppV23CommittedState(func() bool {
+				reconciled = waitForAppV23CommittedState(r.Context(), func() bool {
 					return h.appV23GroupMatches(ptx.AccessGroupMutate)
 				})
 				if !reconciled {
@@ -1487,7 +1507,7 @@ func (h *DashboardHandler) handleAppV23AccessGroupDelete() http.HandlerFunc {
 				return
 			}
 			if isIndeterminateCommitError(err) {
-				reconciled = waitForAppV23CommittedState(func() bool {
+				reconciled = waitForAppV23CommittedState(r.Context(), func() bool {
 					return h.appV23GroupMatches(ptx.AccessGroupMutate)
 				})
 				if !reconciled {

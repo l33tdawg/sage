@@ -1014,6 +1014,9 @@ func TestAppV26GroupMutationReconcilesAuthorityAfterMalformedRPCResponse(t *test
 // same nonce, same hash, and app-v23 subsumes app-v9's nonce gate, which rejects
 // a replay BEFORE any AccessGroup mutation executes.
 func TestAppV23GroupMutationNeverReSignsAnUncertainCommit(t *testing.T) {
+	prevTimeout := appV23CommitReconcileTimeoutNanos.Swap(int64(250 * time.Millisecond))
+	t.Cleanup(func() { appV23CommitReconcileTimeoutNanos.Store(prevTimeout) })
+
 	fixture := newAppV23AccessFixture(t)
 	var (
 		broadcastMu sync.Mutex
@@ -1065,6 +1068,31 @@ func TestAppV23GroupMutationNeverReSignsAnUncertainCommit(t *testing.T) {
 			"real transaction racing the first", total)
 	assert.Contains(t, rec.Body.String(), `"status":"confirmation_pending"`)
 	assert.Contains(t, rec.Body.String(), `"retryable":false`)
+}
+
+func TestAppV23WaitForCommittedStateRespectsContextAndDelayedCommit(t *testing.T) {
+	prevTimeout := appV23CommitReconcileTimeoutNanos.Swap(int64(600 * time.Millisecond))
+	t.Cleanup(func() { appV23CommitReconcileTimeoutNanos.Store(prevTimeout) })
+
+	// 1. Delayed commit arriving after several poll ticks reconciles cleanly.
+	calls := 0
+	ok := waitForAppV23CommittedState(context.Background(), func() bool {
+		calls++
+		return calls >= 4
+	})
+	assert.True(t, ok, "delayed commit within reconcile window should reconcile to true")
+	assert.GreaterOrEqual(t, calls, 4)
+
+	// 2. Client context cancellation stops waiting immediately instead of hanging.
+	ctx, cancel := context.WithCancel(context.Background())
+	start := time.Now()
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		cancel()
+	}()
+	ok = waitForAppV23CommittedState(ctx, func() bool { return false })
+	assert.False(t, ok, "cancelled context must abort reconcile loop")
+	assert.Less(t, time.Since(start), 300*time.Millisecond)
 }
 
 func TestAppV23GroupMutationReportsDefinitiveConsensusRejection(t *testing.T) {

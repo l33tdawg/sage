@@ -101,8 +101,9 @@ async function completePairing(host, guest, exchange = transfer) {
     await expect(page.locator(".fed-conn-expand")).toHaveCount(1);
   }
   const explore = host.locator("summary").filter({ hasText: "Explore agents" });
-  await explore.press("Enter");
+  await explore.waitFor();
   const map = host.locator(".fed-connectome");
+  if (!(await map.isVisible())) await explore.press("Enter");
   await map.getByRole("button", { name: "List", exact: true }).click();
   const peer = map.getByLabel("Show my agents listed for");
   const chain = await peer.inputValue();
@@ -155,8 +156,10 @@ async function checkVisibility(host, guest) {
   await expect(visible).toHaveCount(2, {timeout: 15000});
   await expect(directory).toContainText("Orchid desk");
   await expect(directory).toContainText("Maple desk");
-  await guest.locator("summary").filter({hasText: "Explore agents"}).press("Enter");
+  const guestExplore = guest.locator("summary").filter({hasText: "Explore agents"});
+  await guestExplore.waitFor();
   const board = guest.locator(".fed-connectome");
+  if (!(await board.isVisible())) await guestExplore.press("Enter");
   await board.getByRole("button", {name:"List", exact:true}).click();
   const contact = board.locator(".fc-list-agent").filter({hasText:"Orchid desk"});
   await contact.waitFor({timeout:15000});

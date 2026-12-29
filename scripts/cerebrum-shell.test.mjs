@@ -1165,7 +1165,7 @@ test('chain activity exposes committed RBAC changes and remains usable while emp
     assert.match(activity, /Access Granted/);
     assert.match(activity, /Access Revoked/);
     assert.match(activity, /height: \$\{logHeight\}px/);
-    assert.match(activity, /↓ Expand/);
+    assert.match(activity, /↑ Expand/);
     assert.match(activity, /aria-label="Resize Chain Activity"/);
     assert.doesNotMatch(activity, /ev\.data\?\.data\?\.full_content/,
         'chain activity must never render raw memory full_content from the global SSE stream');

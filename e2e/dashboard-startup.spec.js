@@ -1197,7 +1197,7 @@ test("leaving setup by keyboard keeps focus visible through compact Explorer and
 });
 
 test("a short window keeps the empty Explorer tour heading above its navigation", async ({ page }) => {
-  await page.setViewportSize({ width: 480, height: 346 });
+  await page.setViewportSize({ width: 480, height: 310 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page, "#/brain", (r) => r.fulfill({ json: { done: true } }));
   await page.route("**/dashboard/memory/graph?*", (r) => r.fulfill({ json: { nodes: [], edges: [] } }));
