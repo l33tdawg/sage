@@ -514,6 +514,42 @@ function Workspace({
   const [cut, setCut] = useState(view?.cut ?? null),
     [play, setPlay] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const [timeOpen, setTimeOpen] = useState(() => view?.cut != null || (view?.hours?.size || 0) > 0);
+  const [livePulse, setLivePulse] = useState(null);
+  useEffect(() => {
+    if (!sse || typeof sse.on !== "function") return;
+    const events = [
+      "block",
+      "remember",
+      "recall",
+      "search",
+      "hybrid",
+      "cocommit",
+      "reinstate",
+      "task",
+      "import",
+      "consensus",
+      "pipeline_send",
+      "pipeline_complete",
+      "connectome",
+      "agent",
+    ];
+    const unsubs = events.map((kind) =>
+      sse.on(kind, (payload) => {
+        if (document.hidden) return;
+        setLivePulse({
+          kind,
+          id: payload?.memory_id || payload?.id || "",
+          domain: payload?.domain || "",
+          start: performance.now(),
+        });
+      }),
+    );
+    return () => unsubs.forEach((u) => u?.());
+  }, [sse]);
+  useEffect(() => {
+    if (cut !== null || hours.size > 0 || play) setTimeOpen(true);
+  }, [cut, hours, play]);
   const matches = useMemo(
     () => filtered(entries, domain, query),
     [entries, domain, query],
@@ -830,6 +866,7 @@ function Workspace({
             pausePlayback=${() => setPlay(false)}
             names=${names}
             arrivals=${nextArrival ? batch : null}
+            pulse=${livePulse}
             snapshot=${snapshot}
             drill=${drill}
             display=${display}
@@ -876,62 +913,67 @@ function Workspace({
               Inspect selection
             </button>`
           }
-          <div class="mx-time" data-tour="time">
-            <div class="mx-row">
-              <b
-                >${cut === null ? (hours.size ? "Selected hours" : "All creation dates") : "Created through " + when(cut, utc)}</b
-              >
+          <details
+            class="mx-time mx-time-disclosure"
+            data-tour="time"
+            open=${timeOpen}
+            onToggle=${(e) => setTimeOpen(e.currentTarget.open)}
+          >
+            <summary class="mx-time-summary">
+              <span>Time travel · <b>${cut === null ? (hours.size ? "Selected hours" : "All creation dates") : "Created through " + when(cut, utc)}</b></span>
               ${dates.length > 1 && html`<small aria-live=${play ? "off" : "polite"}>Step ${index + 1} of ${dates.length}</small>`}
-            </div>
-            <div class="mx-row mx-time-controls">
-              <button
-                disabled=${dates.length < 2}
-                onClick=${() => {
-                  if (!play) {
-                    setChosen(null);
-                    if (index === dates.length - 1) setCut(dates[0]);
-                  }
-                  setPlay(!play);
-                }}
-              >
-                ${play ? "Pause" : "Play"}
-              </button>
-              <div class="mx-time-seek">
-              <button class="mx-step" aria-label="Previous filing time" title="Previous filing time"
-                aria-disabled=${index <= 0} onClick=${() => step(-1)}>${icon("earlier")}</button>
-              <input
-                aria-label="Creation time"
-                aria-valuetext=${index < 0 ? "No filing at or before this time" : when(dates[index], utc) + " · " + (index + 1) + " of " + dates.length}
-                type="range"
-                min="0"
-                max=${Math.max(0, dates.length - 1)}
-                disabled=${dates.length < 2}
-                value=${Math.max(0, index)}
-                onInput=${(e) => seek(+e.target.value)}
-              />
-              <button class="mx-step" aria-label="Next filing time" title="Next filing time"
-                aria-disabled=${index >= dates.length - 1} onClick=${() => step(1)}>${icon("later")}</button>
+            </summary>
+            <div class="mx-time-body">
+              <div class="mx-row mx-time-controls">
+                <button
+                  disabled=${dates.length < 2}
+                  onClick=${() => {
+                    if (!play) {
+                      setChosen(null);
+                      if (index === dates.length - 1) setCut(dates[0]);
+                    }
+                    setPlay(!play);
+                  }}
+                >
+                  ${play ? "Pause" : "Play"}
+                </button>
+                <div class="mx-time-seek">
+                <button class="mx-step" aria-label="Previous filing time" title="Previous filing time"
+                  aria-disabled=${index <= 0} onClick=${() => step(-1)}>${icon("earlier")}</button>
+                <input
+                  aria-label="Creation time"
+                  aria-valuetext=${index < 0 ? "No filing at or before this time" : when(dates[index], utc) + " · " + (index + 1) + " of " + dates.length}
+                  type="range"
+                  min="0"
+                  max=${Math.max(0, dates.length - 1)}
+                  disabled=${dates.length < 2}
+                  value=${Math.max(0, index)}
+                  onInput=${(e) => seek(+e.target.value)}
+                />
+                <button class="mx-step" aria-label="Next filing time" title="Next filing time"
+                  aria-disabled=${index >= dates.length - 1} onClick=${() => step(1)}>${icon("later")}</button>
+                </div>
+                <button
+                  disabled=${cut === null}
+                  onClick=${() => seek(dates.length - 1)}
+                >
+                  Latest
+                </button>
+                <select aria-label="Playback speed" title="Playback speed" value=${speed}
+                  disabled=${dates.length < 2} onChange=${e => setSpeed(Number(e.currentTarget.value))}>
+                  <option value="0.5">0.5×</option>
+                  <option value="1">1×</option>
+                  <option value="2">2×</option>
+                </select>
               </div>
-              <button
-                disabled=${cut === null}
-                onClick=${() => seek(dates.length - 1)}
-              >
-                Latest
-              </button>
-              <select aria-label="Playback speed" title="Playback speed" value=${speed}
-                disabled=${dates.length < 2} onChange=${e => setSpeed(Number(e.currentTarget.value))}>
-                <option value="0.5">0.5×</option>
-                <option value="1">1×</option>
-                <option value="2">2×</option>
-              </select>
+              <${Activity}
+                records=${connectedRecords}
+                selected=${hours}
+                change=${chooseHours}
+                loadedAt=${loadedAt}
+              />
             </div>
-            <${Activity}
-              records=${connectedRecords}
-              selected=${hours}
-              change=${chooseHours}
-              loadedAt=${loadedAt}
-            />
-          </div>
+          </details>
         </div>
         <div class="mx-panel mx-list" ref=${list} onKeyDown=${browseRows}>
           <h3>

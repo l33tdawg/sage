@@ -31,6 +31,7 @@ try {
     await expect(button("Lock CEREBRUM")).toBeVisible();
   }
   if (encrypted && phase === "reinstall") await unlock();
+  await button("Memory explorer").click();
   const tour = button("Quick tour");
   await tour.press("Enter");
   await button("Next").press("Enter");

@@ -969,7 +969,7 @@ body {
 /* Chain Activity Log */
 .chain-activity {
     border-bottom: 1px solid var(--border);
-    background: var(--bg-surface);
+    background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
     z-index: 50;
 }
 .chain-activity-resize-handle {
@@ -6158,6 +6158,164 @@ input[type="range"]::-moz-range-thumb {
     display: flex;
 }
 
+/* ⌘K Brain Spotlight */
+.spotlight-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+    color: var(--text-dim);
+    font: 400 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.spotlight-trigger:hover {
+    color: var(--text);
+    border-color: var(--border-light);
+    background: var(--bg-elevated);
+}
+.spotlight-trigger kbd {
+    font: 500 10.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    padding: 2px 5px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    background: color-mix(in srgb, var(--bg-surface) 75%, transparent);
+}
+@media (max-width: 900px) {
+    .spotlight-trigger-label,
+    .spotlight-trigger kbd {
+        display: none;
+    }
+    .spotlight-trigger {
+        padding: 0 7px;
+    }
+}
+.spotlight-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 6000;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: min(14vh, 110px) 16px 24px;
+    background: rgba(4, 8, 16, 0.52);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+.spotlight-dialog {
+    width: min(580px, 100%);
+    max-height: min(520px, 72vh);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(17, 21, 30, 0.88);
+    color: var(--text);
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+:root[data-theme="light"] .spotlight-dialog {
+    background: rgba(255, 255, 255, 0.92);
+    border-color: rgba(15, 23, 42, 0.14);
+    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.18);
+}
+.spotlight-input-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+}
+.spotlight-search-icon {
+    flex: none;
+    color: var(--text-muted);
+}
+.spotlight-input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font: 400 15px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    outline: none;
+}
+.spotlight-kbd {
+    flex: none;
+    padding: 3px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font: 500 11px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+.spotlight-results {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px 8px 10px;
+}
+.spotlight-group {
+    padding: 8px 10px 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.spotlight-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 11px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+}
+.spotlight-item.selected,
+.spotlight-item:hover {
+    background: color-mix(in srgb, var(--primary) 18%, transparent);
+}
+.spotlight-item-title {
+    font-size: 13.5px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.spotlight-item-sub {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.spotlight-status {
+    padding: 18px 12px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--text-dim);
+}
+.spotlight-foot {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 16px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
 /* The MRI graph contains only memories stored on this node. This companion
    panel keeps externally readable domains visible without drawing fake remote
    memories inside the local brain. */
@@ -6166,21 +6324,21 @@ input[type="range"]::-moz-range-thumb {
     top: 16px;
     left: 16px;
     z-index: 7;
-    width: min(350px, calc(100% - 32px));
-    min-width: 270px;
-    min-height: 180px;
-    max-height: calc(100% - 96px);
+    width: min(296px, calc(100% - 32px));
+    min-width: 248px;
+    min-height: 160px;
+    max-height: calc(100% - 104px);
     display: flex;
     flex-direction: column;
     overflow: hidden;
     resize: both;
-    border: 1px solid rgba(78, 116, 169, 0.45);
-    border-radius: 12px;
-    background: rgba(8, 15, 27, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 14px;
+    background: rgba(12, 16, 24, 0.72);
     color: #dceaff;
-    box-shadow: 0 12px 38px rgba(0, 0, 0, 0.42);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
 }
 .brain-domain-inventory.dragging {
     cursor: grabbing;
@@ -6199,9 +6357,11 @@ input[type="range"]::-moz-range-thumb {
     letter-spacing: 0.6px;
 }
 .brain-domain-inventory.collapsed {
+    width: auto;
+    min-width: 0;
     min-height: 0;
     height: auto !important;
-    resize: horizontal;
+    resize: none;
 }
 .brain-projection-warning {
     display: flex;

@@ -178,7 +178,7 @@
       location.reload();
       return;
     }
-    if (location.hash === "#/brain") {
+    if (!location.hash || location.hash === "#/" || location.hash === "#/brain") {
       find(".mx-menu")?.click();
       (await until("Memory explorer", () => find('[aria-label="Memory explorer"]'))).click();
     }
@@ -1745,6 +1745,8 @@
         b.textContent.includes("Original finding"),
       ),
     );
+    const timeDisclosure = find(".mx-time-disclosure");
+    if (timeDisclosure && !timeDisclosure.open) find(".mx-time-summary")?.click();
     const earlier = find('[aria-label="Previous filing time"]');
     const later = find('[aria-label="Next filing time"]');
     const timeSlider = find('[aria-label="Creation time"]');

@@ -165,9 +165,53 @@ const STYLE = `
 .mrib .legend .seg{margin:11px 0 3px;color:#9fb6d8;font-size:10px;letter-spacing:1.5px;text-transform:uppercase}
 .mrib .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
 .mrib .bar{width:16px;height:3px;border-radius:2px;display:inline-block}
-.mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:16px;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;overflow-x:auto}
+.mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:14px;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;overflow-x:auto;border-radius:14px}
 .mrib .hud > *{flex:none;white-space:nowrap}
+.mrib .hud-live{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;background:rgba(57,208,255,.10);border:1px solid rgba(57,208,255,.24);font-size:11px;font-weight:500;color:#bce8ff;transition:border-color .25s ease,background .25s ease,color .25s ease}
+.mrib .hud-live-dot{width:7px;height:7px;border-radius:50%;background:#5ee2a0;box-shadow:0 0 8px rgba(94,226,160,.85);transition:transform .2s ease,background .2s ease,box-shadow .2s ease}
+.mrib .hud-live.firing{background:rgba(94,226,160,.16);border-color:rgba(94,226,160,.45);color:#eaf9f2}
+.mrib .hud-live.firing .hud-live-dot{transform:scale(1.35);background:#5ee2a0;box-shadow:0 0 12px #5ee2a0}
+.mrib .hud-live.recall{background:rgba(57,208,255,.18);border-color:rgba(57,208,255,.5);color:#e6f7ff}
+.mrib .hud-live.recall .hud-live-dot{transform:scale(1.35);background:#39d0ff;box-shadow:0 0 12px #39d0ff}
+.mrib .hud-live.message{background:rgba(192,139,255,.18);border-color:rgba(192,139,255,.5);color:#f3eaff}
+.mrib .hud-live.message .hud-live-dot{transform:scale(1.35);background:#c08bff;box-shadow:0 0 12px #c08bff}
+.mrib .hud-live.offline{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.10);color:#7f93b5}
+.mrib .hud-live.offline .hud-live-dot{background:#6d7f9c;box-shadow:none}
+:root[data-theme="light"] .mrib .hud-live{background:rgba(14,116,144,.08);border-color:rgba(14,116,144,.22);color:#0f4c5c}
+:root[data-theme="light"] .mrib .hud-live.firing{background:rgba(16,185,129,.14);border-color:rgba(16,185,129,.42);color:#065f46}
+:root[data-theme="light"] .mrib .hud-live.offline{background:rgba(15,23,42,.05);border-color:rgba(15,23,42,.12);color:#64748b}
+.mrib .explore .ex-inspect{cursor:pointer;color:#dff6ff;background:rgba(57,208,255,.14);font:inherit;font-size:11px;font-weight:500;border:1px solid rgba(57,208,255,.35);border-radius:8px;padding:4px 10px;white-space:nowrap}
+.mrib .explore .ex-inspect:hover{background:rgba(57,208,255,.24)}
+:root[data-theme="light"] .mrib .explore .ex-inspect{color:#0e7490;background:rgba(14,116,144,.10);border-color:rgba(14,116,144,.32)}
 .mrib .hud .n{color:#f0f6ff;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
+.mrib .mode-switcher{position:absolute;top:16px;left:50%;transform:translateX(-50%);z-index:7;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(14,18,28,.76);border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(20px) saturate(170%);-webkit-backdrop-filter:blur(20px) saturate(170%);box-shadow:0 8px 28px rgba(0,0,0,.38)}
+.mrib .mode-switcher button{cursor:pointer;border:0;border-radius:999px;padding:6px 15px;background:transparent;color:#9fb6d8;font:500 12.5px/1 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;transition:background .18s ease,color .18s ease,box-shadow .18s ease}
+.mrib .mode-switcher button:hover{color:#eef6ff}
+.mrib .mode-switcher button[aria-pressed="true"]{background:rgba(57,208,255,.18);color:#f4fbff;box-shadow:inset 0 0 0 1px rgba(57,208,255,.42)}
+.mrib .mode-switcher button:focus-visible{outline:2px solid #39d0ff;outline-offset:2px}
+:root[data-theme="light"] .mrib .mode-switcher{background:rgba(255,255,255,.82);border-color:rgba(15,23,42,.12);box-shadow:0 8px 24px rgba(15,23,42,.10)}
+:root[data-theme="light"] .mrib .mode-switcher button{color:#475569}
+:root[data-theme="light"] .mrib .mode-switcher button[aria-pressed="true"]{background:rgba(14,116,144,.12);color:#0f172a;box-shadow:inset 0 0 0 1px rgba(14,116,144,.32)}
+.mrib .live-feed{position:absolute;top:16px;right:16px;z-index:6;width:270px;max-width:calc(100% - 32px);padding:9px 12px;border-radius:14px;background:rgba(14,18,28,.70);border:1px solid rgba(255,255,255,.11);backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%);box-shadow:0 10px 30px rgba(0,0,0,.36);transition:width .2s ease}
+.mrib .live-feed.quiet{width:auto;padding:7px 12px}
+.mrib .live-feed-head{display:flex;align-items:center;gap:7px;font-size:11.5px;font-weight:500;color:#cfe4fa}
+.mrib .live-feed-dot{width:7px;height:7px;border-radius:50%;background:#5ee2a0;box-shadow:0 0 8px rgba(94,226,160,.85);flex:none}
+.mrib .live-feed.offline .live-feed-dot{background:#6d7f9c;box-shadow:none}
+.mrib .live-feed-list{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+.mrib .live-feed.quiet .live-feed-list{display:none}
+.mrib .live-feed-item{display:flex;align-items:flex-start;gap:7px;width:100%;text-align:left;padding:6px 8px;border-radius:9px;border:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);color:#dceaff;font:11.5px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.mrib .live-feed-item.clickable{cursor:pointer}
+.mrib .live-feed-item.clickable:hover{background:rgba(57,208,255,.10);border-color:rgba(57,208,255,.28)}
+.mrib .live-feed-glyph{flex:none;font-size:11px;margin-top:1px}
+.mrib .live-feed-body{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mrib .live-feed-sub{display:block;color:#8fa3be;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:root[data-theme="light"] .mrib .live-feed{background:rgba(255,255,255,.82);border-color:rgba(15,23,42,.12);box-shadow:0 10px 26px rgba(15,23,42,.10)}
+:root[data-theme="light"] .mrib .live-feed-head{color:#0f172a}
+:root[data-theme="light"] .mrib .live-feed-item{background:rgba(15,23,42,.03);border-color:rgba(15,23,42,.07);color:#1e293b}
+:root[data-theme="light"] .mrib .live-feed-sub{color:#64748b}
+@media(max-width:960px){.mrib .live-feed{display:none}}
+@media(max-width:780px){.mrib .mode-switcher{display:none}}
+.mri-with-notice .mrib .mode-switcher,.mri-with-notice .mrib .live-feed{display:none}
 .mrib .hud .l{color:#8fa3be;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
 .mrib .hud .btn{cursor:pointer;color:#e6f0ff;background:rgba(255,255,255,.06);font:inherit;font-size:12px;font-weight:500;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:5px 10px;user-select:none}
 .mrib .hud .btn:hover{background:rgba(255,255,255,.12)}
@@ -411,6 +455,8 @@ export function mountMriBrain(container, opts = {}) {
   root.innerHTML = `
     <div class="mrib-graph"></div>
     <div class="boot">◉ ACQUIRING HIPPOCAMPAL FIELD…</div>
+    ${allowConnectome && !showDomainLegend ? '<div class="mode-switcher" role="group" aria-label="Brain view mode"><button type="button" class="ms-btn ms-memory" aria-pressed="true">Memories</button><button type="button" class="ms-btn ms-connectome" aria-pressed="false">Agents</button></div>' : ''}
+    ${!showDomainLegend && opts.sse ? '<aside class="live-feed quiet" aria-label="Live brain activity"><div class="live-feed-head"><span class="live-feed-dot" aria-hidden="true"></span><span class="live-feed-title">Live · Brain synced</span></div><div class="live-feed-list"></div></aside>' : ''}
     ${showScan ? '<div class="panel scan"><b>CEREBRUM · MRI</b><div class="s">◉ SCANNING</div></div>' : ''}
     ${showDomainLegend ? `<div class="panel legend">
       <div class="lg-head"><h4 class="lg-title">Domain tags</h4><button type="button" class="lg-toggle" aria-expanded="false"></button></div>
@@ -438,6 +484,7 @@ export function mountMriBrain(container, opts = {}) {
       <div class="lg-detail"><div class="seg">Connectome — typed links</div><div class="linktypes"></div></div>
     </div>` : ''}
     <div class="panel hud">
+      ${opts.sse ? '<div class="hud-live" role="status" aria-live="off"><span class="hud-live-dot" aria-hidden="true"></span><span class="hud-live-text">Live</span></div>' : ''}
       <div><div class="n nn">0</div><div class="l">memories</div></div>
       <div><div class="n ne">0</div><div class="l">synapses</div></div>
       <div><div class="n nc">0</div><div class="l">consolidated</div></div>
@@ -1070,6 +1117,242 @@ export function mountMriBrain(container, opts = {}) {
     else if (hullMat) { hullMat.opacity = eo; }
   }
 
+  // Real-time SSE neural firing engine: renders lightweight 3D expanding pulse
+  // rings and a calm cortical wireframe breath on live SSE activity without
+  // fabricating or leaking any unauthorized record data.
+  const SSE_PULSE_POOL_SIZE = 10;
+  const SSE_PULSE_MS = 1400;
+  const HULL_BREATH_MS = 950;
+  let ssePulseSprites = [];
+  let ssePulseActive = [];
+  let ssePulseRaf = 0;
+  let hullBreathStart = 0;
+  let sseHudTimer = null;
+  let sseFeedPruneTimer = null;
+  let sseFeedItems = [];
+  let sseFallbackIdx = 0;
+
+  function renderLiveFeed() {
+    const feed = $('.live-feed');
+    if (!feed) return;
+    if (mode === 'connectome') {
+      feed.style.display = 'none';
+      return;
+    }
+    feed.style.display = '';
+    const offline = opts.sse?.connected === false;
+    feed.classList.toggle('offline', offline);
+    const now = Date.now();
+    sseFeedItems = sseFeedItems.filter(it => now - it.at < 26000).slice(0, 3);
+    feed.classList.toggle('quiet', sseFeedItems.length === 0);
+    const title = feed.querySelector('.live-feed-title');
+    if (title) {
+      title.textContent = offline ? 'Reconnecting…'
+        : sseFeedItems.length ? 'Happening now' : 'Live · Brain synced';
+    }
+    const list = feed.querySelector('.live-feed-list');
+    if (!list) return;
+    list.replaceChildren();
+    for (const item of sseFeedItems) {
+      const canInspect = !!(item.memoryId && typeof opts.onInspectMemory === 'function');
+      const el = document.createElement(canInspect ? 'button' : 'div');
+      if (canInspect) el.type = 'button';
+      el.className = 'live-feed-item' + (canInspect ? ' clickable' : '');
+      el.innerHTML = `<span class="live-feed-glyph" style="color:${item.color}" aria-hidden="true">${item.glyph}</span><span class="live-feed-body">${escapeHtml(item.label)}${item.sub ? `<span class="live-feed-sub">${escapeHtml(item.sub)}</span>` : ''}</span>`;
+      if (canInspect) el.onclick = () => opts.onInspectMemory(item.memoryId, item.domain || '');
+      list.appendChild(el);
+    }
+    clearTimeout(sseFeedPruneTimer);
+    if (sseFeedItems.length) {
+      sseFeedPruneTimer = setTimeout(() => { if (!disposed) renderLiveFeed(); }, 5000);
+    }
+  }
+
+  function pushLiveFeed(entry) {
+    if (entry.dedupeKey) {
+      sseFeedItems = sseFeedItems.filter(it => it.dedupeKey !== entry.dedupeKey);
+    }
+    sseFeedItems.unshift({ ...entry, at: Date.now() });
+    sseFeedItems = sseFeedItems.slice(0, 3);
+    renderLiveFeed();
+  }
+
+  function setHudLive(label, tone = '') {
+    const pill = $('.hud-live');
+    if (!pill) return;
+    const text = pill.querySelector('.hud-live-text');
+    if (text) text.textContent = label;
+    pill.classList.remove('firing', 'recall', 'message', 'offline');
+    if (tone) pill.classList.add(tone);
+    clearTimeout(sseHudTimer);
+    if (tone && tone !== 'offline') {
+      sseHudTimer = setTimeout(() => {
+        if (disposed) return;
+        const p = $('.hud-live');
+        if (!p) return;
+        p.classList.remove('firing', 'recall', 'message');
+        const t = p.querySelector('.hud-live-text');
+        if (t && opts.sse?.connected !== false) t.textContent = 'Live';
+      }, 2600);
+    }
+  }
+
+  function ensurePulseSprites() {
+    if (!Graph || ssePulseSprites.length) return ssePulseSprites;
+    focusRingTexture = focusRingTexture || makeFocusRingTexture();
+    const scene = Graph.scene();
+    for (let i = 0; i < SSE_PULSE_POOL_SIZE; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: focusRingTexture,
+        color: 0x39d0ff,
+        transparent: true,
+        opacity: 0,
+        depthTest: false,
+        depthWrite: false,
+        blending: mriIsLight() ? THREE.NormalBlending : THREE.AdditiveBlending,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.renderOrder = 998;
+      sprite.visible = false;
+      scene.add(sprite);
+      ssePulseSprites.push(sprite);
+    }
+    return ssePulseSprites;
+  }
+
+  function stepSsePulses(now) {
+    ssePulseRaf = 0;
+    if (disposed || !Graph || document.hidden || reduceMotion) {
+      for (const s of ssePulseSprites) s.visible = false;
+      ssePulseActive = [];
+      hullBreathStart = 0;
+      setHullOpacity(curOpacity);
+      return;
+    }
+    let keepRunning = false;
+    if (hullBreathStart > 0) {
+      const elapsed = now - hullBreathStart;
+      if (elapsed >= 0 && elapsed < HULL_BREATH_MS) {
+        const wave = Math.sin((elapsed / HULL_BREATH_MS) * Math.PI);
+        const boost = mriIsLight() ? wave * 0.08 : wave * 0.048;
+        const eo = mriHullOpacity(Math.min(0.6, curOpacity + boost));
+        if (brainMat) { brainMat.opacity = eo; if (surfMat) surfMat.opacity = eo * 0.5; }
+        else if (hullMat) { hullMat.opacity = eo; }
+        keepRunning = true;
+      } else {
+        hullBreathStart = 0;
+        setHullOpacity(curOpacity);
+      }
+    }
+    const nextActive = [];
+    for (const item of ssePulseActive) {
+      const t = (now - item.start) / SSE_PULSE_MS;
+      if (t < 0 || t >= 1) {
+        item.sprite.visible = false;
+        continue;
+      }
+      const ease = 1 - Math.pow(1 - t, 3);
+      const scale = 12 + ease * 56;
+      item.sprite.scale.set(scale, scale, 1);
+      item.sprite.material.opacity = (1 - t) * (1 - t) * (mriIsLight() ? 0.78 : 0.92);
+      item.sprite.visible = true;
+      nextActive.push(item);
+      keepRunning = true;
+    }
+    ssePulseActive = nextActive;
+    if (keepRunning) ssePulseRaf = requestAnimationFrame(stepSsePulses);
+  }
+
+  function scheduleSsePulseFrame() {
+    if (!ssePulseRaf && !disposed && !document.hidden && !reduceMotion) {
+      ssePulseRaf = requestAnimationFrame(stepSsePulses);
+    }
+  }
+
+  function pickVisiblePulseNode(payload) {
+    const nodes = rendered && Array.isArray(rendered.nodes) ? rendered.nodes : null;
+    if (!nodes || !nodes.length) return null;
+    const memId = payload && (payload.memory_id || payload.id);
+    if (memId) {
+      const exact = nodes.find(n => n.id === memId || n.memory_id === memId);
+      if (exact) return exact;
+    }
+    const dom = payload && payload.domain;
+    if (dom) {
+      const lobe = nodes.filter(n => n.domain === dom);
+      if (lobe.length) {
+        sseFallbackIdx = (sseFallbackIdx + 1) % lobe.length;
+        return lobe[sseFallbackIdx];
+      }
+    }
+    sseFallbackIdx = (sseFallbackIdx + 1) % nodes.length;
+    return nodes[sseFallbackIdx];
+  }
+
+  function triggerSsePulse(kind, payload) {
+    if (disposed) return;
+    if (kind === 'block' || kind === 'consensus') {
+      const height = payload?.data?.height || payload?.height;
+      const txs = Number(payload?.data?.txs ?? payload?.data?.num_txs ?? 0);
+      setHudLive(height ? `Block #${height}` : 'Block minted', 'firing');
+      if (txs > 0 || sseFeedItems.length > 0) {
+        pushLiveFeed({
+          dedupeKey: 'block',
+          glyph: '●',
+          color: '#6cc0ff',
+          label: height ? `Brain synced · #${height}` : 'Brain synced',
+          sub: txs > 0 ? `${txs} committed ${txs === 1 ? 'change' : 'changes'}` : 'Consensus live',
+        });
+      }
+      if (!reduceMotion && !document.hidden && Graph) {
+        hullBreathStart = performance.now();
+        scheduleSsePulseFrame();
+      }
+      return;
+    }
+    const isRecall = kind === 'recall' || kind === 'search' || kind === 'hybrid';
+    const isMessage = kind === 'pipeline_send' || kind === 'pipeline_complete' || kind === 'connectome' || kind === 'agent';
+    const label = isRecall ? 'Recalling…'
+      : isMessage ? (kind === 'agent' ? 'Agent joined' : 'Agent traffic')
+      : kind === 'task' ? 'Task updated'
+      : kind === 'import' ? 'Importing…'
+      : 'Memory committed';
+    const tone = isRecall ? 'recall' : isMessage ? 'message' : 'firing';
+    setHudLive(label, tone);
+    const domain = payload?.domain || '';
+    const memoryId = payload?.memory_id || payload?.id || '';
+    pushLiveFeed({
+      dedupeKey: isRecall ? 'recall' : isMessage ? 'message' : memoryId || undefined,
+      glyph: isRecall ? '◎' : isMessage ? '⚡' : kind === 'task' ? '✓' : '✦',
+      color: isRecall ? '#39d0ff' : isMessage ? '#c08bff' : '#5ee2a0',
+      label: isRecall ? 'Semantic recall active'
+        : isMessage ? (kind === 'agent' ? 'Agent connected' : 'Agent message')
+        : kind === 'task' ? 'Task updated'
+        : kind === 'import' ? 'Memories imported'
+        : 'Memory saved',
+      sub: domain || (memoryId ? 'Click to inspect in Explorer' : 'Live update'),
+      memoryId,
+      domain,
+    });
+    if (reduceMotion || document.hidden || !Graph) return;
+    const target = pickVisiblePulseNode(payload);
+    if (!target || !Number.isFinite(target.x)) return;
+    const sprites = ensurePulseSprites();
+    const busy = new Set(ssePulseActive.map(p => p.sprite));
+    const sprite = sprites.find(s => !busy.has(s)) || sprites[0];
+    if (!sprite) return;
+    const hexColor = isRecall ? 0x39d0ff : isMessage ? 0xc08bff : 0x5ee2a0;
+    sprite.material.color.setHex(hexColor);
+    sprite.material.blending = mriIsLight() ? THREE.NormalBlending : THREE.AdditiveBlending;
+    sprite.position.set(target.x, target.y, target.z);
+    sprite.scale.set(12, 12, 1);
+    sprite.visible = true;
+    ssePulseActive = ssePulseActive.filter(p => p.sprite !== sprite);
+    ssePulseActive.push({ sprite, start: performance.now() });
+    hullBreathStart = performance.now();
+    scheduleSsePulseFrame();
+  }
+
   function ensureFocusMarker(){
     if (!Graph) return null;
     if (!focusMarker) {
@@ -1561,12 +1844,17 @@ export function mountMriBrain(container, opts = {}) {
             <button type="button" tabindex="0" data-font="down" title="Decrease note font size">A-</button>
             <button type="button" tabindex="0" data-font="up" title="Increase note font size">A+</button>
           </div>
+          ${typeof opts.onInspectMemory === 'function' && data?.id ? '<button type="button" tabindex="0" class="ex-inspect">Inspect in Explorer →</button>' : ''}
           <button type="button" tabindex="0" class="ex-back">← back to full brain</button>
         </div>
       </div>
       ${related.length ? `<div class="ex-board">${columns}</div>` : '<div class="ex-empty ex-empty-big">No related memories in this lobe or its neighbours.</div>'}`;
     applyExplorePrefs(p);
     wireExploreResize(p);
+    const inspectBtn = p.querySelector('.ex-inspect');
+    if (inspectBtn && typeof opts.onInspectMemory === 'function' && data?.id) {
+      inspectBtn.onclick = () => opts.onInspectMemory(data.id, data.domain || '');
+    }
     const back = p.querySelector('.ex-back');
     back.onclick = () => {
       exitFocus();
@@ -1797,6 +2085,12 @@ export function mountMriBrain(container, opts = {}) {
     // so existing nodes keep their exact spot and new memories land in place; no
     // re-heat, no reshuffle, no per-node position bookkeeping.
     if (opts.sse && typeof opts.sse.on === 'function') {
+      setHudLive(opts.sse.connected === false ? 'Reconnecting…' : 'Live', opts.sse.connected === false ? 'offline' : '');
+      renderLiveFeed();
+      subs.push(opts.sse.on('connection', ({ connected }) => {
+        setHudLive(connected ? 'Live' : 'Offline', connected ? '' : 'offline');
+        renderLiveFeed();
+      }));
       // A busy agent can commit every second. Wait for a short quiet window and
       // collapse the burst into one graph refresh instead of revalidating the
       // encrypted projection for every individual event.
@@ -1807,6 +2101,9 @@ export function mountMriBrain(container, opts = {}) {
       subs.push(() => clearTimeout(memoryRefreshTimer));
       ['remember','forget','reinstate','cocommit','import','update','consensus'].forEach(eventName=>{
         subs.push(opts.sse.on(eventName, reload));
+      });
+      ['remember','reinstate','cocommit','import','consensus','block','recall','search','hybrid','task','vote','pipeline_send','pipeline_complete','connectome','agent'].forEach(eventName=>{
+        subs.push(opts.sse.on(eventName, payload => triggerSsePulse(eventName, payload)));
       });
 
       // LIVE CONNECTOME FIRING. The tick carries nothing, so the data comes
@@ -1990,6 +2287,10 @@ export function mountMriBrain(container, opts = {}) {
       btn.setAttribute('aria-label', 'Connectome view');
       btn.setAttribute('aria-pressed', connectome ? 'true' : 'false');
     }
+    const msMem = $('.ms-memory'), msCon = $('.ms-connectome');
+    if (msMem) msMem.setAttribute('aria-pressed', connectome ? 'false' : 'true');
+    if (msCon) msCon.setAttribute('aria-pressed', connectome ? 'true' : 'false');
+    if (typeof renderLiveFeed === 'function') renderLiveFeed();
     const title = $('.lg-title'); if (title) title.textContent = connectome ? 'Connectome' : 'Domain tags';
     const browser = $('.agent-browser'); if (browser) { browser.classList.toggle('visible',connectome); browser.setAttribute('aria-hidden',connectome?'false':'true'); }
     const memoryGuide = $('.guide-memory'); if (memoryGuide) memoryGuide.hidden = connectome;
@@ -2049,6 +2350,9 @@ export function mountMriBrain(container, opts = {}) {
   };
   $('.b-op').oninput=function(){ const o=this.value/100; setHullOpacity(o); hullState.record(mode, o); };
   if (allowConnectome) $('.b-mode').onclick=function(){ setMode(mode==='connectome'?'memory':'connectome'); };
+  const msMemBtn = $('.ms-memory'), msConBtn = $('.ms-connectome');
+  if (msMemBtn) msMemBtn.onclick = () => setMode('memory');
+  if (msConBtn) msConBtn.onclick = () => setMode('connectome');
   $('.ai-select').onchange=function(){
     if (!this.value) { if(selectedAgentID) exitFocus(); return; }
     if (mode!=='connectome' || !rendered) return;
@@ -2074,10 +2378,20 @@ export function mountMriBrain(container, opts = {}) {
     clearTimeout(birthDecayTimer);
     clearInterval(dormancyTimer);
     clearTimeout(deepLinkTimer);
+    clearTimeout(sseHudTimer);
+    clearTimeout(sseFeedPruneTimer);
+    cancelAnimationFrame(ssePulseRaf);
+    ssePulseRaf = 0;
+    ssePulseActive = [];
     subs.forEach(u => { try { u && u(); } catch(e){ /* noop */ } });
     root.removeEventListener('pointermove', onMove, true);
     root.removeEventListener('pointerdown', onGraphPointerDown);
     try {
+      for (const s of ssePulseSprites) {
+        if (s.parent) s.parent.remove(s);
+        if (s.material) s.material.dispose();
+      }
+      ssePulseSprites = [];
       if (focusMarker && focusMarker.parent) focusMarker.parent.remove(focusMarker);
       if (focusMarker && focusMarker.material) focusMarker.material.dispose();
       if (focusRingTexture) focusRingTexture.dispose();

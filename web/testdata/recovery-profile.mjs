@@ -134,7 +134,22 @@ function observe(startingMarker) {
         closed = true;
         document.querySelector('[aria-label="Close setup"]').click();
       } else if (
-        (location.hash === "#/explore" || location.hash === "#/" || location.hash === "") &&
+        first &&
+        !switched &&
+        document.querySelector(".mri-wrap") &&
+        visible('[aria-label="Memory explorer"]')
+      ) {
+        switched = true;
+        document.querySelector('[aria-label="Memory explorer"]').click();
+      } else if (
+        first &&
+        !switched &&
+        document.querySelector(".mri-wrap") &&
+        visible(".mx-menu")
+      ) {
+        document.querySelector(".mx-menu").click();
+      } else if (
+        location.hash === "#/explore" &&
         visible('[data-tour="domains"]')
       ) {
         report(first ? "explorer" : "restored");
