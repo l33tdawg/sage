@@ -1841,6 +1841,60 @@ func TestBackfillFTS_IndexesGapIdempotentAndSkipsDeprecated(t *testing.T) {
 	require.NotEmpty(t, res, "backfilled rows must be findable via FTS")
 }
 
+// TestBackfillFTS_SkipsWhenVaultExpectedLocked verifies that an encrypted node
+// booting without a TTY passphrase (vaultExpected=true, vault=nil) never runs
+// FTS5 backfill against ciphertext or serves stale pre-encryption FTS rows.
+func TestBackfillFTS_SkipsWhenVaultExpectedLocked(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	require.NoError(t, s.InsertMemory(ctx, testMemory("mem-enc-1", "agent-x", "alpha bravo locked", "general")))
+	_, err := s.writeExecContext(ctx, `DELETE FROM memories_fts`)
+	require.NoError(t, err)
+
+	// Simulate GUI/native-shell boot on an encrypted node before CEREBRUM unlock.
+	s.SetVaultExpected(true)
+	require.True(t, s.VaultLocked())
+
+	require.NoError(t, s.BackfillFTS(ctx))
+
+	var ftsCount int64
+	require.NoError(t, s.conn.QueryRowContext(ctx, `SELECT count(*) FROM memories_fts`).Scan(&ftsCount))
+	require.Equal(t, int64(0), ftsCount, "locked encrypted vault must never backfill FTS5")
+
+	_, searchErr := s.SearchByText(ctx, "bravo", QueryOptions{TopK: 10})
+	require.Error(t, searchErr)
+	require.Contains(t, searchErr.Error(), ErrTextSearchVaultEncryptedMsg)
+}
+
+// TestBackfillFTS_UsesNonQuadraticQueryPlan guards against regressing back to
+// LEFT JOIN against the FTS5 virtual table, which executes O(N^2) virtual-table
+// scans under writeMu on large stores.
+func TestBackfillFTS_UsesNonQuadraticQueryPlan(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	rows, err := s.conn.QueryContext(ctx, `EXPLAIN QUERY PLAN
+		SELECT m.memory_id, m.content, m.domain_tag
+		FROM memories m
+		WHERE m.status != 'deprecated'
+		  AND m.memory_id NOT IN (SELECT memory_id FROM memories_fts)`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+
+	var plans []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
+		plans = append(plans, detail)
+	}
+	require.NoError(t, rows.Err())
+	joined := strings.Join(plans, "\n")
+	require.Contains(t, joined, "LIST SUBQUERY", "expected single-pass LIST SUBQUERY plan, got:\n%s", joined)
+	require.NotContains(t, joined, "LEFT-JOIN", "must not perform O(N^2) LEFT-JOIN against FTS5 virtual table:\n%s", joined)
+}
+
 // TestUpdateMemoryEmbedding_PreservesAgentProvider is the regression guard for
 // the embeddings re-embed feature: re-embedding must write the embedding_provider
 // column and NEVER touch `provider` (the submitting agent's LLM identity used for
