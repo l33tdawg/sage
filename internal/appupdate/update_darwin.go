@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -181,6 +182,141 @@ func validateMacOSBundleUpdateLayout(current, candidate macOSBundleLayout) error
 	)
 }
 
+func parseMacOSVersionParts(raw string) ([]int, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, false
+	}
+	segments := strings.Split(trimmed, ".")
+	parts := make([]int, 0, len(segments))
+	for _, seg := range segments {
+		if seg == "" {
+			return nil, false
+		}
+		v, err := strconv.Atoi(seg)
+		if err != nil || v < 0 {
+			return nil, false
+		}
+		parts = append(parts, v)
+	}
+	return parts, true
+}
+
+func validateMacOSMinimumSystemVersion(currentOS, requiredOS string) error {
+	requiredOS = strings.TrimSpace(requiredOS)
+	if requiredOS == "" {
+		return nil
+	}
+	reqParts, ok := parseMacOSVersionParts(requiredOS)
+	if !ok {
+		return fmt.Errorf("invalid LSMinimumSystemVersion %q in signed SAGE.app Info.plist", requiredOS)
+	}
+	curParts, ok := parseMacOSVersionParts(currentOS)
+	if !ok {
+		return fmt.Errorf("could not parse host macOS version %q", strings.TrimSpace(currentOS))
+	}
+	maxLen := len(reqParts)
+	if len(curParts) > maxLen {
+		maxLen = len(curParts)
+	}
+	for i := 0; i < maxLen; i++ {
+		curVal := 0
+		if i < len(curParts) {
+			curVal = curParts[i]
+		}
+		reqVal := 0
+		if i < len(reqParts) {
+			reqVal = reqParts[i]
+		}
+		if curVal < reqVal {
+			return fmt.Errorf(
+				"signed SAGE.app requires macOS %s or later, but this Mac is running macOS %s",
+				requiredOS,
+				strings.TrimSpace(currentOS),
+			)
+		}
+		if curVal > reqVal {
+			return nil
+		}
+	}
+	return nil
+}
+
+func readMacOSBundleMinimumSystemVersion(ctx context.Context, bundleRoot string) (string, error) {
+	plistPath := filepath.Join(bundleRoot, "Contents", "Info.plist")
+	data, err := os.ReadFile(plistPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("read signed app Info.plist: %w", err)
+	}
+	if bytes.HasPrefix(data, []byte("bplist")) {
+		out, plErr := exec.CommandContext(ctx, "/usr/bin/plutil", "-extract", "LSMinimumSystemVersion", "raw", "-o", "-", plistPath).Output() // #nosec G204 -- fixed Apple system tool and mounted bundle Info.plist
+		if plErr != nil {
+			// Missing key exits non-zero; treat absent key as no floor.
+			return "", nil
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	expectValue := false
+	for {
+		tok, tokErr := dec.Token()
+		if errors.Is(tokErr, io.EOF) {
+			break
+		}
+		if tokErr != nil {
+			return "", fmt.Errorf("parse signed app Info.plist: %w", tokErr)
+		}
+		start, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		switch start.Name.Local {
+		case "key":
+			var key string
+			if err := dec.DecodeElement(&key, &start); err != nil {
+				return "", fmt.Errorf("parse signed app Info.plist key: %w", err)
+			}
+			expectValue = key == "LSMinimumSystemVersion"
+		case "string":
+			if expectValue {
+				var value string
+				if err := dec.DecodeElement(&value, &start); err != nil {
+					return "", fmt.Errorf("parse signed app Info.plist LSMinimumSystemVersion: %w", err)
+				}
+				return strings.TrimSpace(value), nil
+			}
+		default:
+			if expectValue {
+				expectValue = false
+			}
+		}
+	}
+	return "", nil
+}
+
+func currentMacOSProductVersion(ctx context.Context) (string, error) {
+	out, err := exec.CommandContext(ctx, "/usr/bin/sw_vers", "-productVersion").Output() // #nosec G204 -- fixed Apple system tool
+	if err != nil {
+		return "", fmt.Errorf("determine host macOS version: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func verifyMacOSBundleMinimumSystemVersion(ctx context.Context, bundleRoot string) error {
+	requiredOS, err := readMacOSBundleMinimumSystemVersion(ctx, bundleRoot)
+	if err != nil || requiredOS == "" {
+		return err
+	}
+	currentOS, err := currentMacOSProductVersion(ctx)
+	if err != nil {
+		return err
+	}
+	return validateMacOSMinimumSystemVersion(currentOS, requiredOS)
+}
+
 func platformPendingUpdateMarker(execPath string) string {
 	if bundle := macOSAppBundleForExecutable(execPath); bundle != "" {
 		return bundle + pendingUpdateSuffix
@@ -290,6 +426,9 @@ func InstallDarwinAppUpdate(ctx context.Context, dmgPath, execPath, expectedVers
 		return "", err
 	}
 	if err = validateMacOSBundleUpdateLayout(currentPaths.Layout, sourcePaths.Layout); err != nil {
+		return "", err
+	}
+	if err = verifyMacOSBundleMinimumSystemVersion(ctx, sourceBundle); err != nil {
 		return "", err
 	}
 	if err = verifySignedSAGELeaf(ctx, filepath.Join(sourceBundle, "Contents", "MacOS", sageUpdateHelperName), sageHelperIdentifier); err != nil {

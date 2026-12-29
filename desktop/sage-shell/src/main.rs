@@ -29,6 +29,8 @@ const MAX_PENDING_ROUTES: usize = 32;
 const MAX_ROUTE_BYTES: usize = 2_048;
 const SHELL_STARTUP_CHALLENGE_ENV: &str = "SAGE_SHELL_STARTUP_CHALLENGE";
 const DAEMON_ALREADY_RUNNING_EXIT_CODE: i32 = 73;
+const PRODUCTION_BUNDLE_IDENTIFIER: &str = "com.sage.brain";
+const EXISTING_LOCK_INCOMPATIBLE_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(target_os = "macos")]
 const INSTALL_OFFLINE_PACK_MENU_ID: &str = "install-offline-model-pack";
 #[cfg(target_os = "macos")]
@@ -133,6 +135,7 @@ struct LaunchAttempt {
     expected_proof: String,
     child: Option<Child>,
     attach_existing: bool,
+    attach_existing_since: Option<Instant>,
 }
 
 impl LaunchAttempt {
@@ -143,6 +146,9 @@ impl LaunchAttempt {
         match child.try_wait().map_err(|error| error.to_string())? {
             Some(status) => {
                 self.attach_existing = allows_existing_attachment_exit_code(status.code());
+                if self.attach_existing {
+                    self.attach_existing_since.get_or_insert_with(Instant::now);
+                }
                 self.child = None;
                 Ok(())
             }
@@ -153,6 +159,13 @@ impl LaunchAttempt {
     fn allows_existing_attachment(&mut self) -> Result<bool, String> {
         self.observe_exit()?;
         Ok(self.attach_existing)
+    }
+
+    fn existing_lock_without_control(&self, now: Instant) -> bool {
+        self.attach_existing
+            && self.attach_existing_since.is_some_and(|since| {
+                now.saturating_duration_since(since) >= EXISTING_LOCK_INCOMPATIBLE_TIMEOUT
+            })
     }
 }
 
@@ -586,6 +599,7 @@ fn supervise<R: tauri::Runtime>(
     let mut startup = StartupDisplay::Idle;
     let mut supervisor = restart::Supervisor::default();
     let mut offline_pack_checked = false;
+    let require_exact_release = app.config().identifier == PRODUCTION_BUNDLE_IDENTIFIER;
     // On Mac, let WebKit prepare the confined local recovery document while
     // the supervisor contacts the daemon. This signal only means the worker
     // started. A dashboard still requires a verified, renderable status.
@@ -606,7 +620,7 @@ fn supervise<R: tauri::Runtime>(
                 }
             }
         }
-        let response = control::status(&sage_home);
+        let response = control::status_for_bundle(&sage_home, require_exact_release);
         let now = Instant::now();
         match &response {
             Ok((status, peer)) => {
@@ -652,7 +666,11 @@ fn supervise<R: tauri::Runtime>(
                 {
                     startup = StartupDisplay::Failed;
                 }
-                let view = if error.is_incompatible() {
+                let view = if error.is_incompatible()
+                    || launch_attempt
+                        .as_ref()
+                        .is_some_and(|attempt| attempt.existing_lock_without_control(now))
+                {
                     RecoveryView::Incompatible
                 } else {
                     match supervisor.unavailable(now) {
@@ -790,6 +808,7 @@ fn launch_bundled_daemon<R: tauri::Runtime>(
         expected_proof,
         child: Some(child),
         attach_existing: false,
+        attach_existing_since: None,
     })
 }
 
@@ -816,7 +835,11 @@ fn handle_full_backup_request<R: tauri::Runtime>(
     // A picker can outlive the daemon generation observed by the last poll.
     // Require fresh proof of the exact owned, renderable service before TERM.
     #[cfg(target_os = "macos")]
-    if !control::status(sage_home).is_ok_and(|(status, peer)| {
+    if !control::status_for_bundle(
+        sage_home,
+        app.config().identifier == PRODUCTION_BUNDLE_IDENTIFIER,
+    )
+    .is_ok_and(|(status, peer)| {
         supervisor.backup_source_matches(&status.instance_generation, status.state, peer)
     }) {
         show_backup_alert(
@@ -3163,6 +3186,7 @@ os._exit(0 if mode == "drain" else 3)
             expected_proof: "expected".into(),
             child: None,
             attach_existing: false,
+            attach_existing_since: None,
         });
         assert!(launch_attempt_allows_browser_fallback(
             &matching,
@@ -3178,5 +3202,18 @@ os._exit(0 if mode == "drain" else 3)
             &missing,
             &mut spawned
         ));
+    }
+
+    #[test]
+    fn pre_control_lock_holder_surfaces_incompatible_after_timeout() {
+        let start = Instant::now();
+        let attempt = LaunchAttempt {
+            expected_proof: "expected".into(),
+            child: None,
+            attach_existing: true,
+            attach_existing_since: Some(start),
+        };
+        assert!(!attempt.existing_lock_without_control(start + Duration::from_secs(4)));
+        assert!(attempt.existing_lock_without_control(start + Duration::from_secs(5)));
     }
 }

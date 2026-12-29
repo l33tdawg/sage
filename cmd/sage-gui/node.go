@@ -2007,12 +2007,30 @@ func runServe(startupProof string) (rerr error) {
 	// Preview builds represented peer Write with an ordinary AccessGrant. That
 	// credential is reusable through public REST or raw Comet even when the
 	// federation Manager cannot start, so retirement cannot be conditional on
-	// transport availability. Revoke every recorded preview grant before even
-	// binding an API listener and refuse to serve if consensus cannot confirm it.
-	if cleanupErr := dashboard.ReconcileFederationManagedGrants(ctx); cleanupErr != nil {
-		return fmt.Errorf("retire unsafe federation Write grants before serving: %w", cleanupErr)
+	// transport availability. When the vault is unlocked at startup, revoke
+	// every recorded preview grant before even binding an API listener and
+	// refuse to serve if consensus cannot confirm it. When the vault starts
+	// locked, SetLocalTxAdmissionBlocked(true) already blocks every CheckTx
+	// (including any leftover peer grant), so defer retirement to OnVaultUnlocked
+	// right after admission opens so the encrypted unlock UI can still bind.
+	if vaultLockedAtStartup {
+		logger.Info().Msg("vault locked at startup; deferring federation managed-grant reconciliation until vault unlock")
+		dashboard.OnVaultUnlocked = chainPostUnlockFederationGrantCleanup(
+			dashboard.OnVaultUnlocked,
+			func() error {
+				return dashboard.ReconcileFederationManagedGrants(ctx)
+			},
+			dashboard.StartFederationManagedGrantReconciler,
+			func(cleanupErr error) {
+				logger.Warn().Err(cleanupErr).Msg("federation managed-grant reconciliation after vault unlock failed; background reconciler will retry")
+			},
+		)
+	} else {
+		if cleanupErr := dashboard.ReconcileFederationManagedGrants(ctx); cleanupErr != nil {
+			return fmt.Errorf("retire unsafe federation Write grants before serving: %w", cleanupErr)
+		}
+		dashboard.StartFederationManagedGrantReconciler()
 	}
-	dashboard.StartFederationManagedGrantReconciler()
 
 	httpServer := &http.Server{
 		Addr:         cfg.RESTAddr,
