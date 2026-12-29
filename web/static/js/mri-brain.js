@@ -146,9 +146,9 @@ function mriHullOpacity(o){ return mriIsLight() ? Math.min(0.4, 0.24 + o * 0.16)
 
 const STYLE = `
 .mrib{position:absolute;inset:0;overflow:hidden;background:radial-gradient(1200px 800px at 70% 18%,#08090c 0%,#040406 60%);
-  font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#cfe3ff}
+  font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;color:#d8e6f8}
 .mrib-graph{position:absolute;inset:0}
-.mrib .panel{position:absolute;background:rgba(10,16,28,.78);border:1px solid #15233b;border-radius:12px;backdrop-filter:blur(8px);box-shadow:0 8px 40px #0008;z-index:5}
+.mrib .panel{position:absolute;background:rgba(16,20,28,.76);border:1px solid rgba(255,255,255,.12);border-radius:12px;backdrop-filter:blur(16px) saturate(160%);box-shadow:0 8px 32px rgba(0,0,0,.45);z-index:5}
 .mrib .legend{top:16px;right:16px;width:max-content;padding:13px 15px;max-height:90%;overflow:auto;resize:vertical;min-width:240px;max-width:600px;min-height:150px}
 .mrib .legend.collapsed .lg-detail{display:none}
 .mrib .legend.collapsed{max-height:70%}
@@ -167,10 +167,10 @@ const STYLE = `
 .mrib .bar{width:16px;height:3px;border-radius:2px;display:inline-block}
 .mrib .hud{bottom:16px;left:16px;padding:10px 14px;display:flex;gap:16px;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;overflow-x:auto}
 .mrib .hud > *{flex:none;white-space:nowrap}
-.mrib .hud .n{color:#eaf4ff;font-size:17px;font-weight:700}
-.mrib .hud .l{color:#5d7395;font-size:10px;letter-spacing:1px;text-transform:uppercase}
-.mrib .hud .btn{cursor:pointer;color:#39d0ff;background:transparent;font:inherit;border:1px solid #15233b;border-radius:8px;padding:6px 11px;user-select:none}
-.mrib .hud .btn:hover{background:#0e1b30}
+.mrib .hud .n{color:#f0f6ff;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
+.mrib .hud .l{color:#8fa3be;font-size:10px;letter-spacing:.6px;text-transform:uppercase}
+.mrib .hud .btn{cursor:pointer;color:#e6f0ff;background:rgba(255,255,255,.06);font:inherit;font-size:12px;font-weight:500;border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:5px 10px;user-select:none}
+.mrib .hud .btn:hover{background:rgba(255,255,255,.12)}
 .mrib .hud .b-mode[aria-pressed="true"]{background:#0e2943;border-color:#39d0ff}
 .mrib .hud .b-typed[aria-pressed="true"]{background:#0e2943;border-color:#39d0ff}
 .mrib .hud .btn:focus-visible,.mrib .lg-toggle:focus-visible{outline:2px solid #39d0ff;outline-offset:2px}

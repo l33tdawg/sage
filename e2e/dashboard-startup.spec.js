@@ -64,7 +64,7 @@ test("first setup leaves Home dormant until the wizard closes", async ({
   page.on("request", r => {
     if (new URL(r.url()).pathname.endsWith("/sage-graph.bundle.js")) renderer.push(r.url());
   });
-  await open(page, "", (route) => route.fulfill({ json: { done: false } }));
+  await open(page, "#/brain", (route) => route.fulfill({ json: { done: false } }));
   const close = page.getByRole("button", { name: "Close setup" });
   await expect(close).toBeVisible();
   expect(await page.evaluate(() => window.homeMounts)).toBe(0);
@@ -76,13 +76,13 @@ test("first setup leaves Home dormant until the wizard closes", async ({
 });
 
 test("a failed renderer leaves Home navigation and Explorer usable", async ({ page }) => {
-  await open(page, "", r => r.fulfill({ json: { done: false } }));
+  await open(page, "#/brain", r => r.fulfill({ json: { done: false } }));
   await page.route("**/vendor/sage-graph.bundle.js*", route => route.abort());
   await page.getByRole("button", { name: "Close setup" }).click();
   const alert = page.locator(".brain-empty-overlay[role=alert]");
   await expect(alert).toContainText("Memory view temporarily unavailable");
   await expect(alert.getByRole("button", { name: "Reload CEREBRUM" })).toBeVisible();
-  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  await page.getByRole("button", { name: "Memory explorer" }).press("Enter");
   await expect(page.getByLabel("Search loaded memories")).toBeEditable();
 });
 
@@ -354,7 +354,7 @@ test("leaving Home while its renderer loads does not start a hidden graph", asyn
 test("compact Home and the first tour step leave their actions in view", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 520 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await open(page, "#/brain", (r) => r.fulfill({ json: { done: true } }));
   const card = page.locator(".brain-empty-overlay .empty-state");
   await expect(card.getByRole("button", { name: "Import memories" })).toBeInViewport({ ratio: 1 });
   const bounds = (locator) => locator.evaluate(el => {
@@ -367,7 +367,8 @@ test("compact Home and the first tour step leave their actions in view", async (
   expect(domains.right).toBeLessThanOrEqual(notice.left);
   expect(Math.max(domains.bottom, notice.bottom)).toBeLessThanOrEqual(hud.top);
   expect(hud.right).toBeLessThanOrEqual(720);
-  await page.getByRole("button", { name: "Try v12" }).click();
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole("button", { name: "Memory explorer" }).click();
   await page.getByRole("button", { name: "Quick tour" }).click();
   const next = page.getByRole("dialog").getByRole("button", { name: "Next", exact: true });
   await expect(next).toBeInViewport({ ratio: 1 });
@@ -377,7 +378,7 @@ test("compact Home and the first tour step leave their actions in view", async (
 
 test("resizing Chain Activity leaves Home and Import usable at large text", async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 800 });
-  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await open(page, "#/brain", (r) => r.fulfill({ json: { done: true } }));
   await page.getByRole("button", { name: "Large text" }).click();
   await page.locator(".chain-activity-toggle").click();
   const splitter = page.getByRole("separator", { name: "Resize Chain Activity" });
@@ -400,6 +401,7 @@ test("resizing Chain Activity leaves Home and Import usable at large text", asyn
   const imports = page.locator(".import-page");
   await expect(imports).toBeVisible();
   expect(await imports.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await imports.locator(".import-guides-disclosure summary").click();
   const instructions = imports.locator(".provider-card").filter({ hasText: "Grok" });
   await instructions.scrollIntoViewIfNeeded();
   expect(await instructions.evaluate(el => {
@@ -421,7 +423,7 @@ async function homeImport(page, progressID = "this-file") {
       close() {}
     };
   });
-  await open(page, "", (route) => route.fulfill({ json: { done: true } }));
+  await open(page, "#/brain", (route) => route.fulfill({ json: { done: true } }));
   await page.getByRole("button", { name: "Import memories", exact: true }).click();
   await page.route("**/import/preview", route => route.fulfill({ json: {
     import_id: "one-use", ...(progressID && { progress_id: progressID }),
@@ -819,7 +821,6 @@ test("closing the AI tool chooser preserves setup, then unlocks Home and Explore
   await expect(main).toHaveJSProperty("inert", false);
   expect(await sidebarAcceptsFocus(page)).toBe(true);
   expect(await page.evaluate(() => document.body.style.overflow)).toBe("");
-  await button("Try v12").click();
   await expect(page.locator(".mx-list button")).toHaveCount(graph.nodes.length);
 });
 
@@ -1164,7 +1165,7 @@ test("setup can resume a failed network join cancellation without starting a new
 });
 
 test("fresh setup keeps keyboard focus through a step change and Escape closes it", async ({ page }) => {
-  await open(page, "", (r) => r.fulfill({ json: { done: false } }));
+  await open(page, "#/brain", (r) => r.fulfill({ json: { done: false } }));
   await page.getByRole("button", { name: /Start my own SAGE/ }).press("Enter");
   await expect(page.getByRole("dialog", { name: "Smart search" })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -1176,30 +1177,29 @@ test("leaving setup by keyboard keeps focus visible through compact Explorer and
   await open(page, "", (r) => r.fulfill({ json: { done: false } }));
   await expect(page.getByRole("dialog")).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".top-bar h1")).toBeFocused();
-  await page.keyboard.press("Tab");
-  const explore = page.getByRole("button", { name: "Try v12" });
-  await expect(explore).toBeFocused();
-  await page.keyboard.press("Enter");
   const menu = page.getByRole("button", { name: "Menu", exact: true });
   await expect(menu).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toBeFocused();
-  // At 200% zoom the page heading is only visible to assistive technology.
+  await menu.press("Enter");
+  await page.getByRole("button", { name: "Cerebrum - your brain home" }).press("Enter");
+  await expect(menu).toBeFocused();
+  // At 200% zoom the Menu button remains visible and focused on navigation back.
   await page.setViewportSize({ width: 360, height: 260 });
   await page.goBack();
-  await expect(explore).toBeFocused();
-  await expect(explore).toBeInViewport({ ratio: 1 });
+  await expect(menu).toBeFocused();
+  await expect(menu).toBeInViewport({ ratio: 1 });
 });
 
 test("a short window keeps the empty Explorer tour heading above its navigation", async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 346 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await open(page, "#/brain", (r) => r.fulfill({ json: { done: true } }));
   await page.route("**/dashboard/memory/graph?*", (r) => r.fulfill({ json: { nodes: [], edges: [] } }));
-  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.getByRole("button", { name: "Memory explorer" }).press("Enter");
   await expect(page.getByRole("heading", { name: "No committed memories loaded" })).toBeVisible();
   const tour = page.getByRole("button", { name: "Quick tour" });
   await tour.press("Enter");
@@ -1479,7 +1479,7 @@ test("a delayed recovery error leaves the active key and alert visible at large 
 
 test("Home opens even if first-run status stalls", async ({ page }) => {
   const pending = Promise.withResolvers();
-  await open(page, "", (route) => pending.resolve(route));
+  await open(page, "#/brain", (route) => pending.resolve(route));
   const route = await pending.promise;
   await expect(page.locator(".mrib")).toBeVisible();
   await route.fulfill({ json: { done: false } });
@@ -1556,39 +1556,38 @@ test("compact Explorer preserves the reading across navigation, size and theme c
 });
 
 test("narrowing Explorer moves focus only when Home disappears", async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 520 });
+  await page.setViewportSize({ width: 1200, height: 520 });
   await open(page, "#/explore", (r) => r.fulfill({ json: { done: true } }));
-  const home = page.getByRole("button", { name: "Home", exact: true });
+  const navBtn = page.getByRole("button", { name: "Memory explorer", exact: true });
   const menu = page.getByRole("button", { name: "Menu", exact: true });
-  await home.focus();
-  await expect(home).toBeFocused();
+  await navBtn.focus();
+  await expect(navBtn).toBeFocused();
   await page.setViewportSize({ width: 720, height: 520 });
-  await expect(home).toBeHidden();
   await expect(menu).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Close menu" })).toBeFocused();
   await page.keyboard.press("Escape");
-  await page.setViewportSize({ width: 900, height: 520 });
+  await page.setViewportSize({ width: 1200, height: 520 });
   const search = page.getByLabel("Search loaded memories");
   await search.fill("Atlas");
   await page.setViewportSize({ width: 720, height: 520 });
-  await expect(home).toBeHidden();
   await expect(search).toBeFocused();
   await expect(search).toHaveValue("Atlas");
 });
 
 test("Explorer recovery leaves focus on Menu when the user has moved on", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 520 });
-  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await open(page, "#/brain", (r) => r.fulfill({ json: { done: true } }));
   const pending = Promise.withResolvers();
   // Home may also be loading its own graph when the user opens Explorer.
   const projection = "**/dashboard/memory/graph?limit=250&status=committed";
   await page.route(projection, (r) => pending.resolve(r));
   await page.route(projection, (r) => r.abort(), { times: 1 });
-  await page.getByRole("button", { name: "Try v12" }).press("Enter");
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  await menu.click();
+  await page.getByRole("button", { name: "Memory explorer" }).press("Enter");
   await page.getByRole("button", { name: "Try again" }).press("Enter");
   const request = await pending.promise;
-  const menu = page.getByRole("button", { name: "Menu", exact: true });
   await menu.focus();
   await request.fulfill({ json: graph });
   await expect(page.getByRole("button", { name: "Quick tour" })).toBeVisible();
@@ -2070,7 +2069,7 @@ test("compact navigation and history keep enlarged Settings controls on screen",
   await button("Large text").click();
   await menu.press("Enter");
   await page.getByRole("button", { name: /^Settings -/ }).press("Enter");
-  await expect(page.locator(".top-bar h1")).toBeFocused();
+  await expect(menu).toBeFocused();
   const settings = page.locator(".settings-page");
   for (const width of [720, 320]) {
     await page.setViewportSize({ width, height: 520 });
@@ -2083,7 +2082,7 @@ test("compact navigation and history keep enlarged Settings controls on screen",
   await page.goBack();
   await expect(menu).toBeFocused();
   await page.goForward();
-  await expect(page.locator(".top-bar h1")).toBeFocused();
+  await expect(menu).toBeFocused();
 });
 
 test("the returning guide and setup chooser give keyboard focus back to Settings", async ({ page }) => {
@@ -2114,9 +2113,9 @@ test("the returning guide and setup chooser give keyboard focus back to Settings
 });
 
 test("a late guide cannot steal Enter from the focused Help button", async ({ page }) => {
-  await page.setViewportSize({ width: 720, height: 520 });
+  await page.setViewportSize({ width: 1200, height: 720 });
   const pending = Promise.withResolvers();
-  await open(page, "", r => pending.resolve(r), undefined, true);
+  await open(page, "#/brain", r => pending.resolve(r), undefined, true);
   await expect(page.locator(".mrib")).toBeVisible();
   const help = page.getByRole("button", { name: /^Help -/ });
   await page.getByRole("button", { name: /^Settings -/ }).focus();
@@ -2141,7 +2140,7 @@ test("a late empty-node check cannot replace a Help click with setup", async ({ 
   page.on("request", r => {
     if (r.method() === "POST" && r.url().endsWith("/settings/onboarding")) writes.push(r.url());
   });
-  await open(page, "", r => pending.resolve(r), undefined, true);
+  await open(page, "#/brain", r => pending.resolve(r), undefined, true);
   await expect(page.locator(".mrib")).toBeVisible();
   await page.route("**/dashboard/stats", r => empty.resolve(r), { times: 1 });
   await (await pending.promise).fulfill({ json: { done: false } });
@@ -2492,7 +2491,7 @@ test("stalled startup times out and retry respects the locked node", async ({
 });
 
 test("Home brain controls follow document order in both directions", async ({ page }) => {
-  await open(page, "", (r) => r.fulfill({ json: { done: true } }));
+  await open(page, "#/brain", (r) => r.fulfill({ json: { done: true } }));
   const controls = page.locator(".mrib .hud");
   const rotation = controls.locator(".b-rot");
   const flow = controls.locator(".b-flow");

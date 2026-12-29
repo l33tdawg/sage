@@ -62,12 +62,23 @@ export function useThreadNames(anchor, records, sse) {
   return directory?.ids === ids ? directory.names : null;
 }
 
+export function shortAuthorID(id) {
+  if (typeof id !== "string") return "";
+  return id.length > 20 ? id.slice(0, 8) + "…" + id.slice(-4) : id;
+}
+
 export const byline = (n, names) =>
   n.agent_label || (!n.agent_is_root && names?.get(n.agent)) || n.agent || "Unknown author";
 
 export function filingLabel(n, names) {
   const label = byline(n, names);
   return names?.has(n.agent) && label !== n.agent ? label + " · " + n.agent : label;
+}
+
+export function compactFilingLabel(n, names) {
+  const label = byline(n, names);
+  if (label === n.agent) return shortAuthorID(label);
+  return label;
 }
 
 // Breadth-first traversal keeps one shortest path. Never traverse outside the

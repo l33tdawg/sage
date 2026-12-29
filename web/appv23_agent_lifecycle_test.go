@@ -735,6 +735,55 @@ func TestAppV23GraphLabelsRootAuthorshipWithoutCreatingAnAgent(t *testing.T) {
 	assert.True(t, graph.Nodes[0].AgentIsRoot)
 }
 
+func TestGraphAgentLabelsResolveRegisteredNamesWithoutRootSpoofing(t *testing.T) {
+	fixture := newAppV23AccessFixture(t)
+	sqlStore, err := store.NewSQLiteStore(context.Background(), filepath.Join(t.TempDir(), "sage.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlStore.Close()) })
+
+	normalID := "8de9445ce1587c2d76e8ebe7bdd591df46066717a682c3a04f5ad82162452a05"
+	spoofID := "62a4fb76cb0ff019a2e44d2f49a4ee34efbee63a290c4afae055ef88345a1838"
+	require.NoError(t, sqlStore.CreateAgent(context.Background(), &store.AgentEntry{
+		AgentID: normalID, Name: "Fulcrum", Role: "member", Status: "active",
+	}))
+	require.NoError(t, sqlStore.CreateAgent(context.Background(), &store.AgentEntry{
+		AgentID: spoofID, Name: "CEREBRUM Root", Role: "member", Status: "active",
+	}))
+	insertTestMemoryWithAgent(t, sqlStore, "mem-normal", "work", normalID)
+	insertTestMemoryWithAgent(t, sqlStore, "mem-spoof", "work", spoofID)
+	publishAppV23DashboardRecord(t, sqlStore, fixture.badger, "mem-normal", uint8(store.ClearanceInternal), true)
+	publishAppV23DashboardRecord(t, sqlStore, fixture.badger, "mem-spoof", uint8(store.ClearanceInternal), true)
+
+	h := appV23AccessTestHandler(fixture, "", nil)
+	h.store = sqlStore
+	body, err := h.computeGraphJSON(context.Background(), "proposed", "", 10, true, nil)
+	require.NoError(t, err)
+
+	var graph struct {
+		Nodes []struct {
+			ID          string `json:"id"`
+			Agent       string `json:"agent"`
+			AgentLabel  string `json:"agent_label"`
+			AgentIsRoot bool   `json:"agent_is_root"`
+		} `json:"nodes"`
+	}
+	require.NoError(t, json.Unmarshal(body, &graph))
+	byID := make(map[string]struct {
+		Label  string
+		IsRoot bool
+	})
+	for _, n := range graph.Nodes {
+		byID[n.ID] = struct {
+			Label  string
+			IsRoot bool
+		}{Label: n.AgentLabel, IsRoot: n.AgentIsRoot}
+	}
+	assert.Equal(t, "Fulcrum", byID["mem-normal"].Label)
+	assert.False(t, byID["mem-normal"].IsRoot)
+	assert.Empty(t, byID["mem-spoof"].Label, "non-root agent must never spoof CEREBRUM Root label")
+	assert.False(t, byID["mem-spoof"].IsRoot)
+}
+
 func mustAppV23Root(t *testing.T, badgerStore *store.BadgerStore) *store.AppV23RootState {
 	t.Helper()
 	root, err := badgerStore.GetAppV23Root()

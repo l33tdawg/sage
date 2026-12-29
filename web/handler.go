@@ -3503,6 +3503,20 @@ func (h *DashboardHandler) computeGraphJSON(ctx context.Context, statusParam, dr
 	// Build domain groups for edge generation
 	domainMemories := make(map[string][]string)
 	rootAuthors := make(map[string]bool)
+	agentLabels := make(map[string]string)
+	if agentStore, ok := h.store.(store.AgentStore); ok {
+		if agents, listErr := agentStore.ListAgents(ctx); listErr == nil {
+			for _, ag := range agents {
+				if ag == nil || ag.AgentID == "" {
+					continue
+				}
+				name := strings.TrimSpace(ag.Name)
+				if name != "" && !strings.EqualFold(name, "CEREBRUM Root") {
+					agentLabels[ag.AgentID] = name
+				}
+			}
+		}
+	}
 	renderedRecords := make(map[string]*memory.MemoryRecord, len(records))
 	parents := make(map[string]*store.MemoryParent)
 	for _, record := range records {
@@ -3521,6 +3535,11 @@ func (h *DashboardHandler) computeGraphJSON(ctx context.Context, statusParam, dr
 			}
 			if agentIsRoot {
 				agentLabel = "CEREBRUM Root"
+			}
+		}
+		if !agentIsRoot {
+			if label := agentLabels[rec.SubmittingAgent]; label != "" {
+				agentLabel = label
 			}
 		}
 		nodes = append(nodes, graphNode{

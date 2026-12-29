@@ -159,7 +159,8 @@ function MemoryMap({
   const key = new Map();
   for (const link of focus?.links || [])
     if (scope.has(link.id)) key.set(link.label, link.color);
-  return html`<div class="mx-views">
+  const [expanded, setExpanded] = useState(false);
+  return html`<div class="mx-views ${expanded ? "mx-views-expanded" : ""}">
     <div class="mx-row mx-viewbar">
       <button
         class="mx-options-toggle"
@@ -168,13 +169,22 @@ function MemoryMap({
       >
         Map options ${open ? "▴" : "▾"}
       </button>
-      <div role="group" aria-label="Memory map view">
-        <button aria-pressed=${!flat} onClick=${() => change({ flat: false })}>
-          3D brain
+      <div class="mx-row" style="gap:6px;">
+        <button
+          class="mx-map-size-toggle"
+          aria-pressed=${expanded}
+          onClick=${() => setExpanded(!expanded)}
+        >
+          ${expanded ? "Compact map" : "Expand map"}
         </button>
-        <button aria-pressed=${flat} onClick=${() => change({ flat: true })}>
-          2D links
-        </button>
+        <div role="group" aria-label="Memory map view">
+          <button aria-pressed=${!flat} onClick=${() => change({ flat: false })}>
+            3D brain
+          </button>
+          <button aria-pressed=${flat} onClick=${() => change({ flat: true })}>
+            2D links
+          </button>
+        </div>
       </div>
     </div>
     ${

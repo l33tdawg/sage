@@ -22,7 +22,6 @@ SHELL_UI = {
 }
 INSTALL_MARKERS = (
     "Verified offline install and backup menu actions",
-    "Installed app: Try v12",
     "Verified enabled: Quick tour",
     "Installed app: Live activity",
     "Verified enabled: Live activity · Display paused",

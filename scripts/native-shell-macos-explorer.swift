@@ -436,7 +436,7 @@ func unlockFixture(_ value: String) {
            CFGetTypeID(focused) == AXUIElementGetTypeID() {
             let field = focused as! AXUIElement
             if attribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole {
-                guard find(["Try v12", "Quick tour", "Task board", "Open board card", "Back to ownership"]) == nil else {
+                guard find(["Memory explorer", "Quick tour", "Task board", "Open board card", "Back to ownership"]) == nil else {
                     fail("Dashboard controls still visible while locked")
                 }
                 // WebKit accepts AXValue writes without firing the form's input
@@ -470,15 +470,15 @@ if args[3] == "reinstall", ProcessInfo.processInfo.environment["SAGE_CHECK_EXPLO
     guard let fixture = readLine(), fixture.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
     else { fail("Missing disposable fixture") }
     unlockFixture(fixture)
-    press("Try v12", dismissWelcome: true)
-    press("Task board")
+    press("Task board", dismissWelcome: true)
     press("View ownership")
     checkEnabled("Open board card")
     press("Lock CEREBRUM")
     unlockFixture(fixture)
-} else {
-    press("Try v12", dismissWelcome: true)
 }
+// Explorer is the default v12 landing view; dismiss any first-run welcome sheet if shown.
+press("Quick tour", dismissWelcome: true)
+press("End tour")
 checkEnabled("Quick tour")
 checkMaintenanceMenu()
 if args[3] == "reinstall" {
@@ -592,5 +592,5 @@ press("Large text")
 checkEnabled("Large text", pressed: true)
 press("Switch to light theme")
 checkEnabled("Switch to dark theme")
-press("Home")
-checkEnabled("Try v12")
+press("Cerebrum - your brain home")
+checkEnabled("Memory explorer")

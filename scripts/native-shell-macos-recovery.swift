@@ -86,7 +86,7 @@ enum State: String {
         case .starting: return ["Still waiting? Find help on this computer"]
         case .retrying: return ["How many times will SAGE try?"]
         case .dashboard:
-            return ["Close setup", "Close guide", "Try v12", "Menu", "Quick tour", "Settings - node configuration"]
+            return ["Close setup", "Close guide", "Memory explorer", "Menu", "Quick tour", "Settings - node configuration"]
         }
     }
 }

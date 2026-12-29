@@ -1,4 +1,4 @@
-<!-- Reconciled through SAGE v12.0.0-rc.2. Cite file:line when behavior is non-obvious. -->
+<!-- Reconciled through SAGE v12.0.0-rc.3. Cite file:line when behavior is non-obvious. -->
 
 # SAGE Local Engines and First-Run Setup Reference (v11)
 
@@ -152,7 +152,7 @@ tools read: `recall_top_k` and `recall_min_confidence`. Routes at
 
 ### `GET /v1/dashboard/settings/recall`
 
-Returns the current values (`handleGetRecallSettings`, `web/handler.go:5675`).
+Returns the current values (`handleGetRecallSettings`, `web/handler.go:5694`).
 
 **Response** (HTTP 200): `{"top_k": 5, "min_confidence": 70}`
 
@@ -168,7 +168,7 @@ to inspect lower-confidence results within the same authorization scope
 
 ### `POST /v1/dashboard/settings/recall`
 
-Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5725`).
+Saves both values, **clamped** (`handleSaveRecallSettings`, `web/handler.go:5744`).
 
 **Request:** `{"top_k": 10, "min_confidence": 75}`
 **Response** (HTTP 200): `{"ok": true, "top_k": 10, "min_confidence": 75}`
@@ -342,7 +342,7 @@ To turn the four exact files for the host architecture into a transferable pack,
 run:
 
 ```sh
-scripts/package-macos-offline-pack.sh v12.0.0-rc.2 /path/to/four-artifacts /path/to/output
+scripts/package-macos-offline-pack.sh v12.0.0-rc.3 /path/to/four-artifacts /path/to/output
 ```
 
 The v12 builder supports Apple Silicon `arm64` only and rejects `x86_64` or a
@@ -365,8 +365,8 @@ provisioning constants. To verify a transferred archive before use, without
 extracting it:
 
 ```sh
-scripts/verify-macos-offline-pack.sh v12.0.0-rc.2 arm64 \
-  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.2-macOS-arm64.tar.gz
+scripts/verify-macos-offline-pack.sh v12.0.0-rc.3 arm64 \
+  /path/to/SAGE-Offline-Model-Pack-v12.0.0-rc.3-macOS-arm64.tar.gz
 ```
 
 The v12 verifier accepts `arm64` only and rejects `x86_64`. It checks the
